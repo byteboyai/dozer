@@ -188,7 +188,33 @@ pub fn codex_sessions_dir_in(home: &Path) -> PathBuf {
     home.join(".codex").join("sessions")
 }
 
-/// 各家 agent 的"按项目建子目录"根:`<home>/<root>/projects`。供启动全量扫描枚举所有项目。
+/// 识别 journal 三家(opencode/goose/aider)的会话文件路径形状,返回其项目
+/// 子目录 key:路径里出现 `agents/<opencode|goose|aider>/projects/<key>` 时,
+/// `<key>` 就是项目目录名。journal 的文件名 stem 是 dozer 会话 id——同一
+/// 会话在多个项目目录下各写一份同名文件是常态(实测 2026-11:一个长存活
+/// 会话在 4 个项目目录下各有一份),所以“文件名 stem 全局唯一”这条假设对
+/// journal 三家不成立;摄取侧撞名回退(`<stem>@<key>`)与 summary 侧解析
+/// 都靠本函数判断“这是 journal 路径、属于哪个项目”(见 dozerd
+/// `transcripts::ingest_session_inner`)。
+pub fn journal_project_key_in(path: &Path) -> Option<String> {
+    let components: Vec<&std::ffi::OsStr> = path.components().map(|c| c.as_os_str()).collect();
+    for start in 0..components.len().saturating_sub(3) {
+        let agent = components[start + 1];
+        let journal_agent = *agent == *std::ffi::OsStr::new("opencode")
+            || *agent == *std::ffi::OsStr::new("goose")
+            || *agent == *std::ffi::OsStr::new("aider");
+        if *components[start] == *std::ffi::OsStr::new("agents")
+            && journal_agent
+            && *components[start + 2] == *std::ffi::OsStr::new("projects")
+            && let Some(key) = components[start + 3].to_str()
+        {
+            return Some(key.to_string());
+        }
+    }
+    None
+}
+
+/// 各家 agent 的“按项目建子目录”根:`<home>/<root>/projects`。供启动全量扫描枚举所有项目。
 /// 无通配 `match`:新增 `AgentKind` 变体时必须在这里表态。
 pub fn projects_root_in(agent: AgentKind, home: &Path) -> Option<PathBuf> {
     // journal 三家走产品根目录(方案 A);其余各家读 agent 自己的目录,
@@ -228,6 +254,36 @@ pub fn project_session_dir_in(agent: AgentKind, home: &Path, cwd: &Path) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn journal_project_key_recognizes_journal_trio_layout() {
+        assert_eq!(
+            journal_project_key_in(Path::new(
+                "/home/u/.dozer/agents/opencode/projects/-a-b-c/sess-1.jsonl"
+            ))
+            .as_deref(),
+            Some("-a-b-c")
+        );
+        assert_eq!(
+            journal_project_key_in(Path::new(
+                "/home/u/.dozer/agents/goose/projects/-a-b/s.jsonl"
+            ))
+            .as_deref(),
+            Some("-a-b")
+        );
+    }
+
+    #[test]
+    fn journal_project_key_rejects_non_journal_agents() {
+        assert_eq!(
+            journal_project_key_in(Path::new("/home/u/.claude/projects/-a-b-c/s.jsonl")),
+            None
+        );
+        assert_eq!(
+            journal_project_key_in(Path::new("/home/u/.v8agent/projects/-a-b-c/s.jsonl")),
+            None
+        );
+    }
 
     #[test]
     fn project_dir_maps_slashes_to_dashes() {

@@ -562,7 +562,7 @@ pub(crate) fn handle(
             agent,
             limit,
             offset,
-        } => match transcripts.list_conversations(&cwd, agent, limit, offset) {
+        } => match transcripts.list_reviewable_conversations(&cwd, agent, limit, offset) {
             Ok(conversations) => Reply::Conversations { conversations },
             Err(e) => Reply::Error {
                 message: format!("列对话失败: {e}"),
@@ -608,7 +608,7 @@ pub(crate) fn handle(
             agent,
             limit,
             offset,
-        } => match transcripts.list_conversations(&cwd, agent, limit, offset) {
+        } => match transcripts.list_reviewable_conversations(&cwd, agent, limit, offset) {
             Ok(conversations) => {
                 let ids: Vec<String> = conversations
                     .iter()
@@ -676,7 +676,7 @@ pub(crate) fn handle(
                 let payload = dozer_core::protocol::SessionSummaryPayload {
                     session_id: session_id.clone(),
                     agent_kind: s.info().agent,
-                    conversation_id: conversation_id_for_session(&s),
+                    conversation_id: conversation_id_for_session(&s, &transcripts),
                     title,
                     summary,
                     status: dozer_core::protocol::SummaryStatus::AiGenerated,
@@ -708,6 +708,7 @@ pub(crate) fn handle(
             Some(s) => {
                 if let Err(e) = enqueue_session_summary(
                     &s,
+                    &transcripts,
                     &summary_service,
                     dozer_core::protocol::SummaryTrigger::Close,
                 ) {

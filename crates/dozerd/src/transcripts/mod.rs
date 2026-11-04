@@ -16,6 +16,9 @@ use std::sync::{Arc, Mutex, Weak};
 dozer_core::scope!(LOG, module, "transcripts");
 
 /// 从 transcript 文件路径派生 `conversation_id`(即文件名去掉扩展名)。
+/// 注意 stem 只是“候选 id”:journal 三家(opencode/goose/aider)的 stem 是
+/// dozer 会话 id,同一会话在多个项目目录下各写一份同名文件,stem 撞名时
+/// 实际 id 由 `resolve_conversation_id` 决定(带 `@<项目目录 key>` 后缀)。
 /// `ingest_session` 与 `dozerd::server` 的 `RecordSessionSummary`/
 /// `CloseWithSummary` 处理器共用同一份派生逻辑,避免各自写一份、两处
 /// 拼写分叉(2026-08-27 修正)。
@@ -64,6 +67,78 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// 判定一份 transcript 文件该落在哪个 conversation_id 上。优先级:
+/// 1. transcript_sources 已把该 id 注册给这个来源(source_key 完全相等)
+///    ——续摄取、以及 journal 撞名回退后的后续批次都走这里;
+/// 2. 老库数据(transcript_sources 表出现之前的行)靠 conversations.file_path
+///    与本次文件路径相等认领——那些年月 stem 不会撞名,不认领会把同一份
+///    文件重摄成两行;
+/// 3. 两个表里都没有该 id 的行(全新来源)——注册 stem;
+/// 4. stem 被别的来源占用——journal 三家(stem = dozer 会话 id,跨项目
+///    目录同名是常态)回退到带项目目录 key 的限定 id,其余 agent 视为身份
+///    冲突报错(rollout/claude 等 stem 天然唯一,撞名意味着数据异常)。
+fn resolve_conversation_id(
+    conn: &Connection,
+    stem: &str,
+    journal_key: Option<&str>,
+    source_key: &str,
+    file_path: &str,
+) -> Result<String> {
+    let source: Option<String> = conn
+        .query_row(
+            "SELECT source_key FROM transcript_sources WHERE conversation_id = ?1",
+            [stem],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let conv: Option<String> = conn
+        .query_row(
+            "SELECT file_path FROM conversations WHERE conversation_id = ?1",
+            [stem],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if source.as_deref() == Some(source_key)
+        || (source.is_none() && conv.as_deref() == Some(file_path))
+    {
+        return Ok(stem.to_string());
+    }
+    if source.is_none() && conv.is_none() {
+        return Ok(stem.to_string());
+    }
+    let Some(key) = journal_key else {
+        anyhow::bail!(
+            "transcript identity collision: conversation id already belongs to another source"
+        );
+    };
+    let qualified = format!("{stem}@{key}");
+    let source: Option<String> = conn
+        .query_row(
+            "SELECT source_key FROM transcript_sources WHERE conversation_id = ?1",
+            [&qualified],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let conv: Option<String> = conn
+        .query_row(
+            "SELECT file_path FROM conversations WHERE conversation_id = ?1",
+            [&qualified],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if source.as_deref() == Some(source_key)
+        || (source.is_none() && conv.as_deref() == Some(file_path))
+    {
+        return Ok(qualified);
+    }
+    if source.is_none() && conv.is_none() {
+        return Ok(qualified);
+    }
+    anyhow::bail!(
+        "transcript identity collision: conversation id already belongs to another source"
+    )
 }
 
 fn agent_to_str(a: AgentKind) -> &'static str {
@@ -232,14 +307,29 @@ impl TranscriptStore {
         // 注意这里**不过滤 archived**：归档线程同样可能是旧版本 sqlite 路径
         // 留下的重复会话行的来源,清理逻辑(见循环内)对它们也要生效;只是
         // 归档线程不再走 tokens_used 兜底导入。
-        let sql = if cwd.is_some() {
-            "SELECT id, cwd, title, created_at, updated_at, tokens_used, rollout_path, archived
-             FROM threads WHERE cwd = ?1 ORDER BY updated_at"
+        // thread_source 是子代理(collab)线程的权威标记(实测 2026-11 本机
+        // state_5:值域 user/subagent/空);老版本库没有这一列时以空串处理,
+        // 不让缺列拖垮整个 Codex 导入。
+        let has_thread_source: bool = state
+            .prepare("SELECT 1 FROM pragma_table_info('threads') WHERE name = 'thread_source'")?
+            .exists([])?;
+        let source_column = if has_thread_source {
+            ", thread_source"
         } else {
-            "SELECT id, cwd, title, created_at, updated_at, tokens_used, rollout_path, archived
-             FROM threads ORDER BY updated_at"
+            ", ''"
         };
-        let mut stmt = state.prepare(sql)?;
+        let sql = if cwd.is_some() {
+            format!(
+                "SELECT id, cwd, title, created_at, updated_at, tokens_used, rollout_path, archived{source_column}
+                 FROM threads WHERE cwd = ?1 ORDER BY updated_at"
+            )
+        } else {
+            format!(
+                "SELECT id, cwd, title, created_at, updated_at, tokens_used, rollout_path, archived{source_column}
+                 FROM threads ORDER BY updated_at"
+            )
+        };
+        let mut stmt = state.prepare(sql.as_str())?;
         let map_thread = |row: &rusqlite::Row<'_>| {
             Ok((
                 row.get::<_, String>(0)?,
@@ -250,6 +340,7 @@ impl TranscriptStore {
                 row.get::<_, u64>(5)?,
                 row.get::<_, String>(6)?,
                 row.get::<_, u64>(7)?,
+                row.get::<_, String>(8)?,
             ))
         };
         let threads = if let Some(cwd) = cwd {
@@ -263,8 +354,18 @@ impl TranscriptStore {
             if self.ingestion.get().is_some_and(|w| w.stopped()) {
                 anyhow::bail!("Codex import cancelled");
             }
-            let (id, thread_cwd, title, created, updated, tokens_used, rollout_path, archived) =
-                thread?;
+            let (
+                id,
+                thread_cwd,
+                title,
+                created,
+                updated,
+                tokens_used,
+                rollout_path,
+                archived,
+                thread_source,
+            ) = thread?;
+            let subagent = thread_source == "subagent";
             // Codex(2026-10 实测,rollout JSONL 与 state_N.sqlite 并存写入)
             // 把逐次 API 用量的**精确拆分**(`token_usage_record` 行:
             // input/cache_read/cache_write/output 互不重叠)写进 rollout,
@@ -277,9 +378,19 @@ impl TranscriptStore {
             let rollout_file = std::path::Path::new(&rollout_path);
             if rollout_file.is_file() && self.ingest_session(AgentKind::Codex, rollout_file).is_ok()
             {
-                // 只有 twin(文件名 stem 会话)真拿到了 token 拆分行才删除
-                // UUID 重复行——极端情形(rollout 无 usage 行)下保留兜底,
-                // 不丢总量口径。
+                // 子代理线程的 rollout 双生行也要打上 is_subagent(state 库是
+                // 权威来源,兜住标记还没落到首批里的窗口)。
+                if subagent && let Some(twin) = conversation_id_for_path(rollout_file) {
+                    let conn = self.conn.lock().expect("db lock");
+                    conn.execute(
+                        "UPDATE conversations SET is_subagent = 1 WHERE conversation_id = ?1",
+                        [&twin],
+                    )?;
+                }
+                // twin(文件名 stem 会话)真拿到了 token 拆分行,或线程自身
+                // 也没有任何用量(启动即弃的空会话,tokens_used 为 0)时,
+                // UUID 键的重复行没有增量价值——清掉且不再导入。极端情形
+                // (rollout 无 usage 行但 threads 有总量)保留兜底,不丢总量口径。
                 let twin_id = conversation_id_for_path(rollout_file);
                 let twin_has_usage = twin_id.is_some_and(|stem| {
                     let conn = self.conn.lock().expect("db lock");
@@ -293,7 +404,7 @@ impl TranscriptStore {
                     .unwrap_or(None)
                     .is_some()
                 });
-                if twin_has_usage {
+                if twin_has_usage || tokens_used == 0 {
                     let mut conn = self.conn.lock().expect("db lock");
                     let tx = conn.transaction()?;
                     tx.execute(
@@ -420,13 +531,15 @@ impl TranscriptStore {
             tx.execute(
                 "INSERT INTO conversations
                  (conversation_id,agent_kind,dir,file_path,title,first_ts,last_ts,turn_count,
-                  parsed_offset,file_size_at_parse,cwd)
-                 VALUES (?1,'codex','',?2,?3,?4,?5,?6,0,0,?7)
+                  parsed_offset,file_size_at_parse,cwd,is_subagent)
+                 VALUES (?1,'codex','',?2,?3,?4,?5,?6,0,0,?7,?8)
                  ON CONFLICT(conversation_id) DO UPDATE SET agent_kind='codex', file_path=excluded.file_path,
                     title=excluded.title, first_ts=excluded.first_ts, last_ts=excluded.last_ts,
-                    turn_count=excluded.turn_count, cwd=excluded.cwd",
+                    turn_count=excluded.turn_count, cwd=excluded.cwd,
+                    is_subagent=excluded.is_subagent",
                 params![id, rollout_path, title, created.saturating_mul(1000),
-                    updated.saturating_mul(1000), turns.len() as u32, thread_cwd],
+                    updated.saturating_mul(1000), turns.len() as u32, thread_cwd,
+                    i64::from(subagent)],
             )?;
             tx.commit()?;
             imported += 1;
@@ -451,7 +564,8 @@ impl TranscriptStore {
                 turn_count INTEGER NOT NULL DEFAULT 0,
                 parsed_offset INTEGER NOT NULL DEFAULT 0,
                 file_size_at_parse INTEGER NOT NULL DEFAULT 0,
-                cwd TEXT
+                cwd TEXT,
+                is_subagent INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_conversations_dir ON conversations(dir);
             CREATE TABLE IF NOT EXISTS conversation_turns (
@@ -506,6 +620,20 @@ impl TranscriptStore {
         if !has_cwd {
             conn.execute("ALTER TABLE conversations ADD COLUMN cwd TEXT", [])
                 .context("迁移 cwd 列")?;
+        }
+        // Codex collab 子代理线程标记(2026-11-04):老库同样单独补。标了
+        // is_subagent=1 的行不再进会话面板(一次 collab 编排能生成几十个只有
+        // 片段回复的线程,面板里全是“没有内容”的噪音),回合与用量数据照常
+        // 入库,用量面板不受影响。
+        let has_is_subagent: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('conversations') WHERE name = 'is_subagent'")?
+            .exists([])?;
+        if !has_is_subagent {
+            conn.execute(
+                "ALTER TABLE conversations ADD COLUMN is_subagent INTEGER NOT NULL DEFAULT 0",
+                [],
+            )
+            .context("迁移 is_subagent 列")?;
         }
         // 索引建在 ALTER 之后:写进上面那段批量 CREATE 里的话,老库(还没补出
         // cwd 列)会直接报 "no such column: cwd"。
@@ -574,6 +702,30 @@ impl TranscriptStore {
     /// 文件名(不含扩展名)派生——这是磁盘上天然唯一的会话标识,不依赖
     /// dozerd 自己的 PTY session id(两者是不同的 id 空间:后者只在
     /// agent 活着时存在,回填历史文件时根本没有)。
+    /// 由 (agent, transcript 路径) 解析这份文件当前的 conversation_id——
+    /// summary 落库(RecordSessionSummary / 关机兜底)用它对齐 ingest 侧的
+    /// 实际 id:journal 三家跨项目 stem 撞名时,ingest 可能把这份文件注册到了
+    /// 带 @<项目目录 key> 后缀的限定 id 上,直接按 stem 派会把总结挂到别的
+    /// 项目的会话行。路径打不开/未注册过时退回 stem 派生,与 ingest 首次注册
+    /// 的口径一致。
+    pub fn conversation_id_for_source(&self, agent: AgentKind, file_path: &Path) -> Option<String> {
+        let stem = conversation_id_for_path(file_path)?;
+        let Ok(canonical) = file_path.canonicalize() else {
+            return Some(stem);
+        };
+        let source_key = format!("{}:{}", agent_to_str(agent), canonical.display());
+        let journal_key = dozer_core::agent_paths::journal_project_key_in(&canonical);
+        let file_path_str = file_path.to_string_lossy().into_owned();
+        let conn = self.conn.lock().expect("db lock");
+        resolve_conversation_id(
+            &conn,
+            &stem,
+            journal_key.as_deref(),
+            &source_key,
+            &file_path_str,
+        )
+        .ok()
+    }
     pub fn ingest_session(&self, agent: AgentKind, file_path: &Path) -> Result<()> {
         self.ingest_session_inner(agent, file_path, false, false)
             .map(|_| ())
@@ -593,25 +745,30 @@ impl TranscriptStore {
         once: bool,
     ) -> Result<bool> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
-        let conversation_id = conversation_id_for_path(file_path)
+        let stem = conversation_id_for_path(file_path)
             .ok_or_else(|| anyhow::anyhow!("无法从文件名派生 conversation_id"))?;
-        // 同会话的来源串行化，弱引用表不永久保留所有历史路径。
+        let canonical = file_path.canonicalize()?;
+        let file_path_str = file_path.to_string_lossy().into_owned();
+        let source_key = format!("{}:{}", agent_to_str(agent), canonical.display());
+        // journal 三家(opencode/goose/aider)的文件名 stem 是 dozer 会话 id,
+        // 同一会话在多个项目目录下各写一份同名文件是常态(实测 2026-11:一个
+        // 长存活会话在 4 个项目目录下各有一份),stem 并不全局唯一——撞名时
+        // 回退到带项目目录 key 的限定 id,详见 `resolve_conversation_id`。
+        let journal_key = dozer_core::agent_paths::journal_project_key_in(&canonical);
+        // 同一来源(同一文件)串行化，弱引用表不永久保留所有历史路径。
         let gate = {
             let mut locks = self.ingest_locks.lock().expect("source locks");
             locks.retain(|_, entry| entry.strong_count() > 0);
-            match locks.get(&conversation_id).and_then(Weak::upgrade) {
+            match locks.get(&source_key).and_then(Weak::upgrade) {
                 Some(gate) => gate,
                 None => {
                     let gate = Arc::new(Mutex::new(()));
-                    locks.insert(conversation_id.clone(), Arc::downgrade(&gate));
+                    locks.insert(source_key.clone(), Arc::downgrade(&gate));
                     gate
                 }
             }
         };
         let _source = gate.lock().expect("source lock");
-        let canonical = file_path.canonicalize()?;
-        let file_path_str = file_path.to_string_lossy().into_owned();
-        let source_key = format!("{}:{}", agent_to_str(agent), canonical.display());
         let dir = file_path
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
@@ -621,6 +778,7 @@ impl TranscriptStore {
         } else {
             None
         };
+        let mut subagent = false;
         loop {
             if std::time::Instant::now() >= deadline {
                 anyhow::bail!("Timeout: ingestion budget exhausted; resume from committed offset");
@@ -638,8 +796,15 @@ impl TranscriptStore {
             };
             #[cfg(not(unix))]
             let identity = format!("{:?}", meta.created().ok());
-            let (existing, captured_source, starting_turn_index) = {
+            let (conversation_id, existing, captured_source, starting_turn_index) = {
                 let conn = self.conn.lock().expect("db lock");
+                let conversation_id = resolve_conversation_id(
+                    &conn,
+                    &stem,
+                    journal_key.as_deref(),
+                    &source_key,
+                    &file_path_str,
+                )?;
                 let existing: Option<(u64, Option<u64>, Option<String>)> = conn.query_row(
                     "SELECT parsed_offset,first_ts,title FROM conversations WHERE conversation_id=?1",
                     [&conversation_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))
@@ -651,16 +816,8 @@ impl TranscriptStore {
                 let index: i64 = conn.query_row(
                     "SELECT COALESCE(MAX(turn_index),-1)+1 FROM conversation_turns WHERE conversation_id=?1",
                     [&conversation_id], |r| r.get(0))?;
-                (existing, source, index)
+                (conversation_id, existing, source, index)
             };
-            if captured_source
-                .as_ref()
-                .is_some_and(|(key, ..)| key != &source_key)
-            {
-                anyhow::bail!(
-                    "transcript identity collision: conversation id already belongs to another source"
-                );
-            }
             let captured_offset = existing.as_ref().map(|e| e.0);
             let (mut parsed_offset, existing_first_ts, existing_title) =
                 existing.unwrap_or((0, None, None));
@@ -684,6 +841,12 @@ impl TranscriptStore {
             self.metrics
                 .max_batch
                 .fetch_max(consumable as u64, std::sync::atomic::Ordering::Relaxed);
+            // Codex collab 子代理线程的标记(inter_agent_communication_metadata
+            // 行 / task_started 带非空 parent_turn_id)逐批累积;标了
+            // is_subagent 的行不进会话面板,数据照常入库。
+            if agent == AgentKind::Codex {
+                subagent = subagent || parse::codex_chunk_marks_subagent(&chunk);
+            }
             let parse_index = if reset {
                 0
             } else {
@@ -802,15 +965,16 @@ impl TranscriptStore {
             tx.execute(
                 "INSERT INTO conversations
              (conversation_id, agent_kind, dir, file_path, title, first_ts, last_ts,
-              turn_count, parsed_offset, file_size_at_parse, cwd)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+              turn_count, parsed_offset, file_size_at_parse, cwd, is_subagent)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
              ON CONFLICT(conversation_id) DO UPDATE SET
                 dir=excluded.dir, file_path=excluded.file_path,
                 title=COALESCE(conversations.title, excluded.title),
                 last_ts=excluded.last_ts, turn_count=excluded.turn_count,
                 parsed_offset=excluded.parsed_offset,
                 file_size_at_parse=excluded.file_size_at_parse,
-                cwd=COALESCE(excluded.cwd, conversations.cwd)",
+                cwd=COALESCE(excluded.cwd, conversations.cwd),
+                is_subagent=MAX(conversations.is_subagent, excluded.is_subagent)",
                 params![
                     conversation_id,
                     agent_to_str(agent),
@@ -823,6 +987,7 @@ impl TranscriptStore {
                     new_parsed_offset,
                     file_size,
                     cwd,
+                    i64::from(subagent),
                 ],
             )?;
             tx.execute("INSERT INTO transcript_sources(conversation_id,source_key,identity,parse_index) VALUES(?1,?2,?3,?4)
@@ -1206,6 +1371,40 @@ impl TranscriptStore {
         )
     }
 
+    /// 会话面板口径的列表:在 `list_conversations_in` 的基础上剔除两类
+    /// "打开就是空白"的行——没有任何非 token_usage 回合的会话(启动即弃的
+    /// 空 rollout、纯用量兜底行),以及标了 is_subagent 的 Codex collab 子代理
+    /// 线程(一次编排能生成几十个只有片段回复的线程)。summary/用量等内部
+    /// 调用方继续用不过滤的 `list_conversations`,只有 ListConversations 与
+    /// ListConversationsWithSummaries 两个面向面板的请求走这里。
+    pub fn list_reviewable_conversations(
+        &self,
+        cwd: &str,
+        agent: Option<AgentKind>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<dozer_core::protocol::ConversationSummary>> {
+        self.list_reviewable_conversations_in(
+            &dozer_core::agent_paths::home_dir(),
+            cwd,
+            agent,
+            limit,
+            offset,
+        )
+    }
+
+    /// `home` 显式传入版本,测试用。
+    pub fn list_reviewable_conversations_in(
+        &self,
+        home: &Path,
+        cwd: &str,
+        agent: Option<AgentKind>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<dozer_core::protocol::ConversationSummary>> {
+        self.list_conversations_filtered(home, cwd, agent, limit, offset, true)
+    }
+
     /// `home` 显式传入版本,测试用。
     pub fn list_conversations_in(
         &self,
@@ -1215,9 +1414,29 @@ impl TranscriptStore {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<dozer_core::protocol::ConversationSummary>> {
+        self.list_conversations_filtered(home, cwd, agent, limit, offset, false)
+    }
+
+    fn list_conversations_filtered(
+        &self,
+        home: &Path,
+        cwd: &str,
+        agent: Option<AgentKind>,
+        limit: u32,
+        offset: u32,
+        reviewable_only: bool,
+    ) -> Result<Vec<dozer_core::protocol::ConversationSummary>> {
         let cwd_path = Path::new(cwd);
         let conn = self.conn.lock().expect("db lock");
         let mut out = Vec::new();
+        // 会话面板的过滤条件:非子代理,且至少有一条非 token_usage 的回合。
+        let visible = if reviewable_only {
+            " AND conversations.is_subagent = 0 AND EXISTS (SELECT 1 FROM conversation_turns t
+                WHERE t.conversation_id = conversations.conversation_id
+                  AND t.role <> 'token_usage')"
+        } else {
+            ""
+        };
 
         // 按 `dir` 查的 agent(有按项目目录的,见 `agent_paths::project_session_dir_in`):
         // 它们的 `dir` 本身就是各自的项目存储目录,天然能按项目过滤。Codex 不在
@@ -1234,7 +1453,7 @@ impl TranscriptStore {
         for (_, dir) in &dir_candidates {
             let mut stmt = conn.prepare(&format!(
                 "SELECT {CONVERSATION_SUMMARY_COLUMNS}
-                 FROM conversations WHERE dir = ?1 ORDER BY last_ts DESC"
+                 FROM conversations WHERE dir = ?1{visible} ORDER BY last_ts DESC"
             ))?;
             let rows = stmt.query_map([dir], conversation_summary_from_row)?;
             for r in rows {
@@ -1250,7 +1469,7 @@ impl TranscriptStore {
             let mut stmt = conn.prepare(&format!(
                 "SELECT {CONVERSATION_SUMMARY_COLUMNS}
                  FROM conversations
-                 WHERE agent_kind = 'codex' AND cwd = ?1 ORDER BY last_ts DESC"
+                 WHERE agent_kind = 'codex' AND cwd = ?1{visible} ORDER BY last_ts DESC"
             ))?;
             let rows = stmt.query_map([cwd], conversation_summary_from_row)?;
             for r in rows {
@@ -1262,7 +1481,7 @@ impl TranscriptStore {
         // project cwd directly, regardless of which agent processed the task.
         let mut task_sql = format!(
             "SELECT {CONVERSATION_SUMMARY_COLUMNS} FROM conversations
-             WHERE file_path = '' AND cwd = ?1"
+             WHERE file_path = '' AND cwd = ?1{visible}"
         );
         if agent.is_some() {
             task_sql.push_str(" AND agent_kind = ?2");
@@ -1545,6 +1764,320 @@ mod tests {
         assert_eq!(usage.len(), 1);
         assert_eq!(usage[0].1.turns, 1);
         assert_eq!(usage[0].1.tokens_in, 321);
+    }
+
+    /// journal 三家(opencode)的 stem 是 dozer 会话 id:同一会话在多个项目
+    /// 目录各写一份同名文件时(2026-11-04 用户报告:主用的 opencode 会话因
+    /// stem 被另一项目的副本占用,在本项目里完全看不到),第二份必须回退到
+    /// 带项目 key 的限定 id,而不是被身份冲突永远拒收。
+    #[test]
+    fn journal_same_stem_across_projects_ingests_both_copies() {
+        let tmp = tempfile::tempdir().unwrap();
+        let alpha = dozer_core::agent_paths::opencode_project_dir_in(
+            tmp.path(),
+            std::path::Path::new("/work/alpha"),
+        );
+        let beta = dozer_core::agent_paths::opencode_project_dir_in(
+            tmp.path(),
+            std::path::Path::new("/work/beta"),
+        );
+        std::fs::create_dir_all(&alpha).unwrap();
+        std::fs::create_dir_all(&beta).unwrap();
+        std::fs::write(
+            alpha.join("shared-session.jsonl"),
+            "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"role\":\"user\",\"content\":\"alpha 的问题\"}}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            beta.join("shared-session.jsonl"),
+            "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"role\":\"user\",\"content\":\"beta 的问题\"}}\n",
+        )
+        .unwrap();
+
+        let store = TranscriptStore::open(&tmp.path().join("dozer.db")).unwrap();
+        store
+            .ingest_session(AgentKind::Opencode, &alpha.join("shared-session.jsonl"))
+            .unwrap();
+        store
+            .ingest_session(AgentKind::Opencode, &beta.join("shared-session.jsonl"))
+            .unwrap();
+
+        let alpha_rows = store
+            .list_conversations_in(tmp.path(), "/work/alpha", None, 10, 0)
+            .unwrap();
+        assert_eq!(alpha_rows.len(), 1);
+        assert_eq!(alpha_rows[0].conversation_id, "shared-session");
+        let beta_rows = store
+            .list_conversations_in(tmp.path(), "/work/beta", None, 10, 0)
+            .unwrap();
+        assert_eq!(beta_rows.len(), 1);
+        assert_eq!(beta_rows[0].conversation_id, "shared-session@-work-beta");
+
+        // 两份的正文各归各的项目,没有互相吞掉。
+        let alpha_turns = store
+            .get_conversation_turns("shared-session", -1, 10)
+            .unwrap();
+        assert_eq!(alpha_turns.len(), 1);
+        assert_eq!(alpha_turns[0].content, "alpha 的问题");
+        let beta_turns = store
+            .get_conversation_turns("shared-session@-work-beta", -1, 10)
+            .unwrap();
+        assert_eq!(beta_turns.len(), 1);
+        assert_eq!(beta_turns[0].content, "beta 的问题");
+
+        // summary 侧按 (agent, 路径) 解析,与 ingest 落库的 id 一致。
+        assert_eq!(
+            store.conversation_id_for_source(
+                AgentKind::Opencode,
+                &beta.join("shared-session.jsonl"),
+            ),
+            Some("shared-session@-work-beta".into())
+        );
+        assert_eq!(
+            store.conversation_id_for_source(
+                AgentKind::Opencode,
+                &alpha.join("shared-session.jsonl"),
+            ),
+            Some("shared-session".into())
+        );
+    }
+
+    /// transcript_sources 表出现之前的老行没有 source 注册:同一文件的
+    /// 续摄取靠 conversations.file_path 认领,不能退化成撞名回退(那会把
+    /// 同一份文件摄成两行)。
+    #[test]
+    fn legacy_row_without_source_registration_keeps_stem_on_reingest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = TranscriptStore::open(&tmp.path().join("dozer.db")).unwrap();
+        let path = fixture(
+            tmp.path(),
+            "legacy-conv.jsonl",
+            "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"role\":\"user\",\"content\":\"老行\"}}\n",
+        );
+        store.ingest_session(AgentKind::Claude, &path).unwrap();
+        {
+            let conn = store.conn.lock().expect("db lock");
+            conn.execute("DELETE FROM transcript_sources", []).unwrap();
+        }
+        std::fs::write(
+            &path,
+            concat!(
+                "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"role\":\"user\",\"content\":\"老行\"}}\n",
+                "{\"type\":\"user\",\"uuid\":\"u2\",\"message\":{\"role\":\"user\",\"content\":\"新的一句\"}}\n"
+            ),
+        )
+        .unwrap();
+        store.ingest_session(AgentKind::Claude, &path).unwrap();
+
+        // 同一个 stem 下追加到 2 条,而不是另起一行。
+        let turns = store.get_conversation_turns("legacy-conv", -1, 10).unwrap();
+        assert_eq!(turns.len(), 2);
+        let qualified = store
+            .get_conversation_turns("legacy-conv@whatever", -1, 10)
+            .unwrap();
+        assert!(qualified.is_empty());
+    }
+
+    /// 会话面板口径:启动即弃的空 rollout(0 回合)、collab 子代理线程
+    /// 都不进 ListConversations;数据仍在库里,detail/用量照常可查。
+    #[test]
+    fn reviewable_list_hides_empty_and_subagent_conversations() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sessions = tmp.path().join(".codex/sessions/2026/11/03");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let meta = "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/work/project\"}}\n";
+        std::fs::write(
+            sessions.join("rollout-2026-11-03T01-00-00-empty.jsonl"),
+            meta,
+        )
+        .unwrap();
+        std::fs::write(
+            sessions.join("rollout-2026-11-03T02-00-00-sub.jsonl"),
+            concat!(
+                "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/work/project\"}}\n",
+                "{\"type\":\"inter_agent_communication_metadata\",\"payload\":{\"trigger_turn\":true}}\n",
+                "{\"timestamp\":\"2026-11-03T02:00:01.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"子代理收到的活\"}]}}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            sessions.join("rollout-2026-11-03T03-00-00-real.jsonl"),
+            concat!(
+                "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/work/project\"}}\n",
+                "{\"timestamp\":\"2026-11-03T03:00:01.000Z\",\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"真实会话\"}]}}\n"
+            ),
+        )
+        .unwrap();
+
+        let store = TranscriptStore::open(&tmp.path().join("dozer.db")).unwrap();
+        for name in [
+            "rollout-2026-11-03T01-00-00-empty.jsonl",
+            "rollout-2026-11-03T02-00-00-sub.jsonl",
+            "rollout-2026-11-03T03-00-00-real.jsonl",
+        ] {
+            store
+                .ingest_session(AgentKind::Codex, &sessions.join(name))
+                .unwrap();
+        }
+
+        let all = store
+            .list_conversations_in(tmp.path(), "/work/project", Some(AgentKind::Codex), 10, 0)
+            .unwrap();
+        assert_eq!(all.len(), 3);
+        let reviewable = store
+            .list_reviewable_conversations_in(
+                tmp.path(),
+                "/work/project",
+                Some(AgentKind::Codex),
+                10,
+                0,
+            )
+            .unwrap();
+        assert_eq!(reviewable.len(), 1);
+        assert_eq!(
+            reviewable[0].conversation_id,
+            "rollout-2026-11-03T03-00-00-real"
+        );
+
+        // 子代理与空会话的回合数据仍在,详情/用量口径可查。
+        let sub_turns = store
+            .get_conversation_turns("rollout-2026-11-03T02-00-00-sub", -1, 10)
+            .unwrap();
+        assert_eq!(sub_turns.len(), 1);
+        {
+            let conn = store.conn.lock().expect("db lock");
+            let flagged: i64 = conn
+                .query_row(
+                    "SELECT is_subagent FROM conversations
+                     WHERE conversation_id = 'rollout-2026-11-03T02-00-00-sub'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(flagged, 1);
+        }
+    }
+
+    /// 启动即弃的空线程(rollout 只有 session_meta、threads.tokens_used=0):
+    /// UUID 键的兜底行以前照样建出来,在会话面板里渲染成一条"没有内容"的
+    /// 重复会话;现在必须跳过导入(2026-11-04 用户报告的噪音来源之一)。
+    #[test]
+    fn codex_sqlite_skips_uuid_twin_for_abandoned_empty_thread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let codex = tmp.path().join(".codex");
+        let sessions = codex.join("sessions/2026/11/03");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let rollout = sessions.join("rollout-2026-11-03T01-00-00-ab1.jsonl");
+        std::fs::write(
+            &rollout,
+            "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/work/project\"}}\n",
+        )
+        .unwrap();
+        let rollout_display = rollout.display();
+        let state = rusqlite::Connection::open(codex.join("state_5.sqlite")).unwrap();
+        state
+            .execute_batch(&format!(
+                "CREATE TABLE threads (
+                    id TEXT PRIMARY KEY, cwd TEXT NOT NULL, title TEXT NOT NULL,
+                    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                    tokens_used INTEGER NOT NULL, rollout_path TEXT NOT NULL,
+                    archived INTEGER NOT NULL DEFAULT 0, thread_source TEXT NOT NULL DEFAULT 'user'
+                 );
+                 INSERT INTO threads VALUES
+                    ('ab1','/work/project','',100,200,0,'{rollout_display}',0,'user');"
+            ))
+            .unwrap();
+        let history = rusqlite::Connection::open(codex.join("thread_history_1.sqlite")).unwrap();
+        history
+            .execute_batch(
+                "CREATE TABLE thread_items (
+                    thread_id TEXT NOT NULL, item_id TEXT NOT NULL,
+                    rollout_ordinal INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
+                    item_type TEXT NOT NULL, item_json TEXT NOT NULL
+                 );",
+            )
+            .unwrap();
+
+        let store = TranscriptStore::open(&tmp.path().join("dozer.db")).unwrap();
+        store.ingest_codex_sqlite_in(tmp.path(), None).unwrap();
+
+        // UUID 兜底行不再建出来;rollout 双生行保留(数据不丢,但面板不显示)。
+        let all = store
+            .list_conversations_in(tmp.path(), "/work/project", Some(AgentKind::Codex), 10, 0)
+            .unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].conversation_id, "rollout-2026-11-03T01-00-00-ab1");
+        let reviewable = store
+            .list_reviewable_conversations_in(
+                tmp.path(),
+                "/work/project",
+                Some(AgentKind::Codex),
+                10,
+                0,
+            )
+            .unwrap();
+        assert!(reviewable.is_empty());
+    }
+
+    /// thread_source='subagent' 且 rollout 缺失的线程:uuid 兜底行照常入库
+    /// (用量面板还要用),但标 is_subagent=1,不进会话面板。
+    #[test]
+    fn codex_sqlite_flags_subagent_threads_in_uuid_fallback() {
+        let tmp = tempfile::tempdir().unwrap();
+        let codex = tmp.path().join(".codex");
+        std::fs::create_dir_all(&codex).unwrap();
+        let state = rusqlite::Connection::open(codex.join("state_5.sqlite")).unwrap();
+        state
+            .execute_batch(
+                "CREATE TABLE threads (
+                    id TEXT PRIMARY KEY, cwd TEXT NOT NULL, title TEXT NOT NULL,
+                    created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+                    tokens_used INTEGER NOT NULL, rollout_path TEXT NOT NULL,
+                    archived INTEGER NOT NULL DEFAULT 0, thread_source TEXT NOT NULL DEFAULT 'user'
+                 );
+                 INSERT INTO threads VALUES
+                    ('sub1','/work/project','',100,200,1000,'/gone/rollout.jsonl',0,'subagent');",
+            )
+            .unwrap();
+        let history = rusqlite::Connection::open(codex.join("thread_history_1.sqlite")).unwrap();
+        history
+            .execute_batch(
+                "CREATE TABLE thread_items (
+                    thread_id TEXT NOT NULL, item_id TEXT NOT NULL,
+                    rollout_ordinal INTEGER NOT NULL, created_at_ms INTEGER NOT NULL,
+                    item_type TEXT NOT NULL, item_json TEXT NOT NULL
+                 );
+                 INSERT INTO thread_items VALUES
+                    ('sub1','i1',0,100,'userMessage',
+                     '{\"content\":[{\"text\":\"子代理收到的活\"}]}');",
+            )
+            .unwrap();
+
+        let store = TranscriptStore::open(&tmp.path().join("dozer.db")).unwrap();
+        store.ingest_codex_sqlite_in(tmp.path(), None).unwrap();
+
+        let all = store
+            .list_conversations_in(tmp.path(), "/work/project", Some(AgentKind::Codex), 10, 0)
+            .unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].conversation_id, "sub1");
+        let reviewable = store
+            .list_reviewable_conversations_in(
+                tmp.path(),
+                "/work/project",
+                Some(AgentKind::Codex),
+                10,
+                0,
+            )
+            .unwrap();
+        assert!(reviewable.is_empty());
+        // 用量口径不受面板过滤影响。
+        let usage = store
+            .get_usage_summary_in(tmp.path(), "/work/project", None)
+            .unwrap();
+        assert_eq!(usage.len(), 1);
+        assert_eq!(usage[0].0.conversation_id, "sub1");
+        assert_eq!(usage[0].1.tokens_in, 1000);
     }
 
     #[test]

@@ -676,11 +676,16 @@ fn maybe_ingest_on_state_transition(
 /// 从一个存活/已死 `Session` 的 `transcript_path` 解析出 `conversation_id`
 /// (同 `TranscriptStore::ingest_session` 的派生逻辑)。没有 `transcript_path`
 /// (会话从没收到过 hook 事件)时返回 `None`(2026-08-27 修正)。
-pub(crate) fn conversation_id_for_session(s: &crate::session::Session) -> Option<String> {
-    s.info()
-        .transcript_path
-        .as_deref()
-        .and_then(|p| crate::transcripts::conversation_id_for_path(std::path::Path::new(p)))
+pub(crate) fn conversation_id_for_session(
+    s: &crate::session::Session,
+    transcripts: &crate::transcripts::TranscriptStore,
+) -> Option<String> {
+    let info = s.info();
+    let path = info.transcript_path.as_deref()?;
+    // 经 store 按 source_key 解析:journal 三家跨项目 stem 撞名时,这份
+    // 文件的会话行可能注册在带 @<项目目录 key> 后缀的限定 id 上,直接按
+    // stem 派会把总结挂到别的项目的会话行(见 resolve_conversation_id)。
+    transcripts.conversation_id_for_source(info.agent, std::path::Path::new(path))
 }
 
 /// `Request::Shutdown` 收尾:对 `registry` 里当前存活的每个会话,把"可总结"
@@ -688,11 +693,12 @@ pub(crate) fn conversation_id_for_session(s: &crate::session::Session) -> Option
 /// 由 worker 恢复执行。纯 shell/无 transcript 会话不提交(无内容可总结)。
 pub(crate) fn enqueue_session_summary(
     session: &crate::session::Session,
+    transcripts: &crate::transcripts::TranscriptStore,
     service: &crate::summary_service::SummaryService,
     trigger: dozer_core::protocol::SummaryTrigger,
 ) -> Result<()> {
     let info = session.info();
-    let Some(cid) = conversation_id_for_session(session) else {
+    let Some(cid) = conversation_id_for_session(session, transcripts) else {
         return Ok(());
     };
     let Some(claim) = session.claim_summary() else {
@@ -714,6 +720,7 @@ pub(crate) fn enqueue_session_summary(
 
 fn drain_all_sessions(
     registry: Arc<SessionRegistry>,
+    transcripts: std::sync::Arc<crate::transcripts::TranscriptStore>,
     summary_service: std::sync::Arc<crate::summary_service::SummaryService>,
 ) {
     registry.begin_draining();
@@ -730,6 +737,7 @@ fn drain_all_sessions(
         let Some(s) = registry.get(&id) else { continue };
         if let Err(e) = enqueue_session_summary(
             &s,
+            &transcripts,
             &summary_service,
             dozer_core::protocol::SummaryTrigger::Shutdown,
         ) {
@@ -757,7 +765,10 @@ pub async fn shutdown_stores(stores: &Stores) {
         scratch_root: dozer_core::paths::state_dir().join("summary-scratch"),
     });
     let registry = stores.registry.clone();
-    let drain = tokio::task::spawn_blocking(move || drain_all_sessions(registry, summary_service));
+    let transcripts = stores.transcripts.clone();
+    let drain = tokio::task::spawn_blocking(move || {
+        drain_all_sessions(registry, transcripts, summary_service)
+    });
     if tokio::time::timeout(std::time::Duration::from_secs(6), drain)
         .await
         .is_err()
@@ -1015,10 +1026,11 @@ async fn handle_conn(
                                         // Independent of UI attachment and IDE-bridge startup.
                                         let exit_session = s.clone();
                                         let exit_service = summary_service.clone();
+                                        let exit_transcripts = transcripts.clone();
                                         tokio::spawn(async move {
                                             exit_session.wait_for_exit().await;
                                             tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-                                            if let Ok(Err(e)) = tokio::task::spawn_blocking(move ||enqueue_session_summary(&exit_session, &exit_service, dozer_core::protocol::SummaryTrigger::NaturalExit)).await {
+                                            if let Ok(Err(e)) = tokio::task::spawn_blocking(move ||enqueue_session_summary(&exit_session, &exit_transcripts, &exit_service, dozer_core::protocol::SummaryTrigger::NaturalExit)).await {
                                                 dozer_core::log_warn!(LOG, error=%e, "自然退出总结提交失败");
                                             }
                                         });
@@ -1660,10 +1672,13 @@ mod tests {
                 project_id: 1,
             })
             .unwrap();
-        assert_eq!(conversation_id_for_session(&s), None);
+        let dir = tempfile::tempdir().unwrap();
+        let store = crate::transcripts::TranscriptStore::open(&dir.path().join("t.db")).unwrap();
+        assert_eq!(conversation_id_for_session(&s, &store), None);
         s.set_transcript_path("/home/u/.claude/projects/x/my-conv-id.jsonl");
+        // 路径不存在时退回 stem 派生,与 ingest 首次注册的口径一致。
         assert_eq!(
-            conversation_id_for_session(&s),
+            conversation_id_for_session(&s, &store),
             Some("my-conv-id".to_string())
         );
         let _ = s.kill();
@@ -1801,11 +1816,12 @@ mod tests {
             dozer_core::protocol::SummaryTrigger::Close,
         ] {
             let session = session.clone();
+            let transcripts = service.transcripts.clone();
             let service = service.clone();
             let barrier = barrier.clone();
             workers.push(std::thread::spawn(move || {
                 barrier.wait();
-                enqueue_session_summary(&session, &service, trigger)
+                enqueue_session_summary(&session, &transcripts, &service, trigger)
             }));
         }
         barrier.wait();

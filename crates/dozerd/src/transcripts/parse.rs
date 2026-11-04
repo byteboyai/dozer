@@ -572,6 +572,51 @@ fn parse_codex_timestamp_ms(s: &str) -> Option<u64> {
 /// `custom_tool_call_output`/`session_meta`/`event_msg`/`world_state`/
 /// `turn_context` 等行本计划不解析,原样跳过(同 Claude 侧对未知行类型的
 /// 既有策略)。
+/// Codex rollout 批次里是否出现“子代理(collab)线程”标记:
+/// - 顶层 `type:"inter_agent_communication_metadata"` 行;或
+/// - `event_msg`/`task_started` 里 `turn_attribution.parent_turn_id`
+///   非空(普通会话该字段为 null/缺失,实测 2026-11 本机 rollout)。
+///
+/// Codex collab 编排一次能生成几十个子代理线程,每个都是独立 rollout——
+/// 摄取若不当回事,会话面板会塞满只有片段回复、没有人类消息的“空会话”
+/// (2026-11-04 用户报告的噪音主体)。标记本身只影响 is_subagent 打标,
+/// 回合数据照常入库,用量面板不受影响。
+pub fn codex_chunk_marks_subagent(text: &str) -> bool {
+    // 廉价预筛:两个标记字面量都不在文本里时免掉逐行 serde。消息正文里
+    // 粘贴了同串会在下面精确的 JSON 解析中被排除,不会误判。
+    if !text.contains("inter_agent_communication_metadata")
+        && !text.contains("\"parent_turn_id\":\"")
+    {
+        return false;
+    }
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        match v.get("type").and_then(|t| t.as_str()) {
+            Some("inter_agent_communication_metadata") => return true,
+            Some("event_msg") => {
+                let payload = v.get("payload");
+                let task_started = payload.and_then(|p| p.get("type")).and_then(|t| t.as_str())
+                    == Some("task_started");
+                let parent = payload
+                    .and_then(|p| p.get("turn_attribution"))
+                    .and_then(|a| a.get("parent_turn_id"))
+                    .and_then(|p| p.as_str());
+                if task_started && parent.is_some() {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 fn parse_codex_shaped_chunk(
     text: &str,
     conversation_id: &str,
@@ -1340,6 +1385,38 @@ mod tests {
         );
         let turns = parse_chunk(AgentKind::Codebuddy, text, "conv1", 0);
         assert!(turns.is_empty());
+    }
+
+    #[test]
+    fn codex_chunk_marks_subagent_detects_iac_line() {
+        let text = concat!(
+            "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/p\"}}\n",
+            "{\"type\":\"inter_agent_communication_metadata\",\"payload\":{\"trigger_turn\":true}}\n"
+        );
+        assert!(codex_chunk_marks_subagent(text));
+    }
+
+    #[test]
+    fn codex_chunk_marks_subagent_detects_task_started_with_parent_turn() {
+        let text = concat!(
+            "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/p\"}}\n",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\"turn_attribution\":{\"turn_id\":\"t2\",\"parent_turn_id\":\"t1\",\"root_turn_id\":\"t1\"}}}\n"
+        );
+        assert!(codex_chunk_marks_subagent(text));
+    }
+
+    #[test]
+    fn codex_chunk_marks_subagent_ignores_normal_session_and_pasted_text() {
+        // 普通会话:task_started 的 parent_turn_id 为 null,且没有 iac 行。
+        let normal = concat!(
+            "{\"type\":\"session_meta\",\"payload\":{\"cwd\":\"/p\"}}\n",
+            "{\"type\":\"event_msg\",\"payload\":{\"type\":\"task_started\",\"turn_attribution\":{\"turn_id\":\"t2\",\"parent_turn_id\":null,\"root_turn_id\":\"t2\"}}}\n"
+        );
+        assert!(!codex_chunk_marks_subagent(normal));
+        // 消息正文里粘了同串:预筛会命中,但精确 JSON 解析不能误判。
+        let pasted = "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"粘了一段 inter_agent_communication_metadata 文本\"}]}}\n";
+        assert!(!codex_chunk_marks_subagent(pasted));
+        assert!(!codex_chunk_marks_subagent(""));
     }
 
     #[test]
