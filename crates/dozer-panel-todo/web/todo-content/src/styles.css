@@ -30,6 +30,7 @@
   --tab-hover: #cfe9ec;
   --shadow: 0 1px 2px rgba(22, 35, 46, 0.12), 0 4px 14px rgba(22, 35, 46, 0.08);
 }
+:root { --content-inset: 8px; }
 * { box-sizing: border-box; }
 html, body {
   margin: 0; height: 100%;
@@ -38,11 +39,12 @@ html, body {
 }
 #root { height: 100%; }
 
-.todo-root { display: flex; flex-direction: column; height: 100%; position: relative; }
-.todo-scroll { flex: 1; overflow-y: auto; padding: 0 20px 8px; }
+.todo-root { display: flex; flex-direction: column; height: 100%; position: relative;
+  border-top: 1px solid var(--border); }
+.todo-scroll { flex: 1; overflow-y: auto; padding: 0 var(--content-inset) 8px; }
 
 /* 搜索条 */
-.toolbar { display: flex; align-items: center; gap: 8px; margin: 8px 20px; padding: 4px 8px;
+.toolbar { display: flex; align-items: center; gap: 8px; margin: 8px var(--content-inset); padding: 4px 8px;
   border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .toolbar.is-highlight { border-color: var(--gold); }
 .search-input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--cream); font: inherit; }
@@ -88,7 +90,7 @@ html, body {
 .assign-btn { color: var(--cream); }
 
 /* 新增框 */
-.add-box { padding: 4px 20px 12px; border-top: 1px solid var(--border); }
+.add-box { padding: 4px var(--content-inset) 12px; border-top: 1px solid var(--border); }
 .add-resize-handle { height: 6px; margin: 0 auto 4px; width: 48px; border-radius: 3px; background: var(--border); cursor: ns-resize; }
 .add-row { position: relative; }
 .add-input { width: 100%; resize: none; padding: 8px 40px 8px 10px; font: inherit; color: var(--cream); background: var(--bg);

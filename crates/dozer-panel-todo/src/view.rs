@@ -89,8 +89,8 @@ pub fn view<'a>(
     // 右区顶栏(原生,保留):左侧「列表视图 / 看板视图」切换 tab,右端收起/展开
     // 列表列按钮。**钉成固定高度**(`todo_top_row_inner_h_px`,tab 按钮同样钉
     // `tab_button_size()` 高),不靠内容自然撑高——几何侧
-    // (`webview_geometry::todo_content_pane_bounds_for`)据 `todo_top_row_h_px`
-    // 给 webview 让出这段,两侧必须同源。
+    // (`webview_geometry::todo_content_pane_bounds_for`)同源让出 tab 行，
+    // 列表网页再在原生分割线的位置绘制自己的 border-top。
     let top_row = container(
         row![
             todo_view_tab(
@@ -109,7 +109,11 @@ pub fn view<'a>(
         .width(Length::Fill)
         .align_y(iced_widget::core::Alignment::Center)
         .spacing(4)
-        .padding([0, 20]),
+        .padding(Padding {
+            left: app.header_padding().left,
+            right: app.header_padding().right,
+            ..Padding::default()
+        }),
     )
     .width(Length::Fill)
     .height(Length::Fixed(crate::adapter::top_row_inner_h_px()))

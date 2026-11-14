@@ -105,7 +105,7 @@ pub fn todo_top_row_inner_h_px() -> f32 {
 }
 
 /// tab 行 + 其下 1px 分割线(`byteui::layout::divider::horizontal`)的总高。
-/// webview 只覆盖这段**以下**的内容区,不能把 tab 行也盖住。
+/// 列表 webview 的 border-top 与分割线重叠，顶部只让出 tab 行；看板使用原生线。
 pub fn todo_top_row_h_px() -> f32 {
     todo_top_row_inner_h_px() + 1.0
 }

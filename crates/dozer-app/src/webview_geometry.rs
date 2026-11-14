@@ -640,7 +640,8 @@ pub fn codehealth_content_pane_bounds_for(
 /// Todo 面板内容区 webview 矩形。与用量 / 代码健康度同走 `pair_content_pane_bounds_for`,
 /// 差别:Todo 是"**列表在前、内容在后**"(`content_first = false`);列表列可收起
 /// (`dims.todo_list_collapsed`,收起后内容独占整条配对宽);内容列顶部让出原生
-/// tab 行与分割线的固定高度(`theme::geometry::todo_top_row_h_px`,渲染侧同源)。
+/// tab 行的固定高度。列表 webview 自己绘制顶部 1px 分割线，覆盖同位置的原生分割线，
+/// 避免子视图的像素取整盖住原生线；看板视图仍使用原生分割线。
 /// 不可摆放(`!content_desired` / 该侧收起 / 不是 Todo / 放大的是另一侧)时返回零
 /// 尺寸矩形;看板视图由调用方(`preview_desired`)令 `content_desired = false`。
 pub fn todo_content_pane_bounds_for(
@@ -658,7 +659,8 @@ pub fn todo_content_pane_bounds_for(
         PairPane {
             kind: PanelKind::Todo,
             split: state.dims.todo_split,
-            chrome_top: theme::geometry::todo_top_row_h_px(),
+            // 顶部分割线由网页的 border-top 绘制，占据原生线相同的 1px。
+            chrome_top: theme::geometry::todo_top_row_h_px() - 1.0,
             content_desired,
             list_visible: !state.dims.todo_list_collapsed,
             content_first: false,
@@ -2046,7 +2048,7 @@ mod tests {
         assert!(wc > w, "收起列表列后内容更宽: {w} -> {wc}");
     }
 
-    /// webview 只覆盖原生 tab 行与分割线**以下**。
+    /// webview 让出原生 tab 行，自绘顶部边线与原生分割线处于同一位置。
     #[test]
     fn todo_content_y_starts_below_the_native_top_row() {
         let state = ShellState {
@@ -2056,7 +2058,7 @@ mod tests {
         let (_, y, _, _) = todo_content_pane_bounds_for(Side::Left, 1600.0, 900.0, &state, true);
         let zone_top =
             byteui::theme::geometry::top_bar_height() + theme::region::left_zone().margin.top;
-        let expected = zone_top + theme::geometry::todo_top_row_h_px();
+        let expected = zone_top + theme::geometry::todo_top_row_inner_h_px();
         assert!((y - expected).abs() < 1.0, "y={y} expected={expected}");
     }
 
