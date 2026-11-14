@@ -46,6 +46,39 @@ pub struct BrowserNative {
 /// 一次性读取布局尺寸；不修改网页、不安装监听器、不暴露宿主接口。
 const MEASURE_WIDTH: &str = "[window.innerWidth, Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0)]";
 
+// WKWebView 的默认 UA 没有 Safari 标识。百度据此返回仅含 HTTPS → HTTP
+// 跳转的空页面，HTTP 被代理/网络拒绝时就永远白屏。仅为百度首页补齐浏览器标识。
+const BAIDU_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
+
+fn site_user_agent(url: &str) -> Option<&'static str> {
+    let url = url::Url::parse(url).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && matches!(url.host_str(), Some("baidu.com" | "www.baidu.com")))
+    .then_some(BAIDU_USER_AGENT)
+}
+
+/// 返回是否改了 UA；新视图需要用新 UA 重新发出首次请求。
+#[cfg(target_os = "macos")]
+fn configure_site_user_agent(view: &wry::WebView, url: &str) -> bool {
+    use objc2_foundation::NSString;
+    use wry::WebViewExtMacOS;
+
+    let webview = view.webview();
+    let desired = site_user_agent(url);
+    let current = unsafe { webview.customUserAgent() }.map(|ua| ua.to_string());
+    if current.as_deref() == desired {
+        return false;
+    }
+    let desired = desired.map(NSString::from_str);
+    unsafe { webview.setCustomUserAgent(desired.as_deref()) };
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+fn configure_site_user_agent(_: &wry::WebView, _: &str) -> bool {
+    false
+}
+
 #[derive(Debug, Clone)]
 pub struct WidthMeasured {
     generation: u64,
@@ -164,7 +197,26 @@ impl BrowserNative {
             width: f64::from(rect.2),
             height: f64::from(rect.3),
         };
+        // 已有视图在导航前切换 UA，包括离开百度时恢复系统默认值。
+        for tab in &tabs {
+            self.pool.with_view(generation, tab.id, |view| {
+                configure_site_user_agent(view, &tab.url);
+            });
+        }
         self.pool.apply(window, generation, &tabs, rect, scale)?;
+        // 池的 builder 已经发出了首次请求。新建的百度视图要取消该请求，
+        // 用兼容 UA 重发；已配置的视图不会重复加载。
+        for tab in &tabs {
+            self.pool
+                .with_view(generation, tab.id, |view| -> Result<(), String> {
+                    if configure_site_user_agent(view, &tab.url) {
+                        view.load_url(&bytehost_webview::browse::encode_for_wry(&tab.url))
+                            .map_err(|error| error.to_string())?;
+                    }
+                    Ok(())
+                })
+                .transpose()?;
+        }
         self.fit
             .retain(|id, _| tabs.iter().any(|tab| tab.id == *id && tab.visible));
         for tab in tabs.iter().filter(|tab| tab.visible) {
@@ -369,6 +421,29 @@ fn translate(event: &WebEvent, current: u64) -> Option<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn safari_compatibility_is_limited_to_baidu_web_pages() {
+        for url in [
+            "https://www.baidu.com/",
+            "https://baidu.com/",
+            "http://www.baidu.com/s?wd=test",
+            "https://WWW.BAIDU.COM/s?wd=test",
+        ] {
+            assert_eq!(site_user_agent(url), Some(BAIDU_USER_AGENT), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "https://www.baidu.com.example.com/",
+            "https://www.baidu.com@example.com/",
+            "https://example.com/?next=https://www.baidu.com/",
+            "file:///www.baidu.com/",
+            "about:blank",
+            "invalid",
+        ] {
+            assert_eq!(site_user_agent(url), None, "{url}");
+        }
+    }
 
     #[test]
     fn fit_width_shrinks_overflow_and_preserves_responsive_pages() {
