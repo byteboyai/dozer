@@ -256,6 +256,8 @@ pub enum Message {
     /// 同 `BrowserTitle`:首页全局/工作区两套浏览器按 `is_home()` 分派,而不
     /// 走 `Message::Browser(..)`(那会只落到聚焦工作区)。
     BrowserNavigated(usize, String),
+    /// 宿主读取的页面布局宽度，由原生浏览器层消费。
+    BrowserWidthMeasured(crate::browser_native::WidthMeasured),
     /// 网页内 `target="_blank"`/`window.open` 请求新窗口。wry 的
     /// `new_window_req` 分支不知道目标归属哪套浏览器,同 `BrowserTitle` 按
     /// `is_home()` 路由,在其内 `open_url`(总开新 tab,不复用激活 tab)。

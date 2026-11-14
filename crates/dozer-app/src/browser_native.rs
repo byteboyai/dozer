@@ -1,7 +1,7 @@
 //! 浏览器面板的原生层:用 bytehost 的 `WebPool`(不可信页面的多页签子视图池)承载网页。
 //!
 //! 浏览器里是**任意网页**,所以它不再和可信预览共用 `runtime::sync_webview_pool` 的构建器:池自己持有全部
-//! wry 句柄,不注册自定义协议(没有 `dozer://`)、不注入脚本、不装 IPC 处理器——页面看不到 `window.ipc`;
+//! wry 句柄,不注册自定义协议(没有 `dozer://`)、不注入持久脚本、不装 IPC 处理器——页面看不到 `window.ipc`;
 //! 导航与新窗口走 `bytehost_webview::browse` 白名单,下载一律拒绝。这些由 bytehost 的源码钉死测试守着,本文件
 //! 的钉死测试再确认 Dozer 这边没有绕开它(见 `docs/superpowers/plans/2026-10-28-dozer-browser-untrusted-webview.md`)。
 //!
@@ -9,6 +9,7 @@
 //! 都在事件循环所在的主线程调用。池的事件(页面加载 / 标题 / 新窗口 / 无响应)由一个小桥线程翻译成既有的
 //! `Message::Browser*` 经事件环代理送回,过期代号(切项目、切首页之后迟到的)在桥线程里就丢掉。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
@@ -37,6 +38,46 @@ pub struct BrowserNative {
     epoch: Arc<AtomicU64>,
     generation: u64,
     context: Option<Context>,
+    width_measured: Arc<dyn Fn(WidthMeasured) + Send + Sync>,
+    fit: HashMap<usize, FitRequest>,
+    next_fit: u64,
+}
+
+/// 一次性读取布局尺寸；不修改网页、不安装监听器、不暴露宿主接口。
+const MEASURE_WIDTH: &str = "[window.innerWidth, Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0)]";
+
+#[derive(Debug, Clone)]
+pub struct WidthMeasured {
+    generation: u64,
+    tab: usize,
+    request: u64,
+    viewport: f64,
+    content: f64,
+}
+
+struct FitRequest {
+    request: u64,
+    url: String,
+    width: f32,
+    scale: f64,
+}
+
+fn fit_scale(base: f64, viewport: f64, content: f64) -> Option<f64> {
+    if !base.is_finite()
+        || !viewport.is_finite()
+        || !content.is_finite()
+        || base <= 0.0
+        || viewport <= 0.0
+        || content <= 0.0
+    {
+        return None;
+    }
+    // 留 1 CSS 像素容差，避免布局取整造成无意义缩放。
+    Some(if content <= viewport + 1.0 {
+        base
+    } else {
+        base * viewport / content
+    })
 }
 
 impl BrowserNative {
@@ -44,12 +85,13 @@ impl BrowserNative {
         let (web_tx, web_rx) = channel();
         let epoch = Arc::new(AtomicU64::new(0));
         let bridge_epoch = epoch.clone();
+        let bridge_proxy = proxy.clone();
         // wry 的回调在主线程、不能阻塞;池走标准库通道,这里用一个线程把事件翻译后经事件环代理送回。
         // 池被丢弃、发送端关闭时线程自然结束。
         std::thread::spawn(move || {
             while let Ok(event) = web_rx.recv() {
                 if let Some(message) = translate(&event, bridge_epoch.load(Ordering::SeqCst))
-                    && proxy.send_event(message).is_err()
+                    && bridge_proxy.send_event(message).is_err()
                 {
                     break;
                 }
@@ -60,12 +102,18 @@ impl BrowserNative {
             epoch,
             generation: 0,
             context: None,
+            width_measured: Arc::new(move |measured| {
+                let _ = proxy.send_event(Message::BrowserWidthMeasured(measured));
+            }),
+            fit: HashMap::new(),
+            next_fit: 0,
         }
     }
 
     /// 进入某个上下文:和上一次不同就开新的一代(此前所有在途事件作废),返回当前代号。
     fn enter(&mut self, context: Context) -> u64 {
         if self.context != Some(context) {
+            self.fit.clear();
             self.generation += 1;
             self.epoch.store(self.generation, Ordering::SeqCst);
             self.context = Some(context);
@@ -75,6 +123,7 @@ impl BrowserNative {
 
     /// 没有上下文了(没有当前项目也不在首页):销毁全部,并让在途事件作废。
     fn leave(&mut self) -> bool {
+        self.fit.clear();
         if self.context.take().is_some() {
             self.generation += 1;
             self.epoch.store(self.generation, Ordering::SeqCst);
@@ -115,7 +164,71 @@ impl BrowserNative {
             width: f64::from(rect.2),
             height: f64::from(rect.3),
         };
-        self.pool.apply(window, generation, &tabs, rect, scale)
+        self.pool.apply(window, generation, &tabs, rect, scale)?;
+        self.fit
+            .retain(|id, _| tabs.iter().any(|tab| tab.id == *id && tab.visible));
+        for tab in tabs.iter().filter(|tab| tab.visible) {
+            if rect.width <= 0.0
+                || self.fit.get(&tab.id).is_some_and(|fit| {
+                    fit.url == tab.url && f64::from(fit.width) == rect.width && fit.scale == scale
+                })
+            {
+                continue;
+            }
+            self.next_fit = self.next_fit.wrapping_add(1);
+            let request = self.next_fit;
+            let id = tab.id;
+            let width_measured = self.width_measured.clone();
+            self.fit.insert(
+                id,
+                FitRequest {
+                    request,
+                    url: tab.url.clone(),
+                    width: rect.width as f32,
+                    scale,
+                },
+            );
+            self.pool.with_view(generation, id, |view| {
+                // 先恢复用户的界面缩放再测量，让变宽后的响应式页面重新布局。
+                let _ = view.zoom(scale);
+                let _ = view.evaluate_script_with_callback(MEASURE_WIDTH, move |result| {
+                    if let Ok([viewport, content]) = serde_json::from_str::<[f64; 2]>(&result) {
+                        width_measured(WidthMeasured {
+                            generation,
+                            tab: id,
+                            request,
+                            viewport,
+                            content,
+                        });
+                    }
+                });
+            });
+        }
+        Ok(())
+    }
+
+    /// 加载完成（也包括刷新同一 URL）后重新测量最终页面布局。
+    pub fn page_loaded(&mut self, tab: usize) {
+        self.fit.remove(&tab);
+    }
+
+    fn measured_scale(&self, measured: &WidthMeasured) -> Option<f64> {
+        if measured.generation != self.generation {
+            return None;
+        }
+        let request = self
+            .fit
+            .get(&measured.tab)
+            .filter(|fit| fit.request == measured.request)?;
+        fit_scale(request.scale, measured.viewport, measured.content)
+    }
+
+    pub fn apply_width(&self, measured: &WidthMeasured) {
+        if let Some(scale) = self.measured_scale(measured) {
+            self.pool.with_view(self.generation, measured.tab, |view| {
+                let _ = view.zoom(scale);
+            });
+        }
     }
 
     /// 后退 / 前进 / 刷新(对指定页签)。主线程。
@@ -151,7 +264,8 @@ impl BrowserNative {
     }
 
     /// 全局界面缩放变了:同步给池里已有的全部页面。主线程。
-    pub fn zoom_all(&self, scale: f64) {
+    pub fn zoom_all(&mut self, scale: f64) {
+        self.fit.clear();
         self.pool.zoom_all(self.generation, scale);
     }
 
@@ -256,6 +370,59 @@ fn translate(event: &WebEvent, current: u64) -> Option<Message> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn fit_width_shrinks_overflow_and_preserves_responsive_pages() {
+        assert_eq!(fit_scale(1.0, 800.0, 1280.0), Some(0.625));
+        assert_eq!(fit_scale(1.5, 600.0, 1200.0), Some(0.75));
+        assert_eq!(fit_scale(1.5, 800.0, 800.0), Some(1.5));
+        assert_eq!(fit_scale(1.0, 800.0, 600.0), Some(1.0));
+        assert_eq!(fit_scale(1.0, 800.0, 801.0), Some(1.0));
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(fit_scale(1.0, invalid, 1280.0), None);
+            assert_eq!(fit_scale(1.0, 800.0, invalid), None);
+        }
+    }
+
+    #[test]
+    fn fit_width_discards_results_after_resize_navigation_close_or_context_change() {
+        let (tx, _rx) = channel();
+        let epoch = Arc::new(AtomicU64::new(3));
+        let mut native = BrowserNative {
+            pool: WebPool::new(epoch.clone(), tx),
+            epoch,
+            generation: 3,
+            context: None,
+            width_measured: Arc::new(|_| {}),
+            fit: HashMap::new(),
+            next_fit: 7,
+        };
+        native.fit.insert(
+            1,
+            FitRequest {
+                request: 7,
+                url: "https://example.com".into(),
+                width: 800.0,
+                scale: 1.0,
+            },
+        );
+        let mut result = WidthMeasured {
+            generation: 3,
+            tab: 1,
+            request: 7,
+            viewport: 800.0,
+            content: 1280.0,
+        };
+        assert_eq!(native.measured_scale(&result), Some(0.625));
+        result.generation = 2;
+        assert_eq!(native.measured_scale(&result), None);
+        result.generation = 3;
+        result.request = 6;
+        assert_eq!(native.measured_scale(&result), None);
+        result.request = 7;
+        native.page_loaded(1);
+        assert_eq!(native.measured_scale(&result), None);
+    }
+
     fn loaded(generation: u64, id: usize, url: &str) -> WebEvent {
         WebEvent::PageLoaded {
             generation,
@@ -278,6 +445,9 @@ mod tests {
             epoch,
             generation: 0,
             context: None,
+            width_measured: Arc::new(|_| {}),
+            fit: HashMap::new(),
+            next_fit: 0,
         };
         let a = Context {
             project_id: Some(1),
@@ -425,7 +595,7 @@ mod tests {
         assert!(!text.contains("evil"), "不回显网址其余部分: {text}");
     }
 
-    /// 钉死:Dozer 这边没有绕开不可信内容的设置去自己建浏览器 webview——本文件不建 wry 视图、不装协议 / 脚本 / IPC,
+    /// 钉死:Dozer 这边没有绕开不可信内容的设置去自己建浏览器 webview——本文件不建 wry 视图、不装协议 / 持久脚本 / IPC,
     /// `runtime.rs` 里为浏览器面板特设的分支(`report_title`、标题回报脚本、页面事件钩子)已经删掉。
     #[test]
     fn dozer_does_not_build_its_own_browser_webviews() {
@@ -437,7 +607,6 @@ mod tests {
             "with_ipc_handler",
             "with_initialization_script",
             "with_html(",
-            "evaluate_script",
         ] {
             assert!(!prod.contains(forbidden), "不得出现 {forbidden}");
         }

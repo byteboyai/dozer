@@ -894,6 +894,7 @@ impl App {
                     });
                 }
             }
+            Message::BrowserWidthMeasured(_) => {} // 原生层在 dispatch 中消费。
             Message::BrowserNavigated(id, url) => {
                 let msg = browser::Message::Loaded(id, url);
                 if self.is_home() {

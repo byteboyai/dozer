@@ -2395,6 +2395,14 @@ impl Runner {
         else {
             return;
         };
+        // 宽度测量结果只交给原生层，不进入面板状态机。
+        if let Message::BrowserWidthMeasured(measured) = &message {
+            browser_native.apply_width(measured);
+            return;
+        }
+        if let Message::BrowserNavigated(tab, _) = &message {
+            browser_native.page_loaded(*tab);
+        }
         // 打开/切到预览 tab → 键盘焦点跟去预览(否则 ⌘C 复制的是终端选区)。
         // 浏览器 tab 同理归浏览器(各自独立的 webview 池,焦点不能混)。
         // 新建/切换/落成终端 tab 时把焦点交回窗口,确保光标落在输入框。
