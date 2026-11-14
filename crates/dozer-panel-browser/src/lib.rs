@@ -5,6 +5,7 @@
 
 pub mod adapter;
 mod addr_focus;
+mod autocomplete;
 pub mod bookmarks;
 mod find;
 pub mod i18n;

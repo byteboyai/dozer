@@ -1,6 +1,7 @@
 pub mod agent_context;
 pub mod backfill;
 pub mod bookmarks;
+mod browser_data;
 pub mod code_health;
 pub mod daemon;
 pub mod default_agent_config;

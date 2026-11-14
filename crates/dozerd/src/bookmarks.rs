@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 pub struct BookmarkStore {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
 }
 
 fn now_ms() -> u64 {
@@ -68,6 +68,7 @@ impl BookmarkStore {
                 ON bookmarks(project_id, url) WHERE scope = 'project';",
         )
         .context("建表")?;
+        crate::browser_data::initialize(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })

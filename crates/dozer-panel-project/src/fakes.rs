@@ -611,6 +611,25 @@ impl dozer_services::EditHistoryService for NoopEditHistory {
 
 struct NoopBookmark;
 impl dozer_services::BookmarkService for NoopBookmark {
+    fn list_browser_domains(
+        &self,
+    ) -> dozer_services::BoxFuture<'_, Result<Vec<String>, dozer_services::ServiceError>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn list_browser_history(
+        &self,
+        _project_id: i64,
+    ) -> dozer_services::BoxFuture<'_, Result<Vec<String>, dozer_services::ServiceError>> {
+        Box::pin(async { Ok(vec![]) })
+    }
+    fn record_browser_visit(
+        &self,
+        _project_id: i64,
+        _url: String,
+    ) -> dozer_services::BoxFuture<'_, Result<(), dozer_services::ServiceError>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn list_bookmarks(
         &self,
         _project_id: Option<i64>,

@@ -21,6 +21,9 @@ struct BookmarkState {
     list_error: Option<ServiceError>,
     write_error: Option<ServiceError>,
     calls: Vec<String>,
+    domains: Vec<String>,
+    browser_history: std::collections::HashMap<i64, Vec<String>>,
+    visits: Vec<(i64, String)>,
 }
 
 /// 克隆共享同一份状态。`Default` = 全部成功、列表为空。
@@ -30,6 +33,23 @@ pub(crate) struct FakeBookmark {
 }
 
 impl FakeBookmark {
+    pub(crate) fn with_browser_data(
+        self,
+        domains: Vec<String>,
+        project_id: i64,
+        history: Vec<String>,
+    ) -> Self {
+        {
+            let mut state = self.state.lock().unwrap();
+            state.domains = domains;
+            state.browser_history.insert(project_id, history);
+        }
+        self
+    }
+    pub(crate) fn browser_visits(&self) -> Vec<(i64, String)> {
+        self.state.lock().unwrap().visits.clone()
+    }
+
     pub(crate) fn with_items(self, items: Vec<BookmarkInfo>) -> Self {
         self.state.lock().unwrap().items = items;
         self
@@ -53,6 +73,35 @@ impl FakeBookmark {
 }
 
 impl BookmarkService for FakeBookmark {
+    fn list_browser_domains(
+        &self,
+    ) -> dozer_services::BoxFuture<'_, Result<Vec<String>, dozer_services::ServiceError>> {
+        let domains = self.state.lock().unwrap().domains.clone();
+        Box::pin(async move { Ok(domains) })
+    }
+    fn list_browser_history(
+        &self,
+        project_id: i64,
+    ) -> dozer_services::BoxFuture<'_, Result<Vec<String>, dozer_services::ServiceError>> {
+        let history = self
+            .state
+            .lock()
+            .unwrap()
+            .browser_history
+            .get(&project_id)
+            .cloned()
+            .unwrap_or_default();
+        Box::pin(async move { Ok(history) })
+    }
+    fn record_browser_visit(
+        &self,
+        project_id: i64,
+        url: String,
+    ) -> dozer_services::BoxFuture<'_, Result<(), dozer_services::ServiceError>> {
+        self.state.lock().unwrap().visits.push((project_id, url));
+        Box::pin(async { Ok(()) })
+    }
+
     fn list_bookmarks(
         &self,
         project_id: Option<i64>,

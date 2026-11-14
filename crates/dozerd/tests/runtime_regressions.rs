@@ -133,7 +133,9 @@ fn overloaded_ordinary_request_closes_only_its_connection() {
         .unwrap()
         .block_on(async {
             let mut fixture = Fixture::start().await;
-            let hello = || Request::Hello { protocol: 1 };
+            let hello = || Request::Hello {
+                protocol: dozer_core::protocol::PROTOCOL_VERSION,
+            };
             let mut ordinary = Vec::new();
             for _ in 0..120 {
                 let mut stream = fixture.connect().await;

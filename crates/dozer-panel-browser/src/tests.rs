@@ -164,6 +164,7 @@ async fn update_open_url_clears_error() {
 #[tokio::test]
 async fn update_title_loaded_applies_html_title() {
     let mut state = State {
+        autocomplete: Default::default(),
         requests: Default::default(),
         tabs: Tabs::default(),
         error: None,
@@ -351,6 +352,7 @@ async fn update_bookmark_add_without_active_tab_is_noop() {
     // `State::default()` 现在自带一个 about:blank 标签页,不再是空标签;
     // 要测"无激活 tab 时收藏是 no-op"的守卫分支,显式构造一个空标签状态。
     let mut state = State {
+        autocomplete: Default::default(),
         requests: Default::default(),
         tabs: Tabs::default(),
         error: None,

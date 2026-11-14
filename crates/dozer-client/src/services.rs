@@ -1078,6 +1078,50 @@ impl EditHistoryService for Client {
 }
 
 impl BookmarkService for Client {
+    fn list_browser_domains(&self) -> BoxFuture<'_, Result<Vec<String>, ServiceError>> {
+        Box::pin(async move {
+            match self
+                .roundtrip(&Request::ListBrowserDomains)
+                .await
+                .map_err(into_service_error)?
+            {
+                Reply::BrowserUrls { urls } => Ok(urls),
+                other => Err(into_service_error(anyhow::anyhow!("意外应答: {other:?}"))),
+            }
+        })
+    }
+    fn list_browser_history(
+        &self,
+        project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<String>, ServiceError>> {
+        Box::pin(async move {
+            match self
+                .roundtrip(&Request::ListBrowserHistory { project_id })
+                .await
+                .map_err(into_service_error)?
+            {
+                Reply::BrowserUrls { urls } => Ok(urls),
+                other => Err(into_service_error(anyhow::anyhow!("意外应答: {other:?}"))),
+            }
+        })
+    }
+    fn record_browser_visit(
+        &self,
+        project_id: i64,
+        url: String,
+    ) -> BoxFuture<'_, Result<(), ServiceError>> {
+        Box::pin(async move {
+            match self
+                .roundtrip(&Request::RecordBrowserVisit { project_id, url })
+                .await
+                .map_err(into_service_error)?
+            {
+                Reply::Ok => Ok(()),
+                other => Err(into_service_error(anyhow::anyhow!("意外应答: {other:?}"))),
+            }
+        })
+    }
+
     fn list_bookmarks(
         &self,
         project_id: Option<i64>,
@@ -1982,6 +2026,45 @@ mod edit_history_service_tests {
 
 #[cfg(test)]
 mod bookmark_service_tests {
+    #[tokio::test]
+    async fn browser_data_reads_and_writes_use_service_transport() {
+        let domains = vec!["github.com".to_string()];
+        let sock = serve_once(
+            "browser-domains",
+            Some(Reply::BrowserUrls {
+                urls: domains.clone(),
+            }),
+        );
+        assert_eq!(
+            BookmarkService::list_browser_domains(&Client::new(sock.clone())).await,
+            Ok(domains)
+        );
+        let _ = std::fs::remove_file(sock);
+        let history = vec!["http://localhost:3000/app".to_string()];
+        let sock = serve_once(
+            "browser-history",
+            Some(Reply::BrowserUrls {
+                urls: history.clone(),
+            }),
+        );
+        assert_eq!(
+            BookmarkService::list_browser_history(&Client::new(sock.clone()), 7).await,
+            Ok(history)
+        );
+        let _ = std::fs::remove_file(sock);
+        let sock = serve_once("browser-visit", Some(Reply::Ok));
+        assert_eq!(
+            BookmarkService::record_browser_visit(
+                &Client::new(sock.clone()),
+                7,
+                "https://example.com".into()
+            )
+            .await,
+            Ok(())
+        );
+        let _ = std::fs::remove_file(sock);
+    }
+
     use super::todo_service_tests::serve_once;
     use super::*;
     use dozer_services::{BookmarkService, ServiceErrorKind};

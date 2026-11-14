@@ -2640,13 +2640,15 @@ impl App {
         }
     }
 
-    /// 浏览器查找条打开时网页要多让出的高度(没打开为 0):库的 `find_bar_extra_px(区域 gap)`。
+    /// 浏览器查找条和地址提示区占用的额外高度;与共享库视图使用同一几何。
     pub(crate) fn find_extra_px(state: &browser::State) -> f32 {
-        if state.find_open() {
-            dozer_panel_browser::find_bar_extra_px(crate::theme::region::browser_pane().gap)
+        let gap = crate::theme::region::browser_pane().gap;
+        let find = if state.find_open() {
+            dozer_panel_browser::find_bar_extra_px(gap)
         } else {
             0.0
-        }
+        };
+        find + state.addr_suggestions_extra_px(gap)
     }
 
     /// 首页全局浏览器的查找条额外高度(`home_browser_bounds` 用)。

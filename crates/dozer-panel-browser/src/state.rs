@@ -36,6 +36,7 @@ impl TabHover {
 /// `App` 上)——项目切换靠 `Workspace` 自身生命周期天然隔离,不需要
 /// 手动同步/清空逻辑。
 pub struct State {
+    pub(crate) autocomplete: crate::autocomplete::Autocomplete,
     pub requests: dozer_panel_host::RequestTrackers,
     pub(crate) tabs: Tabs,
     pub(crate) error: Option<dozer_model::LocalizedText>,
@@ -74,6 +75,7 @@ impl State {
     /// "单一初始标签页"语义,不带多余空标签。
     pub fn with_initial_url(url: &str) -> Self {
         let mut s = State {
+            autocomplete: Default::default(),
             requests: Default::default(),
             tabs: Tabs::default(),
             error: None,
@@ -116,6 +118,9 @@ impl State {
             // 焦点刚获得:请求内核下一帧对地址栏做一次全选(见
             // `take_addr_select_all_pending`),让用户单击即选中整条网址。
             self.addr_select_all_pending = true;
+        }
+        if !focused {
+            self.dismiss_addr_suggestions();
         }
         self.tabs.set_addr_focused(focused);
     }

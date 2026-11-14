@@ -49,6 +49,14 @@ pub enum Message {
     /// 字符串)。
     AddrInput(String),
     AddrSubmit,
+    AddressDataLoaded(
+        Option<i64>,
+        Result<Vec<String>, dozer_services::ServiceError>,
+        Result<Vec<String>, dozer_services::ServiceError>,
+    ),
+    AddrSuggestionStep(bool),
+    AddrSuggestionAccept(String),
+    AddrSuggestionsDismiss,
     /// 地址栏被右键:内核拦截,不进 `update`——转发成顶层
     /// `Message::TextInputMenuOpen` 弹出通用输入框右键菜单(见 app.rs)。
     TextInputMenuOpen(adapter::TextInputTarget),
@@ -105,19 +113,36 @@ pub fn update(
         }
         msg = *inner;
     }
-    let emit = state
-        .requests
-        .scope(project_id)
-        .wrap(emit, Message::AsyncResult);
+    let emit = Arc::new(
+        state
+            .requests
+            .scope(project_id)
+            .wrap(emit, Message::AsyncResult),
+    );
+    if matches!(
+        &msg,
+        Message::AddrInput(_) | Message::Loaded(..) | Message::OpenUrl(_)
+    ) {
+        let data_emit = emit.clone();
+        state.ensure_address_data(project_id, service, handle, move |msg| data_emit(msg));
+    }
+    let emit = move |msg| emit(msg);
     match msg {
         Message::AsyncResult(..) => unreachable!("nested async result"),
         Message::OpenUrl(url) => {
             state.error = None;
+            state.dismiss_addr_suggestions();
             state.tabs.open_url(url);
         }
         Message::TitleLoaded(id, title) => state.tabs.apply_title(id, title),
-        Message::Loaded(id, url) => state.tabs.apply_url(id, url),
+        Message::Loaded(id, url) => {
+            if state.tabs.tabs().iter().any(|tab| tab.id == id) {
+                state.record_address(project_id, &url, service, handle);
+                state.tabs.apply_url(id, url);
+            }
+        }
         Message::SelectTab(idx) => {
+            state.dismiss_addr_suggestions();
             state.tabs.select(idx);
             state.find_forget_result();
         }
@@ -132,6 +157,7 @@ pub fn update(
         // `Message::Browser(Nav(..))` 执行,这里不碰状态(no-op)。
         Message::Nav(_) => {}
         Message::CloseTab(idx) => {
+            state.dismiss_addr_suggestions();
             state.close_tab(idx);
             state.find_forget_result();
         }
@@ -142,17 +168,43 @@ pub fn update(
             // 整体悬停)。
             state.set_tab_tooltip(idx, hovered);
         }
-        Message::AddrInput(s) => state.tabs.set_addr_buffer(s),
-        Message::AddrSubmit => match state.tabs.addr_submit() {
-            Ok(Some(url)) => {
-                // 地址栏提交:在当前激活 tab 打开(复用 tab),不新开——
-                // 新建走 "+" 按钮(`OpenUrl`)。原实现 recurse 进
-                // `Message::OpenUrl` 会新开 tab,这里是行为变更,见计划。
-                state.tabs.navigate_active(url);
+        Message::AddressDataLoaded(scope, domains, history) => {
+            state.apply_address_data(scope, domains, history)
+        }
+        Message::AddrSuggestionStep(backwards) => state.step_addr_suggestion(backwards),
+        Message::AddrSuggestionsDismiss => state.dismiss_addr_suggestions(),
+        Message::AddrSuggestionAccept(url) => {
+            state.tabs.set_addr_buffer(url.clone());
+            state.tabs.navigate_active(url);
+            state.dismiss_addr_suggestions();
+            state.error = None;
+        }
+        Message::AddrInput(s) => {
+            state.tabs.set_addr_buffer(s);
+            state.error = None;
+            state.suggest_addresses();
+        }
+        Message::AddrSubmit => {
+            if let Some(url) = state
+                .autocomplete
+                .selected
+                .and_then(|i| state.autocomplete.suggestions.get(i))
+                .cloned()
+            {
+                state.tabs.set_addr_buffer(url);
             }
-            Ok(None) => {}
-            Err(message) => state.error = Some(message),
-        },
+            state.dismiss_addr_suggestions();
+            match state.tabs.addr_submit() {
+                Ok(Some(url)) => {
+                    // 地址栏提交:在当前激活 tab 打开(复用 tab),不新开——
+                    // 新建走 "+" 按钮(`OpenUrl`)。原实现 recurse 进
+                    // `Message::OpenUrl` 会新开 tab,这里是行为变更,见计划。
+                    state.tabs.navigate_active(url);
+                }
+                Ok(None) => {}
+                Err(message) => state.error = Some(message),
+            }
+        }
 
         Message::StarClick => {
             state.error = None;

@@ -16,6 +16,9 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::AddBookmark { .. }
             | Request::RemoveBookmark { .. }
             | Request::ListBookmarks { .. }
+            | Request::ListBrowserDomains
+            | Request::ListBrowserHistory { .. }
+            | Request::RecordBrowserVisit { .. }
             | Request::GetLocale { .. }
             | Request::SetLocale { .. }
             | Request::SaveCodeHealthReport { .. }
@@ -167,6 +170,28 @@ pub(crate) fn handle(
                 message: format!("列收藏失败: {e}"),
             },
         },
+        Request::ListBrowserDomains => match bookmarks.list_browser_domains() {
+            Ok(urls) => Reply::BrowserUrls { urls },
+            Err(e) => Reply::Error {
+                message: format!("读取常用域名失败: {e}"),
+            },
+        },
+        Request::ListBrowserHistory { project_id } => {
+            match bookmarks.list_browser_history(project_id) {
+                Ok(urls) => Reply::BrowserUrls { urls },
+                Err(e) => Reply::Error {
+                    message: format!("读取浏览历史失败: {e}"),
+                },
+            }
+        }
+        Request::RecordBrowserVisit { project_id, url } => {
+            match bookmarks.record_browser_visit(project_id, &url) {
+                Ok(()) => Reply::Ok,
+                Err(e) => Reply::Error {
+                    message: format!("保存浏览历史失败: {e}"),
+                },
+            }
+        }
         Request::GetLocale => Reply::Locale {
             snapshot: locale.get(),
         },

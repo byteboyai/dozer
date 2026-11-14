@@ -19,7 +19,7 @@ pub use dozer_model::{
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
 /// 莫名其妙的反序列化失败。只在协议帧形状变化(加/改变体、改字段语义)
 /// 时递增;纯加字段且带 serde default 的兼容变更不必递增。
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -164,6 +164,15 @@ pub enum Request {
     /// 列出"全局 + 指定项目"的收藏合集;`project_id: None` 时只返回全局。
     ListBookmarks {
         project_id: Option<i64>,
+    },
+    /// 全局常用域名，与项目无关。
+    ListBrowserDomains,
+    ListBrowserHistory {
+        project_id: i64,
+    },
+    RecordBrowserVisit {
+        project_id: i64,
+        url: String,
     },
     /// 保存一次代码健康度扫描的落盘结果（最新一份 + 历史快照）。
     SaveCodeHealthReport {
@@ -649,6 +658,9 @@ pub enum Reply {
     Bookmarks {
         bookmarks: Vec<BookmarkInfo>,
     },
+    BrowserUrls {
+        urls: Vec<String>,
+    },
     /// `GetCodeHealthReport` 应答。`None` = 这个项目还没扫描过。
     CodeHealthReport {
         report: Option<CodeHealthReportInfo>,
@@ -876,7 +888,10 @@ mod tests {
         };
         let line = encode_line(&req);
         assert!(line.contains("\"type\":\"hello\""), "{line}");
-        assert!(line.contains("\"protocol\":1"), "{line}");
+        assert!(
+            line.contains(&format!("\"protocol\":{PROTOCOL_VERSION}")),
+            "{line}"
+        );
         assert_eq!(decode_line::<Request>(&line).unwrap(), req);
 
         let reply = Reply::Hello {
@@ -2625,5 +2640,33 @@ mod bounded_encoding_tests {
         assert_eq!(encode_line_bounded(&request, line.len()).unwrap(), line);
         assert!(encode_line_bounded(&request, line.len() - 1).is_err());
         assert!(encode_line_bounded(&"\0".repeat(1024), 1024).is_err());
+    }
+}
+
+#[cfg(test)]
+mod browser_data_tests {
+    use super::*;
+    #[test]
+    fn browser_data_frames_keep_project_identity() {
+        for request in [
+            Request::ListBrowserDomains,
+            Request::ListBrowserHistory { project_id: 7 },
+            Request::RecordBrowserVisit {
+                project_id: 9,
+                url: "http://localhost:3000/app".into(),
+            },
+        ] {
+            assert_eq!(
+                decode_line::<Request>(encode_line(&request).trim()).unwrap(),
+                request
+            );
+        }
+        let reply = Reply::BrowserUrls {
+            urls: vec!["github.com".into()],
+        };
+        assert_eq!(
+            decode_line::<Reply>(encode_line(&reply).trim()).unwrap(),
+            reply
+        );
     }
 }

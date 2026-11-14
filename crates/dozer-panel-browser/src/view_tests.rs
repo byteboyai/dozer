@@ -178,3 +178,31 @@ fn view_builds_with_the_find_bar_in_every_state() {
         assert_eq!(display.tab_divider_calls.get(), 1);
     }
 }
+
+#[test]
+fn view_builds_with_suggestions_and_find_bar_together() {
+    let display = FakeDisplay::default();
+    let mut state = state_with(true);
+    state.set_addr_focused(true);
+    state.autocomplete.domains = vec!["baidu.com".into(), "bilibili.com".into()];
+    state.tabs.set_addr_buffer("b".into());
+    state.suggest_addresses();
+    state.step_addr_suggestion(false);
+    state.find_open_bar();
+    let count = state.autocomplete.suggestions.len();
+    assert!(count > 0);
+    assert_eq!(
+        state.addr_suggestions_extra_px(2.0),
+        count as f32 * State::addr_suggestion_row_px() + 2.0
+    );
+    let _el = view(
+        &display,
+        &state,
+        Some(7),
+        0.7,
+        Length::Fill,
+        Border::default(),
+        false,
+    );
+    assert_eq!(display.bookmarks_divider_calls.get(), 1);
+}

@@ -923,6 +923,41 @@ impl Runner {
             return false;
         }
 
+        // Keep autocomplete navigation ahead of the native text-input pass-through.
+        if app.browser_addr_focused()
+            && app
+                .active_browser_state()
+                .is_some_and(|state| state.addr_suggestions_open())
+            && !modifiers.super_key()
+            && !modifiers.control_key()
+            && !modifiers.alt_key()
+            && let WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic: false,
+                ..
+            } = event
+            && key.state == ElementState::Pressed
+        {
+            use winit::keyboard::{Key, NamedKey};
+            let action = match key.logical_key {
+                Key::Named(NamedKey::ArrowDown) => {
+                    Some(extensions::browser::Message::AddrSuggestionStep(false))
+                }
+                Key::Named(NamedKey::ArrowUp) => {
+                    Some(extensions::browser::Message::AddrSuggestionStep(true))
+                }
+                Key::Named(NamedKey::Escape) => {
+                    Some(extensions::browser::Message::AddrSuggestionsDismiss)
+                }
+                _ => None,
+            };
+            if let Some(action) = action {
+                app.update(Message::Browser(action));
+                window.request_redraw();
+                return true;
+            }
+        }
+
         // Files 搜索框(Stage 2)/ 浏览器地址栏(Stage 3)/ Todo 搜索框、
         // 新增任务框、首页项目搜索框(Stage 4),都已迁移到 iced 原生
         // text_input/text_editor 且每帧查真实焦点 / SSH·Database 连接

@@ -490,6 +490,48 @@ pub fn view<'a>(
 
     let mut content = column![tab_bar, display.tab_divider(), addr_row].spacing(region.gap);
 
+    if state.addr_suggestions_open() {
+        let mut suggestions = column![];
+        for (idx, url) in state.autocomplete.suggestions.iter().enumerate() {
+            let selected = state.autocomplete.selected == Some(idx);
+            // Select on mouse-down: the input loses focus during this event and
+            // the next frame removes the list before a mouse-up could arrive.
+            suggestions = suggestions.push(
+                MouseArea::new(
+                    container(text(url.clone()).size(byteui::theme::font::body()))
+                        .width(Length::Fill)
+                        .height(Length::Fixed(State::addr_suggestion_row_px()))
+                        .align_y(iced_widget::core::alignment::Vertical::Center)
+                        .padding([4, 8])
+                        .style(move |_| {
+                            let colors = byteui::theme::color::current();
+                            container::Style {
+                                background: Some(colors.term_bg.into()),
+                                text_color: Some(if selected { colors.gold } else { colors.cream }),
+                                border: Border {
+                                    color: if selected { colors.gold } else { colors.border },
+                                    width: 1.0,
+                                    radius: 2.0.into(),
+                                },
+                                ..container::Style::default()
+                            }
+                        }),
+                )
+                .on_press(Message::AddrSuggestionAccept(url.clone()))
+                .interaction(iced_widget::core::mouse::Interaction::Pointer),
+            );
+        }
+        // Align with the input, after the three navigation buttons and row spacing.
+        content = content.push(
+            container(suggestions).width(Length::Fill).padding(
+                iced_widget::core::padding::left(
+                    byteui::theme::geometry::tab_button_size() * 3.0 + 4.0,
+                )
+                .right(byteui::theme::geometry::tab_button_size() + 4.0),
+            ),
+        );
+    }
+
     if state.find_open() {
         content = content.push(find_bar(state, locale, lh_factor));
     }

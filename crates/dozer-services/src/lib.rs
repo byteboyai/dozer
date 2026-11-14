@@ -409,8 +409,19 @@ pub trait EditHistoryService: Send + Sync {
     ) -> BoxFuture<'_, Result<MutationOutcome, ServiceError>>;
 }
 
-/// 浏览器收藏夹的读写。参数按值传。
+/// 浏览器收藏夹、全局常用域名和项目访问历史。参数按值传。
 pub trait BookmarkService: Send + Sync {
+    fn list_browser_domains(&self) -> BoxFuture<'_, Result<Vec<String>, ServiceError>>;
+    fn list_browser_history(
+        &self,
+        project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<String>, ServiceError>>;
+    fn record_browser_visit(
+        &self,
+        project_id: i64,
+        url: String,
+    ) -> BoxFuture<'_, Result<(), ServiceError>>;
+
     fn list_bookmarks(
         &self,
         project_id: Option<i64>,
@@ -1281,6 +1292,23 @@ mod tests {
     struct MemBookmark(Result<Vec<BookmarkInfo>, ServiceError>);
 
     impl BookmarkService for MemBookmark {
+        fn list_browser_domains(&self) -> BoxFuture<'_, Result<Vec<String>, ServiceError>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+        fn list_browser_history(
+            &self,
+            _project_id: i64,
+        ) -> BoxFuture<'_, Result<Vec<String>, ServiceError>> {
+            Box::pin(async { Ok(vec![]) })
+        }
+        fn record_browser_visit(
+            &self,
+            _project_id: i64,
+            _url: String,
+        ) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { Ok(()) })
+        }
+
         fn list_bookmarks(
             &self,
             _p: Option<i64>,
