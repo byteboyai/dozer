@@ -41,11 +41,16 @@ pub fn view<'a>(
     Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
 ) {
     // ---- header（挂在左栏，同 Project/Files 面板"头在列表侧"的既有惯例） ----
-    // 内边距对齐文件树面板(body 用 `project_pane` region 的 `padding` 把头
-    // 及其自带分割线整体内缩):不再用 `[20,20]` 额外撑高头部、也不让分割线
-    // 被大 padding 顶下去,与文件面板头部高度/分割线位置一致。
+    // 横向沿用面板内边距；顶部与右侧 tab 行的居中留白一致。
+    // panel_head 自带的 4px 线前间距对应 tab 行下半部的 4px 留白，
+    // 不能再叠加 project_pane 的顶部 padding，否则左侧分割线会偏低。
+    let header_top =
+        (crate::adapter::top_row_inner_h_px() - byteui::theme::geometry::tab_button_size()) / 2.0;
     let header = container(app.panel_head(icons::IconKind::ListTodo, t(app, "title", "Todo")))
-        .padding(app.header_padding());
+        .padding(Padding {
+            top: header_top,
+            ..app.header_padding()
+        });
 
     // ---- 左栏 pane：header + 分类导航 + 底部「清空列表」栏 ----
     // 去掉按任务状态分类的列表(全部/待办/进行中/已完成),只保留下方的
