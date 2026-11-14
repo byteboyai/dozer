@@ -700,6 +700,9 @@ pub fn update(
                     Err(_) => None,
                 };
                 state.detail = Some(result);
+                // 预选也必须走 SelectFile 的异步内容加载流程，否则只有
+                // selected_file 而没有读取任务，diff 会永久停在加载占位。
+                return state.selected_file.clone().map(Message::SelectFile);
             }
             // 否则:项目已切换,或用户点了别的提交——这份结果过期了,丢弃。
             None
@@ -2543,7 +2546,7 @@ mod tests {
                 },
             ],
         };
-        update(
+        let next = update(
             &mut state,
             Message::DetailLoaded(repo_path, oid, Ok(detail)),
             &handle,
@@ -2553,6 +2556,54 @@ mod tests {
             state.selected_file.as_deref(),
             Some("a.rs"),
             "detail 落地后应预选第一个改动文件"
+        );
+        assert!(matches!(next, Some(Message::SelectFile(path)) if path == "a.rs"));
+    }
+
+    #[tokio::test]
+    async fn selecting_commit_loads_first_file_diff_without_an_extra_click() {
+        use bytegit::testutil::TempRepo;
+        let repo = TempRepo::new();
+        repo.commit_file("a.txt", "before\n", "initial");
+        let commit = repo.commit_file("a.txt", "after\n", "modify");
+        let mut state = State {
+            cache: Some(snapshot_at(repo.path(), 10)),
+            ..State::default()
+        };
+        let handle = tokio::runtime::Handle::current();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let emit = move |msg| {
+            tx.send(msg).unwrap();
+        };
+        update(
+            &mut state,
+            Message::SelectCommit(commit),
+            &handle,
+            emit.clone(),
+        );
+        let detail = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(&detail, Message::DetailLoaded(_, _, Ok(_))));
+        let next =
+            update(&mut state, detail, &handle, emit.clone()).expect("预选文件必须触发内容加载");
+        update(&mut state, next, &handle, emit.clone());
+        let content = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(&content, Message::DiffContentLoaded(_, _, Ok(_))));
+        update(&mut state, content, &handle, emit);
+        let loaded = state.loaded_diff.as_ref().expect("diff 应加载完成");
+        assert_eq!(loaded.commit, commit);
+        assert_eq!(loaded.path, "a.txt");
+        assert_eq!(
+            loaded.content,
+            DiffBlobContent::Text {
+                old_text: "before\n".into(),
+                new_text: "after\n".into(),
+            }
         );
     }
 
