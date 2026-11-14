@@ -68,11 +68,10 @@ impl MenuItem<Message> {
 /// - 无首尾分隔线、无连续分隔线;
 /// - 为空时返回空 `Vec`(调用方据此不弹菜单)。
 ///
-/// 结构(与迁移前一致):
-/// - 顶部:文件/目录共有的"添加到 Agent 上下文";目录再加搜索/新建文件/
-///   新建文件夹;git 仓库里的文件加回滚/历史。
+/// 结构:
+/// - 顶部:目录的搜索/新建文件/新建文件夹;git 仓库里的文件加回滚/历史。
 /// - 中间:复制恒在;目录加粘贴;非根目标加删除/重命名。
-/// - 底部:复制名称/相对路径/绝对路径、用外部软件打开、从磁盘重新加载。
+/// - 底部:发送给 Agent、复制名称/相对路径/绝对路径、用外部软件打开、从磁盘重新加载。
 pub fn context_menu_items(
     params: FileContextMenuParams,
     caps: &FilesCapabilities,
@@ -107,15 +106,8 @@ pub fn context_menu_items(
         None => t("menu.open_with_external", "Open with external app", locale),
     };
 
-    // 顶部操作组:文件夹=Agent/搜索/新建;文件=Agent/回滚/历史。
+    // 顶部操作组:文件夹=搜索/新建;文件=回滚/历史。
     let mut top: Vec<MenuItem<Message>> = Vec::new();
-    if caps.send_to_agent {
-        top.push(MenuItem::entry(
-            Some(IconKind::MessageSquare),
-            t("menu.add_to_agent_context", "Add to Agent context", locale),
-            Message::SendToAgentContext(target.clone(), is_dir),
-        ));
-    }
     if is_dir {
         if caps.search {
             top.push(MenuItem::entry(
@@ -182,7 +174,15 @@ pub fn context_menu_items(
     } else {
         t("menu.copy_file_name", "Copy file name", locale)
     };
-    let bottom: Vec<MenuItem<Message>> = vec![
+    let mut bottom: Vec<MenuItem<Message>> = Vec::new();
+    if caps.send_to_agent {
+        bottom.push(MenuItem::entry(
+            None,
+            t("menu.add_to_agent_context", "Send to Agent", locale),
+            Message::SendToAgentContext(target.clone(), is_dir),
+        ));
+    }
+    bottom.extend([
         MenuItem::entry(
             None,
             &name_label,
@@ -208,7 +208,7 @@ pub fn context_menu_items(
             t("menu.reload_from_disk", "Reload from disk", locale),
             Message::ReloadFromDisk,
         ),
-    ];
+    ]);
 
     let mut items = top;
     if !items.is_empty() {
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn with_all_capabilities_off_no_gated_entry_appears() {
         let config = ExternalAppsConfig::default();
-        let gated_labels = ["Add to Agent context", "Roll back", "History", "Search"];
+        let gated_labels = ["Send to Agent", "Roll back", "History", "Search"];
         for (is_dir, is_root, has_clipboard, is_git_repo) in all_combinations() {
             let target = Path::new("/proj/a.txt");
             let items = context_menu_items(
@@ -352,17 +352,15 @@ mod tests {
         }
     }
 
-    /// 全能力下的标签序列必须与迁移前一致。这里是逐组内联的黄金值 ——
-    /// 在 Dozer 原实现上抓取后写死,改动菜单结构时此测试会明确失败。
+    /// 全能力下的菜单顺序；发送给 Agent 紧邻复制名称之前。
     #[test]
-    fn with_all_capabilities_on_matches_the_legacy_menu() {
+    fn with_all_capabilities_on_matches_the_menu_order() {
         let config = ExternalAppsConfig::default();
         type Case = ((bool, bool, bool, bool), Vec<&'static str>);
         let cases: Vec<Case> = vec![
             (
                 (true, false, false, false),
                 vec![
-                    "Add to Agent context",
                     "Search",
                     "New file",
                     "New folder",
@@ -370,6 +368,7 @@ mod tests {
                     "Paste",
                     "Delete",
                     "Rename",
+                    "Send to Agent",
                     "Copy folder name",
                     "Copy relative path",
                     "Copy absolute path",
@@ -380,7 +379,6 @@ mod tests {
             (
                 (true, false, true, false),
                 vec![
-                    "Add to Agent context",
                     "Search",
                     "New file",
                     "New folder",
@@ -388,6 +386,7 @@ mod tests {
                     "Paste",
                     "Delete",
                     "Rename",
+                    "Send to Agent",
                     "Copy folder name",
                     "Copy relative path",
                     "Copy absolute path",
@@ -398,12 +397,12 @@ mod tests {
             (
                 (true, true, false, true),
                 vec![
-                    "Add to Agent context",
                     "Search",
                     "New file",
                     "New folder",
                     "Copy",
                     "Paste",
+                    "Send to Agent",
                     "Copy folder name",
                     "Copy relative path",
                     "Copy absolute path",
@@ -414,10 +413,10 @@ mod tests {
             (
                 (false, false, false, false),
                 vec![
-                    "Add to Agent context",
                     "Copy",
                     "Delete",
                     "Rename",
+                    "Send to Agent",
                     "Copy file name",
                     "Copy relative path",
                     "Copy absolute path",
@@ -428,12 +427,12 @@ mod tests {
             (
                 (false, false, true, true),
                 vec![
-                    "Add to Agent context",
                     "Roll back",
                     "History",
                     "Copy",
                     "Delete",
                     "Rename",
+                    "Send to Agent",
                     "Copy file name",
                     "Copy relative path",
                     "Copy absolute path",
@@ -555,7 +554,7 @@ mod tests {
 
 /// 预览标签页右键菜单。只在 `caps.preview_tabs` 为真时有意义(调用方据此
 /// 决定是否产生 `TabContextMenuOpen`);文件历史的条目再受
-/// `caps.file_history` 门控。
+/// `caps.file_history` 门控，发送给 Agent 受 `caps.send_to_agent` 门控。
 pub fn tab_context_menu_items(
     kind: PreviewKind,
     path: &Path,
@@ -599,6 +598,14 @@ pub fn tab_context_menu_items(
     if !top.is_empty() {
         items.extend(top);
         items.push(MenuItem::Separator);
+    }
+
+    if caps.send_to_agent {
+        items.push(MenuItem::entry(
+            None,
+            t("menu.add_to_agent_context", "Send to Agent", locale),
+            Message::SendToAgentContext(target.clone(), false),
+        ));
     }
 
     items.extend([

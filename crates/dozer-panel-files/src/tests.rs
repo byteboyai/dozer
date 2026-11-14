@@ -2513,8 +2513,7 @@ mod tests {
             &FilesCapabilities::all(),
             "en",
         );
-        // 文件夹菜单:顶部组(添加到 Agent 上下文/搜索/新建)紧贴,组前无分隔线
-        // ——第一项应是「添加到 Agent 上下文」之后的「搜索」。
+        // 文件夹菜单顶部组(搜索/新建)前无分隔线。
         let first_after_agent = items.iter().find(|i| {
             !matches!(
                 i,
@@ -2629,9 +2628,8 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn context_menu_items_file_starts_with_agent_item_not_separator() {
-        // 非 git 文件顶部组只剩「添加到 Agent 上下文」(无回滚/历史),组前
-        // 分隔线不应悬空——第一项应是该条目,而非分隔线。
+    fn context_menu_items_file_starts_with_copy_not_separator() {
+        // 非 git 文件没有顶部组；第一项应为复制，不能留下悬空分隔线。
         let items = context_menu_items(
             FileContextMenuParams {
                 target: Path::new("/proj/src/main.rs"),
@@ -2648,11 +2646,11 @@ mod tests {
             matches!(
                 items.first(),
                 Some(crate::menu::MenuItem::Entry {
-                    msg: Message::SendToAgentContext(..),
+                    msg: Message::Copy(..),
                     ..
                 })
             ),
-            "非 git 文件菜单第一项应为「添加到 Agent 上下文」而非分隔线"
+            "非 git 文件菜单第一项应为「复制」而非分隔线"
         );
     }
 

@@ -12,7 +12,7 @@
   "agent.ref_dir": "请将 {relative_path}/ 目录纳入你的工作上下文。",
   "agent.ref_file": "请将 {relative_path} 文件纳入你的工作上下文。",
   "agent.ref_selection": "参考 {relative_path}:{sl}:{sc}-{el}:{ec} 这段内容:\n\n{selected_text}",
-  "menu.add_to_agent_context": "添加到 Agent 上下文",
+  "menu.add_to_agent_context": "发送给Agent",
   "menu.search": "搜索",
   "menu.new_file": "新建文件",
   "menu.new_folder": "新建文件夹",

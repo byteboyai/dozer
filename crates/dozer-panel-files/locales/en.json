@@ -12,7 +12,7 @@
   "agent.ref_dir": "Include directory {relative_path}/ in your working context.",
   "agent.ref_file": "Include file {relative_path} in your working context.",
   "agent.ref_selection": "Refer to {relative_path}:{sl}:{sc}-{el}:{ec} this content:\n\n{selected_text}",
-  "menu.add_to_agent_context": "Add to Agent context",
+  "menu.add_to_agent_context": "Send to Agent",
   "menu.search": "Search",
   "menu.new_file": "New file",
   "menu.new_folder": "New folder",
