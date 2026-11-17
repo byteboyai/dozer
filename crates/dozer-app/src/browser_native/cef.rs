@@ -236,6 +236,11 @@ impl CefBackend {
         self.window_height = logical.height;
         self.current = Some(context);
 
+        // Do not start CEF (and its 3-5 helper processes) while the browser panel
+        // has no tabs. The runtime is initialized on the first real surface.
+        if self.runtime.is_none() && specs.is_empty() {
+            return Ok(());
+        }
         if self.runtime.is_none() && self.init_error.is_none() {
             if let Err(error) = self.initialize() {
                 self.init_error = Some(error.clone());

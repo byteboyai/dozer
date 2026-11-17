@@ -1,6 +1,6 @@
 [package]
 name = "dozer-app"
-version = "0.5.325"
+version = "0.5.326"
 edition.workspace = true
 
 [[bin]]
