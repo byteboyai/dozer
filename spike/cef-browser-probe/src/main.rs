@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use bytehost_browser_cef::core::{
     BrowserEvent, EventEnvelope, ProfileScope, TabId, TargetId, TargetIdentity,
 };
+use bytehost_browser_cef::profile::profile_paths;
 use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig, DevToolsResult};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -259,11 +260,16 @@ impl App {
     }
 
     fn shutdown(&mut self) {
-        // CloseBrowser on a windowed CEF child requests the parent's standard
-        // close notification. Winit's CloseRequested deliberately defers that
-        // destruction. Tear down its native hierarchy before waiting for CEF's
-        // OnBeforeClose; keeping this Window alive made every drain time out.
-        drop(self.window.take());
+        // CloseBrowser on a windowed CEF child asks the host to close the
+        // top-level window. Winit defers CloseRequested, so the run loop has
+        // already ended when we get here; drop the window inside an explicit
+        // autorelease pool so the released CEF child view actually deallocs and
+        // CEF delivers WindowDestroyed/OnBeforeClose.
+        let window = self.window.take();
+        #[cfg(target_os = "macos")]
+        objc2::rc::autoreleasepool(|_| drop(window));
+        #[cfg(not(target_os = "macos"))]
+        drop(window);
         if let Some(runtime) = self.runtime.take() {
             self.report
                 .record("shutdown_drain_start", serde_json::json!({}));
@@ -394,6 +400,15 @@ impl ApplicationHandler<UserEvent> for App {
             .map(PathBuf::from)
             .unwrap_or_else(|| std::env::temp_dir().join("dozer-cef-probe-profile"));
         let _ = std::fs::create_dir_all(&data_root);
+        // PROBE_SCOPE=project:<key> exercises a project request context (the
+        // Dozer GUI path); the default Global scope keeps older fixtures intact.
+        let scope = match std::env::var("PROBE_SCOPE") {
+            Ok(value) => match value.strip_prefix("project:") {
+                Some(key) => ProfileScope::project(key).expect("PROBE_SCOPE project key"),
+                None => ProfileScope::Global,
+            },
+            Err(_) => ProfileScope::Global,
+        };
         let scheduler = {
             let pump = self.pump.clone();
             let proxy = self.proxy.clone();
@@ -427,7 +442,7 @@ impl ApplicationHandler<UserEvent> for App {
                 return;
             }
         };
-        let profile = data_root.join("browser/cef/profiles/global");
+        let profile = profile_paths(&data_root, &scope).root;
         self.report.record(
             "initialize",
             serde_json::json!({
@@ -435,6 +450,7 @@ impl ApplicationHandler<UserEvent> for App {
                 "provider": runtime.provider_version().as_str(),
                 "session": runtime.session().as_str(),
                 "profile": profile,
+                "scope": scope.storage_segment(),
                 "sandbox": std::env::var("PROBE_NO_SANDBOX").is_err(),
                 "external_message_pump": 1,
             }),
@@ -442,7 +458,7 @@ impl ApplicationHandler<UserEvent> for App {
 
         let url = std::env::var("PROBE_URL").unwrap_or_else(|_| "about:blank".into());
         let tab = TabId::new("tab-1").expect("tab id");
-        match runtime.create_target(parent, ProfileScope::Global, tab, &url) {
+        match runtime.create_target(parent, scope, tab, &url) {
             Ok(target) => {
                 self.report.record(
                     "create_target",

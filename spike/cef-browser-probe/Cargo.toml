@@ -23,3 +23,9 @@ path = "src/main.rs"
 [[bin]]
 name = "cef-browser-probe-helper"
 path = "src/helper.rs"
+
+# Shutdown needs an explicit autorelease pool: the run loop has already ended
+# when the host drops the window, so AppKit would otherwise never drain the
+# released CEF child view and OnBeforeClose never arrives.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"

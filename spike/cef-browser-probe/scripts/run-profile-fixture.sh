@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # T3 profile fixture: two processes on profile A, then one on profile B.
 #
-# Usage: scripts/run-profile-fixture.sh [--mock-keychain]
+# Usage: scripts/run-profile-fixture.sh [--mock-keychain] [--scope project:<key>]
+#
+# --scope project:<key> runs the fixture in a project request context instead of
+# Global. Both must persist identically; CEF only accepts scope roots that are a
+# direct child of the profiles root.
 #
 # Proves (or fails loudly on):
 #   - persistent + session cookies survive a process restart;
@@ -12,9 +16,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXTRA=()
-if [[ "${1:-}" == "--mock-keychain" ]]; then
-  EXTRA=(--mock-keychain)
-fi
+SCOPE_ENV=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mock-keychain) EXTRA=(--mock-keychain); shift ;;
+    --scope) SCOPE_ENV=("PROBE_SCOPE=$2"); shift 2 ;;
+    *) echo "error: unknown option: $1" >&2; exit 1 ;;
+  esac
+done
 
 BASE="${PROBE_FIXTURE_OUT:-$(mktemp -d /tmp/dozer-cef-profile.XXXXXX)}"
 PROFILE_A="$BASE/profile-a"
@@ -30,7 +39,7 @@ run_case() {
   PROBE_URL="$url" \
   PROBE_EXIT_AFTER_MS="${PROBE_EXIT_AFTER_MS:-6000}" \
   PROBE_JS="$JS" \
-    bash "$ROOT/scripts/run-probe.sh" "${EXTRA[@]}" >"$BASE/$name.log" 2>&1
+    env "${SCOPE_ENV[@]}" bash "$ROOT/scripts/run-probe.sh" "${EXTRA[@]}" >"$BASE/$name.log" 2>&1
 }
 
 run_case run1 "$PROFILE_A" "http://127.0.0.1:8123/main.html?set=1"
