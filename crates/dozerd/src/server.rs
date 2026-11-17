@@ -419,6 +419,7 @@ struct ConnectionContext {
     stores: Stores,
     preview_contexts: Arc<PreviewContextStore>,
     preview_commands: Arc<crate::preview_commands::PreviewCommandBus>,
+    browser_commands: Arc<crate::browser_commands::BrowserCommandBus>,
     ide_bridge: Arc<IdeBridgeRegistry>,
     in_flight: crate::task_poller::InFlight,
     draining: Arc<AtomicBool>,
@@ -526,6 +527,7 @@ pub async fn serve_with_startup(
     } = stores;
     let preview_contexts = Arc::new(PreviewContextStore::new());
     let preview_commands = Arc::new(crate::preview_commands::PreviewCommandBus::new());
+    let browser_commands = Arc::new(crate::browser_commands::BrowserCommandBus::default());
     // 清扫是同步阻塞 IO(遍历目录+读文件),挪到阻塞线程池执行,不卡住
     // 当前 executor 线程——`serve()` 起监听前先等它跑完,保证不会跟紧接着
     // 写的新锁文件产生"锁文件刚写就被当陈旧清掉"的竞态。
@@ -577,6 +579,7 @@ pub async fn serve_with_startup(
         stores: stores.clone(),
         preview_contexts,
         preview_commands,
+        browser_commands,
         ide_bridge: ide_bridge.clone(),
         in_flight,
         draining,
@@ -859,6 +862,7 @@ async fn handle_conn(
         stores,
         preview_contexts,
         preview_commands,
+        browser_commands,
         ide_bridge,
         in_flight,
         draining,
@@ -1129,6 +1133,36 @@ async fn handle_conn(
                         Request::StartTodoExecution{id,human_reply,idempotency_key}=>{
                             let stores=request_stores.clone();let flight=in_flight.clone();let service=summary_service.clone();let runtime=tokio::runtime::Handle::current();
                             await_rpc(operation_deadline,dozer_services::blocking::run(move||Ok(runtime.block_on(start_todo_execution(&flight,&stores.executions,&stores.todos,&stores.session_summaries,&stores.transcripts,&stores.projects,id,human_reply,idempotency_key,&service))))).await.unwrap_or_else(|error|Reply::Error{message:error.to_string()})
+                        }
+                        Request::TakePendingBrowserCommands { project_id } => Reply::PendingBrowserCommands {
+                            commands: browser_commands.take(project_id),
+                        },
+                        Request::ReportBrowserCommandOutcome { outcome } => {
+                            if browser_commands.report(outcome) { Reply::Ok }
+                            else { Reply::Error { message: "Browser request expired or does not belong to this project".into() } }
+                        },
+                        Request::RunBrowserCommand { command } => {
+                            // The GUI reply needs its own RPC; do not hold a worker while awaiting it.
+                            drop(_permit);
+                            use dozer_core::browser_use::{BrowserOutcome, COMMAND_TIMEOUT_MS};
+                            let request_id = command.request_id.clone();
+                            match browser_commands.enqueue(command.clone()) {
+                                Err(message) => Reply::BrowserCommandResult {
+                                    outcome: BrowserOutcome::error(&command, "rejected", &message),
+                                },
+                                Ok(rx) => {
+                                    let outcome = match tokio::time::timeout(
+                                        std::time::Duration::from_millis(COMMAND_TIMEOUT_MS), rx
+                                    ).await {
+                                        Ok(Ok(outcome)) => outcome,
+                                        _ => {
+                                            browser_commands.forget(&request_id);
+                                            BrowserOutcome::error(&command, "timeout", "Browser did not complete in time; an already dispatched action may have executed. Observe before retrying.")
+                                        }
+                                    };
+                                    Reply::BrowserCommandResult { outcome }
+                                }
+                            }
                         }
                         Request::RunPreviewCommand { command } => {
                             let request_id = command.request_id.clone();

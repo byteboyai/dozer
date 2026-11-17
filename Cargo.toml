@@ -4,7 +4,13 @@ members = ["crates/*", "spike/*"]
 # v2-excalidraw 自带 [workspace],不进主锁文件。
 # bytehost-* 已拆到独立仓库 byteboyai/bytehost,消费方按 tag 引用(见
 # docs/superpowers/specs/2026-10-08-bytehost-a7-acceptance-report.md)。
-exclude = ["spike/v2-excalidraw", "spike/browser-probe", "spike/dozer-browser-exposure"]
+exclude = [
+    "spike/v2-excalidraw",
+    "spike/browser-probe",
+    "spike/dozer-browser-exposure",
+    # T1 CEF 探针另有自己的 workspace：需要本地 CEF SDK/CMake，不能进默认构建。
+    "spike/cef-browser-probe",
+]
 
 
 [workspace.package]
@@ -49,6 +55,10 @@ bytehost-core = { git = "https://github.com/byteboyai/bytehost", tag = "v0.4.23"
 bytehost-desktop = { git = "https://github.com/byteboyai/bytehost", tag = "v0.4.23" }
 bytehost-panel = { git = "https://github.com/byteboyai/bytehost", tag = "v0.4.23" }
 bytehost-webview = { git = "https://github.com/byteboyai/bytehost", tag = "v0.4.23" }
+# 浏览器中立契约 + 可选 CEF runtime（v0.4.24 起）。只有显式启用 cef-browser 的
+# 产品 crate 才会构建 CEF；面板/core/daemon 不依赖。
+bytehost-browser-core = { git = "https://github.com/byteboyai/bytehost", tag = "v0.4.25" }
+bytehost-browser-cef = { git = "https://github.com/byteboyai/bytehost", tag = "v0.4.25" }
 # 共享设置层:v0.4.18 起可用;dozer 消费设置窗时用 `.workspace = true`
 # (未使用的 workspace 依赖不进依赖图,不影响构建)。
 bytehost-chrome = { git = "https://github.com/byteboyai/bytehost", tag = "v0.4.23" }

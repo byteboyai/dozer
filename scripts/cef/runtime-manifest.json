@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "pinned_for": "Dozer T1 CEF feasibility probe",
+  "platform": "macosarm64",
+  "cef_version": "156.0.30+g6028375+chromium-156.0.8078.96",
+  "cache_version": "156.0.30",
+  "cef_version_parts": {
+    "major": 156,
+    "minor": 0,
+    "patch": 30,
+    "commit_number": 3675,
+    "commit_hash": "6028375a4532fb89d23b58635f5c0d3a82c93959"
+  },
+  "chromium_version": "156.0.8078.96",
+  "api_version": 15600,
+  "api_hash_macosarm64": "e01e9208f887490aa249d57f56761ab9c0c3f7ac",
+  "minimum_macos": "13.0",
+  "source": "https://cef-builds.spotifycdn.com/",
+  "binding": {
+    "crate": "cef",
+    "version": "156.6.0+156.0.30",
+    "sys_crate": "cef-dll-sys",
+    "sys_version": "156.6.0+156.0.30",
+    "repository": "https://github.com/tauri-apps/cef-rs",
+    "license": "MIT OR Apache-2.0",
+    "native_wrapper": "libcef_dll_wrapper (upstream C++ wrapper, built by cef-dll-sys via CMake + Ninja)",
+    "requires": [
+      "cmake",
+      "ninja",
+      "Xcode command line tools"
+    ]
+  },
+  "archives": {
+    "macosarm64_minimal": {
+      "name": "cef_binary_156.0.30+g6028375+chromium-156.0.8078.96_macosarm64_minimal.tar.bz2",
+      "url": "https://cef-builds.spotifycdn.com/cef_binary_156.0.30%2Bg6028375%2Bchromium-156.0.8078.96_macosarm64_minimal.tar.bz2",
+      "size": 134874408,
+      "sha1": "6393d8a838d3b29f6b6939b970b5931dde2082aa",
+      "sha256": "731b599e78c71bf33530d65bfa18963f7d1d59902c1f381f5452188e5116b855",
+      "type": "minimal"
+    }
+  },
+  "extracted_layout": {
+    "cef_dir": "<cache>/<cache_version>/cef_macos_aarch64",
+    "required": [
+      "Chromium Embedded Framework.framework",
+      "include/cef_version.h",
+      "include/cef_api_versions.h",
+      "libcef_dll/",
+      "cmake/",
+      "CMakeLists.txt",
+      "CREDITS.html"
+    ],
+    "archive_json": "<cef_dir>/archive.json"
+  },
+  "bundle_layout": {
+    "main": "CEF Browser Probe.app/Contents/MacOS/cef-browser-probe",
+    "framework": "Contents/Frameworks/Chromium Embedded Framework.framework",
+    "helper": "Contents/Frameworks/CEF Browser Probe Helper.app/Contents/MacOS/CEF Browser Probe Helper",
+    "framework_uncompressed_size_mb": 340,
+    "framework_resources_size_mb": 84,
+    "helper_roles": [
+      "Generic",
+      "Alerts",
+      "GPU",
+      "Plugin",
+      "Renderer"
+    ],
+    "helper_binary": "cef-browser-probe-helper",
+    "signing_modes": {
+      "adhoc-development": {
+        "hardened_runtime": false,
+        "release_validation": false
+      },
+      "signed-hardened": {
+        "hardened_runtime": true,
+        "requires_matching_team_id": true
+      }
+    }
+  },
+  "measured_at": "2026-11-16",
+  "notes": [
+    "cef-dll-sys/download-cef expects the extracted directory name cef_macos_aarch64 (OsAndArch Display), not macosarm64. fetch-cef.sh follows that layout so CEF_PATH caches are reused without a second download.",
+    "CEF 154.0.34 (cef 154.5.0) was also built and probed; it fails the same renderer gate as 156, so 156.0.30 is kept as the candidate freeze.",
+    "Do not ship the SDK cache: the runtime loads only the framework/helper inside the .app.",
+    "Initial probe observed process_requirement -67030 and renderer crashes; a missing helper sandbox bootstrap was subsequently fixed. A causal requirement for Developer ID has not been proven. G1 remains pending normal desktop retests; see feasibility report section 7.",
+    "2026-11-17: Dedicated helper executable and all five SDK helper roles now bundled. Generic/Alerts/Plugin have empty entitlements; GPU/Renderer allow JIT. Runtime G1 remains unverified in the restricted launcher context.",
+    "2026-11-17: User HTTP run exposed dyld rejection of sandbox dylib in ad-hoc + Hardened Runtime helpers. Development signing now clears runtime; identity signing retains it. Actual library-loading positive/negative controls pass. Full HTTP/sandbox/Keychain retest remains pending."
+  ]
+}

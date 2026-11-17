@@ -13,6 +13,7 @@ fn golden_names() -> Vec<String> {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
+    names.push("browser_use".into());
     names.sort();
     names
 }
@@ -25,20 +26,20 @@ fn all_features_match_the_tools_list_golden() {
 }
 
 #[test]
-fn tool_names_cover_exactly_the_twelve_known_tools_once() {
+fn tool_names_cover_exactly_the_thirteen_known_tools_once() {
     let mut names = McpFeatures::all_tool_names();
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
     assert_eq!(names, dedup, "不应有重复工具名");
-    assert_eq!(names.len(), 12);
+    assert_eq!(names.len(), 13);
     assert_eq!(names, golden_names());
 }
 
 #[test]
 fn each_feature_group_removes_exactly_its_tools() {
     let all = golden_names();
-    let groups: [(&str, &[&str]); 5] = [
+    let groups: [(&str, &[&str]); 6] = [
         ("memory", &["write_memory", "list_memories", "get_memory"]),
         ("summary", &["submit_session_summary"]),
         (
@@ -50,6 +51,7 @@ fn each_feature_group_removes_exactly_its_tools() {
             &["get_preview_context", "preview_navigate", "locate_in_file"],
         ),
         ("file_edit", &["apply_precise_edit"]),
+        ("browser", &["browser_use"]),
     ];
     for (group, removed) in groups {
         let mut f = McpFeatures::all();
@@ -59,6 +61,7 @@ fn each_feature_group_removes_exactly_its_tools() {
             "todos" => f.todos = false,
             "preview" => f.preview = false,
             "file_edit" => f.file_edit = false,
+            "browser" => f.browser = false,
             _ => unreachable!(),
         }
         let mut names = f.tool_names();

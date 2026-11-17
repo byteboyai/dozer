@@ -1,0 +1,1057 @@
+//! CEF-backed browser panel adapter (`--features cef-browser`).
+//!
+//! Owns only host policy: tab→target mapping, scope choice, geometry, visibility,
+//! focus and identity-preserving GUI events. CEF lifecycle lives in
+//! `bytehost-browser-cef::runtime`; no engine handle escapes this module.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use bytehost_browser_cef::core::{
+    BrowserEvent, EventEnvelope, ProfileScope, TabId, TargetIdentity, TargetInfo,
+};
+use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig};
+use dozer_core::browser_use;
+use winit::event_loop::EventLoopProxy;
+use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use winit::window::Window;
+
+use super::Context;
+use crate::app::Message;
+use crate::extensions::browser;
+use crate::preview::WebviewSpec;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct TargetKey {
+    context: Context,
+    tab: usize,
+}
+
+/// GUI message retains the owner and complete engine identity until consumption.
+#[derive(Debug, Clone)]
+pub struct CefPageEvent {
+    pub context: Context,
+    pub tab: usize,
+    pub identity: TargetIdentity,
+    pub page: CefPageUpdate,
+}
+
+#[derive(Debug, Clone)]
+pub enum CefPageUpdate {
+    Title(String),
+    Navigated(String),
+}
+
+pub struct CefBackend {
+    runtime: Option<CefRuntime>,
+    proxy: EventLoopProxy<Message>,
+    targets: HashMap<TargetKey, TargetIdentity>,
+    tab_by_target: HashMap<String, (Context, usize)>,
+    pump: Arc<Mutex<Option<Instant>>>,
+    init_error: Option<String>,
+    current: Option<Context>,
+    window_height: f32,
+    last_rect: (f32, f32, f32, f32),
+    last_scale: f64,
+    last_find: Option<(usize, String)>,
+    last_url: HashMap<TargetKey, String>,
+    autotest_url: Option<String>,
+    autotest_shot: Option<PathBuf>,
+    autotest_captured: bool,
+    autotest_pending: bool,
+    pending_legacy: HashMap<i32, browser_use::BrowserCommand>,
+    closing: HashSet<TargetKey>,
+    shutting_down: bool,
+    detached: HashSet<String>,
+    visible: HashSet<TargetKey>,
+}
+
+impl CefBackend {
+    /// Reconcile against ALL owned tabs, not the visible surface list.
+    pub fn reconcile_tabs(&mut self, inventory: &[(Context, usize)]) {
+        let removed = retired_targets(&self.targets, inventory);
+        for key in removed {
+            self.closing.insert(key);
+            self.cancel_pending(key);
+            self.detach_surface(&key);
+        }
+    }
+
+    fn cancel_pending(&mut self, key: TargetKey) {
+        let cancelled: Vec<i32> = self
+            .pending_legacy
+            .iter()
+            .filter(|(_, command)| {
+                command.tab_id == Some(key.tab)
+                    && key.context.project_id == Some(command.project_id)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in cancelled {
+            if let Some(command) = self.pending_legacy.remove(&id) {
+                let _ = self.proxy.send_event(Message::BrowserCommandCompleted(
+                    browser_use::BrowserOutcome::error(
+                        &command,
+                        "target_closed",
+                        "Browser target closed",
+                    ),
+                ));
+            }
+        }
+    }
+
+    fn detach_surface(&mut self, key: &TargetKey) {
+        let surface =
+            self.runtime
+                .as_ref()
+                .zip(self.targets.get(key))
+                .and_then(|(runtime, identity)| {
+                    runtime
+                        .view_handle(&identity.target)
+                        .ok()
+                        .filter(|handle| *handle != 0)
+                        .map(|handle| (identity.target.as_str().to_owned(), handle))
+                });
+        if let Some((target, handle)) = surface {
+            if self.detached.insert(target) {
+                // Detach at most once: OnBeforeClose can arrive on a later pump,
+                // and the pointer is invalid as soon as removeFromSuperview runs.
+                detach_view(handle);
+            }
+        }
+        // Pending creates have no view yet; TargetCreated retries teardown.
+    }
+
+    pub fn accepts_event(&mut self, event: &CefPageEvent) -> bool {
+        let key = TargetKey {
+            context: event.context,
+            tab: event.tab,
+        };
+        if !event_matches(&self.targets, &self.closing, event) {
+            return false;
+        }
+        if let CefPageUpdate::Navigated(url) = &event.page {
+            // Acknowledge only at consumption, alongside the panel update. This
+            // avoids navigating back to a stale spec before this queued event.
+            self.last_url.insert(key, url.clone());
+        }
+        true
+    }
+
+    pub fn shutdown(&mut self) {
+        if self.runtime.is_none() {
+            return;
+        }
+        self.shutting_down = true;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            self.poll();
+            let keys: Vec<TargetKey> = self.targets.keys().copied().collect();
+            for key in &keys {
+                self.detach_surface(key);
+            }
+            self.poll();
+            let pending = self.runtime.as_ref().is_some_and(|r| r.pending_creation());
+            if self.targets.is_empty() && !pending {
+                break;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if let Some(runtime) = self.runtime.take() {
+            // Do not call shutdown while any child is still attached: it would
+            // invoke the default close-host-window path. Failed teardown has an
+            // explicit fatal outcome instead of continuing or ignoring it.
+            if !runtime.targets().is_empty() || runtime.pending_creation() {
+                dozer_core::log_error!(
+                    super::LOG,
+                    "CEF shutdown failed: native surfaces did not close"
+                );
+                eprintln!(
+                    "CEF shutdown failed: native surfaces did not close; process exit required"
+                );
+                std::mem::forget(runtime);
+                std::process::exit(70);
+            }
+            match runtime.shutdown() {
+                Ok(report) => dozer_core::log_info!(
+                    super::LOG,
+                    "CEF shutdown_complete: remaining_targets={} drain_ms={} shutdown_ms={}",
+                    report.remaining_targets,
+                    report.drain_ms,
+                    report.shutdown_ms
+                ),
+                Err(error) => {
+                    dozer_core::log_error!(super::LOG, "CEF shutdown_error: {error}");
+                    eprintln!("CEF shutdown_error: {error}");
+                    std::process::exit(70);
+                }
+            }
+        }
+    }
+
+    pub fn new(proxy: EventLoopProxy<Message>) -> Self {
+        Self {
+            runtime: None,
+            proxy,
+            targets: HashMap::new(),
+            tab_by_target: HashMap::new(),
+            pump: Arc::new(Mutex::new(None)),
+            init_error: None,
+            current: None,
+            window_height: 0.0,
+            last_rect: (0.0, 0.0, 0.0, 0.0),
+            last_scale: 1.0,
+            last_find: None,
+            last_url: HashMap::new(),
+            autotest_url: std::env::var("DOZER_CEF_AUTOTEST_URL").ok(),
+            autotest_shot: std::env::var("DOZER_CEF_AUTOTEST_SHOT")
+                .ok()
+                .map(PathBuf::from),
+            autotest_captured: false,
+            autotest_pending: std::env::var("DOZER_CEF_AUTOTEST_URL").is_ok(),
+            pending_legacy: HashMap::new(),
+            closing: HashSet::new(),
+            shutting_down: false,
+            detached: HashSet::new(),
+            visible: HashSet::new(),
+        }
+    }
+
+    pub fn sync(
+        &mut self,
+        window: &Window,
+        context: Context,
+        specs: &[WebviewSpec],
+        rect: (f32, f32, f32, f32),
+        scale: f64,
+    ) -> Result<(), String> {
+        let scale_factor = window.scale_factor();
+        let logical = window.inner_size().to_logical::<f32>(scale_factor);
+        let height_changed = self.window_height != logical.height;
+        self.window_height = logical.height;
+        self.current = Some(context);
+
+        if self.runtime.is_none() && self.init_error.is_none() {
+            if let Err(error) = self.initialize() {
+                self.init_error = Some(error.clone());
+                dozer_core::log_error!(super::LOG, "CEF 初始化失败: {error}");
+            }
+        }
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Ok(());
+        };
+
+        // Create at most one target per frame: CEF creation is serialized and the
+        // harness must keep mapping deterministic until multi-create is verified.
+        let parent = parent_view(window)?;
+        if !runtime.pending_creation() {
+            for spec in specs {
+                let key = TargetKey {
+                    context,
+                    tab: spec.id,
+                };
+                if self.targets.contains_key(&key) {
+                    continue;
+                }
+                let scope = match context {
+                    Context { home: true, .. } => ProfileScope::Global,
+                    Context {
+                        project_id: Some(project_id),
+                        home: false,
+                    } => ProfileScope::project(format!("p{project_id}"))
+                        .map_err(|error| error.to_string())?,
+                    Context { .. } => return Ok(()),
+                };
+                let tab =
+                    TabId::new(format!("tab-{}", spec.id)).map_err(|error| error.to_string())?;
+                let url = if spec.url.trim().is_empty() {
+                    "about:blank"
+                } else {
+                    spec.url.as_str()
+                };
+                match runtime.create_target(parent, scope, tab, url) {
+                    Ok(target) => {
+                        self.tab_by_target.insert(
+                            target.identity.target.as_str().to_owned(),
+                            (context, spec.id),
+                        );
+                        dozer_core::log_info!(
+                            super::LOG,
+                            "CEF target created: tab={} target={} generation={}",
+                            spec.id,
+                            target.identity.target,
+                            target.identity.generation
+                        );
+                        self.targets.insert(key, target.identity.clone());
+                        self.last_url.insert(key, spec.url.clone());
+                    }
+                    Err(error) => {
+                        // Serialized creation: retry after OnScheduleMessagePumpWork.
+                        if error.class
+                            != bytehost_browser_cef::core::ErrorClass::ProviderUnavailable
+                        {
+                            return Err(error.to_string());
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // URL changes from the address bar/back-forward state feed navigation.
+        for spec in specs {
+            let key = TargetKey {
+                context,
+                tab: spec.id,
+            };
+            let Some(identity) = self.targets.get(&key) else {
+                continue;
+            };
+            let previous = self.last_url.get(&key);
+            if self.autotest_url.is_none()
+                && !spec.url.trim().is_empty()
+                && previous.is_some_and(|previous| !urls_equivalent(previous, &spec.url))
+            {
+                if let Err(error) = runtime.navigate(identity, &spec.url) {
+                    dozer_core::log_error!(super::LOG, "CEF 导航失败: {error}");
+                }
+            }
+            self.last_url.insert(key, spec.url.clone());
+        }
+
+        // Visibility/geometry for the active context; other contexts park hidden.
+        let rect_changed = rect != self.last_rect || scale != self.last_scale || height_changed;
+        for (key, identity) in &self.targets {
+            if self.closing.contains(key) || self.detached.contains(identity.target.as_str()) {
+                continue;
+            }
+            let spec = if key.context == context {
+                specs.iter().find(|spec| spec.id == key.tab)
+            } else {
+                None
+            };
+            let visible = !self.closing.contains(key) && spec.is_some_and(|spec| spec.visible);
+            let _ = runtime.set_hidden(identity, !visible);
+            if !visible && self.visible.remove(key) {
+                let _ = runtime.set_focus(identity, false);
+            } else if visible {
+                self.visible.insert(*key);
+            }
+            if let Ok(handle) = runtime.view_handle(&identity.target) {
+                set_view_visible(handle, visible);
+                if visible {
+                    set_view_frame(handle, rect, self.window_height);
+                }
+            }
+        }
+        if rect_changed {
+            for (key, identity) in &self.targets {
+                if key.context == context {
+                    let _ = runtime.resize(identity);
+                }
+            }
+            dozer_core::log_info!(
+                super::LOG,
+                "CEF surface rect: x={} y={} w={} h={} scale={}",
+                rect.0,
+                rect.1,
+                rect.2,
+                rect.3,
+                scale
+            );
+            self.last_rect = rect;
+            self.last_scale = scale;
+        }
+        self.poll();
+        Ok(())
+    }
+
+    fn initialize(&mut self) -> Result<(), String> {
+        let helper = helper_path()?;
+        let data_root = dozer_core::paths::state_dir();
+        let framework = std::env::var("DOZER_CEF_FRAMEWORK").ok().map(PathBuf::from);
+        let scheduler = {
+            let pump = self.pump.clone();
+            let proxy = self.proxy.clone();
+            Arc::new(move |delay_ms: i64| {
+                *pump.lock().expect("cef pump") =
+                    Some(Instant::now() + Duration::from_millis(delay_ms.max(0) as u64));
+                let _ = proxy.send_event(Message::BrowserCefPump);
+            })
+        };
+        let runtime = CefRuntime::initialize(CefRuntimeConfig {
+            data_root,
+            framework_dir: framework,
+            helper_path: Some(helper),
+            log_file: Some(dozer_core::paths::logs_dir().join("dozer-cef.log")),
+            no_sandbox: false,
+            persist_session_cookies: true,
+            user_agent: None,
+            scheduler,
+            navigation_policy: None,
+        })
+        .map_err(|error| error.to_string())?;
+        self.runtime = Some(runtime);
+        Ok(())
+    }
+
+    /// Pump CEF once; called from `poll_stalled`/UI ticks and proxy wakeups.
+    pub fn pump(&self) {
+        *self.pump.lock().expect("cef pump") = None;
+        if let Some(runtime) = self.runtime.as_ref() {
+            runtime.pump();
+        }
+    }
+
+    pub fn poll(&mut self) {
+        let (events, results) = {
+            let Some(runtime) = self.runtime.as_ref() else {
+                return;
+            };
+            runtime.pump();
+            (runtime.drain_events(), runtime.drain_devtools_results())
+        };
+        for event in events {
+            self.route_event(event);
+        }
+        for result in results {
+            self.route_devtools(&result);
+        }
+        if !self.shutting_down
+            && self.autotest_pending
+            && let (Some(runtime), Some(context), Some(url)) = (
+                self.runtime.as_ref(),
+                self.current,
+                self.autotest_url.clone(),
+            )
+            && let Some((key, identity)) =
+                self.targets.iter().find(|(key, _)| key.context == context)
+            && runtime
+                .targets()
+                .iter()
+                .any(|target| target.identity.target == identity.target)
+        {
+            if runtime.navigate(identity, &url).is_ok() {
+                self.autotest_pending = false;
+                self.last_url.insert(*key, url);
+            }
+        }
+    }
+
+    fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
+        if result.method.as_deref() == Some("Runtime.evaluate")
+            && let Some(command) = self.pending_legacy.remove(&result.id)
+        {
+            let value = serde_json::from_str::<serde_json::Value>(&result.body)
+                .ok()
+                .and_then(|value| {
+                    value["result"]["result"]["value"]
+                        .as_str()
+                        .map(str::to_owned)
+                });
+            let outcome = match value {
+                Some(value) => browser_use::decode_dom_result(&command, &value),
+                None => browser_use::BrowserOutcome::error(
+                    &command,
+                    "invalid_result",
+                    "CEF returned no evaluate value",
+                ),
+            };
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserCommandCompleted(outcome));
+            return;
+        }
+        // Cancelled commands may complete late. Never reinterpret their body
+        // as autotest output or log page content after ownership was released.
+        if self.shutting_down || (self.autotest_url.is_none() && self.autotest_shot.is_none()) {
+            return;
+        }
+        dozer_core::log_info!(
+            super::LOG,
+            "CEF devtools result: id={} method={:?} bytes={}",
+            result.id,
+            result.method,
+            result.body.len()
+        );
+        match result.method.as_deref() {
+            Some("Runtime.evaluate") => {
+                dozer_core::log_info!(super::LOG, "CEF autotest evaluate: {}", result.body);
+            }
+            Some("Page.captureScreenshot") => {
+                let Some(path) = self.autotest_shot.as_ref() else {
+                    return;
+                };
+                let Ok(value) = serde_json::from_str::<serde_json::Value>(&result.body) else {
+                    return;
+                };
+                let Some(data) = value
+                    .get("result")
+                    .and_then(|result| result.get("data"))
+                    .and_then(|data| data.as_str())
+                else {
+                    return;
+                };
+                use base64::Engine as _;
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) {
+                    let _ =
+                        std::fs::create_dir_all(path.parent().unwrap_or(std::path::Path::new(".")));
+                    match std::fs::write(path, &bytes) {
+                        Ok(()) => dozer_core::log_info!(
+                            super::LOG,
+                            "CEF autotest screenshot: {} ({} bytes)",
+                            path.display(),
+                            bytes.len()
+                        ),
+                        Err(error) => dozer_core::log_error!(
+                            super::LOG,
+                            "CEF autotest screenshot failed: {error}"
+                        ),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn route_event(&mut self, event: EventEnvelope) {
+        let Some(identity) = event.identity.as_ref() else {
+            return;
+        };
+        let Some((event_context, tab)) = self.tab_by_target.get(identity.target.as_str()).copied()
+        else {
+            return;
+        };
+        let context = event_context;
+        let key = TargetKey { context, tab };
+        if self.targets.get(&key) != Some(identity) {
+            return;
+        }
+        if matches!(event.event, BrowserEvent::TargetClosed { .. }) {
+            self.targets.remove(&key);
+            self.tab_by_target.remove(identity.target.as_str());
+            self.last_url.remove(&key);
+            self.closing.remove(&key);
+            self.visible.remove(&key);
+            self.detached.remove(identity.target.as_str());
+            self.cancel_pending(key);
+            return;
+        }
+        if matches!(event.event, BrowserEvent::TargetCreated { .. })
+            && (self.closing.contains(&key) || self.shutting_down)
+        {
+            self.detach_surface(&key);
+            return;
+        }
+        if self.shutting_down || self.closing.contains(&key) {
+            return;
+        }
+        match event.event {
+            BrowserEvent::TargetCreated { .. } => {
+                if let Some(runtime) = self.runtime.as_ref()
+                    && let Ok(handle) = runtime.view_handle(&identity.target)
+                {
+                    dozer_core::log_info!(
+                        super::LOG,
+                        "CEF target view: tab={tab} view={handle:#x}"
+                    );
+                }
+            }
+            BrowserEvent::NavigationReady {
+                url, is_main: true, ..
+            } => {
+                dozer_core::log_info!(super::LOG, "CEF navigation ready: tab={tab} url={url}");
+                if let (Some(path), Some(runtime)) =
+                    (self.autotest_shot.clone(), self.runtime.as_ref())
+                    && !self.autotest_captured
+                {
+                    self.autotest_captured = true;
+                    let _ = runtime.send_devtools(&identity.target, "Page.enable", None);
+                    let _ = runtime.send_devtools(
+                        &identity.target,
+                        "Runtime.evaluate",
+                        Some(&serde_json::json!({
+                            "expression": "JSON.stringify({title:document.title,url:location.href,body:(document.body&&document.body.innerText||'').slice(0,200)})",
+                            "returnByValue": true,
+                        })),
+                    );
+                    let _ = runtime.send_devtools(
+                        &identity.target,
+                        "Page.captureScreenshot",
+                        Some(&serde_json::json!({"format": "png"})),
+                    );
+                    let _ = path;
+                }
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserCefEvent(CefPageEvent {
+                        context,
+                        tab,
+                        identity: identity.clone(),
+                        page: CefPageUpdate::Navigated(url),
+                    }));
+            }
+            BrowserEvent::UrlChanged { url, is_main: true } => {
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserCefEvent(CefPageEvent {
+                        context,
+                        tab,
+                        identity: identity.clone(),
+                        page: CefPageUpdate::Navigated(url),
+                    }));
+            }
+            BrowserEvent::TitleChanged { title } => {
+                dozer_core::log_info!(super::LOG, "CEF title: tab={tab} title={title}");
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserCefEvent(CefPageEvent {
+                        context,
+                        tab,
+                        identity: identity.clone(),
+                        page: CefPageUpdate::Title(title),
+                    }));
+            }
+            BrowserEvent::NavigationFailed {
+                url,
+                message,
+                is_main: true,
+                code,
+            } if code != -3 => {
+                let _ = self.proxy.send_event(Message::Toast(
+                    crate::extensions::toast::Message::Push {
+                        scope: super::LOG,
+                        level: crate::extensions::toast::Level::Warning,
+                        text: dozer_model::LocalizedText::keyed(
+                            crate::i18n::HOST_OWNER,
+                            "web.nav_failed",
+                            "The page failed to load: {url}",
+                        )
+                        .with_arg("url", format!("{url} ({message})")),
+                        key: Some("web.nav_failed".into()),
+                    },
+                ));
+            }
+            BrowserEvent::RendererCrashed => {
+                let _ = self.proxy.send_event(Message::Toast(
+                    crate::extensions::toast::Message::Push {
+                        scope: super::LOG,
+                        level: crate::extensions::toast::Level::Error,
+                        text: dozer_model::LocalizedText::keyed(
+                            crate::i18n::HOST_OWNER,
+                            "web.renderer_crashed",
+                            "The browser page crashed. Reload to recover.",
+                        ),
+                        key: Some("web.renderer_crashed".into()),
+                    },
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    pub fn nav(&mut self, tab: usize, action: browser::NavAction) {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let Some(context) = self.current else {
+            return;
+        };
+        let key = TargetKey { context, tab };
+        let Some(identity) = self.targets.get(&key).cloned() else {
+            return;
+        };
+        let result = match action {
+            browser::NavAction::Back => runtime.go_back(&identity),
+            browser::NavAction::Forward => runtime.go_forward(&identity),
+            browser::NavAction::Refresh => runtime.reload(&identity),
+        };
+        if let Err(error) = result {
+            dozer_core::log_error!(super::LOG, "CEF 导航失败: {error}");
+        }
+    }
+
+    pub fn navigate(&mut self, tab: usize, url: &str) {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let Some(context) = self.current else {
+            return;
+        };
+        if let Some(identity) = self.targets.get(&TargetKey { context, tab }) {
+            if let Err(error) = runtime.navigate(identity, url) {
+                dozer_core::log_error!(super::LOG, "CEF 导航被拒绝: {error}");
+            }
+        }
+    }
+
+    pub fn focus(&mut self, tab: usize) -> bool {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return false;
+        };
+        let Some(context) = self.current else {
+            return false;
+        };
+        let Some(identity) = self.targets.get(&TargetKey { context, tab }) else {
+            return false;
+        };
+        runtime.set_focus(identity, true).is_ok()
+    }
+
+    pub fn find(&mut self, tab: usize, query: &str, backwards: bool) -> bool {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return false;
+        };
+        let Some(context) = self.current else {
+            return false;
+        };
+        let Some(identity) = self.targets.get(&TargetKey { context, tab }) else {
+            return false;
+        };
+        let find_next = self
+            .last_find
+            .as_ref()
+            .is_some_and(|(last_tab, last)| *last_tab == tab && last == query);
+        self.last_find = Some((tab, query.to_owned()));
+        runtime
+            .find(identity, query, !backwards, false, find_next)
+            .is_ok()
+    }
+
+    pub fn clear_find(&mut self, tab: usize) {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let Some(context) = self.current else {
+            return;
+        };
+        self.last_find = None;
+        if let Some(identity) = self.targets.get(&TargetKey { context, tab }) {
+            let _ = runtime.stop_finding(identity, true);
+        }
+    }
+
+    pub fn zoom_all(&mut self, scale: f64) {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        // CEF zoom levels: 0 = 100%, +1 = 120%.
+        let level = (scale.max(0.1).ln() / 1.2_f64.ln()).clamp(-8.0, 8.0);
+        for identity in self.targets.values() {
+            let _ = runtime.set_zoom(identity, level);
+        }
+    }
+
+    /// Legacy Browser Use adapter: only `observe` is bridged to CEF for now.
+    /// Click/fill stay unsupported until the v2 engine-input path (T5).
+    pub fn observe_legacy(
+        &mut self,
+        command: &browser_use::BrowserCommand,
+    ) -> Option<browser_use::BrowserOutcome> {
+        let error = |code: &str, message: &str| {
+            Some(browser_use::BrowserOutcome::error(command, code, message))
+        };
+        if command.expires_at_ms <= browser_use::now_ms() {
+            return error("timeout", "Command expired before execution");
+        }
+        let Some(context) = self.current else {
+            return error("browser_unavailable", "No active browser context");
+        };
+        let Some(tab) = command.tab_id else {
+            return error("invalid_params", "observe requires tab_id");
+        };
+        let Some(identity) = self.targets.get(&TargetKey { context, tab }).cloned() else {
+            return error("tab_not_found", "Tab does not exist in this context");
+        };
+        let Some(script) = browser_use::dom_script(&command.action, command.expires_at_ms) else {
+            return error("unsupported_action", "Unsupported browser operation");
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return error("browser_unavailable", "CEF runtime is not initialized");
+        };
+        let params = serde_json::json!({
+            "expression": script,
+            "returnByValue": true,
+            "awaitPromise": true,
+        });
+        match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
+            Ok(id) => {
+                self.pending_legacy.insert(id, command.clone());
+                None
+            }
+            Err(error_value) => error("browser_unavailable", &error_value.to_string()),
+        }
+    }
+
+    /// Test/dev hook: navigate the first target in the current context.
+    pub fn navigate_first(&self, url: &str) -> bool {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return false;
+        };
+        let Some(context) = self.current else {
+            return false;
+        };
+        self.targets
+            .iter()
+            .find(|(key, _)| key.context == context)
+            .is_some_and(|(_, identity)| runtime.navigate(identity, url).is_ok())
+    }
+
+    pub fn hide_all(&mut self) {
+        self.current = None;
+        self.visible.clear();
+        if let Some(runtime) = self.runtime.as_ref() {
+            for identity in self.targets.values() {
+                let _ = runtime.set_focus(identity, false);
+                let _ = runtime.set_hidden(identity, true);
+                if let Ok(handle) = runtime.view_handle(&identity.target) {
+                    set_view_visible(handle, false);
+                }
+            }
+        }
+    }
+
+    pub fn poll_stalled(&mut self) {
+        self.poll();
+    }
+
+    pub fn next_wake(&self) -> Option<Instant> {
+        *self.pump.lock().expect("cef pump")
+    }
+
+    pub fn targets(&self) -> Vec<TargetInfo> {
+        self.runtime
+            .as_ref()
+            .map(|runtime| runtime.targets())
+            .unwrap_or_default()
+    }
+}
+
+fn retired_targets(
+    targets: &HashMap<TargetKey, TargetIdentity>,
+    inventory: &[(Context, usize)],
+) -> Vec<TargetKey> {
+    let live: HashSet<TargetKey> = inventory
+        .iter()
+        .map(|&(context, tab)| TargetKey { context, tab })
+        .collect();
+    targets
+        .keys()
+        .filter(|key| !live.contains(key))
+        .copied()
+        .collect()
+}
+
+fn event_matches(
+    targets: &HashMap<TargetKey, TargetIdentity>,
+    closing: &HashSet<TargetKey>,
+    event: &CefPageEvent,
+) -> bool {
+    let key = TargetKey {
+        context: event.context,
+        tab: event.tab,
+    };
+    !closing.contains(&key) && targets.get(&key) == Some(&event.identity)
+}
+
+fn urls_equivalent(a: &str, b: &str) -> bool {
+    match (url::Url::parse(a.trim()), url::Url::parse(b.trim())) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a.trim() == b.trim(),
+    }
+}
+
+fn parent_view(window: &Window) -> Result<usize, String> {
+    let handle = window
+        .window_handle()
+        .map_err(|error| format!("window handle: {error}"))?;
+    match handle.as_raw() {
+        RawWindowHandle::AppKit(appkit) => Ok(appkit.ns_view.as_ptr() as usize),
+        other => Err(format!("unexpected raw handle: {other:?}")),
+    }
+}
+
+fn helper_path() -> Result<PathBuf, String> {
+    if let Ok(path) = std::env::var("DOZER_CEF_HELPER") {
+        let path = PathBuf::from(path);
+        if path.exists() {
+            return Ok(path);
+        }
+        return Err(format!(
+            "DOZER_CEF_HELPER does not exist: {}",
+            path.display()
+        ));
+    }
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let frameworks = exe
+        .parent()
+        .and_then(|macos| macos.parent())
+        .map(|contents| contents.join("Frameworks"))
+        .ok_or_else(|| "cannot derive bundle Frameworks directory".to_owned())?;
+    let helper = frameworks.join("Dozer CEF Helper.app/Contents/MacOS/Dozer CEF Helper");
+    if helper.exists() {
+        Ok(helper)
+    } else {
+        Err(format!(
+            "CEF helper is missing at {}; build the app with DOZER_CEF=1",
+            helper.display()
+        ))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_view_visible(handle: usize, visible: bool) {
+    use objc2_app_kit::NSView;
+    if handle == 0 {
+        return;
+    }
+    unsafe {
+        let view = &*(handle as *const NSView);
+        view.setHidden(!visible);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_view_frame(handle: usize, rect: (f32, f32, f32, f32), window_height: f32) {
+    use objc2_app_kit::NSView;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    if handle == 0 || window_height <= 0.0 {
+        return;
+    }
+    let (x, y, width, height) = rect;
+    let frame = NSRect::new(
+        NSPoint::new(x as f64, (window_height - (y + height)) as f64),
+        NSSize::new(width as f64, height as f64),
+    );
+    unsafe {
+        let view = &*(handle as *const NSView);
+        view.setFrame(frame);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_view_visible(_handle: usize, _visible: bool) {}
+
+#[cfg(not(target_os = "macos"))]
+fn set_view_frame(_handle: usize, _rect: (f32, f32, f32, f32), _window_height: f32) {}
+
+impl Drop for CefBackend {
+    fn drop(&mut self) {
+        // Explicit exit normally drained everything already. Keep a diagnostic
+        // fallback for initialization failures or an unexpected runner drop.
+        self.shutdown();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn detach_view(handle: usize) {
+    use objc2_app_kit::NSView;
+    if handle != 0 {
+        unsafe {
+            (&*(handle as *const NSView)).removeFromSuperview();
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn detach_view(_handle: usize) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytehost_browser_cef::core::{
+        BrowserSessionId, ProviderVersion, TargetGeneration, TargetId,
+    };
+
+    fn project(id: i64) -> Context {
+        Context {
+            project_id: Some(id),
+            home: false,
+        }
+    }
+    fn identity(context: Context, serial: u64) -> TargetIdentity {
+        TargetIdentity::new(
+            ProviderVersion::new("cef-156.0.30").unwrap(),
+            if context.home {
+                ProfileScope::Global
+            } else {
+                ProfileScope::project(format!("p{}", context.project_id.unwrap())).unwrap()
+            },
+            BrowserSessionId::new("session-1").unwrap(),
+            TargetId::new(format!("target-{serial}")).unwrap(),
+            TargetGeneration::new(serial),
+        )
+    }
+
+    #[test]
+    fn url_normalization_preserves_path_query_and_fragment() {
+        assert!(urls_equivalent(
+            "https://EXAMPLE.test:443",
+            "https://example.test/"
+        ));
+        for (a, b) in [
+            ("https://example.test/docs", "https://example.test/docs/"),
+            ("https://example.test/?q=a", "https://example.test/?q=a/"),
+            (
+                "https://example.test/#anchor",
+                "https://example.test/#anchor/",
+            ),
+        ] {
+            assert!(!urls_equivalent(a, b), "{a} must navigate to {b}");
+        }
+    }
+
+    #[test]
+    fn hidden_tabs_and_background_projects_remain_owned() {
+        let a = TargetKey {
+            context: project(1),
+            tab: 0,
+        };
+        let b = TargetKey {
+            context: project(2),
+            tab: 0,
+        };
+        let targets = HashMap::from([(a, identity(a.context, 1)), (b, identity(b.context, 2))]);
+        // Ownership does not depend on the empty visible surface list when Web
+        // is hidden, nor on which of these two projects is foreground.
+        assert!(retired_targets(&targets, &[(a.context, 0), (b.context, 0)]).is_empty());
+        assert_eq!(retired_targets(&targets, &[(b.context, 0)]), vec![a]);
+        assert_eq!(retired_targets(&targets, &[(a.context, 0)]), vec![b]);
+    }
+
+    #[test]
+    fn queued_events_keep_owner_and_full_generation_identity() {
+        let a = TargetKey {
+            context: project(1),
+            tab: 0,
+        };
+        let b = TargetKey {
+            context: project(2),
+            tab: 0,
+        };
+        let targets = HashMap::from([(a, identity(a.context, 1)), (b, identity(b.context, 2))]);
+        let mut event = CefPageEvent {
+            context: a.context,
+            tab: 0,
+            identity: targets[&a].clone(),
+            page: CefPageUpdate::Title("background A".into()),
+        };
+        assert!(event_matches(&targets, &HashSet::new(), &event));
+        event.context = b.context;
+        assert!(!event_matches(&targets, &HashSet::new(), &event));
+        event.context = a.context;
+        event.identity.generation = TargetGeneration::new(99);
+        assert!(!event_matches(&targets, &HashSet::new(), &event));
+        event.identity = targets[&a].clone();
+        event.identity.session = BrowserSessionId::new("old-session").unwrap();
+        assert!(!event_matches(&targets, &HashSet::new(), &event));
+        event.identity = targets[&a].clone();
+        assert!(!event_matches(&targets, &HashSet::from([a]), &event));
+        assert!(!event_matches(&HashMap::new(), &HashSet::new(), &event));
+    }
+}

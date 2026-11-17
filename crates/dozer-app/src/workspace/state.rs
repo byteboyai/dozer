@@ -24,10 +24,9 @@ pub use dozer_panel_conversations::snapshot::ReviewView;
 
 dozer_core::scope!(LOG, module, "shell");
 
-/// T13:后台预览命令轮询驱动。每隔一段时间向 dozerd 取当前聚焦项目待处理的
-/// 预览命令,取到就发 `Message::PreviewCommandsFetched`。只在聚焦项目存在时
-/// 真的请求;幂等(同一进程只启动一次)。
-pub(crate) fn spawn_preview_command_poller(
+/// GUI 命令轮询驱动：消费当前项目的预览和 Browser Use 命令。
+/// 聚焦项目由 App::update 同步，首页不请求；同一进程只启动一次。
+pub(crate) fn spawn_gui_command_poller(
     io: &ShellIo,
     project: std::sync::Arc<std::sync::atomic::AtomicI64>,
     started: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -43,6 +42,11 @@ pub(crate) fn spawn_preview_command_poller(
             let pid = project.load(std::sync::atomic::Ordering::Relaxed);
             if pid <= 0 {
                 continue;
+            }
+            if let Ok(commands) = client.take_pending_browser_commands(pid).await
+                && !commands.is_empty()
+            {
+                let _ = proxy.send_event(Message::BrowserCommandsFetched(pid, commands));
             }
             if let Ok(commands) = client.take_pending_preview_commands(pid).await
                 && !commands.is_empty()

@@ -1,0 +1,25 @@
+[package]
+name = "cef-browser-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# T1/T4 探针：真实 winit + CEF 同窗、消息泵、profile、DevTools。
+# 自成工作区，不进 dozer 主 workspace 的默认构建（见根 Cargo.toml 的 exclude）。
+[workspace]
+
+[dependencies]
+# CEF 平台机制在 Bytehost 的可选 runtime 里；探针只做 GUI 宿主与验收。
+bytehost-browser-cef = { path = "../../../bytehost/crates/bytehost-browser-cef", features = ["cef-runtime"] }
+winit = "0.30"
+raw-window-handle = "0.6"
+base64 = "0.22"
+serde_json = "1"
+
+[[bin]]
+name = "cef-browser-probe"
+path = "src/main.rs"
+
+[[bin]]
+name = "cef-browser-probe-helper"
+path = "src/helper.rs"

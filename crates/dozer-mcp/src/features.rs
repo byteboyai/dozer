@@ -9,6 +9,7 @@ pub struct McpFeatures {
     pub todos: bool,
     pub preview: bool,
     pub file_edit: bool,
+    pub browser: bool,
 }
 
 impl McpFeatures {
@@ -19,6 +20,7 @@ impl McpFeatures {
             todos: true,
             preview: true,
             file_edit: true,
+            browser: true,
         }
     }
 
@@ -26,7 +28,7 @@ impl McpFeatures {
         Self::default()
     }
 
-    /// 当前开启的工具名(与服务器注册的十二个工具一一对应)。
+    /// 当前开启的工具名(与服务器注册的工具一一对应)。
     pub fn tool_names(self) -> Vec<&'static str> {
         let mut names = Vec::new();
         if self.memory {
@@ -43,6 +45,9 @@ impl McpFeatures {
         }
         if self.file_edit {
             names.push("apply_precise_edit");
+        }
+        if self.browser {
+            names.push("browser_use");
         }
         names
     }

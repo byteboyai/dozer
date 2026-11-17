@@ -12,6 +12,8 @@ name = "dozer-mcp"
 path = "src/main.rs"
 
 [dependencies]
+dozer-browser-use = { path = "../dozer-browser-use", features = ["schema"] }
+uuid.workspace = true
 dozer-core = { path = "../dozer-core" }
 dozer-client = { path = "../dozer-client" }
 anyhow.workspace = true
@@ -29,4 +31,3 @@ bytehost-apps = { workspace = true, features = ["server"] }
 tempfile = "3"
 # 只在测试里用：断言写出来的文件内容时用普通解析器读一遍更省事。
 toml = "0.9"
-uuid.workspace = true

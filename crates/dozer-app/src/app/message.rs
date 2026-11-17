@@ -258,6 +258,10 @@ pub enum Message {
     BrowserNavigated(usize, String),
     /// 宿主读取的页面布局宽度，由原生浏览器层消费。
     BrowserWidthMeasured(crate::browser_native::WidthMeasured),
+    /// CEF `OnScheduleMessagePumpWork` 唤醒：只触发一帧服务/泵，不携带业务语义。
+    BrowserCefPump,
+    #[cfg(feature = "cef-browser")]
+    BrowserCefEvent(crate::browser_native::CefPageEvent),
     /// 网页内 `target="_blank"`/`window.open` 请求新窗口。wry 的
     /// `new_window_req` 分支不知道目标归属哪套浏览器,同 `BrowserTitle` 按
     /// `is_home()` 路由,在其内 `open_url`(总开新 tab,不复用激活 tab)。
@@ -476,6 +480,8 @@ pub enum Message {
     /// T13:后台轮询取回的待处理预览命令(project_id, 命令列表)。处理后逐条
     /// 回报终态给 dozerd。
     PreviewCommandsFetched(i64, Vec<dozer_core::protocol::PreviewCommand>),
+    BrowserCommandsFetched(i64, Vec<dozer_core::browser_use::BrowserCommand>),
+    BrowserCommandCompleted(dozer_core::browser_use::BrowserOutcome),
     /// 顶栏设置齿轮:打开设置弹窗(独立原生窗口,主题 + Git 账户)。
     SettingsOpen,
     /// 设置弹窗内部消息,转发给 `extensions::settings::update`。

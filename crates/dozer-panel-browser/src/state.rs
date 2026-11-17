@@ -131,6 +131,48 @@ impl State {
         std::mem::take(&mut self.addr_select_all_pending)
     }
 
+    /// Browser Use adapter: stable tab ids rather than reorderable UI indices.
+    pub fn browser_tabs(&self) -> Vec<(usize, String, String, bool)> {
+        self.tabs
+            .tabs()
+            .iter()
+            .enumerate()
+            .map(|(idx, tab)| {
+                (
+                    tab.id,
+                    tab.url.clone(),
+                    tab.title.clone(),
+                    idx == self.tabs.active_idx(),
+                )
+            })
+            .collect()
+    }
+
+    pub fn select_tab_id(&mut self, id: usize) -> bool {
+        let Some(idx) = self.tabs.tabs().iter().position(|tab| tab.id == id) else {
+            return false;
+        };
+        self.tabs.select(idx);
+        true
+    }
+
+    pub fn close_tab_id(&mut self, id: usize) -> bool {
+        let Some(idx) = self.tabs.tabs().iter().position(|tab| tab.id == id) else {
+            return false;
+        };
+        self.close_tab(idx);
+        true
+    }
+
+    pub fn open_browser_tab(&mut self, url: String) -> usize {
+        self.tabs.open_url(url)
+    }
+
+    /// Change the desired URL, not the last observed URL. WebPool performs navigation on sync.
+    pub fn navigate_tab_id(&mut self, id: usize, url: String) -> bool {
+        self.tabs.navigate_id(id, url)
+    }
+
     /// 当前激活 tab 的 webview id(内核 `App::active_browser_webview_id`
     /// 焦点路由用)。
     pub fn active_webview_id(&self) -> Option<usize> {

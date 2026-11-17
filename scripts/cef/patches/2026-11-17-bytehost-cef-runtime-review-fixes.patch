@@ -1,0 +1,452 @@
+diff --git a/crates/bytehost-browser-cef/src/lib.rs b/crates/bytehost-browser-cef/src/lib.rs
+--- a/crates/bytehost-browser-cef/src/lib.rs
++++ b/crates/bytehost-browser-cef/src/lib.rs
+@@ -8,6 +8,9 @@
+ //!   target lifecycle and DevTools transport. It must run on the GUI thread.
+ 
+ pub mod profile;
++
++#[cfg(any(feature = "cef-runtime", test))]
++mod runtime_guard;
+ 
+ #[cfg(feature = "cef-runtime")]
+ pub mod runtime;
+diff --git a/crates/bytehost-browser-cef/src/runtime.rs b/crates/bytehost-browser-cef/src/runtime.rs
+--- a/crates/bytehost-browser-cef/src/runtime.rs
++++ b/crates/bytehost-browser-cef/src/runtime.rs
+@@ -21,6 +21,7 @@
+ use cef::*;
+ 
+ use crate::profile::{instance_lock_path, profile_paths};
++use crate::runtime_guard::{require_closed, require_single_target, validate_identity};
+ 
+ pub type PumpScheduler = Arc<dyn Fn(i64) + Send + Sync>;
+ pub type NavigationPolicy = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+@@ -37,7 +38,8 @@
+     pub user_agent: Option<String>,
+     /// Wake the host event loop; must only schedule, never pump from another thread.
+     pub scheduler: PumpScheduler,
+-    /// Navigation gate; defaults to http/https/file/about:blank and denies
++    /// Navigation gate for API calls and all frame navigations/redirects.
++    /// Defaults to http/https/file/about:blank/data HTML and denies
+     /// javascript:/dozer:/chrome:.
+     pub navigation_policy: Option<NavigationPolicy>,
+ }
+@@ -130,6 +132,14 @@
+         self.targets.get(target)
+     }
+ 
++    fn browser_target(&self, browser: Option<&Browser>) -> Option<TargetId> {
++        let browser_id = browser?.identifier();
++        self.targets
++            .iter()
++            .find(|(_, entry)| entry.browser.identifier() == browser_id)
++            .map(|(target, _)| target.clone())
++    }
++
+     fn scope_key(scope: &ProfileScope) -> String {
+         scope.storage_segment()
+     }
+@@ -204,6 +214,40 @@
+         fn display_handler(&self) -> Option<DisplayHandler> {
+             Some(RuntimeDisplayHandler::new(self.shared.clone()))
+         }
++        fn request_handler(&self) -> Option<RequestHandler> {
++            Some(RuntimeRequestHandler::new(self.shared.borrow().allow.clone()))
++        }
++    }
++}
++
++// Only the policy is shared here: these handlers do not touch GUI state.
++wrap_request_handler! {
++    struct RuntimeRequestHandler {
++        allow: NavigationPolicy,
++    }
++    impl RequestHandler {
++        fn on_before_browse(
++            &self,
++            _browser: Option<&mut Browser>,
++            _frame: Option<&mut Frame>,
++            request: Option<&mut Request>,
++            _user_gesture: i32,
++            _is_redirect: i32,
++        ) -> i32 {
++            let url = request.map(|request| CefString::from(&request.url()).to_string());
++            (!url.is_some_and(|url| (self.allow)(&url))) as i32
++        }
++
++        fn on_open_urlfrom_tab(
++            &self,
++            _browser: Option<&mut Browser>,
++            _frame: Option<&mut Frame>,
++            target_url: Option<&CefString>,
++            _target_disposition: WindowOpenDisposition,
++            _user_gesture: i32,
++        ) -> i32 {
++            (!target_url.is_some_and(|url| (self.allow)(&url.to_string()))) as i32
++        }
+     }
+ }
+ 
+@@ -219,6 +263,26 @@
+     }
+ 
+     impl LifeSpanHandler {
++        fn on_before_popup(
++            &self,
++            _browser: Option<&mut Browser>,
++            _frame: Option<&mut Frame>,
++            _popup_id: i32,
++            _target_url: Option<&CefString>,
++            _target_frame_name: Option<&CefString>,
++            _target_disposition: WindowOpenDisposition,
++            _user_gesture: i32,
++            _popup_features: Option<&PopupFeatures>,
++            _window_info: Option<&mut WindowInfo>,
++            _client: Option<&mut Option<Client>>,
++            _settings: Option<&mut BrowserSettings>,
++            _extra_info: Option<&mut Option<DictionaryValue>>,
++            _no_javascript_access: Option<&mut i32>,
++        ) -> i32 {
++            // T4 single-surface slice: never create an untracked popup.
++            1
++        }
++
+         fn on_after_created(&self, browser: Option<&mut Browser>) {
+             let Some(browser) = browser.cloned() else { return };
+             let mut state = self.shared.borrow_mut();
+@@ -285,21 +349,19 @@
+     }
+ 
+     impl LoadHandler {
+-        // T4 slice: one visible target per runtime. When tab management lands,
+-        // this must key by Browser identifier instead of "active target".
+         fn on_load_start(
+             &self,
+-            _browser: Option<&mut Browser>,
++            browser: Option<&mut Browser>,
+             frame: Option<&mut Frame>,
+             _transition_type: TransitionType,
+         ) {
+             let is_main = frame.as_ref().map(|f| f.is_main() != 0).unwrap_or(false);
+             let url = frame_url(frame);
+             let mut state = self.shared.borrow_mut();
++            let Some(target) = state.browser_target(browser.as_deref()) else { return };
+             let identity = state
+                 .targets
+-                .values_mut()
+-                .find(|entry| entry.active)
++                .get_mut(&target)
+                 .map(|entry| {
+                     if is_main {
+                         entry.url = url.clone();
+@@ -315,15 +377,16 @@
+ 
+         fn on_load_end(
+             &self,
+-            _browser: Option<&mut Browser>,
++            browser: Option<&mut Browser>,
+             frame: Option<&mut Frame>,
+             http_status_code: i32,
+         ) {
+             let is_main = frame.as_ref().map(|f| f.is_main() != 0).unwrap_or(false);
+             let url = frame_url(frame);
+             let mut state = self.shared.borrow_mut();
++            let Some(target) = state.browser_target(browser.as_deref()) else { return };
+             let mut emitted = None;
+-            if let Some(entry) = state.targets.values_mut().find(|entry| entry.active) {
++            if let Some(entry) = state.targets.get_mut(&target) {
+                 if is_main {
+                     entry.loading = false;
+                     entry.url = url.clone();
+@@ -353,7 +416,7 @@
+ 
+         fn on_load_error(
+             &self,
+-            _browser: Option<&mut Browser>,
++            browser: Option<&mut Browser>,
+             frame: Option<&mut Frame>,
+             error_code: Errorcode,
+             error_text: Option<&CefString>,
+@@ -363,11 +426,11 @@
+             let is_main = frame.as_ref().map(|f| f.is_main() != 0).unwrap_or(false);
+             let url = failed_url.map(|u| u.to_string()).unwrap_or_default();
+             let mut state = self.shared.borrow_mut();
+-            let identity = state
+-                .targets
+-                .values()
+-                .find(|entry| entry.active)
+-                .map(|entry| entry.identity.clone());
++            let Some(target) = state.browser_target(browser.as_deref()) else { return };
++            let identity = state.targets.get_mut(&target).map(|entry| {
++                if is_main { entry.loading = false; }
++                entry.identity.clone()
++            });
+             state.emit(
+                 identity,
+                 BrowserEvent::NavigationFailed {
+@@ -387,13 +450,13 @@
+     }
+ 
+     impl DisplayHandler {
+-        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
++        fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
+             let title = title.map(|t| t.to_string()).unwrap_or_default();
+             let mut state = self.shared.borrow_mut();
++            let Some(target) = state.browser_target(browser.as_deref()) else { return };
+             let identity = state
+                 .targets
+-                .values_mut()
+-                .find(|entry| entry.active)
++                .get_mut(&target)
+                 .map(|entry| {
+                     entry.title = title.clone();
+                     entry.identity.clone()
+@@ -405,17 +468,17 @@
+ 
+         fn on_address_change(
+             &self,
+-            _browser: Option<&mut Browser>,
++            browser: Option<&mut Browser>,
+             frame: Option<&mut Frame>,
+             url: Option<&CefString>,
+         ) {
+             let is_main = frame.as_ref().map(|f| f.is_main() != 0).unwrap_or(false);
+             let url = url.map(|u| u.to_string()).unwrap_or_default();
+             let mut state = self.shared.borrow_mut();
++            let Some(target) = state.browser_target(browser.as_deref()) else { return };
+             let identity = state
+                 .targets
+-                .values_mut()
+-                .find(|entry| entry.active)
++                .get_mut(&target)
+                 .map(|entry| {
+                     if is_main {
+                         entry.url = url.clone();
+@@ -596,6 +659,7 @@
+             std::thread::sleep(Duration::from_millis(5));
+         }
+         if !runtime.shared.borrow().context_initialized {
++            runtime.shutdown()?;
+             return Err(BrowserError::new(
+                 ErrorClass::ProviderUnavailable,
+                 "CEF context did not initialize",
+@@ -669,12 +733,7 @@
+         self.check_navigation(url)?;
+         let (identity, context) = {
+             let mut state = self.shared.borrow_mut();
+-            if state.pending_create.is_some() {
+-                return Err(BrowserError::new(
+-                    ErrorClass::ProviderUnavailable,
+-                    "CEF creation is serialized; wait for the previous target",
+-                ));
+-            }
++            require_single_target(state.targets.len(), state.pending_create.is_some())?;
+             state.next_target_serial += 1;
+             let target = TargetId::new(format!("target-{}", state.next_target_serial))
+                 .map_err(schema_error)?;
+@@ -799,6 +858,7 @@
+         let entry = state
+             .target(&target.target)
+             .ok_or_else(target_unavailable)?;
++        validate_identity(&entry.identity, target)?;
+         let browser = entry.browser.clone();
+         drop(state);
+         if let Some(frame) = browser.main_frame() {
+@@ -876,6 +936,7 @@
+         drop(state);
+         let sent = host.send_dev_tools_message(Some(body.as_bytes()));
+         if sent == 0 {
++            self.shared.borrow_mut().pending_devtools.remove(&id);
+             return Err(BrowserError::new(
+                 ErrorClass::ProviderUnavailable,
+                 "DevTools message was rejected",
+@@ -901,32 +962,57 @@
+     }
+ 
+     /// Close targets, pump to completion, then call `CefShutdown`.
++    ///
++    /// For windowed child surfaces the host must tear down the owning native
++    /// view/window hierarchy before this call (after requesting browser close).
++    /// On error CEF remains loaded intentionally; the host MUST terminate the
++    /// process. Do not attempt another runtime or continue using CEF.
+     pub fn shutdown(self) -> Result<ShutdownReport, BrowserError> {
+         let drain_start = Instant::now();
+-        {
+-            let state = self.shared.borrow_mut();
+-            let targets: Vec<TargetId> = state.targets.keys().cloned().collect();
+-            for target in targets {
+-                if let Some(entry) = state.targets.get(&target)
+-                    && let Some(host) = entry.browser.host()
+-                {
+-                    host.close_browser(1);
+-                }
++        let browsers: Vec<Browser> = self
++            .shared
++            .borrow()
++            .targets
++            .values()
++            .map(|entry| entry.browser.clone())
++            .collect();
++        for browser in browsers {
++            if let Some(host) = browser.host() {
++                host.close_browser(1);
+             }
+         }
+         let drain_deadline = Instant::now() + Duration::from_secs(5);
+-        while !self.shared.borrow().targets.is_empty() && Instant::now() < drain_deadline {
++        loop {
++            let state = self.shared.borrow();
++            let done = state.targets.is_empty() && state.pending_create.is_none();
++            drop(state);
++            if done || Instant::now() >= drain_deadline {
++                break;
++            }
+             self.pump();
+             std::thread::sleep(Duration::from_millis(10));
+         }
+         let remaining_targets = self.shared.borrow().targets.len();
++        let pending_create = self.shared.borrow().pending_create.is_some();
+         let drain_ms = drain_start.elapsed().as_millis();
++        if let Err(error) = require_closed(remaining_targets, pending_create) {
++            // Unloading live CEF code / dropping its objects is unsafe. Preserve
++            // ownership until the host's fatal exit instead of claiming success.
++            std::mem::forget(self);
++            return Err(error.with_detail(serde_json::json!({
++                "remaining_targets": remaining_targets,
++                "pending_create": pending_create,
++                "drain_ms": drain_ms,
++                "requires_process_exit": true,
++            })));
++        }
+         {
+             let mut state = self.shared.borrow_mut();
++            state.registrations.clear();
+             state.observers.clear();
+-            state.registrations.clear();
+             state.clients.clear();
+             state.profiles.clear();
++            state.pending_devtools.clear();
+         }
+         let shutdown_start = Instant::now();
+         shutdown();
+@@ -934,7 +1020,7 @@
+         drop(self._args);
+         drop(self.library);
+         Ok(ShutdownReport {
+-            remaining_targets,
++            remaining_targets: 0,
+             drain_ms,
+             shutdown_ms,
+         })
+@@ -961,7 +1047,10 @@
+         let entry = state
+             .target(&target.target)
+             .ok_or_else(target_unavailable)?;
+-        action(&entry.browser);
++        validate_identity(&entry.identity, target)?;
++        let browser = entry.browser.clone();
++        drop(state); // CEF can re-enter callbacks; never hold RefCell across it.
++        action(&browser);
+         Ok(())
+     }
+ }
+diff --git a/crates/bytehost-browser-cef/src/runtime_guard.rs b/crates/bytehost-browser-cef/src/runtime_guard.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/bytehost-browser-cef/src/runtime_guard.rs
+@@ -0,0 +1,94 @@
++//! Pure preconditions shared by the GUI runtime and tests (no CEF SDK needed).
++use bytehost_browser_core::{BrowserError, ErrorClass, TargetIdentity};
++
++pub(crate) fn validate_identity(
++    actual: &TargetIdentity,
++    requested: &TargetIdentity,
++) -> Result<(), BrowserError> {
++    if actual != requested {
++        return Err(BrowserError::new(
++            ErrorClass::TargetUnavailable,
++            "target identity is stale or belongs to another provider/scope/session",
++        )
++        .with_target(requested.clone()));
++    }
++    Ok(())
++}
++
++pub(crate) fn require_single_target(live: usize, pending: bool) -> Result<(), BrowserError> {
++    if live != 0 || pending {
++        return Err(BrowserError::new(
++            ErrorClass::UnsupportedCapability,
++            "this runtime supports one live target; close it before creating another",
++        ));
++    }
++    Ok(())
++}
++
++pub(crate) fn require_closed(live: usize, pending: bool) -> Result<(), BrowserError> {
++    if live != 0 || pending {
++        return Err(BrowserError::new(
++            ErrorClass::Timeout,
++            "browser close did not complete; CEF shutdown skipped; host must terminate the process",
++        ));
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use bytehost_browser_core::*;
++
++    fn identity() -> TargetIdentity {
++        TargetIdentity::new(
++            ProviderVersion::new("cef-156.0.30").unwrap(),
++            ProfileScope::project("project-a").unwrap(),
++            BrowserSessionId::new("session-current").unwrap(),
++            TargetId::new("target-1").unwrap(),
++            TargetGeneration::new(2),
++        )
++    }
++
++    #[test]
++    fn full_identity_required_even_when_target_id_is_reused() {
++        let actual = identity();
++        let mut cases = vec![actual.clone(); 5];
++        cases[0].provider = ProviderVersion::new("other-provider").unwrap();
++        cases[1].scope = ProfileScope::Global;
++        cases[2].session = BrowserSessionId::new("session-old").unwrap();
++        cases[3].generation = TargetGeneration::new(1);
++        cases[4].target = TargetId::new("target-2").unwrap();
++        for stale in cases {
++            assert_eq!(
++                validate_identity(&actual, &stale).unwrap_err().class,
++                ErrorClass::TargetUnavailable
++            );
++        }
++        assert!(validate_identity(&actual, &actual).is_ok());
++    }
++
++    #[test]
++    fn second_target_is_rejected_during_and_after_creation() {
++        assert!(require_single_target(0, false).is_ok());
++        for (live, pending) in [(0, true), (1, false), (1, true), (2, false)] {
++            assert_eq!(
++                require_single_target(live, pending).unwrap_err().class,
++                ErrorClass::UnsupportedCapability
++            );
++        }
++        // After OnBeforeClose removed the old target, creation is available.
++        assert!(require_single_target(0, false).is_ok());
++    }
++
++    #[test]
++    fn close_timeout_cannot_be_reported_as_success() {
++        assert!(require_closed(0, false).is_ok());
++        for (live, pending) in [(1, false), (0, true), (1, true)] {
++            assert_eq!(
++                require_closed(live, pending).unwrap_err().class,
++                ErrorClass::Timeout
++            );
++        }
++    }
++}

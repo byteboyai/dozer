@@ -1257,6 +1257,8 @@ impl Runner {
                     home: false,
                 })
         };
+        #[cfg(feature = "cef-browser")]
+        browser_native.reconcile_cef_tabs(&app.cef_browser_inventory());
         if let Err(error) = browser_native.sync(
             window.as_ref(),
             browser_context,
@@ -2430,6 +2432,51 @@ impl Runner {
         else {
             return;
         };
+        #[cfg(feature = "cef-browser")]
+        if let Message::BrowserCefEvent(event) = &message {
+            if !browser_native.accepts_cef_event(event) {
+                return;
+            }
+        }
+        if let Message::BrowserCommandCompleted(outcome) = &message {
+            let io = app.shell_io();
+            let outcome = outcome.clone();
+            io.handle.spawn(async move {
+                let _ = io.client.report_browser_command_outcome(outcome).await;
+            });
+            return;
+        }
+        if let Message::BrowserCommandsFetched(project_id, commands) = &message {
+            let io = app.shell_io();
+            for command in commands {
+                let outcome = if command.project_id != *project_id
+                    || app.is_home()
+                    || app.active_project_id() != Some(*project_id)
+                {
+                    Some(dozer_core::browser_use::BrowserOutcome::error(
+                        command,
+                        "context_changed",
+                        "The requesting project is no longer active",
+                    ))
+                } else if let Some(state) = app.active_browser_state_mut() {
+                    browser_native.automate(command, state, io.proxy.clone())
+                } else {
+                    Some(dozer_core::browser_use::BrowserOutcome::error(
+                        command,
+                        "browser_unavailable",
+                        "No browser state exists for this project",
+                    ))
+                };
+                if let Some(outcome) = outcome {
+                    let client = io.client.clone();
+                    io.handle.spawn(async move {
+                        let _ = client.report_browser_command_outcome(outcome).await;
+                    });
+                }
+            }
+            window.request_redraw();
+            return;
+        }
         // 宽度测量结果只交给原生层，不进入面板状态机。
         if let Message::BrowserWidthMeasured(measured) = &message {
             browser_native.apply_width(measured);
@@ -4001,6 +4048,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         let pending_messages: Vec<Message> = {
             let Self::Ready {
                 window,
+                browser_native,
                 device,
                 queue,
                 surface,
@@ -5004,6 +5052,8 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     // ——这里有限等待,避免用户关 tab 后立刻退出导致请求
                     // 半路被丢弃、daemon 侧会话仍 alive、重启后还魂。
                     app.wait_for_pending_exit_tasks();
+                    #[cfg(feature = "cef-browser")]
+                    browser_native.shutdown_cef();
                     event_loop.exit();
                 }
                 _ => {}

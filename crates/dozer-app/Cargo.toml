@@ -7,9 +7,16 @@ edition.workspace = true
 name = "dozer"
 path = "src/main.rs"
 
+[[bin]]
+name = "dozer-cef-helper"
+path = "src/bin/cef_helper.rs"
+required-features = ["cef-browser"]
+
 [features]
 # 无 feature:CodeMirror editor host 常开(老 iced `CodeView` 已退役)。
+# cef-browser: 显式启用内嵌 CEF 浏览器后端；默认仍用 wry/WebKit，避免默认构建下载 SDK。
 default = []
+cef-browser = ["dep:bytehost-browser-cef"]
 
 [dependencies]
 dozer-panel-conversations = { path = "../dozer-panel-conversations" }
@@ -23,6 +30,8 @@ dozer-services = { path = "../dozer-services" }
 bytehost-apps.workspace = true
 bytehost-client.workspace = true
 bytehost-webview.workspace = true
+# 显式可选：只有 `--features cef-browser` 才链接 CEF runtime 与 SDK。
+bytehost-browser-cef = { workspace = true, features = ["cef-runtime"], optional = true }
 bytehost-panel.workspace = true
 # 设置窗口的共享实现(bytehost-settings / bytehost-settings-ui):Dozer 只做页面注册与本地适配。
 bytehost-settings.workspace = true
@@ -55,6 +64,7 @@ dozer-panel-files = { path = "../dozer-panel-files" }
 dozer-hook = { path = "../dozer-hook" }
 # 新建 agent 会话时静默注册对应 CLI 的 dozer-mcp（第一个写工具 2026-08-27）。
 dozer-mcp = { path = "../dozer-mcp" }
+base64.workspace = true
 byteui.workspace = true
 bytegit = { workspace = true, features = ["watch"] }
 dozer-git-runtime = { path = "../dozer-git-runtime" }

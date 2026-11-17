@@ -4,7 +4,7 @@
 
 ## 这是什么
 
-`dozer-mcp` 是一个独立的 MCP stdio server(二进制名 `dozer-mcp`),给外部 CLI agent(Claude Code、CodeBuddy、Codex、OpenCode、v8agent)提供一组工具。目前(不含下面"设计已定、尚未实现"的部分)它刻意做得很窄——不代理"agent 原本自己就能做的事"(读写你项目里的源文件、跑 shell 命令这些 agent CLI 自带的能力,Dozer 不插手,也不重复实现一遍),只服务"治理层需要的"两件事:
+`dozer-mcp` 是一个独立的 MCP stdio server(二进制名 `dozer-mcp`),给外部 CLI agent(Claude Code、CodeBuddy、Codex、OpenCode、v8agent)提供一组工具。目前(不含下面"设计已定、尚未实现"的部分)它刻意做得很窄——不代理"agent 原本自己就能做的事"(读写你项目里的源文件、跑 shell 命令这些 agent CLI 自带的能力,Dozer 不插手,也不重复实现一遍),最初只服务"治理层需要的"两件事(目前还扩展了文件精确编辑和下述 Browser Use):
 
 1. **agent 能报告自己在干什么**(会话总结)、**能知道你在看什么**(预览上下文/定位)——这部分是只读的,不写任何东西。
 2. **agent 能读写 Dozer 自己的治理层状态**——具体是 **Todo 列表** 和 **项目共享记忆** 这两块。这两块数据权威存储都在 `dozerd` 的 `dozer.db`(SQLite),不是普通文本文件,agent 没有 MCP 之外的路子能碰到它们;开放读写是因为这本来就是"Dozer 管理的、给 agent 协作用的"数据,不是你的项目产物。
@@ -79,19 +79,53 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 
 按工具描述本身的措辞:只应该在**被明确要求总结这次会话时**调用一次,不应该主动、反复调用。这个方向目前是单向的——agent 能写总结,但没有对应的 `list_session_summaries`/`get_session_summary` 能读回其它会话的总结,想看历史总结只能在 GUI 里翻。
 
+## Web 浏览器面板：Browser Use
+
+以下描述当前工作树的 WebKit DOM 原型能力。Dozer 内嵌 CEF 的正式目标与 Digger 保留 WebKit 的边界已在 [CEF 规格](../superpowers/specs/2026-11-16-dozer-cef-browser-use-design.md)和[实施计划](../superpowers/plans/2026-11-16-dozer-cef-browser-use.md)中定义，CEF 迁移尚未执行。
+
+`browser_use` 操作**当前 agent 会话所属项目**的浏览器，复用面板里的页面和登录状态。先切到该项目；读取/操作页面时需要显示浏览器面板。首页全局浏览器不属于项目，不开放给这个工具。
+
+参数是 `action` 对象和可选 `tab_id`。`tab_id` 是 `list_tabs` 返回的稳定标识，不是标签页位置；除 `list_tabs` / `open_tab` 外必须提供。支持的动作：
+
+| `action.kind` | 其他参数 | 作用 |
+| --- | --- | --- |
+| `list_tabs` | 无 | 列出标签页的 ID、URL、标题和激活状态 |
+| `open_tab` | `url` | 新建并激活标签页，返回 `tab_id` |
+| `select_tab` / `close_tab` | 无 | 按 ID 切换或关闭标签页 |
+| `navigate` | `url` | 导航指定标签页 |
+| `back` / `forward` / `reload` | 无 | 后退、前进、刷新 |
+| `observe` | 无 | 获取顶层页面文本、交互元素的 CSS selector 和 `document_id` |
+| `click` | `document_id`, `selector` | 点击唯一匹配的 DOM 元素 |
+| `fill` | `document_id`, `selector`, `text` | 替换文本输入框/textarea 的内容并触发 input/change |
+| `scroll` | `document_id`, `x`, `y` | 按 CSS 像素滚动顶层页面 |
+
+典型调用：
+
+```json
+{"action":{"kind":"list_tabs"}}
+{"tab_id":1,"action":{"kind":"observe"}}
+{"tab_id":1,"action":{"kind":"fill","document_id":"从 observe 复制","selector":"input[name=email]","text":"me@example.com"}}
+{"tab_id":1,"action":{"kind":"click","document_id":"从 observe 复制","selector":"button[type=submit]"}}
+```
+
+`observe` 返回最多 16,000 字符页面文本和 100 个可交互元素，以及截断提示、viewport、ready_state 和 iframe 数量；不返回输入框 value。页面跳转后旧的 `document_id` 会得到 `stale_document`，需要重新观察。同一页面动态更新时 selector 也可能失效，操作前应重新观察需要确认的目标。
+
+操作返回 `status: dispatched` 表示已经下发，不承诺页面加载或业务流程完成；导航、提交后请再次 `observe` 确认实际页面状态。点击/填写通过 DOM 完成，不能替代要求真实用户手势的系统功能。第一版不覆盖 iframe、Shadow DOM、截图、下载、文件上传或任意 JavaScript 执行。
+
+命令按项目串行执行，5 秒超时；未执行且过期的命令会被丢弃。已下发操作超时可能已经生效，不会自动重试，应先观察。工具错误通过 MCP `isError: true` 和结构化 `error.code/message` 返回。重建后需要重启 Dozer/daemon 和 agent 的 MCP 连接。
+
 ## 没有对应 MCP 工具的面板
 
-Git Log、Database、SSH、Web(浏览器)、Usage 目前都没有专属 MCP 工具(Files 面板已经有工具,见上面"Files 面板"一节,不再算在这里)。原因不完全一样:
+Git Log、Database、SSH、Usage 目前都没有专属 MCP 工具(Files 面板已经有工具,见上面"Files 面板"一节,不再算在这里)。原因不完全一样:
 
 - **Git Log**:agent CLI 本来就有更好的原生 `git` 命令能力,Dozer 没必要代理一遍——这类"agent 自己就能做"的事,刻意不接进 MCP。
 - **Database / SSH**:面板里保存的是连接凭证(密码/私钥,存在钥匙串或加密配置里)。要把"查询这个已保存连接"开放给 agent,等于把凭证访问权也间接给了 agent,目前没有做,也还没有想清楚权限模型(比如按连接单独授权、还是整块面板级开关)。
-- **Web(浏览器) / Usage**:纯粹是还没做,不涉及凭证或"agent 自己就能做"这类边界问题。
+- **Usage**:纯粹是还没做,不涉及凭证或"agent 自己就能做"这类边界问题。
 
 ## 下一步可以达到的能力(探索方向,不是承诺)
 
 以下是几个在现有代码/协议基础上"顺手就能做"的方向,尚未有 spec 或排期,列出来是为了让"现在有什么、缺什么"更完整,不代表已经决定要做:
 
-- **Web(浏览器)面板暴露当前 URL**:和 `get_preview_context` 同一个思路——agent 想知道"用户当前在浏览器里看哪个页面"时可以查,不用你口述链接。只读,风险和 `get_preview_context` 基本一致。
 - **Usage 面板自查用量**:agent 查自己当前会话/项目的 token 用量,用来自我判断要不要收敛输出长度。只读,不涉及凭证。
 - **Todo 面板补齐删除/分类/到期日期**:`reorder`/`set_category`/`set_plan_date`/`assign_agent` 这些能力在 `dozerd` 的 `TodoStore` 里已经存在,只是还没接出对应的 MCP 工具;删除是否要开放给 agent 需要单独决定(参考共享记忆"删除只能人工做"的既有先例)。
 - **Database/SSH 面板的只读能力**(比如"列出已保存连接名"而不涉及凭证):比直接暴露查询能力风险低很多,但目前也还没有设计。

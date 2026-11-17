@@ -49,8 +49,12 @@ MCP_BIN_NAME="dozer-mcp"
 # off PATH/its working dir assumptions — omitting it here reproduces the
 # exact class of bug the dozer-hook incident already taught us to guard
 # against.
+CEF_BUILD_FLAGS=()
+if [[ "${DOZER_CEF:-0}" == "1" ]]; then
+  CEF_BUILD_FLAGS=(--features dozer-app/cef-browser)
+fi
 BUILD_JSON=$(
-  cargo build "${CARGO_PROFILE_FLAG[@]}" -p dozer-app -p dozerd -p dozer-hook -p dozer-mcp --message-format=json
+  cargo build "${CARGO_PROFILE_FLAG[@]}" -p dozer-app -p dozerd -p dozer-hook -p dozer-mcp "${CEF_BUILD_FLAGS[@]}" --message-format=json
 )
 
 BIN_PATH=$(
@@ -73,6 +77,18 @@ MCP_BIN_PATH=$(
     'select(.reason=="compiler-artifact" and .target.name==$bin and .executable != null) | .executable' \
     | tail -n 1
 )
+CEF_HELPER_BIN_PATH=""
+if [[ "${DOZER_CEF:-0}" == "1" ]]; then
+  CEF_HELPER_BIN_PATH=$(
+    echo "$BUILD_JSON" | jq -r --arg bin "dozer-cef-helper" \
+      'select(.reason=="compiler-artifact" and .target.name==$bin and .executable != null) | .executable' \
+      | tail -n 1
+  )
+  if [ -z "$CEF_HELPER_BIN_PATH" ] || [ ! -x "$CEF_HELPER_BIN_PATH" ]; then
+    echo "error: DOZER_CEF=1 but dozer-cef-helper was not built" >&2
+    exit 1
+  fi
+fi
 
 if [ -z "$BIN_PATH" ] || [ ! -x "$BIN_PATH" ]; then
   echo "error: could not locate built '$BIN_NAME' executable" >&2
@@ -147,6 +163,62 @@ cp -R "$ROOT_DIR/crates/dozer-panel-preview/assets/tabular-host" "$APP_DIR/Conte
 # 走源码树回退测不出来)。
 cp -R "$ROOT_DIR/crates/dozer-panel-preview/assets/plantuml-viewer" "$APP_DIR/Contents/Resources/plantuml-viewer"
 
+if [[ "${DOZER_CEF:-0}" == "1" ]]; then
+  CEF_DIR="${CEF_DIR:-${CEF_PATH:-}/156.0.30/cef_macos_aarch64}"
+  if [[ ! -d "$CEF_DIR/Chromium Embedded Framework.framework" ]]; then
+    echo "error: DOZER_CEF=1 requires CEF_DIR (or CEF_PATH with 156.0.30) containing the framework" >&2
+    exit 1
+  fi
+  FRAMEWORKS="$APP_DIR/Contents/Frameworks"
+  mkdir -p "$FRAMEWORKS"
+  cp -R "$CEF_DIR/Chromium Embedded Framework.framework" "$FRAMEWORKS/"
+  cp "$CEF_DIR/CREDITS.html" "$APP_DIR/Contents/Resources/CEF-CREDITS.html"
+  python3 - "$PACKAGING_DIR/cef-helper-Info.plist" "$CEF_HELPER_BIN_PATH" "$FRAMEWORKS" <<'PYCEF'
+from pathlib import Path
+import plistlib, shutil, sys
+template, executable, frameworks = sys.argv[1:]
+with open(template, 'rb') as f:
+    original = plistlib.load(f)
+for role in ['', 'Alerts', 'GPU', 'Plugin', 'Renderer']:
+    name = 'Dozer CEF Helper' + (f' ({role})' if role else '')
+    contents = Path(frameworks) / (name + '.app') / 'Contents'
+    (contents / 'MacOS').mkdir(parents=True)
+    shutil.copy2(executable, contents / 'MacOS' / name)
+    info = dict(original)
+    info['CFBundleExecutable'] = name
+    info['CFBundleName'] = name
+    info['CFBundleIdentifier'] = 'com.byteboy.dozer.cef-helper' + (f'.{role.lower()}' if role else '')
+    with (contents / 'Info.plist').open('wb') as f:
+        plistlib.dump(info, f)
+PYCEF
+
+  # Sign inner -> outer. Ad-hoc development must not mix Hardened Runtime.
+  IDENTITY="${CODESIGN_IDENTITY:--}"
+  RUNTIME_ARGS=()
+  if [[ "$IDENTITY" == "-" ]]; then RUNTIME_ARGS=(--options 0); else RUNTIME_ARGS=(--options runtime); fi
+  KEYCHAIN_ARGS=()
+  if [[ -n "${CODESIGN_KEYCHAIN:-}" ]]; then KEYCHAIN_ARGS=(--keychain "$CODESIGN_KEYCHAIN"); fi
+  while IFS= read -r -d '' library; do
+    codesign --force --sign "$IDENTITY" --timestamp=none "${KEYCHAIN_ARGS[@]}" "$library"
+  done < <(python3 - "$FRAMEWORKS/Chromium Embedded Framework.framework" <<'PYDYLIB'
+from pathlib import Path
+import sys
+for path in sorted(Path(sys.argv[1]).rglob('*.dylib')):
+    if path.is_file() and not path.is_symlink():
+        sys.stdout.buffer.write(bytes(path) + b'\0')
+PYDYLIB
+)
+  codesign --force --sign "$IDENTITY" --timestamp=none "${KEYCHAIN_ARGS[@]}" "$FRAMEWORKS/Chromium Embedded Framework.framework"
+  for role in "" " (Alerts)" " (GPU)" " (Plugin)" " (Renderer)"; do
+    ENTITLEMENTS="$PACKAGING_DIR/cef-helper.entitlements"
+    if [[ "$role" == " (GPU)" || "$role" == " (Renderer)" ]]; then
+      ENTITLEMENTS="$PACKAGING_DIR/cef-helper-jit.entitlements"
+    fi
+    codesign --force --sign "$IDENTITY" --timestamp=none "${RUNTIME_ARGS[@]}" "${KEYCHAIN_ARGS[@]}" \
+      --entitlements "$ENTITLEMENTS" "$FRAMEWORKS/Dozer CEF Helper$role.app"
+  done
+fi
+
 # cargo 链接期只对裸二进制做了 ad-hoc 签名(`codesign -dv` 显示
 # `Info.plist=not bound`),装进 bundle 后这个签名并不覆盖 Info.plist/资源,
 # 而且每次 rebuild 内容一变,ad-hoc identifier 也跟着变。macOS 对同一路径
@@ -154,7 +226,11 @@ cp -R "$ROOT_DIR/crates/dozer-panel-preview/assets/plantuml-viewer" "$APP_DIR/Co
 # 访达式的包内容预览而不是直接启动,得点第二次才真的打开(2026-09-21 用户
 # 报告)。装配完整个 bundle 之后对它整体重签一次 ad-hoc 签名,让签名覆盖
 # Info.plist,给这次构建一个自洽的身份。
-codesign --force --deep --sign - "$APP_DIR"
+if [[ "${DOZER_CEF:-0}" == "1" ]]; then
+  codesign --force --sign "${CODESIGN_IDENTITY:--}" --timestamp=none ${CODESIGN_KEYCHAIN:+--keychain "$CODESIGN_KEYCHAIN"} "${RUNTIME_ARGS[@]}" "$APP_DIR"
+else
+  codesign --force --deep --sign - "$APP_DIR"
+fi
 
 # Nudge Finder/Dock to drop any cached icon for a previous build at this path.
 touch "$APP_DIR"
@@ -165,7 +241,9 @@ touch "$APP_DIR"
 # 就是前面那条 codesign 要解决的"第一次点击不对、第二次才行"的另一半成因。
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Support/lsregister"
 if [ -x "$LSREGISTER" ]; then
-  "$LSREGISTER" -f "$APP_DIR"
+  if ! "$LSREGISTER" -f "$APP_DIR"; then
+    echo "note: bundle is built; LaunchServices cache refresh was unavailable" >&2
+  fi
 fi
 
 echo "Bundled: $APP_DIR"

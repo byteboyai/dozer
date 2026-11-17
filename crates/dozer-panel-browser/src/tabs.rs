@@ -74,6 +74,15 @@ impl Tabs {
         self.tabs[idx].id
     }
 
+    pub fn navigate_id(&mut self, id: usize, url: String) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|tab| tab.id == id) else {
+            return false;
+        };
+        tab.title = Self::title_for(&url);
+        tab.url = url;
+        true
+    }
+
     pub fn select(&mut self, idx: usize) {
         if idx < self.tabs.len() {
             self.active = idx;

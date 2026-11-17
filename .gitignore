@@ -48,3 +48,9 @@ crates/dozer-app/web/plantuml-viewer/node_modules/
 
 # local byteui dev [patch] (never commit; see CLAUDE.md)
 .cargo/config.toml
+
+# T1 CEF SDK cache (never commit SDK/framework binaries)
+.cef-sdk/
+# CEF probe build output
+spike/cef-browser-probe/dist/
+spike/cef-browser-probe/target/

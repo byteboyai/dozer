@@ -58,6 +58,7 @@ impl App {
         // 放在 `match` 里会漏排空。
         self.drain_outboxes();
         self.drain_host_requests();
+        self.sync_gui_command_project();
     }
 
     /// 排空各面板 state 的 `HostOutbox` 并执行(系统对话框、跨面板命令)。先把所有需求收出来再执行:
@@ -868,6 +869,35 @@ impl App {
                     emit,
                 );
             }
+            #[cfg(feature = "cef-browser")]
+            Message::BrowserCefEvent(event) => {
+                use crate::browser_native::CefPageUpdate;
+                let msg = match event.page {
+                    CefPageUpdate::Title(title) => browser::Message::TitleLoaded(event.tab, title),
+                    CefPageUpdate::Navigated(url) => browser::Message::Loaded(event.tab, url),
+                };
+                if event.context.home {
+                    browser::update(
+                        &mut self.home_browser,
+                        msg,
+                        None,
+                        &crate::host_adapters::services::services_for(&self.client).bookmark,
+                        &self.handle,
+                        |_| {},
+                    );
+                } else if let Some(project) = event.context.project_id {
+                    self.with_project(project, |ws, io| {
+                        browser::update(
+                            &mut ws.browser,
+                            msg,
+                            Some(project),
+                            &crate::host_adapters::services::services_for(&io.client).bookmark,
+                            &io.handle,
+                            |_| {},
+                        );
+                    });
+                }
+            }
             Message::BrowserTitle(id, title) => {
                 let msg = browser::Message::TitleLoaded(id, title);
                 if self.is_home() {
@@ -894,7 +924,9 @@ impl App {
                     });
                 }
             }
+            Message::BrowserCommandsFetched(_, _) | Message::BrowserCommandCompleted(_) => {} // Native dispatch owns Browser Use.
             Message::BrowserWidthMeasured(_) => {} // 原生层在 dispatch 中消费。
+            Message::BrowserCefPump => {}          // 原生 CEF 层在 sync_previews 中泵送。
             Message::BrowserNavigated(id, url) => {
                 let msg = browser::Message::Loaded(id, url);
                 if self.is_home() {

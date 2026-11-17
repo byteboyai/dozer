@@ -1536,6 +1536,45 @@ impl Client {
         }
     }
 
+    pub async fn run_browser_command(
+        &self,
+        command: dozer_core::browser_use::BrowserCommand,
+    ) -> Result<dozer_core::browser_use::BrowserOutcome> {
+        match self
+            .roundtrip(&Request::RunBrowserCommand { command })
+            .await?
+        {
+            Reply::BrowserCommandResult { outcome } => Ok(outcome),
+            other => bail!("Unexpected browser reply: {other:?}"),
+        }
+    }
+
+    pub async fn take_pending_browser_commands(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<dozer_core::browser_use::BrowserCommand>> {
+        match self
+            .roundtrip(&Request::TakePendingBrowserCommands { project_id })
+            .await?
+        {
+            Reply::PendingBrowserCommands { commands } => Ok(commands),
+            other => bail!("Unexpected browser reply: {other:?}"),
+        }
+    }
+
+    pub async fn report_browser_command_outcome(
+        &self,
+        outcome: dozer_core::browser_use::BrowserOutcome,
+    ) -> Result<()> {
+        match self
+            .roundtrip(&Request::ReportBrowserCommandOutcome { outcome })
+            .await?
+        {
+            Reply::Ok => Ok(()),
+            other => bail!("Unexpected browser reply: {other:?}"),
+        }
+    }
+
     /// T13:提交一条预览命令,等待终态(app 处理或超时)。
     pub async fn run_preview_command(
         &self,

@@ -1,0 +1,251 @@
+//! Browser Use adapter. Only this layer touches native webview handles, on the GUI thread.
+use super::*;
+use dozer_core::browser_use::{self, BrowserAction, BrowserCommand, BrowserOutcome};
+use serde_json::json;
+
+// Pure tab-state adapter; native operations return None and continue through WebPool.
+fn apply_tab_action(
+    command: &BrowserCommand,
+    state: &mut browser::State,
+) -> Option<BrowserOutcome> {
+    let error = |code, message| Some(BrowserOutcome::error(command, code, message));
+    let tabs = state.browser_tabs();
+    if let BrowserAction::ListTabs = command.action {
+        return Some(BrowserOutcome::success(
+            command,
+            json!({
+                "tabs": tabs.iter().map(|(id, url, title, active)| json!({
+                    "tab_id": id, "url": url, "title": title, "active": active,
+                })).collect::<Vec<_>>()
+            }),
+        ));
+    }
+    if let BrowserAction::OpenTab { url } = &command.action {
+        if !bytehost_webview::browse::allows_browse_navigation(url) {
+            return error(
+                "navigation_denied",
+                "URL is not allowed by the browser navigation policy",
+            );
+        }
+        let id = state.open_browser_tab(url.clone());
+        return Some(BrowserOutcome::success(
+            command,
+            json!({"tab_id": id, "status": "dispatched"}),
+        ));
+    }
+    let tab = command.tab_id.expect("validated explicit tab");
+    if !tabs.iter().any(|(id, _, _, _)| *id == tab) {
+        return error("tab_not_found", "Tab does not exist in this project");
+    }
+    match &command.action {
+        BrowserAction::SelectTab => {
+            state.select_tab_id(tab);
+        }
+        BrowserAction::CloseTab => {
+            state.close_tab_id(tab);
+        }
+        BrowserAction::Navigate { url } => {
+            if !bytehost_webview::browse::allows_browse_navigation(url) {
+                return error(
+                    "navigation_denied",
+                    "URL is not allowed by the browser navigation policy",
+                );
+            }
+            state.navigate_tab_id(tab, url.clone());
+        }
+        _ => return None,
+    }
+    Some(BrowserOutcome::success(
+        command,
+        json!({"tab_id": tab, "status": "dispatched"}),
+    ))
+}
+
+impl BrowserNative {
+    /// `None` means an async DOM callback will complete the command.
+    pub(crate) fn automate(
+        &mut self,
+        command: &BrowserCommand,
+        state: &mut browser::State,
+        proxy: EventLoopProxy<Message>,
+    ) -> Option<BrowserOutcome> {
+        let error = |code, message| Some(BrowserOutcome::error(command, code, message));
+        if command.expires_at_ms <= browser_use::now_ms() {
+            return error("timeout", "Command expired before execution");
+        }
+        if let Err(message) = browser_use::validate(command.tab_id, &command.action) {
+            return error("invalid_params", message);
+        }
+        if let Some(outcome) = apply_tab_action(command, state) {
+            return Some(outcome);
+        }
+        #[cfg(feature = "cef-browser")]
+        {
+            use browser_use::BrowserAction;
+            let tab = command.tab_id.expect("validated explicit tab");
+            match &command.action {
+                BrowserAction::Observe => return self.cef.observe_legacy(command),
+                BrowserAction::Back | BrowserAction::Forward | BrowserAction::Reload => {
+                    let action = match &command.action {
+                        BrowserAction::Back => browser::NavAction::Back,
+                        BrowserAction::Forward => browser::NavAction::Forward,
+                        _ => browser::NavAction::Refresh,
+                    };
+                    self.cef.nav(tab, action);
+                    return Some(BrowserOutcome::success(
+                        command,
+                        json!({"tab_id": tab, "status": "dispatched"}),
+                    ));
+                }
+                _ => {
+                    return error(
+                        "unsupported_capability",
+                        "CEF Browser Use input is not wired yet; engine input and refs are pending T5",
+                    );
+                }
+            }
+        }
+        let tab = command.tab_id.expect("validated explicit tab");
+        if self.context
+            != Some(Context {
+                project_id: Some(command.project_id),
+                home: false,
+            })
+        {
+            return error("context_changed", "Browser context changed; observe again");
+        }
+        match &command.action {
+            BrowserAction::Back | BrowserAction::Forward | BrowserAction::Reload => {
+                // navigate_now does not report a missing view, so check first.
+                if self.pool.with_view(self.generation, tab, |_| ()).is_none() {
+                    return error(
+                        "browser_unavailable",
+                        "Show the browser panel before using this tab",
+                    );
+                }
+                self.nav(
+                    tab,
+                    match command.action {
+                        BrowserAction::Back => browser::NavAction::Back,
+                        BrowserAction::Forward => browser::NavAction::Forward,
+                        _ => browser::NavAction::Refresh,
+                    },
+                );
+            }
+            action => {
+                let Some(script) = browser_use::dom_script(action, command.expires_at_ms) else {
+                    return error("unsupported_action", "Unsupported browser operation");
+                };
+                let callback_command = command.clone();
+                let epoch = self.epoch.clone();
+                let generation = self.generation;
+                let dispatched = self.pool.with_view(generation, tab, |view| {
+                            view.evaluate_script_with_callback(&script, move |raw| {
+                                let outcome = if epoch.load(Ordering::SeqCst) != generation {
+                                    BrowserOutcome::error(&callback_command, "context_changed", "Browser context changed during execution")
+                                } else if callback_command.expires_at_ms <= browser_use::now_ms() {
+                                    BrowserOutcome::error(&callback_command, "timeout", "Browser operation completed after its deadline; observe before retrying")
+                                } else {
+                                    browser_use::decode_dom_result(&callback_command, &raw)
+                                };
+                                let _ = proxy.send_event(Message::BrowserCommandCompleted(outcome));
+                            })
+                        });
+                return match dispatched {
+                    None => error(
+                        "browser_unavailable",
+                        "Show the browser panel before using this tab",
+                    ),
+                    Some(Err(_)) => error(
+                        "script_dispatch_failed",
+                        "Could not dispatch browser operation",
+                    ),
+                    Some(Ok(())) => None,
+                };
+            }
+        }
+        Some(BrowserOutcome::success(
+            command,
+            json!({"tab_id": tab, "status": "dispatched"}),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn command(action: BrowserAction, tab_id: Option<usize>) -> BrowserCommand {
+        BrowserCommand {
+            request_id: "test".into(),
+            project_id: 1,
+            tab_id,
+            action,
+            expires_at_ms: browser_use::now_ms() + 5000,
+        }
+    }
+    #[test]
+    fn tab_actions_use_stable_ids_validate_urls_and_preserve_last_tab() {
+        let mut state = browser::State::default();
+        let denied = command(
+            BrowserAction::OpenTab {
+                url: "dozer://private".into(),
+            },
+            None,
+        );
+        assert_eq!(
+            apply_tab_action(&denied, &mut state)
+                .unwrap()
+                .result
+                .unwrap_err()
+                .code,
+            "navigation_denied"
+        );
+        let open = command(
+            BrowserAction::OpenTab {
+                url: "https://example.com/".into(),
+            },
+            None,
+        );
+        let id = apply_tab_action(&open, &mut state).unwrap().result.unwrap()["tab_id"]
+            .as_u64()
+            .unwrap() as usize;
+        state.reorder_tab(1, 0);
+        let navigate = command(
+            BrowserAction::Navigate {
+                url: "http://localhost:3000/".into(),
+            },
+            Some(id),
+        );
+        assert!(
+            apply_tab_action(&navigate, &mut state)
+                .unwrap()
+                .result
+                .is_ok()
+        );
+        assert_eq!(
+            state.browser_tabs().iter().find(|t| t.0 == id).unwrap().1,
+            "http://localhost:3000/"
+        );
+        let missing = command(BrowserAction::Observe, Some(999));
+        assert_eq!(
+            apply_tab_action(&missing, &mut state)
+                .unwrap()
+                .result
+                .unwrap_err()
+                .code,
+            "tab_not_found"
+        );
+        let observe = command(BrowserAction::Observe, Some(id));
+        assert!(apply_tab_action(&observe, &mut state).is_none());
+        for (id, _, _, _) in state.browser_tabs() {
+            assert!(
+                apply_tab_action(&command(BrowserAction::CloseTab, Some(id)), &mut state)
+                    .unwrap()
+                    .result
+                    .is_ok()
+            );
+        }
+        assert_eq!(state.tab_count(), 1);
+        assert_eq!(state.browser_tabs()[0].1, "about:blank");
+    }
+}

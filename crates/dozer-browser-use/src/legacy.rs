@@ -1,0 +1,245 @@
+//! **Legacy WebKit prototype wire** (schema v1). Kept only so the existing
+//! GUI/daemon/MCP path keeps compiling while the v2 contract is adopted.
+//!
+//! This module encodes the prototype limits that must not leak into new code:
+//! page-reported `document_id`, synthetic DOM click/value writes, a global 5 s
+//! timeout, and an implicit "current tab". New work must use [`crate::v2`].
+//! No GUI, transport or MCP dependency.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const COMMAND_TIMEOUT_MS: u64 = 5_000;
+pub const MAX_RESULT_BYTES: usize = 256 * 1024;
+
+/// A tab id is local to its project. Mutations target an explicit tab, never the current tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BrowserAction {
+    ListTabs,
+    OpenTab {
+        url: String,
+    },
+    SelectTab,
+    CloseTab,
+    Navigate {
+        url: String,
+    },
+    Back,
+    Forward,
+    Reload,
+    Observe,
+    /// Use document_id and a unique CSS selector from observe. DOM click is synthetic.
+    Click {
+        document_id: String,
+        selector: String,
+    },
+    /// Replace a text input/textarea value and dispatch input/change. No file inputs.
+    Fill {
+        document_id: String,
+        selector: String,
+        text: String,
+    },
+    /// Scroll the top-level document by CSS pixels.
+    Scroll {
+        document_id: String,
+        x: i32,
+        y: i32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserCommand {
+    pub request_id: String,
+    pub project_id: i64,
+    pub tab_id: Option<usize>,
+    pub action: BrowserAction,
+    /// Set by the daemon, checked again immediately before GUI execution.
+    pub expires_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserOutcome {
+    pub request_id: String,
+    pub project_id: i64,
+    pub result: Result<Value, BrowserError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowserError {
+    pub code: String,
+    pub message: String,
+}
+
+impl BrowserOutcome {
+    pub fn error(command: &BrowserCommand, code: &str, message: &str) -> Self {
+        Self {
+            request_id: command.request_id.clone(),
+            project_id: command.project_id,
+            result: Err(BrowserError {
+                code: code.into(),
+                message: message.into(),
+            }),
+        }
+    }
+
+    pub fn success(command: &BrowserCommand, value: Value) -> Self {
+        Self {
+            request_id: command.request_id.clone(),
+            project_id: command.project_id,
+            result: Ok(value),
+        }
+    }
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+pub fn validate(tab_id: Option<usize>, action: &BrowserAction) -> Result<(), &'static str> {
+    match action {
+        BrowserAction::ListTabs | BrowserAction::OpenTab { .. } if tab_id.is_some() => {
+            return Err("list_tabs/open_tab must omit tab_id");
+        }
+        BrowserAction::ListTabs | BrowserAction::OpenTab { .. } => {}
+        _ if tab_id.is_none() => return Err("this action requires an explicit tab_id"),
+        _ => {}
+    }
+    match action {
+        BrowserAction::OpenTab { url } | BrowserAction::Navigate { url } if url.len() > 16_384 => {
+            Err("URL is too long")
+        }
+        BrowserAction::Click {
+            selector,
+            document_id,
+        }
+        | BrowserAction::Fill {
+            selector,
+            document_id,
+            ..
+        } if selector.is_empty()
+            || selector.len() > 4096
+            || document_id.is_empty()
+            || document_id.len() > 32_768 =>
+        {
+            Err("selector/document_id is empty or too long")
+        }
+        BrowserAction::Fill { text, .. } if text.len() > 65_536 => Err("text is too long"),
+        BrowserAction::Scroll { document_id, .. }
+            if document_id.is_empty() || document_id.len() > 32_768 =>
+        {
+            Err("document_id is empty or too long")
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Fixed operations with JSON-encoded arguments. No agent-supplied JavaScript and no page IPC bridge.
+pub fn dom_script(action: &BrowserAction, expires_at_ms: u64) -> Option<String> {
+    if !matches!(
+        action,
+        BrowserAction::Observe
+            | BrowserAction::Click { .. }
+            | BrowserAction::Fill { .. }
+            | BrowserAction::Scroll { .. }
+    ) {
+        return None;
+    }
+    let args = serde_json::to_string(action).expect("serialize browser action");
+    Some(format!(
+        "({})({}, {})",
+        include_str!("dom.js"),
+        args,
+        expires_at_ms
+    ))
+}
+
+/// wry serializes the returned JavaScript object once; never decode nested page-controlled JSON.
+pub fn decode_dom_result(command: &BrowserCommand, raw: &str) -> BrowserOutcome {
+    if raw.len() > MAX_RESULT_BYTES {
+        return BrowserOutcome::error(
+            command,
+            "result_too_large",
+            "Browser result exceeded the size limit",
+        );
+    }
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return BrowserOutcome::error(command, "invalid_result", "Browser returned invalid JSON");
+    };
+    match value.get("ok").and_then(Value::as_bool) {
+        Some(true) => BrowserOutcome::success(command, value["data"].clone()),
+        Some(false) => BrowserOutcome::error(
+            command,
+            value["code"].as_str().unwrap_or("script_error"),
+            value["message"]
+                .as_str()
+                .unwrap_or("Browser operation failed"),
+        ),
+        None => BrowserOutcome::error(
+            command,
+            "invalid_result",
+            "Browser returned an invalid operation result",
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_targets_and_bounded_input_are_required() {
+        assert!(validate(None, &BrowserAction::Observe).is_err());
+        assert!(validate(Some(1), &BrowserAction::ListTabs).is_err());
+        assert!(
+            validate(
+                Some(1),
+                &BrowserAction::Fill {
+                    document_id: "d".into(),
+                    selector: "input".into(),
+                    text: "x".repeat(65_537)
+                }
+            )
+            .is_err()
+        );
+        assert!(validate(Some(1), &BrowserAction::Observe).is_ok());
+    }
+
+    #[test]
+    fn arguments_are_encoded_as_data_and_results_are_bounded() {
+        let action = BrowserAction::Fill {
+            document_id: "doc".into(),
+            selector: "#a".into(),
+            text: "\"; alert('x');\n中文".into(),
+        };
+        let script = dom_script(&action, u64::MAX).unwrap();
+        assert!(script.contains(&serde_json::to_string(&action).unwrap()));
+        let command = BrowserCommand {
+            request_id: "r".into(),
+            project_id: 1,
+            tab_id: Some(0),
+            action,
+            expires_at_ms: 0,
+        };
+        assert!(
+            decode_dom_result(&command, r#"{"ok":true,"data":{"title":"page"}}"#)
+                .result
+                .is_ok()
+        );
+        assert_eq!(
+            decode_dom_result(&command, "null").result.unwrap_err().code,
+            "invalid_result"
+        );
+        assert_eq!(
+            decode_dom_result(&command, &"x".repeat(MAX_RESULT_BYTES + 1))
+                .result
+                .unwrap_err()
+                .code,
+            "result_too_large"
+        );
+    }
+}

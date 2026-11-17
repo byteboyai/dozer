@@ -9,6 +9,12 @@
 //! 都在事件循环所在的主线程调用。池的事件(页面加载 / 标题 / 新窗口 / 无响应)由一个小桥线程翻译成既有的
 //! `Message::Browser*` 经事件环代理送回,过期代号(切项目、切首页之后迟到的)在桥线程里就丢掉。
 
+mod automation;
+#[cfg(feature = "cef-browser")]
+mod cef;
+#[cfg(feature = "cef-browser")]
+pub use cef::{CefPageEvent, CefPageUpdate};
+
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,13 +33,15 @@ dozer_core::scope!(LOG, panel, "web");
 
 /// 页面现在属于谁:哪个项目(首页全局浏览器没有项目)、是不是首页。上下文一变就是新的一代,整池销毁重建
 /// (页签 id 是各自 `Tabs` 的计数器,跨项目 / 跨首页会撞号)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Context {
     pub project_id: Option<i64>,
     pub home: bool,
 }
 
 pub struct BrowserNative {
+    #[cfg(feature = "cef-browser")]
+    cef: cef::CefBackend,
     pool: WebPool,
     epoch: Arc<AtomicU64>,
     generation: u64,
@@ -131,6 +139,8 @@ impl BrowserNative {
             }
         });
         Self {
+            #[cfg(feature = "cef-browser")]
+            cef: cef::CefBackend::new(proxy.clone()),
             pool: WebPool::new(epoch.clone(), web_tx),
             epoch,
             generation: 0,
@@ -177,12 +187,21 @@ impl BrowserNative {
         scale: f64,
     ) -> Result<(), String> {
         let Some(context) = context else {
+            #[cfg(feature = "cef-browser")]
+            self.cef.hide_all();
             if self.leave() {
                 self.pool.destroy_all_now();
             }
             return Ok(());
         };
         let generation = self.enter(context);
+        #[cfg(feature = "cef-browser")]
+        {
+            self.cef
+                .sync(window, context, specs, rect, scale)
+                .map_err(|error| format!("CEF: {error}"))?;
+            return Ok(());
+        }
         let tabs: Vec<WebTabSpec> = specs
             .iter()
             .map(|s| WebTabSpec {
@@ -284,17 +303,39 @@ impl BrowserNative {
     }
 
     /// 后退 / 前进 / 刷新(对指定页签)。主线程。
-    pub fn nav(&self, tab: usize, action: browser::NavAction) {
+    pub fn nav(&mut self, tab: usize, action: browser::NavAction) {
+        #[cfg(feature = "cef-browser")]
+        {
+            self.cef.nav(tab, action);
+            return;
+        }
+        #[cfg(not(feature = "cef-browser"))]
         let nav = match action {
             browser::NavAction::Back => WebNav::Back,
             browser::NavAction::Forward => WebNav::Forward,
             browser::NavAction::Refresh => WebNav::Refresh,
         };
+        #[cfg(not(feature = "cef-browser"))]
         self.pool.navigate_now(self.generation, tab, nav);
     }
 
+    /// 地址栏/自动化直接导航到目标地址（CEF 路径）。WebKit 路径由 `sync` 的 URL 差异处理。
+    pub fn navigate(&mut self, tab: usize, url: &str) {
+        #[cfg(feature = "cef-browser")]
+        self.cef.navigate(tab, url);
+        #[cfg(not(feature = "cef-browser"))]
+        {
+            let _ = (tab, url);
+        }
+    }
+
     /// 把键盘焦点给页签的 webview(`FocusIntent::Browser`)。返回有没有这个页签。主线程。
-    pub fn focus(&self, tab: usize) -> bool {
+    pub fn focus(&mut self, tab: usize) -> bool {
+        #[cfg(feature = "cef-browser")]
+        {
+            return self.cef.focus(tab);
+        }
+        #[cfg(not(feature = "cef-browser"))]
         self.pool
             .with_view(self.generation, tab, |view| {
                 let _ = view.focus();
@@ -304,26 +345,75 @@ impl BrowserNative {
 
     /// 在页签的页面里查找(命中即选中并滚动过去,恒回绕)。结果稍后作为 `WebEvent::FindResult` 经桥线程变成
     /// `Message::Browser(FindResult)` 送回。主线程。
-    pub fn find(&self, tab: usize, query: &str, backwards: bool) -> bool {
+    pub fn find(&mut self, tab: usize, query: &str, backwards: bool) -> bool {
+        #[cfg(feature = "cef-browser")]
+        {
+            return self.cef.find(tab, query, backwards);
+        }
+        #[cfg(not(feature = "cef-browser"))]
         // 大小写不敏感:浏览器地址栏旁的轻量查找条没有「区分大小写」开关。
         self.pool
             .find(self.generation, tab, query, backwards, false)
     }
 
     /// 关掉查找条 / 清空查找词:清掉页面里的命中选区。主线程。
-    pub fn clear_find(&self, tab: usize) {
+    pub fn clear_find(&mut self, tab: usize) {
+        #[cfg(feature = "cef-browser")]
+        {
+            self.cef.clear_find(tab);
+            return;
+        }
+        #[cfg(not(feature = "cef-browser"))]
         self.pool.clear_find(self.generation, tab);
     }
 
     /// 全局界面缩放变了:同步给池里已有的全部页面。主线程。
     pub fn zoom_all(&mut self, scale: f64) {
         self.fit.clear();
+        #[cfg(feature = "cef-browser")]
+        {
+            self.cef.zoom_all(scale);
+            return;
+        }
+        #[cfg(not(feature = "cef-browser"))]
         self.pool.zoom_all(self.generation, scale);
     }
 
     /// 把等得太久的导航作为事件送出(不碰 webview)。
-    pub fn poll_stalled(&self) {
+    pub fn poll_stalled(&mut self) {
+        #[cfg(feature = "cef-browser")]
+        {
+            self.cef.poll_stalled();
+            return;
+        }
+        #[cfg(not(feature = "cef-browser"))]
         self.pool.poll_stalled(std::time::Instant::now());
+    }
+
+    #[cfg(feature = "cef-browser")]
+    pub fn reconcile_cef_tabs(&mut self, inventory: &[(Context, usize)]) {
+        self.cef.reconcile_tabs(inventory);
+    }
+
+    #[cfg(feature = "cef-browser")]
+    pub fn accepts_cef_event(&mut self, event: &CefPageEvent) -> bool {
+        self.cef.accepts_event(event)
+    }
+
+    #[cfg(feature = "cef-browser")]
+    pub fn shutdown_cef(&mut self) {
+        self.cef.shutdown();
+    }
+
+    /// CEF 唤醒：把下一帧的泵截止时间交给事件环。
+    #[cfg(feature = "cef-browser")]
+    pub fn cef_next_wake(&self) -> Option<std::time::Instant> {
+        self.cef.next_wake()
+    }
+
+    #[cfg(feature = "cef-browser")]
+    pub fn cef_targets(&self) -> Vec<bytehost_browser_cef::core::TargetInfo> {
+        self.cef.targets()
     }
 
     /// 当前这一代(测试用)。
@@ -458,6 +548,9 @@ mod tests {
         }
     }
 
+    // This fixture constructs the WebKit pool directly; CEF bindings have
+    // separate ownership/identity regression tests and need no GUI event loop.
+    #[cfg(not(feature = "cef-browser"))]
     #[test]
     fn fit_width_discards_results_after_resize_navigation_close_or_context_change() {
         let (tx, _rx) = channel();
@@ -511,6 +604,9 @@ mod tests {
     }
 
     /// 换上下文(换项目、首页 ↔ 工作区)就是新的一代,同一个上下文保持同一代;`leave` 之后什么都不认。
+    // This fixture constructs the WebKit pool directly; CEF bindings have
+    // separate ownership/identity regression tests and need no GUI event loop.
+    #[cfg(not(feature = "cef-browser"))]
     #[test]
     fn a_new_context_is_a_new_generation_and_the_same_context_is_not() {
         let (tx, _rx) = channel();

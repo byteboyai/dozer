@@ -1,0 +1,80 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>CEF Probe Main</title>
+  <style>
+    body { font: 15px -apple-system, sans-serif; margin: 24px; }
+    #box { padding: 8px 12px; border: 1px solid #888; display: inline-block; }
+    #shadow-host { margin-top: 12px; }
+    iframe { width: 420px; height: 160px; border: 1px solid #444; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1 id="heading">CEF Probe Main Page</h1>
+  <p id="intro">可见正文：手动输入与 agent 观察必须看到同一页面。</p>
+  <div id="box" role="button" tabindex="0">点击计数：<span id="count">0</span></div>
+  <form id="form" onsubmit="event.preventDefault(); document.getElementById('result').textContent = 'submitted:' + document.getElementById('name').value;">
+    <label for="name">名字</label>
+    <input id="name" name="name" type="text" value="初始值">
+    <button id="submit" type="submit">提交</button>
+    <span id="result"></span>
+  </form>
+  <div id="shadow-host"></div>
+  <iframe id="cross" src="http://127.0.0.1:8124/cross.html" title="cross origin"></iframe>
+  <script>
+    let count = 0;
+    const box = document.getElementById('box');
+    box.addEventListener('click', () => {
+      count += 1;
+      document.getElementById('count').textContent = String(count);
+    });
+    // open Shadow DOM：root 外部只能通过 DOM 语义定位。
+    const host = document.getElementById('shadow-host');
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = '<div><button id="shadow-button">Shadow 按钮</button><span id="shadow-out"></span></div>';
+    root.getElementById('shadow-button').addEventListener('click', () => {
+      root.getElementById('shadow-out').textContent = 'shadow-clicked';
+    });
+
+    // Profile 探针：
+    // - ?set=1 才写 Cookie/LocalStorage/IndexedDB（这样下一次进程能区分"本次写的"与"上次留下的"）；
+    // - 每次都只读页面运行次数与上次 IDB 值，写回 probe_page_runs 供隔离测试。
+    const setMode = new URLSearchParams(location.search).get('set') === '1';
+    const pageRuns = Number(localStorage.getItem('probe_page_runs') || '0') + 1;
+    localStorage.setItem('probe_page_runs', String(pageRuns));
+    if (setMode) {
+      document.cookie = 'probe_persistent=1; max-age=86400; path=/';
+      document.cookie = 'probe_session=1; path=/';
+      localStorage.setItem('probe_ls', 'kept');
+    }
+    window.__probeState = { pending: true };
+    const record = (previous) => {
+      localStorage.setItem('probe_idb_previous', previous ?? 'none');
+      window.__probeState = {
+        pending: false,
+        pageRuns,
+        setMode,
+        cookie: document.cookie,
+        localStorage: localStorage.getItem('probe_ls'),
+        idbPrevious: previous ?? 'none',
+        body: (document.body && document.body.innerText || '').slice(0, 120)
+      };
+    };
+    const open = indexedDB.open('probe_idb', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction('kv', 'readonly').objectStore('kv').get('last_visit');
+      read.onsuccess = () => {
+        const previous = read.result ?? 'none';
+        if (!setMode) return record(previous);
+        const tx = db.transaction('kv', 'readwrite');
+        const current = new Date().toISOString();
+        tx.objectStore('kv').put(current, 'last_visit');
+        tx.oncomplete = () => record(previous);
+      };
+    };
+  </script>
+</body>
+</html>

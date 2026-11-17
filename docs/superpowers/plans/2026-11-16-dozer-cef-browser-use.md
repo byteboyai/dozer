@@ -1,0 +1,290 @@
+# Dozer 内嵌 CEF 与 Browser Use Implementation Plan
+
+日期：2026-11-16  
+状态：T0 部分完成；T1 开发路径通过（G1 仍缺 wry/IME/登录持久化）；T2/T3 已落地；T4 Dozer 浏览器面板已接 CEF（feature `cef-browser`）并通过真实站点/本地 fixture；G2 人工验收、T5 输入与 T6–T10 未完成。  
+唯一对应规格：[Dozer 浏览器迁移 CEF 与 Browser Use](../specs/2026-11-16-dozer-cef-browser-use-design.md)
+
+## 目标、范围与执行约束
+
+把 Dozer 首页/项目浏览器迁移为随包内嵌 CEF，完成规格 B01–B12；用户在该页登录后，MCP agent 使用同一个 target，并持久保存站点状态。Digger 继续原 WebPool/WebKit；Dozer 的可信预览与内容 WebView 继续 wry。
+
+本计划跨 Dozer、Bytehost，以及必要时的 Digger 兼容验证。CEF 平台机制在 Bytehost 新的独立 crate，Dozer 只接产品策略/宿主适配，不能为方便开发在两个仓库各写一套 CEF 生命周期。
+
+## 执行状态（2026-11-16）
+
+- **T0 部分执行**：仓库/依赖/安装包/测试/原型盘点见 [2026-11-16-dozer-cef-baseline.md](../reviews/2026-11-16-dozer-cef-baseline.md)；
+  人工浏览基线与发布口径的启动/内存数据仍未采集（基线报告第 8 节列明）。
+- **T1 已执行技术探针，Gate G1 未通过**：2026-11-17 修复 helper bootstrap、角色布局与开发签名后，普通桌面终端已验证 sandbox 开启时 HTTP 主文档和跨源 iframe 加载、进程内 DevTools 求值/AX/截图及 mock Keychain 下退出。初轮 `-67030` 不能单独判定导航失败。真实 Keychain、HTTPS、同窗集成和完整 frame/IME 验收仍待完成，详见
+  [feasibility §10](../reviews/2026-11-16-dozer-cef-feasibility.md)。
+- **T2 契约层已落地**：Bytehost 新增 `bytehost-browser-core`（身份/能力/动作/观察/事件/操作/错误/预算）
+  与 `bytehost-browser-cef` seam；Dozer 新增 `dozer-browser-use::v2`、legacy 隔离与契约 fixture。
+  依赖闭包仍无 CEF；Dozer 尚未按 Bytehost tag 消费（无 tag，未提交 path patch）。见
+  [2026-11-17-browser-contracts-t2.md](../reviews/2026-11-17-browser-contracts-t2.md)。
+- **T3 部分落地**：`profile_paths`/scope 路径契约与真实 CEF 持久化/隔离 fixture（10/10 断言，
+  Cookie 含 session Cookie、LocalStorage、IndexedDB、新 profile 隔离）见
+  [2026-11-17-browser-profile-t3.md](../reviews/2026-11-17-browser-profile-t3.md)。真实 Keychain、
+  保护页登录、按 scope 清理、tab/书签迁移与 scope UI 仍待 T4/T6/T8。
+- **T4 平台层已落地**：CEF runtime 从一次性探针迁到 `bytehost-browser-cef`（feature `cef-runtime`），
+  通过 sandbox + HTTP 主文档/跨源 iframe + DevTools + 截图 + 干净 shutdown；T3 profile fixture
+  10/10 复跑通过。见 [2026-11-17-dozer-cef-runtime-t4.md](../reviews/2026-11-17-dozer-cef-runtime-t4.md)。
+  **Dozer GUI 尚未切换**：Bytehost 新 crate 还没有发布 tag，不能按计划以 tag 消费；多 target、
+  几何/输入/IME、隐藏/切项目保活仍待做。
+- **T4 Dozer 接入已落地**：Bytehost 发布 `v0.4.24`/`v0.4.25`，Dozer 按 tag 依赖；打包五类 CEF helper
+  与 Framework；首页浏览器加载 byteboy.ai 与本地 fixture，DevTools 截图/求值、几何、focus/find/zoom、
+  legacy observe 桥接已通。见 [2026-11-17-dozer-cef-t4-g2.md](../reviews/2026-11-17-dozer-cef-t4-g2.md)。
+  **G2 未通过**：tab/切项目/IME/wry 同窗等人工验收未做。
+- **T5–T10 未完成**。MCP 仍走 legacy wire；CEF 输入/refs/观察新 schema 未接。
+- 因此下面的 checkbox 保持未勾选；T1 的“完成条件”不成立时不得进入生产替换。
+
+- 本计划最初在 spec/plan 轮次编写；2026-11-16 起按用户选择执行 T0/T1 真机探针（见上）。后续 checkbox 仍按依赖推进。
+- 开工先记录工作树现状。本轮原型文件多数尚未提交，已有用户 Cargo.lock/本地 patch；不能通过 reset/clean 覆盖它们，也不能把 local patch 产生的锁文件差异直接当发布内容。
+- 实现只修改当前任务所需文件；共享库 API 增量优先，不借机迁移 Digger 原生层或改造可信预览。
+- 先验证最危险的 CEF/winit/macOS 集成，再做业务功能。每个技术 gate 产出可运行证据和结论；失败可继续做独立的接口/fixture 工作，但不把未通过的路径包装成完成。
+- 不要求安装不存在的 workflow skill，不预设多 agent 执行。任务依赖与验收独立于执行工具。
+- 不把编译、mock 或 jsdom 通过当作真实 CEF 通过；不把 ad-hoc 签名通过当作正式公证通过。
+
+## 任务依赖与交付切片
+
+| 任务 | 前置 | 可审查产物 |
+| --- | --- | --- |
+| T0 基线与兼容盘点 | 无 | 双产品/依赖/体积基线、原型差异、fixture 清单 |
+| T1 CEF 技术探针与版本冻结 | T0 | 同窗真实引擎探针、SDK manifest、集成路线决议、最小 `.app` |
+| T2 中立契约与依赖边界 | T1 的接口/能力结论 | BrowserHost、产品 wire/schema、能力与身份测试 |
+| T3 Profile 与登录生命周期 | T1、T2 | 持久 profile、scope、重启与升级 fixture |
+| T4 手动浏览器切换 CEF | T2、T3 | 首页/项目 CEF 页面、几何/输入/事件回归 |
+| T5 核心自动化与等待 | T2、T4 | 观察/refs/locator/frame/input/wait/取消 |
+| T6 截图与辅助交互 | T5 | 截图、dialog/popup、文件、console/network |
+| T7 MCP/broker 与用户接管 | T2、T4、T5 | 同页 agent、后台路由、operation 状态与接管 |
+| T8 完整真实引擎闭环 | T3–T7 | B01–B12 fixtures、登录后任务与竞态回归 |
+| T9 Release 随包装配 | T1 最小包；完成依赖 T4、T7 | 可重定位、可签名、离线安装包与版本维护流程 |
+| T10 双产品发布验收与文档收口 | T8、T9 | A01–A10 矩阵、体积/资源报告、Digger CEF-free 证据 |
+
+交付顺序：
+
+1. **技术可行性切片**：T0/T1。不以 cefsimple 单独启动代替现有 iced/winit 集成。
+2. **人类浏览与登录切片**：T2/T3/T4。先保留当前浏览体验并验证同一 profile。
+3. **Browser Use 切片**：T5/T6/T7/T8。不能只交付再次包装 DOM click 的版本。
+4. **随包正式交付切片**：T9/T10。CEF 缺失或需要外部 Chrome/首次下载不算完成。
+
+## 预期文件与所有权
+
+下表中“新增”是计划创建的路径，当前不一定存在。T1 选定 binding/bridge 后可细化内部文件名，变更时同步计划。
+
+| 仓库 | 文件/模块 | 责任 |
+| --- | --- | --- |
+| Bytehost | 新增 `crates/bytehost-browser-core/` | 中立后端接口、能力、身份、事件、错误 |
+| Bytehost | 新增 `crates/bytehost-browser-cef/` | SDK/FFI、运行时、pump、surface、DevTools、profile、操作机制 |
+| Bytehost | `Cargo.toml`、发布/SDK 获取脚本、CEF 示例 | 可选产品依赖、版本锁定与引擎探针 |
+| Dozer | `crates/dozer-browser-use/` | 原型协议升级，移出固定 DOM 执行实现，增加观察/动作/operation schema |
+| Dozer | `crates/dozer-core/src/protocol.rs`、`crates/dozer-client/src/lib.rs` | 版本化 UDS、command/event/operation 客户端 |
+| Dozer | `crates/dozerd/src/browser_commands.rs`、`server.rs` | 注册/路由、队列、期限、幂等与结果未知 |
+| Dozer | `crates/dozer-app/src/browser_native/` | CEF façade、scope/profile、产品事件/几何映射 |
+| Dozer | `crates/dozer-app/src/main.rs`、`app/*`、`platform/window_events.rs`、`workspace/state.rs` | CEF 初始化/退出、pump、浏览器 surface 与后台命令接线 |
+| Dozer | `crates/dozer-panel-browser/{src,locales}/` | 必要的中立 loading/history/capability/接管 UI 状态；不加引擎依赖 |
+| Dozer | `crates/dozer-app` 新 helper 入口及 `packaging/macos/` | CEF subprocess app 与签名资源 |
+| Dozer | 新增 `scripts/cef/`、修改 `scripts/build-macos-app.sh` | SDK manifest/校验、bundle、签名验证、产物清单 |
+| Dozer | `crates/dozer-mcp/{src,tests}/` | Browser Use schema、图片响应、MCP 回归 |
+| Dozer | 新增 `spike/cef-browser-probe/`、测试 fixtures、验收报告 | 前置验证与可重跑引擎测试 |
+| Digger | 读取并验证 `Cargo.toml`、`crates/desktop/src/adapters/browser*.rs` | 保持原后端；仅在必须升级公共 API 时做最小适配 |
+
+### T0：冻结基线、现有原型与 Digger 边界
+
+**Files:** 读取规格列出的现有模块；新增 `docs/superpowers/reviews/2026-11-16-dozer-cef-baseline.md`。
+
+- [ ] 记录三仓库 commit/tag、工作树改动、当前 Dozer/Digger 构建目标和本地 Cargo patch；识别原型与已发布 API，不能把未提交原型视为稳定下游承诺。
+- [ ] 记录 Digger `dozer-panel-browser` pinned tag，以及 `bytehost-desktop::web_child`/wry 的实际依赖路径；确认其浏览器无 Dozer CEF helper/SDK 依赖。
+- [ ] 建立人工基线：主页/项目切换、URL/标题、前后退、刷新、书签、find、缩放、中文输入、复制粘贴、tab 拖拽、隐藏、滚动与表单保留。
+- [ ] 保存当前 Release bundle/压缩包尺寸、内容清单和启动/1-tab/5-tab/空闲资源数据；避免调用会自动 bump 版本的发布脚本仅为测基线。没有现成可用基线包则使用记录了命令的无 bump 构建。
+- [ ] 运行并保存相关基线：`cargo test -p dozer-panel-browser`、`cargo test -p dozer-mcp`、`cargo test -p dozer-app --bin dozer browser_native`；记录既有失败而非改期望值。
+- [ ] 盘点原型中需替换的部分：`dom.js`、`performance.timeOrigin`、5 秒总超时、聚焦项目轮询、结果大小、重复请求语义、隐藏销毁/项目换代策略。
+- [ ] 建立真实 CEF fixture 目录规划：主站、不同端口的跨源 iframe、受控表单、SPA、open Shadow DOM、登录、dialog/popup、下载/上传、崩溃/慢请求。端口动态分配，数据隔离，不调用真实用户账号做自动测试。
+
+**完成条件：** 有可追溯基线与差异清单；A02/A10 不依靠记忆中的体积数字。
+
+### T1：CEF/winit/macOS 技术探针与 SDK 冻结
+
+**Files:** 新增 Dozer `spike/cef-browser-probe/`；Bytehost CEF 示例/候选实现；新增 `scripts/cef/runtime-manifest.json`（字段名在实现中确定）；报告 `docs/superpowers/reviews/2026-11-16-dozer-cef-feasibility.md`。
+
+- [ ] 选择可获得的稳定 macOS arm64 CEF Release，记录精确 CEF/Chromium 版本、来源、SHA-256、API/ABI、最低 macOS 与必要资源。审查候选 Rust binding 的维护和接口覆盖；缺失时验证窄 C/C++ bridge，禁止大规模复制完整封装或依赖猜测的 crate。
+- [ ] 在真实 winit/iced 初始化与 NSApplication 环境中集成 CEF，不运行两个互相争夺主线程的主循环；以 `OnScheduleMessagePumpWork` 唤醒现有事件环。验证空闲不忙轮询、无重绘时仍能加载/回调、modal UI 不饿死浏览器。
+- [ ] 同窗显示 CEF browser child view、iced chrome 和一个可信 wry preview；验证 resize/Retina/UI scale、遮挡、tab drag、find、焦点、系统 Edit 菜单、中文输入法组合与复制粘贴。
+- [ ] 优先验证原生 child view 的 runtime style；若不满足，记录具体失败，再比较 OSR。冻结实际选型与输入/渲染职责，不让业务代码同时扩散两套未验证路径。
+- [ ] 对同一个 CefBrowser 演示进程内 DevTools 观察、引擎输入、截图；分别验证同源 iframe、跨源/OOPIF 的消息/session 路由以及关闭后的 observer 注销。确认不依赖开放远程端口。
+- [ ] 使用独立磁盘 profile，完成一次 Cookie/LocalStorage/IndexedDB 跨进程重启测试；不使用用户个人 Chrome 目录。
+- [ ] 提前制作最小 `.app`：CEF Framework、资源、helper bundle、开发签名与运行路径；把包移到另一目录、隐藏 SDK 缓存，验证 helper 分流、正常退出与进程回收。
+- [ ] 验证本版本 CEF 的 subprocess sandbox、helper/entitlements 与 winit 入口约束；若只能 `--no-sandbox` 启动，记录为 release blocker，不把探针通过当成发布通过。
+- [ ] 报告写清：已验证/失败/未测、binding/bridge 结论、SDK lock、native child/OSR、消息泵、helper layout、frame 限制、后续要解决的问题。
+
+**Gate G1：** A01/A08 的最小真实引擎路径成立才进入生产替换。API/SDK 不足以实现 B03 或同页控制时必须解决或明确修订规格；不能悄悄降级成外部 Chrome。
+
+#### T1 后续解除阻塞复核
+
+- [x] 修复 helper sandbox 初始化顺序（必须早于 Framework 加载），重建并静态验签。
+- [x] 修复探针证据判定：HTTP 主文档未加载不能以退出 0 计成功；保留每次输出；mock Keychain 显式选择。
+- [x] 增加只读签名检查、nested dylib 签名与分段退出计时。
+- [x] 2026-11-17：构建独立无 winit helper 与 Generic/Alerts/GPU/Plugin/Renderer 五类 bundle，按角色签名并验证实际产物；修正最低 macOS 为 13.0。
+- [x] 新增 LaunchServices 对照启动与 bundle preflight；当前执行上下文仍在 launcher 阶段失败，未取得新的 CEF 运行结果。
+- [x] 普通 Terminal 新日志确认 helper 加载 sandbox dylib 被 Library Validation 拒绝；分离 ad-hoc 开发与有效身份 Hardened Runtime 签名，新增真实 dyld 正负对照，验证该早期库加载失败已修复。修复说明见报告 §9，成功运行证据见 §10。
+- [x] 普通桌面终端重跑 sandbox-on + mock Keychain 的 HTTP 测试；主文档/跨源 iframe 均完成 200 加载，DevTools 求值/AX/截图成功，shutdown 完成。证据目录 `/private/tmp/dozer-cef-probe.dA1h4X`，见报告 §10。
+- [x] 开发签名已跑通 HTTP/sandbox；本轮仍有一条 `-67030` 但无页面加载失败，因此不再把有效 Apple 身份当作本地启动前置条件。正式签名验证仍保留。
+- [ ] 用真实 Keychain 验证退出与登录保持；补齐 G1 原有 GUI/frame 验收。
+
+复核证据与具体命令见 [feasibility §7](../reviews/2026-11-16-dozer-cef-feasibility.md)。G1 尚未通过，正式后端切换仍待验证。
+
+### T2：中立 BrowserHost、wire 与能力边界
+
+**Files:** Bytehost 新 `bytehost-browser-core`；Dozer `dozer-browser-use`、core/client/MCP 类型；必要的共享面板接口。
+
+- [ ] 定义 session/target/tab/frame/document/snapshot/ref 的不同职责与 generation 校验；public types 不含 wry/CEF/NSView 指针或 Dozer 项目结构。
+- [ ] 定义 typed action、locator/ref、observation、capture、capabilities、event、operation status/cancel、错误分类与预算。为每个规格 B01–B12 明确产生/消费的接口。
+- [ ] 版本化原型 wire/schema；保留历史工具形状，明确旧 selector/document_id 请求的兼容转换或迁移错误。增加新的完整 Browser Use schema fixture，不重生成历史 golden。
+- [ ] 给 Dozer 项目身份与通用 scope 做单一映射；daemon 与 MCP 依赖闭包保持无 CEF。固定 DOM 脚本从通用契约移除或隔离到只用于旧原型的 adapter。
+- [ ] 新建 CEF 后端 crate，作为 Dozer 显式产品依赖；不放入 `bytehost-desktop`、面板、core、daemon 的默认依赖，不用一个共享默认 feature 自动启用全产品 CEF。
+- [ ] 确保 Digger 当前 pinned tag 不受本地新增 crate 影响；若随后升级共用 MCP 库，明确保持 Digger 现有工具/能力集，避免 `McpFeatures::all()` 无意宣告 CEF 能力。
+- [ ] 增加契约测试：serde/schema 往返、未知能力、错误类别、跨 scope/target/document ref 拒绝、序号与迟到事件、预算/截断。
+- [ ] 用 `cargo tree -p dozer-panel-browser`、Dozer core/daemon 与 Digger desktop 的独立 `cargo tree` 验证 CEF-free 闭包。共享库变更先在 Bytehost/Dozer libs 的干净发布快照验证，再按 tag 消费；不提交本地 path patch。
+
+**完成条件：** 接口能由 CEF provider 实现且上层不持引擎句柄；Digger 不需要重写现有 adapter。
+
+### T3：持久 Profile、登录与清理
+
+**Files:** Bytehost CEF profile/request-context 模块；Dozer profile scope/path adapter、迁移标记与相关 UI 文案。
+
+- [ ] 在产品数据目录建立独立 CEF root 与 Global/Project profile 映射，目录名使用稳定标识；不随版本、tab_id、agent session 或临时路径变化。
+- [ ] 按所钉 SDK 设置 request context/cache/root path 与 session Cookie 持久策略；建立单实例/profile 所有权和正常退出 flush/完成顺序。
+- [ ] 标签页复用同 scope context；关 tab/项目释放浏览器而保留 profile；Global/项目 A/项目 B 的 storage 不意外共享。
+- [ ] 写 fixture：服务器设置持久 Cookie、session Cookie，页面写 LocalStorage/IndexedDB；保护页只有预期身份才能访问。测试新 tab、关闭重开、正常退出重启、模拟应用新版本路径后状态保持，另测 server expiry/logout 真实失效。
+- [ ] 增加按 scope 清站点数据流程：结束关联操作/targets，清理完成后回报，不清其他 scope/可信应用；清理后的旧 element refs 无效。
+- [ ] 迁移 tab URL/顺序/书签，首次提示 WebKit 登录需重新完成；旧 WebKit 数据不导入/不删除，不触碰日常 Chrome profile。
+- [ ] 界面显示当前 Global/Project scope，说明首页登录不自动共享给项目。给 profile schema/version、备份与 CEF 回退不兼容的处置留记录。
+
+**完成条件：** R-LOGIN 在自有 fixture 可重跑；不以“Cookie 文件存在”代替保护页实际访问成功。
+
+### T4：Dozer 手动浏览器 CEF 替换与保活
+
+**Files:** Dozer `browser_native` façade、新 CEF adapter、`main.rs`、`platform/window_events.rs`、app/workspace、必要面板状态与 locales。
+
+- [ ] 最早初始化/分流 CEF helper，确保 helper 不初始化 Dozer 字体、GPU UI、数据库、Tokio/daemon/PTY；只让 GUI browser process 创建 CEF runtime。
+- [ ] 将 Dozer 浏览器期望清单接 CEF surface；可信 Preview/App 等仍走原构建器；保留单一几何函数，修正地址栏/find/书签侧栏后的矩形。
+- [ ] 连接 URL/title/loading/history/can-go-back、导航失败、popup、renderer crash 等真实事件；手动新建/激活/关闭/重排按稳定 ID 操作。
+- [ ] 切 tab、切项目、隐藏面板只 park/unpark；不重新导航、不丢页面滚动与未提交表单。关项目取消 target 操作，保留 profile。
+- [ ] 为后台 agent 操作保留 target；对确需前台 OS UI 的动作回 requires_foreground，不偷切项目或抢焦点。
+- [ ] 对接标准 Edit/find/zoom、中文 IME、快捷键优先级和 tab drag 结束；区分真实输入与 provider 注入事件，为 T7 接管提供来源。
+- [ ] 实现显式 CEF 故障/重试 UI，不静默回退 WebKit；绑定 session/target generation，drop 迟到事件。
+- [ ] 正常退出按所有 browser close 完成、callback 释放、profile flush、CEF shutdown 排序，覆盖 renderer 卡住时有界故障退出与可见结果。
+- [ ] 运行现有浏览器与可信预览回归；真实窗口验收 resize、Retina、分栏/放大、弹层和系统对话框。
+
+**Gate G2：** 人类浏览与登录完整可用，不能以自动化接口完成代替 GUI 回归。
+
+### T5：观察、定位、输入与可靠等待
+
+**Files:** Bytehost CEF DevTools/AX/DOM/input/frame/operation 模块；中立契约测试与真实 CEF fixtures。
+
+- [ ] 建立每 target 的 DevTools request/result/event 关联与 observer 生命周期；回调转中立事件，不把裸 JSON method 暴露给产品 MCP。
+- [ ] observe 提供 frame 树、可见正文、AX role/name/state、element refs、viewport 和截断；支持分页/限定范围。document identity 从宿主导航/loader 事件维护。
+- [ ] locator 支持 role/name、label、text、CSS；refs 绑定 snapshot/frame/document。唯一性、detach/replace、renderer generation 必须在副作用前校验。
+- [ ] 主 frame、同源/跨源 iframe、open Shadow DOM 分别测试；处理 OOPIF session、frame detach 和 frame 内导航，不能把跨源 frame 缺失当正常空页面。
+- [ ] 以引擎输入完成 click/double-click/hover/drag、fill/type/key、check/select、page/container scroll。验证滚动定位、遮挡、布局稳定、Retina 转换与页面接收输入。
+- [ ] 用受控 React/Vue fixture、中文/组合字符、number/password/textarea、checkbox/select、隐藏/disabled、遮挡/移动元素证明输入路径有效。不得靠 `el.click()` 或伪造 input/change 作为通用成功兜底。
+- [ ] 实现显式条件等待、navigation commit/DOMContentLoaded/load、SPA 元素等待；允许定位阶段有界重查，不在已经提交动作后自动重放。
+- [ ] 实现 per-target 变更串行、取消/超时、运行结果查询和结果未知；读观察和截图声明实际一致性点。
+- [ ] 竞态测试：点击前 DOM 替换、完整导航、frame 重建、超时前后、callback 迟到、同 ID 请求、同 target 多 agent。不允许对新页面误点或重复提交计数增加。
+
+**完成条件：** B02–B06 可由真实 CEF fixture 证明，页面生成的伪 document_id 与原型 DOM 输入退出正式路径。
+
+### T6：截图、dialog/popup、文件与诊断
+
+**Files:** Bytehost CEF capture/dialog/download/upload/diagnostics；Dozer artifact/path adapter；MCP 图片结果映射。
+
+- [ ] viewport/full-page/element 截图返回 PNG/元数据和可选 artifact 引用；验证隐藏页、Retina、滚动与 iframe 元素，限制像素/字节，长页超限明确返回裁剪或拒绝信息。
+- [ ] 将图片以标准 MCP image content 返回，其他 metadata 为 structured content；大文件不塞入 UDS 文本帧，不混用截图像素与 CSS 坐标。
+- [ ] 列举和处理 JS dialog、beforeunload；处理 popup/new-window/opener 映射，接入同 scope profile 与导航策略；阻塞页面时仍能取消/处理对话框。
+- [ ] 上传路径经 Dozer 既有项目/用户选址策略验证（含 symlink/路径穿越）；下载有目标目录、进度、限额、完成、取消和失败，不能自动运行下载文件。
+- [ ] 实现 console/page-error/network-failed/请求摘要环形缓冲，查询分页、时间/target 过滤、dropped 计数；过滤 Cookie/认证头及敏感 URL 值，默认不采集 body。
+- [ ] screenshot、downloads、diagnostics 使用本期有界 browser artifacts 存储，不为了本任务强制实现整个未来 Artifact Store。
+- [ ] 实测无效文件、取消文件对话框、过大下载、导航中截图、dialog + input 同时发生；失败释放 per-target 队列，不永久阻塞后续操作。
+
+**完成条件：** B07–B10 有对应真实引擎 fixture 和 MCP 响应断言。
+
+### T7：MCP/broker、后台项目路由与用户接管
+
+**Files:** Dozer `dozer-mcp/src/{server,features}.rs`、core/client、daemon browser broker、GUI service registry/poller 和接管 UI。
+
+- [ ] 保留 `browser_use` typed action 工具；接 capabilities、targets、观察/输入/截图/诊断及 operation 查询/取消；保持历史 12 工具与 quiet mode 行为。
+- [ ] 从 agent session 解析项目，绑定到已注册 GUI/session/targets。注册使用实例/lease/generation 防重复消费；Global 不给项目 MCP，未知/关闭/离线 scope 明确失败。
+- [ ] 替换只消费聚焦项目的原型轮询，路由 GUI 当前持有的全部项目。GUI 活着、目标保活时，用户停在项目 B 也能执行项目 A 的浏览器命令，页面身份不得串线。
+- [ ] 短 RPC 接受/查询与长 operation 分离；默认预算与最大期限落实规格；等待 GUI 不占满 daemon 普通工作名额，保留容量处理 report/cancel/close。
+- [ ] 增加有界执行记录/幂等、客户端重连的 operation 查询、超时结果未知、过期命令不再启动；不以旧 5 秒统一 timeout 覆盖导航与人工登录。
+- [ ] 接入 Idle/AgentOperating/AwaitingUser/UserTakingOver。真实用户输入取消未执行写命令，停止 agent 后续输入；agent 事件不会自触发接管；用户恢复后先重新观察。
+- [ ] 登录/验证码/系统 UI 进入等待用户，面板可继续手动操作；明确取消/恢复，自动化不读取密码值、不绕过验证。
+- [ ] MCP 错误分类：invalid_params、unsupported_capability、project/target/provider unavailable、stale_document/element、ambiguous_target、not_interactable、timeout、cancelled/user_interrupted、unknown_after_dispatch；结构化且可恢复。
+- [ ] 真实 UDS 集成：多项目、GUI 换代、20+ 并发调用、关闭项目/重启 GUI、重复 ID、取消与迟到回报；验证没有队列饥饿、重复写入或串项目。
+
+**完成条件：** 同页手动登录后 agent 可继续操作，后台项目与用户接管语义可重复验证。
+
+### T8：真实 CEF → GUI → daemon → MCP 端到端验收
+
+**Files:** 新增 CEF integration/fixture runner、MCP e2e tests；报告 `docs/superpowers/reviews/2026-11-16-dozer-cef-browser-use-acceptance.md`。
+
+- [ ] 启动隔离产品数据根、临时 daemon 与真实 CEF GUI，fixture 服务绑定回环地址，不污染用户真实浏览器数据。测试失败也清理自己的进程、socket 和临时文件。
+- [ ] 核心流程：用户在项目页输入 fixture 凭据/模拟扫码确认 → 同 tab MCP observe → fill/check/select → submit → 等待成功标识 → 截图与 console/network 摘要。用服务器计数断言只提交一次。
+- [ ] 关闭重开 tab、重启 GUI、模拟升级包路径后访问保护页；同时验证 Global/A/B 的 scope 隔离和 logout/expiry 失效。
+- [ ] 验收跨源 frame、open Shadow DOM、SPA、popup、dialog、上传下载、长页/元素截图；把 B01–B12 逐行链接到用例及证据。
+- [ ] 故障流程：DOM 换目标、用户中途键入、navigation 超时、renderer crash、断开 MCP/GUI、项目关闭、相同 tab 编号跨项目、旧 ref 重放。每条验证最终状态和副作用计数。
+- [ ] 至少一个允许 embedded 登录的真实站点做人工登录后 agent 操作验证；记录日期/SDK/站点限制，不保存真实凭据到测试 fixture，不把网站阻断误报为通用保证。
+- [ ] 分层报告编译、纯契约、mock/DOM、真实 CEF、本机 GUI、真实站点与安装包验收。无 GUI/受限沙箱环境下无法启动的项标为未测，必须在能运行的环境补齐。
+
+**Gate G3：** B01–B12 与 A03–A07 对应证据齐全。仅 unit test 或 jsdom 通过不能通过此 gate。
+
+### T9：随包 Release、签名、升级与回滚
+
+**Files:** `scripts/cef/`、`scripts/build-macos-app.sh`、`crates/dozer-app/packaging/macos/`、helper 构建入口、发布说明。
+
+- [ ] 将 T1 manifest 变为可复用构建输入；下载失败/校验失败/arch/API hash 不匹配明确报错；支持 CI cache，但缓存不进入最终包。
+- [ ] 构建 helper app 与所需变体，装配 CEF Framework/资源/locale/许可证；排除 SDK headers、debug symbols、示例程序和重复副本。
+- [ ] 保留现有 Dozer/daemon/hook/MCP 和可信预览资源；CEF 浏览器路径与 wry 内容路径同时验证，不误删看似“旧 WebKit 资源”。
+- [ ] 明确 dev bundle 和 release bundle 的运行路径；Framework/helper 路径由 bundle 定位，支持应用安装路径包含空格/中文，不能引用开发机绝对 SDK 路径。
+- [ ] 内到外签名、entitlements、组件验证；用可用身份完成 Developer ID/notarization/staple 流程，缺凭据时如实列待完成项，不自动发布或替换用户运行中的应用。
+- [ ] 从独立安装位置启动，关闭网络/隐藏源码与 SDK cache/不依赖外部 Chrome；验证浏览器首页、项目登录与 MCP、helper 退出、缺资源时的可读故障。
+- [ ] CEF 升级不清 profile；记录 profile format/SDK 版本与备份。做一次旧包→新包有效登录验证；回滚只恢复兼容快照，不强开旧 CEF 去写新 profile。
+- [ ] 收集压缩分发大小、安装 bundle、CEF 占比、增量、profile 初始/登录后大小和打包耗时；明确“约 300 MB”量级与实际差别。
+- [ ] 写 CEF 更新流程：新 stable/security 版本评估、SDK lock 更新、ABI/bridge 检查、关键回归、发布包验收；许可/第三方声明随版本同步。
+
+**Gate G4：** 用户拿到包即可离线启动内核，运行不依赖 SDK/Chrome/Node/Python；正式签名状态准确。
+
+### T10：Digger 不变、资源对照与规格收口
+
+**Files:** 两产品验收记录、Dozer 用户指南/README、历史原型说明；必要的共享库发布与消费清单。
+
+- [ ] 运行 Dozer 相关单元/集成测试：`cargo test -p dozer-browser-use -p dozer-core -p dozer-client -p dozer-mcp -p dozer-panel-browser`、`cargo test -p dozerd` 与 `cargo test -p dozer-app`；Bytehost 新 core/cef 测试分开跑，真实引擎项记录环境要求。
+- [ ] 运行 `cargo fmt --check`、适用 clippy、`bash scripts/check-i18n.sh`、`python3 scripts/audit/check_panel_boundary.py`、`bash scripts/check-shared-deps.sh`、`bash scripts/check-log-scope.sh`；区分既有失败和新增失败，不静默扩大基线。
+- [ ] 在 Digger 独立 checkout 以当前 pinned tag 构建/测试；如果有必要重钉 libs，另测新 tag。执行 `cargo test -p digger-desktop`（以其当前 Cargo target 为准）和浏览器实机基线，禁止沿用 Dozer 的临时 path patch 掩盖发布依赖错误。
+- [ ] Digger CEF-free：保存 `cargo tree -p digger-desktop`、产物 `otool -L`（含被依赖组件）、bundle inventory、体积对照；确认无 CEF Framework/helper、CEF SDK 下载或启动进程。macOS 上仍能确认 WKWebView/WebKit 路径。
+- [ ] Dozer 的 Preview/Editor/App/Todo/群聊等原 wry 视图做可见回归；Dozer 同时保有 WebKit 依赖是预期，不能用“Dozer 链接里还有 WebKit”误判失败。
+- [ ] 用 T0 同机/同构建口径记录首启/暖启、1/5 tabs、隐藏/切项目、空闲 CPU、内存、CEF 子进程数量、浏览器崩溃恢复与退出残留；把成本与原 WebKit 对照。若资源失控，先修复再标记正式交付。
+- [ ] 清理正式路径中的 WebKit DOM 原型与误导性能力描述，保留可追溯历史文档；更新 MCP/Browser Use 指南、profile scope、首次重新登录、用户接管、网站限制、上传下载与常见故障说明。
+- [ ] 按 A01–A10 填表：证据链接、结果、剩余问题、对应测试/实机记录；任何关键 gate 未通过则保持迁移未完成状态。
+- [ ] 最终审查三个仓库的 diff/版本/tag/产物，只交付必要变更；未经用户要求不自动推送、打产品版本、发布或替换现有安装。
+
+**完成条件：** Dozer 随包 CEF 与完整 Browser Use 按规格可用；Digger 原 WebKit、登录与浏览行为保留，依赖/包体无 CEF 污染；文档、源码、测试与安装包描述一致。
+
+## 重点审查清单
+
+1. **同页而非双浏览器：** 页面上手动输入的内存状态与 agent 读到的状态一致；同 URL 和相同 Cookie 不足以证明同 target。
+2. **profile 与 target 解耦：** 关闭页签不能删除登录，切项目不能重新登录，跨 scope 不意外共享。
+3. **真实输入与 frame：** 跨源 iframe/OOPIF、受控输入、IME、遮挡和副作用计数必须用真实引擎验证。
+4. **主线程与退出：** 消息泵不阻塞/不忙转，helper 不初始化全应用，browser/observer/Framework 关闭顺序正确。
+5. **命令未知结果：** 超时/断线后先观察；幂等不能通过“重复动作再试一次”实现。
+6. **发布隔离：** Dozer 引入 CEF 不等于整个共享 workspace 的默认依赖都启用它；Digger 要检查真实包。
+7. **无凭据实测替代：** 磁盘文件存在、mock token、编译成功、ad-hoc 签名分别不能替代真实保护页、真实引擎和正式公证。
+
+## 验收产物目录
+
+建议将可公开的汇总放 `docs/superpowers/reviews/`，大截图/日志/二进制放独立测试 artifacts，不提交 SDK 或用户 profile：
+
+- `2026-11-16-dozer-cef-baseline.md`
+- `2026-11-16-dozer-cef-feasibility.md`
+- `2026-11-16-dozer-cef-browser-use-acceptance.md`
+- `2026-11-16-dozer-cef-release-validation.md`（T9/T10 汇总）
+
+报告日期可按实际执行日调整，但 spec/plan 链接与 A/B/T 编号保持可追踪。

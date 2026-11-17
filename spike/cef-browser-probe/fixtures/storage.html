@@ -1,0 +1,6 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Storage Probe</title></head>
+<body><h1>Storage Probe</h1><script>
+const n = String(Number(localStorage.getItem('probe_runs') || '0') + 1);
+localStorage.setItem('probe_runs', n);
+document.body.insertAdjacentHTML('beforeend', '<p id="runs">runs=' + n + '</p>');
+</script></body></html>

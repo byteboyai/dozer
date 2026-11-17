@@ -1,0 +1,14 @@
+//! Browser Use contracts.
+//!
+//! - [`v2`] is the versioned, engine-neutral Browser Use schema (typed actions,
+//!   snapshot refs, budgets, operation status and structured errors).
+//! - [`legacy`] is the WebKit prototype wire (schema v1) kept for the existing
+//!   GUI/daemon/MCP path only. It is not part of the v2 capability promise.
+//!
+//! Fixed DOM scripts live in `legacy` and are never used by the v2 path.
+
+pub mod legacy;
+pub mod v2;
+
+#[doc(hidden)]
+pub use legacy::*;

@@ -1,0 +1,10 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>CEF Probe Cross Origin Frame</title></head>
+<body>
+  <h2 id="cross-heading">跨源 iframe（127.0.0.1:8124）</h2>
+  <p id="cross-text">这段文字只存在于跨源 frame 内。</p>
+  <button id="cross-button">跨源按钮</button>
+  <script>document.getElementById('cross-button').addEventListener('click', () => { document.title = 'CEF Probe Cross Clicked'; });</script>
+</body>
+</html>

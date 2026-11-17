@@ -245,11 +245,11 @@ pub struct App {
     /// runtime 随进程退出被中途丢弃,daemon 侧会话仍是 `alive`,下次启动
     /// 又被恢复出来。见 `ShellIo::track_exit_critical`。
     pub(crate) pending_exit_tasks: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
-    /// T13:后台预览命令轮询任务读取的"当前聚焦项目 id"(0 = 无)。聚焦变化时
-    /// 由 `with_focused_project` 更新。
-    pub(crate) preview_poll_project: Arc<std::sync::atomic::AtomicI64>,
+    /// GUI 命令轮询任务(预览 + Browser Use)读取的"当前聚焦项目 id"(0 = 无)。聚焦变化时
+    /// 在每次 App::update 完成后同步。
+    pub(crate) gui_command_project: Arc<std::sync::atomic::AtomicI64>,
     /// T13:轮询任务一次性启动标记(幂等)。
-    pub(crate) preview_poll_started: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) gui_command_poll_started: Arc<std::sync::atomic::AtomicBool>,
     /// 当前终端网格尺寸,随 `PaneResized` 更新;新建 tab 时也用这份
     /// 尺寸,保证新会话从一开始就跟 pane 实际大小匹配。
     pub(crate) cols: u16,
@@ -800,6 +800,7 @@ impl App {
         let pruned = order != saved.project_ids || active != saved.active_project_id;
         app.project_order = order;
         app.active_project_id = active;
+        app.sync_gui_command_project();
         // 启动恢复出的活跃项目,把它的面板布局换上来(没存过就退化成默认)。
         if let Some(id) = active {
             app.adopt_panel_layout(id);
@@ -877,8 +878,8 @@ impl App {
             safe_startup,
             locale: LocaleController::new(),
             pending_exit_tasks: Arc::new(Mutex::new(Vec::new())),
-            preview_poll_project: Arc::new(std::sync::atomic::AtomicI64::new(0)),
-            preview_poll_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            gui_command_project: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+            gui_command_poll_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             cols: DEFAULT_COLS,
             rows: DEFAULT_ROWS,
             ssh_cols: DEFAULT_COLS,
@@ -967,10 +968,10 @@ impl App {
         // 启动 footbar 采样任务(fire-and-forget):runtime drop 时任务自然取消。
         let io = shell.shell_io();
         footbar::spawn_sampler(&io);
-        crate::workspace::spawn_preview_command_poller(
+        crate::workspace::spawn_gui_command_poller(
             &io,
-            shell.preview_poll_project.clone(),
-            shell.preview_poll_started.clone(),
+            shell.gui_command_project.clone(),
+            shell.gui_command_poll_started.clone(),
         );
         shell
     }
@@ -1552,6 +1553,18 @@ impl App {
         });
     }
 
+    /// Keep GUI command routing in step with navigation, including the home page.
+    pub(crate) fn sync_gui_command_project(&self) {
+        self.gui_command_project.store(
+            if self.is_home() {
+                0
+            } else {
+                self.active_project_id.unwrap_or(0)
+            },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+
     /// 当前聚焦的项目 id(main.rs 的 webview 池按它分家,见
     /// `sync_previews`)。`None` = 一个项目页签都没开。
     pub fn active_project_id(&self) -> Option<i64> {
@@ -1615,11 +1628,6 @@ impl App {
     /// 更短、看起来更像默认选项的那个偏偏是用错了会串项目的那个。名字必须
     /// 一眼看出差别,不能靠读文档才知道选哪个。
     pub(crate) fn with_focused_project(&mut self, f: impl FnOnce(&mut Workspace, &ShellIo)) {
-        // T13:记录当前聚焦项目,供预览命令轮询任务读取。
-        self.preview_poll_project.store(
-            self.active_project_id.unwrap_or(0),
-            std::sync::atomic::Ordering::Relaxed,
-        );
         let io = self.shell_io();
         let Some(ws) = self.active_workspace_mut() else {
             return;
@@ -4531,6 +4539,40 @@ impl App {
     /// 浏览器域的 webview 清单,语义同 `preview_desired`,查独立的
     /// `Workspace::browser`。首页时矩形留空(main.rs 用 `home_browser_bounds`
     /// 单独覆盖,见调用处),工作区内按 `Web` 当前所在侧现算矩形。
+    /// Complete ownership inventory, independent of panel visibility/focus.
+    #[cfg(feature = "cef-browser")]
+    pub(crate) fn cef_browser_inventory(&self) -> Vec<(crate::browser_native::Context, usize)> {
+        use crate::browser_native::Context;
+        let mut inventory: Vec<_> = self
+            .home_browser
+            .browser_tabs()
+            .iter()
+            .map(|(id, ..)| {
+                (
+                    Context {
+                        project_id: None,
+                        home: true,
+                    },
+                    *id,
+                )
+            })
+            .collect();
+        for project in &self.project_order {
+            if let Some(WorkspaceSlot::Loaded(ws)) = self.projects.get(project) {
+                inventory.extend(ws.browser.browser_tabs().iter().map(|(id, ..)| {
+                    (
+                        Context {
+                            project_id: Some(*project),
+                            home: false,
+                        },
+                        *id,
+                    )
+                }));
+            }
+        }
+        inventory
+    }
+
     pub fn browser_desired(
         &self,
         window_width: f32,

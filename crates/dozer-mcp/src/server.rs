@@ -105,6 +105,14 @@ pub struct PreviewNavigateParams {
     pub end_column: Option<u32>,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserUseParams {
+    /// Required except for list_tabs/open_tab. Get ids from list_tabs, never use a tab index.
+    pub tab_id: Option<usize>,
+    pub action: dozer_browser_use::BrowserAction,
+}
+
 #[tool_router(vis = "pub")]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
@@ -145,6 +153,41 @@ impl DozerMcpServer {
             "rmcp".into(),
         );
         server.tool_router.get(name).is_some()
+    }
+
+    #[tool(
+        description = "操作当前会话所属项目的 Dozer 浏览器面板。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。页面操作要求当前项目与浏览器面板可见；返回 dispatched 只表示操作已下发，导航后请重新 observe。DOM 点击/输入不是系统真实键鼠事件；不支持 iframe、shadow DOM、截图或任意 JS。"
+    )]
+    pub async fn browser_use(
+        &self,
+        Parameters(p): Parameters<BrowserUseParams>,
+    ) -> Result<CallToolResult, McpError> {
+        dozer_browser_use::validate(p.tab_id, &p.action)
+            .map_err(|message| McpError::invalid_params(message, None))?;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let command = dozer_browser_use::BrowserCommand {
+            request_id: uuid::Uuid::new_v4().to_string(),
+            project_id,
+            tab_id: p.tab_id,
+            action: p.action,
+            expires_at_ms: 0,
+        };
+        let outcome = self
+            .client
+            .run_browser_command(command)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        match outcome.result {
+            Ok(value) => Ok(CallToolResult::structured(value)),
+            Err(error) => {
+                let mut result = CallToolResult::structured(json!({"error": error}));
+                result.is_error = Some(true);
+                Ok(result)
+            }
+        }
     }
 
     fn session_id(&self) -> Result<&str, McpError> {
