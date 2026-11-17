@@ -952,15 +952,35 @@ fn set_view_frame(handle: usize, rect: (f32, f32, f32, f32), window_height: f32)
     if handle == 0 || window_height <= 0.0 {
         return;
     }
-    let (x, y, width, height) = rect;
-    let frame = NSRect::new(
-        NSPoint::new(x as f64, (window_height - (y + height)) as f64),
-        NSSize::new(width as f64, height as f64),
-    );
     unsafe {
         let view = &*(handle as *const NSView);
+        let Some(parent) = view.superview() else {
+            return;
+        };
+        // Frames use the PARENT's coordinate system. Winit's content view is
+        // flipped (top-left origin); inverting y again moves the page over the
+        // browser toolbar. Only bottom-left parents need that conversion.
+        // Theme geometry already includes UI scaling and is in AppKit points.
+        let (x, y, width, height) =
+            native_view_rect(rect, parent.bounds().size.height, parent.isFlipped());
+        let frame = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
         view.setFrame(frame);
     }
+}
+
+fn native_view_rect(
+    rect: (f32, f32, f32, f32),
+    parent_height: f64,
+    parent_flipped: bool,
+) -> (f64, f64, f64, f64) {
+    let (x, y, width, height) = rect;
+    let (x, y, width, height) = (x as f64, y as f64, width as f64, height as f64);
+    let y = if parent_flipped {
+        y
+    } else {
+        parent_height - y - height
+    };
+    (x, y, width, height)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -996,6 +1016,28 @@ mod tests {
     use bytehost_browser_cef::core::{
         BrowserSessionId, ProviderVersion, TargetGeneration, TargetId,
     };
+
+    #[test]
+    fn native_page_stays_below_toolbar_in_flipped_parent() {
+        let rect = (63.0, 130.0, 541.0, 790.0);
+        assert_eq!(
+            native_view_rect(rect, 949.0, true),
+            (63.0, 130.0, 541.0, 790.0)
+        );
+        assert_eq!(
+            native_view_rect(rect, 949.0, false),
+            (63.0, 29.0, 541.0, 790.0)
+        );
+        // Resizing the window must not move a top-left-origin page over chrome.
+        assert_eq!(
+            native_view_rect(rect, 1100.0, true),
+            (63.0, 130.0, 541.0, 790.0)
+        );
+        assert_eq!(
+            native_view_rect(rect, 1100.0, false),
+            (63.0, 180.0, 541.0, 790.0)
+        );
+    }
 
     fn project(id: i64) -> Context {
         Context {
