@@ -176,7 +176,9 @@ fn budgets_are_clamped_to_product_caps() {
 #[test]
 fn project_scope_mapping_is_single_and_path_safe() {
     assert_eq!(scope_for_home().storage_segment(), "global");
-    assert_eq!(scope_for_project(7).storage_segment(), "projects/p7");
+    assert_eq!(scope_for_project(7).storage_segment(), "project-p7");
+    // CEF requires scope roots to be direct children of the profiles root.
+    assert!(!scope_for_project(7).storage_segment().contains('/'));
     assert!(ProjectKey::new("../escape").is_err());
     assert!(ProjectKey::new("a/b").is_err());
     assert!(serde_json::from_str::<ProjectKey>(r#""../x""#).is_err());
@@ -190,9 +192,13 @@ fn profile_paths_are_stable_descendants_and_scope_isolated() {
     let b = profile_paths(data, &scope_for_project(8));
 
     assert_eq!(global.scope_root, data.join("browser/cef/profiles/global"));
-    assert_eq!(a.scope_root, data.join("browser/cef/profiles/projects/p7"));
+    assert_eq!(a.scope_root, data.join("browser/cef/profiles/project-p7"));
     assert_ne!(a.scope_root, b.scope_root);
     assert!(a.scope_root.starts_with(data.join("browser/cef")));
+    let profiles_root = data.join("browser/cef/profiles");
+    for root in [&global.scope_root, &a.scope_root, &b.scope_root] {
+        assert_eq!(root.parent(), Some(profiles_root.as_path()));
+    }
     assert!(a.cache.starts_with(&a.scope_root));
     assert!(!a.scope_root.to_string_lossy().contains(".."));
     assert!(!a.scope_root.to_string_lossy().contains("0.5."));

@@ -81,10 +81,14 @@ pub fn scope_for_project(project_id: i64) -> Scope {
 
 impl Scope {
     /// Relative path segment under the browser data root. Always a descendant.
+    ///
+    /// Project scopes stay on a single level because CEF only creates a
+    /// persistent profile for the user-data root itself or a direct child of
+    /// it; a nested `projects/<key>` silently becomes off-the-record.
     pub fn storage_segment(&self) -> String {
         match self {
             Self::Global => "global".into(),
-            Self::Project { project } => format!("projects/{}", project.as_str()),
+            Self::Project { project } => format!("project-{}", project.as_str()),
         }
     }
 }
@@ -105,7 +109,9 @@ pub struct ProfilePaths {
 /// Paths for one scope under the product data dir.
 ///
 /// Layout (stable identifiers only):
-/// `browser/cef/profiles/global`, `browser/cef/profiles/projects/<opaque-id>`.
+/// `browser/cef/profiles/global`, `browser/cef/profiles/project-<opaque-id>`.
+/// Each scope root must be a direct child of `profiles/` (the CEF user-data
+/// root); deeper nesting is rejected by Chromium and loses persistence.
 pub fn profile_paths(data_root: &std::path::Path, scope: &Scope) -> ProfilePaths {
     let scope_root = data_root
         .join(CEF_DATA_SEGMENT)
