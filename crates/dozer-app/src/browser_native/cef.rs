@@ -61,6 +61,7 @@ pub struct CefBackend {
     autotest_shot: Option<PathBuf>,
     autotest_captured: bool,
     autotest_pending: bool,
+    autotest_attempts: u8,
     pending_legacy: HashMap<i32, browser_use::BrowserCommand>,
     closing: HashSet<TargetKey>,
     shutting_down: bool,
@@ -214,6 +215,7 @@ impl CefBackend {
                 .map(PathBuf::from),
             autotest_captured: false,
             autotest_pending: std::env::var("DOZER_CEF_AUTOTEST_URL").is_ok(),
+            autotest_attempts: 0,
             pending_legacy: HashMap::new(),
             closing: HashSet::new(),
             shutting_down: false,
@@ -341,6 +343,14 @@ impl CefBackend {
                 None
             };
             let visible = !self.closing.contains(key) && spec.is_some_and(|spec| spec.visible);
+            if visible != self.visible.contains(key) {
+                dozer_core::log_info!(
+                    super::LOG,
+                    "CEF surface visible: tab={} visible={visible} detached={}",
+                    key.tab,
+                    self.detached.contains(identity.target.as_str())
+                );
+            }
             let _ = runtime.set_hidden(identity, !visible);
             if !visible && self.visible.remove(key) {
                 let _ = runtime.set_focus(identity, false);
@@ -441,9 +451,17 @@ impl CefBackend {
                 .iter()
                 .any(|target| target.identity.target == identity.target)
         {
-            if runtime.navigate(identity, &url).is_ok() {
-                self.autotest_pending = false;
-                self.last_url.insert(*key, url);
+            match runtime.navigate(identity, &url) {
+                Ok(()) => {
+                    self.autotest_pending = false;
+                    dozer_core::log_info!(super::LOG, "CEF autotest navigate: {url}");
+                    self.last_url.insert(*key, url);
+                }
+                Err(error) => {
+                    if self.autotest_attempts < 3 {
+                        dozer_core::log_error!(super::LOG, "CEF autotest navigate failed: {error}");
+                    }
+                }
             }
         }
     }
@@ -557,6 +575,12 @@ impl CefBackend {
             return;
         }
         match event.event {
+            BrowserEvent::NavigationStarted { url, is_main } => {
+                dozer_core::log_info!(
+                    super::LOG,
+                    "CEF navigation started: tab={tab} main={is_main} url={url}"
+                );
+            }
             BrowserEvent::TargetCreated { .. } => {
                 if let Some(runtime) = self.runtime.as_ref()
                     && let Ok(handle) = runtime.view_handle(&identity.target)
