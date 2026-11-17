@@ -470,20 +470,19 @@ impl CefBackend {
         if result.method.as_deref() == Some("Runtime.evaluate")
             && let Some(command) = self.pending_legacy.remove(&result.id)
         {
-            let value = serde_json::from_str::<serde_json::Value>(&result.body)
-                .ok()
-                .and_then(|value| {
-                    value["result"]["result"]["value"]
-                        .as_str()
-                        .map(str::to_owned)
-                });
-            let outcome = match value {
-                Some(value) => browser_use::decode_dom_result(&command, &value),
-                None => browser_use::BrowserOutcome::error(
-                    &command,
-                    "invalid_result",
-                    "CEF returned no evaluate value",
-                ),
+            let outcome = match evaluate_payload(&result.body) {
+                Ok(value) => browser_use::decode_dom_result(&command, &value),
+                Err(error) => {
+                    // Only engine diagnostics: never log page text or exception
+                    // stacks here (the GUI log is persisted on disk).
+                    dozer_core::log_debug!(
+                        super::LOG,
+                        "CEF evaluate failed: code={} cdp_code={:?}",
+                        error.code,
+                        error.cdp_code
+                    );
+                    browser_use::BrowserOutcome::error(&command, error.code, error.message)
+                }
             };
             let _ = self
                 .proxy
@@ -933,6 +932,77 @@ fn helper_path() -> Result<PathBuf, String> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct EvaluateError {
+    code: &'static str,
+    message: &'static str,
+    cdp_code: Option<i64>,
+}
+
+/// Decode a CDP `Runtime.evaluate` reply.
+///
+/// `returnByValue` keeps a page-returned *string* as a JSON string, but
+/// `dom.js` returns an object, so the reply carries a JSON object under
+/// `result.result.value` and has to be serialized back for `decode_dom_result`.
+/// Anything else is classified: engine errors during navigation (`page_not_ready`)
+/// are retryable, page-script exceptions (`page_error`) are not a provider fault,
+/// and malformed replies are `invalid_result`.
+fn evaluate_payload(body: &str) -> Result<String, EvaluateError> {
+    let invalid = |message| EvaluateError {
+        code: "invalid_result",
+        message,
+        cdp_code: None,
+    };
+    let reply = serde_json::from_str::<serde_json::Value>(body)
+        .map_err(|_| invalid("CEF evaluate reply was not JSON"))?;
+    if let Some(error) = reply.get("error") {
+        let cdp_code = error.get("code").and_then(|code| code.as_i64());
+        let engine_message = error
+            .get("message")
+            .and_then(|message| message.as_str())
+            .unwrap_or_default();
+        let page_not_ready = [
+            "Cannot find context",
+            "Execution context was destroyed",
+            "No frame",
+            "Inspected target navigated or closed",
+        ]
+        .iter()
+        .any(|needle| engine_message.contains(needle));
+        return Err(EvaluateError {
+            code: if page_not_ready {
+                "page_not_ready"
+            } else {
+                "cdp_error"
+            },
+            message: if page_not_ready {
+                "Page had no execution context yet; observe again after it settles"
+            } else {
+                "CEF rejected the evaluate request"
+            },
+            cdp_code,
+        });
+    }
+    if reply.pointer("/result/exceptionDetails").is_some() {
+        return Err(EvaluateError {
+            code: "page_error",
+            message: "Page script failed during observe; re-observe after the page settles",
+            cdp_code: None,
+        });
+    }
+    let Some(result) = reply.pointer("/result/result") else {
+        return Err(invalid("CEF evaluate reply had no result"));
+    };
+    match result.get("value") {
+        Some(serde_json::Value::String(text)) => Ok(text.clone()),
+        Some(value @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => {
+            serde_json::to_string(value)
+                .map_err(|_| invalid("CEF evaluate value could not be serialized"))
+        }
+        _ => Err(invalid("CEF evaluate returned no serializable value")),
+    }
+}
+
 #[cfg(target_os = "macos")]
 fn set_view_visible(handle: usize, visible: bool) {
     use objc2_app_kit::NSView;
@@ -1036,6 +1106,55 @@ mod tests {
         assert_eq!(
             native_view_rect(rect, 1100.0, false),
             (63.0, 180.0, 541.0, 790.0)
+        );
+    }
+
+    #[test]
+    fn evaluate_payload_decodes_object_results_from_dom_js() {
+        // `dom.js` returns an object; `returnByValue` puts that object (not a
+        // JSON string) in `result.result.value`.
+        let body = r#"{"id":7,"result":{"result":{"type":"object","value":{"ok":true,"data":{"title":"page"}}}}}"#;
+        let payload = evaluate_payload(body).expect("object payload");
+        let decoded: serde_json::Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(decoded["ok"], true);
+        assert_eq!(decoded["data"]["title"], "page");
+
+        // The wry path serialized the same object to a string; keep accepting it.
+        let body = r#"{"result":{"result":{"type":"string","value":"{\"ok\":false,\"code\":\"stale_document\"}"}}}"#;
+        assert_eq!(
+            evaluate_payload(body).expect("string payload"),
+            r#"{"ok":false,"code":"stale_document"}"#
+        );
+    }
+
+    #[test]
+    fn evaluate_payload_classifies_engine_and_page_failures() {
+        let not_ready = evaluate_payload(
+            r#"{"id":1,"error":{"code":-32000,"message":"Cannot find context with specified id"}}"#,
+        )
+        .unwrap_err();
+        assert_eq!(not_ready.code, "page_not_ready");
+        assert_eq!(not_ready.cdp_code, Some(-32000));
+
+        let other = evaluate_payload(
+            r#"{"id":2,"error":{"code":-32601,"message":"'Runtime.evaluate' wasn't found"}}"#,
+        )
+        .unwrap_err();
+        assert_eq!(other.code, "cdp_error");
+        assert_eq!(other.cdp_code, Some(-32601));
+
+        let page_error = evaluate_payload(
+            r#"{"result":{"result":{"type":"object","subtype":"error"},"exceptionDetails":{"text":"Uncaught"}}}"#,
+        )
+        .unwrap_err();
+        assert_eq!(page_error.code, "page_error");
+
+        let undefined =
+            evaluate_payload(r#"{"result":{"result":{"type":"undefined"}}}"#).unwrap_err();
+        assert_eq!(undefined.code, "invalid_result");
+        assert_eq!(
+            evaluate_payload("not json").unwrap_err().code,
+            "invalid_result"
         );
     }
 
