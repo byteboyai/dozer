@@ -25,7 +25,7 @@ Digger 的 pinned tag 不受影响。Dozer 侧新增 v2 wire 是**独立镜像**
 | 模块 | 内容 |
 | --- | --- |
 | `ids` | `ProviderVersion`/`BrowserSessionId`/`TabId`/`TargetId`/`FrameId`/`DocumentId`/`SnapshotId`/`ElementNodeId`、`TargetGeneration`、`TargetIdentity`、`ElementRef`、`TargetInfo` |
-| `scope` | `ProfileScope::{Global, Project}`、`ProjectKey`、`storage_segment()`（`global` / `projects/<opaque>`） |
+| `scope` | `ProfileScope::{Global, Project}`、`ProjectKey`、`storage_segment()`（`global` / `project-<opaque>`，一级目录，见 T3 §5） |
 | `capabilities` | typed `ActionKind`/`LocatorKind`/`FrameKind`/`CaptureKind`；`Capabilities::require_*` 返回 `unsupported_capability` |
 | `action` | typed `Action`（导航/tab/观察/click/hover/drag/fill/type/press_key/check/select/scroll/wait/screenshot/dialog/upload/download/diagnostics/clear storage）、`Locator`、`FrameTarget`、`ActionTarget`、`Command`、`RequestId` |
 | `observation` | `Observation`、frame 树（含 `Unavailable` 原因，不静默漏掉跨源 frame）、元素 ref/语义/状态/坐标、截断信息 |
