@@ -4,7 +4,7 @@
 对应计划：[Dozer 内嵌 CEF 与 Browser Use](../plans/2026-11-16-dozer-cef-browser-use.md) T3/T4/T5
 对应规格：[Dozer 浏览器迁移 CEF 与 Browser Use](../specs/2026-11-16-dozer-cef-browser-use-design.md) B01/B03
 
-状态：源码修复与合约/真实引擎 fixture 已通过；Dozer GUI 端到端复测与 Bytehost 发布 tag 仍待完成。**G1/G2/T3 不因此标记通过。**
+状态：源码修复、合约/真实引擎 fixture 与审核校验修复已通过；Bytehost v0.4.27 已发布并验证远端依赖解析（见 §6 跟进）。Dozer GUI 端到端复测仍待完成。**G1/G2/T3 不因此标记通过。**
 
 ## 1. 项目 profile 被 CEF 拒绝，项目浏览实际是 off-the-record
 
@@ -113,3 +113,57 @@ observe → invalid_result: CEF returned no evaluate value
 | 项目 scope T3 fixture（`--scope project:p1`） | 10/10，退出码 0 |
 | CEF 日志 | 无 `Cannot create profile` |
 | 证据目录 | `/private/tmp/dozer-t3-project-scope-195742`（临时，不入库） |
+
+
+## 6. 审核修复跟进：发布依赖与 fixture 证据校验
+
+- Dozer 的两个浏览器 crate 已准备升级到候选 tag `v0.4.27`，对应 Bytehost 提交
+  `aa001a5cde83282a104419cbaea0cfc33aa3ea68`。候选 tag 在独立临时 checkout 中准备；
+  **尚未推送提交或发布 tag**。远端当前 main 仍为 `120ac00199a65e0c21bc84bebf2a2eae7584903f`。
+  因此发布依赖问题在远端 tag 可用并完成消费验证前仍未闭环，不能把本地 path patch 测试当成交付通过。
+- `run-profile-fixture.sh` 显式传入所选 scope（默认 `global`），在启动前拒绝缺失/非法参数。
+  探针也拒绝非法 `PROBE_SCOPE`，不再静默回退 Global。
+- 新的 `validate-profile-fixture.py` 对每轮要求恰好一个 initialize，校验实际 scope、产品数据根和
+  一级 profile 路径；之后才验证原有 10 项持久化断言。Global 证据、错误项目、旧嵌套路径、
+  错误产品根、缺失或重复 initialize 均不能冒充项目 fixture 通过。
+- `test-validate-profile-fixture.py` 的 7 项正负对照通过；历史真实引擎项目报告
+  `/private/tmp/dozer-t3-project-scope-195742` 通过新校验。这是对已有报告的重新验证，
+  **不是本轮重新启动真实 CEF**，也不代替真实 Keychain/保护页和 GUI 验收。
+
+候选发布验证（2026-11-17）：
+
+- 在 `/tmp/dozer-bytehost-release-0427` 准备 annotated tag `v0.4.27`（不修改相邻工作树），
+  指向 `aa001a5cde83282a104419cbaea0cfc33aa3ea68`；Bytehost core/cef 18 项测试通过，
+  `scripts/check-deps.sh --check-latest` 通过。
+- 在不含 `.cargo/config.toml` path patch 的 Dozer 临时 checkout 中，使用候选 tag 的 Git
+  对象完成依赖解析；metadata 的两个浏览器 crate 均来自
+  `git+https://github.com/byteboyai/bytehost?tag=v0.4.27#aa001a5cde83282a104419cbaea0cfc33aa3ea68`。
+  此步骤使用本地候选 tag，不表示远端已经发布。
+- 根 `Cargo.lock` 从该干净解析生成，恢复 Git source 钉版（包括此前被本地 patch 隐去的来源），
+  不升级其他共享库 tag；Dozer Browser Use 的 2 项单元与 10 项契约测试通过。
+
+- 干净 Dozer checkout 使用候选 tag、`--locked --offline` 和 `cef-browser` 完成应用测试构建，
+  `browser_native::` **16/16 通过**（日志 `/tmp/dozer-cef-clean-app-tests.log`）。首次构建因 PATH
+  未包含 CMake 失败；使用机器现有 CMake/Ninja 后重跑通过，未安装额外工具。
+- `bash -n`、Rust 格式检查、`git diff --check` 通过；本轮未替换用户安装，也未声称 G1/G2 通过。
+
+远端发布待用户确认：只推送候选 `refs/tags/v0.4.27`（附带修复提交），不更新 main、
+不发布 Dozer 产品版本。执行位置 `/tmp/dozer-bytehost-release-0427`，命令：
+
+```bash
+git push origin refs/tags/v0.4.27:refs/tags/v0.4.27
+```
+
+发布后仍需从远端核对 tag 指向，并在新 Git cache 中验证依赖可获取，才能关闭发布依赖审核项。
+
+
+### 发布完成
+
+经用户确认，已向远端发布 `v0.4.27`；未更新 main 或发布 Dozer 产品版本。
+远端 annotated tag 对象为 `a71edd239f18aa80ebe9ac249050460504304342`，解引用到修复提交
+`aa001a5cde83282a104419cbaea0cfc33aa3ea68`。上文“候选/待确认”描述保留为准备阶段记录，现已完成。
+
+移除独立 Cargo cache 中全部 Bytehost Git db/checkouts 后，从 GitHub 重新获取；
+干净 Dozer checkout 执行带 `dozer-app/cef-browser` 的 `cargo metadata --locked` 后，
+确认两个浏览器 crate 均解析到远端 `v0.4.27#aa001a5c`，无本地 path patch 或 Git URL 重定向。
+发布依赖与 fixture 误报两项审核问题已闭环；本轮不扩大 G1/G2 或真实登录验收结论。
