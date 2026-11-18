@@ -405,7 +405,8 @@ impl ApplicationHandler<UserEvent> for App {
         let scope = match std::env::var("PROBE_SCOPE") {
             Ok(value) => match value.strip_prefix("project:") {
                 Some(key) => ProfileScope::project(key).expect("PROBE_SCOPE project key"),
-                None => ProfileScope::Global,
+                None if value == "global" => ProfileScope::Global,
+                None => panic!("invalid PROBE_SCOPE: expected global or project:<key>"),
             },
             Err(_) => ProfileScope::Global,
         };
