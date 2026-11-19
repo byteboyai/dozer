@@ -97,8 +97,8 @@ observe → invalid_result: CEF returned no evaluate value
 
 1. **Dozer GUI 端到端**：本轮没有打开真实项目浏览器页复测 observe，也没有验证项目页登录跨重启；
    `profiles/projects/` 旧空目录未清理；真实 Keychain 与保护页仍未验证。
-2. **Bytehost 发布**：`storage_segment` 修复只在 Bytehost 本地工作树，Dozer 通过不提交的 path patch
-   验证；需要发布新 tag 后 Dozer 才能按 tag 消费（不能提交 path patch）。
+2. **Bytehost 发布**：`v0.4.27` 已发布并由 Dozer 按 tag 消费（提交 `aa001a5`）；干净 checkout + 新
+   Git cache 的解析验证见 §6，该项已闭环。
 3. **观察 fixture**：尚未把“稳定页面 / 导航中 observe”写成 MCP 级可重跑 fixture；T5 的 observe
    契约（frame 树、AX、refs）也未接。
 4. **探针退出**：autorelease 修复只在真实 CEF 探针路径验证；GUI 退出仍有 T4 R5 的人工矩阵待做。
@@ -167,3 +167,39 @@ git push origin refs/tags/v0.4.27:refs/tags/v0.4.27
 干净 Dozer checkout 执行带 `dozer-app/cef-browser` 的 `cargo metadata --locked` 后，
 确认两个浏览器 crate 均解析到远端 `v0.4.27#aa001a5c`，无本地 path patch 或 Git URL 重定向。
 发布依赖与 fixture 误报两项审核问题已闭环；本轮不扩大 G1/G2 或真实登录验收结论。
+
+## 7. 2026-11-18 登录 fixture 与真实 Keychain 阻塞
+
+新增可重跑的“受保护页面 + 进程重启”fixture（`spike/cef-browser-probe`）：
+
+```bash
+cd spike/cef-browser-probe
+LOGIN_FIXTURE_OUT=/tmp/dozer-cef-login \
+  bash scripts/run-login-fixture.sh --scope project:p1 --mock-keychain
+```
+
+四个进程按同一 profile 顺序执行，服务端按 Cookie 决定 `/protected` 的内容：
+
+| run | 页面 | 期望 |
+| --- | --- | --- |
+| 1 | `/protected`（新 profile） | `LOGIN REQUIRED` |
+| 2 | `/login?token=…` | `WELCOME LOGIN OK` 并写入持久 Cookie |
+| 3 | `/protected`（重启，同一 profile） | `WELCOME SESSION VALID` |
+| 4 | `/protected`（另一个新 profile） | `LOGIN REQUIRED` |
+
+2026-11-18 mock Keychain 实测 **6/6 通过**（证据
+`/private/tmp/dozer-login-mock-134735`）：登录 Cookie、session 存储与一级
+`profiles/project-p1` 路径都跨进程保留，新 profile 不继承登录。
+`validate-login-fixture.py` 同时要求每轮恰好一个 `initialize`、scope/profile 与实际路径一致，
+并从 `report.jsonl` 读取页面 `href`/正文，避免只看“Cookie 文件存在”。
+
+**真实 Keychain 轮次未通过**：同一 fixture 去掉 `--mock-keychain` 后，主文档在
+`/protected` 处完全不加载，随后 CEF 的 teardown watchdog（框架内
+`Teardown watchdog expired; recording dump and terminating.`）终止进程；
+`--launch-services` 启动同样失败。探针包与已安装 App 的 ad-hoc 身份不同，可能是 Keychain ACL
+拒绝导致网络/存储初始化失败，但没有确凿归因，暂列为 **T1/G1 的真实 Keychain 阻塞**，
+不能用 mock 结果替代。
+
+**Dozer GUI 本轮未完成**：宿主侧自动化无法向该窗口投递按键事件（`MouseInput` 不到达
+winit，只有光标移动事件），无法用脚本切换面板；为避免伪造结论，observe 端到端与
+真实登录 GUI 复测仍未做，需在能操作窗口的会话里继续。临时诊断日志已全部移除。
