@@ -13,6 +13,7 @@ after a process restart means CEF restored the profile's encrypted cookie jar.
 import http.server
 import socketserver
 import sys
+import time
 from http import cookies
 from urllib.parse import urlparse, parse_qs
 
@@ -58,6 +59,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if path.path == "/reset":
             self._send(200, "LOGGED OUT", [("Set-Cookie", "dozer_session=; Path=/; Max-Age=0")])
+            return
+        if path.path == "/slow":
+            time.sleep(float(parse_qs(path.query).get("s", ["3"])[0]))
+            self._send(200, "SLOW PAGE READY")
             return
         self._send(200, "FIXTURE OK")
 
