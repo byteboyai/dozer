@@ -95,8 +95,9 @@ observe → invalid_result: CEF returned no evaluate value
 
 ## 4. 未完成 / 不能声称
 
-1. **Dozer GUI 端到端**：本轮没有打开真实项目浏览器页复测 observe，也没有验证项目页登录跨重启；
-   `profiles/projects/` 旧空目录未清理；真实 Keychain 与保护页仍未验证。
+1. **Dozer GUI 端到端**：2026-11-19 已在真实 App 验证稳定页 observe、同进程登录、Cmd+Q/AppleScript
+   退出 flush、重启后真实 Keychain 登录保持（见 §7）；**多 tab 仍被 Bytehost 的单 target 限制挡住**，
+   IME/wry 同窗/切项目/表单保活等矩阵未做；`profiles/projects/` 旧空目录未清理。
 2. **Bytehost 发布**：`v0.4.27` 已发布并由 Dozer 按 tag 消费（提交 `aa001a5`）；干净 checkout + 新
    Git cache 的解析验证见 §6，该项已闭环。
 3. **观察 fixture**：尚未把“稳定页面 / 导航中 observe”写成 MCP 级可重跑 fixture；T5 的 observe
@@ -203,3 +204,37 @@ LOGIN_FIXTURE_OUT=/tmp/dozer-cef-login \
 **Dozer GUI 本轮未完成**：宿主侧自动化无法向该窗口投递按键事件（`MouseInput` 不到达
 winit，只有光标移动事件），无法用脚本切换面板；为避免伪造结论，observe 端到端与
 真实登录 GUI 复测仍未做，需在能操作窗口的会话里继续。临时诊断日志已全部移除。
+
+### 2026-11-19 App 内真实 Keychain 登录保持通过（含两个退出修复）
+
+请求用户手动打开一次浏览器面板后，用 `dozer-mcp`（`browser_use`）在真实 App/真实 Keychain
+下完成（0.5.336，项目 1，profile `profiles/project-p1`）：
+
+1. `observe` 稳定页：返回 `document_id`、`ready_state=complete`、`viewport`（不再出现
+   `CEF returned no evaluate value`）；
+2. `navigate http://127.0.0.1:8125/login?token=…` → `observe` 正文 `WELCOME LOGIN OK`；
+3. AppleScript `quit`（等价 Cmd+Q 的 Quit Apple Event）→
+   `CEF shutdown_complete: remaining_targets=0 drain_ms=0 shutdown_ms=27`，进程 2s 退出；
+   `profiles/project-p1/Cookies` 落盘 `127.0.0.1 / dozer_session / persistent / encrypted 67B`；
+4. 重启 App（浏览器面板自动恢复）→ `navigate /protected` → `observe` 正文
+   **`WELCOME SESSION VALID`**。
+
+修掉两个之前没人覆盖的退出缺口：
+
+- **Cmd+Q / AppleScript 不产生 `WindowEvent::CloseRequested`**（winit 只走
+  `applicationWillTerminate`），原实现因此从不调用 CEF shutdown。新增
+  `ApplicationHandler::exiting`，补窗口尺寸落盘、后台任务取消/等待和 `shutdown_cef()`。
+- **同步 shutdown 循环里没有 autorelease pool**：`removeFromSuperview` 释放的 CEF child view
+  不 dealloc，`OnBeforeClose` 不到，实测日志 `CEF shutdown failed: native surfaces did not
+  close` 后 exit 70、cookie 不 flush。现在每次 teardown 迭代包一层
+  `objc2::rc::autoreleasepool`（探针侧同类修复见 §2）。
+
+**多 tab 仍被后端限制**：打开第二个面板 tab 后，`bytehost-browser-cef`（v0.4.27）在
+`create_target` 返回 `unsupported_capability: this runtime supports one live target; close it
+before creating another`（`require_single_target`），GUI 每帧重试并写一条 ERROR；第二个 tab 的
+`observe` 返回 `tab_not_found`。单 tab 的 select/close 和进程存活已验证；**G2 的多 tab
+关闭/切换不能通过**，需要 Bytehost 支持多 target，或产品侧明确限制单 tab，属 T4/T5 未完成项。
+
+**导航中 observe**：对 `/slow?s=10` 紧接 navigate 的 observe 返回 legacy `timeout`
+（统一 5 秒预算）；页面稳定后 observe 正常返回 `SLOW PAGE READY`。这与 T7 的“5 秒统一预算”
+一致，不能用它反证 `page_not_ready` 分类。
