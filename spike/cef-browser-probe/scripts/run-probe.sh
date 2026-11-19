@@ -77,6 +77,11 @@ PROBE_ENV=(
   "PROBE_LOG_FILE=$OUT/cef.log"
   "${EXTRA_ENV[@]}"
 )
+# `open`/LaunchServices starts a new process without inheriting the shell
+# environment, so pass an explicit scope through --env as well.
+if [[ -n "${PROBE_SCOPE:-}" ]]; then
+  PROBE_ENV+=("PROBE_SCOPE=$PROBE_SCOPE")
+fi
 set +e
 if [[ "$LAUNCH_SERVICES" == 1 ]]; then
   OPEN_ENV=()
