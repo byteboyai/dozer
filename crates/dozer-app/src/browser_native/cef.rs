@@ -147,13 +147,25 @@ impl CefBackend {
         }
         self.shutting_down = true;
         let deadline = Instant::now() + Duration::from_secs(5);
-        loop {
-            self.poll();
-            let keys: Vec<TargetKey> = self.targets.keys().copied().collect();
+        // `removeFromSuperview` releases the CEF child view, but AppKit only
+        // deallocs it when an autorelease pool drains. During normal event-loop
+        // iterations the run loop drains one; during this synchronous shutdown
+        // (especially from `ApplicationHandler::exiting`, i.e. Cmd+Q) nothing
+        // does, so OnBeforeClose never arrives, CEF shutdown is skipped and the
+        // cookie/profile flush is lost. Drain a pool around each teardown pass.
+        let teardown = |this: &mut Self| {
+            this.poll();
+            let keys: Vec<TargetKey> = this.targets.keys().copied().collect();
             for key in &keys {
-                self.detach_surface(key);
+                this.detach_surface(key);
             }
-            self.poll();
+            this.poll();
+        };
+        loop {
+            #[cfg(target_os = "macos")]
+            objc2::rc::autoreleasepool(|_| teardown(self));
+            #[cfg(not(target_os = "macos"))]
+            teardown(self);
             let pending = self.runtime.as_ref().is_some_and(|r| r.pending_creation());
             if self.targets.is_empty() && !pending {
                 break;

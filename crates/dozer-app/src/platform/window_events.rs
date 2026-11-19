@@ -3244,6 +3244,22 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         }
     }
 
+    /// AppleScript / Cmd+Q 的退出（winit 的 `applicationWillTerminate`）不会产生
+    /// `WindowEvent::CloseRequested`。这条路径必须补同一条关闭顺序，否则 CEF 的
+    /// profile/cookie 还没 flush 进程就被系统回收：已登录站点重启后全部丢登录态
+    /// （2026-11-19 实测 Cookies DB 为 0 行，且没有 `CEF shutdown_complete`）。
+    fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        if let Self::Ready { app, .. } = self {
+            app.persist_window_size_on_exit();
+            app.cancel_all_preview_background();
+            app.wait_for_pending_exit_tasks();
+        }
+        #[cfg(feature = "cef-browser")]
+        if let Self::Ready { browser_native, .. } = self {
+            browser_native.shutdown_cef();
+        }
+    }
+
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         if let Self::Loading(pending_app, proxy) = self {
             let Some(mut app) = pending_app.take() else {
