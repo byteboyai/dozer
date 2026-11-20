@@ -4,10 +4,11 @@
 对应计划：[CEF / Browser Use](../plans/2026-11-16-dozer-cef-browser-use.md) T5
 对应规格：B02–B04（观察、定位、refs 的基础）
 
-状态：**三片均已实现并在真实引擎/App 验证；T5 整体未完成，不能勾选。**
-覆盖：主 frame 观察 payload + 宿主身份盖章 + frame 清单 + 限制/截断；legacy selector 的
-引擎输入（click/fill/scroll，CDP `Input.*`）；snapshot refs 与 v2 locator 解析。
-同源 iframe 元素、AX 树、refs 的产品接线、条件等待与 operation 仍未实现。
+状态：**四片均已实现并在真实引擎/App 验证；T5 整体未完成，不能勾选。**
+覆盖：主 frame + 同源 iframe 的观察 payload、宿主身份盖章、frame 清单与限制/截断；CEF
+`Accessibility.getFullAXTree` 的 AX 角色/名称/状态；legacy selector 的引擎输入（click/fill/scroll，
+CDP `Input.*`）；snapshot refs 与 v2 locator 解析（含 iframe 遍历与绝对坐标）。
+refs 的产品接线、嵌套 iframe/每 frame AX、条件等待与 operation 仍未实现。
 
 ## 1. 实现
 
@@ -60,7 +61,8 @@ PROBE_FIXTURE_OUT=/tmp/dozer-cef-observe \
 ## 4. 未完成（T5 整体）
 
 1. 同源 iframe 元素枚举、每 frame 的 document_id、OOPIF/跨源 frame 的独立 CDP session。
-2. AX 树（role/name/state 目前是 DOM 语义推断，不是 CEF Accessibility 树）。
+2. 每 frame 的 AX 子树与 OOPIF 会话（当前主 target 的 AX 树只把 iframe 标为 Iframe 节点，
+   不展开其子树；页面元素 role/name 仍是 DOM 语义推断，AX 树作为独立 `accessibility` 列表）。
 3. refs 的产品接线（v2 请求路径/T7）；locator 已支持 role/name、label、text、CSS 与
    snapshot ref，并在真实引擎 fixture 验证（见 §6）。
 4. 条件等待、per-target 串行、operation 查询/取消与竞态测试；引擎输入已覆盖 legacy selector
@@ -126,3 +128,29 @@ PROBE_FIXTURE_OUT=/tmp/dozer-cef-refs \
 
 **未接线**：产品仍走 legacy CSS selector + 引擎输入；refs 的可点击/输入要等 v2 请求路径（T7）。
 AX 树仍未接，role/name 仍是 DOM 语义推断。
+
+
+## 7. 第四片：AX 树与同源 iframe 元素
+
+- `ax.rs`：解析 CDP `Accessibility.getFullAXTree`（接受完整 reply 或 `{nodes}`），输出有界
+  `AxNodeV2 { role, name, ignored, backend_dom_node_id, disabled, focused, editable }`（上限 500）；
+  `attach_accessibility` 把节点挂到已有观察的 `accessibility` 字段。`ObservationV2` 的该字段
+  为空时不序列化，旧 fixture 往返不变。
+- 观察脚本：同源 iframe 的交互元素随主页面一起收集，带 `frame_id` 与 frame document token；
+  宿主把其 `document_id` 盖成 `<main-document>:<frame>:<frame-token>`（frame 内导航会使旧 ref 失效）。
+  ref map 仍在同一页面 realm，因此同源 iframe 元素也能被 ref 定位。
+- 定位脚本：role/name、label、text 的候选遍历进入同源 iframe（以及其中的 open Shadow DOM）；
+  `css` 仍只查主文档。iframe 元素的坐标通过祖先 frame 的 rect/clientLeft 累加为**主视口坐标**，
+  点击前会把祖先 frame 一起滚入视口。
+- 探针报告对 `Accessibility.getFullAXTree`/`Page.getFrameTree` 保留更大 body，供校验与 Rust 解码。
+
+真实引擎 fixture：
+
+- `run-observe-v2-fixture.sh` **18/18**：新增同源 iframe 元素带 `frame-1`/frame token；
+  AX 树列出 `button/提交`、`textbox/名字`、`Iframe/same origin`、`Iframe/cross origin` 与
+  `disabled` 状态；Rust `decode_ax_tree` 对真实报告解码成功。
+- `run-ref-locator-fixture.sh` **10/10**：新增 role/name 在 iframe 内解析出 “Frame 按钮”，
+  以及 iframe 元素 ref `n7` 解析成功。
+
+仍未做：嵌套 iframe、每 frame AX 子树/OOPIF、跨源 frame 内部元素（显式列为 unavailable）、
+遮挡检测与 refs 的产品请求路径（T7）。

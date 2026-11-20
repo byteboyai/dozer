@@ -37,8 +37,10 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   真实 CEF fixture 13/13；legacy selector 的 click/fill/scroll 已改为 CDP `Input.*` 真实引擎输入
   （fill 用 `Input.insertText`），App‑MCP 实测计数、提交、禁用/歧义/过期文档与滚动均符合预期；
   snapshot refs 与 v2 locator（role/name、label、text、CSS）已在真实引擎 fixture 8/8 通过，
-  `validate_ref` 在副作用前校验 target/generation/frame/document/snapshot。refs 尚未接产品
-  请求路径（T7）；仍缺同源 iframe 元素、AX 树、条件等待与 operation，T5 未完成。见
+  `validate_ref` 在副作用前校验 target/generation/frame/document/snapshot。观察已加入同源
+  iframe 元素（frame token 参与 document id）与 CEF AX 树（role/name/state，真实报告解码通过），
+  locator 可遍历 iframe 并给出主视口坐标。refs 尚未接产品请求路径（T7）；仍缺嵌套
+  iframe/每 frame AX/OOPIF、条件等待与 operation，T5 未完成。见
   [T5 记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
 
 普通桌面终端可运行已准备的隔离验收包：
