@@ -52,6 +52,13 @@ function (locator, snapshotId) {
       for (var i = 0; i < found.length; i++) {
         if (out.indexOf(found[i]) < 0) out.push(found[i]);
       }
+      var frames = root.querySelectorAll('iframe,frame');
+      for (var f = 0; f < frames.length; f++) {
+        try {
+          var child = frames[f].contentDocument;
+          if (child) walk(child);
+        } catch (error) { /* cross-origin frame: list it, do not guess content */ }
+      }
       var all = root.querySelectorAll('*');
       for (var j = 0; j < all.length; j++) {
         if (all[j].shadowRoot) walk(all[j].shadowRoot);
@@ -59,6 +66,33 @@ function (locator, snapshotId) {
     };
     walk(document);
     return out;
+  };
+  var bringIntoView = function (el) {
+    el.scrollIntoView({block: 'center', inline: 'center'});
+    var win = el.ownerDocument && el.ownerDocument.defaultView;
+    var frame = win && win.frameElement;
+    var guard = 0;
+    while (frame && guard++ < 16) {
+      frame.scrollIntoView({block: 'center', inline: 'center'});
+      var parentWin = frame.ownerDocument && frame.ownerDocument.defaultView;
+      frame = parentWin && parentWin.frameElement;
+    }
+  };
+  var absolutePoint = function (el) {
+    var rect = el.getBoundingClientRect();
+    var x = rect.left + rect.width / 2;
+    var y = rect.top + rect.height / 2;
+    var win = el.ownerDocument && el.ownerDocument.defaultView;
+    var frame = win && win.frameElement;
+    var guard = 0;
+    while (frame && guard++ < 16) {
+      var frameRect = frame.getBoundingClientRect();
+      x += frameRect.left + frame.clientLeft;
+      y += frameRect.top + frame.clientTop;
+      var parentWin = frame.ownerDocument && frame.ownerDocument.defaultView;
+      frame = parentWin && parentWin.frameElement;
+    }
+    return {x: Math.round(x), y: Math.round(y)};
   };
   var matchesText = function (actual, wanted, exact) {
     return exact ? actual === wanted : actual.indexOf(wanted) >= 0;
@@ -116,10 +150,10 @@ function (locator, snapshotId) {
     var tag = el.localName;
     var editable = !!(el.isContentEditable ||
       ((tag === 'input' || tag === 'textarea') && !el.readOnly));
-    el.scrollIntoView({block: 'center', inline: 'center'});
-    var rect = el.getBoundingClientRect();
-    var x = Math.round(rect.left + rect.width / 2);
-    var y = Math.round(rect.top + rect.height / 2);
+    bringIntoView(el);
+    var point = absolutePoint(el);
+    var x = point.x;
+    var y = point.y;
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
       return fail('not_interactable', 'Element is outside the viewport');
     }

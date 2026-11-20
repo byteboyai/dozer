@@ -113,6 +113,10 @@ struct PageFrame {
 struct PageElement {
     node_id: String,
     #[serde(default)]
+    frame_id: String,
+    #[serde(default)]
+    frame_document: String,
+    #[serde(default)]
     role: String,
     #[serde(default)]
     name: String,
@@ -213,16 +217,48 @@ pub fn decode_observation(
     }
 
     let elements_total = page.elements_total.max(page.elements.len());
+    let frame_ids: std::collections::HashSet<&str> =
+        frames.iter().map(|frame| frame.frame_id.as_str()).collect();
+    let mut node_ids = std::collections::HashSet::new();
     let mut elements = Vec::with_capacity(page.elements.len().min(limits.observation_elements));
     for element in page.elements.into_iter().take(limits.observation_elements) {
         if element.node_id.is_empty() {
             return Err(invalid("observation element has an empty node_id"));
         }
+        if !node_ids.insert(element.node_id.clone()) {
+            return Err(invalid(format!(
+                "duplicate element node_id {}",
+                element.node_id
+            )));
+        }
+        let frame_id = if element.frame_id.is_empty() {
+            MAIN_FRAME_ID.to_owned()
+        } else {
+            element.frame_id
+        };
+        if !frame_ids.contains(frame_id.as_str()) {
+            return Err(invalid(format!(
+                "element references unknown frame {frame_id}"
+            )));
+        }
+        // Main-frame documents use the host identity. Same-origin frame
+        // elements add the frame id and the frame document token, so a frame
+        // navigation invalidates old refs even when the main document is stable.
+        let document_id = if frame_id == MAIN_FRAME_ID {
+            seed.document_id.clone()
+        } else {
+            if element.frame_document.is_empty() {
+                return Err(invalid(format!(
+                    "iframe element in {frame_id} has no document token"
+                )));
+            }
+            format!("{}:{frame_id}:{}", seed.document_id, element.frame_document)
+        };
         elements.push(ElementInfoV2 {
             element: ElementRefV2 {
                 target: seed.target.clone(),
-                frame_id: MAIN_FRAME_ID.to_owned(),
-                document_id: seed.document_id.clone(),
+                frame_id,
+                document_id,
                 snapshot_id: seed.snapshot_id.clone(),
                 node_id: element.node_id,
             },
@@ -266,6 +302,7 @@ pub fn decode_observation(
         }),
         elements,
         truncated,
+        accessibility: Vec::new(),
         next_page: None,
     })
 }
@@ -305,9 +342,10 @@ mod tests {
             "text": "可见正文",
             "text_total": 4,
             "elements": [
-                {"node_id": "n1", "role": "textbox", "name": "名字", "tag": "input",
-                 "visible": true, "enabled": true, "editable": true},
-                {"node_id": "n2", "role": "button", "name": "提交", "tag": "button",
+                {"node_id": "n1", "frame_id": "main", "role": "textbox", "name": "名字",
+                 "tag": "input", "visible": true, "enabled": true, "editable": true},
+                {"node_id": "n2", "frame_id": "frame-1", "frame_document": "frame-token",
+                 "role": "button", "name": "Frame 按钮", "tag": "button",
                  "visible": true, "enabled": true, "editable": false}
             ],
             "elements_total": 2
@@ -338,6 +376,9 @@ mod tests {
         assert_eq!(first.document_id, "doc-target-1-2");
         assert_eq!(first.snapshot_id, "snapshot-7");
         assert_eq!(first.node_id, "n1");
+        let iframe = &observation.elements[1].element;
+        assert_eq!(iframe.frame_id, "frame-1");
+        assert_eq!(iframe.document_id, "doc-target-1-2:frame-1:frame-token");
     }
 
     #[test]

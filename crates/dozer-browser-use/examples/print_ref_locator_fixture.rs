@@ -64,6 +64,20 @@ fn main() {
         },
         snapshot,
     );
+    let by_iframe_role = locate::locator_script(
+        &LocatorV2::RoleName {
+            role: "button".into(),
+            name: Some("Frame 按钮".into()),
+            exact: false,
+        },
+        snapshot,
+    );
+    let by_iframe_ref = locate::locator_script(
+        &LocatorV2::ElementRef {
+            element: element_ref("n7", snapshot),
+        },
+        snapshot,
+    );
 
     print!(
         r#"(function () {{
@@ -75,7 +89,9 @@ fn main() {
     by_role_name: {by_role_name},
     by_label: {by_label},
     by_css: {by_css},
-    ambiguous: {ambiguous}
+    ambiguous: {ambiguous},
+    by_iframe_role: {by_iframe_role},
+    by_iframe_ref: {by_iframe_ref}
   }};
   return JSON.stringify({{observation: observation, results: results}});
 }})()"#

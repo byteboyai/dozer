@@ -679,8 +679,28 @@ pub struct ObservationV2 {
     pub elements: Vec<ElementInfoV2>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub truncated: Vec<TruncationV2>,
+    /// Bounded CEF/CDP accessibility nodes captured with the observation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accessibility: Vec<AxNodeV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_page: Option<u32>,
+}
+
+/// One node from `Accessibility.getFullAXTree`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AxNodeV2 {
+    pub role: String,
+    pub name: String,
+    pub ignored: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend_dom_node_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disabled: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focused: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub editable: Option<bool>,
 }
 
 /// CSS-pixel viewport captured with an observation.

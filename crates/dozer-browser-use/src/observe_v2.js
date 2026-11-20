@@ -32,10 +32,11 @@ function (limits, snapshotId) {
   }
 
   function nameOf(el) {
+    var doc = el.ownerDocument || document;
     var labelledby = el.getAttribute('aria-labelledby');
     if (labelledby) {
       var parts = labelledby.split(/\s+/).map(function (id) {
-        var target = document.getElementById(id);
+        var target = doc.getElementById(id);
         return target ? (target.innerText || target.textContent || '') : '';
       });
       var joined = parts.join(' ').trim();
@@ -55,7 +56,7 @@ function (limits, snapshotId) {
     return String(fallback).trim().slice(0, 300);
   }
 
-  function elementInfo(el, nodeId) {
+  function elementInfo(el, nodeId, frameId, frameDocument) {
     var tag = el.tagName.toLowerCase();
     var disabled = !!el.disabled || el.getAttribute('aria-disabled') === 'true';
     var editable = (tag === 'input' && !el.readOnly && !disabled) ||
@@ -63,6 +64,8 @@ function (limits, snapshotId) {
       el.getAttribute('contenteditable') === 'true';
     return {
       node_id: nodeId,
+      frame_id: frameId,
+      frame_document: frameDocument || '',
       role: roleOf(el),
       name: nameOf(el),
       tag: tag,
@@ -80,6 +83,7 @@ function (limits, snapshotId) {
     oopif: false,
     status: document.readyState === 'complete' ? 'loaded' : 'loading',
   }];
+  var sameOriginFrames = [];
   var iframes = document.querySelectorAll('iframe,frame');
   for (var i = 0; i < iframes.length; i++) {
     var frame = iframes[i];
@@ -97,6 +101,11 @@ function (limits, snapshotId) {
       if (doc) {
         info.url = String(doc.location.href || src).slice(0, 16384);
         info.status = doc.readyState === 'complete' ? 'loaded' : 'loading';
+        sameOriginFrames.push({
+          frame_id: info.frame_id,
+          document: doc,
+          token: String((doc.defaultView && doc.defaultView.performance.timeOrigin) || '') + ':' + info.url,
+        });
       } else {
         info.cross_origin = true;
         info.status = 'unavailable:cross_origin';
@@ -113,22 +122,25 @@ function (limits, snapshotId) {
   var elements = [];
   var refs = {};
   var total = 0;
-  function collect(root) {
+  function collect(root, frameId, frameDocument) {
     var matches = root.querySelectorAll(selector);
     for (var j = 0; j < matches.length; j++) {
       total += 1;
       if (elements.length < maxElements) {
         var nodeId = 'n' + (elements.length + 1);
-        elements.push(elementInfo(matches[j], nodeId));
+        elements.push(elementInfo(matches[j], nodeId, frameId, frameDocument));
         refs[nodeId] = matches[j];
       }
     }
     var all = root.querySelectorAll('*');
     for (var k = 0; k < all.length; k++) {
-      if (all[k].shadowRoot) collect(all[k].shadowRoot);
+      if (all[k].shadowRoot) collect(all[k].shadowRoot, frameId, frameDocument);
     }
   }
-  collect(document);
+  collect(document, 'main', '');
+  for (var f = 0; f < sameOriginFrames.length; f++) {
+    collect(sameOriginFrames[f].document, sameOriginFrames[f].frame_id, sameOriginFrames[f].token);
+  }
 
   // Snapshot-scoped refs live in the page realm; the host stamps target,
   // document and snapshot identity and checks them again before any action.
