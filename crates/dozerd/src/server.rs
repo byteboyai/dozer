@@ -1144,7 +1144,7 @@ async fn handle_conn(
                         Request::RunBrowserCommand { command } => {
                             // The GUI reply needs its own RPC; do not hold a worker while awaiting it.
                             drop(_permit);
-                            use dozer_core::browser_use::{BrowserOutcome, COMMAND_TIMEOUT_MS};
+                            use dozer_core::browser_use::{BrowserOutcome, command_timeout_ms};
                             let request_id = command.request_id.clone();
                             match browser_commands.enqueue(command.clone()) {
                                 Err(message) => Reply::BrowserCommandResult {
@@ -1152,12 +1152,17 @@ async fn handle_conn(
                                 },
                                 Ok(rx) => {
                                     let outcome = match tokio::time::timeout(
-                                        std::time::Duration::from_millis(COMMAND_TIMEOUT_MS), rx
+                                        std::time::Duration::from_millis(command_timeout_ms(&command.action)), rx
                                     ).await {
                                         Ok(Ok(outcome)) => outcome,
                                         _ => {
-                                            browser_commands.forget(&request_id);
-                                            BrowserOutcome::error(&command, "timeout", "Browser did not complete in time; an already dispatched action may have executed. Observe before retrying.")
+                                            let dispatched = browser_commands.forget(&request_id);
+                                            let read_only = matches!(command.action, dozer_core::browser_use::BrowserAction::ListTabs | dozer_core::browser_use::BrowserAction::Observe);
+                                            if dispatched && !read_only {
+                                                BrowserOutcome::error(&command, "unknown_after_dispatch", "Browser action was dispatched but its result is unknown. Observe before retrying.")
+                                            } else {
+                                                BrowserOutcome::error(&command, "timeout", "Browser command expired. Observe again when the page is ready.")
+                                            }
                                         }
                                     };
                                     Reply::BrowserCommandResult { outcome }

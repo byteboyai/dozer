@@ -44,6 +44,24 @@ pub enum CefPageUpdate {
     Navigated(String),
 }
 
+struct CreationFailure {
+    url: String,
+    message: String,
+    retry_at: Option<Instant>,
+}
+
+impl CreationFailure {
+    fn blocks(&self, url: &str, now: Instant) -> bool {
+        self.url == url && self.retry_at.is_none_or(|deadline| now < deadline)
+    }
+}
+
+struct PendingObservation {
+    command: browser_use::BrowserCommand,
+    identity: TargetIdentity,
+    deadline: Instant,
+}
+
 pub struct CefBackend {
     runtime: Option<CefRuntime>,
     proxy: EventLoopProxy<Message>,
@@ -62,7 +80,8 @@ pub struct CefBackend {
     autotest_captured: bool,
     autotest_pending: bool,
     autotest_attempts: u8,
-    pending_legacy: HashMap<i32, browser_use::BrowserCommand>,
+    pending_legacy: HashMap<i32, PendingObservation>,
+    create_failures: HashMap<TargetKey, CreationFailure>,
     closing: HashSet<TargetKey>,
     shutting_down: bool,
     detached: HashSet<String>,
@@ -72,6 +91,8 @@ pub struct CefBackend {
 impl CefBackend {
     /// Reconcile against ALL owned tabs, not the visible surface list.
     pub fn reconcile_tabs(&mut self, inventory: &[(Context, usize)]) {
+        self.create_failures
+            .retain(|key, _| inventory.contains(&(key.context, key.tab)));
         let removed = retired_targets(&self.targets, inventory);
         for key in removed {
             self.closing.insert(key);
@@ -84,14 +105,19 @@ impl CefBackend {
         let cancelled: Vec<i32> = self
             .pending_legacy
             .iter()
-            .filter(|(_, command)| {
+            .filter(|(_, pending)| {
+                let command = &pending.command;
                 command.tab_id == Some(key.tab)
                     && key.context.project_id == Some(command.project_id)
             })
             .map(|(id, _)| *id)
             .collect();
         for id in cancelled {
-            if let Some(command) = self.pending_legacy.remove(&id) {
+            if let Some(pending) = self.pending_legacy.remove(&id) {
+                let command = pending.command;
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
                 let _ = self.proxy.send_event(Message::BrowserCommandCompleted(
                     browser_use::BrowserOutcome::error(
                         &command,
@@ -229,6 +255,7 @@ impl CefBackend {
             autotest_pending: std::env::var("DOZER_CEF_AUTOTEST_URL").is_ok(),
             autotest_attempts: 0,
             pending_legacy: HashMap::new(),
+            create_failures: HashMap::new(),
             closing: HashSet::new(),
             shutting_down: false,
             detached: HashSet::new(),
@@ -274,7 +301,12 @@ impl CefBackend {
                     context,
                     tab: spec.id,
                 };
-                if self.targets.contains_key(&key) {
+                if self.targets.contains_key(&key)
+                    || self
+                        .create_failures
+                        .get(&key)
+                        .is_some_and(|failure| failure.blocks(&spec.url, Instant::now()))
+                {
                     continue;
                 }
                 let scope = match context {
@@ -308,14 +340,42 @@ impl CefBackend {
                         );
                         self.targets.insert(key, target.identity.clone());
                         self.last_url.insert(key, spec.url.clone());
+                        self.create_failures.remove(&key);
+                        break; // Only one asynchronous create may be pending.
                     }
                     Err(error) => {
-                        // Serialized creation: retry after OnScheduleMessagePumpWork.
-                        if error.class
-                            != bytehost_browser_cef::core::ErrorClass::ProviderUnavailable
-                        {
-                            return Err(error.to_string());
+                        let message = error.to_string();
+                        let changed = self
+                            .create_failures
+                            .get(&key)
+                            .is_none_or(|old| old.url != spec.url || old.message != message);
+                        if changed {
+                            dozer_core::log_error!(super::LOG, "CEF page creation failed: {error}");
+                            let _ = self.proxy.send_event(Message::Toast(
+                                crate::extensions::toast::Message::Push {
+                                    scope: super::LOG,
+                                    level: crate::extensions::toast::Level::Error,
+                                    text: dozer_model::LocalizedText::keyed(
+                                        crate::i18n::HOST_OWNER,
+                                        "web.create_failed",
+                                        "Unable to open this page. Reload to try again.",
+                                    ),
+                                    key: Some("web.create_failed".into()),
+                                },
+                            ));
                         }
+                        self.create_failures.insert(
+                            key,
+                            CreationFailure {
+                                url: spec.url.clone(),
+                                message,
+                                retry_at: (error.class
+                                    == bytehost_browser_cef::core::ErrorClass::ProviderUnavailable)
+                                    .then(|| Instant::now() + Duration::from_millis(500)),
+                            },
+                        );
+                        // Still synchronize old surfaces, including hiding the
+                        // previous project's page. A failed create is not a frame abort.
                         break;
                     }
                 }
@@ -449,6 +509,21 @@ impl CefBackend {
         for result in results {
             self.route_devtools(&result);
         }
+        let expired: Vec<_> = self
+            .pending_legacy
+            .iter()
+            .filter(|(_, pending)| Instant::now() >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired {
+            if let Some(pending) = self.pending_legacy.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let _ = self.proxy.send_event(Message::BrowserCommandCompleted(browser_use::BrowserOutcome::error(
+                    &pending.command, "page_not_ready", "Page did not answer observe in time; observe again after navigation settles")));
+            }
+        }
         if !self.shutting_down
             && self.autotest_pending
             && let (Some(runtime), Some(context), Some(url)) = (
@@ -480,20 +555,38 @@ impl CefBackend {
 
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
         if result.method.as_deref() == Some("Runtime.evaluate")
-            && let Some(command) = self.pending_legacy.remove(&result.id)
+            && let Some(pending) = self.pending_legacy.remove(&result.id)
         {
-            let outcome = match evaluate_payload(&result.body) {
-                Ok(value) => browser_use::decode_dom_result(&command, &value),
-                Err(error) => {
-                    // Only engine diagnostics: never log page text or exception
-                    // stacks here (the GUI log is persisted on disk).
-                    dozer_core::log_debug!(
-                        super::LOG,
-                        "CEF evaluate failed: code={} cdp_code={:?}",
-                        error.code,
-                        error.cdp_code
-                    );
-                    browser_use::BrowserOutcome::error(&command, error.code, error.message)
+            let command = pending.command;
+            let ready = self.runtime.as_ref().is_some_and(|runtime| {
+                runtime
+                    .targets()
+                    .iter()
+                    .any(|target| target.identity == pending.identity && !target.loading)
+            });
+            let outcome = if Instant::now() >= pending.deadline
+                || command.expires_at_ms <= browser_use::now_ms()
+                || !ready
+            {
+                browser_use::BrowserOutcome::error(
+                    &command,
+                    "page_not_ready",
+                    "Observe expired or the page changed during evaluation; observe again",
+                )
+            } else {
+                match evaluate_payload(&result.body) {
+                    Ok(value) => browser_use::decode_dom_result(&command, &value),
+                    Err(error) => {
+                        // Only engine diagnostics: never log page text or exception
+                        // stacks here (the GUI log is persisted on disk).
+                        dozer_core::log_debug!(
+                            super::LOG,
+                            "CEF evaluate failed: code={} cdp_code={:?}",
+                            error.code,
+                            error.cdp_code
+                        );
+                        browser_use::BrowserOutcome::error(&command, error.code, error.message)
+                    }
                 }
             };
             let _ = self
@@ -703,6 +796,9 @@ impl CefBackend {
             return;
         };
         let key = TargetKey { context, tab };
+        if matches!(action, browser::NavAction::Refresh) {
+            self.create_failures.remove(&key);
+        }
         let Some(identity) = self.targets.get(&key).cloned() else {
             return;
         };
@@ -805,8 +901,18 @@ impl CefBackend {
         let Some(tab) = command.tab_id else {
             return error("invalid_params", "observe requires tab_id");
         };
-        let Some(identity) = self.targets.get(&TargetKey { context, tab }).cloned() else {
-            return error("tab_not_found", "Tab does not exist in this context");
+        let key = TargetKey { context, tab };
+        if self.create_failures.contains_key(&key) {
+            return error(
+                "target_creation_failed",
+                "This page could not be created; reload to retry",
+            );
+        }
+        let Some(identity) = self.targets.get(&key).cloned() else {
+            return error(
+                "page_not_ready",
+                "Page target is being created; observe again after it settles",
+            );
         };
         let Some(script) = browser_use::dom_script(&command.action, command.expires_at_ms) else {
             return error("unsupported_action", "Unsupported browser operation");
@@ -814,14 +920,40 @@ impl CefBackend {
         let Some(runtime) = self.runtime.as_ref() else {
             return error("browser_unavailable", "CEF runtime is not initialized");
         };
+        // Reject before queuing CDP into a navigation without an execution
+        // context; CEF can otherwise defer that evaluate until the load ends.
+        if runtime
+            .targets()
+            .iter()
+            .find(|target| target.identity == identity)
+            .is_none_or(|target| target.loading)
+        {
+            return error(
+                "page_not_ready",
+                "Page is navigating; observe again after it settles",
+            );
+        }
         let params = serde_json::json!({
             "expression": script,
             "returnByValue": true,
             "awaitPromise": true,
+            "timeout": 1000,
         });
         match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
             Ok(id) => {
-                self.pending_legacy.insert(id, command.clone());
+                self.pending_legacy.insert(
+                    id,
+                    PendingObservation {
+                        command: command.clone(),
+                        identity: identity.clone(),
+                        deadline: Instant::now()
+                            + Duration::from_millis(
+                                2000.min(
+                                    command.expires_at_ms.saturating_sub(browser_use::now_ms()),
+                                ),
+                            ),
+                    },
+                );
                 None
             }
             Err(error_value) => error("browser_unavailable", &error_value.to_string()),
@@ -861,7 +993,17 @@ impl CefBackend {
     }
 
     pub fn next_wake(&self) -> Option<Instant> {
-        *self.pump.lock().expect("cef pump")
+        let pump = *self.pump.lock().expect("cef pump");
+        pump.into_iter()
+            .chain(self.pending_legacy.values().map(|pending| pending.deadline))
+            .chain(
+                self.create_failures
+                    .iter()
+                    .filter(|(key, _)| Some(key.context) == self.current)
+                    .filter_map(|(_, failure)| failure.retry_at)
+                    .filter(|deadline| *deadline > Instant::now()),
+            )
+            .min()
     }
 
     pub fn targets(&self) -> Vec<TargetInfo> {
@@ -978,6 +1120,8 @@ fn evaluate_payload(body: &str) -> Result<String, EvaluateError> {
             "Execution context was destroyed",
             "No frame",
             "Inspected target navigated or closed",
+            "Script execution timed out",
+            "Execution was terminated",
         ]
         .iter()
         .any(|needle| engine_message.contains(needle));
@@ -1098,6 +1242,24 @@ mod tests {
     use bytehost_browser_cef::core::{
         BrowserSessionId, ProviderVersion, TargetGeneration, TargetId,
     };
+
+    #[test]
+    fn failed_creation_waits_for_backoff_or_an_explicit_retry() {
+        let now = Instant::now();
+        let failure = CreationFailure {
+            url: "https://example.test/".into(),
+            message: "unsupported".into(),
+            retry_at: None,
+        };
+        assert!(failure.blocks("https://example.test/", now + Duration::from_secs(30)));
+        assert!(!failure.blocks("https://other.test/", now));
+        let transient = CreationFailure {
+            retry_at: Some(now + Duration::from_millis(500)),
+            ..failure
+        };
+        assert!(transient.blocks("https://example.test/", now));
+        assert!(!transient.blocks("https://example.test/", now + Duration::from_millis(500)));
+    }
 
     #[test]
     fn native_page_stays_below_toolbar_in_flipped_parent() {

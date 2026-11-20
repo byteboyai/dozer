@@ -1,6 +1,6 @@
 //! Project-scoped Browser Use rendezvous. One lock makes expiry, dispatch and completion atomic.
 use dozer_core::browser_use::{
-    BrowserCommand, BrowserOutcome, COMMAND_TIMEOUT_MS, now_ms, validate,
+    BrowserCommand, BrowserOutcome, command_timeout_ms, now_ms, validate,
 };
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -29,7 +29,7 @@ impl BrowserCommandBus {
         if state.waiters.contains_key(&command.request_id) {
             return Err("Duplicate browser request_id".into());
         }
-        command.expires_at_ms = now_ms() + COMMAND_TIMEOUT_MS;
+        command.expires_at_ms = now_ms() + command_timeout_ms(&command.action);
         let (tx, rx) = oneshot::channel();
         state
             .waiters
@@ -73,11 +73,15 @@ impl BrowserCommandBus {
         tx.send(outcome).is_ok()
     }
 
-    pub fn forget(&self, request_id: &str) {
+    /// Return whether the request left the queue, so a timed-out write is
+    /// reported as unknown_after_dispatch rather than safe-to-retry timeout.
+    pub fn forget(&self, request_id: &str) -> bool {
         let mut state = self.0.lock().expect("browser bus");
+        let dispatched = state.active.values().any(|id| id == request_id);
         state.waiters.remove(request_id);
         state.pending.retain(|c| c.request_id != request_id);
         state.active.retain(|_, id| id != request_id);
+        dispatched
     }
 }
 
@@ -119,11 +123,11 @@ mod tests {
     fn timeout_removes_pending_and_active_work_and_rejects_late_reports() {
         let bus = BrowserCommandBus::default();
         let _rx = bus.enqueue(command("a", 1)).unwrap();
-        bus.forget("a");
+        assert!(!bus.forget("a"));
         assert!(bus.take(1).is_empty());
         let _rx = bus.enqueue(command("b", 1)).unwrap();
         let b = bus.take(1).remove(0);
-        bus.forget("b");
+        assert!(bus.forget("b"));
         assert!(!bus.report(BrowserOutcome::success(&b, serde_json::json!({}))));
         let _rx = bus.enqueue(command("c", 1)).unwrap();
         assert_eq!(bus.take(1)[0].request_id, "c");

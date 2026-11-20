@@ -300,6 +300,7 @@
   "topbar.daemon_unreachable_detail": "Cannot connect to dozerd",
   "topbar.open_project": "Open Project",
   "topbar.settings": "Settings",
+  "web.create_failed": "Unable to open this page. Reload to try again.",
   "web.nav_blocked": "This kind of address is not supported ({scheme})",
   "web.nav_stalled": "The page is not responding: {url}",
   "webview.load_timeout": "Panel page load timed out"

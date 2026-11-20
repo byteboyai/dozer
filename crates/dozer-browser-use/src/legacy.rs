@@ -12,6 +12,22 @@ use serde_json::Value;
 pub const COMMAND_TIMEOUT_MS: u64 = 5_000;
 pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 
+/// Transitional adapter budgets. Full operation/cancel APIs remain v2/T7.
+/// Navigation commands acknowledge dispatch; the budget is not a load-complete guarantee.
+pub fn command_timeout_ms(action: &BrowserAction) -> u64 {
+    match action {
+        BrowserAction::Observe => crate::v2::READ_TIMEOUT_MS,
+        BrowserAction::Click { .. } | BrowserAction::Fill { .. } | BrowserAction::Scroll { .. } => {
+            crate::v2::INPUT_TIMEOUT_MS
+        }
+        BrowserAction::Navigate { .. }
+        | BrowserAction::Back
+        | BrowserAction::Forward
+        | BrowserAction::Reload => crate::v2::NAVIGATION_TIMEOUT_MS,
+        _ => COMMAND_TIMEOUT_MS,
+    }
+}
+
 /// A tab id is local to its project. Mutations target an explicit tab, never the current tab.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -190,6 +206,26 @@ pub fn decode_dom_result(command: &BrowserCommand, raw: &str) -> BrowserOutcome 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn action_budgets_keep_control_requests_short_without_capping_navigation_at_five_seconds() {
+        assert_eq!(command_timeout_ms(&BrowserAction::ListTabs), 5_000);
+        assert_eq!(command_timeout_ms(&BrowserAction::Observe), 10_000);
+        assert_eq!(
+            command_timeout_ms(&BrowserAction::Navigate {
+                url: "https://example.test".into()
+            }),
+            30_000
+        );
+        assert_eq!(
+            command_timeout_ms(&BrowserAction::Fill {
+                document_id: "doc".into(),
+                selector: "input".into(),
+                text: "text".into()
+            }),
+            10_000
+        );
+    }
 
     #[test]
     fn explicit_targets_and_bounded_input_are_required() {

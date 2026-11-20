@@ -40,6 +40,9 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 fn operation_timeout(request: &Request) -> Duration {
     match request {
         Request::ProcessTodoNow { .. } => LONG_OPERATION_TIMEOUT,
+        Request::RunBrowserCommand { command } => Duration::from_millis(
+            dozer_core::browser_use::command_timeout_ms(&command.action) + 1_000,
+        ),
         _ => OPERATION_TIMEOUT,
     }
 }

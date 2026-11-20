@@ -300,6 +300,7 @@
   "topbar.daemon_unreachable_detail": "无法连接到 dozerd",
   "topbar.open_project": "打开项目",
   "topbar.settings": "设置",
+  "web.create_failed": "无法打开此页面，请刷新重试。",
   "web.nav_blocked": "不支持打开这类网址({scheme})",
   "web.nav_stalled": "页面没有响应:{url}",
   "webview.load_timeout": "面板页面加载超时"
