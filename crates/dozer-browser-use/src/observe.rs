@@ -55,13 +55,17 @@ impl ObservationSeed {
 pub const MAIN_FRAME_ID: &str = "main";
 
 /// Fixed observation expression for `Runtime.evaluate { returnByValue: true }`.
-pub fn observation_script(limits: LimitsV2) -> String {
+///
+/// `snapshot_id` is stored with the page-realm ref map so a later locator can
+/// reject refs from an older snapshot.
+pub fn observation_script(limits: LimitsV2, snapshot_id: &str) -> String {
     let limits = limits.clamped();
     let args = serde_json::json!({
         "observation_chars": limits.observation_chars,
         "observation_elements": limits.observation_elements,
     });
-    format!("({})({args})", include_str!("observe_v2.js"))
+    let snapshot = serde_json::to_string(snapshot_id).expect("snapshot id");
+    format!("({})({args}, {snapshot})", include_str!("observe_v2.js"))
 }
 
 #[derive(Debug, Deserialize)]
@@ -246,7 +250,7 @@ pub fn decode_observation(
         snapshot_id: seed.snapshot_id.clone(),
         url: page.url,
         title: page.title,
-        loading: seed.loading,
+        loading: seed.loading || page.ready_state != "complete",
         viewport: ViewportV2 {
             width: pixels(page.viewport.width),
             height: pixels(page.viewport.height),
@@ -387,14 +391,18 @@ mod tests {
 
     #[test]
     fn script_embeds_clamped_limits() {
-        let script = observation_script(LimitsV2 {
-            observation_chars: 10,
-            observation_elements: 5,
-            screenshot_bytes: 1,
-        });
-        assert!(script.starts_with("(function (limits)"));
+        let script = observation_script(
+            LimitsV2 {
+                observation_chars: 10,
+                observation_elements: 5,
+                screenshot_bytes: 1,
+            },
+            "snapshot-7",
+        );
+        assert!(script.starts_with("(function (limits, snapshotId)"));
         assert!(script.contains("\"observation_chars\":10"));
         assert!(script.contains("\"observation_elements\":5"));
         assert!(script.contains("shadowRoot"));
+        assert!(script.contains("\"snapshot-7\""));
     }
 }

@@ -9,6 +9,8 @@
 examples/
 # dozerd 的 product_daemon 示例是 product_isolation 进程级隔离测试的辅助二进制,必须入库。
 !crates/dozerd/examples/
+# dozer-browser-use 的 examples 生成真实 CEF fixture 的固定脚本,必须入库。
+!crates/dozer-browser-use/examples/
 .aider*
 
 # Python bytecode from scripts/audit (run with PYTHONDONTWRITEBYTECODE=1)

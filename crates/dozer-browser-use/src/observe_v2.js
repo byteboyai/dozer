@@ -1,4 +1,4 @@
-function (limits) {
+function (limits, snapshotId) {
   // v2 observation script: evaluated as `(<function>)(limits)` with
   // `returnByValue: true`. It returns page-controlled data only; target,
   // document and snapshot identity are stamped by the host, never the page.
@@ -111,13 +111,16 @@ function (limits) {
   var selector = 'a[href],button,input,textarea,select,[role="button"],[role="link"],' +
     '[role="textbox"],[role="checkbox"],[role="combobox"],[contenteditable="true"]';
   var elements = [];
+  var refs = {};
   var total = 0;
   function collect(root) {
     var matches = root.querySelectorAll(selector);
     for (var j = 0; j < matches.length; j++) {
       total += 1;
       if (elements.length < maxElements) {
-        elements.push(elementInfo(matches[j], 'n' + (elements.length + 1)));
+        var nodeId = 'n' + (elements.length + 1);
+        elements.push(elementInfo(matches[j], nodeId));
+        refs[nodeId] = matches[j];
       }
     }
     var all = root.querySelectorAll('*');
@@ -126,6 +129,10 @@ function (limits) {
     }
   }
   collect(document);
+
+  // Snapshot-scoped refs live in the page realm; the host stamps target,
+  // document and snapshot identity and checks them again before any action.
+  globalThis.__dozerRefs = { snapshot_id: String(snapshotId || ''), nodes: refs };
 
   var fullText = document.body ? (document.body.innerText || '') : '';
   return {

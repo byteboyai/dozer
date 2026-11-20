@@ -1,0 +1,139 @@
+function (locator, snapshotId) {
+  // v2 locator resolution: resolve to exactly one visible, interactable element
+  // and return its viewport center. Ref locators are bound to the snapshot that
+  // produced them; no input is synthesized here.
+  var fail = function (code, message) { return {ok: false, code: code, message: message}; };
+  var nameOf = function (el) {
+    var labelledby = el.getAttribute('aria-labelledby');
+    if (labelledby) {
+      var joined = labelledby.split(/\s+/).map(function (id) {
+        var target = document.getElementById(id);
+        return target ? (target.innerText || target.textContent || '') : '';
+      }).join(' ').trim();
+      if (joined) return joined;
+    }
+    var aria = el.getAttribute('aria-label');
+    if (aria && aria.trim()) return aria.trim();
+    if (el.labels && el.labels.length) {
+      var text = Array.prototype.map.call(el.labels, function (l) {
+        return (l.innerText || l.textContent || '');
+      }).join(' ').trim();
+      if (text) return text;
+    }
+    return String(el.getAttribute('placeholder') || el.getAttribute('alt') ||
+      el.getAttribute('title') || el.innerText || el.value || '').trim();
+  };
+  var roleOf = function (el) {
+    var explicit = el.getAttribute('role');
+    if (explicit) return explicit;
+    var tag = el.tagName;
+    if (tag === 'A') return 'link';
+    if (tag === 'BUTTON') return 'button';
+    if (tag === 'SELECT') return 'combobox';
+    if (tag === 'TEXTAREA') return 'textbox';
+    if (tag === 'INPUT') {
+      var type = (el.getAttribute('type') || 'text').toLowerCase();
+      if (type === 'checkbox') return 'checkbox';
+      if (type === 'radio') return 'radio';
+      if (type === 'submit' || type === 'button' || type === 'reset') return 'button';
+      return 'textbox';
+    }
+    return '';
+  };
+  var visible = function (el) {
+    var r = el.getBoundingClientRect(), s = getComputedStyle(el);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
+  };
+  var candidates = function () {
+    var selector = 'a[href],button,input,textarea,select,[role],[contenteditable="true"]';
+    var out = [];
+    var walk = function (root) {
+      var found = root.querySelectorAll(selector);
+      for (var i = 0; i < found.length; i++) {
+        if (out.indexOf(found[i]) < 0) out.push(found[i]);
+      }
+      var all = root.querySelectorAll('*');
+      for (var j = 0; j < all.length; j++) {
+        if (all[j].shadowRoot) walk(all[j].shadowRoot);
+      }
+    };
+    walk(document);
+    return out;
+  };
+  var matchesText = function (actual, wanted, exact) {
+    return exact ? actual === wanted : actual.indexOf(wanted) >= 0;
+  };
+
+  try {
+    var el = null;
+    var nodeId = null;
+    if (locator.kind === 'element_ref') {
+      var store = globalThis.__dozerRefs;
+      if (!store || store.snapshot_id !== String(snapshotId || '')) {
+        return fail('stale_snapshot', 'Refs belong to an older snapshot; observe again');
+      }
+      nodeId = locator.element && locator.element.node_id;
+      el = nodeId ? store.nodes[nodeId] : null;
+      if (!el || !el.isConnected) {
+        return fail('stale_element', 'Element is no longer attached; observe again');
+      }
+    } else if (locator.kind === 'css') {
+      var found = document.querySelectorAll(locator.selector);
+      if (found.length !== 1) {
+        return fail(found.length === 0 ? 'not_found' : 'ambiguous_target',
+          'CSS selector must match exactly one element');
+      }
+      el = found[0];
+    } else {
+      var all = candidates();
+      var matched = [];
+      for (var i = 0; i < all.length; i++) {
+        var candidate = all[i];
+        var ok = false;
+        if (locator.kind === 'role_name') {
+          ok = roleOf(candidate) === locator.role &&
+            (!locator.name || matchesText(nameOf(candidate), locator.name, locator.exact));
+        } else if (locator.kind === 'label') {
+          ok = !!(candidate.labels && candidate.labels.length) &&
+            Array.prototype.some.call(candidate.labels, function (label) {
+              return matchesText((label.innerText || label.textContent || '').trim(), locator.text, locator.exact);
+            });
+        } else if (locator.kind === 'text') {
+          ok = matchesText((candidate.innerText || candidate.textContent || '').trim(), locator.text, locator.exact);
+        }
+        if (ok) matched.push(candidate);
+      }
+      if (matched.length !== 1) {
+        return fail(matched.length === 0 ? 'not_found' : 'ambiguous_target',
+          'Locator must resolve exactly one element; observe again');
+      }
+      el = matched[0];
+    }
+    if (!visible(el) || el.disabled || el.closest('[inert]') ||
+        el.getAttribute('aria-disabled') === 'true') {
+      return fail('not_interactable', 'Element is hidden, inert or disabled');
+    }
+    var tag = el.localName;
+    var editable = !!(el.isContentEditable ||
+      ((tag === 'input' || tag === 'textarea') && !el.readOnly));
+    el.scrollIntoView({block: 'center', inline: 'center'});
+    var rect = el.getBoundingClientRect();
+    var x = Math.round(rect.left + rect.width / 2);
+    var y = Math.round(rect.top + rect.height / 2);
+    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
+      return fail('not_interactable', 'Element is outside the viewport');
+    }
+    return {
+      ok: true,
+      node_id: nodeId,
+      role: roleOf(el),
+      name: nameOf(el).slice(0, 300),
+      tag: tag,
+      x: x,
+      y: y,
+      editable: editable,
+    };
+  } catch (error) {
+    return fail('script_error', String(error && error.message || error).slice(0, 300));
+  }
+}
