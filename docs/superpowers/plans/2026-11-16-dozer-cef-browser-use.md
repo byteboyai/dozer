@@ -1,10 +1,45 @@
 # Dozer 内嵌 CEF 与 Browser Use Implementation Plan
 
-日期：2026-11-16；状态复核：2026-11-17
+日期：2026-11-16；状态复核：2026-11-20
 
 状态：T0 部分完成；T1 开发路径通过、G1 未通过；T2 契约已落地、v2 执行链路未接；T3 部分完成；T4 CEF 面板与基础 MCP 导航可用、G2 未通过；T5–T10 未完成（T6/T9 已有探针或开发包基础）。
 
 唯一对应规格：[Dozer 浏览器迁移 CEF 与 Browser Use](../specs/2026-11-16-dozer-cef-browser-use-design.md)
+
+## 2026-11-19 阻塞解除候选（2026-11-20 平台验收与发布通过，待 App 验收）
+
+本轮已实现多 retained target、创建失败后继续隐藏/几何同步、错误去重与重试退避；
+observe 增加 loading 检查、2 秒宿主读取期限、迟到结果清理，daemon/client 采用分类预算并
+区分 dispatched 写操作的结果未知。完整 v2 operation 查询/取消、后台路由及用户接管仍属 T7。
+
+Bytehost **v0.4.28 已经用户确认后发布**，指向 `8294f4463a75f2d00c1f023479f024c7dc8896db`。
+Dozer 与探针清单/锁文件均钉该版本；在无 path patch 的 checkout、清空 Bytehost 对象的新
+Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locked 解析，两个浏览器 crate
+均来自远端 v0.4.28。工作区本地配置中的两个旧浏览器 path 覆盖已移除，其他联调配置保留。
+当前安装 App 未替换，原运行版本的阻塞不会因源码变更自动消失。
+
+17 项宿主浏览器测试、18 项 Bytehost core/cef 测试、2 项 broker 生命周期测试通过，
+客户端/契约与 i18n/面板边界检查通过；候选 App/探针开发 bundle 已构建验签。
+四 target/三 scope/单页关闭的真实引擎 fixture 及 mock/system Keychain 区分已加入，
+2026-11-20 用户完成两轮桌面复跑：首轮暴露截图与 6 秒固定退出的探针时序问题，修正后
+第二轮 **multi-mock / multi-system / login-mock / login-system 严格 4/4 通过**，包括 PNG
+截图、四 target/三 scope/单页关闭、真实 Keychain 登录跨重启与新 profile 隔离，均零残留退出。
+[归档摘要](../reviews/2026-11-20-cef-blocker-acceptance.json)记录候选提交与证据边界。
+**平台多 target 和探针真实 Keychain 阻塞已验证解除，v0.4.28 已发布并验证远端消费。2026-11-20
+已在从 v0.4.28 构建的 0.5.337 上完成 App‑MCP 回归：多 tab 创建/后台读取/关闭、慢导航
+`page_not_ready`（0.35s，替代 5s timeout）、导航中关闭、真实 Keychain 登录 + Cmd+Q flush +
+重启保持均通过（见 [阻塞修复记录](../reviews/2026-11-19-dozer-cef-blocker-fixes.md) 末节）。
+完整 G1/G2 人工矩阵（IME/wry 同窗/切项目/表单保活）仍未通过，不能把平台探针或 App‑MCP
+通过扩大为产品整体完成。**
+
+普通桌面终端可运行已准备的隔离验收包：
+
+```bash
+python3 scripts/cef/run-blocker-acceptance.py --probe-dir /tmp/dozer-cef-blockers-probe
+```
+
+详情与后续动作见 [阻塞修复候选记录](../reviews/2026-11-19-dozer-cef-blocker-fixes.md)。
+下面的历史执行记录保留其当时版本的结论；2026-11-20 的当前状态以上方验收与发布记录为准。
 
 ## 目标、范围与执行约束
 
@@ -12,7 +47,7 @@
 
 本计划跨 Dozer、Bytehost，以及必要时的 Digger 兼容验证。CEF 平台机制在 Bytehost 新的独立 crate，Dozer 只接产品策略/宿主适配，不能为方便开发在两个仓库各写一套 CEF 生命周期。
 
-## 执行状态（2026-11-17 复核）
+## 历史执行状态（截至 2026-11-19，当前状态见上）
 
 - **T0 部分执行**：仓库/依赖/安装包/测试/原型盘点见 [baseline](../reviews/2026-11-16-dozer-cef-baseline.md)。完整人工浏览基线，以及同口径启动、1/5 tabs、空闲 CPU/内存与包体对照仍待补齐。
 - **T1 开发路径通过，G1 未通过**：sandbox helper、HTTP/HTTPS、跨源 iframe 加载、进程内 DevTools 求值/AX/截图已有开发证据。2026-11-18 新增“受保护页面 + 进程重启”登录 fixture：mock Keychain 下 6/6 通过；**探针的真实 Keychain 轮次仍失败**（主文档不加载，CEF teardown watchdog 终止）。2026-11-19 在**已安装 App（真实 Keychain）**用同一 fixture 完成登录 → Cmd+Q/AppleScript 退出 flush → 重启仍登录，并修复了退出路径（`ApplicationHandler::exiting` + 每次 teardown 的 autorelease pool）；这不代表探针限制已解决，也不代表加密 Cookie 的正式发布验证完成。wry + CEF 同窗、IME/焦点/Edit 和完整 frame 路由仍待验证。见 [feasibility](../reviews/2026-11-16-dozer-cef-feasibility.md)、[T4/G2 报告](../reviews/2026-11-17-dozer-cef-t4-g2.md) 与 [scope/observe 修复记录](../reviews/2026-11-17-browser-scope-and-observe-fixes.md) §7。
@@ -26,13 +61,59 @@
 
 下面的 checkbox 表示整条任务连同所要求的验证已完成；部分代码或探针落地不勾选整条。T1 已列出的解除阻塞子项保留原有完成记录。G1/G2/G3/G4 未通过项继续保持未通过，不把本次导航成功扩大为完整浏览、登录或自动化验收。
 
-### 下一轮执行顺序与待复核问题
+### 下一轮开发交接（2026-11-20）
 
-1. **收口 G1/G2**：用当前构建完成 T4/G2 修复记录中的人工矩阵，补真实 Keychain 保护页重启登录、wry 同窗和 IME/焦点；复测坐标在 resize/Retina/UI scale/find/书签侧栏/分栏下的位置；确认项目 profile 真实落盘（`profiles/project-<id>/Default/Cookies` 存在且跨重启保留，日志无 `Cannot create profile`）。每项记录构建、操作和结果。
-2. **定位观察错误**：在隔离 fixture 中分别测试页面已稳定和导航进行中的 `observe`，保留 CDP response/exception 的必要诊断并脱敏；确认关联、求值与解码是否正确。预期区分可恢复的页面未就绪与真实 provider 错误，不盲目重放已提交动作。
-3. **完成 T5/T7 核心链路**：先接通 v2 观察/身份/refs，再实现引擎输入、等待和 operation；替换聚焦项目限制与旧统一 5 秒预算，补取消、幂等、结果未知和用户接管。
-4. **完成 T6/T8**：补截图图片响应、dialog/popup、文件与诊断，并以真实 CEF → GUI → daemon → MCP 验证同页登录和只提交一次。
-5. **完成 T9/T10**：正式包、签名/公证、离线安装与升级回滚、Digger 隔离、性能对照和指南。基线数据及独立发布依赖验证可提前采集，正式完成仍遵守原任务依赖与 gate。
+**可以继续开发。当前优先里程碑是候选 Dozer App/MCP 的阻塞修复回归与 G1/G2 收口，随后推进
+T5/T7；不是重复发布 Bytehost，也不是先扩展 T6。**
+
+接手前提：
+
+- 先读本文件顶部当前状态、[阻塞修复记录](../reviews/2026-11-19-dozer-cef-blocker-fixes.md) 和
+  [严格验收摘要](../reviews/2026-11-20-cef-blocker-acceptance.json)，再看历史审核；不要沿用
+  0.5.336 / Bytehost v0.4.27 的单 target 和固定 5 秒限制作为当前源码结论。
+- 当前工作区有未提交的依赖、源码、fixture、报告和新文件；先保存 `git status`/diff 清单并
+  识别归属，保留并接着使用这些改动。不能 reset/clean、覆盖锁文件或重复实现已有修复。
+- Bytehost **v0.4.28 已发布**，提交 `8294f4463a75f2d00c1f023479f024c7dc8896db`，远端
+  无 patch 消费已验证。不要重复发布该 tag；相邻 Bytehost 工作树可能仍在旧提交，不能把
+  其源码或本地 patch 当成 v0.4.28。浏览器两个旧 path 覆盖已移除，其他库仍有本地联调配置，
+  发布依赖验证继续使用干净 checkout。
+- 已有四阶段真实 CEF 平台 fixture 严格通过。实现未变时无需为了推进任务反复重跑同一平台
+  suite；平台/profile/退出逻辑变更后再按影响复跑。探针通过不替代 App/MCP 或人工输入验收。
+- 候选 App 开发包已构建于
+  `/tmp/dozer-cef-unblock-target/aarch64-apple-darwin/bundle/macos/Dozer AI Coder.app`，
+  临时路径消失或源码继续变化时重新构建 debug 包。该包沿用 0.5.336 元数据，不能仅凭版本号
+  判断用户运行的是新实现；应记录实际 executable 路径、构建输入和启动日志。当前安装未替换。
+
+按以下顺序执行并归档结果：
+
+1. **App → daemon → MCP 慢导航回归**：优先使用 Dozer 的 `browser_use` MCP（本机
+   `dozer-mcp serve` 可用于未直接暴露连接器的会话），确认会话项目与当前浏览器归属。
+   用隔离 fixture 检查稳定页面 observe，以及 navigate `/slow?s=10` 后立即 observe。
+   导航中应在宿主读取期限内返回可恢复的 `page_not_ready`，不再卡到旧统一 5 秒 timeout；
+   页面稳定后 observe 返回 `SLOW PAGE READY`。记录实际耗时，覆盖重复观察、关闭 tab、
+   导航改变和迟到回复；确认待处理读取被清理、后续命令不被旧结果完成，已派发写操作超时
+   使用 `unknown_after_dispatch`。不要以加大全局超时或盲目重放动作代替验收。
+2. **App 多 tab / scope / 失败收敛回归**：同项目两页、另一项目和首页分别检查 target 身份、
+   URL/title、关闭一个页面后的进程存活，以及隐藏/返回、切项目后表单与滚动保留。通过测试
+   注入或可控故障验证创建失败仍隐藏旧 surface、同错误不逐帧刷日志、Reload/URL 改变可重试；
+   不为测试增加用户可见的引擎调试入口。平台多 target 成功不等于此产品接线已验收。
+3. **收口 G1/G2 人工矩阵**：候选 App 的中文 IME/组合输入、地址栏/find/Edit/复制粘贴、
+   焦点不被网页抢回、wry 可信预览同窗；resize/Retina/UI scale/find/书签侧栏/分栏矩形。
+   复核主窗口关闭和 Cmd+Q 的正常 shutdown、真实登录重启保持，使用实际 profile 路径和保护页
+   结果，不把某个固定 `Default/Cookies` 文件布局当成成功条件。无法操作桌面时标未测，提供
+   具体可运行步骤；不得用 CDP 改表单冒充真实键盘/IME。未通过 G2 的产品缺陷先修复。
+4. **完成 T5/T7 核心链路**：接通 v2 观察/身份/refs、AX/locator、frame/OOPIF/Shadow DOM，
+   再实现真实引擎输入、等待、per-target 串行与 operation 查询/取消、幂等、后台项目路由及
+   用户接管。分类预算、读取期限和结果未知已有部分实现，先审查复用；不要宣称完整 T7 已完成。
+   真实引擎 fixture 的反复提交/竞态/取消测试必须断言最终副作用次数。
+5. **后续 T6/T8 与 T9/T10**：核心链路稳定后补标准 MCP 图片、dialog/popup、上传下载和
+   诊断，再跑登录后同页任务的完整端到端闭环；最后做正式签名/公证、独立离线安装、升级回滚、
+   Digger CEF-free 与性能/包体对照、指南收口。独立的基线数据可提前采集，仍遵守原任务依赖。
+
+本轮交付要求：为每项标明“实现 / unit / 真实引擎 / App-MCP / 人工 GUI”的证据层级，
+将新发现、修复、运行命令与剩余项写入 reviews 并回填当前状态。单项仅在完整满足其验证要求
+后勾选，不因已有代码或平台 suite 通过批量勾选 T3/T4/G1/G2。不自动 bump 产品版本、发布
+新 tag 或替换运行中的安装，继续遵守本计划已有发布约束。
 
 - 本计划最初在 spec/plan 轮次编写；2026-11-16 起按用户选择执行 T0/T1 真机探针（见上）。后续 checkbox 仍按依赖推进。
 - 开工先记录工作树现状。初始盘点时存在未提交原型、用户 Cargo.lock/本地 patch；后续以各轮实际 `git status` 为准。不能通过 reset/clean 覆盖已有改动，也不能把 local patch 产生的锁文件差异直接当发布内容。

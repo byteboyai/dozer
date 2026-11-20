@@ -1,0 +1,133 @@
+{
+  "date": "2026-11-20",
+  "scope": "isolated desktop CEF probe; not full Dozer G2",
+  "bytehost_candidate": {
+    "tag": "v0.4.28",
+    "commit": "8294f4463a75f2d00c1f023479f024c7dc8896db",
+    "published": true,
+    "remote_verified": true,
+    "annotated_tag_object": "f912ae7c41fca2ade95d3e8a91a6e56f17f14f36"
+  },
+  "evidence_root": "/var/folders/9q/8pyxcmxn3_l8r62v4w_gzsnh0000gn/T/dozer-cef-blocker-acceptance.sajtvo34",
+  "stages": [
+    {
+      "case": "multi-mock",
+      "passed": true,
+      "exit": 0,
+      "timed_out": false
+    },
+    {
+      "case": "multi-system",
+      "passed": true,
+      "exit": 0,
+      "timed_out": false
+    },
+    {
+      "case": "login-mock",
+      "passed": true,
+      "exit": 0,
+      "timed_out": false
+    },
+    {
+      "case": "login-system",
+      "passed": true,
+      "exit": 0,
+      "timed_out": false
+    }
+  ],
+  "multi": {
+    "mock": {
+      "sandbox": true,
+      "keychain_mode": "mock",
+      "unique_targets": 4,
+      "checks": [
+        {
+          "passed": true,
+          "step": 0
+        },
+        {
+          "passed": true,
+          "step": 1
+        },
+        {
+          "passed": true,
+          "step": 2
+        },
+        {
+          "passed": true,
+          "step": 3
+        },
+        {
+          "passed": true,
+          "step": 4
+        }
+      ],
+      "screenshot_bytes": 80138,
+      "screenshot_sha256": "c5fce571291070a7eb5aaaba258ea075fecc631f521e7517777ae040c6c23d7b",
+      "shutdown": {
+        "drain_ms": 0,
+        "remaining_targets": 0,
+        "shutdown_ms": 120
+      }
+    },
+    "system": {
+      "sandbox": true,
+      "keychain_mode": "system",
+      "unique_targets": 4,
+      "checks": [
+        {
+          "passed": true,
+          "step": 0
+        },
+        {
+          "passed": true,
+          "step": 1
+        },
+        {
+          "passed": true,
+          "step": 2
+        },
+        {
+          "passed": true,
+          "step": 3
+        },
+        {
+          "passed": true,
+          "step": 4
+        }
+      ],
+      "screenshot_bytes": 80138,
+      "screenshot_sha256": "c5fce571291070a7eb5aaaba258ea075fecc631f521e7517777ae040c6c23d7b",
+      "shutdown": {
+        "drain_ms": 0,
+        "remaining_targets": 0,
+        "shutdown_ms": 111
+      }
+    }
+  },
+  "login": {
+    "mock": {
+      "protected_before_login": "LOGIN REQUIRED",
+      "login": "WELCOME LOGIN OK",
+      "protected_after_restart": "WELCOME SESSION VALID",
+      "new_profile": "LOGIN REQUIRED",
+      "all_four_runs_strictly_revalidated": true
+    },
+    "system": {
+      "protected_before_login": "LOGIN REQUIRED",
+      "login": "WELCOME LOGIN OK",
+      "protected_after_restart": "WELCOME SESSION VALID",
+      "new_profile": "LOGIN REQUIRED",
+      "all_four_runs_strictly_revalidated": true,
+      "cookie_metadata": {
+        "persistent": true,
+        "encrypted_bytes": 67,
+        "plaintext_bytes": 0
+      }
+    }
+  },
+  "remaining": [
+    "Dozer app/MCP slow-navigation regression on candidate build",
+    "IME/wry/cross-project GUI G2 matrix"
+  ]
+}
