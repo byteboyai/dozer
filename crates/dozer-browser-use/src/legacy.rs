@@ -16,7 +16,7 @@ pub const MAX_RESULT_BYTES: usize = 256 * 1024;
 /// Navigation commands acknowledge dispatch; the budget is not a load-complete guarantee.
 pub fn command_timeout_ms(action: &BrowserAction) -> u64 {
     match action {
-        BrowserAction::Observe => crate::v2::READ_TIMEOUT_MS,
+        BrowserAction::Observe | BrowserAction::ObserveV2 => crate::v2::READ_TIMEOUT_MS,
         BrowserAction::Click { .. } | BrowserAction::Fill { .. } | BrowserAction::Scroll { .. } => {
             crate::v2::INPUT_TIMEOUT_MS
         }
@@ -46,6 +46,9 @@ pub enum BrowserAction {
     Forward,
     Reload,
     Observe,
+    /// v2 observation through the legacy transport: snapshot refs, frames, AX.
+    /// Refs are not actionable until the v2 request path lands.
+    ObserveV2,
     /// Use document_id and a unique CSS selector from observe. DOM click is synthetic.
     Click {
         document_id: String,
@@ -259,6 +262,11 @@ mod tests {
     fn action_budgets_keep_control_requests_short_without_capping_navigation_at_five_seconds() {
         assert_eq!(command_timeout_ms(&BrowserAction::ListTabs), 5_000);
         assert_eq!(command_timeout_ms(&BrowserAction::Observe), 10_000);
+        assert_eq!(command_timeout_ms(&BrowserAction::ObserveV2), 10_000);
+        assert_eq!(
+            serde_json::to_value(BrowserAction::ObserveV2).unwrap(),
+            serde_json::json!({"kind": "observe_v2"})
+        );
         assert_eq!(
             command_timeout_ms(&BrowserAction::Navigate {
                 url: "https://example.test".into()

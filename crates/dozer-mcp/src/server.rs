@@ -156,7 +156,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "操作当前会话所属项目的 Dozer 浏览器面板。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。页面操作要求当前项目与浏览器面板可见；返回 dispatched 只表示操作已下发，导航后请重新 observe。DOM 点击/输入不是系统真实键鼠事件；不支持 iframe、shadow DOM、截图或任意 JS。"
+        description = "操作当前会话所属项目的 Dozer 浏览器面板。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；observe_v2 额外返回 snapshot refs、frame 树、AX 与 viewport（refs 暂不能直接用于 click/fill）。click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。页面操作要求当前项目与浏览器面板可见；返回 dispatched 只表示操作已下发，导航后请重新 observe。DOM 点击/输入不是系统真实键鼠事件；不支持 iframe、shadow DOM、截图或任意 JS。"
     )]
     pub async fn browser_use(
         &self,

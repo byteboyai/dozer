@@ -85,6 +85,7 @@ impl BrowserNative {
             let tab = command.tab_id.expect("validated explicit tab");
             match &command.action {
                 BrowserAction::Observe => return self.cef.observe_legacy(command),
+                BrowserAction::ObserveV2 => return self.cef.observe_v2(command),
                 BrowserAction::Click { .. }
                 | BrowserAction::Fill { .. }
                 | BrowserAction::Scroll { .. } => return self.cef.input_legacy(command),

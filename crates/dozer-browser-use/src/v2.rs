@@ -832,7 +832,7 @@ pub fn migrate_legacy(
         L::Back => Ok(ActionV2::Back),
         L::Forward => Ok(ActionV2::Forward),
         L::Reload => Ok(ActionV2::Reload),
-        L::Observe => Err(MigrationError::MissingTarget),
+        L::Observe | L::ObserveV2 => Err(MigrationError::MissingTarget),
         L::Click { .. } | L::Fill { .. } | L::Scroll { .. } => {
             Err(MigrationError::SyntheticDomNotConvertible)
         }
