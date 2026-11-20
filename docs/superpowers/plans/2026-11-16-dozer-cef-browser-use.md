@@ -32,6 +32,14 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
 完整 G1/G2 人工矩阵（IME/wry 同窗/切项目/表单保活）仍未通过，不能把平台探针或 App‑MCP
 通过扩大为产品整体完成。**
 
+- **T7 首片（2026-11-20）**：MCP 新增 `browser_use {"action":{"kind":"observe_v2"}}`，宿主用
+  NavigationReady 维护 document id、生成 snapshot id，执行 v2 观察脚本 + `decode_observation`，
+  再拉 CDP AX 树挂 `accessibility`；refs/frame/viewport 随结果返回（refs 尚不能直接 click/fill）。
+  17 项 browser_native 与 17+10 browser-use 测试通过，已随 0.5.339 安装；**MCP 端到端被长期存活的
+  旧 dozerd 阻断**（其二进制早于 `observe_v2`，需在安全时机重启 daemon 后复跑，重启会结束现有
+  PTY/agent 会话）。v2 原生 wire、operation/取消、后台路由与用户接管仍未做。见
+  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md)。
+
 - **T5 两片已落地（2026-11-20）**：`dozer-browser-use` 新增固定 v2 observe 脚本（可见正文、
   交互元素/role/name、open Shadow DOM、frame 清单、viewport、限制/截断）与宿主身份盖章解码，
   真实 CEF fixture 13/13；legacy selector 的 click/fill/scroll 已改为 CDP `Input.*` 真实引擎输入
