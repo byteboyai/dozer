@@ -174,6 +174,25 @@ pub fn dom_script(action: &BrowserAction, expires_at_ms: u64) -> Option<String> 
     ))
 }
 
+/// Resolve/validate-only script for engine input (T5 slice 2). It returns the
+/// element center and stale/ambiguity/disabled errors; the host dispatches the
+/// actual input through CDP `Input.*`, never `el.click()` or value assignment.
+pub fn input_prepare_script(action: &BrowserAction, expires_at_ms: u64) -> Option<String> {
+    if !matches!(
+        action,
+        BrowserAction::Click { .. } | BrowserAction::Fill { .. } | BrowserAction::Scroll { .. }
+    ) {
+        return None;
+    }
+    let args = serde_json::to_string(action).expect("serialize browser action");
+    Some(format!(
+        "({})({}, {})",
+        include_str!("input_prepare.js"),
+        args,
+        expires_at_ms
+    ))
+}
+
 /// wry serializes the returned JavaScript object once; never decode nested page-controlled JSON.
 pub fn decode_dom_result(command: &BrowserCommand, raw: &str) -> BrowserOutcome {
     if raw.len() > MAX_RESULT_BYTES {
@@ -206,6 +225,35 @@ pub fn decode_dom_result(command: &BrowserCommand, raw: &str) -> BrowserOutcome 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_prepare_only_resolves_and_never_synthesizes_dom_input() {
+        let click = BrowserAction::Click {
+            document_id: "doc-1".into(),
+            selector: "#box".into(),
+        };
+        let script = input_prepare_script(&click, 42).expect("click prepare");
+        assert!(script.contains("stale_document"));
+        assert!(script.contains("document_id"));
+        assert!(script.contains(", 42)"));
+        assert!(script.contains("not_interactable"));
+        // The transitional adapter must never fake input in the page.
+        assert!(!script.contains("dispatchEvent"));
+        assert!(!script.contains("setter.call"));
+        assert!(!script.contains("el.click();"));
+        assert!(input_prepare_script(&BrowserAction::Observe, 1).is_none());
+        assert!(input_prepare_script(&BrowserAction::ListTabs, 1).is_none());
+        let fill = BrowserAction::Fill {
+            document_id: "doc-1".into(),
+            selector: "#name".into(),
+            text: "text".into(),
+        };
+        assert!(
+            input_prepare_script(&fill, 1)
+                .unwrap()
+                .contains("unsupported_element")
+        );
+    }
 
     #[test]
     fn action_budgets_keep_control_requests_short_without_capping_navigation_at_five_seconds() {

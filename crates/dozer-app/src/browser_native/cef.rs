@@ -62,6 +62,13 @@ struct PendingObservation {
     deadline: Instant,
 }
 
+/// A click/fill/scroll command waiting for its resolve/validate reply.
+struct PendingInput {
+    command: browser_use::BrowserCommand,
+    identity: TargetIdentity,
+    deadline: Instant,
+}
+
 pub struct CefBackend {
     runtime: Option<CefRuntime>,
     proxy: EventLoopProxy<Message>,
@@ -81,6 +88,7 @@ pub struct CefBackend {
     autotest_pending: bool,
     autotest_attempts: u8,
     pending_legacy: HashMap<i32, PendingObservation>,
+    pending_input: HashMap<i32, PendingInput>,
     create_failures: HashMap<TargetKey, CreationFailure>,
     closing: HashSet<TargetKey>,
     shutting_down: bool,
@@ -255,6 +263,7 @@ impl CefBackend {
             autotest_pending: std::env::var("DOZER_CEF_AUTOTEST_URL").is_ok(),
             autotest_attempts: 0,
             pending_legacy: HashMap::new(),
+            pending_input: HashMap::new(),
             create_failures: HashMap::new(),
             closing: HashSet::new(),
             shutting_down: false,
@@ -524,6 +533,26 @@ impl CefBackend {
                     &pending.command, "page_not_ready", "Page did not answer observe in time; observe again after navigation settles")));
             }
         }
+        let expired_input: Vec<_> = self
+            .pending_input
+            .iter()
+            .filter(|(_, pending)| Instant::now() >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired_input {
+            if let Some(pending) = self.pending_input.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let _ = self.proxy.send_event(Message::BrowserCommandCompleted(
+                    browser_use::BrowserOutcome::error(
+                        &pending.command,
+                        "page_not_ready",
+                        "Page did not answer input resolution in time; observe again after it settles",
+                    ),
+                ));
+            }
+        }
         if !self.shutting_down
             && self.autotest_pending
             && let (Some(runtime), Some(context), Some(url)) = (
@@ -554,6 +583,15 @@ impl CefBackend {
     }
 
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
+        if result.method.as_deref() == Some("Runtime.evaluate")
+            && let Some(pending) = self.pending_input.remove(&result.id)
+        {
+            let outcome = self.finish_input(&pending, &result.body);
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserCommandCompleted(outcome));
+            return;
+        }
         if result.method.as_deref() == Some("Runtime.evaluate")
             && let Some(pending) = self.pending_legacy.remove(&result.id)
         {
@@ -960,6 +998,200 @@ impl CefBackend {
         }
     }
 
+    /// Transitional engine-input adapter for legacy click/fill/scroll (T5).
+    ///
+    /// The page script only resolves the selector, checks document identity and
+    /// returns the element center; the host dispatches real CDP `Input.*`
+    /// events. It never calls `el.click()`, assigns `value` or fires synthetic
+    /// input/change events.
+    pub fn input_legacy(
+        &mut self,
+        command: &browser_use::BrowserCommand,
+    ) -> Option<browser_use::BrowserOutcome> {
+        let error = |code: &str, message: &str| {
+            Some(browser_use::BrowserOutcome::error(command, code, message))
+        };
+        if command.expires_at_ms <= browser_use::now_ms() {
+            return error("timeout", "Command expired before execution");
+        }
+        let Some(context) = self.current else {
+            return error("browser_unavailable", "No active browser context");
+        };
+        let Some(tab) = command.tab_id else {
+            return error("invalid_params", "input requires tab_id");
+        };
+        let key = TargetKey { context, tab };
+        if self.create_failures.contains_key(&key) {
+            return error(
+                "target_creation_failed",
+                "This page could not be created; reload to retry",
+            );
+        }
+        let Some(identity) = self.targets.get(&key).cloned() else {
+            return error(
+                "page_not_ready",
+                "Page target is being created; observe again after it settles",
+            );
+        };
+        let Some(script) =
+            browser_use::input_prepare_script(&command.action, command.expires_at_ms)
+        else {
+            return error("unsupported_action", "Unsupported browser operation");
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return error("browser_unavailable", "CEF runtime is not initialized");
+        };
+        if runtime
+            .targets()
+            .iter()
+            .find(|target| target.identity == identity)
+            .is_none_or(|target| target.loading)
+        {
+            return error(
+                "page_not_ready",
+                "Page is navigating; observe again after it settles",
+            );
+        }
+        let params = serde_json::json!({
+            "expression": script,
+            "returnByValue": true,
+            "awaitPromise": false,
+            "timeout": 1000,
+        });
+        match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
+            Ok(id) => {
+                self.pending_input.insert(
+                    id,
+                    PendingInput {
+                        command: command.clone(),
+                        identity,
+                        deadline: Instant::now()
+                            + Duration::from_millis(
+                                2000.min(
+                                    command.expires_at_ms.saturating_sub(browser_use::now_ms()),
+                                ),
+                            ),
+                    },
+                );
+                None
+            }
+            Err(error_value) => error("browser_unavailable", &error_value.to_string()),
+        }
+    }
+
+    /// Dispatch the engine input described by an `input_legacy` prepare reply.
+    fn finish_input(&self, pending: &PendingInput, body: &str) -> browser_use::BrowserOutcome {
+        let command = &pending.command;
+        if Instant::now() >= pending.deadline || command.expires_at_ms <= browser_use::now_ms() {
+            return browser_use::BrowserOutcome::error(
+                command,
+                "page_not_ready",
+                "Input resolution expired; observe again",
+            );
+        }
+        if self
+            .targets
+            .values()
+            .all(|identity| identity != &pending.identity)
+        {
+            return browser_use::BrowserOutcome::error(
+                command,
+                "context_changed",
+                "The tab closed before input was dispatched; observe again",
+            );
+        }
+        let payload = match evaluate_payload(body).and_then(|value| {
+            serde_json::from_str::<serde_json::Value>(&value).map_err(|_| EvaluateError {
+                code: "invalid_result",
+                message: "CEF input resolution returned invalid JSON",
+                cdp_code: None,
+            })
+        }) {
+            Ok(payload) => payload,
+            Err(error) => {
+                return browser_use::BrowserOutcome::error(command, error.code, error.message);
+            }
+        };
+        if payload.get("ok").and_then(serde_json::Value::as_bool) != Some(true) {
+            let code = payload
+                .get("code")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("script_error");
+            let message = payload
+                .get("message")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("Browser input was rejected by the page");
+            return browser_use::BrowserOutcome::error(command, code, message);
+        }
+        let Some(runtime) = self.runtime.as_ref() else {
+            return browser_use::BrowserOutcome::error(
+                command,
+                "browser_unavailable",
+                "CEF runtime is not initialized",
+            );
+        };
+        let dispatch = match &command.action {
+            browser_use::BrowserAction::Click { .. } => {
+                let x = payload.get("x").and_then(serde_json::Value::as_f64);
+                let y = payload.get("y").and_then(serde_json::Value::as_f64);
+                match (x, y) {
+                    (Some(x), Some(y)) => dispatch_click(runtime, &pending.identity, x, y),
+                    _ => Err("CEF input resolution returned no click point".to_owned()),
+                }
+            }
+            browser_use::BrowserAction::Fill { text, .. } => runtime
+                .send_devtools(
+                    &pending.identity.target,
+                    "Input.insertText",
+                    Some(&serde_json::json!({ "text": text })),
+                )
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+            browser_use::BrowserAction::Scroll { x, y, .. } => {
+                let cx = payload.get("cx").and_then(serde_json::Value::as_f64);
+                let cy = payload.get("cy").and_then(serde_json::Value::as_f64);
+                match (cx, cy) {
+                    (Some(cx), Some(cy)) => runtime
+                        .send_devtools(
+                            &pending.identity.target,
+                            "Input.dispatchMouseEvent",
+                            Some(&serde_json::json!({
+                                "type": "mouseWheel",
+                                "x": cx,
+                                "y": cy,
+                                "deltaX": x,
+                                "deltaY": y,
+                            })),
+                        )
+                        .map(|_| ())
+                        .map_err(|error| error.to_string()),
+                    _ => Err("CEF input resolution returned no scroll point".to_owned()),
+                }
+            }
+            _ => Err("CEF input resolution for an unsupported action".to_owned()),
+        };
+        match dispatch {
+            Ok(()) => browser_use::BrowserOutcome::success(
+                command,
+                serde_json::json!({
+                    "status": "dispatched",
+                    "document_id": payload
+                        .get("document_id")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default(),
+                }),
+            ),
+            Err(error_value) => {
+                dozer_core::log_error!(super::LOG, "CEF input dispatch failed: {error_value}");
+                browser_use::BrowserOutcome::error(
+                    command,
+                    "browser_unavailable",
+                    "Could not dispatch engine input",
+                )
+            }
+        }
+    }
+
     /// Test/dev hook: navigate the first target in the current context.
     pub fn navigate_first(&self, url: &str) -> bool {
         let Some(runtime) = self.runtime.as_ref() else {
@@ -996,6 +1228,7 @@ impl CefBackend {
         let pump = *self.pump.lock().expect("cef pump");
         pump.into_iter()
             .chain(self.pending_legacy.values().map(|pending| pending.deadline))
+            .chain(self.pending_input.values().map(|pending| pending.deadline))
             .chain(
                 self.create_failures
                     .iter()
@@ -1101,6 +1334,34 @@ struct EvaluateError {
 /// Anything else is classified: engine errors during navigation (`page_not_ready`)
 /// are retryable, page-script exceptions (`page_error`) are not a provider fault,
 /// and malformed replies are `invalid_result`.
+/// Dispatch a real click through the engine input pipeline.
+fn dispatch_click(
+    runtime: &CefRuntime,
+    identity: &TargetIdentity,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    let events = [
+        ("mouseMoved", "none", 0, 0),
+        ("mousePressed", "left", 1, 1),
+        ("mouseReleased", "left", 0, 1),
+    ];
+    for (event_type, button, buttons, click_count) in events {
+        let params = serde_json::json!({
+            "type": event_type,
+            "x": x,
+            "y": y,
+            "button": button,
+            "buttons": buttons,
+            "clickCount": click_count,
+        });
+        runtime
+            .send_devtools(&identity.target, "Input.dispatchMouseEvent", Some(&params))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 fn evaluate_payload(body: &str) -> Result<String, EvaluateError> {
     let invalid = |message| EvaluateError {
         code: "invalid_result",
