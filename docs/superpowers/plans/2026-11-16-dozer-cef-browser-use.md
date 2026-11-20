@@ -35,8 +35,10 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
 - **T5 两片已落地（2026-11-20）**：`dozer-browser-use` 新增固定 v2 observe 脚本（可见正文、
   交互元素/role/name、open Shadow DOM、frame 清单、viewport、限制/截断）与宿主身份盖章解码，
   真实 CEF fixture 13/13；legacy selector 的 click/fill/scroll 已改为 CDP `Input.*` 真实引擎输入
-  （fill 用 `Input.insertText`），App‑MCP 实测计数、提交、禁用/歧义/过期文档与滚动均符合预期。
-  仍缺同源 iframe 元素、AX 树、v2 locator/refs 动作、条件等待与 operation，T5 未完成。见
+  （fill 用 `Input.insertText`），App‑MCP 实测计数、提交、禁用/歧义/过期文档与滚动均符合预期；
+  snapshot refs 与 v2 locator（role/name、label、text、CSS）已在真实引擎 fixture 8/8 通过，
+  `validate_ref` 在副作用前校验 target/generation/frame/document/snapshot。refs 尚未接产品
+  请求路径（T7）；仍缺同源 iframe 元素、AX 树、条件等待与 operation，T5 未完成。见
   [T5 记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
 
 普通桌面终端可运行已准备的隔离验收包：

@@ -4,10 +4,10 @@
 对应计划：[CEF / Browser Use](../plans/2026-11-16-dozer-cef-browser-use.md) T5
 对应规格：B02–B04（观察、定位、refs 的基础）
 
-状态：**两片均已实现并在真实引擎/App 验证；T5 整体未完成，不能勾选。**
-第一片覆盖“主 frame 观察 payload + 宿主身份盖章 + frame 清单 + 限制/截断”；第二片接通
-legacy selector 的引擎输入（click/fill/scroll，CDP `Input.*`）。同源 iframe 元素、AX 树、
-v2 locator/refs 动作、条件等待与 operation 仍未实现。
+状态：**三片均已实现并在真实引擎/App 验证；T5 整体未完成，不能勾选。**
+覆盖：主 frame 观察 payload + 宿主身份盖章 + frame 清单 + 限制/截断；legacy selector 的
+引擎输入（click/fill/scroll，CDP `Input.*`）；snapshot refs 与 v2 locator 解析。
+同源 iframe 元素、AX 树、refs 的产品接线、条件等待与 operation 仍未实现。
 
 ## 1. 实现
 
@@ -61,7 +61,8 @@ PROBE_FIXTURE_OUT=/tmp/dozer-cef-observe \
 
 1. 同源 iframe 元素枚举、每 frame 的 document_id、OOPIF/跨源 frame 的独立 CDP session。
 2. AX 树（role/name/state 目前是 DOM 语义推断，不是 CEF Accessibility 树）。
-3. locator（role/name、label、text、CSS）与 refs 绑定的副作用前校验；refs 点击/输入。
+3. refs 的产品接线（v2 请求路径/T7）；locator 已支持 role/name、label、text、CSS 与
+   snapshot ref，并在真实引擎 fixture 验证（见 §6）。
 4. 条件等待、per-target 串行、operation 查询/取消与竞态测试；引擎输入已覆盖 legacy selector
    的 click/fill/scroll（见 §5），但 v2 locator/refs 动作、遮挡与滚动稳定性、输入后的副作用
    校验仍未做。
@@ -92,3 +93,36 @@ scroll 用 `mouseWheel`。读取路径沿用 2 秒宿主期限与 1 秒 CDP eval
 
 限制：结果语义仍是 legacy 的 `dispatched`（调用方需 observe 确认副作用）；无遮挡/固定头部点击
 检测；无 iframe/Shadow DOM 内的坐标映射；v2 locator/refs 与 operation 查询/取消仍属 T5/T7。
+
+
+## 6. 第三片：snapshot refs 与 v2 locator 解析
+
+- 观察脚本现在接收宿主生成的 `snapshot_id`，把返回的 `n1…` 元素引用保存在页面 realm 的
+  `__dozerRefs = { snapshot_id, nodes }`；引用只覆盖本次返回的元素（截断掉的元素没有 ref）。
+- `locator_v2.js` 支持 `element_ref` / `role_name` / `label` / `text` / `css`：
+  - `element_ref` 校验 snapshot 一致、元素仍 `isConnected`；
+  - 非 ref locator 在 main document + open Shadow DOM 中检索，要求恰好一个；
+  - 统一检查可见/禁用/可编辑与视口内坐标，返回元素中心；不合成输入。
+- `locate.rs`：`locator_script`、`validate_ref`（target/generation/frame/document/snapshot 在
+  副作用前校验）与 `decode_locator_result`（`not_found`/`ambiguous_target`/`not_interactable`/
+  `stale_snapshot`/`stale_element` 等错误原样保留）。单元测试 4 项。
+
+真实引擎 fixture（同一页面上下文先 observe 再解析）：
+
+```bash
+cd spike/cef-browser-probe
+PROBE_FIXTURE_OUT=/tmp/dozer-cef-refs \
+  bash scripts/run-ref-locator-fixture.sh --mock-keychain
+```
+
+2026-11-20 实测 **8/8 通过**（证据 `/private/tmp/dozer-refs-142308/probe`）：
+
+- `by_ref`：n1 → 计数按钮（role=button，name“点击计数：0”）。
+- `by_role_name`：“Shadow 按钮” → open Shadow DOM 内 button。
+- `by_label`：“名字” → input（role=textbox，editable=true）。
+- `by_css`：“#submit” → 提交按钮。
+- `disabled` ref（n3）→ `not_interactable`；错误 snapshot → `stale_snapshot`；
+  `css "input"` → `ambiguous_target`。
+
+**未接线**：产品仍走 legacy CSS selector + 引擎输入；refs 的可点击/输入要等 v2 请求路径（T7）。
+AX 树仍未接，role/name 仍是 DOM 语义推断。
