@@ -879,7 +879,7 @@ dependencies = [
 [[package]]
 name = "bytehost-browser-cef"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.27#aa001a5cde83282a104419cbaea0cfc33aa3ea68"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.28#8294f4463a75f2d00c1f023479f024c7dc8896db"
 dependencies = [
  "bytehost-browser-core",
  "cef",
@@ -890,7 +890,7 @@ dependencies = [
 [[package]]
 name = "bytehost-browser-core"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.27#aa001a5cde83282a104419cbaea0cfc33aa3ea68"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.28#8294f4463a75f2d00c1f023479f024c7dc8896db"
 dependencies = [
  "serde",
  "serde_json",
@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "dozer-app"
-version = "0.5.336"
+version = "0.5.337"
 dependencies = [
  "alacritty_terminal",
  "arboard",

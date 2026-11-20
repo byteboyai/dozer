@@ -10,7 +10,7 @@ publish = false
 
 [dependencies]
 # CEF 平台机制在 Bytehost 的可选 runtime 里；探针只做 GUI 宿主与验收。
-bytehost-browser-cef = { path = "../../../bytehost/crates/bytehost-browser-cef", features = ["cef-runtime"] }
+bytehost-browser-cef = { git = "https://github.com/byteboyai/bytehost", tag = "v0.4.28", features = ["cef-runtime"] }
 winit = "0.30"
 raw-window-handle = "0.6"
 base64 = "0.22"
