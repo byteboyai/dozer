@@ -75,12 +75,18 @@ PROBE_ENV=(
   "PROBE_EXIT_AFTER_MS=$EXIT_AFTER_MS"
   "PROBE_HELPER_PATH=$HELPER"
   "PROBE_LOG_FILE=$OUT/cef.log"
-  "${EXTRA_ENV[@]}"
+  "${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"}"
 )
 # `open`/LaunchServices starts a new process without inheriting the shell
 # environment, so pass an explicit scope through --env as well.
 if [[ -n "${PROBE_SCOPE:-}" ]]; then
   PROBE_ENV+=("PROBE_SCOPE=$PROBE_SCOPE")
+fi
+if [[ -n "${PROBE_MULTI_TARGET:-}" ]]; then
+  PROBE_ENV+=("PROBE_MULTI_TARGET=$PROBE_MULTI_TARGET")
+fi
+if [[ -n "${PROBE_FINISH_ON_READY:-}" ]]; then
+  PROBE_ENV+=("PROBE_FINISH_ON_READY=$PROBE_FINISH_ON_READY")
 fi
 set +e
 if [[ "$LAUNCH_SERVICES" == 1 ]]; then
@@ -88,9 +94,9 @@ if [[ "$LAUNCH_SERVICES" == 1 ]]; then
   for variable in "${PROBE_ENV[@]}"; do OPEN_ENV+=(--env "$variable"); done
   open -n -W -a "$APP" "${OPEN_ENV[@]}" \
     --stdout "$OUT/process.stdout.log" --stderr "$OUT/process.stderr.log" \
-    --args "${CEF_ARGS[@]}"
+    --args "${CEF_ARGS[@]+"${CEF_ARGS[@]}"}"
 else
-  env "${PROBE_ENV[@]}" "$BIN" "${CEF_ARGS[@]}" \
+  env "${PROBE_ENV[@]}" "$BIN" "${CEF_ARGS[@]+"${CEF_ARGS[@]}"}" \
     >"$OUT/process.stdout.log" 2>"$OUT/process.stderr.log"
 fi
 status=$?

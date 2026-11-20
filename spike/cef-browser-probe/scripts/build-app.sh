@@ -31,7 +31,7 @@ DIST="$ROOT/dist"
 APP="$DIST/$APP_NAME.app"
 
 cd "$ROOT"
-BUILD_JSON=$(cargo build "${CARGO_FLAGS[@]}" --bins --message-format=json)
+BUILD_JSON=$(cargo build "${CARGO_FLAGS[@]+"${CARGO_FLAGS[@]}"}" --bins --message-format=json)
 BIN=$(echo "$BUILD_JSON" | jq -r --arg bin "$BIN_NAME" \
   'select(.reason=="compiler-artifact" and .target.name==$bin and .executable != null) | .executable' \
   | tail -n 1)
@@ -95,7 +95,7 @@ fi
 # Framework 内的可执行 dylib 也要先重签，避免有真实身份时仍混入 linker ad-hoc 签名。
 # 不给动态库附加进程 entitlements；外层 Framework 最后签以封存最终内容。
 while IFS= read -r -d '' library; do
-  codesign --force --sign "$IDENTITY" --timestamp=none "${KEYCHAIN_ARGS[@]}" "$library"
+  codesign --force --sign "$IDENTITY" --timestamp=none "${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"}" "$library"
 done < <(python3 - "$APP/Contents/Frameworks/Chromium Embedded Framework.framework" <<'PY'
 from pathlib import Path
 import sys
@@ -104,16 +104,16 @@ for path in sorted(Path(sys.argv[1]).rglob('*.dylib')):
         sys.stdout.buffer.write(bytes(path) + b'\0')
 PY
 )
-codesign --force --sign "$IDENTITY" --timestamp=none "${KEYCHAIN_ARGS[@]}" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
+codesign --force --sign "$IDENTITY" --timestamp=none "${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"}" "$APP/Contents/Frameworks/Chromium Embedded Framework.framework"
 for role in "" " (Alerts)" " (GPU)" " (Plugin)" " (Renderer)"; do
   ENTITLEMENTS="$ROOT/app/helper.entitlements"
   if [[ "$role" == " (GPU)" || "$role" == " (Renderer)" ]]; then
     ENTITLEMENTS="$ROOT/app/helper-jit.entitlements"
   fi
-  codesign --force --sign "$IDENTITY" --timestamp=none "${RUNTIME_ARGS[@]}" "${KEYCHAIN_ARGS[@]}" \
+  codesign --force --sign "$IDENTITY" --timestamp=none "${RUNTIME_ARGS[@]}" "${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"}" \
     --entitlements "$ENTITLEMENTS" "$APP/Contents/Frameworks/$HELPER_NAME$role.app"
 done
-codesign --force --sign "$IDENTITY" --timestamp=none "${RUNTIME_ARGS[@]}" "${KEYCHAIN_ARGS[@]}" --entitlements "$ROOT/app/cef-probe.entitlements" "$APP"
+codesign --force --sign "$IDENTITY" --timestamp=none "${RUNTIME_ARGS[@]}" "${KEYCHAIN_ARGS[@]+"${KEYCHAIN_ARGS[@]}"}" --entitlements "$ROOT/app/cef-probe.entitlements" "$APP"
 
 echo "built: $APP"
 du -sh "$APP"

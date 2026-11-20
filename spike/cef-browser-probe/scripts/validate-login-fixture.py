@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 
-def run_state(base, name, scope_segment):
+def run_state(base, name, scope_segment, keychain_mode=None):
     rows = [
         json.loads(line)
         for line in (base / name / "report.jsonl").read_text().splitlines()
@@ -16,6 +16,8 @@ def run_state(base, name, scope_segment):
     if len(initialized) != 1:
         raise SystemExit(f"{name}: expected exactly one initialize event")
     actual = initialized[0]
+    if keychain_mode is not None and actual.get("keychain_mode") != keychain_mode:
+        raise SystemExit(f"{name}: expected {keychain_mode} Keychain evidence")
     root = base / "profile-a" if name != "run4" else base / "profile-b"
     expected = root / "browser/cef/profiles" / scope_segment
     if actual.get("scope") != scope_segment or Path(actual.get("profile", "")).resolve() != expected:
@@ -38,7 +40,10 @@ def main():
     else:
         raise SystemExit("invalid scope: expected global or project:<key>")
 
-    states = {name: run_state(base, name, segment) for name in ("run1", "run2", "run3", "run4")}
+    keychain_mode = sys.argv[3] if len(sys.argv) > 3 else None
+    if keychain_mode not in (None, "mock", "system"):
+        raise SystemExit("invalid Keychain mode")
+    states = {name: run_state(base, name, segment, keychain_mode) for name in ("run1", "run2", "run3", "run4")}
     for name, value in states.items():
         print(name, json.dumps({"href": value.get("href"), "text": value.get("text")}, ensure_ascii=False))
 

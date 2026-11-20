@@ -66,14 +66,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         self._send(200, "FIXTURE OK")
 
-    def log_message(self, *args):
-        pass
+    def log_message(self, fmt, *args):
+        print(f"{self.client_address[0]}:{self.client_address[1]} {fmt % args}", file=sys.stderr, flush=True)
+
+
+class Server(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    # Chromium opens preconnect sockets that send nothing; a single-threaded
+    # server blocks on that connection and every real request hangs.
+    daemon_threads = True
 
 
 def main():
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8125
-    socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("127.0.0.1", port), Handler) as httpd:
+    with Server(("127.0.0.1", port), Handler) as httpd:
         print(f"login fixture on http://127.0.0.1:{port}", file=sys.stderr, flush=True)
         httpd.serve_forever()
 

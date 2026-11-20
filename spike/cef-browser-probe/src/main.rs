@@ -5,6 +5,9 @@
 //! native child surfaces, target lifecycle and the message pump live in
 //! `bytehost-browser-cef::runtime`. Results go to `PROBE_REPORT` (JSONL).
 
+mod multitarget;
+
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -74,9 +77,42 @@ struct App {
     probed: bool,
     js: String,
     screenshot_dir: Option<PathBuf>,
+    multi: Option<multitarget::MultiTargetProbe>,
+    ready_methods: HashSet<String>,
+    screenshot_saved: bool,
+}
+
+const REQUIRED_CDP_METHODS: &[&str] = &[
+    "Page.enable",
+    "Network.enable",
+    "Runtime.evaluate",
+    "Page.getFrameTree",
+    "Target.getTargets",
+    "Accessibility.getFullAXTree",
+    "Page.captureScreenshot",
+];
+
+fn checks_complete(
+    methods: &HashSet<String>,
+    screenshot_saved: bool,
+    multi_complete: bool,
+) -> bool {
+    screenshot_saved
+        && multi_complete
+        && REQUIRED_CDP_METHODS
+            .iter()
+            .all(|method| methods.contains(*method))
 }
 
 impl App {
+    fn probe_complete(&self) -> bool {
+        checks_complete(
+            &self.ready_methods,
+            self.screenshot_saved,
+            self.multi.as_ref().is_none_or(|multi| multi.complete()),
+        )
+    }
+
     fn exit_after(&self) -> Option<Instant> {
         std::env::var("PROBE_EXIT_AFTER_MS")
             .ok()
@@ -97,7 +133,8 @@ impl App {
             if matches!(
                 &event.event,
                 BrowserEvent::NavigationReady { is_main: true, .. }
-            ) {
+            ) && event.identity.as_ref() == self.target.as_ref()
+            {
                 probe_ready = true;
             }
             self.report_event(event);
@@ -118,6 +155,13 @@ impl App {
                     }),
                 );
             }
+        }
+        let initial_checks_complete =
+            checks_complete(&self.ready_methods, self.screenshot_saved, true);
+        if let (Some(multi), Some(runtime), Some(window)) =
+            (&mut self.multi, &self.runtime, &self.window)
+        {
+            multi.tick(runtime, window, &mut self.report, initial_checks_complete);
         }
         if probe_ready && !self.probed {
             self.probed = true;
@@ -216,7 +260,13 @@ impl App {
     fn report_devtools_result(&mut self, result: DevToolsResult) {
         let method = result.method.clone();
         let parsed = serde_json::from_str::<serde_json::Value>(&result.body).ok();
+        if let (Some(multi), Some(body)) = (&mut self.multi, &parsed) {
+            multi.result(result.id, body, &mut self.report);
+        }
         let success = parsed.as_ref().is_some_and(devtools_succeeded);
+        if success && let Some(method) = method.as_ref() {
+            self.ready_methods.insert(method.clone());
+        }
         let failure = parsed.as_ref().and_then(|body| {
             body.get("error")
                 .or_else(|| body.pointer("/result/exceptionDetails"))
@@ -240,7 +290,7 @@ impl App {
             && method.as_deref() == Some("Page.captureScreenshot")
             && let Some(dir) = self.screenshot_dir.clone()
         {
-            write_screenshot(&mut self.report, &result.body, &dir);
+            self.screenshot_saved |= write_screenshot(&mut self.report, &result.body, &dir);
         }
     }
 
@@ -315,13 +365,13 @@ fn send_probe(runtime: &CefRuntime, target: &TargetId, js: &str) {
     let _ = runtime.send_devtools(target, "Accessibility.getFullAXTree", None);
 }
 
-fn write_screenshot(report: &mut Report, body: &str, dir: &std::path::Path) {
+fn write_screenshot(report: &mut Report, body: &str, dir: &std::path::Path) -> bool {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
         report.record(
             "screenshot_error",
             serde_json::json!({ "reason": "invalid json" }),
         );
-        return;
+        return false;
     };
     let Some(data) = value
         .get("result")
@@ -329,7 +379,7 @@ fn write_screenshot(report: &mut Report, body: &str, dir: &std::path::Path) {
         .and_then(|data| data.as_str())
     else {
         report.record("screenshot_error", serde_json::json!({ "body": value }));
-        return;
+        return false;
     };
     use base64::Engine as _;
     let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data) else {
@@ -337,19 +387,25 @@ fn write_screenshot(report: &mut Report, body: &str, dir: &std::path::Path) {
             "screenshot_error",
             serde_json::json!({ "reason": "bad base64" }),
         );
-        return;
+        return false;
     };
     let _ = std::fs::create_dir_all(dir);
     let path = dir.join(format!("probe-{}.png", now_ms()));
     match std::fs::write(&path, &bytes) {
-        Ok(()) => report.record(
-            "screenshot",
-            serde_json::json!({ "path": path, "bytes": bytes.len() }),
-        ),
-        Err(error) => report.record(
-            "screenshot_error",
-            serde_json::json!({ "reason": error.to_string() }),
-        ),
+        Ok(()) => {
+            report.record(
+                "screenshot",
+                serde_json::json!({ "path": path, "bytes": bytes.len() }),
+            );
+            true
+        }
+        Err(error) => {
+            report.record(
+                "screenshot_error",
+                serde_json::json!({ "reason": error.to_string() }),
+            );
+            false
+        }
     }
 }
 
@@ -453,6 +509,7 @@ impl ApplicationHandler<UserEvent> for App {
                 "profile": profile,
                 "scope": scope.storage_segment(),
                 "sandbox": std::env::var("PROBE_NO_SANDBOX").is_err(),
+                "keychain_mode": if std::env::args().any(|arg| arg == "--use-mock-keychain") { "mock" } else { "system" },
                 "external_message_pump": 1,
             }),
         );
@@ -541,6 +598,12 @@ impl ApplicationHandler<UserEvent> for App {
         }
 
         if self.exiting_at.is_none()
+            && std::env::var_os("PROBE_FINISH_ON_READY").is_some()
+            && self.probe_complete()
+        {
+            self.begin_exit(event_loop, "checks_complete");
+        }
+        if self.exiting_at.is_none()
             && let Some(at) = self.exit_after()
             && now >= at
         {
@@ -603,6 +666,9 @@ fn main() {
             "JSON.stringify({title:document.title,url:location.href,cookie:document.cookie,ls:Object.keys(localStorage),body:(document.body&&document.body.innerText||'').slice(0,400)})".into()
         }),
         screenshot_dir: std::env::var("PROBE_SCREENSHOT_DIR").ok().map(PathBuf::from),
+        multi: std::env::var_os("PROBE_MULTI_TARGET").map(|_| multitarget::MultiTargetProbe::new()),
+        ready_methods: HashSet::new(),
+        screenshot_saved: false,
     };
     if let Err(error) = event_loop.run_app(&mut app) {
         eprintln!("PROBE fatal: winit run: {error}");
@@ -612,8 +678,25 @@ fn main() {
 
 #[cfg(test)]
 mod evidence_tests {
-    use super::devtools_succeeded;
+    use super::{REQUIRED_CDP_METHODS, checks_complete, devtools_succeeded};
     use serde_json::json;
+    use std::collections::HashSet;
+
+    #[test]
+    fn completion_waits_for_screenshot_all_methods_and_child_close_checks() {
+        let methods: HashSet<String> = REQUIRED_CDP_METHODS
+            .iter()
+            .map(|method| (*method).into())
+            .collect();
+        assert!(checks_complete(&methods, true, true));
+        assert!(!checks_complete(&methods, false, true));
+        assert!(!checks_complete(&methods, true, false));
+        for method in REQUIRED_CDP_METHODS {
+            let mut missing = methods.clone();
+            missing.remove(*method);
+            assert!(!checks_complete(&missing, true, true));
+        }
+    }
 
     #[test]
     fn cdp_result_is_not_success_when_protocol_or_script_failed() {

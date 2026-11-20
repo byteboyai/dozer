@@ -49,7 +49,7 @@ run_case() {
   PROBE_URL="$url" \
   PROBE_EXIT_AFTER_MS="${PROBE_EXIT_AFTER_MS:-6000}" \
   PROBE_JS="$JS" \
-    env "PROBE_SCOPE=$SCOPE" bash "$ROOT/scripts/run-probe.sh" "${EXTRA[@]}" >"$BASE/$name.log" 2>&1
+    env "PROBE_SCOPE=$SCOPE" bash "$ROOT/scripts/run-probe.sh" "${EXTRA[@]+"${EXTRA[@]}"}" >"$BASE/$name.log" 2>&1
 }
 
 run_case run1 "$PROFILE_A" "http://127.0.0.1:8123/main.html?set=1"

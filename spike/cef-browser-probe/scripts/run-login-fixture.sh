@@ -18,10 +18,11 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 EXTRA=()
 SCOPE="project:p1"
+KEYCHAIN_MODE="system"
 PORT="${LOGIN_FIXTURE_PORT:-8125}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --mock-keychain) EXTRA=(--mock-keychain); shift ;;
+    --mock-keychain) EXTRA=(--mock-keychain); KEYCHAIN_MODE="mock"; shift ;;
     --scope)
       [[ $# -ge 2 ]] || { echo "error: --scope requires a value" >&2; exit 1; }
       SCOPE="$2"; shift 2 ;;
@@ -60,9 +61,9 @@ run_case() {
   PROBE_OUT="$BASE/$name" \
   PROBE_PROFILE_DIR="$profile" \
   PROBE_URL="$url" \
-  PROBE_EXIT_AFTER_MS="${PROBE_EXIT_AFTER_MS:-6000}" \
+  PROBE_FINISH_ON_READY=1 PROBE_EXIT_AFTER_MS="${PROBE_EXIT_AFTER_MS:-30000}" \
   PROBE_JS="$JS" \
-    env "PROBE_SCOPE=$SCOPE" bash "$ROOT/scripts/run-probe.sh" "${EXTRA[@]}" >"$BASE/$name.log" 2>&1
+    env "PROBE_SCOPE=$SCOPE" bash "$ROOT/scripts/run-probe.sh" "${EXTRA[@]+"${EXTRA[@]}"}" >"$BASE/$name.log" 2>&1
 }
 
 run_case run1 "$PROFILE_A" "http://127.0.0.1:$PORT/protected"
@@ -70,4 +71,4 @@ run_case run2 "$PROFILE_A" "http://127.0.0.1:$PORT/login?token=$TOKEN"
 run_case run3 "$PROFILE_A" "http://127.0.0.1:$PORT/protected"
 run_case run4 "$PROFILE_B" "http://127.0.0.1:$PORT/protected"
 
-python3 "$ROOT/scripts/validate-login-fixture.py" "$BASE" "$SCOPE"
+python3 "$ROOT/scripts/validate-login-fixture.py" "$BASE" "$SCOPE" "$KEYCHAIN_MODE"
