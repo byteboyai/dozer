@@ -4,9 +4,10 @@
 对应计划：[CEF / Browser Use](../plans/2026-11-16-dozer-cef-browser-use.md) T5
 对应规格：B02–B04（观察、定位、refs 的基础）
 
-状态：**首片实现与真实引擎 fixture 通过；T5 整体未完成，不能勾选。** 本片只覆盖“主 frame 的
-观察 payload + 宿主身份盖章 + frame 清单 + 限制/截断”；同源 iframe 元素、AX 树、locator、
-refs 动作、引擎输入、等待与 operation 仍未实现。
+状态：**两片均已实现并在真实引擎/App 验证；T5 整体未完成，不能勾选。**
+第一片覆盖“主 frame 观察 payload + 宿主身份盖章 + frame 清单 + 限制/截断”；第二片接通
+legacy selector 的引擎输入（click/fill/scroll，CDP `Input.*`）。同源 iframe 元素、AX 树、
+v2 locator/refs 动作、条件等待与 operation 仍未实现。
 
 ## 1. 实现
 
@@ -61,7 +62,33 @@ PROBE_FIXTURE_OUT=/tmp/dozer-cef-observe \
 1. 同源 iframe 元素枚举、每 frame 的 document_id、OOPIF/跨源 frame 的独立 CDP session。
 2. AX 树（role/name/state 目前是 DOM 语义推断，不是 CEF Accessibility 树）。
 3. locator（role/name、label、text、CSS）与 refs 绑定的副作用前校验；refs 点击/输入。
-4. 引擎输入、条件等待、per-target 串行、operation 查询/取消与竞态测试。
+4. 条件等待、per-target 串行、operation 查询/取消与竞态测试；引擎输入已覆盖 legacy selector
+   的 click/fill/scroll（见 §5），但 v2 locator/refs 动作、遮挡与滚动稳定性、输入后的副作用
+   校验仍未做。
 5. 产品接线：daemon/MCP 仍走 legacy wire（T7），`decode_observation` 尚未接 CEF adapter。
 
 本片不改变 G1/G2 结论，也不把真实引擎脚本通过扩大为 Browser Use 自动化完成。
+
+
+## 5. 第二片：legacy selector 的引擎输入（click / fill / scroll）
+
+`dozer-browser-use/src/input_prepare.js` 只做解析与校验：校验 `document_id` 与当前页面一致、
+唯一选择器、可见/未禁用、fill 仅接受可写文本控件，然后 `scrollIntoView` 并返回元素中心；
+**不执行 `el.click()`、不写 `value`、不派发合成 input/change**。宿主在
+`crates/dozer-app/src/browser_native/cef.rs` 的 `finish_input` 中用 CDP
+`Input.dispatchMouseEvent`（moved/pressed/released）与 `Input.insertText` 派发真实引擎输入；
+scroll 用 `mouseWheel`。读取路径沿用 2 秒宿主期限与 1 秒 CDP evaluate 预算；过期/关闭有明确错误。
+
+2026-11-20 在已安装 0.5.338（v0.4.28）用 `browser_use` 实测（fixture `main.html`）：
+
+| 操作 | 结果 |
+| --- | --- |
+| click `#box`（新页面） | `dispatched`，observe 计数 0→1 |
+| fill `#name` 为“小测” → click `#submit` | `dispatched`，observe `submitted:小测` |
+| click `#blocked`（disabled） | `not_interactable` |
+| click `input`（多个匹配） | `ambiguous_target` |
+| 旧 document_id 上 click | `stale_document` |
+| scroll 0,300 | `dispatched`，observe `scroll_y=300` |
+
+限制：结果语义仍是 legacy 的 `dispatched`（调用方需 observe 确认副作用）；无遮挡/固定头部点击
+检测；无 iframe/Shadow DOM 内的坐标映射；v2 locator/refs 与 operation 查询/取消仍属 T5/T7。
