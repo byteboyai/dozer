@@ -1,0 +1,400 @@
+//! v2 observation: fixed page script plus host-side identity and limits.
+//!
+//! The page returns only page-controlled facts (frame list, text, elements).
+//! `target`, `document_id`, `snapshot_id` and the snapshot-scoped element refs
+//! are stamped here so a page cannot claim another target or document.
+//!
+//! Same-origin iframe elements are not enumerated in this slice: only the main
+//! frame is collected. Cross-origin frames are listed explicitly with
+//! `status = "unavailable:cross_origin"` instead of being silently dropped.
+
+use serde::Deserialize;
+
+use crate::v2::{
+    ElementInfoV2, ElementRefV2, FrameInfoV2, LimitsV2, ObservationV2, SchemaError, TargetRef,
+    TextExcerptV2, TruncationV2, ViewportV2,
+};
+
+/// Host-owned identity for one observation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservationSeed {
+    pub target: TargetRef,
+    pub document_id: String,
+    pub snapshot_id: String,
+    pub loading: bool,
+}
+
+impl ObservationSeed {
+    pub fn new(
+        target: TargetRef,
+        document_id: impl Into<String>,
+        snapshot_id: impl Into<String>,
+        loading: bool,
+    ) -> Result<Self, SchemaError> {
+        let document_id = document_id.into();
+        let snapshot_id = snapshot_id.into();
+        if document_id.is_empty() || document_id.chars().count() > 256 {
+            return Err(SchemaError::Invalid(
+                "document_id must be 1..=256 characters".into(),
+            ));
+        }
+        if snapshot_id.is_empty() || snapshot_id.chars().count() > 256 {
+            return Err(SchemaError::Invalid(
+                "snapshot_id must be 1..=256 characters".into(),
+            ));
+        }
+        Ok(Self {
+            target,
+            document_id,
+            snapshot_id,
+            loading,
+        })
+    }
+}
+
+pub const MAIN_FRAME_ID: &str = "main";
+
+/// Fixed observation expression for `Runtime.evaluate { returnByValue: true }`.
+pub fn observation_script(limits: LimitsV2) -> String {
+    let limits = limits.clamped();
+    let args = serde_json::json!({
+        "observation_chars": limits.observation_chars,
+        "observation_elements": limits.observation_elements,
+    });
+    format!("({})({args})", include_str!("observe_v2.js"))
+}
+
+#[derive(Debug, Deserialize)]
+struct PageObservation {
+    url: String,
+    title: String,
+    ready_state: String,
+    viewport: PageViewport,
+    #[serde(default)]
+    frames: Vec<PageFrame>,
+    #[serde(default)]
+    text: String,
+    #[serde(default)]
+    text_total: usize,
+    #[serde(default)]
+    elements: Vec<PageElement>,
+    #[serde(default)]
+    elements_total: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct PageViewport {
+    width: f64,
+    height: f64,
+    scroll_x: f64,
+    scroll_y: f64,
+}
+
+#[derive(Debug, Deserialize)]
+struct PageFrame {
+    frame_id: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    is_main: bool,
+    #[serde(default)]
+    cross_origin: bool,
+    #[serde(default)]
+    oopif: bool,
+    #[serde(default)]
+    status: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PageElement {
+    node_id: String,
+    #[serde(default)]
+    role: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    tag: String,
+    #[serde(default)]
+    visible: bool,
+    #[serde(default)]
+    enabled: bool,
+    #[serde(default)]
+    editable: bool,
+}
+
+fn pixels(value: f64) -> u32 {
+    if value.is_finite() && value > 0.0 {
+        value.round().min(u32::MAX as f64) as u32
+    } else {
+        0
+    }
+}
+
+fn offset(value: f64) -> i32 {
+    if value.is_finite() {
+        value.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32
+    } else {
+        0
+    }
+}
+
+fn invalid(message: impl Into<String>) -> SchemaError {
+    SchemaError::Invalid(message.into())
+}
+
+/// Decode one page payload into a host-owned observation.
+pub fn decode_observation(
+    page_json: &str,
+    seed: &ObservationSeed,
+    limits: LimitsV2,
+) -> Result<ObservationV2, SchemaError> {
+    let limits = limits.clamped();
+    let page: PageObservation = serde_json::from_str(page_json)
+        .map_err(|error| invalid(format!("observation payload is not valid JSON: {error}")))?;
+
+    // The host decides the document; a page field with the same name is not part
+    // of `PageObservation` and therefore cannot override the seed.
+    if seed.document_id.is_empty() || seed.snapshot_id.is_empty() {
+        return Err(invalid("observation identity must be set by the host"));
+    }
+
+    let mut frames = Vec::with_capacity(page.frames.len());
+    let mut seen_main = false;
+    let mut seen_ids = std::collections::HashSet::new();
+    for frame in page.frames {
+        let is_main = frame.is_main;
+        let frame_id = if is_main {
+            if seen_main {
+                return Err(invalid(
+                    "observation payload contains more than one main frame",
+                ));
+            }
+            seen_main = true;
+            MAIN_FRAME_ID.to_owned()
+        } else {
+            if frame.frame_id.is_empty() {
+                return Err(invalid("observation frame has an empty frame_id"));
+            }
+            frame.frame_id
+        };
+        if !seen_ids.insert(frame_id.clone()) {
+            return Err(invalid(format!("duplicate frame_id {frame_id}")));
+        }
+        frames.push(FrameInfoV2 {
+            frame_id,
+            parent_id: (!is_main).then(|| MAIN_FRAME_ID.to_owned()),
+            url: frame.url,
+            is_main,
+            cross_origin: frame.cross_origin,
+            oopif: frame.oopif,
+            status: frame.status,
+        });
+    }
+    if !seen_main {
+        return Err(invalid("observation payload has no main frame"));
+    }
+
+    let mut truncated = Vec::new();
+    let total_chars = page.text_total.max(page.text.chars().count());
+    let text: String = page.text.chars().take(limits.observation_chars).collect();
+    let returned_chars = text.chars().count();
+    let text_truncated = total_chars > returned_chars;
+    if text_truncated {
+        truncated.push(TruncationV2 {
+            kind: "text".into(),
+            total: total_chars,
+            returned: returned_chars,
+            reason: "observation_chars".into(),
+        });
+    }
+
+    let elements_total = page.elements_total.max(page.elements.len());
+    let mut elements = Vec::with_capacity(page.elements.len().min(limits.observation_elements));
+    for element in page.elements.into_iter().take(limits.observation_elements) {
+        if element.node_id.is_empty() {
+            return Err(invalid("observation element has an empty node_id"));
+        }
+        elements.push(ElementInfoV2 {
+            element: ElementRefV2 {
+                target: seed.target.clone(),
+                frame_id: MAIN_FRAME_ID.to_owned(),
+                document_id: seed.document_id.clone(),
+                snapshot_id: seed.snapshot_id.clone(),
+                node_id: element.node_id,
+            },
+            role: element.role,
+            name: element.name,
+            tag: element.tag,
+            visible: element.visible,
+            enabled: element.enabled,
+            editable: element.editable,
+        });
+    }
+    if elements_total > elements.len() {
+        truncated.push(TruncationV2 {
+            kind: "elements".into(),
+            total: elements_total,
+            returned: elements.len(),
+            reason: "observation_elements".into(),
+        });
+    }
+
+    Ok(ObservationV2 {
+        target: seed.target.clone(),
+        frame_id: MAIN_FRAME_ID.to_owned(),
+        document_id: seed.document_id.clone(),
+        snapshot_id: seed.snapshot_id.clone(),
+        url: page.url,
+        title: page.title,
+        loading: seed.loading,
+        viewport: ViewportV2 {
+            width: pixels(page.viewport.width),
+            height: pixels(page.viewport.height),
+            scroll_x: offset(page.viewport.scroll_x),
+            scroll_y: offset(page.viewport.scroll_y),
+        },
+        frames,
+        text: Some(TextExcerptV2 {
+            text,
+            total_chars,
+            returned_chars,
+            truncated: text_truncated,
+        }),
+        elements,
+        truncated,
+        next_page: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seed() -> ObservationSeed {
+        ObservationSeed::new(
+            TargetRef {
+                target_id: "target-1".into(),
+                generation: 3,
+            },
+            "doc-target-1-2",
+            "snapshot-7",
+            false,
+        )
+        .unwrap()
+    }
+
+    fn payload() -> serde_json::Value {
+        serde_json::json!({
+            "url": "http://127.0.0.1:8123/main.html",
+            "title": "CEF Probe Main",
+            "ready_state": "complete",
+            "viewport": {"width": 1100, "height": 700, "scroll_x": 0, "scroll_y": 12},
+            "frames": [
+                {"frame_id": "main", "url": "http://127.0.0.1:8123/main.html",
+                 "is_main": true, "cross_origin": false, "oopif": false, "status": "loaded"},
+                {"frame_id": "frame-1", "url": "http://127.0.0.1:8123/frame.html",
+                 "is_main": false, "cross_origin": false, "oopif": false, "status": "loaded"},
+                {"frame_id": "frame-2", "url": "http://127.0.0.1:8124/cross.html",
+                 "is_main": false, "cross_origin": true, "oopif": false,
+                 "status": "unavailable:cross_origin"}
+            ],
+            "text": "可见正文",
+            "text_total": 4,
+            "elements": [
+                {"node_id": "n1", "role": "textbox", "name": "名字", "tag": "input",
+                 "visible": true, "enabled": true, "editable": true},
+                {"node_id": "n2", "role": "button", "name": "提交", "tag": "button",
+                 "visible": true, "enabled": true, "editable": false}
+            ],
+            "elements_total": 2
+        })
+    }
+
+    #[test]
+    fn decodes_frames_text_and_host_stamped_refs() {
+        let observation =
+            decode_observation(&payload().to_string(), &seed(), LimitsV2::default()).unwrap();
+        assert_eq!(observation.target.target_id, "target-1");
+        assert_eq!(observation.document_id, "doc-target-1-2");
+        assert_eq!(observation.snapshot_id, "snapshot-7");
+        assert_eq!(observation.frames.len(), 3);
+        assert!(observation.frames[0].is_main);
+        assert_eq!(observation.frames[1].parent_id.as_deref(), Some("main"));
+        assert!(observation.frames[2].cross_origin);
+        assert_eq!(observation.frames[2].status, "unavailable:cross_origin");
+        assert_eq!(observation.text.as_ref().unwrap().text, "可见正文");
+        assert_eq!(observation.viewport.width, 1100);
+        assert_eq!(observation.viewport.height, 700);
+        assert_eq!(observation.viewport.scroll_y, 12);
+        assert!(observation.truncated.is_empty());
+        assert_eq!(observation.elements.len(), 2);
+        let first = &observation.elements[0].element;
+        assert_eq!(first.target.generation, 3);
+        assert_eq!(first.frame_id, "main");
+        assert_eq!(first.document_id, "doc-target-1-2");
+        assert_eq!(first.snapshot_id, "snapshot-7");
+        assert_eq!(first.node_id, "n1");
+    }
+
+    #[test]
+    fn applies_text_and_element_limits_with_truncation_records() {
+        let mut page = payload();
+        page["text"] = serde_json::json!("abcdefghij");
+        page["text_total"] = serde_json::json!(10);
+        let limits = LimitsV2 {
+            observation_chars: 4,
+            observation_elements: 1,
+            screenshot_bytes: 1024,
+        };
+        let observation = decode_observation(&page.to_string(), &seed(), limits).unwrap();
+        let text = observation.text.as_ref().unwrap();
+        assert_eq!(text.text, "abcd");
+        assert_eq!(text.total_chars, 10);
+        assert_eq!(text.returned_chars, 4);
+        assert!(text.truncated);
+        assert_eq!(observation.elements.len(), 1);
+        assert_eq!(
+            observation
+                .truncated
+                .iter()
+                .map(|t| t.kind.as_str())
+                .collect::<Vec<_>>(),
+            vec!["text", "elements"]
+        );
+    }
+
+    #[test]
+    fn page_cannot_override_document_identity() {
+        let mut page = payload();
+        page["document_id"] = serde_json::json!("page-controlled");
+        page["snapshot_id"] = serde_json::json!("page-controlled");
+        let observation =
+            decode_observation(&page.to_string(), &seed(), LimitsV2::default()).unwrap();
+        assert_eq!(observation.document_id, "doc-target-1-2");
+        assert_eq!(observation.snapshot_id, "snapshot-7");
+        assert_eq!(
+            observation.elements[0].element.document_id,
+            "doc-target-1-2"
+        );
+    }
+
+    #[test]
+    fn rejects_payloads_without_a_main_frame() {
+        let mut page = payload();
+        page["frames"] = serde_json::json!([]);
+        assert!(decode_observation(&page.to_string(), &seed(), LimitsV2::default()).is_err());
+    }
+
+    #[test]
+    fn script_embeds_clamped_limits() {
+        let script = observation_script(LimitsV2 {
+            observation_chars: 10,
+            observation_elements: 5,
+            screenshot_bytes: 1,
+        });
+        assert!(script.starts_with("(function (limits)"));
+        assert!(script.contains("\"observation_chars\":10"));
+        assert!(script.contains("\"observation_elements\":5"));
+        assert!(script.contains("shadowRoot"));
+    }
+}

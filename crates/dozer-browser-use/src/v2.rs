@@ -668,6 +668,9 @@ pub struct ObservationV2 {
     pub url: String,
     pub title: String,
     pub loading: bool,
+    /// Pixel viewport at snapshot time. Optional so older results still parse.
+    #[serde(default, skip_serializing_if = "ViewportV2::is_default")]
+    pub viewport: ViewportV2,
     #[serde(default)]
     pub frames: Vec<FrameInfoV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -678,6 +681,22 @@ pub struct ObservationV2 {
     pub truncated: Vec<TruncationV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_page: Option<u32>,
+}
+
+/// CSS-pixel viewport captured with an observation.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ViewportV2 {
+    pub width: u32,
+    pub height: u32,
+    pub scroll_x: i32,
+    pub scroll_y: i32,
+}
+
+impl ViewportV2 {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

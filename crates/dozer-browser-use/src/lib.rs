@@ -8,6 +8,7 @@
 //! Fixed DOM scripts live in `legacy` and are never used by the v2 path.
 
 pub mod legacy;
+pub mod observe;
 pub mod v2;
 
 #[doc(hidden)]
