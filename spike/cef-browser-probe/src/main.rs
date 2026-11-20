@@ -663,6 +663,9 @@ fn main() {
         next_tick: None,
         probed: false,
         js: std::env::var("PROBE_JS").unwrap_or_else(|_| {
+            if let Ok(path) = std::env::var("PROBE_JS_FILE") {
+                return std::fs::read_to_string(path).expect("PROBE_JS_FILE");
+            }
             "JSON.stringify({title:document.title,url:location.href,cookie:document.cookie,ls:Object.keys(localStorage),body:(document.body&&document.body.innerText||'').slice(0,400)})".into()
         }),
         screenshot_dir: std::env::var("PROBE_SCREENSHOT_DIR").ok().map(PathBuf::from),

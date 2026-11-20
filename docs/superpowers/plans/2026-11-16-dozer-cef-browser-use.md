@@ -32,6 +32,11 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
 完整 G1/G2 人工矩阵（IME/wry 同窗/切项目/表单保活）仍未通过，不能把平台探针或 App‑MCP
 通过扩大为产品整体完成。**
 
+- **T5 首片已落地（2026-11-20）**：`dozer-browser-use` 新增固定 v2 observe 脚本（可见正文、
+  交互元素/role/name、open Shadow DOM、frame 清单、viewport、限制/截断）与宿主身份盖章解码；
+  真实 CEF fixture 13/13。仍缺同源 iframe 元素、AX 树、locator/refs 动作、引擎输入、条件等待与
+  operation，T5 未完成。见 [T5 首片记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
+
 普通桌面终端可运行已准备的隔离验收包：
 
 ```bash

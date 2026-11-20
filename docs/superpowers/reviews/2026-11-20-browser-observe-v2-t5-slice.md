@@ -1,0 +1,67 @@
+# T5 首片：v2 observe（脚本 + 宿主盖章 + 实机 fixture）
+
+日期：2026-11-20
+对应计划：[CEF / Browser Use](../plans/2026-11-16-dozer-cef-browser-use.md) T5
+对应规格：B02–B04（观察、定位、refs 的基础）
+
+状态：**首片实现与真实引擎 fixture 通过；T5 整体未完成，不能勾选。** 本片只覆盖“主 frame 的
+观察 payload + 宿主身份盖章 + frame 清单 + 限制/截断”；同源 iframe 元素、AX 树、locator、
+refs 动作、引擎输入、等待与 operation 仍未实现。
+
+## 1. 实现
+
+- `crates/dozer-browser-use/src/observe_v2.js`：固定观察脚本，返回
+  `url/title/ready_state/viewport/frames/text/text_total/elements/elements_total`。
+  - 可见正文按 `observation_chars` 截断；交互元素按 `observation_elements` 截断并返回总数。
+  - 元素角色来自显式 `role` 或标签语义；名称优先 `aria-labelledby`/`aria-label`/`label[for]`，
+    退回 placeholder/alt/title/innerText/value（每条 ≤300 字符）。
+  - 遍历 open Shadow DOM；每个元素带快照内 `node_id`（`n1…`）。
+  - frame 清单：主 frame 恒为 `main`；同源 iframe 标 `loaded`/`loading`；跨源 iframe
+    `contentDocument` 不可访问时显式标 `cross_origin=true`、
+    `status="unavailable:cross_origin"`，不静默丢弃。同源 iframe 的**元素**本片不枚举。
+- `crates/dozer-browser-use/src/observe.rs`：
+  - `observation_script(limits)` 生成固定表达式（limits 先 clamp）。
+  - `ObservationSeed { target, document_id, snapshot_id, loading }` 由宿主提供；
+    `decode_observation` 用 seed 盖 `ObservationV2`/`ElementRefV2` 的 target/document/snapshot，
+    页面返回的 `document_id` 等同名字段被忽略（测试钉住）。
+  - 二次执行限制并生成 `TruncationV2{kind:"text"|"elements"}`；校验主 frame 唯一、frame_id
+    不重复、node_id 非空。
+- `v2::ObservationV2` 新增可选 `viewport: ViewportV2`（默认值不序列化，旧 fixture 往返不变）。
+
+## 2. 真实引擎 fixture
+
+```bash
+cd spike/cef-browser-probe
+PROBE_FIXTURE_OUT=/tmp/dozer-cef-observe \
+  bash scripts/run-observe-v2-fixture.sh --mock-keychain
+```
+
+脚本从 `dozer-browser-use` 的 example 生成观察表达式，在探针真实 CEF 页面
+（主页面 + 同源 iframe + 跨源 iframe + open Shadow DOM + 表单/禁用项）求值，再由
+`validate-observe-fixture.py` 校验。
+
+2026-11-20 实测 **13/13 通过**（证据 `/private/tmp/dozer-observe-v2-140316/probe`）：
+
+- 标题 `CEF Probe Main`；主 frame `loaded`；同源 `frame.html` 为 `loaded`；
+  跨源 `127.0.0.1:8124` 显式为 `cross_origin=true / unavailable:cross_origin`。
+- 正文含“可见正文”；viewport 宽高 > 0；总元素 6。
+- 观察到：`textbox/名字`、`button/提交`、`combobox/选择项`、
+  `button/Shadow 按钮`（open Shadow DOM）、禁用输入 `blocked` 的 `enabled=false`。
+- payload 不含 `document_id`/`snapshot_id`；所有元素 node_id 为快照内编号。
+
+## 3. 测试
+
+- `cargo test -p dozer-browser-use`：8 项单元（含 5 项 observe/limits/identity）+
+  10 项 v2 契约全部通过。
+- fixture 校验器为负向严格模式：缺主 frame、错 frame 状态、丢跨源 frame、缺元素/禁用态、
+  payload 携带宿主身份都会失败（命令行输出 PASS/FAIL 逐项）。
+
+## 4. 未完成（T5 整体）
+
+1. 同源 iframe 元素枚举、每 frame 的 document_id、OOPIF/跨源 frame 的独立 CDP session。
+2. AX 树（role/name/state 目前是 DOM 语义推断，不是 CEF Accessibility 树）。
+3. locator（role/name、label、text、CSS）与 refs 绑定的副作用前校验；refs 点击/输入。
+4. 引擎输入、条件等待、per-target 串行、operation 查询/取消与竞态测试。
+5. 产品接线：daemon/MCP 仍走 legacy wire（T7），`decode_observation` 尚未接 CEF adapter。
+
+本片不改变 G1/G2 结论，也不把真实引擎脚本通过扩大为 Browser Use 自动化完成。

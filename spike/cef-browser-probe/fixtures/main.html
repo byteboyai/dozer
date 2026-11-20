@@ -17,10 +17,13 @@
   <form id="form" onsubmit="event.preventDefault(); document.getElementById('result').textContent = 'submitted:' + document.getElementById('name').value;">
     <label for="name">名字</label>
     <input id="name" name="name" type="text" value="初始值">
+    <input id="blocked" name="blocked" type="text" value="blocked" disabled>
+    <select id="pick" aria-label="选择项"><option>a</option><option>b</option></select>
     <button id="submit" type="submit">提交</button>
     <span id="result"></span>
   </form>
   <div id="shadow-host"></div>
+  <iframe id="same" src="frame.html" title="same origin"></iframe>
   <iframe id="cross" src="http://127.0.0.1:8124/cross.html" title="cross origin"></iframe>
   <script>
     let count = 0;
