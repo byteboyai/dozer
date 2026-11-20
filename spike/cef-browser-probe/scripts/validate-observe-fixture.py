@@ -5,8 +5,11 @@ import sys
 from pathlib import Path
 
 
-def payload(base):
-    rows = [json.loads(line) for line in (base / "report.jsonl").read_text().splitlines() if line.strip()]
+def rows_of(base):
+    return [json.loads(line) for line in (base / "report.jsonl").read_text().splitlines() if line.strip()]
+
+
+def payload(rows):
     for row in rows:
         data = row.get("data", {})
         if row.get("event") == "devtools_result" and data.get("method") == "Runtime.evaluate":
@@ -16,9 +19,20 @@ def payload(base):
     raise SystemExit("missing Runtime.evaluate result")
 
 
+def ax_nodes(rows):
+    for row in rows:
+        data = row.get("data", {})
+        if row.get("event") == "devtools_result" and data.get("method") == "Accessibility.getFullAXTree":
+            body = json.loads(data["body"])
+            return body.get("result", {}).get("nodes", [])
+    return []
+
+
 def main():
     base = Path(sys.argv[1]).resolve()
-    page = payload(base)
+    rows = rows_of(base)
+    page = payload(rows)
+    ax = ax_nodes(rows)
     print(json.dumps({
         "title": page.get("title"),
         "url": page.get("url"),
@@ -34,6 +48,19 @@ def main():
     cross = [f for f in frames if ":8124/" in str(f.get("url", ""))]
     main_frame = [f for f in frames if f.get("is_main")]
 
+    iframe_button = [e for e in elements
+                     if e.get("role") == "button" and e.get("name") == "Frame 按钮"]
+    ax_named = {
+        (node.get("role", {}).get("value"), node.get("name", {}).get("value"))
+        for node in ax
+        if not node.get("ignored")
+    }
+    ax_disabled = any(
+        prop.get("name") == "disabled"
+        and (prop.get("value") or {}).get("value") is True
+        for node in ax
+        for prop in node.get("properties", [])
+    )
     checks = {
         "title": page.get("title") == "CEF Probe Main",
         "main frame loaded": len(main_frame) == 1 and main_frame[0].get("status") == "loaded"
@@ -52,6 +79,14 @@ def main():
         "disabled input is not enabled": any(
             e.get("name") == "blocked" and e.get("enabled") is False for e in elements
         ),
+        "same-origin iframe element is attributed to its frame": len(iframe_button) == 1
+        and iframe_button[0].get("frame_id") == "frame-1"
+        and bool(iframe_button[0].get("frame_document")),
+        "AX tree lists the submit button": ("button", "提交") in ax_named,
+        "AX tree lists the labeled textbox": ("textbox", "名字") in ax_named,
+        "AX tree lists both iframe nodes": ("Iframe", "same origin") in ax_named
+        and ("Iframe", "cross origin") in ax_named,
+        "AX tree carries disabled state": ax_disabled,
         "page cannot supply host identity": "document_id" not in page and "snapshot_id" not in page,
         "element refs are snapshot-scoped": all(
             isinstance(e.get("node_id"), str) and e["node_id"].startswith("n") for e in elements

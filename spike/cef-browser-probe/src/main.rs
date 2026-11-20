@@ -279,7 +279,12 @@ impl App {
                 "success": i32::from(success),
                 "failure": failure,
                 "bytes": result.body.len(),
-                "body": if result.body.len() <= 8192 {
+                "body": if result.body.len() <= 8192
+                    || (method.as_deref() == Some("Accessibility.getFullAXTree")
+                        && result.body.len() <= 256 * 1024)
+                    || (method.as_deref() == Some("Page.getFrameTree")
+                        && result.body.len() <= 64 * 1024)
+                {
                     Some(result.body.clone())
                 } else {
                     None

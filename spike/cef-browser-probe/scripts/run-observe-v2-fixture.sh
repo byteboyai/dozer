@@ -30,4 +30,5 @@ PROBE_JS_FILE="$SCRIPT" \
 PROBE_SCOPE=project:p1 \
   bash "$ROOT/scripts/run-probe.sh" "${EXTRA[@]}" >"$BASE/probe.log" 2>&1
 
+( cd "$DOZER_ROOT" && cargo run -q --offline -p dozer-browser-use --example decode_ax_tree "$BASE/probe/report.jsonl" ) >"$BASE/ax.json"
 python3 "$ROOT/scripts/validate-observe-fixture.py" "$BASE/probe"

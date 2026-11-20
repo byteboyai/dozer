@@ -45,6 +45,12 @@ def main():
         "css resolves the submit button": results.get("by_css", {}).get("ok") is True
         and results["by_css"].get("tag") == "button",
         "ambiguous css is rejected": results.get("ambiguous", {}).get("code") == "ambiguous_target",
+        "role+name resolves inside a same-origin iframe": results.get("by_iframe_role", {}).get("ok") is True
+        and results["by_iframe_role"].get("tag") == "button"
+        and results["by_iframe_role"].get("name") == "Frame 按钮",
+        "iframe ref resolves within its frame": results.get("by_iframe_ref", {}).get("ok") is True
+        and results["by_iframe_ref"].get("node_id") == "n7"
+        and results["by_iframe_ref"].get("tag") == "button",
     }
     failed = [name for name, ok in checks.items() if not ok]
     for name, ok in checks.items():
