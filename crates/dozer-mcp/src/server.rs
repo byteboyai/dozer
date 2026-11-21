@@ -113,6 +113,14 @@ pub struct BrowserUseParams {
     pub action: dozer_browser_use::BrowserAction,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2TargetParams {
+    /// Target from browser_v2_targets; omit to use the active tab.
+    pub target_id: Option<String>,
+    pub generation: Option<u64>,
+}
+
 #[tool_router(vis = "pub")]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
@@ -188,6 +196,89 @@ impl DozerMcpServer {
                 Ok(result)
             }
         }
+    }
+
+    #[tool(
+        description = "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active。"
+    )]
+    pub async fn browser_v2_targets(&self) -> Result<CallToolResult, McpError> {
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(
+            project_id,
+            dozer_core::browser_use::v2::ActionV2::TabList,
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。"
+    )]
+    pub async fn browser_v2_observe(
+        &self,
+        Parameters(p): Parameters<BrowserV2TargetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionV2, BrowserRequestV2, TargetRef};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = match (p.target_id, p.generation) {
+            (Some(target_id), Some(generation)) => Some(TargetRef {
+                target_id,
+                generation,
+            }),
+            _ => {
+                let list = v2_request(project_id, ActionV2::TabList, None)?;
+                let listed = self
+                    .client
+                    .run_browser_v2(list)
+                    .await
+                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+                let mut tabs = listed.tabs.unwrap_or_default();
+                let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
+                if tabs.is_empty() {
+                    None
+                } else {
+                    Some(tabs.remove(active).target)
+                }
+            }
+        };
+        let Some(target) = target else {
+            return Err(McpError::internal_error(
+                "No browser target exists in this project",
+                None,
+            ));
+        };
+        let request = v2_request(
+            project_id,
+            ActionV2::Observe {
+                all_frames: true,
+                include_shadow_dom: true,
+                page: None,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
     }
 
     fn session_id(&self) -> Result<&str, McpError> {
@@ -737,6 +828,30 @@ fn require_text(text: &str) -> Result<(), McpError> {
     } else {
         Ok(())
     }
+}
+
+fn v2_request(
+    project_id: i64,
+    action: dozer_core::browser_use::v2::ActionV2,
+    target: Option<dozer_core::browser_use::v2::TargetRef>,
+) -> Result<dozer_core::browser_use::v2::BrowserRequestV2, McpError> {
+    use dozer_core::browser_use::v2::{
+        BrowserRequestV2, ProjectKey, READ_TIMEOUT_MS, RequestId, SCHEMA_VERSION, Scope,
+    };
+    Ok(BrowserRequestV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new(uuid::Uuid::new_v4().to_string())
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        scope: Scope::Project {
+            project: ProjectKey::new(format!("p{project_id}"))
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        },
+        target,
+        action,
+        deadline_ms: dozer_core::browser_use::now_ms() + READ_TIMEOUT_MS,
+        expected_document: None,
+        limits: None,
+    })
 }
 
 /// 按产品运行 `serve`。`session_id` 缺失且存在别的已知产品的会话变量时

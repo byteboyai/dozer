@@ -2477,6 +2477,39 @@ impl Runner {
             window.request_redraw();
             return;
         }
+        if let Message::BrowserV2RequestsFetched(project_id, requests) = &message {
+            let io = app.shell_io();
+            for request in requests {
+                let result = if app.is_home() || app.active_project_id() != Some(*project_id) {
+                    Some(dozer_core::browser_use::v2::BrowserResultV2::failure(
+                        request,
+                        dozer_core::browser_use::v2::OperationStateV2::Failed,
+                        dozer_core::browser_use::v2::BrowserErrorV2::new(
+                            dozer_core::browser_use::v2::ErrorClassV2::ProjectUnavailable,
+                            "The requesting project is no longer active",
+                        ),
+                    ))
+                } else {
+                    browser_native.run_v2(request)
+                };
+                if let Some(result) = result {
+                    let client = io.client.clone();
+                    io.handle.spawn(async move {
+                        let _ = client.report_browser_v2_result(result).await;
+                    });
+                }
+            }
+            window.request_redraw();
+            return;
+        }
+        if let Message::BrowserV2ResultReady(result) = &message {
+            let io = app.shell_io();
+            let result = result.clone();
+            io.handle.spawn(async move {
+                let _ = io.client.report_browser_v2_result(result).await;
+            });
+            return;
+        }
         // 宽度测量结果只交给原生层，不进入面板状态机。
         if let Message::BrowserWidthMeasured(measured) = &message {
             browser_native.apply_width(measured);

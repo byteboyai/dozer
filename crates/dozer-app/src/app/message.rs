@@ -482,6 +482,8 @@ pub enum Message {
     PreviewCommandsFetched(i64, Vec<dozer_core::protocol::PreviewCommand>),
     BrowserCommandsFetched(i64, Vec<dozer_core::browser_use::BrowserCommand>),
     BrowserCommandCompleted(dozer_core::browser_use::BrowserOutcome),
+    BrowserV2RequestsFetched(i64, Vec<dozer_core::browser_use::v2::BrowserRequestV2>),
+    BrowserV2ResultReady(dozer_core::browser_use::v2::BrowserResultV2),
     /// 顶栏设置齿轮:打开设置弹窗(独立原生窗口,主题 + Git 账户)。
     SettingsOpen,
     /// 设置弹窗内部消息,转发给 `extensions::settings::update`。

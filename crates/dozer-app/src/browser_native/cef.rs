@@ -80,6 +80,27 @@ struct PendingV2Ax {
     deadline: Instant,
 }
 
+/// Native v2 observe waiting for its page payload.
+struct PendingNativeObserve {
+    request: browser_use::v2::BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    document_id: String,
+    snapshot_id: String,
+    target: browser_use::v2::TargetRef,
+    deadline: Instant,
+}
+
+/// Native v2 observe waiting for its AX tree.
+struct PendingNativeAx {
+    request: browser_use::v2::BrowserRequestV2,
+    key: TargetKey,
+    target: browser_use::v2::TargetRef,
+    document_id: String,
+    observation: browser_use::v2::ObservationV2,
+    deadline: Instant,
+}
+
 /// A click/fill/scroll command waiting for its resolve/validate reply.
 struct PendingInput {
     command: browser_use::BrowserCommand,
@@ -109,6 +130,8 @@ pub struct CefBackend {
     pending_input: HashMap<i32, PendingInput>,
     pending_v2_observe: HashMap<i32, PendingV2Observe>,
     pending_v2_ax: HashMap<i32, PendingV2Ax>,
+    pending_native: HashMap<i32, PendingNativeObserve>,
+    pending_native_ax: HashMap<i32, PendingNativeAx>,
     documents: HashMap<TargetKey, String>,
     last_snapshot: HashMap<TargetKey, String>,
     next_snapshot: u64,
@@ -202,6 +225,34 @@ impl CefBackend {
                         "The tab closed before the observation completed; observe again",
                     ),
                 ));
+            }
+        }
+        let native_ids: Vec<i32> = self
+            .pending_native
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        let native_ax_ids: Vec<i32> = self
+            .pending_native_ax
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in native_ax_ids {
+            if let Some(pending) = self.pending_native_ax.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed before the observation completed",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
     }
@@ -335,6 +386,8 @@ impl CefBackend {
             pending_input: HashMap::new(),
             pending_v2_observe: HashMap::new(),
             pending_v2_ax: HashMap::new(),
+            pending_native: HashMap::new(),
+            pending_native_ax: HashMap::new(),
             documents: HashMap::new(),
             last_snapshot: HashMap::new(),
             next_snapshot: 0,
@@ -667,6 +720,50 @@ impl CefBackend {
                 ));
             }
         }
+        let expired_native: Vec<_> = self
+            .pending_native
+            .iter()
+            .filter(|(_, pending)| Instant::now() >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired_native {
+            if let Some(pending) = self.pending_native.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Expired,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::Timeout,
+                        "Observation expired; observe again",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
+        let expired_native_ax: Vec<_> = self
+            .pending_native_ax
+            .iter()
+            .filter(|(_, pending)| Instant::now() >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired_native_ax {
+            if let Some(pending) = self.pending_native_ax.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Expired,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::Timeout,
+                        "AX tree did not answer in time; observe again",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         if !self.shutting_down
             && self.autotest_pending
             && let (Some(runtime), Some(context), Some(url)) = (
@@ -697,6 +794,15 @@ impl CefBackend {
     }
 
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
+        if let Some(pending) = self.pending_native.remove(&result.id) {
+            self.continue_native(pending, &result.body);
+            return;
+        }
+        if let Some(pending) = self.pending_native_ax.remove(&result.id) {
+            let result = self.finish_native_ax(pending, &result.body);
+            let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            return;
+        }
         if let Some(pending) = self.pending_v2_observe.remove(&result.id) {
             if let Some(outcome) = self.continue_v2_observe(pending, &result.body) {
                 let _ = self
@@ -1635,6 +1741,370 @@ impl CefBackend {
         }
     }
 
+    /// Native v2 Browser Use: execute an observe request end to end.
+    ///
+    /// Only `Observe` is wired in this slice; other actions return a typed
+    /// unsupported_capability result. The target comes from the request or, when
+    /// unambiguous, from the active scope's only live target.
+    pub fn run_v2(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ActionV2, ErrorClassV2, OperationStateV2};
+        let fail = |status: OperationStateV2, class: ErrorClassV2, message: &str| {
+            Some(browser_use::v2::BrowserResultV2::failure(
+                request,
+                status,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        if matches!(request.action, ActionV2::TabList) {
+            let context = match &request.scope {
+                browser_use::v2::Scope::Project { project } => project
+                    .as_str()
+                    .strip_prefix('p')
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .map(|project_id| Context {
+                        project_id: Some(project_id),
+                        home: false,
+                    }),
+                browser_use::v2::Scope::Global => Some(Context {
+                    project_id: None,
+                    home: true,
+                }),
+            };
+            let Some(context) = context else {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::InvalidParams,
+                    "Invalid project scope",
+                );
+            };
+            if self.current != Some(context) {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::ProjectUnavailable,
+                    "The requested scope is not the active browser context",
+                );
+            }
+            let Some(runtime) = self.runtime.as_ref() else {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::ProviderUnavailable,
+                    "CEF runtime is not initialized",
+                );
+            };
+            let live = runtime.targets();
+            let mut tabs = Vec::new();
+            for (key, identity) in &self.targets {
+                if key.context != context {
+                    continue;
+                }
+                let info = live.iter().find(|target| target.identity == *identity);
+                tabs.push(browser_use::v2::TabInfoV2 {
+                    tab_id: format!("tab-{}", key.tab),
+                    target: browser_use::v2::TargetRef {
+                        target_id: identity.target.to_string(),
+                        generation: identity.generation.get(),
+                    },
+                    url: info.map(|target| target.url.clone()).unwrap_or_default(),
+                    title: info.map(|target| target.title.clone()).unwrap_or_default(),
+                    active: info.map(|target| target.active).unwrap_or(false),
+                });
+            }
+            tabs.sort_by(|left, right| left.tab_id.cmp(&right.tab_id));
+            let operation_id: String = request.request_id.clone().into();
+            return Some(browser_use::v2::BrowserResultV2 {
+                schema_version: browser_use::v2::SCHEMA_VERSION,
+                request_id: request.request_id.clone(),
+                operation_id: Some(operation_id),
+                status: OperationStateV2::Completed,
+                target: None,
+                document_id: None,
+                observation: None,
+                tabs: Some(tabs),
+                error: None,
+                finished_at_ms: Some(browser_use::now_ms()),
+            });
+        }
+        if !matches!(request.action, ActionV2::Observe { .. }) {
+            return fail(
+                OperationStateV2::Failed,
+                ErrorClassV2::UnsupportedCapability,
+                "Only observe and tab list are wired in the native v2 path",
+            );
+        }
+        let context = match &request.scope {
+            browser_use::v2::Scope::Project { project } => project
+                .as_str()
+                .strip_prefix('p')
+                .and_then(|id| id.parse::<i64>().ok())
+                .map(|project_id| Context {
+                    project_id: Some(project_id),
+                    home: false,
+                }),
+            browser_use::v2::Scope::Global => Some(Context {
+                project_id: None,
+                home: true,
+            }),
+        };
+        let Some(context) = context else {
+            return fail(
+                OperationStateV2::Failed,
+                ErrorClassV2::InvalidParams,
+                "Invalid project scope",
+            );
+        };
+        if self.current != Some(context) {
+            return fail(
+                OperationStateV2::Failed,
+                ErrorClassV2::ProjectUnavailable,
+                "The requested scope is not the active browser context",
+            );
+        }
+        let candidates: Vec<(TargetKey, TargetIdentity)> = self
+            .targets
+            .iter()
+            .filter(|(key, _)| key.context == context)
+            .map(|(key, identity)| (*key, identity.clone()))
+            .collect();
+        let (key, identity) = match &request.target {
+            Some(target) => match candidates.into_iter().find(|(_, identity)| {
+                identity.target.as_str() == target.target_id
+                    && identity.generation.get() == target.generation
+            }) {
+                Some(found) => found,
+                None => {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::TargetUnavailable,
+                        "The requested target is no longer available",
+                    );
+                }
+            },
+            None => match candidates.len() {
+                1 => candidates.into_iter().next().unwrap(),
+                0 => {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::TargetUnavailable,
+                        "No browser target exists in this scope",
+                    );
+                }
+                _ => {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::AmbiguousTarget,
+                        "Multiple targets exist; pass an explicit target ref",
+                    );
+                }
+            },
+        };
+        let Some(document_id) = self.documents.get(&key).cloned() else {
+            return fail(
+                OperationStateV2::Failed,
+                ErrorClassV2::PageNotReady,
+                "Page document is not ready; navigate before observing",
+            );
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                OperationStateV2::Failed,
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        if runtime
+            .targets()
+            .iter()
+            .find(|target| target.identity == identity)
+            .is_none_or(|target| target.loading)
+        {
+            return fail(
+                OperationStateV2::Failed,
+                ErrorClassV2::PageNotReady,
+                "Page is navigating; observe again after it settles",
+            );
+        }
+        self.next_snapshot += 1;
+        let snapshot_id = format!("snap-{}-{}", identity.target, self.next_snapshot);
+        let limits = request.limits.unwrap_or_default().clamped();
+        let script = browser_use::observe::observation_script(limits, &snapshot_id);
+        let params = serde_json::json!({
+            "expression": script,
+            "returnByValue": true,
+            "awaitPromise": false,
+            "timeout": 1000,
+        });
+        let target = browser_use::v2::TargetRef {
+            target_id: identity.target.to_string(),
+            generation: identity.generation.get(),
+        };
+        match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
+            Ok(id) => {
+                let deadline = Instant::now()
+                    + Duration::from_millis(
+                        2000.min(request.deadline_ms.saturating_sub(browser_use::now_ms())),
+                    );
+                self.pending_native.insert(
+                    id,
+                    PendingNativeObserve {
+                        request: request.clone(),
+                        identity,
+                        key,
+                        document_id,
+                        snapshot_id,
+                        target,
+                        deadline,
+                    },
+                );
+                None
+            }
+            Err(error) => {
+                dozer_core::log_error!(super::LOG, "CEF v2 observe dispatch failed: {error}");
+                fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::ProviderUnavailable,
+                    "Could not dispatch the observation",
+                )
+            }
+        }
+    }
+
+    fn continue_native(&mut self, pending: PendingNativeObserve, body: &str) {
+        use browser_use::v2::{BrowserResultV2, ErrorClassV2, OperationStateV2};
+        let request = &pending.request;
+        let fail = |status: OperationStateV2, class: ErrorClassV2, message: &str| {
+            let result = BrowserResultV2::failure(
+                request,
+                status,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            );
+            let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+        };
+        if Instant::now() >= pending.deadline || request.deadline_ms <= browser_use::now_ms() {
+            return fail(
+                OperationStateV2::Expired,
+                ErrorClassV2::Timeout,
+                "Observation expired; observe again",
+            );
+        }
+        if self
+            .targets
+            .values()
+            .all(|identity| identity != &pending.identity)
+        {
+            return fail(
+                OperationStateV2::Failed,
+                ErrorClassV2::TargetUnavailable,
+                "The tab closed before the observation completed",
+            );
+        }
+        let page_json = match evaluate_payload(body) {
+            Ok(page_json) => page_json,
+            Err(error) => {
+                return fail(
+                    OperationStateV2::Failed,
+                    if error.code == "page_not_ready" {
+                        ErrorClassV2::PageNotReady
+                    } else {
+                        ErrorClassV2::Internal
+                    },
+                    error.message,
+                );
+            }
+        };
+        let seed = match browser_use::observe::ObservationSeed::new(
+            pending.target.clone(),
+            pending.document_id.clone(),
+            pending.snapshot_id.clone(),
+            false,
+        ) {
+            Ok(seed) => seed,
+            Err(_) => {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::Internal,
+                    "Observation identity could not be built",
+                );
+            }
+        };
+        let limits = request.limits.unwrap_or_default().clamped();
+        let observation = match browser_use::observe::decode_observation(&page_json, &seed, limits)
+        {
+            Ok(observation) => observation,
+            Err(error) => {
+                dozer_core::log_debug!(super::LOG, "CEF v2 observe decode failed: {error}");
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::Internal,
+                    "Observation payload could not be decoded",
+                );
+            }
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                OperationStateV2::Failed,
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        let deadline = Instant::now()
+            + Duration::from_millis(
+                1000.min(request.deadline_ms.saturating_sub(browser_use::now_ms())),
+            );
+        match runtime.send_devtools(
+            &pending.identity.target,
+            "Accessibility.getFullAXTree",
+            Some(&serde_json::json!({})),
+        ) {
+            Ok(id) => {
+                self.pending_native_ax.insert(
+                    id,
+                    PendingNativeAx {
+                        request: pending.request,
+                        key: pending.key,
+                        target: pending.target,
+                        document_id: pending.document_id,
+                        observation,
+                        deadline,
+                    },
+                );
+            }
+            Err(_) => {
+                let result = native_result(
+                    &pending.request,
+                    pending.target,
+                    &pending.document_id,
+                    observation,
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
+    }
+
+    fn finish_native_ax(
+        &self,
+        pending: PendingNativeAx,
+        body: &str,
+    ) -> browser_use::v2::BrowserResultV2 {
+        let mut observation = pending.observation;
+        if Instant::now() < pending.deadline {
+            match browser_use::ax::decode_ax_tree(body, browser_use::ax::MAX_AX_NODES) {
+                Ok(nodes) => observation.accessibility = nodes,
+                Err(error) => {
+                    dozer_core::log_debug!(super::LOG, "CEF v2 AX decode failed: {error}");
+                }
+            }
+        }
+        native_result(
+            &pending.request,
+            pending.target,
+            &pending.document_id,
+            observation,
+        )
+    }
+
     /// Test/dev hook: navigate the first target in the current context.
     pub fn navigate_first(&self, url: &str) -> bool {
         let Some(runtime) = self.runtime.as_ref() else {
@@ -1678,6 +2148,12 @@ impl CefBackend {
                     .map(|pending| pending.deadline),
             )
             .chain(self.pending_v2_ax.values().map(|pending| pending.deadline))
+            .chain(self.pending_native.values().map(|pending| pending.deadline))
+            .chain(
+                self.pending_native_ax
+                    .values()
+                    .map(|pending| pending.deadline),
+            )
             .chain(
                 self.create_failures
                     .iter()
@@ -1783,6 +2259,27 @@ struct EvaluateError {
 /// Anything else is classified: engine errors during navigation (`page_not_ready`)
 /// are retryable, page-script exceptions (`page_error`) are not a provider fault,
 /// and malformed replies are `invalid_result`.
+fn native_result(
+    request: &browser_use::v2::BrowserRequestV2,
+    target: browser_use::v2::TargetRef,
+    document_id: &str,
+    observation: browser_use::v2::ObservationV2,
+) -> browser_use::v2::BrowserResultV2 {
+    let operation_id: String = request.request_id.clone().into();
+    browser_use::v2::BrowserResultV2 {
+        schema_version: browser_use::v2::SCHEMA_VERSION,
+        request_id: request.request_id.clone(),
+        operation_id: Some(operation_id),
+        status: browser_use::v2::OperationStateV2::Completed,
+        target: Some(target),
+        document_id: Some(document_id.to_owned()),
+        observation: Some(observation),
+        tabs: None,
+        error: None,
+        finished_at_ms: Some(browser_use::now_ms()),
+    }
+}
+
 /// Host-side ref validation before any side effect.
 fn ref_mismatch(
     identity: &TargetIdentity,

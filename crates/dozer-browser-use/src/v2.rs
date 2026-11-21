@@ -553,6 +553,7 @@ pub enum ErrorClassV2 {
     StaleDocument,
     StaleElement,
     AmbiguousTarget,
+    PageNotReady,
     NotInteractable,
     Timeout,
     Cancelled,
@@ -574,6 +575,7 @@ impl ErrorClassV2 {
             Self::StaleDocument => "stale_document",
             Self::StaleElement => "stale_element",
             Self::AmbiguousTarget => "ambiguous_target",
+            Self::PageNotReady => "page_not_ready",
             Self::NotInteractable => "not_interactable",
             Self::Timeout => "timeout",
             Self::Cancelled => "cancelled",
@@ -587,7 +589,7 @@ impl ErrorClassV2 {
 
     pub const fn retry_policy(self) -> RetryPolicyV2 {
         match self {
-            Self::Timeout | Self::TargetUnavailable => RetryPolicyV2::Safe,
+            Self::Timeout | Self::TargetUnavailable | Self::PageNotReady => RetryPolicyV2::Safe,
             Self::StaleDocument
             | Self::StaleElement
             | Self::AmbiguousTarget
@@ -613,6 +615,14 @@ pub struct BrowserErrorV2 {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<serde_json::Value>,
 }
+
+impl std::fmt::Display for BrowserErrorV2 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.class.code(), self.message)
+    }
+}
+
+impl std::error::Error for BrowserErrorV2 {}
 
 impl BrowserErrorV2 {
     pub fn new(class: ErrorClassV2, message: impl Into<String>) -> Self {
@@ -686,6 +696,16 @@ pub struct ObservationV2 {
     pub accessibility: Vec<AxNodeV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_page: Option<u32>,
+}
+
+/// Stable tab identity for the native v2 wire.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabInfoV2 {
+    pub tab_id: String,
+    pub target: TargetRef,
+    pub url: String,
+    pub title: String,
+    pub active: bool,
 }
 
 /// One node from `Accessibility.getFullAXTree`.
@@ -777,10 +797,36 @@ pub struct BrowserResultV2 {
     pub document_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation: Option<ObservationV2>,
+    /// `TabList` results carry the stable tab/target list here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tabs: Option<Vec<TabInfoV2>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<BrowserErrorV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub finished_at_ms: Option<u64>,
+}
+
+impl BrowserResultV2 {
+    /// Terminal failure result for a request that never produced an observation.
+    pub fn failure(
+        request: &BrowserRequestV2,
+        status: OperationStateV2,
+        error: BrowserErrorV2,
+    ) -> Self {
+        let operation_id: String = request.request_id.clone().into();
+        Self {
+            schema_version: SCHEMA_VERSION,
+            request_id: request.request_id.clone(),
+            operation_id: Some(operation_id),
+            status,
+            target: request.target.clone(),
+            document_id: None,
+            observation: None,
+            tabs: None,
+            error: Some(error),
+            finished_at_ms: Some(crate::legacy::now_ms()),
+        }
+    }
 }
 
 /// Why a legacy request cannot be safely converted to v2.

@@ -43,6 +43,10 @@ fn operation_timeout(request: &Request) -> Duration {
         Request::RunBrowserCommand { command } => Duration::from_millis(
             dozer_core::browser_use::command_timeout_ms(&command.action) + 1_000,
         ),
+        Request::RunBrowserV2 { request } => {
+            let now = dozer_core::browser_use::now_ms();
+            Duration::from_millis(request.deadline_ms.saturating_sub(now) + 1_000)
+        }
         _ => OPERATION_TIMEOUT,
     }
 }
@@ -1562,6 +1566,42 @@ impl Client {
         {
             Reply::PendingBrowserCommands { commands } => Ok(commands),
             other => bail!("Unexpected browser reply: {other:?}"),
+        }
+    }
+
+    pub async fn run_browser_v2(
+        &self,
+        request: dozer_core::browser_use::v2::BrowserRequestV2,
+    ) -> Result<dozer_core::browser_use::v2::BrowserResultV2> {
+        match self.roundtrip(&Request::RunBrowserV2 { request }).await? {
+            Reply::BrowserV2Result { result } => Ok(result),
+            other => bail!("Unexpected browser v2 reply: {other:?}"),
+        }
+    }
+
+    pub async fn take_pending_browser_v2(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<dozer_core::browser_use::v2::BrowserRequestV2>> {
+        match self
+            .roundtrip(&Request::TakePendingBrowserV2 { project_id })
+            .await?
+        {
+            Reply::PendingBrowserV2 { requests } => Ok(requests),
+            other => bail!("Unexpected browser v2 reply: {other:?}"),
+        }
+    }
+
+    pub async fn report_browser_v2_result(
+        &self,
+        result: dozer_core::browser_use::v2::BrowserResultV2,
+    ) -> Result<()> {
+        match self
+            .roundtrip(&Request::ReportBrowserV2Result { result })
+            .await?
+        {
+            Reply::Ok => Ok(()),
+            other => bail!("Unexpected browser v2 reply: {other:?}"),
         }
     }
 

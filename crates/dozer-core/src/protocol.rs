@@ -222,6 +222,16 @@ pub enum Request {
     ReportBrowserCommandOutcome {
         outcome: crate::browser_use::BrowserOutcome,
     },
+    /// Native v2 Browser Use: typed request/result with the same UDS trust level.
+    RunBrowserV2 {
+        request: crate::browser_use::v2::BrowserRequestV2,
+    },
+    TakePendingBrowserV2 {
+        project_id: i64,
+    },
+    ReportBrowserV2Result {
+        result: crate::browser_use::v2::BrowserResultV2,
+    },
     /// T13:daemon → app 的下行预览命令(导航 / revision 守卫的写入)。dozerd 只
     /// 转发给在线的 app;app 处理后回 `Reply::PreviewCommandResult`。app 不在线
     /// 或超时由 dozerd 判定并回 `PreviewCommandOutcome::Timeout`。
@@ -707,6 +717,12 @@ pub enum Reply {
     },
     PendingBrowserCommands {
         commands: Vec<crate::browser_use::BrowserCommand>,
+    },
+    BrowserV2Result {
+        result: crate::browser_use::v2::BrowserResultV2,
+    },
+    PendingBrowserV2 {
+        requests: Vec<crate::browser_use::v2::BrowserRequestV2>,
     },
     /// T13:`RunPreviewCommand` 的应答。无论成功失败都回一条,携带同一
     /// `request_id`,app 不在线/超时由 daemon 判定后回 `Timeout`。

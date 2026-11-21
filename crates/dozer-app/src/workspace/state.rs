@@ -48,6 +48,11 @@ pub(crate) fn spawn_gui_command_poller(
             {
                 let _ = proxy.send_event(Message::BrowserCommandsFetched(pid, commands));
             }
+            if let Ok(requests) = client.take_pending_browser_v2(pid).await
+                && !requests.is_empty()
+            {
+                let _ = proxy.send_event(Message::BrowserV2RequestsFetched(pid, requests));
+            }
             if let Ok(commands) = client.take_pending_preview_commands(pid).await
                 && !commands.is_empty()
             {

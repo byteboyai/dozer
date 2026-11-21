@@ -62,6 +62,30 @@ fn apply_tab_action(
 }
 
 impl BrowserNative {
+    /// Native v2 Browser Use request from the daemon (observe slice).
+    #[cfg(feature = "cef-browser")]
+    pub(crate) fn run_v2(
+        &mut self,
+        request: &dozer_core::browser_use::v2::BrowserRequestV2,
+    ) -> Option<dozer_core::browser_use::v2::BrowserResultV2> {
+        self.cef.run_v2(request)
+    }
+
+    #[cfg(not(feature = "cef-browser"))]
+    pub(crate) fn run_v2(
+        &mut self,
+        request: &dozer_core::browser_use::v2::BrowserRequestV2,
+    ) -> Option<dozer_core::browser_use::v2::BrowserResultV2> {
+        Some(dozer_core::browser_use::v2::BrowserResultV2::failure(
+            request,
+            dozer_core::browser_use::v2::OperationStateV2::Failed,
+            dozer_core::browser_use::v2::BrowserErrorV2::new(
+                dozer_core::browser_use::v2::ErrorClassV2::UnsupportedCapability,
+                "CEF browser backend is not enabled",
+            ),
+        ))
+    }
+
     /// `None` means an async DOM callback will complete the command.
     pub(crate) fn automate(
         &mut self,

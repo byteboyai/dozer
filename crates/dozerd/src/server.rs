@@ -420,6 +420,7 @@ struct ConnectionContext {
     preview_contexts: Arc<PreviewContextStore>,
     preview_commands: Arc<crate::preview_commands::PreviewCommandBus>,
     browser_commands: Arc<crate::browser_commands::BrowserCommandBus>,
+    browser_v2: Arc<crate::browser_v2_commands::BrowserV2Bus>,
     ide_bridge: Arc<IdeBridgeRegistry>,
     in_flight: crate::task_poller::InFlight,
     draining: Arc<AtomicBool>,
@@ -528,6 +529,7 @@ pub async fn serve_with_startup(
     let preview_contexts = Arc::new(PreviewContextStore::new());
     let preview_commands = Arc::new(crate::preview_commands::PreviewCommandBus::new());
     let browser_commands = Arc::new(crate::browser_commands::BrowserCommandBus::default());
+    let browser_v2 = Arc::new(crate::browser_v2_commands::BrowserV2Bus::default());
     // 清扫是同步阻塞 IO(遍历目录+读文件),挪到阻塞线程池执行,不卡住
     // 当前 executor 线程——`serve()` 起监听前先等它跑完,保证不会跟紧接着
     // 写的新锁文件产生"锁文件刚写就被当陈旧清掉"的竞态。
@@ -580,6 +582,7 @@ pub async fn serve_with_startup(
         preview_contexts,
         preview_commands,
         browser_commands,
+        browser_v2,
         ide_bridge: ide_bridge.clone(),
         in_flight,
         draining,
@@ -853,6 +856,78 @@ pub fn agent_state_for(event: &str) -> Option<dozer_core::protocol::AgentState> 
 }
 
 #[allow(clippy::too_many_arguments)]
+async fn run_browser_v2_request(
+    bus: std::sync::Arc<crate::browser_v2_commands::BrowserV2Bus>,
+    request: dozer_core::browser_use::v2::BrowserRequestV2,
+) -> Reply {
+    use dozer_core::browser_use::v2::{
+        ActionV2, BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2, Scope,
+    };
+    let now = dozer_core::browser_use::now_ms();
+    if let Err(error) = request.validate(now) {
+        return Reply::BrowserV2Result {
+            result: BrowserResultV2::failure(&request, OperationStateV2::Failed, error),
+        };
+    }
+    let project_id = match &request.scope {
+        Scope::Project { project } => project
+            .as_str()
+            .strip_prefix('p')
+            .and_then(|id| id.parse::<i64>().ok()),
+        Scope::Global => None,
+    };
+    let Some(project_id) = project_id else {
+        return Reply::BrowserV2Result {
+            result: BrowserResultV2::failure(
+                &request,
+                OperationStateV2::Failed,
+                BrowserErrorV2::new(
+                    ErrorClassV2::ProjectUnavailable,
+                    "Global browser scope is not addressable from a project session",
+                ),
+            ),
+        };
+    };
+    let id: String = request.request_id.clone().into();
+    let read_only = matches!(request.action, ActionV2::Observe { .. } | ActionV2::TabList);
+    let budget = request.deadline_ms.saturating_sub(now);
+    match bus.enqueue(request.clone(), project_id) {
+        Err(message) => Reply::BrowserV2Result {
+            result: BrowserResultV2::failure(
+                &request,
+                OperationStateV2::Failed,
+                BrowserErrorV2::new(ErrorClassV2::InvalidParams, message),
+            ),
+        },
+        Ok(rx) => {
+            let result =
+                match tokio::time::timeout(std::time::Duration::from_millis(budget), rx).await {
+                    Ok(Ok(result)) => result,
+                    _ => {
+                        let dispatched = bus.forget(&id);
+                        let (status, class) = if dispatched && !read_only {
+                            (
+                                OperationStateV2::UnknownAfterDispatch,
+                                ErrorClassV2::UnknownAfterDispatch,
+                            )
+                        } else {
+                            (OperationStateV2::Expired, ErrorClassV2::Timeout)
+                        };
+                        BrowserResultV2::failure(
+                            &request,
+                            status,
+                            BrowserErrorV2::new(
+                                class,
+                                "Browser v2 request expired; observe before retrying",
+                            ),
+                        )
+                    }
+                };
+            Reply::BrowserV2Result { result }
+        }
+    }
+}
+
 async fn handle_conn(
     stream: UnixStream,
     context: ConnectionContext,
@@ -863,6 +938,7 @@ async fn handle_conn(
         preview_contexts,
         preview_commands,
         browser_commands,
+        browser_v2,
         ide_bridge,
         in_flight,
         draining,
@@ -1168,6 +1244,17 @@ async fn handle_conn(
                                     Reply::BrowserCommandResult { outcome }
                                 }
                             }
+                        }
+                        Request::TakePendingBrowserV2 { project_id } => Reply::PendingBrowserV2 {
+                            requests: browser_v2.take(project_id),
+                        },
+                        Request::ReportBrowserV2Result { result } => {
+                            if browser_v2.report(result) { Reply::Ok }
+                            else { Reply::Error { message: "Browser v2 request expired or does not belong to this project".into() } }
+                        },
+                        Request::RunBrowserV2 { request } => {
+                            drop(_permit);
+                            run_browser_v2_request(browser_v2.clone(), request).await
                         }
                         Request::RunPreviewCommand { command } => {
                             let request_id = command.request_id.clone();
