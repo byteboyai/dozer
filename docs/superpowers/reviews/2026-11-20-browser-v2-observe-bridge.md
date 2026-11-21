@@ -4,8 +4,8 @@
 对应计划：[CEF / Browser Use](../plans/2026-11-16-dozer-cef-browser-use.md) T7
 前置：T5 观察/refs/locator 四片（见 [T5 记录](2026-11-20-browser-observe-v2-t5-slice.md)）
 
-状态：**宿主/工具侧实现与测试完成，已随 0.5.339 安装；MCP 端到端被长期存活的旧 dozerd 阻断，
-需在安全时机重启 daemon 后复跑。** G2/T7 整体不因此通过。
+状态：**实现、测试与隔离实例端到端验证均完成（0.5.340）。** 用户日常实例仍连接 11-17 启动的
+旧 dozerd，需在其安全重启后才会加载新动作；本片不改变 G2/T7 整体结论。
 
 ## 1. 实现
 
@@ -30,28 +30,40 @@
 - `cargo test -p dozer-browser-use`：17 单元 + 10 契约。
 - 0.5.339 以 CEF release 构建并安装；`ObserveV2` 序列化/预算测试通过。
 
-## 3. 端到端阻断（未绕过）
+## 3. 隔离实例端到端验证（2026-11-21）
 
-本机 `dozerd` 自 2026-11-17 18:57 起持续运行（pid 69402，地址簿里 3 个终端/agent 会话），
-其二进制早于 `ObserveV2`：通过 `dozer-mcp` 调用
-`browser_use {"action":{"kind":"observe_v2"}}` 时返回
+用户日常 `dozerd` 自 2026-11-17 起持续运行（pid 69402），是当前 opencode 会话的祖先进程；
+重启它会结束本会话，因此**不触碰用户实例**。改为给 `dozer_core::paths` 增加
+`<PRODUCT>_STATE_DIR` 覆盖（`DOZER_STATE_DIR`），在独立目录跑完整 daemon + GUI + MCP：
+
+1. `DOZER_STATE_DIR=/private/tmp/dozer-e2e-state` 启动一次 daemon 建库后退出，写入项目行；
+2. 复制项目 1 的 `panel_layouts.json`（`left_view=Web`）与 `open_projects.json`，GUI 启动即
+   打开项目浏览器面板并创建 CEF target；
+3. 通过隔离 daemon 的 UDS `CreateSession` 建一个 project 1 的 shell 会话，作为 MCP 会话；
+4. `dozer-mcp serve` + `browser_use {"action":{"kind":"observe_v2"}}`。
+
+实测返回（0.5.340）：
 
 ```text
-daemon 错误: 协议错误: unknown variant `observe_v2`, expected one of ...
+target {target_id: target-1, generation: 1}
+document_id doc-target-1-2   snapshot_id snap-target-1-1
+frames main/loaded, frame-1/loaded, frame-2/unavailable:cross_origin
+elements 7（含 frame-1 的 “Frame 按钮”，document_id = doc-...:frame-1:<frame-token>）
+accessibility 含 button/提交、textbox/名字、textbox(disabled)、combobox/选择项、
+              button/Shadow 按钮、Iframe(same/cross origin)
+viewport 580x790
 ```
 
-重启 daemon 会结束现有 PTY/agent 会话（可能包括当前正在使用的 opencode 会话），因此没有在
-本轮擅自重启。安全时机（用户确认/重启 Dozer）后执行：
+验证后已终止隔离 GUI/daemon/helper 并删除临时 state；用户应用/daemon/会话未受影响。
+日常实例在下次 Dozer/daemon 正常重启后即可使用同一调用。
 
-```bash
-# 关闭 Dozer 与 dozerd，再启动 0.5.339；新建一个项目 agent 会话
-python3 /tmp/dozer_cef_mcp.py action '{"kind":"observe_v2"}' 0
-```
+## 4. 隔离数据根（新增能力）
 
-期望返回 `ObservationV2`：`target/document_id/snapshot_id`、frames（含同源 iframe）、
-elements（带 target/frame/document/snapshot/node refs）、`accessibility`、`viewport`。
+`state_dir()` 支持 `<PRODUCT>_STATE_DIR`（空值等于未设置），socket、数据库、日志、CEF
+profile、`open_projects.json`/`panel_layouts.json` 全部落在指定目录；这让 T8 的独立
+daemon + GUI 验收不再依赖手动重启用户会话。生产默认路径不变。
 
-## 4. 未完成（T7）
+## 5. 未完成（T7）
 
 v2 原生 UDS `BrowserRequestV2/BrowserResultV2`、capabilities/targets 查询、operation
 查询/取消、幂等/结果未知记录、后台项目路由、用户接管 UI，以及 refs 驱动的 click/fill。

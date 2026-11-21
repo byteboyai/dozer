@@ -35,10 +35,11 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
 - **T7 首片（2026-11-20）**：MCP 新增 `browser_use {"action":{"kind":"observe_v2"}}`，宿主用
   NavigationReady 维护 document id、生成 snapshot id，执行 v2 观察脚本 + `decode_observation`，
   再拉 CDP AX 树挂 `accessibility`；refs/frame/viewport 随结果返回（refs 尚不能直接 click/fill）。
-  17 项 browser_native 与 17+10 browser-use 测试通过，已随 0.5.339 安装；**MCP 端到端被长期存活的
-  旧 dozerd 阻断**（其二进制早于 `observe_v2`，需在安全时机重启 daemon 后复跑，重启会结束现有
-  PTY/agent 会话）。v2 原生 wire、operation/取消、后台路由与用户接管仍未做。见
-  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md)。
+  17 项 browser_native 与 17+10 browser-use 测试通过，0.5.340 已安装。2026-11-21 用新增的
+  `DOZER_STATE_DIR` 在隔离 daemon + GUI + MCP 中实测通过：返回 target/document/snapshot、
+  frames（含同源 iframe）、7 个带 refs 的 elements、AX 节点与 viewport；未触碰用户会话。
+  日常实例仍连 11-17 启动的旧 dozerd，需正常重启后加载新动作。v2 原生 wire、operation/取消、
+  后台路由与用户接管仍未做。见 [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md)。
 
 - **T5 两片已落地（2026-11-20）**：`dozer-browser-use` 新增固定 v2 observe 脚本（可见正文、
   交互元素/role/name、open Shadow DOM、frame 清单、viewport、限制/截断）与宿主身份盖章解码，
