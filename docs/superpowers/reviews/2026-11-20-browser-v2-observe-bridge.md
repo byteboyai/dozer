@@ -119,3 +119,19 @@ accessibility [RootWebArea, none…]
 **限制**：只接 Observe/TabList；每项目仅一个在飞请求；按激活项目轮询（无后台路由）；没有
 operation 查询/取消、幂等存储、用户接管；HTTP 页面的 v2 观察仍受第二实例导航问题影响，
 未做端到端。
+
+
+## 8. operation 查询/取消与幂等（2026-11-21，隔离实例 11/11）
+
+- daemon `BrowserV2Bus`：
+  - 完成结果进入有界缓存（128），同一 `request_id` 的重复提交直接返回缓存结果；
+  - 在飞/排队请求查询返回 `Running`；
+  - `cancel` 对在飞请求返回并缓存 `Cancelled`，已完成请求原样返回缓存终态（幂等）；
+  - 未知 operation_id 返回 `Failed/invalid_params`。
+- UDS 新增 `QueryBrowserV2`/`CancelBrowserV2`，客户端与 MCP
+  `browser_v2_operation`/`browser_v2_cancel` 接通；工具在 browser 特性组内。
+- 隔离实例实测 **11/11**：observe → completed；query 返回同一 document/observation；
+  cancel 已完成 operation 返回原终态；未知 id 返回 invalid_params。
+
+限制：MCP 每次调用生成新的 request_id（客户端不能显式复用幂等键）；缓存只保留 128 条且仅内存；
+当前只有同步 observe/tab list，尚无长 operation/进度与取消窗口；后台项目路由与用户接管仍未做。
