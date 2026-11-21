@@ -81,7 +81,19 @@ impl ProductId {
     }
 
     /// 运行态（PID、socket、滚屏缓存）目录
+    ///
+    /// 自动化/隔离验收可以用 `<PRODUCT>_STATE_DIR` 覆盖（例如
+    /// `DOZER_STATE_DIR=/tmp/dozer-e2e`），让独立 daemon + GUI 使用自己的
+    /// socket、数据库与浏览器 profile，不触碰用户会话。空值等于未设置。
     pub fn state_dir(&self) -> PathBuf {
+        self.state_dir_with_env(|key| std::env::var(key).ok())
+    }
+
+    fn state_dir_with_env(&self, get: impl FnOnce(&str) -> Option<String>) -> PathBuf {
+        let env_key = format!("{}_STATE_DIR", self.name.to_ascii_uppercase());
+        if let Some(root) = get(&env_key).filter(|value| !value.trim().is_empty()) {
+            return PathBuf::from(root);
+        }
         match &self.dirs {
             ProductDirs::Project {
                 qualifier,
@@ -244,6 +256,20 @@ mod tests {
     }
 
     #[test]
+    fn state_dir_env_override_is_per_product_and_ignores_empty() {
+        let dozer = ProductId::dozer();
+        assert_eq!(
+            dozer.state_dir_with_env(
+                |key| (key == "DOZER_STATE_DIR").then(|| "/tmp/dozer-e2e".to_string())
+            ),
+            PathBuf::from("/tmp/dozer-e2e")
+        );
+        assert_ne!(
+            dozer.state_dir_with_env(|_| None),
+            PathBuf::from("/tmp/dozer-e2e")
+        );
+    }
+
     fn state_dir_ends_with_dozer() {
         assert!(state_dir().to_string_lossy().contains("dozer"));
     }
