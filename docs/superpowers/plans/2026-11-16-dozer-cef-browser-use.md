@@ -52,8 +52,11 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   snapshot refs 与 v2 locator（role/name、label、text、CSS）已在真实引擎 fixture 8/8 通过，
   `validate_ref` 在副作用前校验 target/generation/frame/document/snapshot。观察已加入同源
   iframe 元素（frame token 参与 document id）与 CEF AX 树（role/name/state，真实报告解码通过），
-  locator 可遍历 iframe 并给出主视口坐标。refs 尚未接产品请求路径（T7）；仍缺嵌套
-  iframe/每 frame AX/OOPIF、条件等待与 operation，T5 未完成。见
+  locator 可遍历 iframe 并给出主视口坐标。refs 的 T7 产品请求路径已有首版：原生 v2 wire
+  （UDS `RunBrowserV2`、daemon `BrowserV2Bus`、GUI Observe/TabList、MCP
+  `browser_v2_targets`/`browser_v2_observe`）在隔离实例 about:blank 8/8；仍缺 operation
+  查询/取消、后台路由与用户接管，refs 动作仍走 legacy 桥。仍缺嵌套
+  iframe/每 frame AX/OOPIF 与条件等待，T5 未完成。见
   [T5 记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
 
 普通桌面终端可运行已准备的隔离验收包：

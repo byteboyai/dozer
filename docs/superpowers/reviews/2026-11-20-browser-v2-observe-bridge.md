@@ -85,3 +85,37 @@ v2 原生 UDS `BrowserRequestV2/BrowserResultV2`、capabilities/targets 查询�
 0.5.340 都出现“HTTP 导航不启动、loading 保持 true”，而 about:blank 正常、用户主实例可加载
 同一 URL。没有把 ref 动作记为 e2e 通过；待正常 daemon 重启或换一个能加载 HTTP 的第二实例
 后复跑（命令与 fixture 已准备）。本轮不改变 G2/T7 整体结论。
+
+
+## 7. 原生 v2 wire（2026-11-21，隔离实例 8/8）
+
+不再复用 legacy BrowserCommand：MCP → daemon → GUI 全程使用
+`BrowserRequestV2`/`BrowserResultV2`。
+
+- **UDS**：新增 `RunBrowserV2`、`TakePendingBrowserV2`、`ReportBrowserV2Result` 及
+  `BrowserV2Result`/`PendingBrowserV2` 应答；客户端增加对应方法与按 deadline 的传输预算。
+- **daemon**：`BrowserV2Bus`（每项目一次在飞、32 条上限、重复 request_id 拒绝、过期不派发、
+  超时读写区分 `Expired`/`UnknownAfterDispatch`）；`RunBrowserV2` 按 scope 的 `p<id>` 绑定项目，
+  Global scope 明确拒绝。
+- **GUI**：400ms 轮询同时取 v2 请求（仅当前激活项目），`CefBackend::run_v2` 支持
+  `Observe` 与 `TabList`：
+  - `TabList` 返回稳定 `tab-<n>`、`TargetRef`、URL/标题/active（新增 `TabInfoV2.tabs`）；
+  - `Observe` 从 request 取 target，缺省时要求该 scope 只有一个 live target；校验 document/
+    loading，执行 v2 脚本 + `Accessibility.getFullAXTree`，返回带 operation/status/target/
+    document/observation/accessibility 的结果；
+  - 新增 `ErrorClassV2::PageNotReady`；两阶段宿主期限、tab 关闭清理。
+- **MCP**：`browser_v2_targets`（TabList）、`browser_v2_observe`（可传 target，缺省时先
+  TabList 取 active tab）。两者都在 browser 特性组内。
+
+隔离实例实测（0.5.343，about:blank，避免第二实例 HTTP 导航问题）**8/8**：
+
+```text
+status completed, operation_id present
+target {target-1, generation 1}, document_id doc-target-1-1
+observation.url about:blank, snapshot_id snap-target-1-1, viewport 301x790
+accessibility [RootWebArea, none…]
+```
+
+**限制**：只接 Observe/TabList；每项目仅一个在飞请求；按激活项目轮询（无后台路由）；没有
+operation 查询/取消、幂等存储、用户接管；HTTP 页面的 v2 观察仍受第二实例导航问题影响，
+未做端到端。
