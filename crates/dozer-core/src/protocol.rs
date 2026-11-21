@@ -232,6 +232,14 @@ pub enum Request {
     ReportBrowserV2Result {
         result: crate::browser_use::v2::BrowserResultV2,
     },
+    QueryBrowserV2 {
+        project_id: i64,
+        request_id: String,
+    },
+    CancelBrowserV2 {
+        project_id: i64,
+        request_id: String,
+    },
     /// T13:daemon → app 的下行预览命令(导航 / revision 守卫的写入)。dozerd 只
     /// 转发给在线的 app;app 处理后回 `Reply::PreviewCommandResult`。app 不在线
     /// 或超时由 dozerd 判定并回 `PreviewCommandOutcome::Timeout`。

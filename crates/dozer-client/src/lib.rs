@@ -1605,6 +1605,40 @@ impl Client {
         }
     }
 
+    pub async fn query_browser_v2(
+        &self,
+        project_id: i64,
+        request_id: String,
+    ) -> Result<dozer_core::browser_use::v2::BrowserResultV2> {
+        match self
+            .roundtrip(&Request::QueryBrowserV2 {
+                project_id,
+                request_id,
+            })
+            .await?
+        {
+            Reply::BrowserV2Result { result } => Ok(result),
+            other => bail!("Unexpected browser v2 reply: {other:?}"),
+        }
+    }
+
+    pub async fn cancel_browser_v2(
+        &self,
+        project_id: i64,
+        request_id: String,
+    ) -> Result<dozer_core::browser_use::v2::BrowserResultV2> {
+        match self
+            .roundtrip(&Request::CancelBrowserV2 {
+                project_id,
+                request_id,
+            })
+            .await?
+        {
+            Reply::BrowserV2Result { result } => Ok(result),
+            other => bail!("Unexpected browser v2 reply: {other:?}"),
+        }
+    }
+
     pub async fn report_browser_command_outcome(
         &self,
         outcome: dozer_core::browser_use::BrowserOutcome,

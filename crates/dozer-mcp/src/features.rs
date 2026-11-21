@@ -47,7 +47,13 @@ impl McpFeatures {
             names.push("apply_precise_edit");
         }
         if self.browser {
-            names.extend(["browser_use", "browser_v2_observe", "browser_v2_targets"]);
+            names.extend([
+                "browser_use",
+                "browser_v2_observe",
+                "browser_v2_targets",
+                "browser_v2_operation",
+                "browser_v2_cancel",
+            ]);
         }
         names
     }

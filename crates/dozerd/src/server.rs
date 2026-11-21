@@ -892,14 +892,24 @@ async fn run_browser_v2_request(
     let read_only = matches!(request.action, ActionV2::Observe { .. } | ActionV2::TabList);
     let budget = request.deadline_ms.saturating_sub(now);
     match bus.enqueue(request.clone(), project_id) {
-        Err(message) => Reply::BrowserV2Result {
-            result: BrowserResultV2::failure(
-                &request,
-                OperationStateV2::Failed,
-                BrowserErrorV2::new(ErrorClassV2::InvalidParams, message),
-            ),
-        },
-        Ok(rx) => {
+        Err(message) => {
+            if message.contains("still in flight")
+                && let Some(running) = bus.query(project_id, &id)
+            {
+                return Reply::BrowserV2Result { result: running };
+            }
+            Reply::BrowserV2Result {
+                result: BrowserResultV2::failure(
+                    &request,
+                    OperationStateV2::Failed,
+                    BrowserErrorV2::new(ErrorClassV2::InvalidParams, message),
+                ),
+            }
+        }
+        Ok(crate::browser_v2_commands::Enqueue::Completed(result)) => {
+            Reply::BrowserV2Result { result }
+        }
+        Ok(crate::browser_v2_commands::Enqueue::Wait(rx)) => {
             let result =
                 match tokio::time::timeout(std::time::Duration::from_millis(budget), rx).await {
                     Ok(Ok(result)) => result,
@@ -1251,6 +1261,16 @@ async fn handle_conn(
                         Request::ReportBrowserV2Result { result } => {
                             if browser_v2.report(result) { Reply::Ok }
                             else { Reply::Error { message: "Browser v2 request expired or does not belong to this project".into() } }
+                        },
+                        Request::QueryBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {
+                            result: browser_v2.query(project_id, &request_id).unwrap_or_else(|| {
+                                crate::browser_v2_commands::unknown_result(&request_id)
+                            }),
+                        },
+                        Request::CancelBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {
+                            result: browser_v2.cancel(project_id, &request_id).unwrap_or_else(|| {
+                                crate::browser_v2_commands::unknown_result(&request_id)
+                            }),
                         },
                         Request::RunBrowserV2 { request } => {
                             drop(_permit);

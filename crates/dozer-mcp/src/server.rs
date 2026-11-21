@@ -115,6 +115,12 @@ pub struct BrowserUseParams {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct BrowserV2OperationParams {
+    pub operation_id: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BrowserV2TargetParams {
     /// Target from browser_v2_targets; omit to use the active tab.
     pub target_id: Option<String>,
@@ -273,6 +279,50 @@ impl DozerMcpServer {
         let result = self
             .client
             .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "查询原生 v2 operation：返回缓存的 BrowserResultV2（completed/failed/cancelled/running），跨重连可用。"
+    )]
+    pub async fn browser_v2_operation(
+        &self,
+        Parameters(p): Parameters<BrowserV2OperationParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let result = self
+            .client
+            .query_browser_v2(project_id, p.operation_id)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "取消原生 v2 operation：在飞请求返回 cancelled；已完成请求返回缓存的终态结果。"
+    )]
+    pub async fn browser_v2_cancel(
+        &self,
+        Parameters(p): Parameters<BrowserV2OperationParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let result = self
+            .client
+            .cancel_browser_v2(project_id, p.operation_id)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(

@@ -4,7 +4,9 @@
 //! project is in flight (the GUI executes it on the UI thread); the pending
 //! queue is bounded.
 use dozer_core::browser_use::now_ms;
-use dozer_core::browser_use::v2::{BrowserRequestV2, BrowserResultV2};
+use dozer_core::browser_use::v2::{
+    BrowserErrorV2, BrowserRequestV2, BrowserResultV2, ErrorClassV2, OperationStateV2,
+};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use tokio::sync::oneshot;
@@ -21,29 +23,40 @@ struct Pending {
 struct State {
     pending: VecDeque<Pending>,
     waiters: HashMap<String, oneshot::Sender<BrowserResultV2>>,
-    active: HashMap<i64, String>,
+    active: HashMap<i64, (String, BrowserRequestV2)>,
+    /// Bounded terminal-result cache: idempotent retries and reconnect queries.
+    completed: VecDeque<(String, i64, BrowserResultV2)>,
 }
+
+pub enum Enqueue {
+    Wait(oneshot::Receiver<BrowserResultV2>),
+    Completed(BrowserResultV2),
+}
+
+const COMPLETED_LIMIT: usize = 128;
 
 fn request_id(request: &BrowserRequestV2) -> String {
     request.request_id.clone().into()
 }
 
 impl BrowserV2Bus {
-    pub fn enqueue(
-        &self,
-        request: BrowserRequestV2,
-        project_id: i64,
-    ) -> Result<oneshot::Receiver<BrowserResultV2>, String> {
+    pub fn enqueue(&self, request: BrowserRequestV2, project_id: i64) -> Result<Enqueue, String> {
+        let id = request_id(&request);
+        {
+            let state = self.0.lock().expect("browser v2 bus");
+            if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == &id) {
+                return Ok(Enqueue::Completed(result.clone()));
+            }
+        }
         request
             .validate(now_ms())
             .map_err(|error| error.to_string())?;
-        let id = request_id(&request);
         let mut state = self.0.lock().expect("browser v2 bus");
         if state.waiters.len() >= 32 {
             return Err("Browser v2 queue is full".into());
         }
         if state.waiters.contains_key(&id) {
-            return Err("Duplicate browser v2 request_id".into());
+            return Err("Browser v2 request is still in flight".into());
         }
         let (tx, rx) = oneshot::channel();
         state.waiters.insert(id, tx);
@@ -51,7 +64,7 @@ impl BrowserV2Bus {
             project_id,
             request,
         });
-        Ok(rx)
+        Ok(Enqueue::Wait(rx))
     }
 
     /// Hand the oldest non-expired request for this project to the GUI.
@@ -67,9 +80,10 @@ impl BrowserV2Bus {
             return Vec::new();
         };
         let pending = state.pending.remove(index).unwrap();
+        let id = request_id(&pending.request);
         state
             .active
-            .insert(project_id, request_id(&pending.request));
+            .insert(project_id, (id, pending.request.clone()));
         vec![pending.request]
     }
 
@@ -79,20 +93,131 @@ impl BrowserV2Bus {
         let Some(tx) = state.waiters.remove(&id) else {
             return false;
         };
-        state.active.retain(|_, active| active != &id);
+        let project = state
+            .active
+            .iter()
+            .find(|(_, (active, _))| active == &id)
+            .map(|(project, _)| *project);
+        state.active.retain(|_, (active, _)| active != &id);
+        state.completed.retain(|(done, _, _)| done != &id);
+        if let Some(project) = project {
+            state.completed.push_front((id, project, result.clone()));
+            while state.completed.len() > COMPLETED_LIMIT {
+                state.completed.pop_back();
+            }
+        }
         tx.send(result).is_ok()
+    }
+
+    /// Query a terminal result or the running state of an in-flight request.
+    pub fn query(&self, project_id: i64, id: &str) -> Option<BrowserResultV2> {
+        let state = self.0.lock().expect("browser v2 bus");
+        if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == id) {
+            return Some(result.clone());
+        }
+        if let Some((active, request)) = state.active.get(&project_id)
+            && active == id
+        {
+            return Some(running_result(request));
+        }
+        state
+            .pending
+            .iter()
+            .find(|pending| pending.project_id == project_id && request_id(&pending.request) == id)
+            .map(|pending| running_result(&pending.request))
+    }
+
+    /// Cancel an in-flight request; completed requests return their cached result.
+    pub fn cancel(&self, project_id: i64, id: &str) -> Option<BrowserResultV2> {
+        let mut state = self.0.lock().expect("browser v2 bus");
+        if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == id) {
+            return Some(result.clone());
+        }
+        let request = if let Some((active, request)) = state.active.get(&project_id) {
+            (active == id).then(|| request.clone())
+        } else {
+            None
+        }
+        .or_else(|| {
+            state
+                .pending
+                .iter()
+                .find(|pending| {
+                    pending.project_id == project_id && request_id(&pending.request) == id
+                })
+                .map(|pending| pending.request.clone())
+        });
+        let Some(request) = request else {
+            return None;
+        };
+        let result = BrowserResultV2::failure(
+            &request,
+            OperationStateV2::Cancelled,
+            BrowserErrorV2::new(ErrorClassV2::Cancelled, "Operation cancelled"),
+        );
+        if let Some(tx) = state.waiters.remove(id) {
+            let _ = tx.send(result.clone());
+        }
+        state
+            .pending
+            .retain(|pending| request_id(&pending.request) != id);
+        state.active.retain(|_, (active, _)| active != id);
+        state
+            .completed
+            .push_front((id.to_owned(), project_id, result.clone()));
+        while state.completed.len() > COMPLETED_LIMIT {
+            state.completed.pop_back();
+        }
+        Some(result)
     }
 
     /// Drop a timed-out request. Returns whether it had been dispatched.
     pub fn forget(&self, id: &str) -> bool {
         let mut state = self.0.lock().expect("browser v2 bus");
-        let dispatched = state.active.values().any(|active| active == id);
+        let dispatched = state.active.values().any(|(active, _)| active == id);
         state.waiters.remove(id);
         state
             .pending
             .retain(|pending| request_id(&pending.request) != id);
-        state.active.retain(|_, active| active != id);
+        state.active.retain(|_, (active, _)| active != id);
         dispatched
+    }
+}
+
+/// Typed failure for an unknown operation_id.
+pub fn unknown_result(request_id: &str) -> BrowserResultV2 {
+    use dozer_core::browser_use::v2::{RequestId, SCHEMA_VERSION};
+    BrowserResultV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new(request_id)
+            .unwrap_or_else(|_| RequestId::new("unknown").unwrap()),
+        operation_id: Some(request_id.to_owned()),
+        status: OperationStateV2::Failed,
+        target: None,
+        document_id: None,
+        observation: None,
+        tabs: None,
+        error: Some(BrowserErrorV2::new(
+            ErrorClassV2::InvalidParams,
+            "unknown browser operation id",
+        )),
+        finished_at_ms: Some(now_ms()),
+    }
+}
+
+fn running_result(request: &BrowserRequestV2) -> BrowserResultV2 {
+    let operation_id: String = request.request_id.clone().into();
+    BrowserResultV2 {
+        schema_version: dozer_core::browser_use::v2::SCHEMA_VERSION,
+        request_id: request.request_id.clone(),
+        operation_id: Some(operation_id),
+        status: OperationStateV2::Running,
+        target: request.target.clone(),
+        document_id: None,
+        observation: None,
+        tabs: None,
+        error: None,
+        finished_at_ms: None,
     }
 }
 
@@ -170,6 +295,37 @@ mod tests {
         let _rx = bus.enqueue(request("b", now_ms() + 5_000), 1).unwrap();
         let _ = bus.take(1);
         assert!(bus.forget("b"));
+    }
+
+    #[test]
+    fn completed_results_are_idempotent_and_queryable() {
+        let bus = BrowserV2Bus::default();
+        let _rx = bus.enqueue(request("a", now_ms() + 5_000), 1).unwrap();
+        let _ = bus.take(1);
+        assert!(bus.report(result("a")));
+        match bus.enqueue(request("a", now_ms() + 5_000), 1).unwrap() {
+            Enqueue::Completed(result) => assert_eq!(result.status, OperationStateV2::Completed),
+            Enqueue::Wait(_) => panic!("a completed request must not run again"),
+        }
+        assert_eq!(
+            bus.query(1, "a").unwrap().status,
+            OperationStateV2::Completed
+        );
+    }
+
+    #[test]
+    fn running_requests_are_queryable_and_cancellable() {
+        let bus = BrowserV2Bus::default();
+        let _rx = bus.enqueue(request("a", now_ms() + 5_000), 1).unwrap();
+        assert_eq!(bus.query(1, "a").unwrap().status, OperationStateV2::Running);
+        let cancelled = bus.cancel(1, "a").unwrap();
+        assert_eq!(cancelled.status, OperationStateV2::Cancelled);
+        assert_eq!(
+            bus.query(1, "a").unwrap().status,
+            OperationStateV2::Cancelled
+        );
+        assert!(bus.take(1).is_empty());
+        assert!(bus.cancel(1, "missing").is_none());
     }
 
     #[test]
