@@ -38,8 +38,12 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   17 项 browser_native 与 17+10 browser-use 测试通过，0.5.340 已安装。2026-11-21 用新增的
   `DOZER_STATE_DIR` 在隔离 daemon + GUI + MCP 中实测通过：返回 target/document/snapshot、
   frames（含同源 iframe）、7 个带 refs 的 elements、AX 节点与 viewport；未触碰用户会话。
-  日常实例仍连 11-17 启动的旧 dozerd，需正常重启后加载新动作。v2 原生 wire、operation/取消、
-  后台路由与用户接管仍未做。见 [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md)。
+  日常实例仍连 11-17 启动的旧 dozerd，需正常重启后加载新动作。2026-11-21 追加 refs 驱动的
+  `click_ref`/`fill_ref`：宿主校验 target/generation/document/最后一次 snapshot，页面 locator
+  校验连通/可见/可写，文本仍走 CDP `Input.insertText`；`browser_native::` 18/18。隔离第二实例
+  的 HTTP 导航在当前环境不启动（about:blank 正常、主实例正常），ref 动作 e2e 未验。v2 原生 wire、
+  operation/取消、后台路由与用户接管仍未做。见
+  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md)。
 
 - **T5 两片已落地（2026-11-20）**：`dozer-browser-use` 新增固定 v2 observe 脚本（可见正文、
   交互元素/role/name、open Shadow DOM、frame 清单、viewport、限制/截断）与宿主身份盖章解码，

@@ -68,3 +68,20 @@ daemon + GUI 验收不再依赖手动重启用户会话。生产默认路径不�
 v2 原生 UDS `BrowserRequestV2/BrowserResultV2`、capabilities/targets 查询、operation
 查询/取消、幂等/结果未知记录、后台项目路由、用户接管 UI，以及 refs 驱动的 click/fill。
 本片只证明“观察结果能通过 MCP 形状返回”的宿主链路；不改变 legacy 的 5s 控制预算语义。
+
+
+## 6. refs 驱动的 click / fill（2026-11-21，未完成 e2e）
+
+- 新增 `BrowserAction::ClickRef { element }` / `FillRef { element, text }`
+  （wire `click_ref`/`fill_ref`），ref 直接使用 observe_v2 返回的元素。
+- 宿主在副作用前校验 target/generation、当前 document（main 精确匹配；iframe 要求
+  `<main-document>:<frame>:` 前缀）与最后一次 observe_v2 的 snapshot；页面 locator 再检查
+  snapshot/isConnected/可见/可写，fill 先 focus/select，文本仍由 CDP `Input.insertText` 写入。
+- 错误分类保留 `stale_element`/`stale_snapshot`/`page_not_ready`/`unsupported_element`/
+  `not_interactable`；`ref_mismatch` 单测覆盖 target/generation/document/snapshot。
+- 单测：`browser_native::` 18/18，`dozer-browser-use` 18 单测 + 10 契约。
+
+**端到端未完成（环境阻断）**：用隔离第二 GUI 实例复跑时，0.5.341 和第二实例的已安装
+0.5.340 都出现“HTTP 导航不启动、loading 保持 true”，而 about:blank 正常、用户主实例可加载
+同一 URL。没有把 ref 动作记为 e2e 通过；待正常 daemon 重启或换一个能加载 HTTP 的第二实例
+后复跑（命令与 fixture 已准备）。本轮不改变 G2/T7 整体结论。
