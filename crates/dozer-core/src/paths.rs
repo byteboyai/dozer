@@ -270,6 +270,7 @@ mod tests {
         );
     }
 
+    #[test]
     fn state_dir_ends_with_dozer() {
         assert!(state_dir().to_string_lossy().contains("dozer"));
     }
