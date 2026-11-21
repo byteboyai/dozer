@@ -91,8 +91,16 @@ T5/T7；不是重复发布 Bytehost，也不是先扩展 T6。**
 - 先读本文件顶部当前状态、[阻塞修复记录](../reviews/2026-11-19-dozer-cef-blocker-fixes.md) 和
   [严格验收摘要](../reviews/2026-11-20-cef-blocker-acceptance.json)，再看历史审核；不要沿用
   0.5.336 / Bytehost v0.4.27 的单 target 和固定 5 秒限制作为当前源码结论。
-- 当前工作区有未提交的依赖、源码、fixture、报告和新文件；先保存 `git status`/diff 清单并
-  识别归属，保留并接着使用这些改动。不能 reset/clean、覆盖锁文件或重复实现已有修复。
+- **2026-11-21 更新：工作树已干净，全部 CEF/Browser Use 改动均已提交并推送至
+  `origin/main`（截至 `808d38d3`）**；不再有上一轮记录的“未提交依赖/源码/fixture/报告/新文件”。
+  唯一未提交项是本地 `.cargo/config.toml` path patch 产生的 `Cargo.lock` churn（会删掉
+  bytehost v0.4.23/v0.4.28 的 git tag 钉定），属本地开发噪声，**不要提交或推送**；提交的锁文件
+  仍正确钉远端 tag。期间一次 rebase 已把本地重复的 settings/Git 账户重构（旧 `0a945402`）
+  统一到更完整的远端版本（`84c0521f`，含 DialogController/retry/escape/测试），该重构与 CEF
+  无关、不影响本计划任何 task 结论。仍禁止 reset/clean、覆盖锁文件或重复实现已有修复。
+- 构建/测试环境：`cef-browser` feature 依赖 **cmake + CEF SDK**（缺 cmake 时
+  `cargo check -p dozer-app --features cef-browser` 会在 C++ bridge 构建脚本失败）；默认 features
+  的 `dozer-app`/`dozer-core` 可在无 SDK 下编译。T5/T7 的真实引擎 fixture 同样需要 SDK。
 - Bytehost **v0.4.28 已发布**，提交 `8294f4463a75f2d00c1f023479f024c7dc8896db`，远端
   无 patch 消费已验证。不要重复发布该 tag；相邻 Bytehost 工作树可能仍在旧提交，不能把
   其源码或本地 patch 当成 v0.4.28。浏览器两个旧 path 覆盖已移除，其他库仍有本地联调配置，
