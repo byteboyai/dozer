@@ -89,6 +89,9 @@ impl BrowserNative {
                 BrowserAction::Click { .. }
                 | BrowserAction::Fill { .. }
                 | BrowserAction::Scroll { .. } => return self.cef.input_legacy(command),
+                BrowserAction::ClickRef { .. } | BrowserAction::FillRef { .. } => {
+                    return self.cef.ref_action(command);
+                }
                 BrowserAction::Back | BrowserAction::Forward | BrowserAction::Reload => {
                     let action = match &command.action {
                         BrowserAction::Back => browser::NavAction::Back,

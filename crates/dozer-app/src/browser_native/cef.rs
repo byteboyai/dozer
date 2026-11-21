@@ -66,6 +66,7 @@ struct PendingObservation {
 struct PendingV2Observe {
     command: browser_use::BrowserCommand,
     identity: TargetIdentity,
+    key: TargetKey,
     document_id: String,
     snapshot_id: String,
     deadline: Instant,
@@ -74,6 +75,7 @@ struct PendingV2Observe {
 /// A decoded v2 observation waiting for its host-side AX tree.
 struct PendingV2Ax {
     command: browser_use::BrowserCommand,
+    key: TargetKey,
     observation: browser_use::v2::ObservationV2,
     deadline: Instant,
 }
@@ -108,6 +110,7 @@ pub struct CefBackend {
     pending_v2_observe: HashMap<i32, PendingV2Observe>,
     pending_v2_ax: HashMap<i32, PendingV2Ax>,
     documents: HashMap<TargetKey, String>,
+    last_snapshot: HashMap<TargetKey, String>,
     next_snapshot: u64,
     create_failures: HashMap<TargetKey, CreationFailure>,
     closing: HashSet<TargetKey>,
@@ -333,6 +336,7 @@ impl CefBackend {
             pending_v2_observe: HashMap::new(),
             pending_v2_ax: HashMap::new(),
             documents: HashMap::new(),
+            last_snapshot: HashMap::new(),
             next_snapshot: 0,
             create_failures: HashMap::new(),
             closing: HashSet::new(),
@@ -826,6 +830,7 @@ impl CefBackend {
             self.targets.remove(&key);
             self.tab_by_target.remove(identity.target.as_str());
             self.documents.remove(&key);
+            self.last_snapshot.remove(&key);
             self.last_url.remove(&key);
             self.closing.remove(&key);
             self.visible.remove(&key);
@@ -866,6 +871,7 @@ impl CefBackend {
                 ..
             } => {
                 self.documents.insert(key, document.to_string());
+                self.last_snapshot.remove(&key);
                 dozer_core::log_info!(super::LOG, "CEF navigation ready: tab={tab} url={url}");
                 if let (Some(path), Some(runtime)) =
                     (self.autotest_shot.clone(), self.runtime.as_ref())
@@ -1261,7 +1267,8 @@ impl CefBackend {
             );
         };
         let dispatch = match &command.action {
-            browser_use::BrowserAction::Click { .. } => {
+            browser_use::BrowserAction::Click { .. }
+            | browser_use::BrowserAction::ClickRef { .. } => {
                 let x = payload.get("x").and_then(serde_json::Value::as_f64);
                 let y = payload.get("y").and_then(serde_json::Value::as_f64);
                 match (x, y) {
@@ -1393,6 +1400,7 @@ impl CefBackend {
                     PendingV2Observe {
                         command: command.clone(),
                         identity,
+                        key,
                         document_id,
                         snapshot_id,
                         deadline: Instant::now()
@@ -1499,6 +1507,7 @@ impl CefBackend {
                     id,
                     PendingV2Ax {
                         command: pending.command,
+                        key: pending.key,
                         observation,
                         deadline,
                     },
@@ -1509,7 +1518,7 @@ impl CefBackend {
         }
     }
 
-    fn finish_v2_ax(&self, pending: PendingV2Ax, body: &str) -> browser_use::BrowserOutcome {
+    fn finish_v2_ax(&mut self, pending: PendingV2Ax, body: &str) -> browser_use::BrowserOutcome {
         let mut observation = pending.observation;
         if Instant::now() < pending.deadline {
             match browser_use::ax::decode_ax_tree(body, browser_use::ax::MAX_AX_NODES) {
@@ -1519,7 +1528,111 @@ impl CefBackend {
                 }
             }
         }
+        self.last_snapshot
+            .insert(pending.key, observation.snapshot_id.clone());
         observation_outcome(&pending.command, &observation)
+    }
+
+    /// Engine input for snapshot refs produced by `observe_v2`.
+    ///
+    /// The host validates target/generation, the current document (including the
+    /// per-frame document prefix) and the last snapshot before the page checks
+    /// connectivity and returns the element center. The actual click/fill is
+    /// still CDP `Input.*`.
+    pub fn ref_action(
+        &mut self,
+        command: &browser_use::BrowserCommand,
+    ) -> Option<browser_use::BrowserOutcome> {
+        let error = |code: &str, message: &str| {
+            Some(browser_use::BrowserOutcome::error(command, code, message))
+        };
+        if command.expires_at_ms <= browser_use::now_ms() {
+            return error("timeout", "Command expired before execution");
+        }
+        let Some(context) = self.current else {
+            return error("browser_unavailable", "No active browser context");
+        };
+        let Some(tab) = command.tab_id else {
+            return error("invalid_params", "ref actions require tab_id");
+        };
+        let key = TargetKey { context, tab };
+        if self.create_failures.contains_key(&key) {
+            return error(
+                "target_creation_failed",
+                "This page could not be created; reload to retry",
+            );
+        }
+        let Some(identity) = self.targets.get(&key).cloned() else {
+            return error(
+                "page_not_ready",
+                "Page target is being created; observe again after it settles",
+            );
+        };
+        let element = match &command.action {
+            browser_use::BrowserAction::ClickRef { element }
+            | browser_use::BrowserAction::FillRef { element, .. } => element,
+            _ => return error("unsupported_action", "Unsupported ref operation"),
+        };
+        let Some(main_document) = self.documents.get(&key).cloned() else {
+            return error(
+                "page_not_ready",
+                "Page document is not ready; reload or navigate before acting",
+            );
+        };
+        if let Some((code, message)) = ref_mismatch(
+            &identity,
+            &main_document,
+            self.last_snapshot.get(&key).map(String::as_str),
+            element,
+        ) {
+            return error(code, message);
+        }
+        let Some(runtime) = self.runtime.as_ref() else {
+            return error("browser_unavailable", "CEF runtime is not initialized");
+        };
+        if runtime
+            .targets()
+            .iter()
+            .find(|target| target.identity == identity)
+            .is_none_or(|target| target.loading)
+        {
+            return error(
+                "page_not_ready",
+                "Page is navigating; observe again after it settles",
+            );
+        }
+        let intent =
+            matches!(command.action, browser_use::BrowserAction::FillRef { .. }).then_some("fill");
+        let locator = browser_use::v2::LocatorV2::ElementRef {
+            element: element.clone(),
+        };
+        let script =
+            browser_use::locate::locator_script_for(&locator, &element.snapshot_id, intent);
+        let params = serde_json::json!({
+            "expression": script,
+            "returnByValue": true,
+            "awaitPromise": false,
+            "timeout": 1000,
+        });
+        match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
+            Ok(id) => {
+                self.pending_input.insert(
+                    id,
+                    PendingInput {
+                        command: command.clone(),
+                        identity,
+                        deadline: Instant::now()
+                            + Duration::from_millis(
+                                2000.min(
+                                    command.expires_at_ms.saturating_sub(browser_use::now_ms()),
+                                ),
+                            ),
+                    },
+                );
+                None
+            }
+            Err(error_value) => error("browser_unavailable", &error_value.to_string()),
+        }
     }
 
     /// Test/dev hook: navigate the first target in the current context.
@@ -1670,6 +1783,40 @@ struct EvaluateError {
 /// Anything else is classified: engine errors during navigation (`page_not_ready`)
 /// are retryable, page-script exceptions (`page_error`) are not a provider fault,
 /// and malformed replies are `invalid_result`.
+/// Host-side ref validation before any side effect.
+fn ref_mismatch(
+    identity: &TargetIdentity,
+    main_document: &str,
+    last_snapshot: Option<&str>,
+    element: &browser_use::v2::ElementRefV2,
+) -> Option<(&'static str, &'static str)> {
+    if element.target.target_id != identity.target.to_string()
+        || element.target.generation != identity.generation.get()
+    {
+        return Some((
+            "stale_element",
+            "Element ref belongs to a different target generation; observe again",
+        ));
+    }
+    let document_ok = if element.frame_id == "main" {
+        element.document_id == main_document
+    } else {
+        element
+            .document_id
+            .starts_with(&format!("{main_document}:{}:", element.frame_id))
+    };
+    if !document_ok {
+        return Some(("stale_element", "The page changed; observe_v2 again"));
+    }
+    if last_snapshot != Some(element.snapshot_id.as_str()) {
+        return Some((
+            "stale_snapshot",
+            "Element ref belongs to an older snapshot; observe_v2 again",
+        ));
+    }
+    None
+}
+
 fn observation_outcome(
     command: &browser_use::BrowserCommand,
     observation: &browser_use::v2::ObservationV2,
@@ -1870,6 +2017,65 @@ mod tests {
         };
         assert!(transient.blocks("https://example.test/", now));
         assert!(!transient.blocks("https://example.test/", now + Duration::from_millis(500)));
+    }
+
+    #[test]
+    fn ref_validation_pins_generation_document_and_snapshot() {
+        let current = identity(
+            Context {
+                project_id: Some(1),
+                home: false,
+            },
+            7,
+        );
+        let element = browser_use::v2::ElementRefV2 {
+            target: browser_use::v2::TargetRef {
+                target_id: current.target.to_string(),
+                generation: current.generation.get(),
+            },
+            frame_id: "main".into(),
+            document_id: "doc-1".into(),
+            snapshot_id: "snap-1".into(),
+            node_id: "n1".into(),
+        };
+        assert!(ref_mismatch(&current, "doc-1", Some("snap-1"), &element).is_none());
+        assert_eq!(
+            ref_mismatch(&current, "doc-2", Some("snap-1"), &element)
+                .unwrap()
+                .0,
+            "stale_element"
+        );
+        assert_eq!(
+            ref_mismatch(&current, "doc-1", Some("snap-0"), &element)
+                .unwrap()
+                .0,
+            "stale_snapshot"
+        );
+        let iframe = browser_use::v2::ElementRefV2 {
+            frame_id: "frame-1".into(),
+            document_id: "doc-1:frame-1:tok".into(),
+            ..element.clone()
+        };
+        assert!(ref_mismatch(&current, "doc-1", Some("snap-1"), &iframe).is_none());
+        assert_eq!(
+            ref_mismatch(&current, "doc-2", Some("snap-1"), &iframe)
+                .unwrap()
+                .0,
+            "stale_element"
+        );
+        let other = identity(
+            Context {
+                project_id: Some(1),
+                home: false,
+            },
+            8,
+        );
+        assert_eq!(
+            ref_mismatch(&other, "doc-1", Some("snap-1"), &element)
+                .unwrap()
+                .0,
+            "stale_element"
+        );
     }
 
     #[test]

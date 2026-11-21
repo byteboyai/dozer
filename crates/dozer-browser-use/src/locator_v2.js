@@ -1,4 +1,4 @@
-function (locator, snapshotId) {
+function (locator, snapshotId, intent) {
   // v2 locator resolution: resolve to exactly one visible, interactable element
   // and return its viewport center. Ref locators are bound to the snapshot that
   // produced them; no input is synthesized here.
@@ -150,6 +150,15 @@ function (locator, snapshotId) {
     var tag = el.localName;
     var editable = !!(el.isContentEditable ||
       ((tag === 'input' || tag === 'textarea') && !el.readOnly));
+    if (intent === 'fill') {
+      if (!editable) {
+        return fail('unsupported_element', 'Fill supports writable text inputs and textareas');
+      }
+      // Focus and selection are not input events; the host inserts the text
+      // through the engine (Input.insertText) replacing this selection.
+      el.focus();
+      if (typeof el.select === 'function') el.select();
+    }
     bringIntoView(el);
     var point = absolutePoint(el);
     var x = point.x;

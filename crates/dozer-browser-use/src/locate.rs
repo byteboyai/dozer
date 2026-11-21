@@ -11,9 +11,19 @@ use crate::v2::LocatorV2;
 
 /// Fixed locator expression for `Runtime.evaluate { returnByValue: true }`.
 pub fn locator_script(locator: &LocatorV2, snapshot_id: &str) -> String {
+    locator_script_for(locator, snapshot_id, None)
+}
+
+/// `intent = Some("fill")` also checks writability and focuses/selects the
+/// element so the host's `Input.insertText` replaces the selection.
+pub fn locator_script_for(locator: &LocatorV2, snapshot_id: &str, intent: Option<&str>) -> String {
     let locator = serde_json::to_string(locator).expect("serialize locator");
     let snapshot = serde_json::to_string(snapshot_id).expect("snapshot id");
-    format!("({})({locator}, {snapshot})", include_str!("locator_v2.js"))
+    let intent = serde_json::to_string(&intent).expect("intent");
+    format!(
+        "({})({locator}, {snapshot}, {intent})",
+        include_str!("locator_v2.js")
+    )
 }
 
 /// Validate a ref locator against the snapshot it was observed in.
@@ -206,10 +216,15 @@ mod tests {
             selector: "#submit".into(),
         };
         let script = locator_script(&locator, "snap-1");
-        assert!(script.starts_with("(function (locator, snapshotId)"));
+        assert!(script.starts_with("(function (locator, snapshotId, intent)"));
         assert!(script.contains("\"kind\":\"css\""));
         assert!(script.contains("\"snap-1\""));
         assert!(script.contains("stale_snapshot"));
         assert!(script.contains("stale_element"));
+
+        let fill = locator_script_for(&locator, "snap-1", Some("fill"));
+        assert!(fill.contains("\"fill\""));
+        assert!(fill.contains("unsupported_element"));
+        assert!(locator_script_for(&locator, "snap-1", None).contains("null"));
     }
 }

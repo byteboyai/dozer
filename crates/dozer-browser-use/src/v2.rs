@@ -185,12 +185,14 @@ impl From<RequestId> for String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct TargetRef {
     pub target_id: String,
     pub generation: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ElementRefV2 {
     pub target: TargetRef,
     pub frame_id: String,
@@ -836,5 +838,6 @@ pub fn migrate_legacy(
         L::Click { .. } | L::Fill { .. } | L::Scroll { .. } => {
             Err(MigrationError::SyntheticDomNotConvertible)
         }
+        L::ClickRef { .. } | L::FillRef { .. } => Err(MigrationError::MissingTarget),
     }
 }

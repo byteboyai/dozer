@@ -24,6 +24,9 @@ pub fn command_timeout_ms(action: &BrowserAction) -> u64 {
         | BrowserAction::Back
         | BrowserAction::Forward
         | BrowserAction::Reload => crate::v2::NAVIGATION_TIMEOUT_MS,
+        BrowserAction::ClickRef { .. } | BrowserAction::FillRef { .. } => {
+            crate::v2::INPUT_TIMEOUT_MS
+        }
         _ => COMMAND_TIMEOUT_MS,
     }
 }
@@ -58,6 +61,15 @@ pub enum BrowserAction {
     Fill {
         document_id: String,
         selector: String,
+        text: String,
+    },
+    /// Click a snapshot ref from observe_v2 through engine input.
+    ClickRef {
+        element: crate::v2::ElementRefV2,
+    },
+    /// Fill a snapshot ref from observe_v2 (engine `Input.insertText`).
+    FillRef {
+        element: crate::v2::ElementRefV2,
         text: String,
     },
     /// Scroll the top-level document by CSS pixels.
@@ -147,7 +159,20 @@ pub fn validate(tab_id: Option<usize>, action: &BrowserAction) -> Result<(), &'s
         {
             Err("selector/document_id is empty or too long")
         }
-        BrowserAction::Fill { text, .. } if text.len() > 65_536 => Err("text is too long"),
+        BrowserAction::Fill { text, .. } | BrowserAction::FillRef { text, .. }
+            if text.len() > 65_536 =>
+        {
+            Err("text is too long")
+        }
+        BrowserAction::ClickRef { element } | BrowserAction::FillRef { element, .. }
+            if element.target.target_id.is_empty()
+                || element.frame_id.is_empty()
+                || element.document_id.is_empty()
+                || element.snapshot_id.is_empty()
+                || element.node_id.is_empty() =>
+        {
+            Err("element ref is incomplete")
+        }
         BrowserAction::Scroll { document_id, .. }
             if document_id.is_empty() || document_id.len() > 32_768 =>
         {
@@ -228,6 +253,39 @@ pub fn decode_dom_result(command: &BrowserCommand, raw: &str) -> BrowserOutcome 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ref_actions_require_a_complete_ref_and_use_the_input_budget() {
+        let element = crate::v2::ElementRefV2 {
+            target: crate::v2::TargetRef {
+                target_id: "target-1".into(),
+                generation: 1,
+            },
+            frame_id: "main".into(),
+            document_id: "doc-1".into(),
+            snapshot_id: "snap-1".into(),
+            node_id: "n1".into(),
+        };
+        let click = BrowserAction::ClickRef {
+            element: element.clone(),
+        };
+        assert_eq!(command_timeout_ms(&click), 10_000);
+        assert_eq!(serde_json::to_value(&click).unwrap()["kind"], "click_ref");
+        assert!(validate(Some(1), &click).is_ok());
+        let incomplete = BrowserAction::FillRef {
+            element: crate::v2::ElementRefV2 {
+                node_id: String::new(),
+                ..element.clone()
+            },
+            text: "x".into(),
+        };
+        assert!(validate(Some(1), &incomplete).is_err());
+        let long = BrowserAction::FillRef {
+            element,
+            text: "x".repeat(65_537),
+        };
+        assert!(validate(Some(1), &long).is_err());
+    }
 
     #[test]
     fn input_prepare_only_resolves_and_never_synthesizes_dom_input() {
