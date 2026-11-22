@@ -98,14 +98,28 @@ impl BrowserV2Bus {
                 )
             })
             .collect();
+        // Distinguish "the GUI is gone" from "the GUI is alive but this
+        // project is no longer open": the former is a provider outage.
+        let gui_alive = state
+            .last_polled
+            .values()
+            .any(|last| now.duration_since(*last) <= stale_after);
         for (id, project, request) in &doomed {
+            let (class, message) = if gui_alive {
+                (
+                    ErrorClassV2::ProjectUnavailable,
+                    "Project is not open in the browser GUI",
+                )
+            } else {
+                (
+                    ErrorClassV2::ProviderUnavailable,
+                    "Browser provider is offline",
+                )
+            };
             let result = BrowserResultV2::failure(
                 request,
                 OperationStateV2::Failed,
-                BrowserErrorV2::new(
-                    ErrorClassV2::ProjectUnavailable,
-                    "Browser provider is not polling this project",
-                ),
+                BrowserErrorV2::new(class, message),
             );
             if let Some(tx) = state.waiters.remove(id) {
                 let _ = tx.send(result.clone());
@@ -314,6 +328,20 @@ mod tests {
         assert_eq!(bus.reap(Duration::ZERO, Duration::ZERO), 1);
         let result = bus.query(1, "orphan").expect("terminal result");
         assert_eq!(result.status, OperationStateV2::Failed);
+        assert_eq!(
+            result.error.expect("error").class,
+            ErrorClassV2::ProviderUnavailable
+        );
+    }
+
+    #[test]
+    fn closed_project_fails_as_project_unavailable_while_gui_is_alive() {
+        let bus = BrowserV2Bus::default();
+        let deadline = now_ms() + 60_000;
+        let _ = bus.take(1);
+        let _ = bus.enqueue(request("closed", deadline), 2).unwrap();
+        assert_eq!(bus.reap(Duration::from_secs(5), Duration::ZERO), 1);
+        let result = bus.query(2, "closed").expect("terminal result");
         assert_eq!(
             result.error.expect("error").class,
             ErrorClassV2::ProjectUnavailable

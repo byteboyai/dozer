@@ -282,3 +282,19 @@ GUI 重启后 target/generation 是否跨实例复用、旧 ref 是否误命中�
 **未做/未验**：实例前缀只是进程内随机值，daemon 不持久化、不在 operation 层校验；旧
 operation 的缓存结果仍可查询；GUI 重启后页面/cookie 恢复与多项目 target 迁移未验；已派发
 请求仍只能等结果或 deadline。T7 的“实例/lease 防重复消费”只完成了 target 身份部分。
+
+
+## 16. GUI 离线与项目关闭分类（2026-11-22，隔离实例 41/41）
+
+- `reap` 不再一律回 `project_unavailable`：先看是否**还有任何项目**在 2s 内被 GUI 轮询。
+  - 没有任何项目被轮询 → GUI 离线：`failed/provider_unavailable`（"Browser provider is offline"）。
+  - 其他项目仍被轮询、但该请求所属项目未被轮询 → 项目已关闭：`failed/project_unavailable`
+    （"Project is not open in the browser GUI"）。
+- 单元测试 9 项：无轮询 → ProviderUnavailable；GUI 轮询 p1、请求 p2 → ProjectUnavailable；
+  已轮询项目不会被误杀。
+- 隔离 **41/41**：p2 留在数据库但不打开 → ~2s 后 `project_unavailable`（p1 仍可正常请求）；
+  杀掉 GUI → 在飞 TabList 约 2.5s 内 `provider_unavailable`；重启/旧 ref/新 ref 检查保持通过。
+
+**未做/未验**：已派发（active）请求仍无法回收；一个项目刚打开但尚未完成首次轮询的窗口内会按
+“未轮询”处理；没有 GUI 实例 lease/persisted epoch，daemon 不校验 operation 归属；系统对话框、
+文件选择器、真实登录站点仍未验。
