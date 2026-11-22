@@ -68,6 +68,144 @@
     }
   },
   {
+    "name": "browser_v2_cancel",
+    "description": "取消原生 v2 operation：在飞请求返回 cancelled；已完成请求返回缓存的终态结果。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_click",
+    "description": "原生 v2 点击（CSS selector，主 frame）：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "type": "string"
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "css"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_fill",
+    "description": "原生 v2 填充（CSS selector，主 frame，replace=true）：引擎 Input.insertText，随后 observe 验证。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "type": "string"
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "css",
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_observe",
+    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_operation",
+    "description": "查询原生 v2 operation：返回缓存的 BrowserResultV2（completed/failed/cancelled/running），跨重连可用。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_targets",
+    "description": "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active。",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
     "name": "edit_todo_text",
     "description": "修改一条任务的文字内容。",
     "inputSchema": {

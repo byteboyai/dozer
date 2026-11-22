@@ -97,7 +97,11 @@ fn own_variable_wins_over_the_other_product_variable() {
         home.path(),
     );
     assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(tool_count(&responses), 13, "自己的变量在时应正常列工具");
+    assert_eq!(
+        tool_count(&responses),
+        dozer_mcp::McpFeatures::all_tool_names().len(),
+        "自己的变量在时应正常列工具"
+    );
 }
 
 #[test]

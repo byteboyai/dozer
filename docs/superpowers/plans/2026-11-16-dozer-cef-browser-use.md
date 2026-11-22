@@ -42,8 +42,11 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   `click_ref`/`fill_ref`：宿主校验 target/generation/document/最后一次 snapshot，页面 locator
   校验连通/可见/可写，文本仍走 CDP `Input.insertText`；`browser_native::` 18/18。隔离第二实例
   的 HTTP 导航在当前环境不启动（about:blank 正常、主实例正常），ref 动作 e2e 未验。v2 原生 wire、
-  operation/取消、后台路由与用户接管仍未做。见
-  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md)。
+  operation/取消、后台路由已成；2026-11-22 原生 v2 click/fill（CSS locator）在隔离实例
+  `file://` fixture 上 16/16 通过（计数、fill+submit、禁用态分类），并修复了 `browser_v2_*`
+  工具漏登记 `McpFeatures` 导致的 `-32602 tool not found`；MCP 尚未暴露 ref/role/name 的 v2 动作，
+  用户接管仍未做。见
+  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md) §10。
 
 - **T5 两片已落地（2026-11-20）**：`dozer-browser-use` 新增固定 v2 observe 脚本（可见正文、
   交互元素/role/name、open Shadow DOM、frame 清单、viewport、限制/截断）与宿主身份盖章解码，
@@ -59,7 +62,7 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   `browser_v2_operation`/`browser_v2_cancel`，隔离实例 11/11）。v2 后台项目路由已接：轮询所有
   打开项目、`run_v2` 按 scope 查找 retained target；无挂起项目仍报 target_unavailable。仍缺
   用户接管（真实输入取消写命令）与长 operation/进度，后台成功路径缺 e2e（无法自动切项目），
-  refs 动作仍走 legacy 桥。仍缺嵌套
+  refs 动作的产品入口仍走 legacy 桥（宿主 v2 已支持 ElementRef，MCP 首片只暴露 CSS）。仍缺嵌套
   iframe/每 frame AX/OOPIF 与条件等待，T5 未完成。见
   [T5 记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
 

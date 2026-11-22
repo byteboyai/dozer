@@ -151,3 +151,30 @@ operation 查询/取消、幂等存储、用户接管；HTTP 页面的 v2 观察
 （target retained）；本环境无法自动切换项目（CEF 点击不可用），所以后台成功路径没有 e2e 证据。
 用户接管（Idle/AgentOperating/AwaitingUser/UserTakingOver、真实输入取消写命令）仍未实现，
 需要 CEF 真实输入事件钩子与接管 UI。
+
+
+## 10. 原生 v2 click/fill（CSS locator，2026-11-22，隔离实例 16/16）
+
+- GUI 适配器 `CefBackend::run_v2` 新增 `ActionV2::Click`/`Fill`：请求 target/generation 与
+  document 解析、导航中 `page_not_ready`、ref 的 target/document/snapshot 校验都走与 observe
+  相同的宿主路径；页面侧仍用固定 `locator_v2.js`（fill intent 负责 focus/select），副作用仍由
+  CDP `Input.dispatchMouseEvent` / `Input.insertText` 产生，页面脚本不合成输入。
+- 首片范围与拒绝项：仅单次左键点击；`Fill` 仅 `replace=true`；非 ref locator 仅主 frame。
+  超出范围返回 `unsupported_capability`，不是静默降级。
+- 结果语义：locator 在副作用前失败时映射 `not_interactable`/`ambiguous_target`/
+  `target_unavailable`/`stale_document`/`stale_element`/`unsupported_capability`；成功只表示输入
+  已下发（`status=completed`、无 observation），页面副作用需再次 observe 验证。
+- MCP 新增 `browser_v2_click {"css"}` 与 `browser_v2_fill {"css","text"}`（可选
+  `target_id`/`generation`，缺省取 active tab）；与 observe 共用 `resolve_v2_target`。
+- **门控修复**：上两片新增的 `browser_v2_*` 工具未加入 `McpFeatures::tool_names()`，工具路由会
+  按特性列表删除未登记路由，实际表现为 JSON-RPC `-32602 tool not found`。本次补入 click/fill
+  并同步 `tools_list_golden.json` 与 `features_gating` 期望；`cargo test -p dozer-mcp
+  --test features_gating --test default_product_golden` 全绿（10 项）。
+- 隔离 daemon+GUI+MCP（`DOZER_STATE_DIR`，独立于用户会话）在 `file://.../fixtures/input.html`
+  实测 **16/16**：about:blank observe/query/cancel 11 项保持通过；file 页原生 observe；
+  `#box` click 后 `点击计数：1`；`#name` fill “小测” + `#submit` click 后 `submitted:小测`；
+  禁用 `#blocked` 返回 `not_interactable`。证据层级：真实 CEF 引擎 + App-MCP，未做人工 GUI。
+
+**未做/未验**：MCP 尚未暴露 role/name/label/text/element_ref locator（宿主已支持，ref 动作仍需
+legacy 工具路径）；无 click_count>1/右键、`replace=false`、iframe 内非 ref locator、等待/进度、
+用户接管；G2 人工矩阵未通过，安装包仍是运行中的旧 daemon 版本（未替换用户实例）。

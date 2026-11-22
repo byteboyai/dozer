@@ -53,6 +53,8 @@ impl McpFeatures {
                 "browser_v2_targets",
                 "browser_v2_operation",
                 "browser_v2_cancel",
+                "browser_v2_click",
+                "browser_v2_fill",
             ]);
         }
         names

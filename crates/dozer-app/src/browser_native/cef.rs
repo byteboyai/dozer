@@ -91,6 +91,23 @@ struct PendingNativeObserve {
     deadline: Instant,
 }
 
+#[derive(Clone)]
+enum NativeInputAction {
+    Click,
+    Fill(String),
+}
+
+/// Native v2 click/fill waiting for its locator reply.
+struct PendingNativeInput {
+    request: browser_use::v2::BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    target: browser_use::v2::TargetRef,
+    document_id: String,
+    action: NativeInputAction,
+    deadline: Instant,
+}
+
 /// Native v2 observe waiting for its AX tree.
 struct PendingNativeAx {
     request: browser_use::v2::BrowserRequestV2,
@@ -132,6 +149,7 @@ pub struct CefBackend {
     pending_v2_ax: HashMap<i32, PendingV2Ax>,
     pending_native: HashMap<i32, PendingNativeObserve>,
     pending_native_ax: HashMap<i32, PendingNativeAx>,
+    pending_native_input: HashMap<i32, PendingNativeInput>,
     documents: HashMap<TargetKey, String>,
     last_snapshot: HashMap<TargetKey, String>,
     next_snapshot: u64,
@@ -250,6 +268,28 @@ impl CefBackend {
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::TargetUnavailable,
                         "The tab closed before the observation completed",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
+        let native_input_ids: Vec<i32> = self
+            .pending_native_input
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in native_input_ids {
+            if let Some(pending) = self.pending_native_input.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed before the input was dispatched",
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -388,6 +428,7 @@ impl CefBackend {
             pending_v2_ax: HashMap::new(),
             pending_native: HashMap::new(),
             pending_native_ax: HashMap::new(),
+            pending_native_input: HashMap::new(),
             documents: HashMap::new(),
             last_snapshot: HashMap::new(),
             next_snapshot: 0,
@@ -742,6 +783,28 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        let expired_native_input: Vec<_> = self
+            .pending_native_input
+            .iter()
+            .filter(|(_, pending)| Instant::now() >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired_native_input {
+            if let Some(pending) = self.pending_native_input.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Expired,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::Timeout,
+                        "Input resolution expired; observe again",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         let expired_native_ax: Vec<_> = self
             .pending_native_ax
             .iter()
@@ -796,6 +859,11 @@ impl CefBackend {
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
         if let Some(pending) = self.pending_native.remove(&result.id) {
             self.continue_native(pending, &result.body);
+            return;
+        }
+        if let Some(pending) = self.pending_native_input.remove(&result.id) {
+            let result = self.finish_native_input(pending, &result.body);
+            let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             return;
         }
         if let Some(pending) = self.pending_native_ax.remove(&result.id) {
@@ -1827,12 +1895,47 @@ impl CefBackend {
                 finished_at_ms: Some(browser_use::now_ms()),
             });
         }
-        if !matches!(request.action, ActionV2::Observe { .. }) {
-            return fail(
-                OperationStateV2::Failed,
-                ErrorClassV2::UnsupportedCapability,
-                "Only observe and tab list are wired in the native v2 path",
-            );
+        match &request.action {
+            ActionV2::Click {
+                target,
+                click_count,
+                button,
+            } => {
+                if *click_count != 1 || button.as_deref().is_some_and(|button| button != "left") {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::UnsupportedCapability,
+                        "Only a single left click is wired in the native v2 path",
+                    );
+                }
+                return self.start_native_input(request, target, NativeInputAction::Click);
+            }
+            ActionV2::Fill {
+                target,
+                text,
+                replace,
+            } => {
+                if !*replace {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::UnsupportedCapability,
+                        "Only replace=true fill is wired in the native v2 path",
+                    );
+                }
+                return self.start_native_input(
+                    request,
+                    target,
+                    NativeInputAction::Fill(text.clone()),
+                );
+            }
+            ActionV2::Observe { .. } => {}
+            _ => {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::UnsupportedCapability,
+                    "Only observe, tab list, click and fill are wired in the native v2 path",
+                );
+            }
         }
         let context = match &request.scope {
             browser_use::v2::Scope::Project { project } => project
@@ -2098,6 +2201,267 @@ impl CefBackend {
             &pending.document_id,
             observation,
         )
+    }
+
+    fn start_native_input(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        action_target: &browser_use::v2::ActionTargetV2,
+        input: NativeInputAction,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(browser_use::v2::BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        let context = match &request.scope {
+            browser_use::v2::Scope::Project { project } => project
+                .as_str()
+                .strip_prefix('p')
+                .and_then(|id| id.parse::<i64>().ok())
+                .map(|project_id| Context {
+                    project_id: Some(project_id),
+                    home: false,
+                }),
+            browser_use::v2::Scope::Global => Some(Context {
+                project_id: None,
+                home: true,
+            }),
+        };
+        let Some(context) = context else {
+            return fail(ErrorClassV2::InvalidParams, "Invalid project scope");
+        };
+        let candidates: Vec<(TargetKey, TargetIdentity)> = self
+            .targets
+            .iter()
+            .filter(|(key, _)| key.context == context)
+            .map(|(key, identity)| (*key, identity.clone()))
+            .collect();
+        let (key, identity) = match &request.target {
+            Some(target) => match candidates.into_iter().find(|(_, identity)| {
+                identity.target.as_str() == target.target_id
+                    && identity.generation.get() == target.generation
+            }) {
+                Some(found) => found,
+                None => {
+                    return fail(
+                        ErrorClassV2::TargetUnavailable,
+                        "The requested target is no longer available",
+                    );
+                }
+            },
+            None => match candidates.len() {
+                1 => candidates.into_iter().next().unwrap(),
+                0 => return fail(ErrorClassV2::TargetUnavailable, "No browser target exists"),
+                _ => {
+                    return fail(
+                        ErrorClassV2::AmbiguousTarget,
+                        "Multiple targets exist; pass an explicit target ref",
+                    );
+                }
+            },
+        };
+        let Some(document_id) = self.documents.get(&key).cloned() else {
+            return fail(
+                ErrorClassV2::PageNotReady,
+                "Page document is not ready; navigate before acting",
+            );
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        if runtime
+            .targets()
+            .iter()
+            .find(|target| target.identity == identity)
+            .is_none_or(|target| target.loading)
+        {
+            return fail(
+                ErrorClassV2::PageNotReady,
+                "Page is navigating; observe again after it settles",
+            );
+        }
+        match &action_target.locator {
+            browser_use::v2::LocatorV2::ElementRef { element } => {
+                if action_target.frame != element.frame_id && action_target.frame != "main" {
+                    return fail(
+                        ErrorClassV2::StaleElement,
+                        "Element ref frame does not match the action target frame",
+                    );
+                }
+                if let Some((code, message)) = ref_mismatch(
+                    &identity,
+                    &document_id,
+                    self.last_snapshot.get(&key).map(String::as_str),
+                    element,
+                ) {
+                    let class = match code {
+                        "stale_snapshot" => ErrorClassV2::StaleDocument,
+                        _ => ErrorClassV2::StaleElement,
+                    };
+                    return Some(browser_use::v2::BrowserResultV2::failure(
+                        request,
+                        OperationStateV2::Failed,
+                        browser_use::v2::BrowserErrorV2::new(class, message),
+                    ));
+                }
+            }
+            _ if action_target.frame != "main" => {
+                return fail(
+                    ErrorClassV2::UnsupportedCapability,
+                    "Non-ref locators are supported in the main frame only",
+                );
+            }
+            _ => {}
+        }
+        let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
+        let intent = matches!(input, NativeInputAction::Fill(_)).then_some("fill");
+        let script =
+            browser_use::locate::locator_script_for(&action_target.locator, &snapshot, intent);
+        let params = serde_json::json!({
+            "expression": script,
+            "returnByValue": true,
+            "awaitPromise": false,
+            "timeout": 1000,
+        });
+        let target = browser_use::v2::TargetRef {
+            target_id: identity.target.to_string(),
+            generation: identity.generation.get(),
+        };
+        match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
+            Ok(id) => {
+                let deadline = Instant::now()
+                    + Duration::from_millis(
+                        2000.min(request.deadline_ms.saturating_sub(browser_use::now_ms())),
+                    );
+                self.pending_native_input.insert(
+                    id,
+                    PendingNativeInput {
+                        request: request.clone(),
+                        identity,
+                        key,
+                        target,
+                        document_id,
+                        action: input,
+                        deadline,
+                    },
+                );
+                None
+            }
+            Err(error) => {
+                dozer_core::log_error!(super::LOG, "CEF v2 input dispatch failed: {error}");
+                fail(
+                    ErrorClassV2::ProviderUnavailable,
+                    "Could not dispatch the input",
+                )
+            }
+        }
+    }
+
+    fn finish_native_input(
+        &self,
+        pending: PendingNativeInput,
+        body: &str,
+    ) -> browser_use::v2::BrowserResultV2 {
+        use browser_use::v2::{BrowserResultV2, ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            )
+        };
+        if Instant::now() >= pending.deadline
+            || pending.request.deadline_ms <= browser_use::now_ms()
+        {
+            return fail(
+                ErrorClassV2::Timeout,
+                "Input resolution expired; observe again",
+            );
+        }
+        if self
+            .targets
+            .values()
+            .all(|identity| identity != &pending.identity)
+        {
+            return fail(
+                ErrorClassV2::TargetUnavailable,
+                "The tab closed before the input was dispatched",
+            );
+        }
+        let payload = match evaluate_payload(body) {
+            Ok(payload) => payload,
+            Err(error) => {
+                return fail(
+                    if error.code == "page_not_ready" {
+                        ErrorClassV2::PageNotReady
+                    } else {
+                        ErrorClassV2::Internal
+                    },
+                    error.message,
+                );
+            }
+        };
+        let located = match browser_use::locate::decode_locator_result(&payload) {
+            Ok(located) => located,
+            Err(error) => {
+                let class = match error.code.as_str() {
+                    "not_interactable" => ErrorClassV2::NotInteractable,
+                    "ambiguous_target" => ErrorClassV2::AmbiguousTarget,
+                    "not_found" => ErrorClassV2::TargetUnavailable,
+                    "stale_snapshot" => ErrorClassV2::StaleDocument,
+                    "stale_element" => ErrorClassV2::StaleElement,
+                    "unsupported_element" => ErrorClassV2::UnsupportedCapability,
+                    _ => ErrorClassV2::Internal,
+                };
+                return fail(class, "The page rejected the target");
+            }
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        let dispatch = match &pending.action {
+            NativeInputAction::Click => {
+                dispatch_click(runtime, &pending.identity, located.x, located.y)
+            }
+            NativeInputAction::Fill(text) => runtime
+                .send_devtools(
+                    &pending.identity.target,
+                    "Input.insertText",
+                    Some(&serde_json::json!({ "text": text })),
+                )
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
+        };
+        if let Err(error) = dispatch {
+            dozer_core::log_error!(super::LOG, "CEF v2 input dispatch failed: {error}");
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "Could not dispatch the input",
+            );
+        }
+        let operation_id: String = pending.request.request_id.clone().into();
+        BrowserResultV2 {
+            schema_version: browser_use::v2::SCHEMA_VERSION,
+            request_id: pending.request.request_id.clone(),
+            operation_id: Some(operation_id),
+            status: OperationStateV2::Completed,
+            target: Some(pending.target),
+            document_id: Some(pending.document_id),
+            observation: None,
+            tabs: None,
+            error: None,
+            finished_at_ms: Some(browser_use::now_ms()),
+        }
     }
 
     /// Test/dev hook: navigate the first target in the current context.

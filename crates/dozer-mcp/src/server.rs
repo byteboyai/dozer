@@ -115,6 +115,27 @@ pub struct BrowserUseParams {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct BrowserV2CssParams {
+    pub css: String,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2FillParams {
+    pub css: String,
+    pub text: String,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BrowserV2OperationParams {
     pub operation_id: String,
 }
@@ -240,33 +261,9 @@ impl DozerMcpServer {
             .resolve_project_and_agent()
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        let target = match (p.target_id, p.generation) {
-            (Some(target_id), Some(generation)) => Some(TargetRef {
-                target_id,
-                generation,
-            }),
-            _ => {
-                let list = v2_request(project_id, ActionV2::TabList, None)?;
-                let listed = self
-                    .client
-                    .run_browser_v2(list)
-                    .await
-                    .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-                let mut tabs = listed.tabs.unwrap_or_default();
-                let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
-                if tabs.is_empty() {
-                    None
-                } else {
-                    Some(tabs.remove(active).target)
-                }
-            }
-        };
-        let Some(target) = target else {
-            return Err(McpError::internal_error(
-                "No browser target exists in this project",
-                None,
-            ));
-        };
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
         let request = v2_request(
             project_id,
             ActionV2::Observe {
@@ -329,6 +326,112 @@ impl DozerMcpServer {
             serde_json::to_value(result)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?,
         ))
+    }
+
+    #[tool(
+        description = "原生 v2 点击（CSS selector，主 frame）：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。"
+    )]
+    pub async fn browser_v2_click(
+        &self,
+        Parameters(p): Parameters<BrowserV2CssParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2, LocatorV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Click {
+                target: ActionTargetV2 {
+                    frame: "main".into(),
+                    locator: LocatorV2::Css { selector: p.css },
+                },
+                click_count: 1,
+                button: None,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 填充（CSS selector，主 frame，replace=true）：引擎 Input.insertText，随后 observe 验证。"
+    )]
+    pub async fn browser_v2_fill(
+        &self,
+        Parameters(p): Parameters<BrowserV2FillParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2, LocatorV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Fill {
+                target: ActionTargetV2 {
+                    frame: "main".into(),
+                    locator: LocatorV2::Css { selector: p.css },
+                },
+                text: p.text,
+                replace: true,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    async fn resolve_v2_target(
+        &self,
+        project_id: i64,
+        target_id: Option<String>,
+        generation: Option<u64>,
+    ) -> Result<dozer_core::browser_use::v2::TargetRef, McpError> {
+        use dozer_core::browser_use::v2::{ActionV2, TargetRef};
+        if let (Some(target_id), Some(generation)) = (target_id, generation) {
+            return Ok(TargetRef {
+                target_id,
+                generation,
+            });
+        }
+        let list = v2_request(project_id, ActionV2::TabList, None)?;
+        let listed = self
+            .client
+            .run_browser_v2(list)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let mut tabs = listed.tabs.unwrap_or_default();
+        let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
+        if tabs.is_empty() {
+            return Err(McpError::internal_error(
+                "No browser target exists in this project",
+                None,
+            ));
+        }
+        Ok(tabs.remove(active).target)
     }
 
     fn session_id(&self) -> Result<&str, McpError> {
