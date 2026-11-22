@@ -1855,13 +1855,8 @@ impl CefBackend {
                 "Invalid project scope",
             );
         };
-        if self.current != Some(context) {
-            return fail(
-                OperationStateV2::Failed,
-                ErrorClassV2::ProjectUnavailable,
-                "The requested scope is not the active browser context",
-            );
-        }
+        // Background projects are allowed: the scope only has to own a retained
+        // target with a known document. The user does not need to be on that tab.
         let candidates: Vec<(TargetKey, TargetIdentity)> = self
             .targets
             .iter()

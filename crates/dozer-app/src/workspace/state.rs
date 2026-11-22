@@ -29,6 +29,7 @@ dozer_core::scope!(LOG, module, "shell");
 pub(crate) fn spawn_gui_command_poller(
     io: &ShellIo,
     project: std::sync::Arc<std::sync::atomic::AtomicI64>,
+    projects: std::sync::Arc<std::sync::Mutex<Vec<i64>>>,
     started: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     if started.swap(true, std::sync::atomic::Ordering::SeqCst) {
@@ -48,10 +49,22 @@ pub(crate) fn spawn_gui_command_poller(
             {
                 let _ = proxy.send_event(Message::BrowserCommandsFetched(pid, commands));
             }
-            if let Ok(requests) = client.take_pending_browser_v2(pid).await
-                && !requests.is_empty()
-            {
-                let _ = proxy.send_event(Message::BrowserV2RequestsFetched(pid, requests));
+            // Native v2 requests are routed for every open project while the GUI
+            // is alive; the adapter still requires a retained target for the scope.
+            let mut polled = vec![pid];
+            if let Ok(open) = projects.lock() {
+                for id in open.iter() {
+                    if *id > 0 && !polled.contains(id) {
+                        polled.push(*id);
+                    }
+                }
+            }
+            for id in polled {
+                if let Ok(requests) = client.take_pending_browser_v2(id).await
+                    && !requests.is_empty()
+                {
+                    let _ = proxy.send_event(Message::BrowserV2RequestsFetched(id, requests));
+                }
             }
             if let Ok(commands) = client.take_pending_preview_commands(pid).await
                 && !commands.is_empty()

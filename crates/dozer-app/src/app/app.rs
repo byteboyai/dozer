@@ -248,6 +248,8 @@ pub struct App {
     /// GUI 命令轮询任务(预览 + Browser Use)读取的"当前聚焦项目 id"(0 = 无)。聚焦变化时
     /// 在每次 App::update 完成后同步。
     pub(crate) gui_command_project: Arc<std::sync::atomic::AtomicI64>,
+    /// Open project ids polled for native v2 Browser Use requests (background routing).
+    pub(crate) gui_command_projects: Arc<std::sync::Mutex<Vec<i64>>>,
     /// T13:轮询任务一次性启动标记(幂等)。
     pub(crate) gui_command_poll_started: Arc<std::sync::atomic::AtomicBool>,
     /// 当前终端网格尺寸,随 `PaneResized` 更新;新建 tab 时也用这份
@@ -879,6 +881,7 @@ impl App {
             locale: LocaleController::new(),
             pending_exit_tasks: Arc::new(Mutex::new(Vec::new())),
             gui_command_project: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+            gui_command_projects: Arc::new(std::sync::Mutex::new(Vec::new())),
             gui_command_poll_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             cols: DEFAULT_COLS,
             rows: DEFAULT_ROWS,
@@ -971,6 +974,7 @@ impl App {
         crate::workspace::spawn_gui_command_poller(
             &io,
             shell.gui_command_project.clone(),
+            shell.gui_command_projects.clone(),
             shell.gui_command_poll_started.clone(),
         );
         shell
@@ -1555,6 +1559,9 @@ impl App {
 
     /// Keep GUI command routing in step with navigation, including the home page.
     pub(crate) fn sync_gui_command_project(&self) {
+        if let Ok(mut projects) = self.gui_command_projects.lock() {
+            *projects = self.project_order.clone();
+        }
         self.gui_command_project.store(
             if self.is_home() {
                 0

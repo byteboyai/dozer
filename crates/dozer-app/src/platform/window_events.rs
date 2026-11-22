@@ -2480,18 +2480,10 @@ impl Runner {
         if let Message::BrowserV2RequestsFetched(project_id, requests) = &message {
             let io = app.shell_io();
             for request in requests {
-                let result = if app.is_home() || app.active_project_id() != Some(*project_id) {
-                    Some(dozer_core::browser_use::v2::BrowserResultV2::failure(
-                        request,
-                        dozer_core::browser_use::v2::OperationStateV2::Failed,
-                        dozer_core::browser_use::v2::BrowserErrorV2::new(
-                            dozer_core::browser_use::v2::ErrorClassV2::ProjectUnavailable,
-                            "The requesting project is no longer active",
-                        ),
-                    ))
-                } else {
-                    browser_native.run_v2(request)
-                };
+                // Background routing: the scope must own a retained target; the
+                // project does not have to be the one currently on screen.
+                let _ = project_id;
+                let result = browser_native.run_v2(request);
                 if let Some(result) = result {
                     let client = io.client.clone();
                     io.handle.spawn(async move {
