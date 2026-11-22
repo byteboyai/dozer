@@ -204,6 +204,9 @@ pub struct CefBackend {
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
     takeover: HashMap<TargetKey, browser_use::takeover::TakeoverTracker>,
+    /// Per-process identity prefix so target refs from an earlier GUI process
+    /// can never match a restarted one.
+    instance: String,
     user_input: Arc<Mutex<UserInputSignal>>,
     user_input_seen: HashMap<TargetKey, u64>,
     monitor: Option<EventMonitor>,
@@ -512,6 +515,7 @@ impl CefBackend {
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
             takeover: HashMap::new(),
+            instance: uuid::Uuid::new_v4().simple().to_string(),
             user_input: Arc::new(Mutex::new(UserInputSignal::default())),
             user_input_seen: HashMap::new(),
             monitor: None,
@@ -2056,10 +2060,7 @@ impl CefBackend {
                 ));
             }
         };
-        let target = browser_use::v2::TargetRef {
-            target_id: pending.identity.target.to_string(),
-            generation: pending.identity.generation.get(),
-        };
+        let target = target_ref_for(&self.instance, &pending.identity);
         let seed = match browser_use::observe::ObservationSeed::new(
             target,
             pending.document_id.clone(),
@@ -2184,6 +2185,7 @@ impl CefBackend {
             );
         };
         if let Some((code, message)) = ref_mismatch(
+            &self.instance,
             &identity,
             &main_document,
             self.last_snapshot.get(&key).map(String::as_str),
@@ -2308,10 +2310,7 @@ impl CefBackend {
                     });
                 tabs.push(browser_use::v2::TabInfoV2 {
                     tab_id: format!("tab-{}", key.tab),
-                    target: browser_use::v2::TargetRef {
-                        target_id: identity.target.to_string(),
-                        generation: identity.generation.get(),
-                    },
+                    target: target_ref_for(&self.instance, identity),
                     url: info.map(|target| target.url.clone()).unwrap_or_default(),
                     title: info.map(|target| target.title.clone()).unwrap_or_default(),
                     active: info.map(|target| target.active).unwrap_or(false),
@@ -2405,10 +2404,10 @@ impl CefBackend {
             .map(|(key, identity)| (*key, identity.clone()))
             .collect();
         let (key, identity) = match &request.target {
-            Some(target) => match candidates.into_iter().find(|(_, identity)| {
-                identity.target.as_str() == target.target_id
-                    && identity.generation.get() == target.generation
-            }) {
+            Some(target) => match candidates
+                .into_iter()
+                .find(|(_, identity)| target_matches(&self.instance, identity, target))
+            {
                 Some(found) => found,
                 None => {
                     return fail(
@@ -2472,10 +2471,7 @@ impl CefBackend {
             "awaitPromise": false,
             "timeout": 1000,
         });
-        let target = browser_use::v2::TargetRef {
-            target_id: identity.target.to_string(),
-            generation: identity.generation.get(),
-        };
+        let target = target_ref_for(&self.instance, &identity);
         match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
             Ok(id) => {
                 let deadline = Instant::now()
@@ -2685,10 +2681,10 @@ impl CefBackend {
             .map(|(key, identity)| (*key, identity.clone()))
             .collect();
         let (key, identity) = match &request.target {
-            Some(target) => match candidates.into_iter().find(|(_, identity)| {
-                identity.target.as_str() == target.target_id
-                    && identity.generation.get() == target.generation
-            }) {
+            Some(target) => match candidates
+                .into_iter()
+                .find(|(_, identity)| target_matches(&self.instance, identity, target))
+            {
                 Some(found) => found,
                 None => {
                     return fail(
@@ -2740,6 +2736,7 @@ impl CefBackend {
                     );
                 }
                 if let Some((code, message)) = ref_mismatch(
+                    &self.instance,
                     &identity,
                     &document_id,
                     self.last_snapshot.get(&key).map(String::as_str),
@@ -2782,10 +2779,7 @@ impl CefBackend {
             "awaitPromise": false,
             "timeout": 1000,
         });
-        let target = browser_use::v2::TargetRef {
-            target_id: identity.target.to_string(),
-            generation: identity.generation.get(),
-        };
+        let target = target_ref_for(&self.instance, &identity);
         match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
             Ok(id) => {
                 let deadline = Instant::now()
@@ -3110,15 +3104,30 @@ fn native_result(
 }
 
 /// Host-side ref validation before any side effect.
+fn target_ref_for(instance: &str, identity: &TargetIdentity) -> browser_use::v2::TargetRef {
+    browser_use::v2::TargetRef {
+        target_id: format!("{instance}:{}", identity.target.as_str()),
+        generation: identity.generation.get(),
+    }
+}
+
+fn target_matches(
+    instance: &str,
+    identity: &TargetIdentity,
+    target: &browser_use::v2::TargetRef,
+) -> bool {
+    target.generation == identity.generation.get()
+        && target.target_id == format!("{instance}:{}", identity.target.as_str())
+}
+
 fn ref_mismatch(
+    instance: &str,
     identity: &TargetIdentity,
     main_document: &str,
     last_snapshot: Option<&str>,
     element: &browser_use::v2::ElementRefV2,
 ) -> Option<(&'static str, &'static str)> {
-    if element.target.target_id != identity.target.to_string()
-        || element.target.generation != identity.generation.get()
-    {
+    if !target_matches(instance, identity, &element.target) {
         return Some((
             "stale_element",
             "Element ref belongs to a different target generation; observe again",
@@ -3455,24 +3464,21 @@ mod tests {
             7,
         );
         let element = browser_use::v2::ElementRefV2 {
-            target: browser_use::v2::TargetRef {
-                target_id: current.target.to_string(),
-                generation: current.generation.get(),
-            },
+            target: target_ref_for("inst", &current),
             frame_id: "main".into(),
             document_id: "doc-1".into(),
             snapshot_id: "snap-1".into(),
             node_id: "n1".into(),
         };
-        assert!(ref_mismatch(&current, "doc-1", Some("snap-1"), &element).is_none());
+        assert!(ref_mismatch("inst", &current, "doc-1", Some("snap-1"), &element).is_none());
         assert_eq!(
-            ref_mismatch(&current, "doc-2", Some("snap-1"), &element)
+            ref_mismatch("inst", &current, "doc-2", Some("snap-1"), &element)
                 .unwrap()
                 .0,
             "stale_element"
         );
         assert_eq!(
-            ref_mismatch(&current, "doc-1", Some("snap-0"), &element)
+            ref_mismatch("inst", &current, "doc-1", Some("snap-0"), &element)
                 .unwrap()
                 .0,
             "stale_snapshot"
@@ -3482,9 +3488,9 @@ mod tests {
             document_id: "doc-1:frame-1:tok".into(),
             ..element.clone()
         };
-        assert!(ref_mismatch(&current, "doc-1", Some("snap-1"), &iframe).is_none());
+        assert!(ref_mismatch("inst", &current, "doc-1", Some("snap-1"), &iframe).is_none());
         assert_eq!(
-            ref_mismatch(&current, "doc-2", Some("snap-1"), &iframe)
+            ref_mismatch("inst", &current, "doc-2", Some("snap-1"), &iframe)
                 .unwrap()
                 .0,
             "stale_element"
@@ -3497,7 +3503,13 @@ mod tests {
             8,
         );
         assert_eq!(
-            ref_mismatch(&other, "doc-1", Some("snap-1"), &element)
+            ref_mismatch("other", &current, "doc-1", Some("snap-1"), &element)
+                .unwrap()
+                .0,
+            "stale_element"
+        );
+        assert_eq!(
+            ref_mismatch("inst", &other, "doc-1", Some("snap-1"), &element)
                 .unwrap()
                 .0,
             "stale_element"

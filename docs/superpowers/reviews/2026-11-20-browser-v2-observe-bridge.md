@@ -266,3 +266,19 @@ project），未形成即时失败；“关闭项目/重启 GUI/在飞请求断�
 `unknown_after_dispatch`）；“关闭项目”和“GUI 崩溃”目前共用 `project_unavailable`，没有区分；
 GUI 重启后 target/generation 是否跨实例复用、旧 ref 是否误命中新实例仍未验（缺少 GUI 实例
 标识/lease）；重启 GUI 后的恢复路径没有 e2e。
+
+
+## 15. GUI 实例身份与重启后的旧 ref（2026-11-22，隔离实例 40/40）
+
+- 根因：CEF 的 `target-1`/generation 在进程内生成，GUI 重启后会从同值重新开始；daemon 没有
+  GUI 实例标识，旧 v2 target/ref 可能误命中新进程。
+- 修复（Dozer 侧，不改 Bytehost 契约）：`CefBackend` 启动时生成随机实例前缀，所有对外的
+  `TargetRef.target_id` 变为 `<instance>:<cef-target>`；请求匹配、TabList、observation、element
+  ref 校验统一走 `target_ref_for`/`target_matches`。旧进程的 ref 在新进程必然不匹配。
+- 隔离实测 **40/40**：杀掉 GUI 后约 2.5s 现有请求 `project_unavailable`；重启后
+  `browser_v2_targets` 返回新实例前缀；旧 target 的 click 返回 `failed/target_unavailable`；
+  新 target 导航并 click 成功。原有并发/幂等/取消/等待用户/接管 35 项保持通过。
+
+**未做/未验**：实例前缀只是进程内随机值，daemon 不持久化、不在 operation 层校验；旧
+operation 的缓存结果仍可查询；GUI 重启后页面/cookie 恢复与多项目 target 迁移未验；已派发
+请求仍只能等结果或 deadline。T7 的“实例/lease 防重复消费”只完成了 target 身份部分。
