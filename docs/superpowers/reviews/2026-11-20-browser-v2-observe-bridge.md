@@ -135,3 +135,19 @@ operation 查询/取消、幂等存储、用户接管；HTTP 页面的 v2 观察
 
 限制：MCP 每次调用生成新的 request_id（客户端不能显式复用幂等键）；缓存只保留 128 条且仅内存；
 当前只有同步 observe/tab list，尚无长 operation/进度与取消窗口；后台项目路由与用户接管仍未做。
+
+
+## 9. 后台项目路由（v2，2026-11-22）
+
+- GUI 命令轮询现在为**所有已打开项目**（`project_order`）取 `BrowserV2` 请求，不再只轮询聚焦项目；
+  legacy BrowserCommand 仍保持激活项目语义（未改）。
+- `CefBackend::run_v2` 不再要求 `self.current` 等于请求 scope，只要求该 scope **有 retained target**
+  与已知 document；`TabList`/`Observe` 都能在后台项目上执行（页面隐藏时 CDP 求值/AX 仍可用）。
+- `window_events` 不再因请求项目不是当前激活项目而拒绝 v2 请求；没有 target 的关闭/未访问项目
+  会得到 `target_unavailable`。
+- 隔离实例回归仍 **11/11**（about:blank，激活项目）。
+
+**未做/未验**：真正的“用户在项目 B、agent 操作项目 A 且 A 有页面”需要 A 在本进程内先访问过
+（target retained）；本环境无法自动切换项目（CEF 点击不可用），所以后台成功路径没有 e2e 证据。
+用户接管（Idle/AgentOperating/AwaitingUser/UserTakingOver、真实输入取消写命令）仍未实现，
+需要 CEF 真实输入事件钩子与接管 UI。

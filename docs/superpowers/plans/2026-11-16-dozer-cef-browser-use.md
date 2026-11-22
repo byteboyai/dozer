@@ -56,8 +56,10 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   （UDS `RunBrowserV2`、daemon `BrowserV2Bus`、GUI Observe/TabList、MCP
   `browser_v2_targets`/`browser_v2_observe`）在隔离实例 about:blank 8/8；随后补了 operation
   查询/取消与幂等（有界完成缓存、Running/Cancelled、未知 id 分类，MCP
-  `browser_v2_operation`/`browser_v2_cancel`，隔离实例 11/11）。仍缺后台项目路由、用户接管与
-  长 operation/进度，refs 动作仍走 legacy 桥。仍缺嵌套
+  `browser_v2_operation`/`browser_v2_cancel`，隔离实例 11/11）。v2 后台项目路由已接：轮询所有
+  打开项目、`run_v2` 按 scope 查找 retained target；无挂起项目仍报 target_unavailable。仍缺
+  用户接管（真实输入取消写命令）与长 operation/进度，后台成功路径缺 e2e（无法自动切项目），
+  refs 动作仍走 legacy 桥。仍缺嵌套
   iframe/每 frame AX/OOPIF 与条件等待，T5 未完成。见
   [T5 记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
 
