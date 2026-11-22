@@ -38,8 +38,12 @@ pub(crate) fn spawn_gui_command_poller(
     let client = io.client.clone();
     let proxy = io.proxy.clone();
     io.handle.spawn(async move {
+        // Idle poll is 400ms, but a busy queue (MCP bursts) drains at 25ms so
+        // one-request-per-tick serialization does not starve pending calls.
+        let mut delay = std::time::Duration::from_millis(400);
         loop {
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            tokio::time::sleep(delay).await;
+            let mut busy = false;
             let pid = project.load(std::sync::atomic::Ordering::Relaxed);
             if pid <= 0 {
                 continue;
@@ -47,6 +51,7 @@ pub(crate) fn spawn_gui_command_poller(
             if let Ok(commands) = client.take_pending_browser_commands(pid).await
                 && !commands.is_empty()
             {
+                busy = true;
                 let _ = proxy.send_event(Message::BrowserCommandsFetched(pid, commands));
             }
             // Native v2 requests are routed for every open project while the GUI
@@ -63,14 +68,21 @@ pub(crate) fn spawn_gui_command_poller(
                 if let Ok(requests) = client.take_pending_browser_v2(id).await
                     && !requests.is_empty()
                 {
+                    busy = true;
                     let _ = proxy.send_event(Message::BrowserV2RequestsFetched(id, requests));
                 }
             }
             if let Ok(commands) = client.take_pending_preview_commands(pid).await
                 && !commands.is_empty()
             {
+                busy = true;
                 let _ = proxy.send_event(Message::PreviewCommandsFetched(pid, commands));
             }
+            delay = if busy {
+                std::time::Duration::from_millis(25)
+            } else {
+                std::time::Duration::from_millis(400)
+            };
         }
     });
 }

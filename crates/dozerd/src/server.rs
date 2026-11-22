@@ -1274,7 +1274,34 @@ async fn handle_conn(
                         },
                         Request::RunBrowserV2 { request } => {
                             drop(_permit);
-                            run_browser_v2_request(browser_v2.clone(), request).await
+                            // Unknown project scopes must fail explicitly instead
+                            // of waiting for a GUI poller that will never run.
+                            let missing = match &request.scope {
+                                dozer_core::browser_use::v2::Scope::Project { project } => {
+                                    project
+                                        .as_str()
+                                        .strip_prefix('p')
+                                        .and_then(|id| id.parse::<i64>().ok())
+                                        .is_none_or(|id| {
+                                            matches!(stores.projects.path_of(id), Ok(None))
+                                        })
+                                }
+                                _ => false,
+                            };
+                            if missing {
+                                Reply::BrowserV2Result {
+                                    result: dozer_core::browser_use::v2::BrowserResultV2::failure(
+                                        &request,
+                                        dozer_core::browser_use::v2::OperationStateV2::Failed,
+                                        dozer_core::browser_use::v2::BrowserErrorV2::new(
+                                            dozer_core::browser_use::v2::ErrorClassV2::ProjectUnavailable,
+                                            "Project is not available",
+                                        ),
+                                    ),
+                                }
+                            } else {
+                                run_browser_v2_request(browser_v2.clone(), request).await
+                            }
                         }
                         Request::RunPreviewCommand { command } => {
                             let request_id = command.request_id.clone();

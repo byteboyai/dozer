@@ -228,3 +228,24 @@ legacy 工具路径）；无 click_count>1/右键、`replace=false`、iframe 内
 Accessibility 权限（`screencapture` 失败；`orca get-app-state` 不暴露 iced 文本）；按钮路径只有
 编译与状态机/视图构建测试。CAPTCHA 识别是保守启发式（主文档 only，可能误报/漏报）；iframe/
 嵌套登录页、系统对话框/文件选择器、验证码交互、真实站点登录均未验；G2 人工矩阵仍未通过。
+
+
+## 13. 真实 UDS 并发/幂等/取消/未知 scope（2026-11-22，隔离实例 34/34）
+
+- **发现的饥饿**：GUI 请求轮询固定 400ms，且 daemon 每项目每 tick 只交付一个在飞请求；24 个
+  v2 请求在 5s 预算内只完成 12 个、其余 `expired`。已改为**忙时 25ms / 空闲 400ms** 的自适应
+  轮询（`workspace/state.rs`），同一隔离验收下 24/24 完成、operation id 全不相同、全部落在
+  `target-1`。
+- **重复 request_id 只在副作用上执行一次**：两个并发同 id click 中一个执行、另一个得到
+  Running/缓存；完成后同 id 重试返回缓存 Completed，页面计数只 +1。
+- **取消**：在 8 个 TabList 积压后提交 observe 并立即 `CancelBrowserV2`，取消回
+  `cancelled`，运行方收到同一 Cancelled，`QueryBrowserV2` 仍返回 Cancelled（最多重试 5 次以
+  避开完成竞态）。
+- **未知项目 scope**：daemon 在 `RunBrowserV2` 入口用 `ProjectStore::path_of` 检查项目是否存在；
+  `p99` 立即返回 `failed/project_unavailable`，不再等一个永远不会来的 GUI 轮询。
+- 本切片所有请求走真实 UDS（`run_browser_v2`/`cancel_browser_v2`/`query_browser_v2`），
+  连接隔离 daemon + 真实 CEF GUI；证据层级为 daemon/协议/真实引擎，人工 GUI 未参与。
+
+**未做/未验**：已存在但未打开/未加载的项目仍会等到 deadline（daemon 不知道 GUI 是否持有该
+project），未形成即时失败；“关闭项目/重启 GUI/在飞请求断开”没有 e2e；取消测试只覆盖读操作，
+未断言被取消写操作的最大副作用次数；GUI 换代/迟到回报的串项目检查仍待 T8。
