@@ -706,6 +706,13 @@ pub struct TabInfoV2 {
     pub url: String,
     pub title: String,
     pub active: bool,
+    /// `idle`/`agent_operating`/`awaiting_user`/`user_taking_over`.
+    #[serde(default = "default_takeover_state")]
+    pub state: String,
+}
+
+fn default_takeover_state() -> String {
+    crate::takeover::TakeoverState::Idle.code().to_owned()
 }
 
 /// One node from `Accessibility.getFullAXTree`.

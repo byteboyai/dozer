@@ -178,3 +178,30 @@ operation 查询/取消、幂等存储、用户接管；HTTP 页面的 v2 观察
 **未做/未验**：MCP 尚未暴露 role/name/label/text/element_ref locator（宿主已支持，ref 动作仍需
 legacy 工具路径）；无 click_count>1/右键、`replace=false`、iframe 内非 ref locator、等待/进度、
 用户接管；G2 人工矩阵未通过，安装包仍是运行中的旧 daemon 版本（未替换用户实例）。
+
+
+## 11. 用户接管首片（2026-11-22，隔离实例 21/21）
+
+- `dozer-browser-use::takeover` 新增纯状态机 `TakeoverState`（Idle / AgentOperating /
+  AwaitingUser / UserTakingOver）与 `TakeoverTracker`：agent 写开始/结束、真实用户输入、
+  等待用户、观察恢复各有显式迁移；agent 自己的事件不调用 `user_input`，不会自触发接管；
+  用户输入后 `can_write()` 返回 `user_interrupted`，直到下一次成功观察清除。
+- GUI 接入：v2 Click/Fill 与 legacy click/fill/scroll 在副作用前检查同一 tracker；真实输入时
+  取消所有未执行的 native/legacy 写命令并回 `user_interrupted`；`TabInfoV2.state` 暴露
+  `idle`/`agent_operating`/`awaiting_user`/`user_taking_over`。
+- 真实输入来源：macOS AppKit 本地事件监视器（`NSEvent` keyDown/flags/鼠标按下/滚轮），按
+  可见 CEF NSView 命中测试与窗口身份过滤；CDP/provider 注入输入不会变成 `NSEvent`，因此
+  不会伪造接管。显式 `focus(tab)` 记录键盘归属，隐藏时清除。
+- 隔离验收钩子：`DOZER_CEF_AUTOTEST_USER_INPUT=<延迟ms>` 在文档就绪后经
+  `NSApplication.sendEvent` 投递一次真实 AppKit 鼠标按下/抬起（仅测试路径）。当前环境没有
+  Accessibility 权限，无法用 CGEvent/cliclick 产生硬件级输入；该事件仍走真实 AppKit 事件分发
+  与本地监视器，但不是物理键鼠。
+- 实测（`DOZER_STATE_DIR` 隔离 daemon+GUI+MCP，`file://.../input.html`）**21/21**：前 16 项
+  观察/点击/填充/operation 保持通过；用户事件后 `browser_v2_targets` 返回
+  `state=user_taking_over`；随后 `browser_v2_click` 返回 `failed/user_interrupted`；一次
+  `browser_v2_observe` 后回到 `idle`，再次点击成功。证据层级：真实 CEF 引擎 + App-MCP +
+  AppKit 合成事件，未做人工 GUI/硬件输入。
+
+**未做/未验**：`AwaitingUser` 只有状态与接口，尚无登录/验证码/系统 UI 触发器；未做面板接管
+指示/恢复按钮；写命令在飞时被真实输入取消只有单元与代码路径证据，没有竞态 e2e；legacy 门控
+未单独实测；无硬件 CGEvent 输入、IME 与多窗口/全屏矩阵；G2 人工矩阵仍未通过。

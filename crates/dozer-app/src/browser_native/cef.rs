@@ -125,6 +125,21 @@ struct PendingInput {
     deadline: Instant,
 }
 
+/// Real user input observed by the AppKit event monitor. Provider input via
+/// CDP never becomes an NSEvent, so agent events cannot bump these counters.
+#[derive(Default)]
+struct UserInputSignal {
+    parent: usize,
+    views: Vec<(usize, TargetKey)>,
+    focus: Option<TargetKey>,
+    seq: HashMap<TargetKey, u64>,
+}
+
+#[cfg(target_os = "macos")]
+type EventMonitor = objc2::rc::Retained<objc2::runtime::AnyObject>;
+#[cfg(not(target_os = "macos"))]
+type EventMonitor = std::convert::Infallible;
+
 pub struct CefBackend {
     runtime: Option<CefRuntime>,
     proxy: EventLoopProxy<Message>,
@@ -140,6 +155,10 @@ pub struct CefBackend {
     last_url: HashMap<TargetKey, String>,
     autotest_url: Option<String>,
     autotest_shot: Option<PathBuf>,
+    autotest_user_input: bool,
+    autotest_user_input_delay: Duration,
+    autotest_user_input_sent: bool,
+    autotest_user_input_at: Option<Instant>,
     autotest_captured: bool,
     autotest_pending: bool,
     autotest_attempts: u8,
@@ -150,6 +169,10 @@ pub struct CefBackend {
     pending_native: HashMap<i32, PendingNativeObserve>,
     pending_native_ax: HashMap<i32, PendingNativeAx>,
     pending_native_input: HashMap<i32, PendingNativeInput>,
+    takeover: HashMap<TargetKey, browser_use::takeover::TakeoverTracker>,
+    user_input: Arc<Mutex<UserInputSignal>>,
+    user_input_seen: HashMap<TargetKey, u64>,
+    monitor: Option<EventMonitor>,
     documents: HashMap<TargetKey, String>,
     last_snapshot: HashMap<TargetKey, String>,
     next_snapshot: u64,
@@ -169,6 +192,7 @@ impl CefBackend {
         for key in removed {
             self.closing.insert(key);
             self.cancel_pending(key);
+            self.takeover.remove(&key);
             self.detach_surface(&key);
         }
     }
@@ -336,6 +360,7 @@ impl CefBackend {
     }
 
     pub fn shutdown(&mut self) {
+        self.remove_user_input_monitor();
         if self.runtime.is_none() {
             return;
         }
@@ -416,6 +441,14 @@ impl CefBackend {
             last_find: None,
             last_url: HashMap::new(),
             autotest_url: std::env::var("DOZER_CEF_AUTOTEST_URL").ok(),
+            autotest_user_input: std::env::var_os("DOZER_CEF_AUTOTEST_USER_INPUT").is_some(),
+            autotest_user_input_delay: std::env::var("DOZER_CEF_AUTOTEST_USER_INPUT")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .map(Duration::from_millis)
+                .unwrap_or(Duration::from_millis(3000)),
+            autotest_user_input_sent: false,
+            autotest_user_input_at: None,
             autotest_shot: std::env::var("DOZER_CEF_AUTOTEST_SHOT")
                 .ok()
                 .map(PathBuf::from),
@@ -429,6 +462,10 @@ impl CefBackend {
             pending_native: HashMap::new(),
             pending_native_ax: HashMap::new(),
             pending_native_input: HashMap::new(),
+            takeover: HashMap::new(),
+            user_input: Arc::new(Mutex::new(UserInputSignal::default())),
+            user_input_seen: HashMap::new(),
+            monitor: None,
             documents: HashMap::new(),
             last_snapshot: HashMap::new(),
             next_snapshot: 0,
@@ -465,13 +502,13 @@ impl CefBackend {
                 dozer_core::log_error!(super::LOG, "CEF 初始化失败: {error}");
             }
         }
-        let Some(runtime) = self.runtime.as_ref() else {
-            return Ok(());
-        };
-
         // Create at most one target per frame: CEF creation is serialized and the
         // harness must keep mapping deterministic until multi-create is verified.
         let parent = parent_view(window)?;
+        self.ensure_user_input_monitor(parent);
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Ok(());
+        };
         if !runtime.pending_creation() {
             for spec in specs {
                 let key = TargetKey {
@@ -603,6 +640,10 @@ impl CefBackend {
             let _ = runtime.set_hidden(identity, !visible);
             if !visible && self.visible.remove(key) {
                 let _ = runtime.set_focus(identity, false);
+                let mut signal = self.user_input.lock().unwrap();
+                if signal.focus == Some(*key) {
+                    signal.focus = None;
+                }
             } else if visible {
                 self.visible.insert(*key);
             }
@@ -613,6 +654,7 @@ impl CefBackend {
                 }
             }
         }
+        self.refresh_user_input_views();
         if rect_changed {
             for (key, identity) in &self.targets {
                 if key.context == context {
@@ -632,6 +674,7 @@ impl CefBackend {
             self.last_scale = scale;
         }
         self.poll();
+        self.maybe_autotest_user_input();
         Ok(())
     }
 
@@ -673,6 +716,7 @@ impl CefBackend {
     }
 
     pub fn poll(&mut self) {
+        self.drain_user_input();
         let (events, results) = {
             let Some(runtime) = self.runtime.as_ref() else {
                 return;
@@ -711,6 +755,14 @@ impl CefBackend {
             if let Some(pending) = self.pending_input.remove(&id) {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
+                }
+                if let Some(key) = self
+                    .targets
+                    .iter()
+                    .find(|(_, identity)| **identity == pending.identity)
+                    .map(|(key, _)| *key)
+                {
+                    self.takeover.entry(key).or_default().agent_finished();
                 }
                 let _ = self.proxy.send_event(Message::BrowserCommandCompleted(
                     browser_use::BrowserOutcome::error(
@@ -889,7 +941,15 @@ impl CefBackend {
         if result.method.as_deref() == Some("Runtime.evaluate")
             && let Some(pending) = self.pending_input.remove(&result.id)
         {
+            let key = self
+                .targets
+                .iter()
+                .find(|(_, identity)| **identity == pending.identity)
+                .map(|(key, _)| *key);
             let outcome = self.finish_input(&pending, &result.body);
+            if let Some(key) = key {
+                self.takeover.entry(key).or_default().agent_finished();
+            }
             let _ = self
                 .proxy
                 .send_event(Message::BrowserCommandCompleted(outcome));
@@ -1184,7 +1244,205 @@ impl CefBackend {
         let Some(identity) = self.targets.get(&TargetKey { context, tab }) else {
             return false;
         };
-        runtime.set_focus(identity, true).is_ok()
+        let ok = runtime.set_focus(identity, true).is_ok();
+        if ok {
+            self.user_input.lock().unwrap().focus = Some(TargetKey { context, tab });
+        }
+        ok
+    }
+
+    fn ensure_user_input_monitor(&mut self, parent: usize) {
+        self.user_input.lock().unwrap().parent = parent;
+        if self.monitor.is_some() {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.monitor = install_event_monitor(Arc::clone(&self.user_input));
+        }
+    }
+
+    fn refresh_user_input_views(&self) {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let views: Vec<(usize, TargetKey)> = self
+            .visible
+            .iter()
+            .filter_map(|key| {
+                let identity = self.targets.get(key)?;
+                let handle = runtime.view_handle(&identity.target).ok()?;
+                (handle != 0).then_some((handle, *key))
+            })
+            .collect();
+        self.user_input.lock().unwrap().views = views;
+    }
+
+    fn drain_user_input(&mut self) {
+        let updates: Vec<(TargetKey, u64)> = {
+            let signal = self.user_input.lock().unwrap();
+            signal.seq.iter().map(|(key, seq)| (*key, *seq)).collect()
+        };
+        for (key, seq) in updates {
+            let seen = self.user_input_seen.entry(key).or_insert(0);
+            if seq > *seen {
+                *seen = seq;
+                self.note_user_input(key);
+            }
+        }
+    }
+
+    /// Real input reached the page. Cancel unexecuted writes and require a
+    /// fresh observation before the agent may write again.
+    fn note_user_input(&mut self, key: TargetKey) {
+        let interrupted = self.takeover.entry(key).or_default().user_input();
+        dozer_core::log_info!(
+            super::LOG,
+            "CEF user takeover: tab={} ctx={:?} interrupted={interrupted} state={:?}",
+            key.tab,
+            key.context,
+            self.takeover.get(&key).map(|tracker| tracker.state())
+        );
+        let native_ids: Vec<i32> = self
+            .pending_native_input
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in native_ids {
+            if let Some(pending) = self.pending_native_input.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::UserInterrupted,
+                        "The person took over the page; observe again before writing",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
+        let legacy_ids: Vec<i32> = self
+            .pending_input
+            .iter()
+            .filter(|(_, pending)| {
+                pending.command.tab_id == Some(key.tab)
+                    && key.context.project_id == Some(pending.command.project_id)
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        for id in legacy_ids {
+            if let Some(pending) = self.pending_input.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let _ = self.proxy.send_event(Message::BrowserCommandCompleted(
+                    browser_use::BrowserOutcome::error(
+                        &pending.command,
+                        "user_interrupted",
+                        "The person took over the page; observe again before writing",
+                    ),
+                ));
+            }
+        }
+    }
+
+    /// Isolated acceptance only: deliver one real AppKit mouse-down through
+    /// `NSApplication.sendEvent` so the local monitor sees a user event. Never
+    /// enabled in normal runs (env-gated).
+    fn maybe_autotest_user_input(&mut self) {
+        if !self.autotest_user_input || self.autotest_user_input_sent {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::{
+                NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView,
+            };
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let views = self.user_input.lock().unwrap().views.clone();
+            let ready = views
+                .iter()
+                .any(|(_, key)| self.documents.contains_key(key));
+            if !ready {
+                return;
+            }
+            let at = *self
+                .autotest_user_input_at
+                .get_or_insert_with(|| Instant::now() + self.autotest_user_input_delay);
+            if Instant::now() < at {
+                return;
+            }
+            for (handle, _) in views {
+                if handle == 0 {
+                    continue;
+                }
+                let view = unsafe { &*(handle as *const NSView) };
+                let Some(window) = view.window() else {
+                    continue;
+                };
+                let bounds = view.bounds();
+                let center = objc2_foundation::NSPoint::new(
+                    bounds.size.width / 2.0,
+                    bounds.size.height / 2.0,
+                );
+                let location = view.convertPoint_toView(center, None);
+                let event = unsafe {
+                    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                        NSEventType::LeftMouseDown,
+                        location,
+                        NSEventModifierFlags::empty(),
+                        0.0,
+                        window.windowNumber(),
+                        None,
+                        1,
+                        1,
+                        0.0,
+                    )
+                };
+                let Some(event) = event else {
+                    continue;
+                };
+                unsafe {
+                    NSApplication::sharedApplication(mtm).sendEvent(&event);
+                    let up = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                        NSEventType::LeftMouseUp,
+                        location,
+                        NSEventModifierFlags::empty(),
+                        0.0,
+                        window.windowNumber(),
+                        None,
+                        1,
+                        1,
+                        0.0,
+                    );
+                    if let Some(up) = up {
+                        NSApplication::sharedApplication(mtm).sendEvent(&up);
+                    }
+                }
+                self.autotest_user_input_sent = true;
+                dozer_core::log_info!(
+                    super::LOG,
+                    "CEF autotest user input: synthetic NSEvent click"
+                );
+                break;
+            }
+        }
+    }
+
+    fn remove_user_input_monitor(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(monitor) = self.monitor.take() {
+            if objc2::MainThreadMarker::new().is_some() {
+                unsafe { objc2_app_kit::NSEvent::removeMonitor(&monitor) };
+            }
+        }
     }
 
     pub fn find(&mut self, tab: usize, query: &str, backwards: bool) -> bool {
@@ -1343,6 +1601,16 @@ impl CefBackend {
                 "Page target is being created; observe again after it settles",
             );
         };
+        if self
+            .takeover
+            .get(&key)
+            .is_some_and(|tracker| tracker.can_write().is_err())
+        {
+            return error(
+                "user_interrupted",
+                "The person is using this page; observe again before writing",
+            );
+        }
         let Some(script) =
             browser_use::input_prepare_script(&command.action, command.expires_at_ms)
         else {
@@ -1360,6 +1628,12 @@ impl CefBackend {
             return error(
                 "page_not_ready",
                 "Page is navigating; observe again after it settles",
+            );
+        }
+        if !self.takeover.entry(key).or_default().agent_started() {
+            return error(
+                "user_interrupted",
+                "The person is using this page; observe again before writing",
             );
         }
         let params = serde_json::json!({
@@ -1385,7 +1659,10 @@ impl CefBackend {
                 );
                 None
             }
-            Err(error_value) => error("browser_unavailable", &error_value.to_string()),
+            Err(error_value) => {
+                self.takeover.entry(key).or_default().agent_finished();
+                error("browser_unavailable", &error_value.to_string())
+            }
         }
     }
 
@@ -1869,6 +2146,13 @@ impl CefBackend {
                     continue;
                 }
                 let info = live.iter().find(|target| target.identity == *identity);
+                let takeover_state = self
+                    .takeover
+                    .get(&key)
+                    .map(|tracker| tracker.state().code().to_owned())
+                    .unwrap_or_else(|| {
+                        browser_use::takeover::TakeoverState::Idle.code().to_owned()
+                    });
                 tabs.push(browser_use::v2::TabInfoV2 {
                     tab_id: format!("tab-{}", key.tab),
                     target: browser_use::v2::TargetRef {
@@ -1878,6 +2162,7 @@ impl CefBackend {
                     url: info.map(|target| target.url.clone()).unwrap_or_default(),
                     title: info.map(|target| target.title.clone()).unwrap_or_default(),
                     active: info.map(|target| target.active).unwrap_or(false),
+                    state: takeover_state,
                 });
             }
             tabs.sort_by(|left, right| left.tab_id.cmp(&right.tab_id));
@@ -2182,11 +2467,12 @@ impl CefBackend {
     }
 
     fn finish_native_ax(
-        &self,
+        &mut self,
         pending: PendingNativeAx,
         body: &str,
     ) -> browser_use::v2::BrowserResultV2 {
         let mut observation = pending.observation;
+        self.takeover.entry(pending.key).or_default().observed();
         if Instant::now() < pending.deadline {
             match browser_use::ax::decode_ax_tree(body, browser_use::ax::MAX_AX_NODES) {
                 Ok(nodes) => observation.accessibility = nodes,
@@ -2320,6 +2606,21 @@ impl CefBackend {
             }
             _ => {}
         }
+        {
+            let tracker = self.takeover.entry(key).or_default();
+            if tracker.can_write().is_err() {
+                return fail(
+                    ErrorClassV2::UserInterrupted,
+                    "The person is using this page; observe again before writing",
+                );
+            }
+            if !tracker.agent_started() {
+                return fail(
+                    ErrorClassV2::UserInterrupted,
+                    "The person is using this page; observe again before writing",
+                );
+            }
+        }
         let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
         let intent = matches!(input, NativeInputAction::Fill(_)).then_some("fill");
         let script =
@@ -2356,6 +2657,7 @@ impl CefBackend {
             }
             Err(error) => {
                 dozer_core::log_error!(super::LOG, "CEF v2 input dispatch failed: {error}");
+                self.takeover.entry(key).or_default().agent_finished();
                 fail(
                     ErrorClassV2::ProviderUnavailable,
                     "Could not dispatch the input",
@@ -2365,8 +2667,21 @@ impl CefBackend {
     }
 
     fn finish_native_input(
-        &self,
+        &mut self,
         pending: PendingNativeInput,
+        body: &str,
+    ) -> browser_use::v2::BrowserResultV2 {
+        let key = pending.key;
+        let result = self.finish_native_input_inner(&pending, body);
+        // A takeover that happened while the write was in flight must not be
+        // cleared by the agent finishing.
+        self.takeover.entry(key).or_default().agent_finished();
+        result
+    }
+
+    fn finish_native_input_inner(
+        &self,
+        pending: &PendingNativeInput,
         body: &str,
     ) -> browser_use::v2::BrowserResultV2 {
         use browser_use::v2::{BrowserResultV2, ErrorClassV2, OperationStateV2};
@@ -2455,8 +2770,8 @@ impl CefBackend {
             request_id: pending.request.request_id.clone(),
             operation_id: Some(operation_id),
             status: OperationStateV2::Completed,
-            target: Some(pending.target),
-            document_id: Some(pending.document_id),
+            target: Some(pending.target.clone()),
+            document_id: Some(pending.document_id.clone()),
             observation: None,
             tabs: None,
             error: None,
@@ -2771,6 +3086,80 @@ fn evaluate_payload(body: &str) -> Result<String, EvaluateError> {
         }
         _ => Err(invalid("CEF evaluate returned no serializable value")),
     }
+}
+
+/// Install an AppKit local monitor that records real user input inside the
+/// visible CEF views. CDP/provider input never passes through this monitor.
+#[cfg(target_os = "macos")]
+fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMonitor> {
+    use block2::RcBlock;
+    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSView};
+    use std::ptr::NonNull;
+
+    MainThreadMarker::new()?;
+    let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        let raw = event.as_ptr();
+        unsafe {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return raw;
+            };
+            let event = event.as_ref();
+            let kind = event.r#type();
+            let is_key = kind == NSEventType::KeyDown || kind == NSEventType::FlagsChanged;
+            let is_mouse = kind == NSEventType::LeftMouseDown
+                || kind == NSEventType::RightMouseDown
+                || kind == NSEventType::OtherMouseDown
+                || kind == NSEventType::ScrollWheel;
+            if !is_key && !is_mouse {
+                return raw;
+            }
+            let Some(window) = event.window(mtm) else {
+                return raw;
+            };
+            let window_ptr = Retained::as_ptr(&window) as usize;
+            let (views, focus) = {
+                let signal = signal.lock().unwrap();
+                (signal.views.clone(), signal.focus)
+            };
+            let key = if is_key {
+                focus
+            } else {
+                let point = event.locationInWindow();
+                views.into_iter().find_map(|(handle, key)| {
+                    if handle == 0 {
+                        return None;
+                    }
+                    let view = &*(handle as *const NSView);
+                    if view.isHiddenOrHasHiddenAncestor() {
+                        return None;
+                    }
+                    if view.window().map(|w| Retained::as_ptr(&w) as usize) != Some(window_ptr) {
+                        return None;
+                    }
+                    let point = view.convertPoint_fromView(point, None);
+                    let bounds = view.bounds();
+                    (point.x >= bounds.origin.x
+                        && point.x <= bounds.origin.x + bounds.size.width
+                        && point.y >= bounds.origin.y
+                        && point.y <= bounds.origin.y + bounds.size.height)
+                        .then_some(key)
+                })
+            };
+            if let Some(key) = key {
+                *signal.lock().unwrap().seq.entry(key).or_insert(0) += 1;
+            }
+        }
+        raw
+    });
+    let mask = NSEventMask::LeftMouseDown
+        | NSEventMask::RightMouseDown
+        | NSEventMask::OtherMouseDown
+        | NSEventMask::ScrollWheel
+        | NSEventMask::KeyDown
+        | NSEventMask::FlagsChanged;
+    unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) }
 }
 
 #[cfg(target_os = "macos")]

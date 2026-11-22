@@ -11,6 +11,7 @@ pub mod ax;
 pub mod legacy;
 pub mod locate;
 pub mod observe;
+pub mod takeover;
 pub mod v2;
 
 #[doc(hidden)]
