@@ -41,7 +41,9 @@ pub use dozer_panel_browser::{
 };
 
 /// 状态机 / 消息 / `update` / 收藏夹逻辑已搬进共享库,这里重新导出,`app/` 里的调用点不动。
-pub use dozer_panel_browser::{Message, NavAction, State, request_bookmarks_refresh, update};
+pub use dozer_panel_browser::{
+    AgentState, Message, NavAction, State, request_bookmarks_refresh, update,
+};
 
 /// 视图(页签栏 / 地址栏 / 收藏夹侧栏)在共享库里,经 `BrowserDisplay` 取产品展示。
 pub use dozer_panel_browser::view;

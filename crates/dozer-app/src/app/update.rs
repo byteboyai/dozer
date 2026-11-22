@@ -870,6 +870,23 @@ impl App {
                 );
             }
             #[cfg(feature = "cef-browser")]
+            Message::BrowserTakeover(event) => {
+                use dozer_core::browser_use::takeover::TakeoverState;
+                let state = match event.state {
+                    TakeoverState::Idle => browser::AgentState::Idle,
+                    TakeoverState::AgentOperating => browser::AgentState::Operating,
+                    TakeoverState::AwaitingUser => browser::AgentState::AwaitingUser,
+                    TakeoverState::UserTakingOver => browser::AgentState::UserTakingOver,
+                };
+                if event.context.home {
+                    self.home_browser.set_agent_state(event.tab, state);
+                } else if let Some(project) = event.context.project_id {
+                    self.with_project(project, |ws, _| {
+                        ws.browser.set_agent_state(event.tab, state);
+                    });
+                }
+            }
+            #[cfg(feature = "cef-browser")]
             Message::BrowserCefEvent(event) => {
                 use crate::browser_native::CefPageUpdate;
                 let msg = match event.page {

@@ -2721,6 +2721,13 @@ impl Runner {
                     browser_native.nav(id, action);
                 }
             }
+            // 面板的"交还 Agent":只清接管标记并让适配器回送新状态;写命令
+            // 仍需下一次观察解锁(见 `CefBackend::resume_agent`)。
+            Message::Browser(crate::extensions::browser::Message::ResumeAgent) => {
+                if let Some(id) = app.active_browser_webview_id() {
+                    browser_native.resume_agent(id);
+                }
+            }
             // ⌘F 页内查找:注入 JS 已在页面(含 shadow DOM)里找到并聚焦了
             // 自带搜索框。这里只需把该 webview 设为 first responder——JS 的
             // `focus()` 只把 DOM 焦点移过去,WKWebView 本身不是 first

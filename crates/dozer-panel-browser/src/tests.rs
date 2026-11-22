@@ -175,6 +175,7 @@ async fn update_title_loaded_applies_html_title() {
         addr_select_all_pending: false,
         find: None,
         find_requests: Vec::new(),
+        agent_states: Default::default(),
     };
     let id = state.tabs.open_url("https://example.com".into());
     let handle = tokio::runtime::Handle::current();
@@ -363,6 +364,7 @@ async fn update_bookmark_add_without_active_tab_is_noop() {
         addr_select_all_pending: false,
         find: None,
         find_requests: Vec::new(),
+        agent_states: HashMap::new(),
     };
     let handle = tokio::runtime::Handle::current();
     let service = service_for_test();
@@ -1087,4 +1089,20 @@ async fn find_messages_drive_the_find_bar_and_its_host_requests() {
     send(&mut state, Message::FindClose);
     assert!(!state.find_open());
     assert_eq!(state.take_find_requests(), vec![FindRequest::Clear]);
+}
+
+#[test]
+fn agent_state_follows_stable_tab_ids_and_is_pruned_on_close() {
+    use crate::AgentState;
+    let mut state = State::default();
+    let first = state.tabs.tabs()[0].id;
+    let second = state.open_browser_tab("https://example.com".into());
+    state.set_agent_state(first, AgentState::UserTakingOver);
+    state.set_agent_state(second, AgentState::AwaitingUser);
+    assert_eq!(state.agent_state(first), AgentState::UserTakingOver);
+    assert_eq!(state.agent_state(second), AgentState::AwaitingUser);
+
+    state.close_tab(0);
+    assert_eq!(state.agent_state(first), AgentState::Idle);
+    assert_eq!(state.agent_state(second), AgentState::AwaitingUser);
 }

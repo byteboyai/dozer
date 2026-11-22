@@ -32,6 +32,36 @@ impl TabHover {
     }
 }
 
+/// Agent 与用户对同一浏览器页签的占用状态(仅 UI 呈现;真正的写入门控在
+/// 宿主 CEF 适配器里)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AgentState {
+    #[default]
+    Idle,
+    /// Agent 有一个已接受的写操作在飞。
+    Operating,
+    /// 页面需要用户登录/验证码/系统 UI。
+    AwaitingUser,
+    /// 用户正在直接操作页面。
+    UserTakingOver,
+}
+
+impl AgentState {
+    pub const fn is_active(self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+
+    /// 面板提示文案键(英文兜底在视图层)。
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Idle => "",
+            Self::Operating => "agent.operating",
+            Self::AwaitingUser => "agent.awaiting_user",
+            Self::UserTakingOver => "agent.user_taking_over",
+        }
+    }
+}
+
 /// 浏览器面板的全部状态。挂在每个 `Workspace` 上(不像 Git Log 挂在
 /// `App` 上)——项目切换靠 `Workspace` 自身生命周期天然隔离,不需要
 /// 手动同步/清空逻辑。
@@ -58,6 +88,8 @@ pub struct State {
     pub(crate) find: Option<crate::find::FindState>,
     /// 宿主要对激活页签执行的查找动作(`take_find_requests` 取走)。
     pub(crate) find_requests: Vec<crate::find::FindRequest>,
+    /// 每个页签的 Agent 占用状态,键为稳定的 `BrowserTab::id`。
+    pub(crate) agent_states: HashMap<usize, AgentState>,
 }
 
 impl Default for State {
@@ -86,6 +118,7 @@ impl State {
             addr_select_all_pending: false,
             find: None,
             find_requests: Vec::new(),
+            agent_states: HashMap::new(),
         };
         s.tabs.open_url(url.to_string());
         s
@@ -306,8 +339,25 @@ impl State {
 
     /// 关闭页签:关掉 `idx` 的同时丢弃它的 hover / tooltip 状态,并把更高序号页签的
     /// 按序号索引的状态整体前移一位(哨兵键不受影响)。
+    /// 当前页签的 Agent 占用状态。
+    pub fn agent_state(&self, tab_id: usize) -> AgentState {
+        self.agent_states.get(&tab_id).copied().unwrap_or_default()
+    }
+
+    /// 宿主收到控制权变化时调用;`Idle` 从表中移除。
+    pub fn set_agent_state(&mut self, tab_id: usize, state: AgentState) {
+        if state.is_active() {
+            self.agent_states.insert(tab_id, state);
+        } else {
+            self.agent_states.remove(&tab_id);
+        }
+    }
+
     pub fn close_tab(&mut self, idx: usize) {
         let old_len = self.tabs.tabs().len();
+        if let Some(tab) = self.tabs.tabs().get(idx) {
+            self.agent_states.remove(&tab.id);
+        }
         self.tabs.close(idx);
         if idx >= old_len {
             return;

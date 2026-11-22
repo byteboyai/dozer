@@ -3,7 +3,7 @@
 
 use crate::adapter::{BrowserDisplay, BrowserRegion, TabView, chrome_top_px};
 use crate::view::view;
-use crate::{State, Tabs};
+use crate::{AgentState, State, Tabs};
 use dozer_model::{BookmarkInfo, BookmarkScope};
 use iced_widget::core::{Border, Element, Length, Padding};
 use iced_widget::{Theme, button, text};
@@ -205,4 +205,28 @@ fn view_builds_with_suggestions_and_find_bar_together() {
         false,
     );
     assert_eq!(display.bookmarks_divider_calls.get(), 1);
+}
+
+#[test]
+fn view_builds_for_every_agent_state() {
+    let display = FakeDisplay::default();
+    let mut state = State::with_initial_url("https://a.com");
+    let tab = state.active_webview_id().expect("active tab");
+    for agent in [
+        AgentState::Idle,
+        AgentState::Operating,
+        AgentState::AwaitingUser,
+        AgentState::UserTakingOver,
+    ] {
+        state.set_agent_state(tab, agent);
+        let _el: Element<'_, crate::Message, Theme, Renderer> = view(
+            &display,
+            &state,
+            Some(7),
+            0.7,
+            Length::Fill,
+            Border::default(),
+            false,
+        );
+    }
 }

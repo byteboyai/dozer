@@ -17,5 +17,9 @@
   "find.no_match": "No matches",
   "find.prev": "Previous match",
   "find.next": "Next match",
-  "find.close": "Close find bar"
+  "find.close": "Close find bar",
+  "agent.operating": "Agent is operating",
+  "agent.awaiting_user": "Waiting for you to sign in or verify",
+  "agent.user_taking_over": "You are in control",
+  "agent.resume": "Hand back to Agent"
 }

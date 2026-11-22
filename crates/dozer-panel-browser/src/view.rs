@@ -429,20 +429,49 @@ pub fn view<'a>(
     // (弹加入/移出收藏夹菜单)。框高由按钮的方形尺寸撑起,文字垂直居中,
     // 视觉上按钮嵌在地址栏右侧。
     let content_h = byteui::theme::geometry::tab_button_size();
+    let active_tab_id = state
+        .tabs
+        .tabs()
+        .get(state.tabs.active_idx())
+        .map(|tab| tab.id);
+    let agent_state = active_tab_id
+        .map(|id| state.agent_state(id))
+        .unwrap_or_default();
+    let agent_chip: Option<El<'a>> = agent_state.is_active().then(|| {
+        let label = t(agent_state.key(), "Agent", locale);
+        if agent_state == crate::AgentState::Operating {
+            container(text(label).size(12)).padding([2, 6]).into()
+        } else {
+            let label = format!(
+                "{label} · {}",
+                t("agent.resume", "Hand back to Agent", locale)
+            );
+            button(text(label).size(12))
+                .padding([2, 6])
+                .on_press(Message::ResumeAgent)
+                .into()
+        }
+    });
+    let mut addr_items: Vec<El<'a>> = vec![
+        container(addr_input)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(iced_widget::core::alignment::Vertical::Center)
+            .align_x(iced_widget::core::alignment::Horizontal::Left)
+            .into(),
+    ];
+    addr_items.extend(agent_chip);
+    addr_items.push(
+        container(star_button(state, project_id, locale))
+            .height(Length::Fill)
+            .align_y(iced_widget::core::alignment::Vertical::Center)
+            .into(),
+    );
     let addr_box = container(
-        row![
-            container(addr_input)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_y(iced_widget::core::alignment::Vertical::Center)
-                .align_x(iced_widget::core::alignment::Horizontal::Left),
-            container(star_button(state, project_id, locale))
-                .height(Length::Fill)
-                .align_y(iced_widget::core::alignment::Vertical::Center),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fixed(content_h))
-        .align_y(iced_widget::core::alignment::Vertical::Center),
+        row(addr_items)
+            .width(Length::Fill)
+            .height(Length::Fixed(content_h))
+            .align_y(iced_widget::core::alignment::Vertical::Center),
     )
     .width(Length::Fill)
     .height(Length::Fixed(content_h + 4.0))

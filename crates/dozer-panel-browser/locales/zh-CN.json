@@ -17,5 +17,9 @@
   "find.no_match": "没有匹配",
   "find.prev": "上一个",
   "find.next": "下一个",
-  "find.close": "关闭查找条"
+  "find.close": "关闭查找条",
+  "agent.operating": "Agent 操作中",
+  "agent.awaiting_user": "等待你登录/验证",
+  "agent.user_taking_over": "你正在操作",
+  "agent.resume": "交还 Agent"
 }

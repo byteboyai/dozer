@@ -24,7 +24,7 @@ pub use find::{
     CaptureFindFocus, FindRequest, find_bar_extra_px, find_bar_height_px, find_field_id,
     take_find_focused,
 };
-pub use state::State;
+pub use state::{AgentState, State};
 pub use tabs::{BrowserTab, Tabs};
 pub use update::{Message, NavAction, request_bookmarks_refresh, update};
 pub use view::view;

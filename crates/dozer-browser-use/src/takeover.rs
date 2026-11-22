@@ -101,6 +101,13 @@ impl TakeoverTracker {
         self.reobserve = true;
     }
 
+    /// The person explicitly handed control back from the panel. The agent
+    /// still has to observe before writing (the page may have changed).
+    pub fn resume_by_user(&mut self) {
+        self.state = TakeoverState::Idle;
+        self.reobserve = true;
+    }
+
     /// A successful observation resumes the agent and clears the re-observe
     /// requirement. Read-only operations are always allowed.
     pub fn observed(&mut self) {
@@ -175,6 +182,18 @@ mod tests {
         assert_eq!(tracker.state(), TakeoverState::UserTakingOver);
         tracker.observed();
         assert_eq!(tracker.state(), TakeoverState::Idle);
+    }
+
+    #[test]
+    fn resume_by_user_still_requires_a_fresh_observe() {
+        let mut tracker = TakeoverTracker::default();
+        tracker.user_input();
+        tracker.resume_by_user();
+        assert_eq!(tracker.state(), TakeoverState::Idle);
+        assert!(tracker.reobserve_required());
+        assert_eq!(tracker.can_write(), Err(ErrorClassV2::UserInterrupted));
+        tracker.observed();
+        assert!(tracker.can_write().is_ok());
     }
 
     #[test]

@@ -13,7 +13,7 @@ mod automation;
 #[cfg(feature = "cef-browser")]
 mod cef;
 #[cfg(feature = "cef-browser")]
-pub use cef::{CefPageEvent, CefPageUpdate};
+pub use cef::{CefPageEvent, CefPageUpdate, CefTakeoverEvent};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -327,6 +327,14 @@ impl BrowserNative {
         {
             let _ = (tab, url);
         }
+    }
+
+    /// 面板"交还 Agent":清掉用户接管标记,但写命令仍需下一次观察解锁。
+    pub fn resume_agent(&mut self, tab: usize) {
+        #[cfg(feature = "cef-browser")]
+        self.cef.resume_agent(tab);
+        #[cfg(not(feature = "cef-browser"))]
+        let _ = tab;
     }
 
     /// 把键盘焦点给页签的 webview(`FocusIntent::Browser`)。返回有没有这个页签。主线程。

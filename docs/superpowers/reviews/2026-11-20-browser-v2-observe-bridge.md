@@ -205,3 +205,26 @@ legacy 工具路径）；无 click_count>1/右键、`replace=false`、iframe 内
 **未做/未验**：`AwaitingUser` 只有状态与接口，尚无登录/验证码/系统 UI 触发器；未做面板接管
 指示/恢复按钮；写命令在飞时被真实输入取消只有单元与代码路径证据，没有竞态 e2e；legacy 门控
 未单独实测；无硬件 CGEvent 输入、IME 与多窗口/全屏矩阵；G2 人工矩阵仍未通过。
+
+
+## 12. 等待用户与面板接管入口（2026-11-22，隔离实例 26/26）
+
+- 主 frame `NavigationReady` 后运行固定的只读探测脚本：可见 `input[type=password]` 或已知
+  reCAPTCHA/hCaptcha/Turnstile/Cloudflare 容器 → `awaiting_user`；只判断存在/可见，不读取
+  输入值，不注入用户脚本、不绕过验证。探测结果按 target 记在 `auth_challenges`。
+- 安全门：`awaiting_user` 时 agent 写命令返回 `user_interrupted`；**对登录页 observe 不会解锁**
+  （观察完成时若仍有 auth challenge 则保持等待）。离开密码页后下一次导航探测为无挑战，自动
+  清除并回到 `idle`；面板“交还 Agent”会清掉挑战标记并进入需重新观察的 idle。
+- 面板 UI：`dozer-panel-browser` 新增中立的 `AgentState`（Idle/Operating/AwaitingUser/
+  UserTakingOver），按稳定 `BrowserTab::id` 存储；地址栏内显示状态 chip，非 Operating 的接管
+  状态带“交还 Agent”按钮（`Message::ResumeAgent`）。`CefBackend` 的状态迁移经
+  `Message::BrowserTakeover` 回送，`window_events` 把按钮消息转成 `resume_agent`。
+- 隔离验收 **26/26**：在原有 21 项上新增——打开含密码框的 `login.html` 后
+  `browser_v2_targets` 返回 `awaiting_user`；写命令 `user_interrupted`；对该页 observe 后写
+  命令仍被拒；导航到 `logged-in.html` 后回到 `idle`，写命令恢复。证据层级：真实 CEF 引擎 +
+  App-MCP + AppKit 合成输入。
+
+**未做/未验**：面板 chip 与“交还”按钮没有视觉/点击 e2e——当前环境没有 Screen Recording 与
+Accessibility 权限（`screencapture` 失败；`orca get-app-state` 不暴露 iced 文本）；按钮路径只有
+编译与状态机/视图构建测试。CAPTCHA 识别是保守启发式（主文档 only，可能误报/漏报）；iframe/
+嵌套登录页、系统对话框/文件选择器、验证码交互、真实站点登录均未验；G2 人工矩阵仍未通过。
