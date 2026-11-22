@@ -249,3 +249,20 @@ Accessibility 权限（`screencapture` 失败；`orca get-app-state` 不暴露 i
 **未做/未验**：已存在但未打开/未加载的项目仍会等到 deadline（daemon 不知道 GUI 是否持有该
 project），未形成即时失败；“关闭项目/重启 GUI/在飞请求断开”没有 e2e；取消测试只覆盖读操作，
 未断言被取消写操作的最大副作用次数；GUI 换代/迟到回报的串项目检查仍待 T8。
+
+
+## 14. GUI 消失/项目不再轮询的即时失败（2026-11-22，隔离实例 35/35）
+
+- 根因：daemon 只把请求放进 pending，等 GUI 轮询/回报；GUI 崩溃或项目关闭后没人取走，
+  MCP 只能等到自己的 deadline（可达 30s）。
+- `BrowserV2Bus` 记录每个项目最后一次 `TakePendingBrowserV2` 的时间；新增 `reap(stale, min_age)`：
+  仍未派发、入队超过 min_age、且所属项目超过 stale 未被轮询的请求，直接以
+  `failed/project_unavailable`（"Browser provider is not polling this project"）结束并进入
+  完成缓存。daemon 启动一个 500ms tick、stale=2s、min_age=1.5s 的清理任务。
+- 隔离实测 **35/35**：杀掉 GUI 后发送带 30s deadline 的 TabList，约 2.5s 内返回
+  `project_unavailable`，不再挂到 deadline；此前 34 项全部保持通过。
+
+**未做/未验**：已派发（active）的请求无法回收，只能等 GUI 结果或 deadline（写操作仍可能是
+`unknown_after_dispatch`）；“关闭项目”和“GUI 崩溃”目前共用 `project_unavailable`，没有区分；
+GUI 重启后 target/generation 是否跨实例复用、旧 ref 是否误命中新实例仍未验（缺少 GUI 实例
+标识/lease）；重启 GUI 后的恢复路径没有 e2e。

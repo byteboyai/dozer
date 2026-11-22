@@ -53,8 +53,10 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   26/26。面板 chip/按钮无视觉/点击 e2e（环境无 Screen Recording/Accessibility），在飞写入取消
   的竞态 e2e 仍未做。2026-11-22 追加真实 UDS 压力：24 并发（修复 400ms 轮询饥饿，忙时
   25ms）、重复 request_id 只执行一次、取消/查询、未知项目即时 `project_unavailable`，隔离
-  34/34；已存在但未打开的项目仍等 deadline，GUI 重启/关闭项目/迟到回报未验。见
-  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md) §10–§13。
+  34/34；随后加 GUI 消失/项目不再轮询的即时失败（500ms 清理、stale 2s，约 2.5s 返回
+  `project_unavailable`），35/35。仍未验：已派发请求的回收、GUI 重启的实例身份/旧 ref、
+  关闭项目与 GUI 崩溃的区分。见
+  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md) §10–§14。
 
 - **T5 两片已落地（2026-11-20）**：`dozer-browser-use` 新增固定 v2 observe 脚本（可见正文、
   交互元素/role/name、open Shadow DOM、frame 清单、viewport、限制/截断）与宿主身份盖章解码，

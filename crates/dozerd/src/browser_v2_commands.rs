@@ -9,6 +9,7 @@ use dozer_core::browser_use::v2::{
 };
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 
 #[derive(Default)]
@@ -17,6 +18,7 @@ pub struct BrowserV2Bus(Mutex<State>);
 struct Pending {
     project_id: i64,
     request: BrowserRequestV2,
+    enqueued: Instant,
 }
 
 #[derive(Default)]
@@ -26,6 +28,9 @@ struct State {
     active: HashMap<i64, (String, BrowserRequestV2)>,
     /// Bounded terminal-result cache: idempotent retries and reconnect queries.
     completed: VecDeque<(String, i64, BrowserResultV2)>,
+    /// Last time the GUI polled a project. Used to fail requests promptly when
+    /// the GUI is gone or the project is no longer open.
+    last_polled: HashMap<i64, Instant>,
 }
 
 pub enum Enqueue {
@@ -63,13 +68,63 @@ impl BrowserV2Bus {
         state.pending.push_back(Pending {
             project_id,
             request,
+            enqueued: Instant::now(),
         });
         Ok(Enqueue::Wait(rx))
+    }
+
+    /// Fail pending requests whose project has not been polled by the GUI for
+    /// `stale_after`, once they are at least `min_age` old. This turns a dead
+    /// GUI or a closed project into a prompt `project_unavailable` instead of
+    /// waiting for the full request deadline.
+    pub fn reap(&self, stale_after: Duration, min_age: Duration) -> usize {
+        let mut state = self.0.lock().expect("browser v2 bus");
+        let now = Instant::now();
+        let doomed: Vec<(String, i64, BrowserRequestV2)> = state
+            .pending
+            .iter()
+            .filter(|pending| {
+                now.duration_since(pending.enqueued) >= min_age
+                    && state
+                        .last_polled
+                        .get(&pending.project_id)
+                        .is_none_or(|last| now.duration_since(*last) > stale_after)
+            })
+            .map(|pending| {
+                (
+                    request_id(&pending.request),
+                    pending.project_id,
+                    pending.request.clone(),
+                )
+            })
+            .collect();
+        for (id, project, request) in &doomed {
+            let result = BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                BrowserErrorV2::new(
+                    ErrorClassV2::ProjectUnavailable,
+                    "Browser provider is not polling this project",
+                ),
+            );
+            if let Some(tx) = state.waiters.remove(id) {
+                let _ = tx.send(result.clone());
+            }
+            state
+                .pending
+                .retain(|pending| request_id(&pending.request) != *id);
+            state.completed.push_front((id.clone(), *project, result));
+            while state.completed.len() > COMPLETED_LIMIT {
+                state.completed.pop_back();
+            }
+        }
+        doomed.len()
     }
 
     /// Hand the oldest non-expired request for this project to the GUI.
     pub fn take(&self, project_id: i64) -> Vec<BrowserRequestV2> {
         let mut state = self.0.lock().expect("browser v2 bus");
+        state.last_polled.insert(project_id, Instant::now());
         if state.active.contains_key(&project_id) {
             return Vec::new();
         }
@@ -249,6 +304,29 @@ mod tests {
             expected_document: None,
             limits: None,
         }
+    }
+
+    #[test]
+    fn pending_for_an_unpolled_project_fails_promptly() {
+        let bus = BrowserV2Bus::default();
+        let deadline = now_ms() + 60_000;
+        let _ = bus.enqueue(request("orphan", deadline), 1).unwrap();
+        assert_eq!(bus.reap(Duration::ZERO, Duration::ZERO), 1);
+        let result = bus.query(1, "orphan").expect("terminal result");
+        assert_eq!(result.status, OperationStateV2::Failed);
+        assert_eq!(
+            result.error.expect("error").class,
+            ErrorClassV2::ProjectUnavailable
+        );
+    }
+
+    #[test]
+    fn polled_project_is_not_reaped() {
+        let bus = BrowserV2Bus::default();
+        let deadline = now_ms() + 60_000;
+        let _ = bus.take(1);
+        let _ = bus.enqueue(request("live", deadline), 1).unwrap();
+        assert_eq!(bus.reap(Duration::from_secs(5), Duration::ZERO), 0);
     }
 
     fn result(id: &str) -> BrowserResultV2 {

@@ -530,6 +530,21 @@ pub async fn serve_with_startup(
     let preview_commands = Arc::new(crate::preview_commands::PreviewCommandBus::new());
     let browser_commands = Arc::new(crate::browser_commands::BrowserCommandBus::default());
     let browser_v2 = Arc::new(crate::browser_v2_commands::BrowserV2Bus::default());
+    {
+        // A GUI crash or a closed project must not leave MCP requests hanging
+        // until their deadline. The GUI polls open projects continuously; a
+        // project not polled for a couple of seconds is no longer addressable.
+        let bus = browser_v2.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                bus.reap(
+                    std::time::Duration::from_secs(2),
+                    std::time::Duration::from_millis(1500),
+                );
+            }
+        });
+    }
     // 清扫是同步阻塞 IO(遍历目录+读文件),挪到阻塞线程池执行,不卡住
     // 当前 executor 线程——`serve()` 起监听前先等它跑完,保证不会跟紧接着
     // 写的新锁文件产生"锁文件刚写就被当陈旧清掉"的竞态。
