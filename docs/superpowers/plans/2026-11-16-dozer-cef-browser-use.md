@@ -51,8 +51,10 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   21/21（合成 AppKit 事件；无硬件输入/Accessibility 权限）。随后补 `AwaitingUser`：密码/CAPTCHA
   只读探测、登录页 observe 不解锁、离页自动清除，以及面板状态 chip + “交还 Agent”按钮；隔离
   26/26。面板 chip/按钮无视觉/点击 e2e（环境无 Screen Recording/Accessibility），在飞写入取消
-  的竞态 e2e 仍未做。见
-  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md) §10–§12。
+  的竞态 e2e 仍未做。2026-11-22 追加真实 UDS 压力：24 并发（修复 400ms 轮询饥饿，忙时
+  25ms）、重复 request_id 只执行一次、取消/查询、未知项目即时 `project_unavailable`，隔离
+  34/34；已存在但未打开的项目仍等 deadline，GUI 重启/关闭项目/迟到回报未验。见
+  [T7 首片记录](../reviews/2026-11-20-browser-v2-observe-bridge.md) §10–§13。
 
 - **T5 两片已落地（2026-11-20）**：`dozer-browser-use` 新增固定 v2 observe 脚本（可见正文、
   交互元素/role/name、open Shadow DOM、frame 清单、viewport、限制/截断）与宿主身份盖章解码，
