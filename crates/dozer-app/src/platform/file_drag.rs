@@ -116,7 +116,7 @@ pub(crate) fn install_file_drag_position_tracker(window: &std::sync::Arc<winit::
         {
             let view: &NSView = unsafe { &*view_ptr };
             let local: NSPoint = view.convertPoint_fromView(loc, None);
-            dozer_core::log_debug!(LOG,
+            dozer_core::log_info!(LOG,
                 raw_x = loc.x,
                 raw_y = loc.y,
                 local_x = local.x,

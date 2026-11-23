@@ -1093,7 +1093,7 @@ impl App {
         let rows = ws.files.visible_tree_rows();
         let scroll = ws.files.tree_scroll();
         let hit = files::tree_drop_target(x, y, bounds, scroll, &rows);
-        dozer_core::log_debug!(
+        dozer_core::log_info!(
             LOG,
             x,
             y,
