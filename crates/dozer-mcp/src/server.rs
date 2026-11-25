@@ -148,6 +148,29 @@ pub struct BrowserV2TargetParams {
     pub generation: Option<u64>,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2ScreenshotParams {
+    /// Target from browser_v2_targets; omit to use the active tab.
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+    /// `viewport` (default) or `full_page`. `element` is not wired yet.
+    #[serde(default)]
+    pub capture: Option<dozer_core::browser_use::v2::CaptureKindV2>,
+    /// `png` (default; best for reading page text) or `jpeg`.
+    #[serde(default)]
+    pub format: Option<dozer_core::browser_use::v2::CaptureFormatV2>,
+    /// JPEG only, 1..=100. Rejected for PNG rather than silently ignored.
+    #[serde(default)]
+    pub quality: Option<u8>,
+    /// Lower the 8 MiB product cap for this call. `clamped()` means it can never
+    /// raise it, so a small-context agent can ask for a cheaper capture.
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
+}
+
 #[tool_router(vis = "pub")]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
@@ -402,6 +425,110 @@ impl DozerMcpServer {
             serde_json::to_value(result)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?,
         ))
+    }
+
+    #[tool(
+        description = "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page；element 尚未接通。截图是只读操作，不会因用户接管被拒。"
+    )]
+    pub async fn browser_v2_screenshot(
+        &self,
+        Parameters(p): Parameters<BrowserV2ScreenshotParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use base64::Engine as _;
+        use dozer_core::browser_use::v2::{
+            ActionV2, CAPTURE_TIMEOUT_MS, CaptureFormatV2, CaptureKindV2, LimitsV2,
+            OperationStateV2, READ_TIMEOUT_MS,
+        };
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // `validate` refuses a Screenshot without a target ref, so this is not
+        // optional: it is what keeps the capture pinned to a known tab.
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+
+        let capture = p.capture.unwrap_or(CaptureKindV2::Viewport);
+        let format = p.format.unwrap_or_default();
+        if format == CaptureFormatV2::Png && p.quality.is_some() {
+            return Err(McpError::invalid_params(
+                "quality applies to jpeg captures only",
+                None,
+            ));
+        }
+        // A full-page capture resizes the widget and waits on a compositor
+        // readback, which the read timeout is too tight for.
+        let timeout_ms = match capture {
+            CaptureKindV2::FullPage => CAPTURE_TIMEOUT_MS,
+            _ => READ_TIMEOUT_MS,
+        };
+        let limits = p.max_bytes.map(|max_bytes| {
+            LimitsV2 {
+                screenshot_bytes: max_bytes,
+                ..LimitsV2::default()
+            }
+            .clamped()
+        });
+        let request = v2_request_with(
+            project_id,
+            ActionV2::Screenshot {
+                capture,
+                target: None,
+                format: p.format,
+                quality: p.quality,
+            },
+            Some(target),
+            timeout_ms,
+            limits,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let metadata = serde_json::to_value(&result)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // A tool-level browser failure (over budget, page not ready, tab closed)
+        // stays a successful MCP call carrying the typed error, so the agent can
+        // read `error.class` and react. Only transport faults become -32603.
+        let Some(captured) = result.capture.clone() else {
+            let mut out = CallToolResult::structured(metadata);
+            out.is_error = Some(true);
+            return Ok(out);
+        };
+        if result.status != OperationStateV2::Completed {
+            let mut out = CallToolResult::structured(metadata);
+            out.is_error = Some(true);
+            return Ok(out);
+        }
+
+        let root = dozer_core::browser_use::v2::artifacts_root(&dozer_core::paths::state_dir());
+        let bytes = read_capture_artifact(&root, &captured.artifact, captured.bytes)?;
+        let image = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let dimensions = match (captured.width, captured.height) {
+            (Some(width), Some(height)) => format!("{width}x{height} "),
+            _ => String::new(),
+        };
+        let summary = format!(
+            "Captured {:?} {}{} {} bytes (artifact {})",
+            captured.kind,
+            dimensions,
+            captured.mime,
+            bytes.len(),
+            captured.artifact
+        );
+        let mut out = CallToolResult::structured(metadata);
+        // `structured()` seeds content[0] with the metadata JSON as a text block.
+        // Replace it rather than appending: clients render content in order and
+        // some only ever look at content[0], which would show the agent a JSON
+        // blob where it expected the picture.
+        out.content = vec![
+            rmcp::model::ContentBlock::text(summary),
+            rmcp::model::ContentBlock::image(image, captured.mime.clone()),
+        ];
+        Ok(out)
     }
 
     async fn resolve_v2_target(
@@ -988,8 +1115,23 @@ fn v2_request(
     action: dozer_core::browser_use::v2::ActionV2,
     target: Option<dozer_core::browser_use::v2::TargetRef>,
 ) -> Result<dozer_core::browser_use::v2::BrowserRequestV2, McpError> {
+    use dozer_core::browser_use::v2::READ_TIMEOUT_MS;
+    v2_request_with(project_id, action, target, READ_TIMEOUT_MS, None)
+}
+
+/// [`v2_request`] with an explicit deadline and budget. A caller that needs a
+/// longer deadline than a read (a full-page capture) or a tighter byte budget
+/// than the product cap uses this; `limits` is clamped downstream, so it can
+/// only ever lower a cap.
+fn v2_request_with(
+    project_id: i64,
+    action: dozer_core::browser_use::v2::ActionV2,
+    target: Option<dozer_core::browser_use::v2::TargetRef>,
+    timeout_ms: u64,
+    limits: Option<dozer_core::browser_use::v2::LimitsV2>,
+) -> Result<dozer_core::browser_use::v2::BrowserRequestV2, McpError> {
     use dozer_core::browser_use::v2::{
-        BrowserRequestV2, ProjectKey, READ_TIMEOUT_MS, RequestId, SCHEMA_VERSION, Scope,
+        BrowserRequestV2, ProjectKey, RequestId, SCHEMA_VERSION, Scope,
     };
     Ok(BrowserRequestV2 {
         schema_version: SCHEMA_VERSION,
@@ -1001,10 +1143,50 @@ fn v2_request(
         },
         target,
         action,
-        deadline_ms: dozer_core::browser_use::now_ms() + READ_TIMEOUT_MS,
+        deadline_ms: dozer_core::browser_use::now_ms() + timeout_ms,
         expected_document: None,
-        limits: None,
+        limits,
     })
+}
+
+/// Read a capture artifact by its wire-relative id (e.g. `screenshots/x.png`).
+///
+/// The root is derived here from the product state dir, never taken from the
+/// wire, and the id is opened through a sandboxed root: absolute paths, `..` and
+/// symlinked components are all refused, and a FIFO cannot block this process.
+/// `max_bytes` is the length the GUI reported, so a file that grew or was
+/// swapped on disk is caught before it is base64-encoded.
+///
+/// `pub` for the same reason as [`DozerMcpServer::fetch_context_for_test`]:
+/// `tests/*.rs` links the lib target without `cfg(test)`, so a private or
+/// test-only item would be invisible to the integration tests that pin the
+/// rejection cases below.
+pub fn read_capture_artifact(
+    root: &std::path::Path,
+    id: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, McpError> {
+    use dozer_file_io::{FileError, ProjectRoot};
+    let over_budget = |error: FileError| match error {
+        FileError::Limit(_) => McpError::internal_error(
+            "Capture artifact exceeds the byte budget; capture again",
+            None,
+        ),
+        other => McpError::internal_error(other.to_string(), None),
+    };
+    let opened = ProjectRoot::open(root)
+        .and_then(|root| root.open_file(id))
+        .map_err(|error| match error {
+            FileError::NotFound => McpError::internal_error(
+                "Capture artifact is no longer available (it may have been swept); capture again",
+                None,
+            ),
+            FileError::PathEscape | FileError::SymlinkRejected | FileError::UnsupportedFile(_) => {
+                McpError::invalid_params("Rejected capture artifact reference", None)
+            }
+            other => over_budget(other),
+        })?;
+    opened.read_limited(max_bytes).map_err(over_budget)
 }
 
 /// 按产品运行 `serve`。`session_id` 缺失且存在别的已知产品的会话变量时

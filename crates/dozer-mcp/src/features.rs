@@ -55,6 +55,7 @@ impl McpFeatures {
                 "browser_v2_cancel",
                 "browser_v2_click",
                 "browser_v2_fill",
+                "browser_v2_screenshot",
             ]);
         }
         names

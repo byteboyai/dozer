@@ -198,6 +198,97 @@
     }
   },
   {
+    "name": "browser_v2_screenshot",
+    "description": "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page；element 尚未接通。截图是只读操作，不会因用户接管被拒。",
+    "inputSchema": {
+      "$defs": {
+        "CaptureFormatV2": {
+          "description": "Wire image encoding for a capture. PNG is the default: JPEG ringing degrades\nsmall page text, which is what an agent reads a screenshot for.",
+          "enum": [
+            "png",
+            "jpeg"
+          ],
+          "type": "string"
+        },
+        "CaptureKindV2": {
+          "enum": [
+            "viewport",
+            "full_page",
+            "element"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureKindV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`viewport` (default) or `full_page`. `element` is not wired yet."
+        },
+        "format": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureFormatV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`png` (default; best for reading page text) or `jpeg`."
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bytes": {
+          "default": null,
+          "description": "Lower the 8 MiB product cap for this call. `clamped()` means it can never\nraise it, so a small-context agent can ask for a cheaper capture.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "quality": {
+          "default": null,
+          "description": "JPEG only, 1..=100. Rejected for PNG rather than silently ignored.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "browser_v2_targets",
     "description": "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active。",
     "inputSchema": {
