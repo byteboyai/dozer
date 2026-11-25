@@ -871,12 +871,28 @@ pub fn agent_state_for(event: &str) -> Option<dozer_core::protocol::AgentState> 
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Whether a v2 action can leave no trace on the page.
+///
+/// This decides what an expiry means: a read that timed out is simply `Expired`
+/// and safe to repeat, while a write that was already dispatched must be
+/// reported as `UnknownAfterDispatch` so the caller observes instead of blindly
+/// replaying it. `Screenshot` counts as a read even though a full-page capture
+/// temporarily resizes the widget — the engine restores it, and nothing
+/// observable to the page changes.
+fn is_read_only(action: &dozer_core::browser_use::v2::ActionV2) -> bool {
+    use dozer_core::browser_use::v2::ActionV2;
+    matches!(
+        action,
+        ActionV2::Observe { .. } | ActionV2::TabList | ActionV2::Screenshot { .. }
+    )
+}
+
 async fn run_browser_v2_request(
     bus: std::sync::Arc<crate::browser_v2_commands::BrowserV2Bus>,
     request: dozer_core::browser_use::v2::BrowserRequestV2,
 ) -> Reply {
     use dozer_core::browser_use::v2::{
-        ActionV2, BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2, Scope,
+        BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2, Scope,
     };
     let now = dozer_core::browser_use::now_ms();
     if let Err(error) = request.validate(now) {
@@ -904,7 +920,7 @@ async fn run_browser_v2_request(
         };
     };
     let id: String = request.request_id.clone().into();
-    let read_only = matches!(request.action, ActionV2::Observe { .. } | ActionV2::TabList);
+    let read_only = is_read_only(&request.action);
     let budget = request.deadline_ms.saturating_sub(now);
     match bus.enqueue(request.clone(), project_id) {
         Err(message) => {
@@ -1535,6 +1551,32 @@ pub(crate) fn schedule_post_edit_reveal(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screenshot_expiry_is_a_read_so_it_never_reports_unknown_after_dispatch() {
+        use dozer_core::browser_use::v2::ActionV2;
+        let action = |value: serde_json::Value| serde_json::from_value::<ActionV2>(value).unwrap();
+        let css_target = serde_json::json!({
+            "frame": "main",
+            "locator": { "kind": "css", "selector": "#submit" },
+        });
+
+        for value in [
+            serde_json::json!({ "kind": "screenshot", "capture": "viewport" }),
+            serde_json::json!({ "kind": "screenshot", "capture": "full_page", "format": "jpeg", "quality": 60 }),
+            serde_json::json!({ "kind": "observe" }),
+            serde_json::json!({ "kind": "tab_list" }),
+        ] {
+            assert!(is_read_only(&action(value.clone())), "{value}");
+        }
+        for value in [
+            serde_json::json!({ "kind": "click", "target": css_target }),
+            serde_json::json!({ "kind": "fill", "target": css_target, "text": "x" }),
+            serde_json::json!({ "kind": "navigate", "url": "https://example.test" }),
+        ] {
+            assert!(!is_read_only(&action(value.clone())), "{value}");
+        }
+    }
 
     #[tokio::test]
     async fn read_frame_is_bounded_and_rejects_oversized_input_without_newline() {
