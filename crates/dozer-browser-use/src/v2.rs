@@ -13,6 +13,9 @@ pub const READ_TIMEOUT_MS: u64 = 10_000;
 pub const INPUT_TIMEOUT_MS: u64 = 10_000;
 pub const NAVIGATION_TIMEOUT_MS: u64 = 30_000;
 pub const MAX_COMMAND_TIMEOUT_MS: u64 = 60_000;
+/// A full-page capture resizes the widget and waits on a compositor readback,
+/// which is materially slower than an observation.
+pub const CAPTURE_TIMEOUT_MS: u64 = 20_000;
 
 pub const OBSERVATION_CHARS: usize = 32 * 1024;
 pub const OBSERVATION_ELEMENTS: usize = 200;
@@ -128,6 +131,13 @@ pub fn artifacts_root(data_root: &std::path::Path) -> std::path::PathBuf {
 
 pub fn downloads_root(data_root: &std::path::Path) -> std::path::PathBuf {
     artifacts_root(data_root).join("downloads")
+}
+
+/// Bounded screenshot artifact area. Relative ids on the wire resolve against
+/// this root; consumers must open them through a sandboxed root, never by
+/// joining onto an absolute path taken from the wire.
+pub fn screenshots_root(data_root: &std::path::Path) -> std::path::PathBuf {
+    artifacts_root(data_root).join("screenshots")
 }
 
 /// Single-instance marker for the whole CEF data root (not per profile).
@@ -308,11 +318,49 @@ pub enum WaitConditionV2 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureKindV2 {
     Viewport,
     FullPage,
     Element,
+}
+
+/// Wire image encoding for a capture. PNG is the default: JPEG ringing degrades
+/// small page text, which is what an agent reads a screenshot for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureFormatV2 {
+    #[default]
+    Png,
+    Jpeg,
+}
+
+impl CaptureFormatV2 {
+    /// Value for CDP `Page.captureScreenshot.format`.
+    pub const fn cdp(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+        }
+    }
+
+    /// MIME type for an MCP `image` content block.
+    pub const fn mime(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+        }
+    }
+
+    /// Artifact file extension, and the only one valid for that artifact.
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpeg",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,6 +447,12 @@ pub enum ActionV2 {
         capture: CaptureKindV2,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         target: Option<ActionTargetV2>,
+        /// Omitted means PNG.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        format: Option<CaptureFormatV2>,
+        /// JPEG only, 1..=100. Rejected for PNG rather than silently ignored.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        quality: Option<u8>,
     },
     DialogList,
     DialogHandle {
@@ -788,6 +842,41 @@ pub struct TruncationV2 {
     pub reason: String,
 }
 
+/// One captured image. The pixels never travel on this wire: `artifact` is a
+/// path relative to [`screenshots_root`] and the consumer opens it through a
+/// sandboxed root.
+///
+/// `width`/`height` are device pixels read from the image header, not CSS
+/// pixels. They are deliberately not accompanied by a CSS size here so a
+/// consumer cannot mistake one for the other; the CSS viewport lives in
+/// [`ObservationV2::viewport`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureV2 {
+    /// What was asked for, echoed back so a cached result stays self-describing.
+    pub kind: CaptureKindV2,
+    pub format: CaptureFormatV2,
+    /// `format.mime()`, stored so an older reader need not know the mapping.
+    pub mime: String,
+    /// Decoded image length in bytes. Always `<= LimitsV2::screenshot_bytes`.
+    pub bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// Relative artifact id, e.g.
+    /// `screenshots/20261124T093012Z-project-p7-viewport-3f9a1c2b.png`.
+    /// Never absolute, never contains `..`, never contains a URL or page text.
+    pub artifact: String,
+    /// Frame the pixels came from. `main` for viewport/full-page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_id: Option<String>,
+    /// Only ever set when a capture was cropped. Over-budget captures are
+    /// rejected instead, so this stays `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<TruncationV2>,
+}
+
 /// Result envelope. `unknown_after_dispatch` is a terminal state: the caller must
 /// observe again, never replay the write.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -804,6 +893,10 @@ pub struct BrowserResultV2 {
     pub document_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub observation: Option<ObservationV2>,
+    /// `Screenshot` results carry the capture reference here. The image itself is
+    /// an artifact on disk, never inline. Optional so older results still parse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture: Option<CaptureV2>,
     /// `TabList` results carry the stable tab/target list here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabs: Option<Vec<TabInfoV2>>,
@@ -829,6 +922,7 @@ impl BrowserResultV2 {
             target: request.target.clone(),
             document_id: None,
             observation: None,
+            capture: None,
             tabs: None,
             error: Some(error),
             finished_at_ms: Some(crate::legacy::now_ms()),

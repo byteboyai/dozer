@@ -2291,6 +2291,7 @@ dependencies = [
 name = "dozer-browser-use"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "schemars",
  "serde",
  "serde_json",
@@ -2390,10 +2391,12 @@ name = "dozer-mcp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "bytehost-apps",
  "dozer-browser-use",
  "dozer-client",
  "dozer-core",
+ "dozer-file-io",
  "dozerd",
  "rmcp",
  "schemars",

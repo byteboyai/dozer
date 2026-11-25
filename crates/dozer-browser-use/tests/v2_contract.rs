@@ -204,6 +204,17 @@ fn profile_paths_are_stable_descendants_and_scope_isolated() {
     assert!(!a.scope_root.to_string_lossy().contains("0.5."));
     assert_eq!(artifacts_root(data), data.join("browser/cef/artifacts"));
     assert_eq!(
+        downloads_root(data),
+        data.join("browser/cef/artifacts/downloads")
+    );
+    assert_eq!(
+        screenshots_root(data),
+        data.join("browser/cef/artifacts/screenshots")
+    );
+    assert!(screenshots_root(data).starts_with(artifacts_root(data)));
+    // No app version in the path, same invariant as the profile roots above.
+    assert!(!screenshots_root(data).to_string_lossy().contains("0.5."));
+    assert_eq!(
         instance_lock_path(data),
         data.join("browser/cef/.instance-lock")
     );
@@ -226,4 +237,143 @@ fn error_retry_policies_match_mutation_risk() {
     assert_eq!(ErrorClassV2::Timeout.retry_policy(), RetryPolicyV2::Safe);
     assert!(OperationStateV2::UnknownAfterDispatch.is_terminal());
     assert!(!OperationStateV2::Running.is_terminal());
+}
+
+#[test]
+fn screenshot_action_gains_optional_format_and_quality() {
+    let bare: ActionV2 =
+        serde_json::from_value(serde_json::json!({"kind": "screenshot", "capture": "viewport"}))
+            .unwrap();
+    assert_eq!(
+        bare,
+        ActionV2::Screenshot {
+            capture: CaptureKindV2::Viewport,
+            target: None,
+            format: None,
+            quality: None,
+        }
+    );
+    // Omitted when unset, so a pre-capture reader still sees the shape it knew.
+    let value = serde_json::to_value(&bare).unwrap();
+    assert!(!value.as_object().unwrap().contains_key("format"));
+    assert!(!value.as_object().unwrap().contains_key("quality"));
+    assert_eq!(value["capture"], serde_json::json!("viewport"));
+    assert_eq!(bare.kind(), "screenshot");
+
+    let full: ActionV2 = serde_json::from_value(serde_json::json!({
+        "kind": "screenshot",
+        "capture": "full_page",
+        "format": "jpeg",
+        "quality": 70,
+    }))
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&full).unwrap()["quality"],
+        serde_json::json!(70)
+    );
+
+    // The enums still reject values outside the published vocabulary.
+    assert!(
+        serde_json::from_value::<ActionV2>(
+            serde_json::json!({"kind": "screenshot", "capture": "window"})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<ActionV2>(
+            serde_json::json!({"kind": "screenshot", "capture": "viewport", "format": "webp"})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn screenshot_request_requires_a_target_ref() {
+    // `validate` does not list Screenshot among the target-less actions, so an
+    // MCP tool that forgets to resolve one fails here rather than capturing an
+    // arbitrary tab. This is the invariant `resolve_v2_target` exists to satisfy.
+    let request = BrowserRequestV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("capture-1").unwrap(),
+        scope: scope_for_project(7),
+        target: None,
+        action: ActionV2::Screenshot {
+            capture: CaptureKindV2::Viewport,
+            target: None,
+            format: None,
+            quality: None,
+        },
+        deadline_ms: 1_795_000_000_000,
+        expected_document: None,
+        limits: None,
+    };
+    assert_eq!(
+        request.validate(1_795_000_000_000 - 1).unwrap_err().class,
+        ErrorClassV2::InvalidParams
+    );
+
+    let with_target = BrowserRequestV2 {
+        target: Some(target()),
+        ..request
+    };
+    assert!(with_target.validate(1_795_000_000_000 - 1).is_ok());
+}
+
+#[test]
+fn capture_result_field_is_absent_when_unset() {
+    // This is what keeps the historical result golden passing unchanged.
+    let raw = include_str!("fixtures/browser-use-v2-result.json");
+    let result: BrowserResultV2 = serde_json::from_str(raw).unwrap();
+    assert_eq!(result.capture, None);
+    let value = serde_json::to_value(&result).unwrap();
+    assert!(!value.as_object().unwrap().contains_key("capture"));
+}
+
+#[test]
+fn capture_payload_round_trips_and_rejects_unknown_fields() {
+    let capture = CaptureV2 {
+        kind: CaptureKindV2::FullPage,
+        format: CaptureFormatV2::Jpeg,
+        mime: CaptureFormatV2::Jpeg.mime().into(),
+        bytes: 284_311,
+        width: Some(2560),
+        height: Some(1600),
+        artifact: "screenshots/20261124T093012Z-project-p7-full_page-0123456789abcdef.jpeg".into(),
+        frame_id: Some("frame-main".into()),
+        truncated: None,
+    };
+    let value = serde_json::to_value(&capture).unwrap();
+    assert_eq!(value["mime"], serde_json::json!("image/jpeg"));
+    assert_eq!(value["kind"], serde_json::json!("full_page"));
+    // Never set today: over-budget captures are rejected, not cropped.
+    assert!(!value.as_object().unwrap().contains_key("truncated"));
+    assert_eq!(serde_json::from_value::<CaptureV2>(value).unwrap(), capture);
+
+    let mut hostile = serde_json::to_value(&capture).unwrap();
+    hostile["pixels_b64"] = serde_json::json!("iVBORw0KGgo=");
+    assert!(
+        serde_json::from_value::<CaptureV2>(hostile).is_err(),
+        "pixels must never ride this wire, not even as an extra field"
+    );
+
+    // The artifact id is a relative reference, never an absolute path.
+    assert!(!capture.artifact.starts_with('/'));
+    assert!(!capture.artifact.contains(".."));
+}
+
+#[test]
+fn capture_format_wire_names_are_stable() {
+    assert_eq!(
+        serde_json::to_value(CaptureFormatV2::Png).unwrap(),
+        serde_json::json!("png")
+    );
+    assert_eq!(
+        serde_json::to_value(CaptureFormatV2::Jpeg).unwrap(),
+        serde_json::json!("jpeg")
+    );
+    assert_eq!(CaptureFormatV2::default(), CaptureFormatV2::Png);
+    for format in [CaptureFormatV2::Png, CaptureFormatV2::Jpeg] {
+        assert_eq!(format.cdp(), format.extension());
+        assert_eq!(format.mime(), format!("image/{}", format.extension()));
+    }
 }

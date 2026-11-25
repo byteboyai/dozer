@@ -265,6 +265,7 @@ pub fn unknown_result(request_id: &str) -> BrowserResultV2 {
         target: None,
         document_id: None,
         observation: None,
+        capture: None,
         tabs: None,
         error: Some(BrowserErrorV2::new(
             ErrorClassV2::InvalidParams,
@@ -284,6 +285,7 @@ fn running_result(request: &BrowserRequestV2) -> BrowserResultV2 {
         target: request.target.clone(),
         document_id: None,
         observation: None,
+        capture: None,
         tabs: None,
         error: None,
         finished_at_ms: None,
@@ -294,8 +296,8 @@ fn running_result(request: &BrowserRequestV2) -> BrowserResultV2 {
 mod tests {
     use super::*;
     use dozer_core::browser_use::v2::{
-        ActionV2, BrowserResultV2, OperationStateV2, ProjectKey, RequestId, SCHEMA_VERSION, Scope,
-        TargetRef,
+        ActionV2, BrowserResultV2, CaptureFormatV2, CaptureKindV2, CaptureV2, OperationStateV2,
+        ProjectKey, RequestId, SCHEMA_VERSION, Scope, TargetRef,
     };
 
     fn request(id: &str, deadline_ms: u64) -> BrowserRequestV2 {
@@ -366,6 +368,7 @@ mod tests {
             target: None,
             document_id: None,
             observation: None,
+            capture: None,
             tabs: None,
             error: None,
             finished_at_ms: None,
@@ -417,6 +420,46 @@ mod tests {
             bus.query(1, "a").unwrap().status,
             OperationStateV2::Completed
         );
+    }
+
+    #[test]
+    fn completed_capture_results_survive_the_bus_intact() {
+        let bus = BrowserV2Bus::default();
+        let _rx = bus.enqueue(request("shot", now_ms() + 5_000), 1).unwrap();
+        let _ = bus.take(1);
+        let capture = CaptureV2 {
+            kind: CaptureKindV2::Viewport,
+            format: CaptureFormatV2::Png,
+            mime: "image/png".into(),
+            bytes: 2048,
+            width: Some(2560),
+            height: Some(1600),
+            artifact: "screenshots/19700101T000000Z-project-p1-viewport-0000000000000000.png"
+                .into(),
+            frame_id: None,
+            truncated: None,
+        };
+        let reported = BrowserResultV2 {
+            capture: Some(capture.clone()),
+            target: Some(TargetRef {
+                target_id: "target-1".into(),
+                generation: 1,
+            }),
+            document_id: Some("doc-9".into()),
+            ..result("shot")
+        };
+        assert!(bus.report(reported));
+
+        let queried = bus.query(1, "shot").expect("terminal result");
+        assert_eq!(queried.capture.as_ref().unwrap(), &capture);
+        // The target/document association a capture is graded on rides the envelope.
+        assert_eq!(queried.document_id.as_deref(), Some("doc-9"));
+        assert_eq!(queried.target.as_ref().unwrap().target_id, "target-1");
+
+        // Pixels never ride this wire: only the artifact reference is stored.
+        let encoded = serde_json::to_string(&queried).unwrap();
+        assert!(encoded.contains("screenshots/"));
+        assert!(!encoded.contains("iVBOR"));
     }
 
     #[test]

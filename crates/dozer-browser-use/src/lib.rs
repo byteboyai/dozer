@@ -8,6 +8,7 @@
 //! Fixed DOM scripts live in `legacy` and are never used by the v2 path.
 
 pub mod ax;
+pub mod capture;
 pub mod legacy;
 pub mod locate;
 pub mod observe;
