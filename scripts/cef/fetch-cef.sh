@@ -17,7 +17,7 @@ if [[ ! -f "$MANIFEST" ]]; then
   exit 1
 fi
 
-read -r CEF_VERSION CACHE_VERSION CHROMIUM_VERSION FILE_NAME SHA256 SIZE <<<"$(
+read -r CEF_VERSION CACHE_VERSION CHROMIUM_VERSION FILE_NAME SHA256 SHA1 SIZE <<<"$(
   python3 - "$MANIFEST" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))
@@ -27,6 +27,7 @@ print(
     m["chromium_version"],
     m["archives"]["macosarm64_minimal"]["name"],
     m["archives"]["macosarm64_minimal"]["sha256"],
+    m["archives"]["macosarm64_minimal"]["sha1"],
     m["archives"]["macosarm64_minimal"]["size"],
 )
 PY
@@ -87,6 +88,18 @@ if [[ ! -f "$CEF_DIR/Chromium Embedded Framework.framework/Chromium Embedded Fra
     fi
   done
   rm -rf "$TMP"
+fi
+
+# cef-dll-sys gates the SDK on <CEF_DIR>/archive.json — it parses the archive name
+# out of it to check the version — but only writes that file when it downloads the
+# SDK itself. A cache this script filled would otherwise be rejected and
+# re-downloaded on the first `--features cef-browser` build.
+if [[ ! -f "$CEF_DIR/archive.json" ]]; then
+  ARCHIVE_JSON="$CEF_DIR/archive.json" \
+  ARCHIVE_NAME="$FILE_NAME" \
+  ARCHIVE_SHA1="${SHA1:-$(shasum -a 1 "$ARCHIVE" | awk '{print $1}')}" \
+    python3 -c 'import json, os; json.dump({"type": "minimal", "name": os.environ["ARCHIVE_NAME"], "sha1": os.environ["ARCHIVE_SHA1"]}, open(os.environ["ARCHIVE_JSON"], "w"), indent=2)'
+  echo "wrote $CEF_DIR/archive.json" >&2
 fi
 
 echo "$CEF_DIR"
