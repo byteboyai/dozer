@@ -60,8 +60,16 @@ viewport 580x790
 ## 4. 隔离数据根（新增能力）
 
 `state_dir()` 支持 `<PRODUCT>_STATE_DIR`（空值等于未设置），socket、数据库、日志、CEF
-profile、`open_projects.json`/`panel_layouts.json` 全部落在指定目录；这让 T8 的独立
-daemon + GUI 验收不再依赖手动重启用户会话。生产默认路径不变。
+profile 全部落在指定目录；这让 T8 的独立 daemon + GUI 验收不再依赖手动重启用户会话。
+生产默认路径不变。
+
+**2026-11-26 更正：** 上面“`open_projects.json`/`panel_layouts.json` 也落在指定目录”不准确。
+这两个文件（以及 `layout.json`）在 `config_dir()`（`~/Library/Application Support/ai.byteboy.dozer`），
+不受 `DOZER_STATE_DIR` 影响。只设 `DOZER_STATE_DIR` 时 GUI 读的是用户真实面板布局：
+project 1 的 `left_view` 不是 `Web` 就不会创建浏览器面板/CEF target，且退出时可能重写用户的
+`open_projects.json`。隔离验收必须同时把 `HOME` 指向临时目录；同时也能避免 daemon 回填真实
+agent 历史（首次误用真实 `HOME` 时回填 428 条会话、DB 约 900MB，GUI 卡在初始同步）。见
+[T8 验收](2026-11-16-dozer-cef-browser-use-acceptance.md) 的「2026-11-26：B07 真机像素验收」。
 
 ## 5. 未完成（T7）
 

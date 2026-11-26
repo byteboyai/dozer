@@ -2,10 +2,11 @@
 
 > 状态：**未完成 Gate G3**。本文件只汇总可复核的证据，并明确标出未验项；它不代表
 > B01–B12 全部通过，也不代表 G2 人工矩阵通过。B07 行与文末结论于 **2026-11-26** 更新
-> （执行端接线，真机像素仍未验），其余行仍是 2026-11-22 的快照。
+> 两次：执行端接线，随后 **真机像素验收 31/31**（viewport/full-page/JPEG/预算/隐藏
+> target）；其余行仍是 2026-11-22 的快照。
 >
-> 构建：`0.5.362`（target bundle 已构建，用户运行中的旧 daemon 未替换）。隔离验收使用
-> `DOZER_STATE_DIR` 启动独立 `dozerd` + GUI + MCP，不触碰用户日常实例。
+> 构建：`0.5.364`（target bundle，CEF 156.0.30，ad-hoc 签名）。隔离验收使用
+> `DOZER_STATE_DIR` + 临时 `HOME` 启动独立 `dozerd` + GUI + MCP，不触碰用户日常实例。
 
 ## 证据层级
 
@@ -27,6 +28,9 @@
   最新一轮 **41/41**，覆盖 about:blank/file:// 观察、v2 click/fill、operation 查询/取消、
   24 并发、重复 request_id、取消/查询、未知/关闭项目、GUI 死亡与重启/旧 ref、等待用户、
   用户接管（AppKit 合成事件）。脚本未提交仓库。
+- B07 真机截图验收（本机临时）：`/private/tmp/dozer_b07_capture_acceptance.py`，
+  证据 `/private/tmp/dozer-b07-evidence/`（`results.json` + 4 张真实 PNG/JPEG），
+  2026-11-26 **31/31**；脚本未提交仓库。
 
 ## B01–B12 矩阵
 
@@ -38,7 +42,7 @@
 | B04 | ◐ 部分 | 单次左键 click（`CEF`+`MCP`，#box 计数）；禁用目标 `not_interactable`；用户真实输入检测 | 双击/右键/hover/drag 未接；遮挡/滚动后重新定位未验 |
 | B05 | ◐ 部分 | fill `replace=true`（`CEF`+`MCP`，fill+submit）；legacy click/fill/scroll 真实 CDP 输入；登录页等待用户 | checkbox/radio/select_option/press_key 未验；`replace=false` 未接；IME/受控表单只做了基础 |
 | B06 | ◐ 部分 | 导航中 `page_not_ready`（0.35s 慢导航）；请求 deadline；GUI 离线/项目关闭即时失败（§14–§16） | 显式元素/URL/ready 条件等待、SPA 条件、长 operation/进度未做；固定 sleep 仍出现在测试侧 |
-| B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据，像素走 artifact 不进 UDS 文本帧，读取经 `ProjectRoot` 的 O_NOFOLLOW 沙箱（`unit`，12/12）；GUI 执行端已接线（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`），`--features cef-browser` 下 cargo check/clippy 干净、dozer-app 1150 项测试通过（2026-11-26） | **真实引擎像素一项未验**：viewport 与 full-page 的实图、full-page 依赖的 `captureBeyondViewport` 在 windowed widget 上的行为、隐藏 target 走 `fromSurface=false` 的读回、截图与 target/document 的关联都还没在真机跑过；element 截图未接（明确返回 `unsupported_capability`）；G3 需要 |
+| B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据，像素走 artifact 不进 UDS 文本帧，读取经 `ProjectRoot` 的 O_NOFOLLOW 沙箱（`unit`，12/12）；GUI 执行端已接线（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`），`--features cef-browser` 下 cargo check/clippy 干净、dozer-app 1150 项测试通过（2026-11-26）；**同日晚些时候真机像素 31/31（`CEF`+`MCP`）**：viewport 1252×1604（CSS 626×802 @ DPR 2）与 full-page 1222×5240（2620 CSS × 2，宽度少 30px = 15 CSS 滚动条）的真实 PNG，JPEG q70，MCP image content 与 artifact 字节一致，截图绑定 observe 的 target/document，隐藏 target 走 `fromSurface=false` 也有真实像素，预算/element 拒绝与 operation 缓存查询符合契约 | element 截图未接（明确返回 `unsupported_capability`）；iframe 元素/裁剪、导航中截图、项目切换或隐藏面板 park 后的读回未验；全部为 `file://` fixture，真实站点/登录页与人工可读性判断未做；G3 需要 |
 | B08 | ⏳ 未验 | 无 | alert/confirm/prompt、beforeunload、popup/opener 处理未实现；命令队列挂死风险未测 |
 | B09 | ⏳ 未验 | wry 路径下载一律拒绝的既有策略 | CEF 上传文件选择、下载事件/进度/最终文件、宿主路径策略未验 |
 | B10 | ⏳ 未验 | 无 | console/page-error、失败请求摘要、分页/时间过滤、敏感信息默认排除未做 |
@@ -86,10 +90,48 @@ browser_v2_screenshot` 12 passed；`cargo fmt --check`、`check-shared-deps.sh`�
 校验通过）。该脚本此前不写 `<CEF_DIR>/archive.json`，而 `cef-dll-sys` 的 build script 要从中读
 归档名做版本闸门，导致它填好的缓存会被判定无效并重新下载——已修，脚本现在会补写该文件。
 
+## 2026-11-26：B07 真机像素验收（31/31）
+
+用 target bundle `0.5.364`（CEF 156.0.30）在隔离 `DOZER_STATE_DIR` + 临时 `HOME` 里启动真实
+daemon + GUI + MCP，fixture 全部 `file://`。脚本 `/private/tmp/dozer_b07_capture_acceptance.py`，
+证据 `/private/tmp/dozer-b07-evidence/`（`results.json` + 4 张真实图片）。
+
+- **viewport**（`input.html`）：PNG 1252×1604（CSS 626×802，DPR 2，38,718 B，217 色）；
+  与 `Observation.viewport` 成比例，MCP `content[1]` 的 base64 字节数与 artifact 一致，
+  截图的 `target`/`document_id` 与 observe 相同。
+- **jpeg**：q70 输出 1252×1604、33,796 B 的真实 JPEG（`FFD8`）；`png + quality` 被
+  `-32602` 拒绝而不是静默忽略。
+- **预算**：`max_bytes=1024` 返回 `failed/unsupported_capability`，`detail` 带
+  `actual_bytes`/`limit_bytes`，不产生 artifact，MCP `isError=true`。
+- **element**：`capture=element` 明确 `failed/unsupported_capability`（未接线，不降级）。
+- **operation**：截图完成后用 operation id 查回同一 artifact（缓存终态）。
+- **full-page**（`tall.html`：2400px 渐变 + 220px 纯红底带，文档 2620 CSS px）：
+  viewport 1252×1604，底部 400px 内 **0** 个红色像素；full-page 1222×5240
+  （= 2620 × DPR 2），底部 400px 内 **474,701** 个红色像素——证明
+  `captureBeyondViewport` 在 windowed widget 上确实越过视口；宽度少 30 设备像素 =
+  15 CSS 滚动条。
+- **隐藏 target**：`open_tab` 后取 inactive target，`fromSurface=false` 读回
+  1252×1604、217 色的真实像素，结果 target 与请求 target 一致。
+- **保留上限**：本轮的 screenshot artifact 数量在 64 文件上限内。
+
+环境注记（会误导后续隔离验收）：
+
+- `DOZER_STATE_DIR` 只覆盖 socket/DB/日志/CEF profile；`layout.json`、`open_projects.json`、
+  `panel_layouts.json` 在 `config_dir()`（`~/Library/Application Support/ai.byteboy.dozer`）。
+  只设 `DOZER_STATE_DIR` 时 GUI 仍读用户真实布局（project 1 是 Files），不会创建 Web 面板/
+  CEF target。2026-11-20 记录 §4 的“这些文件全部落在指定目录”不准确；隔离运行必须同时
+  覆盖 `HOME`，不要临时改用户真实配置。
+- 临时 `HOME` 还避免 daemon 回填真实 agent 历史：首次误用真实 `HOME` 时回填了 428 条会话、
+  DB 约 900MB，GUI 卡在初始同步。
+- 验收后已终止隔离 GUI/daemon/helper 并删除临时 state；用户运行中的实例未替换。
+
+**仍未验：** element/iframe 元素裁剪、导航中截图（`page_not_ready`）、项目切换或隐藏面板
+park 后的读回、真实站点/登录页、人工视觉可读性；G3 仍未通过。
+
 ## 结论
 
-- 可重复的自动化证据集中在 v2 observe/输入、operation、并发/幂等、GUI 生命周期与接管/等待
-  用户；**B01–B07、B11、B12 为部分通过，B08–B10 未验**。
+- 可重复的自动化证据集中在 v2 observe/输入、operation、并发/幂等、GUI 生命周期、接管/等待
+  用户与 **B07 真机截图**；**B01–B07、B11、B12 为部分通过，B08–B10 未验**。
 - Gate G3 要求的“B01–B12 与 A03–A07 证据齐全”**未达到**；T8 未完成。
-- 下一步优先级：B07 的真机像素验收（执行端已接线，只差一次真实引擎跑通）、B08 对话框、
-  B03 跨源/OOPIF、B12 关闭重开/升级；随后再用可用权限的环境补人工 G2 矩阵。
+- 下一步优先级：B08 对话框、B03 跨源/OOPIF、B12 关闭重开/升级、B07 的 element/iframe
+  与导航中截图；随后再用可用权限的环境补人工 G2 矩阵。

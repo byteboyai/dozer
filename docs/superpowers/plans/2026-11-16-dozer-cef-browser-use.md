@@ -5,8 +5,9 @@
 状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
 T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
 T3 部分完成；T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
-引擎输入已通，嵌套 iframe/OOPIF、多数输入动作与条件等待未做）；T6 只有 B07 截图接了执行端
-（真机像素未验），B08 dialog/popup、B09 上传下载、B10 console/network 未做；T7 大部分落地
+引擎输入已通，嵌套 iframe/OOPIF、多数输入动作与条件等待未做）；T6 的 B07 截图已过真机像素
+验收（viewport/full-page/JPEG/预算/隐藏 target，31/31），element/iframe 裁剪未接，
+B08 dialog/popup、B09 上传下载、B10 console/network 未做；T7 大部分落地
 （后台路由、operation 查询/取消/幂等、接管与等待用户），MCP 仍未暴露 ref/role/name 动作；
 T8 分层矩阵已建、**G3 未通过**；T9 只有 SDK manifest 与开发包基础，Developer ID/公证按 A18
 裁决**永久阻塞**（见该切片注记）；T10 未做。
@@ -382,9 +383,12 @@ B01–B06/B11/B12 部分通过，B07–B10 未验；隔离脚本最新 41/41 但
 
 **2026-11-26 状态：** B07 的 GUI 执行端已接线（viewport + full_page；element 仍明确拒绝），
 `--features cef-browser` 编译/clippy 干净、dozer-app 1150 项测试通过，B07 从「未验」升为
-「部分」。**真机像素未验**：本轮没有启动过真实 CEF，一张真实页面截图都还没产出，B07 在拿到
-真机证据前不得标完成。证据与剩余项见 [T8 验收](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)
-的「2026-11-26」一节。**Gate G3 仍未通过。**
+「部分」。同日稍晚完成了**真机像素验收**：0.5.364 隔离实例 31/31（viewport 1252×1604 @
+DPR 2、full-page 1222×5240 = 2620 CSS×2、JPEG、预算/element 拒绝、隐藏 target
+`fromSurface=false`、截图与 target/document 关联），详见
+[T8 验收](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md) 的「2026-11-26：B07
+真机像素验收」一节。element/iframe 裁剪、导航中截图、真实站点与人工可读性仍未验，
+**B07 保持「部分」，Gate G3 仍未通过。**
 
 **Gate G3：** B01–B12 与 A03–A07 对应证据齐全。仅 unit test 或 jsdom 通过不能通过此 gate。
 
