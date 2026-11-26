@@ -171,6 +171,18 @@ pub struct BrowserV2ScreenshotParams {
     pub max_bytes: Option<usize>,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2DialogParams {
+    /// Dialog id from `browser_v2_dialogs`.
+    pub dialog_id: String,
+    /// `true` accepts (OK / leave the page on beforeunload); `false` cancels.
+    pub accept: bool,
+    /// Prompt input; ignored by alert/confirm/beforeunload.
+    #[serde(default)]
+    pub prompt_text: Option<String>,
+}
+
 #[tool_router(vis = "pub")]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
@@ -529,6 +541,59 @@ impl DozerMcpServer {
             rmcp::model::ContentBlock::image(image, captured.mime.clone()),
         ];
         Ok(out)
+    }
+
+    #[tool(
+        description = "列出原生 v2 待处理对话框（alert/confirm/prompt/beforeunload）与被拦截的 popup 尝试。对话框会阻塞其 renderer 的后续观察/输入；30 秒内未处理会被自动取消。用 browser_v2_dialog 处理。"
+    )]
+    pub async fn browser_v2_dialogs(&self) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(project_id, ActionV2::DialogList, None)?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "处理原生 v2 待处理对话框：accept=true 确认/确定（prompt 用 prompt_text 作为输入），false 取消；beforeunload 的 false 表示留在当前页，true 表示允许离开。dialog_id 来自 browser_v2_dialogs。"
+    )]
+    pub async fn browser_v2_dialog(
+        &self,
+        Parameters(p): Parameters<BrowserV2DialogParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(
+            project_id,
+            ActionV2::DialogHandle {
+                dialog_id: p.dialog_id,
+                accept: p.accept,
+                prompt_text: p.prompt_text,
+            },
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
     }
 
     async fn resolve_v2_target(

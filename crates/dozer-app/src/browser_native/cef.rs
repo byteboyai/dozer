@@ -2400,6 +2400,136 @@ impl CefBackend {
                 observation: None,
                 capture: None,
                 tabs: Some(tabs),
+                dialogs: None,
+                popups: None,
+                error: None,
+                finished_at_ms: Some(browser_use::now_ms()),
+            });
+        }
+        if matches!(
+            request.action,
+            ActionV2::DialogList | ActionV2::DialogHandle { .. }
+        ) {
+            let context = match &request.scope {
+                browser_use::v2::Scope::Project { project } => project
+                    .as_str()
+                    .strip_prefix('p')
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .map(|project_id| Context {
+                        project_id: Some(project_id),
+                        home: false,
+                    }),
+                browser_use::v2::Scope::Global => Some(Context {
+                    project_id: None,
+                    home: true,
+                }),
+            };
+            let Some(context) = context else {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::InvalidParams,
+                    "Invalid project scope",
+                );
+            };
+            if self.current != Some(context) {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::ProjectUnavailable,
+                    "The requested scope is not the active browser context",
+                );
+            }
+            let Some(runtime) = self.runtime.as_ref() else {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::ProviderUnavailable,
+                    "CEF runtime is not initialized",
+                );
+            };
+            // A dialog/popup may only be reported or answered by the project
+            // that owns its target; ids are not global capabilities.
+            let target_ref_of = |target: &str| {
+                self.targets
+                    .iter()
+                    .find(|(key, identity)| {
+                        key.context == context && identity.target.as_str() == target
+                    })
+                    .map(|(_, identity)| target_ref_for(&self.instance, identity))
+            };
+            if let ActionV2::DialogHandle {
+                dialog_id,
+                accept,
+                prompt_text,
+            } = &request.action
+            {
+                let pending = runtime.pending_dialogs();
+                let Some(dialog) = pending.iter().find(|dialog| &dialog.dialog_id == dialog_id)
+                else {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::InvalidParams,
+                        "The dialog is not pending (already answered or expired)",
+                    );
+                };
+                if target_ref_of(dialog.target.as_str()).is_none() {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::TargetUnavailable,
+                        "The dialog does not belong to this project",
+                    );
+                }
+                if let Err(error) =
+                    runtime.respond_dialog(dialog_id, *accept, prompt_text.as_deref())
+                {
+                    return fail(
+                        OperationStateV2::Failed,
+                        map_cef_error_class(error.class),
+                        &error.message,
+                    );
+                }
+            }
+            let dialogs = runtime
+                .pending_dialogs()
+                .into_iter()
+                .filter_map(|dialog| {
+                    Some(browser_use::v2::DialogV2 {
+                        target: target_ref_of(dialog.target.as_str())?,
+                        dialog_id: dialog.dialog_id,
+                        kind: dialog.kind,
+                        message: dialog.message,
+                        default_prompt: dialog.default_prompt,
+                        is_reload: dialog.is_reload,
+                        opened_at_ms: dialog.opened_at_ms,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let popups = runtime
+                .popup_records()
+                .into_iter()
+                .filter_map(|popup| {
+                    let opener = match popup.opener {
+                        Some(opener) => Some(target_ref_of(opener.as_str())?),
+                        None => None,
+                    };
+                    Some(browser_use::v2::PopupV2 {
+                        url: popup.url,
+                        opener,
+                        at_ms: popup.at_ms,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let operation_id: String = request.request_id.clone().into();
+            return Some(browser_use::v2::BrowserResultV2 {
+                schema_version: browser_use::v2::SCHEMA_VERSION,
+                request_id: request.request_id.clone(),
+                operation_id: Some(operation_id),
+                status: OperationStateV2::Completed,
+                target: None,
+                document_id: None,
+                observation: None,
+                capture: None,
+                tabs: None,
+                dialogs: Some(dialogs),
+                popups: Some(popups),
                 error: None,
                 finished_at_ms: Some(browser_use::now_ms()),
             });
@@ -2973,6 +3103,8 @@ impl CefBackend {
             observation: None,
             capture: None,
             tabs: None,
+            dialogs: None,
+            popups: None,
             error: None,
             finished_at_ms: Some(browser_use::now_ms()),
         }
@@ -3184,6 +3316,8 @@ impl CefBackend {
                 truncated: None,
             }),
             tabs: None,
+            dialogs: None,
+            popups: None,
             error: None,
             finished_at_ms: Some(browser_use::now_ms()),
         }
@@ -3365,6 +3499,8 @@ fn native_result(
         observation: Some(observation),
         capture: None,
         tabs: None,
+        dialogs: None,
+        popups: None,
         error: None,
         finished_at_ms: Some(browser_use::now_ms()),
     }
@@ -3422,6 +3558,27 @@ fn target_ref_for(instance: &str, identity: &TargetIdentity) -> browser_use::v2:
     browser_use::v2::TargetRef {
         target_id: format!("{instance}:{}", identity.target.as_str()),
         generation: identity.generation.get(),
+    }
+}
+
+/// Map the CEF seam's error taxonomy onto the v2 wire. Dialog answering only
+/// produces a handful of classes; anything else is an internal fault.
+fn map_cef_error_class(
+    class: bytehost_browser_cef::core::ErrorClass,
+) -> browser_use::v2::ErrorClassV2 {
+    use browser_use::v2::ErrorClassV2;
+    use bytehost_browser_cef::core::ErrorClass;
+    match class {
+        ErrorClass::InvalidParams => ErrorClassV2::InvalidParams,
+        ErrorClass::UnsupportedCapability => ErrorClassV2::UnsupportedCapability,
+        ErrorClass::ProjectUnavailable => ErrorClassV2::ProjectUnavailable,
+        ErrorClass::TargetUnavailable => ErrorClassV2::TargetUnavailable,
+        ErrorClass::ProviderUnavailable => ErrorClassV2::ProviderUnavailable,
+        ErrorClass::Timeout => ErrorClassV2::Timeout,
+        ErrorClass::Cancelled => ErrorClassV2::Cancelled,
+        ErrorClass::UserInterrupted => ErrorClassV2::UserInterrupted,
+        ErrorClass::Forbidden => ErrorClassV2::NavigationDenied,
+        _ => ErrorClassV2::Internal,
     }
 }
 

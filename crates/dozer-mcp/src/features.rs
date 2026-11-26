@@ -56,6 +56,8 @@ impl McpFeatures {
                 "browser_v2_click",
                 "browser_v2_fill",
                 "browser_v2_screenshot",
+                "browser_v2_dialogs",
+                "browser_v2_dialog",
             ]);
         }
         names

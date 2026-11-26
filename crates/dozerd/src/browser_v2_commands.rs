@@ -267,6 +267,8 @@ pub fn unknown_result(request_id: &str) -> BrowserResultV2 {
         observation: None,
         capture: None,
         tabs: None,
+        dialogs: None,
+        popups: None,
         error: Some(BrowserErrorV2::new(
             ErrorClassV2::InvalidParams,
             "unknown browser operation id",
@@ -287,6 +289,8 @@ fn running_result(request: &BrowserRequestV2) -> BrowserResultV2 {
         observation: None,
         capture: None,
         tabs: None,
+        dialogs: None,
+        popups: None,
         error: None,
         finished_at_ms: None,
     }
@@ -370,6 +374,8 @@ mod tests {
             observation: None,
             capture: None,
             tabs: None,
+            dialogs: None,
+            popups: None,
             error: None,
             finished_at_ms: None,
         }

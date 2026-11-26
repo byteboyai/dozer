@@ -118,6 +118,45 @@
     }
   },
   {
+    "name": "browser_v2_dialog",
+    "description": "处理原生 v2 待处理对话框：accept=true 确认/确定（prompt 用 prompt_text 作为输入），false 取消；beforeunload 的 false 表示留在当前页，true 表示允许离开。dialog_id 来自 browser_v2_dialogs。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "accept": {
+          "description": "`true` accepts (OK / leave the page on beforeunload); `false` cancels.",
+          "type": "boolean"
+        },
+        "dialog_id": {
+          "description": "Dialog id from `browser_v2_dialogs`.",
+          "type": "string"
+        },
+        "prompt_text": {
+          "default": null,
+          "description": "Prompt input; ignored by alert/confirm/beforeunload.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dialog_id",
+        "accept"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_dialogs",
+    "description": "列出原生 v2 待处理对话框（alert/confirm/prompt/beforeunload）与被拦截的 popup 尝试。对话框会阻塞其 renderer 的后续观察/输入；30 秒内未处理会被自动取消。用 browser_v2_dialog 处理。",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
     "name": "browser_v2_fill",
     "description": "原生 v2 填充（CSS selector，主 frame，replace=true）：引擎 Input.insertText，随后 observe 验证。",
     "inputSchema": {

@@ -182,6 +182,8 @@ fn completed(request: &BrowserRequestV2, capture: CaptureV2) -> BrowserResultV2 
         observation: None,
         capture: Some(capture),
         tabs: None,
+        dialogs: None,
+        popups: None,
         error: None,
         finished_at_ms: Some(dozer_core::browser_use::now_ms()),
     }
@@ -496,6 +498,8 @@ async fn omitting_the_target_falls_back_to_the_active_tab() {
                 state: "idle".into(),
             },
         ]),
+        dialogs: None,
+        popups: None,
         error: None,
         finished_at_ms: Some(dozer_core::browser_use::now_ms()),
     };

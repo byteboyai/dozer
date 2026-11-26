@@ -578,7 +578,11 @@ impl BrowserRequestV2 {
         }
         let needs_target = !matches!(
             &self.action,
-            ActionV2::TabList | ActionV2::TabNew { .. } | ActionV2::ClearScopeStorage { .. }
+            ActionV2::TabList
+                | ActionV2::TabNew { .. }
+                | ActionV2::DialogList
+                | ActionV2::DialogHandle { .. }
+                | ActionV2::ClearScopeStorage { .. }
         );
         if needs_target && self.target.is_none() {
             return Err(BrowserErrorV2::new(
@@ -877,6 +881,35 @@ pub struct CaptureV2 {
     pub truncated: Option<TruncationV2>,
 }
 
+/// One JS dialog blocking a renderer, awaiting a product answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DialogV2 {
+    pub dialog_id: String,
+    pub target: TargetRef,
+    /// `alert` / `confirm` / `prompt` / `before_unload`.
+    pub kind: String,
+    pub message: String,
+    /// Only set for prompts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_prompt: Option<String>,
+    /// `before_unload` only: the unload was a reload rather than a navigation.
+    #[serde(default)]
+    pub is_reload: bool,
+    pub opened_at_ms: u64,
+}
+
+/// One popup/new-window attempt that was blocked and recorded. Popups are never
+/// opened as untracked browsers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PopupV2 {
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<TargetRef>,
+    pub at_ms: u64,
+}
+
 /// Result envelope. `unknown_after_dispatch` is a terminal state: the caller must
 /// observe again, never replay the write.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -900,6 +933,12 @@ pub struct BrowserResultV2 {
     /// `TabList` results carry the stable tab/target list here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tabs: Option<Vec<TabInfoV2>>,
+    /// `DialogList` / `DialogHandle` results: dialogs still blocking a renderer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogs: Option<Vec<DialogV2>>,
+    /// `DialogList` results: popup attempts blocked and recorded (newest kept).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub popups: Option<Vec<PopupV2>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<BrowserErrorV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -924,6 +963,8 @@ impl BrowserResultV2 {
             observation: None,
             capture: None,
             tabs: None,
+            dialogs: None,
+            popups: None,
             error: Some(error),
             finished_at_ms: Some(crate::legacy::now_ms()),
         }

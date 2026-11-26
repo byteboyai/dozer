@@ -62,6 +62,8 @@ fn each_feature_group_removes_exactly_its_tools() {
                 "browser_v2_click",
                 "browser_v2_fill",
                 "browser_v2_screenshot",
+                "browser_v2_dialogs",
+                "browser_v2_dialog",
             ],
         ),
     ];

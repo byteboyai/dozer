@@ -362,6 +362,77 @@ fn capture_payload_round_trips_and_rejects_unknown_fields() {
 }
 
 #[test]
+fn dialog_actions_omit_the_target_and_round_trip() {
+    let request = BrowserRequestV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("dialog-1").unwrap(),
+        scope: scope_for_project(7),
+        target: None,
+        action: ActionV2::DialogHandle {
+            dialog_id: "dialog-1".into(),
+            accept: true,
+            prompt_text: Some("小测".into()),
+        },
+        deadline_ms: 1_795_000_000_000,
+        expected_document: None,
+        limits: None,
+    };
+    assert_eq!(request.action.kind(), "dialog_handle");
+    request.validate(0).unwrap();
+
+    let value = serde_json::to_value(&request.action).unwrap();
+    assert_eq!(value["kind"], "dialog_handle");
+    assert_eq!(value["dialog_id"], "dialog-1");
+    assert_eq!(value["accept"], true);
+    assert_eq!(value["prompt_text"], "小测");
+
+    let mut listed = request.clone();
+    listed.action = ActionV2::DialogList;
+    listed.validate(0).unwrap();
+    listed.target = Some(target());
+    assert!(
+        listed.validate(0).is_err(),
+        "dialog actions must not be pinned to a target"
+    );
+}
+
+#[test]
+fn dialog_result_carries_pending_dialogs_and_popups() {
+    let result = BrowserResultV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("dialog-2").unwrap(),
+        operation_id: Some("dialog-2".into()),
+        status: OperationStateV2::Completed,
+        target: None,
+        document_id: None,
+        observation: None,
+        capture: None,
+        tabs: None,
+        dialogs: Some(vec![DialogV2 {
+            dialog_id: "dialog-1".into(),
+            target: target(),
+            kind: "before_unload".into(),
+            message: "Leave site?".into(),
+            default_prompt: None,
+            is_reload: false,
+            opened_at_ms: 1,
+        }]),
+        popups: Some(vec![PopupV2 {
+            url: "https://popup.test/".into(),
+            opener: Some(target()),
+            at_ms: 2,
+        }]),
+        error: None,
+        finished_at_ms: Some(3),
+    };
+    let value = serde_json::to_value(&result).unwrap();
+    assert_eq!(value["dialogs"][0]["kind"], "before_unload");
+    assert_eq!(value["popups"][0]["opener"]["target_id"], "target-1");
+    let back: BrowserResultV2 = serde_json::from_value(value).unwrap();
+    assert_eq!(back, result);
+}
+
+#[test]
 fn capture_format_wire_names_are_stable() {
     assert_eq!(
         serde_json::to_value(CaptureFormatV2::Png).unwrap(),
