@@ -1,8 +1,15 @@
 # Dozer 内嵌 CEF 与 Browser Use Implementation Plan
 
-日期：2026-11-16；状态复核：2026-11-20
+日期：2026-11-16；状态复核：2026-11-26
 
-状态：T0 部分完成；T1 开发路径通过、G1 未通过；T2 契约已落地、v2 执行链路未接；T3 部分完成；T4 CEF 面板与基础 MCP 导航可用、G2 未通过；T5–T10 未完成（T6/T9 已有探针或开发包基础）。
+状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
+T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
+T3 部分完成；T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
+引擎输入已通，嵌套 iframe/OOPIF、多数输入动作与条件等待未做）；T6 只有 B07 截图接了执行端
+（真机像素未验），B08 dialog/popup、B09 上传下载、B10 console/network 未做；T7 大部分落地
+（后台路由、operation 查询/取消/幂等、接管与等待用户），MCP 仍未暴露 ref/role/name 动作；
+T8 分层矩阵已建、**G3 未通过**；T9 只有 SDK manifest 与开发包基础，Developer ID/公证按 A18
+裁决**永久阻塞**（见该切片注记）；T10 未做。
 
 唯一对应规格：[Dozer 浏览器迁移 CEF 与 Browser Use](../specs/2026-11-16-dozer-cef-browser-use-design.md)
 
@@ -390,6 +397,17 @@ B01–B06/B11/B12 部分通过，B07–B10 未验；隔离脚本最新 41/41 但
 - [ ] 保留现有 Dozer/daemon/hook/MCP 和可信预览资源；CEF 浏览器路径与 wry 内容路径同时验证，不误删看似“旧 WebKit 资源”。
 - [ ] 明确 dev bundle 和 release bundle 的运行路径；Framework/helper 路径由 bundle 定位，支持应用安装路径包含空格/中文，不能引用开发机绝对 SDK 路径。
 - [ ] 内到外签名、entitlements、组件验证；用可用身份完成 Developer ID/notarization/staple 流程，缺凭据时如实列待完成项，不自动发布或替换用户运行中的应用。
+
+  **永久阻塞（2026-11-26 按 A18 裁决标注）：** 本机没有 Developer ID Application 证书
+  ——2026-10-13 诊断：`security find-identity -v -p codesigning` = 0，keychain 里只有不可用于
+  签名的 Developer ID 中间 CA 与一张 2023-01-17 过期的 Apple Development；用户已裁决**不申请**
+  付费的 Apple Developer Program。所以本项的 Developer ID/notarization/staple 只能永远停在
+  「如实列为待完成」，产物是 ad-hoc 候选包（`scripts/build-macos-app.sh` 的 `CODESIGN_IDENTITY`
+  默认 `-`、`--timestamp=none`，无 RFC3161 时间戳即不可公证），不公证、不分发。诊断与裁决记录见
+  [Digger 接入验收 §4.6 第 3 条](../../dozer-v2/digger-bytehost-integration/acceptance.md)。
+  两点不要混淆：**G4 不被这条阻塞**——G4 要的是「正式签名状态准确」，ad-hoc 包加如实记录即可
+  评估；被永久阻塞的是「随包正式分发」。CEF 运行时也不要求 Developer ID：`runtime-manifest.json`
+  记录开发签名即可通过运行时闸门，且从未证明存在对 Developer ID 的因果依赖。
 - [ ] 从独立安装位置启动，关闭网络/隐藏源码与 SDK cache/不依赖外部 Chrome；验证浏览器首页、项目登录与 MCP、helper 退出、缺资源时的可读故障。
 - [ ] CEF 升级不清 profile；记录 profile format/SDK 版本与备份。做一次旧包→新包有效登录验证；回滚只恢复兼容快照，不强开旧 CEF 去写新 profile。
 - [ ] 收集压缩分发大小、安装 bundle、CEF 占比、增量、profile 初始/登录后大小和打包耗时；明确“约 300 MB”量级与实际差别。
