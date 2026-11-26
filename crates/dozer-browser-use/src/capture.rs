@@ -11,7 +11,7 @@
 
 use serde::Deserialize;
 
-use crate::v2::{CaptureFormatV2, CaptureKindV2};
+use crate::v2::{BrowserErrorV2, CaptureFormatV2, CaptureKindV2, ErrorClassV2};
 
 /// Device-pixel size read from the image header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -247,6 +247,26 @@ pub fn check_budget(actual: usize, limit: usize) -> CaptureBudget {
     } else {
         CaptureBudget::Over { actual, limit }
     }
+}
+
+/// The typed rejection for [`CaptureBudget::Over`], shared by the producer and
+/// the MCP tool so the two cannot drift apart.
+///
+/// Both numbers ride in the message *and* in `detail`: an agent reading only the
+/// text still learns what to lower, and one parsing `detail` need not scrape the
+/// sentence. `unsupported_capability` rather than `internal` because nothing was
+/// malformed — the picture asked for does not fit the budget asked for, and the
+/// retry policy is `Never` so the agent changes a parameter instead of resending.
+pub fn over_budget_error(actual: usize, limit: usize) -> BrowserErrorV2 {
+    let mut error = BrowserErrorV2::new(
+        ErrorClassV2::UnsupportedCapability,
+        format!(
+            "Capture is {actual} bytes, over the {limit}-byte budget; \
+             use capture=viewport, or format=jpeg"
+        ),
+    );
+    error.detail = Some(serde_json::json!({ "actual_bytes": actual, "limit_bytes": limit }));
+    error
 }
 
 /// Inputs for one artifact name. A struct because `scope_segment`/`request_id`
@@ -660,6 +680,24 @@ mod tests {
                 limit: 1024
             }
         );
+    }
+
+    #[test]
+    fn over_budget_error_names_both_numbers_and_is_not_retryable() {
+        let error = over_budget_error(4096, 1024);
+        assert_eq!(error.class, ErrorClassV2::UnsupportedCapability);
+        assert_eq!(
+            error.class.retry_policy(),
+            crate::v2::RetryPolicyV2::Never,
+            "resending the same request would produce the same rejection"
+        );
+        assert_eq!(
+            error.message,
+            "Capture is 4096 bytes, over the 1024-byte budget; use capture=viewport, or format=jpeg"
+        );
+        let detail = error.detail.expect("detail");
+        assert_eq!(detail["actual_bytes"], serde_json::json!(4096));
+        assert_eq!(detail["limit_bytes"], serde_json::json!(1024));
     }
 
     #[test]

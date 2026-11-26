@@ -1,7 +1,8 @@
 # Dozer CEF Browser Use — T8 分层验收（2026-11-22）
 
 > 状态：**未完成 Gate G3**。本文件只汇总可复核的证据，并明确标出未验项；它不代表
-> B01–B12 全部通过，也不代表 G2 人工矩阵通过。
+> B01–B12 全部通过，也不代表 G2 人工矩阵通过。B07 行与文末结论于 **2026-11-26** 更新
+> （执行端接线，真机像素仍未验），其余行仍是 2026-11-22 的快照。
 >
 > 构建：`0.5.362`（target bundle 已构建，用户运行中的旧 daemon 未替换）。隔离验收使用
 > `DOZER_STATE_DIR` 启动独立 `dozerd` + GUI + MCP，不触碰用户日常实例。
@@ -37,7 +38,7 @@
 | B04 | ◐ 部分 | 单次左键 click（`CEF`+`MCP`，#box 计数）；禁用目标 `not_interactable`；用户真实输入检测 | 双击/右键/hover/drag 未接；遮挡/滚动后重新定位未验 |
 | B05 | ◐ 部分 | fill `replace=true`（`CEF`+`MCP`，fill+submit）；legacy click/fill/scroll 真实 CDP 输入；登录页等待用户 | checkbox/radio/select_option/press_key 未验；`replace=false` 未接；IME/受控表单只做了基础 |
 | B06 | ◐ 部分 | 导航中 `page_not_ready`（0.35s 慢导航）；请求 deadline；GUI 离线/项目关闭即时失败（§14–§16） | 显式元素/URL/ready 条件等待、SPA 条件、长 operation/进度未做；固定 sleep 仍出现在测试侧 |
-| B07 | ⏳ 未验 | 探针/自动测试用 `Page.captureScreenshot` 存在 | 无 MCP 图片返回；viewport/full-page/element 截图与 target/document 关联未做；G3 需要 |
+| B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据，像素走 artifact 不进 UDS 文本帧，读取经 `ProjectRoot` 的 O_NOFOLLOW 沙箱（`unit`，12/12）；GUI 执行端已接线（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`），`--features cef-browser` 下 cargo check/clippy 干净、dozer-app 1150 项测试通过（2026-11-26） | **真实引擎像素一项未验**：viewport 与 full-page 的实图、full-page 依赖的 `captureBeyondViewport` 在 windowed widget 上的行为、隐藏 target 走 `fromSurface=false` 的读回、截图与 target/document 的关联都还没在真机跑过；element 截图未接（明确返回 `unsupported_capability`）；G3 需要 |
 | B08 | ⏳ 未验 | 无 | alert/confirm/prompt、beforeunload、popup/opener 处理未实现；命令队列挂死风险未测 |
 | B09 | ⏳ 未验 | wry 路径下载一律拒绝的既有策略 | CEF 上传文件选择、下载事件/进度/最终文件、宿主路径策略未验 |
 | B10 | ⏳ 未验 | 无 | console/page-error、失败请求摘要、分页/时间过滤、敏感信息默认排除未做 |
@@ -54,10 +55,41 @@
 3. **App-MCP 端到端仍基于 file://**：隔离第二个 GUI 实例的 HTTP 导航不启动；真实站点/登录
    只在已安装主实例上做过有限验证。
 
+## 2026-11-26：B07 执行端接线（真机像素仍未验）
+
+11-25 的两个提交只落了契约半片与 MCP 工具，GUI 侧 `ActionV2::Screenshot` 还落在 catch-all 的
+`unsupported_capability`。本轮把执行端接上：
+
+- `crates/dozer-app/src/browser_native/cef.rs`：`run_v2` 新增 Screenshot 分支 →
+  `start_native_capture`（`Page.enable` + `Page.captureScreenshot`，参数由 `capture_params` 产出，
+  隐藏 target 用 `fromSurface=false` 走渲染器读回）→ `finish_native_capture`（解码 → 预算 →
+  落盘 → `CaptureV2`）。pending 表接进 `cancel_pending`、`poll` 的到期清理与 `next_wake`。
+- 截图按只读处理：不向 takeover tracker 申请许可，也**不**调 `observed()`——它不产出 refs，
+  清掉 re-observe 要求会让 agent 拿着过期 ref 去写。用户接管因此不打断在飞的截图。
+- 超预算错误的文案与 `detail` 由 `capture::over_budget_error` 单点产出，MCP 测试改为调用它，
+  两侧不再各存一份字面量。
+- `store_capture` 先按 `plan_artifact_sweep` 清理再写 `<name>.part` 并 rename，稳态恰好等于
+  `ArtifactRetention::max_files`；这是 `screenshots_root()` 与 `plan_artifact_sweep()` 的第一个
+  生产调用方（此前两者只有测试在调）。
+- 顺带把三处重复的 scope/target/document/loading 解析收成 `resolve_native_target`，避免截图
+  路径与 observe/input 路径各自漂移（少一处 loading 检查就会截到导航中的页面）。
+
+**验证边界：** `--features cef-browser` 下 `cargo check`/`clippy` 干净，`cargo test -p dozer-app
+--features cef-browser` 1150 passed / 0 failed（含新增的 `store_capture` 落盘与清理测试），
+`cargo test -p dozer-browser-use` 45+15 passed，`cargo test -p dozer-mcp --test
+browser_v2_screenshot` 12 passed；`cargo fmt --check`、`check-shared-deps.sh`、
+`check_panel_boundary.py`、`check-i18n.sh` 通过。`check-log-scope.sh` 仍失败，但报的是
+`cef_helper.rs:9`、`cef.rs:497/513` 三处**既有** `eprintln!`（HEAD 上同样失败），本轮未新增。
+**以上全是编译期与纯函数级证据：没有启动过真实 CEF，一张真实页面截图都还没产出。**
+
+本机为了拿到编译回路装了 `cmake`/`ninja` 并跑 `scripts/cef/fetch-cef.sh`（CEF 156.0.30，sha256
+校验通过）。该脚本此前不写 `<CEF_DIR>/archive.json`，而 `cef-dll-sys` 的 build script 要从中读
+归档名做版本闸门，导致它填好的缓存会被判定无效并重新下载——已修，脚本现在会补写该文件。
+
 ## 结论
 
 - 可重复的自动化证据集中在 v2 observe/输入、operation、并发/幂等、GUI 生命周期与接管/等待
-  用户；**B01–B06、B11、B12 为部分通过，B07–B10 未验**。
+  用户；**B01–B07、B11、B12 为部分通过，B08–B10 未验**。
 - Gate G3 要求的“B01–B12 与 A03–A07 证据齐全”**未达到**；T8 未完成。
-- 下一步优先级：B07 截图 MCP、B08 对话框、B03 跨源/OOPIF、B12 关闭重开/升级；随后再用
-  可用权限的环境补人工 G2 矩阵。
+- 下一步优先级：B07 的真机像素验收（执行端已接线，只差一次真实引擎跑通）、B08 对话框、
+  B03 跨源/OOPIF、B12 关闭重开/升级；随后再用可用权限的环境补人工 G2 矩阵。

@@ -376,11 +376,9 @@ async fn over_budget_capture_is_a_tool_error_carrying_the_typed_reason() {
         1024,
         "a budget under the cap passes through untouched"
     );
-    let mut error = BrowserErrorV2::new(
-        ErrorClassV2::UnsupportedCapability,
-        "Capture is 4096 bytes, over the 1024-byte budget; use capture=viewport, or format=jpeg",
-    );
-    error.detail = Some(serde_json::json!({ "actual_bytes": 4096, "limit_bytes": 1024 }));
+    // The producer's own constructor, so this test asserts on the error the GUI
+    // actually sends rather than on a copy of its wording.
+    let error = dozer_core::browser_use::capture::over_budget_error(4096, 1024);
     let failure = BrowserResultV2::failure(&request, OperationStateV2::Failed, error);
     client.report_browser_v2_result(failure).await.unwrap();
 

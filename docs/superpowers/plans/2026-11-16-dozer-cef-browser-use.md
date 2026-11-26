@@ -373,6 +373,12 @@ T5/T7；不是重复发布 Bytehost，也不是先扩展 T6。**
 **2026-11-22 状态：** 已建立分层矩阵 [T8 验收](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)：
 B01–B06/B11/B12 部分通过，B07–B10 未验；隔离脚本最新 41/41 但未入仓。**Gate G3 未通过。**
 
+**2026-11-26 状态：** B07 的 GUI 执行端已接线（viewport + full_page；element 仍明确拒绝），
+`--features cef-browser` 编译/clippy 干净、dozer-app 1150 项测试通过，B07 从「未验」升为
+「部分」。**真机像素未验**：本轮没有启动过真实 CEF，一张真实页面截图都还没产出，B07 在拿到
+真机证据前不得标完成。证据与剩余项见 [T8 验收](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)
+的「2026-11-26」一节。**Gate G3 仍未通过。**
+
 **Gate G3：** B01–B12 与 A03–A07 对应证据齐全。仅 unit test 或 jsdom 通过不能通过此 gate。
 
 ### T9：随包 Release、签名、升级与回滚

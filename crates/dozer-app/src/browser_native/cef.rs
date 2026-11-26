@@ -118,6 +118,24 @@ struct PendingNativeAx {
     deadline: Instant,
 }
 
+/// Native v2 capture waiting for its `Page.captureScreenshot` reply.
+///
+/// A capture is a read: unlike [`PendingNativeInput`] it is never cancelled by a
+/// user takeover, and completing one must not clear the re-observe requirement
+/// because it yields no refs the agent could act on.
+struct PendingNativeCapture {
+    request: browser_use::v2::BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    target: browser_use::v2::TargetRef,
+    document_id: String,
+    kind: browser_use::v2::CaptureKindV2,
+    format: browser_use::v2::CaptureFormatV2,
+    /// `LimitsV2::screenshot_bytes`, already clamped at dispatch.
+    limit: usize,
+    deadline: Instant,
+}
+
 /// A click/fill/scroll command waiting for its resolve/validate reply.
 struct PendingInput {
     command: browser_use::BrowserCommand,
@@ -201,6 +219,7 @@ pub struct CefBackend {
     pending_native: HashMap<i32, PendingNativeObserve>,
     pending_native_ax: HashMap<i32, PendingNativeAx>,
     pending_native_input: HashMap<i32, PendingNativeInput>,
+    pending_native_capture: HashMap<i32, PendingNativeCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
     takeover: HashMap<TargetKey, browser_use::takeover::TakeoverTracker>,
@@ -369,6 +388,28 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        let native_capture_ids: Vec<i32> = self
+            .pending_native_capture
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in native_capture_ids {
+            if let Some(pending) = self.pending_native_capture.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed before the capture completed",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
     }
 
     fn detach_surface(&mut self, key: &TargetKey) {
@@ -512,6 +553,7 @@ impl CefBackend {
             pending_native: HashMap::new(),
             pending_native_ax: HashMap::new(),
             pending_native_input: HashMap::new(),
+            pending_native_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
             takeover: HashMap::new(),
@@ -934,6 +976,28 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        let expired_native_capture: Vec<_> = self
+            .pending_native_capture
+            .iter()
+            .filter(|(_, pending)| Instant::now() >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired_native_capture {
+            if let Some(pending) = self.pending_native_capture.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Expired,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::Timeout,
+                        "Capture expired; screenshot again",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         if !self.shutting_down
             && self.autotest_pending
             && let (Some(runtime), Some(context), Some(url)) = (
@@ -982,6 +1046,13 @@ impl CefBackend {
         if let Some(pending) = self.pending_native_ax.remove(&result.id) {
             let result = self.finish_native_ax(pending, &result.body);
             let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            return;
+        }
+        if let Some(pending) = self.pending_native_capture.remove(&result.id) {
+            let outcome = self.finish_native_capture(&pending, &result.body);
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserV2ResultReady(outcome));
             return;
         }
         if let Some(pending) = self.pending_v2_observe.remove(&result.id) {
@@ -2367,81 +2438,34 @@ impl CefBackend {
                 );
             }
             ActionV2::Observe { .. } => {}
+            ActionV2::Screenshot {
+                capture,
+                target,
+                format,
+                quality,
+            } => {
+                // A locator target on a screenshot *is* an element capture, which
+                // `capture.rs` refuses to build a spec for.
+                if *capture == browser_use::v2::CaptureKindV2::Element || target.is_some() {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::UnsupportedCapability,
+                        "Element capture is not wired in the native v2 path",
+                    );
+                }
+                return self.start_native_capture(request, *capture, *format, *quality);
+            }
             _ => {
                 return fail(
                     OperationStateV2::Failed,
                     ErrorClassV2::UnsupportedCapability,
-                    "Only observe, tab list, click and fill are wired in the native v2 path",
+                    "Only observe, tab list, click, fill and screenshot are wired in the native v2 path",
                 );
             }
         }
-        let context = match &request.scope {
-            browser_use::v2::Scope::Project { project } => project
-                .as_str()
-                .strip_prefix('p')
-                .and_then(|id| id.parse::<i64>().ok())
-                .map(|project_id| Context {
-                    project_id: Some(project_id),
-                    home: false,
-                }),
-            browser_use::v2::Scope::Global => Some(Context {
-                project_id: None,
-                home: true,
-            }),
-        };
-        let Some(context) = context else {
-            return fail(
-                OperationStateV2::Failed,
-                ErrorClassV2::InvalidParams,
-                "Invalid project scope",
-            );
-        };
-        // Background projects are allowed: the scope only has to own a retained
-        // target with a known document. The user does not need to be on that tab.
-        let candidates: Vec<(TargetKey, TargetIdentity)> = self
-            .targets
-            .iter()
-            .filter(|(key, _)| key.context == context)
-            .map(|(key, identity)| (*key, identity.clone()))
-            .collect();
-        let (key, identity) = match &request.target {
-            Some(target) => match candidates
-                .into_iter()
-                .find(|(_, identity)| target_matches(&self.instance, identity, target))
-            {
-                Some(found) => found,
-                None => {
-                    return fail(
-                        OperationStateV2::Failed,
-                        ErrorClassV2::TargetUnavailable,
-                        "The requested target is no longer available",
-                    );
-                }
-            },
-            None => match candidates.len() {
-                1 => candidates.into_iter().next().unwrap(),
-                0 => {
-                    return fail(
-                        OperationStateV2::Failed,
-                        ErrorClassV2::TargetUnavailable,
-                        "No browser target exists in this scope",
-                    );
-                }
-                _ => {
-                    return fail(
-                        OperationStateV2::Failed,
-                        ErrorClassV2::AmbiguousTarget,
-                        "Multiple targets exist; pass an explicit target ref",
-                    );
-                }
-            },
-        };
-        let Some(document_id) = self.documents.get(&key).cloned() else {
-            return fail(
-                OperationStateV2::Failed,
-                ErrorClassV2::PageNotReady,
-                "Page document is not ready; navigate before observing",
-            );
+        let (key, identity, document_id) = match self.resolve_native_target(request, "observing") {
+            Ok(resolved) => resolved,
+            Err((class, message)) => return fail(OperationStateV2::Failed, class, &message),
         };
         let Some(runtime) = self.runtime.as_ref() else {
             return fail(
@@ -2450,18 +2474,6 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
-        if runtime
-            .targets()
-            .iter()
-            .find(|target| target.identity == identity)
-            .is_none_or(|target| target.loading)
-        {
-            return fail(
-                OperationStateV2::Failed,
-                ErrorClassV2::PageNotReady,
-                "Page is navigating; observe again after it settles",
-            );
-        }
         self.next_snapshot += 1;
         let snapshot_id = format!("snap-{}-{}", identity.target, self.next_snapshot);
         let limits = request.limits.unwrap_or_default().clamped();
@@ -2644,20 +2656,24 @@ impl CefBackend {
         )
     }
 
-    fn start_native_input(
-        &mut self,
+    /// Resolve a request's scope and target ref to a live, settled target with a
+    /// known document: the shared front half of every native v2 action.
+    ///
+    /// Background projects are allowed — the scope only has to own a retained
+    /// target with a known document, the user does not need to be on that tab.
+    /// `verb` only feeds the not-ready message, so each action tells the agent
+    /// what to retry.
+    fn resolve_native_target(
+        &self,
         request: &browser_use::v2::BrowserRequestV2,
-        action_target: &browser_use::v2::ActionTargetV2,
-        input: NativeInputAction,
-    ) -> Option<browser_use::v2::BrowserResultV2> {
-        use browser_use::v2::{ErrorClassV2, OperationStateV2};
-        let fail = |class: ErrorClassV2, message: &str| {
-            Some(browser_use::v2::BrowserResultV2::failure(
-                request,
-                OperationStateV2::Failed,
-                browser_use::v2::BrowserErrorV2::new(class, message),
-            ))
-        };
+        verb: &str,
+    ) -> Result<(TargetKey, TargetIdentity, String), (browser_use::v2::ErrorClassV2, String)> {
+        use browser_use::v2::ErrorClassV2;
+        type Resolved = (TargetKey, TargetIdentity, String);
+        let fail =
+            |class: ErrorClassV2, message: &str| -> Result<Resolved, (ErrorClassV2, String)> {
+                Err((class, message.to_owned()))
+            };
         let context = match &request.scope {
             browser_use::v2::Scope::Project { project } => project
                 .as_str()
@@ -2696,7 +2712,12 @@ impl CefBackend {
             },
             None => match candidates.len() {
                 1 => candidates.into_iter().next().unwrap(),
-                0 => return fail(ErrorClassV2::TargetUnavailable, "No browser target exists"),
+                0 => {
+                    return fail(
+                        ErrorClassV2::TargetUnavailable,
+                        "No browser target exists in this scope",
+                    );
+                }
                 _ => {
                     return fail(
                         ErrorClassV2::AmbiguousTarget,
@@ -2708,7 +2729,7 @@ impl CefBackend {
         let Some(document_id) = self.documents.get(&key).cloned() else {
             return fail(
                 ErrorClassV2::PageNotReady,
-                "Page document is not ready; navigate before acting",
+                &format!("Page document is not ready; navigate before {verb}"),
             );
         };
         let Some(runtime) = self.runtime.as_ref() else {
@@ -2728,6 +2749,33 @@ impl CefBackend {
                 "Page is navigating; observe again after it settles",
             );
         }
+        Ok((key, identity, document_id))
+    }
+
+    fn start_native_input(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        action_target: &browser_use::v2::ActionTargetV2,
+        input: NativeInputAction,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(browser_use::v2::BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        let (key, identity, document_id) = match self.resolve_native_target(request, "acting") {
+            Ok(resolved) => resolved,
+            Err((class, message)) => return fail(class, &message),
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
         match &action_target.locator {
             browser_use::v2::LocatorV2::ElementRef { element } => {
                 if action_target.frame != element.frame_id && action_target.frame != "main" {
@@ -2930,6 +2978,217 @@ impl CefBackend {
         }
     }
 
+    /// Dispatch a viewport or full-page capture.
+    ///
+    /// The pixels come back on the devtools result path, so this only pins the
+    /// target, the budget and the deadline. A capture is a read: it neither asks
+    /// the takeover tracker for permission nor updates it.
+    fn start_native_capture(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        kind: browser_use::v2::CaptureKindV2,
+        format: Option<browser_use::v2::CaptureFormatV2>,
+        quality: Option<u8>,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(browser_use::v2::BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        let format = format.unwrap_or_default();
+        if quality.is_some() && format == browser_use::v2::CaptureFormatV2::Png {
+            return fail(
+                ErrorClassV2::InvalidParams,
+                "quality applies to jpeg captures only",
+            );
+        }
+        let (key, identity, document_id) = match self.resolve_native_target(request, "capturing") {
+            Ok(resolved) => resolved,
+            Err((class, message)) => return fail(class, &message),
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        // A hidden target has no live compositor surface to copy, so read the
+        // picture back from the renderer instead.
+        let spec = browser_use::capture::CaptureSpec {
+            kind,
+            format,
+            quality,
+            from_surface: self.visible.contains(&key),
+            clip: None,
+        };
+        let params = browser_use::capture::capture_params(&spec);
+        let target = target_ref_for(&self.instance, &identity);
+        // Full-page resizes the widget and waits on a compositor readback, so the
+        // budget is the request's own (the MCP side already grants the longer
+        // capture timeout for it) rather than the tight observe budget.
+        let budget_ms = request
+            .deadline_ms
+            .saturating_sub(browser_use::now_ms())
+            .min(browser_use::v2::CAPTURE_TIMEOUT_MS);
+        // `Page.captureScreenshot` needs the Page domain on this engine; the
+        // autotest capture path enables it for the same reason. The reply is
+        // dropped because nothing about the capture depends on it.
+        let _ = runtime.send_devtools(&identity.target, "Page.enable", None);
+        match runtime.send_devtools(&identity.target, "Page.captureScreenshot", Some(&params)) {
+            Ok(id) => {
+                let limit = request
+                    .limits
+                    .unwrap_or_default()
+                    .clamped()
+                    .screenshot_bytes;
+                self.pending_native_capture.insert(
+                    id,
+                    PendingNativeCapture {
+                        request: request.clone(),
+                        identity,
+                        key,
+                        target,
+                        document_id,
+                        kind,
+                        format,
+                        limit,
+                        deadline: Instant::now() + Duration::from_millis(budget_ms),
+                    },
+                );
+                None
+            }
+            Err(error) => {
+                dozer_core::log_error!(super::LOG, "CEF v2 capture dispatch failed: {error}");
+                fail(
+                    ErrorClassV2::ProviderUnavailable,
+                    "Could not dispatch the capture",
+                )
+            }
+        }
+    }
+
+    /// Turn a `Page.captureScreenshot` reply into a stored artifact plus the
+    /// metadata that crosses the wire. Pixels never ride the UDS text frame: the
+    /// consumer re-opens the artifact through its own sandboxed root.
+    fn finish_native_capture(
+        &self,
+        pending: &PendingNativeCapture,
+        body: &str,
+    ) -> browser_use::v2::BrowserResultV2 {
+        use browser_use::v2::{BrowserResultV2, CaptureV2, ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            )
+        };
+        if Instant::now() >= pending.deadline
+            || pending.request.deadline_ms <= browser_use::now_ms()
+        {
+            return fail(ErrorClassV2::Timeout, "Capture expired; screenshot again");
+        }
+        if self
+            .targets
+            .values()
+            .all(|identity| identity != &pending.identity)
+        {
+            return fail(
+                ErrorClassV2::TargetUnavailable,
+                "The tab closed before the capture completed",
+            );
+        }
+        let bytes = match browser_use::capture::decode_screenshot(body) {
+            Ok(bytes) => bytes,
+            Err(browser_use::capture::CaptureDecodeError::Engine {
+                page_not_ready: true,
+                ..
+            }) => {
+                return fail(
+                    ErrorClassV2::PageNotReady,
+                    "The page moved during the capture; screenshot again",
+                );
+            }
+            Err(browser_use::capture::CaptureDecodeError::Engine { cdp_code, .. }) => {
+                // Engine diagnostics only: the reply body is image data.
+                dozer_core::log_debug!(
+                    super::LOG,
+                    "CEF v2 capture rejected by the engine: cdp_code={cdp_code:?}"
+                );
+                return fail(
+                    ErrorClassV2::ProviderUnavailable,
+                    "The engine could not produce the capture",
+                );
+            }
+            Err(error) => {
+                dozer_core::log_debug!(super::LOG, "CEF v2 capture reply undecodable: {error:?}");
+                return fail(
+                    ErrorClassV2::Internal,
+                    "The capture reply could not be decoded",
+                );
+            }
+        };
+        // Over budget is a typed rejection carrying both numbers: a picture that
+        // is not the picture asked for is worse than an error the agent can act
+        // on, so nothing here crops or downsamples.
+        if let browser_use::capture::CaptureBudget::Over { actual, limit } =
+            browser_use::capture::check_budget(bytes.len(), pending.limit)
+        {
+            return BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Failed,
+                browser_use::capture::over_budget_error(actual, limit),
+            );
+        }
+        let dimensions = browser_use::capture::image_dimensions(&bytes, pending.format);
+        let request_id: String = pending.request.request_id.clone().into();
+        let scope_segment = pending.request.scope.storage_segment();
+        let root = browser_use::v2::screenshots_root(&dozer_core::paths::state_dir());
+        let name_spec = browser_use::capture::ArtifactNameSpec {
+            now_ms: browser_use::now_ms(),
+            kind: pending.kind,
+            format: pending.format,
+            scope_segment: &scope_segment,
+            request_id: &request_id,
+        };
+        let artifact = match store_capture(&root, &name_spec, &bytes) {
+            Ok(artifact) => artifact,
+            Err(error) => {
+                dozer_core::log_error!(super::LOG, "CEF v2 capture could not be stored: {error}");
+                return fail(
+                    ErrorClassV2::Internal,
+                    "The capture could not be stored; screenshot again",
+                );
+            }
+        };
+        BrowserResultV2 {
+            schema_version: browser_use::v2::SCHEMA_VERSION,
+            request_id: pending.request.request_id.clone(),
+            operation_id: Some(request_id),
+            status: OperationStateV2::Completed,
+            target: Some(pending.target.clone()),
+            document_id: Some(pending.document_id.clone()),
+            observation: None,
+            capture: Some(CaptureV2 {
+                kind: pending.kind,
+                format: pending.format,
+                mime: pending.format.mime().to_owned(),
+                bytes: bytes.len(),
+                width: dimensions.map(|size| size.width),
+                height: dimensions.map(|size| size.height),
+                artifact,
+                frame_id: Some("main".to_owned()),
+                truncated: None,
+            }),
+            tabs: None,
+            error: None,
+            finished_at_ms: Some(browser_use::now_ms()),
+        }
+    }
+
     /// Test/dev hook: navigate the first target in the current context.
     pub fn navigate_first(&self, url: &str) -> bool {
         let Some(runtime) = self.runtime.as_ref() else {
@@ -2976,6 +3235,11 @@ impl CefBackend {
             .chain(self.pending_native.values().map(|pending| pending.deadline))
             .chain(
                 self.pending_native_ax
+                    .values()
+                    .map(|pending| pending.deadline),
+            )
+            .chain(
+                self.pending_native_capture
                     .values()
                     .map(|pending| pending.deadline),
             )
@@ -3104,6 +3368,53 @@ fn native_result(
         error: None,
         finished_at_ms: Some(browser_use::now_ms()),
     }
+}
+
+/// Write one capture into the bounded artifact area and return its wire id.
+///
+/// The sweep runs immediately before the write, so the directory's observable
+/// steady state is exactly the retention cap and unbounded agent-driven growth
+/// is impossible. The bytes land as `<name>.part` and are renamed into place:
+/// `is_artifact_name` rejects that suffix, so neither a concurrent sweep nor a
+/// reader can ever see a half-written artifact.
+fn store_capture(
+    root: &std::path::Path,
+    spec: &browser_use::capture::ArtifactNameSpec,
+    bytes: &[u8],
+) -> std::io::Result<String> {
+    use browser_use::capture::{
+        ArtifactEntry, ArtifactRetention, artifact_name, is_artifact_name, plan_artifact_sweep,
+    };
+    std::fs::create_dir_all(root)?;
+    let entries: Vec<ArtifactEntry> = std::fs::read_dir(root)?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !is_artifact_name(&name) {
+                return None;
+            }
+            let metadata = entry.metadata().ok()?;
+            Some(ArtifactEntry {
+                name,
+                mtime: metadata.modified().ok()?,
+                len: metadata.len(),
+            })
+        })
+        .collect();
+    for name in plan_artifact_sweep(
+        &entries,
+        std::time::SystemTime::now(),
+        ArtifactRetention::default(),
+    ) {
+        // Failing to delete only leaves the area slightly over budget; the write
+        // below is what the agent is waiting on.
+        let _ = std::fs::remove_file(root.join(&name));
+    }
+    let name = artifact_name(spec);
+    let part = root.join(format!("{name}.part"));
+    std::fs::write(&part, bytes)?;
+    std::fs::rename(&part, root.join(&name))?;
+    Ok(browser_use::capture::artifact_id(&name))
 }
 
 /// Host-side ref validation before any side effect.
@@ -3675,5 +3986,66 @@ mod tests {
         event.identity = targets[&a].clone();
         assert!(!event_matches(&targets, &HashSet::from([a]), &event));
         assert!(!event_matches(&HashMap::new(), &HashSet::new(), &event));
+    }
+
+    #[test]
+    fn stored_captures_land_whole_and_the_area_stays_at_its_cap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("screenshots");
+        fn spec(now_ms: u64, request_id: &str) -> browser_use::capture::ArtifactNameSpec<'_> {
+            browser_use::capture::ArtifactNameSpec {
+                now_ms,
+                kind: browser_use::v2::CaptureKindV2::Viewport,
+                format: browser_use::v2::CaptureFormatV2::Png,
+                scope_segment: "project-p7",
+                request_id,
+            }
+        }
+        std::fs::create_dir_all(&root).unwrap();
+        // A file this module never named must survive every sweep, however old.
+        std::fs::write(root.join("foreign.txt"), b"keep").unwrap();
+
+        let id = store_capture(&root, &spec(1_795_512_612_000, "req-a"), b"png-bytes").unwrap();
+        assert!(id.starts_with("screenshots/"), "{id}");
+        assert!(!std::path::Path::new(&id).is_absolute(), "{id}");
+        let name = id.rsplit_once('/').unwrap().1;
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"png-bytes");
+        // The transient write is renamed into place, never left behind.
+        assert!(!root.join(format!("{name}.part")).exists());
+
+        // A re-reported request rewrites its own artifact instead of leaking a
+        // second one, so a retry after an unknown result cannot fill the area.
+        let again = store_capture(&root, &spec(1_795_512_612_000, "req-a"), b"second").unwrap();
+        assert_eq!(again, id);
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"second");
+
+        let cap = browser_use::capture::ArtifactRetention::default().max_files;
+        let mut newest = String::new();
+        for index in 0..cap + 3 {
+            let id = store_capture(
+                &root,
+                &spec(1_795_512_612_000 + (index as u64 + 1) * 1_000, "req-sweep"),
+                b"x",
+            )
+            .unwrap();
+            newest = id.rsplit_once('/').unwrap().1.to_owned();
+        }
+        let artifacts: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+                browser_use::capture::is_artifact_name(&name).then_some(name)
+            })
+            .collect();
+        assert_eq!(artifacts.len(), cap, "the steady state is exactly the cap");
+        assert!(
+            artifacts.contains(&newest),
+            "the last capture is still there"
+        );
+        assert!(
+            !artifacts.iter().any(|artifact| artifact == name),
+            "the oldest capture was swept"
+        );
+        assert!(root.join("foreign.txt").exists());
     }
 }
