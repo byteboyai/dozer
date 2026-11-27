@@ -160,6 +160,7 @@ function (locator, snapshotId, intent) {
       if (typeof el.select === 'function') el.select();
     }
     bringIntoView(el);
+    var box = el.getBoundingClientRect();
     var point = absolutePoint(el);
     var x = point.x;
     var y = point.y;
@@ -174,6 +175,8 @@ function (locator, snapshotId, intent) {
       tag: tag,
       x: x,
       y: y,
+      width: box.width,
+      height: box.height,
       editable: editable,
     };
   } catch (error) {

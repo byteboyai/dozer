@@ -488,6 +488,20 @@ struct PendingNativeCapture {
     deadline: Instant,
 }
 
+/// Element capture waiting for the locator reply (rect) before the engine shot.
+struct PendingNativeElementCapture {
+    request: browser_use::v2::BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    target: browser_use::v2::TargetRef,
+    document_id: String,
+    format: browser_use::v2::CaptureFormatV2,
+    quality: Option<u8>,
+    offset_x: f64,
+    offset_y: f64,
+    deadline: Instant,
+}
+
 /// A click/fill/scroll command waiting for its resolve/validate reply.
 struct PendingInput {
     command: browser_use::BrowserCommand,
@@ -578,6 +592,7 @@ pub struct CefBackend {
     /// frameId -> parentFrameId from Page.frameAttached.
     frame_parents: HashMap<TargetKey, HashMap<String, String>>,
     pending_native_capture: HashMap<i32, PendingNativeCapture>,
+    pending_native_element_capture: HashMap<i32, PendingNativeElementCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
     takeover: HashMap<TargetKey, browser_use::takeover::TakeoverTracker>,
@@ -795,6 +810,28 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        let element_capture_ids: Vec<i32> = self
+            .pending_native_element_capture
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in element_capture_ids {
+            if let Some(pending) = self.pending_native_element_capture.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed before the element capture completed",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         let native_capture_ids: Vec<i32> = self
             .pending_native_capture
             .iter()
@@ -965,6 +1002,7 @@ impl CefBackend {
             sessions: HashMap::new(),
             frame_parents: HashMap::new(),
             pending_native_capture: HashMap::new(),
+            pending_native_element_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
             takeover: HashMap::new(),
@@ -1779,6 +1817,12 @@ impl CefBackend {
         if let Some(pending) = self.pending_native_ax.remove(&result.id) {
             let result = self.finish_native_ax(pending, &result.body);
             let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            return;
+        }
+        if let Some(pending) = self.pending_native_element_capture.remove(&result.id) {
+            if let Some(result) = self.continue_native_element_capture(pending, &result.body) {
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
             return;
         }
         if let Some(pending) = self.pending_native_capture.remove(&result.id) {
@@ -3510,14 +3554,27 @@ impl CefBackend {
             } => {
                 // A locator target on a screenshot *is* an element capture, which
                 // `capture.rs` refuses to build a spec for.
-                if *capture == browser_use::v2::CaptureKindV2::Element || target.is_some() {
+                if *capture == browser_use::v2::CaptureKindV2::Element && target.is_none() {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::InvalidParams,
+                        "Element capture needs a CSS locator",
+                    );
+                }
+                if *capture != browser_use::v2::CaptureKindV2::Element && target.is_some() {
                     return fail(
                         OperationStateV2::Failed,
                         ErrorClassV2::UnsupportedCapability,
-                        "Element capture is not wired in the native v2 path",
+                        "Only element capture accepts a locator",
                     );
                 }
-                return self.start_native_capture(request, *capture, *format, *quality);
+                return self.start_native_capture(
+                    request,
+                    *capture,
+                    target.as_ref(),
+                    *format,
+                    *quality,
+                );
             }
             _ => {
                 return fail(
@@ -4725,6 +4782,12 @@ impl CefBackend {
         let located = match browser_use::locate::decode_locator_result(&payload) {
             Ok(located) => located,
             Err(error) => {
+                dozer_core::log_debug!(
+                    super::LOG,
+                    "CEF element locator failed: code={} message={}",
+                    error.code,
+                    error.message
+                );
                 let class = match error.code.as_str() {
                     "not_interactable" => ErrorClassV2::NotInteractable,
                     "ambiguous_target" => ErrorClassV2::AmbiguousTarget,
@@ -4792,10 +4855,131 @@ impl CefBackend {
     /// The pixels come back on the devtools result path, so this only pins the
     /// target, the budget and the deadline. A capture is a read: it neither asks
     /// the takeover tracker for permission nor updates it.
+    fn continue_native_element_capture(
+        &mut self,
+        pending: PendingNativeElementCapture,
+        body: &str,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{BrowserResultV2, ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        if Instant::now() >= pending.deadline
+            || pending.request.deadline_ms <= browser_use::now_ms()
+        {
+            return fail(
+                ErrorClassV2::Timeout,
+                "Element resolution expired; screenshot again",
+            );
+        }
+        let payload = match evaluate_payload(body) {
+            Ok(payload) => payload,
+            Err(error) => {
+                return fail(
+                    if error.code == "page_not_ready" {
+                        ErrorClassV2::PageNotReady
+                    } else {
+                        ErrorClassV2::Internal
+                    },
+                    error.message,
+                );
+            }
+        };
+        let located = match browser_use::locate::decode_locator_result(&payload) {
+            Ok(located) => located,
+            Err(error) => {
+                let class = match error.code.as_str() {
+                    "not_interactable" => ErrorClassV2::NotInteractable,
+                    "ambiguous_target" => ErrorClassV2::AmbiguousTarget,
+                    "not_found" => ErrorClassV2::TargetUnavailable,
+                    "stale_snapshot" => ErrorClassV2::StaleDocument,
+                    "stale_element" => ErrorClassV2::StaleElement,
+                    "unsupported_element" => ErrorClassV2::UnsupportedCapability,
+                    _ => ErrorClassV2::Internal,
+                };
+                return fail(class, "The page rejected the element");
+            }
+        };
+        if located.width <= 0.0 || located.height <= 0.0 {
+            return fail(
+                ErrorClassV2::NotInteractable,
+                "The element has no visible box",
+            );
+        }
+        let spec = browser_use::capture::CaptureSpec {
+            kind: browser_use::v2::CaptureKindV2::Element,
+            format: pending.format,
+            quality: pending.quality,
+            from_surface: self.visible.contains(&pending.key),
+            // `located.x/y` is the element's center (the click point).
+            clip: Some((
+                located.x - located.width / 2.0 + pending.offset_x,
+                located.y - located.height / 2.0 + pending.offset_y,
+                located.width,
+                located.height,
+            )),
+        };
+        let params = browser_use::capture::capture_params(&spec);
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        let _ = runtime.send_devtools(&pending.identity.target, "Page.enable", None);
+        match runtime.send_devtools(
+            &pending.identity.target,
+            "Page.captureScreenshot",
+            Some(&params),
+        ) {
+            Ok(id) => {
+                let limits = pending.request.limits.unwrap_or_default().clamped();
+                let deadline = Instant::now()
+                    + Duration::from_millis(
+                        pending
+                            .request
+                            .deadline_ms
+                            .saturating_sub(browser_use::now_ms())
+                            .min(browser_use::v2::CAPTURE_TIMEOUT_MS),
+                    );
+                self.pending_native_capture.insert(
+                    id,
+                    PendingNativeCapture {
+                        request: pending.request.clone(),
+                        identity: pending.identity,
+                        key: pending.key,
+                        target: pending.target,
+                        document_id: pending.document_id,
+                        kind: browser_use::v2::CaptureKindV2::Element,
+                        format: pending.format,
+                        limit: limits.screenshot_bytes,
+                        deadline,
+                    },
+                );
+                None
+            }
+            Err(error) => {
+                dozer_core::log_error!(
+                    super::LOG,
+                    "CEF v2 element capture dispatch failed: {error}"
+                );
+                fail(
+                    ErrorClassV2::ProviderUnavailable,
+                    "Could not capture the element",
+                )
+            }
+        }
+    }
+
     fn start_native_capture(
         &mut self,
         request: &browser_use::v2::BrowserRequestV2,
         kind: browser_use::v2::CaptureKindV2,
+        action_target: Option<&browser_use::v2::ActionTargetV2>,
         format: Option<browser_use::v2::CaptureFormatV2>,
         quality: Option<u8>,
     ) -> Option<browser_use::v2::BrowserResultV2> {
@@ -4824,6 +5008,131 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
+        if kind == browser_use::v2::CaptureKindV2::Element {
+            let Some(action_target) = action_target else {
+                return fail(
+                    ErrorClassV2::InvalidParams,
+                    "Element capture needs a CSS locator",
+                );
+            };
+            if action_target.frame != "main" {
+                let Some(context) = self
+                    .frame_contexts
+                    .get(&key)
+                    .and_then(|contexts| contexts.get(&action_target.frame))
+                    .copied()
+                else {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        "Unknown or unsupported frame; call browser_v2_frames first",
+                    );
+                };
+                let Some(offset) = self
+                    .frame_offsets
+                    .get(&key)
+                    .and_then(|offsets| offsets.get(&action_target.frame))
+                    .cloned()
+                else {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        "The frame offset is unknown; call browser_v2_frames first",
+                    );
+                };
+                let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
+                let script = browser_use::locate::locator_script_for(
+                    &action_target.locator,
+                    &snapshot,
+                    None,
+                );
+                let params = serde_json::json!({
+                    "expression": script,
+                    "returnByValue": true,
+                    "awaitPromise": false,
+                    "timeout": 1000,
+                    "contextId": context,
+                });
+                return match runtime.send_devtools(
+                    &identity.target,
+                    "Runtime.evaluate",
+                    Some(&params),
+                ) {
+                    Ok(id) => {
+                        self.pending_native_element_capture.insert(
+                            id,
+                            PendingNativeElementCapture {
+                                request: request.clone(),
+                                target: target_ref_for(&self.instance, &identity),
+                                identity,
+                                key,
+                                document_id,
+                                format,
+                                quality,
+                                offset_x: offset.x as f64,
+                                offset_y: offset.y as f64,
+                                deadline: Instant::now()
+                                    + Duration::from_millis(2000.min(
+                                        request.deadline_ms.saturating_sub(browser_use::now_ms()),
+                                    )),
+                            },
+                        );
+                        None
+                    }
+                    Err(error) => {
+                        dozer_core::log_error!(
+                            super::LOG,
+                            "CEF v2 element capture dispatch failed: {error}"
+                        );
+                        fail(
+                            ErrorClassV2::ProviderUnavailable,
+                            "Could not resolve the element",
+                        )
+                    }
+                };
+            }
+            let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
+            let script =
+                browser_use::locate::locator_script_for(&action_target.locator, &snapshot, None);
+            let params = serde_json::json!({
+                "expression": script,
+                "returnByValue": true,
+                "awaitPromise": false,
+                "timeout": 1000,
+            });
+            return match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params))
+            {
+                Ok(id) => {
+                    self.pending_native_element_capture.insert(
+                        id,
+                        PendingNativeElementCapture {
+                            request: request.clone(),
+                            target: target_ref_for(&self.instance, &identity),
+                            identity,
+                            key,
+                            document_id,
+                            format,
+                            quality,
+                            offset_x: 0.0,
+                            offset_y: 0.0,
+                            deadline: Instant::now()
+                                + Duration::from_millis(2000.min(
+                                    request.deadline_ms.saturating_sub(browser_use::now_ms()),
+                                )),
+                        },
+                    );
+                    None
+                }
+                Err(error) => {
+                    dozer_core::log_error!(
+                        super::LOG,
+                        "CEF v2 element capture dispatch failed: {error}"
+                    );
+                    fail(
+                        ErrorClassV2::ProviderUnavailable,
+                        "Could not resolve the element",
+                    )
+                }
+            };
+        }
         // A hidden target has no live compositor surface to copy, so read the
         // picture back from the renderer instead.
         let spec = browser_use::capture::CaptureSpec {

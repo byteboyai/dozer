@@ -351,7 +351,7 @@
   },
   {
     "name": "browser_v2_screenshot",
-    "description": "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page；element 尚未接通。截图是只读操作，不会因用户接管被拒。",
+    "description": "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page/element；element 需带 css（可加 browser_v2_frames 的 frame，用于同进程跨源 iframe）。截图是只读操作，不会因用户接管被拒。",
     "inputSchema": {
       "$defs": {
         "CaptureFormatV2": {
@@ -384,7 +384,15 @@
             }
           ],
           "default": null,
-          "description": "`viewport` (default) or `full_page`. `element` is not wired yet."
+          "description": "`viewport` (default), `full_page`, or `element` (requires `css`)."
+        },
+        "css": {
+          "default": null,
+          "description": "CSS selector for `capture=element` in the main frame.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "format": {
           "anyOf": [
@@ -397,6 +405,14 @@
           ],
           "default": null,
           "description": "`png` (default; best for reading page text) or `jpeg`."
+        },
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames` for an element inside a same-process frame.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "generation": {
           "default": null,

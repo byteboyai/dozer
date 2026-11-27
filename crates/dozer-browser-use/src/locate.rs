@@ -60,6 +60,8 @@ pub struct LocatedTarget {
     pub tag: String,
     pub x: f64,
     pub y: f64,
+    pub width: f64,
+    pub height: f64,
     pub editable: bool,
 }
 
@@ -88,6 +90,10 @@ struct PageLocator {
     x: f64,
     #[serde(default)]
     y: f64,
+    #[serde(default)]
+    width: f64,
+    #[serde(default)]
+    height: f64,
     #[serde(default)]
     editable: bool,
 }
@@ -125,6 +131,8 @@ pub fn decode_locator_result(raw: &str) -> Result<LocatedTarget, LocatorError> {
         tag: page.tag,
         x: page.x,
         y: page.y,
+        width: page.width,
+        height: page.height,
         editable: page.editable,
     })
 }

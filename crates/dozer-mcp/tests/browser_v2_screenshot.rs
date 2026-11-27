@@ -224,6 +224,8 @@ async fn screenshot_returns_image_content_and_metadata_without_inlining_pixels()
     let tool = tokio::spawn(async move {
         server
             .browser_v2_screenshot(Parameters(BrowserV2ScreenshotParams {
+                css: None,
+                frame: None,
                 target_id: Some("target-1".into()),
                 generation: Some(4),
                 capture: Some(CaptureKindV2::Viewport),
@@ -306,6 +308,8 @@ async fn full_page_capture_gets_the_longer_deadline_and_clamped_budget() {
     let tool = tokio::spawn(async move {
         server
             .browser_v2_screenshot(Parameters(BrowserV2ScreenshotParams {
+                css: None,
+                frame: None,
                 target_id: Some("target-1".into()),
                 generation: Some(4),
                 capture: Some(CaptureKindV2::FullPage),
@@ -364,6 +368,8 @@ async fn over_budget_capture_is_a_tool_error_carrying_the_typed_reason() {
     let tool = tokio::spawn(async move {
         server
             .browser_v2_screenshot(Parameters(BrowserV2ScreenshotParams {
+                css: None,
+                frame: None,
                 target_id: Some("target-1".into()),
                 generation: Some(4),
                 capture: Some(CaptureKindV2::FullPage),
@@ -414,6 +420,8 @@ async fn a_swept_artifact_is_reported_as_recapturable() {
     let tool = tokio::spawn(async move {
         server
             .browser_v2_screenshot(Parameters(BrowserV2ScreenshotParams {
+                css: None,
+                frame: None,
                 target_id: Some("target-1".into()),
                 generation: Some(4),
                 capture: None,
@@ -454,6 +462,8 @@ async fn omitting_the_target_falls_back_to_the_active_tab() {
     let tool = tokio::spawn(async move {
         server
             .browser_v2_screenshot(Parameters(BrowserV2ScreenshotParams {
+                css: None,
+                frame: None,
                 target_id: None,
                 generation: None,
                 capture: None,
@@ -552,6 +562,8 @@ async fn quality_without_jpeg_is_rejected_before_anything_is_dispatched() {
 
     let error = server
         .browser_v2_screenshot(Parameters(BrowserV2ScreenshotParams {
+            css: None,
+            frame: None,
             target_id: Some("target-1".into()),
             generation: Some(4),
             capture: Some(CaptureKindV2::Viewport),

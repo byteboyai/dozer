@@ -162,9 +162,15 @@ pub struct BrowserV2ScreenshotParams {
     pub target_id: Option<String>,
     #[serde(default)]
     pub generation: Option<u64>,
-    /// `viewport` (default) or `full_page`. `element` is not wired yet.
+    /// `viewport` (default), `full_page`, or `element` (requires `css`).
     #[serde(default)]
     pub capture: Option<dozer_core::browser_use::v2::CaptureKindV2>,
+    /// CSS selector for `capture=element` in the main frame.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Frame id from `browser_v2_frames` for an element inside a same-process frame.
+    #[serde(default)]
+    pub frame: Option<String>,
     /// `png` (default; best for reading page text) or `jpeg`.
     #[serde(default)]
     pub format: Option<dozer_core::browser_use::v2::CaptureFormatV2>,
@@ -482,7 +488,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page；element 尚未接通。截图是只读操作，不会因用户接管被拒。"
+        description = "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page/element；element 需带 css（可加 browser_v2_frames 的 frame，用于同进程跨源 iframe）。截图是只读操作，不会因用户接管被拒。"
     )]
     pub async fn browser_v2_screenshot(
         &self,
@@ -505,6 +511,26 @@ impl DozerMcpServer {
 
         let capture = p.capture.unwrap_or(CaptureKindV2::Viewport);
         let format = p.format.unwrap_or_default();
+        let action_target = if capture == CaptureKindV2::Element {
+            let Some(css) = p.css.clone() else {
+                return Err(McpError::invalid_params(
+                    "element capture requires a css selector",
+                    None,
+                ));
+            };
+            Some(dozer_core::browser_use::v2::ActionTargetV2 {
+                frame: p.frame.clone().unwrap_or_else(|| "main".into()),
+                locator: dozer_core::browser_use::v2::LocatorV2::Css { selector: css },
+            })
+        } else {
+            if p.css.is_some() || p.frame.is_some() {
+                return Err(McpError::invalid_params(
+                    "css/frame only apply to capture=element",
+                    None,
+                ));
+            }
+            None
+        };
         if format == CaptureFormatV2::Png && p.quality.is_some() {
             return Err(McpError::invalid_params(
                 "quality applies to jpeg captures only",
@@ -528,7 +554,7 @@ impl DozerMcpServer {
             project_id,
             ActionV2::Screenshot {
                 capture,
-                target: None,
+                target: action_target,
                 format: p.format,
                 quality: p.quality,
             },
