@@ -8,7 +8,8 @@ T3 部分完成；T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部�
 引擎输入已通，嵌套 iframe/OOPIF、多数输入动作与条件等待未做）；T6 的 B07 截图已过真机像素
 验收（viewport/full-page/JPEG/预算/隐藏 target，31/31），element/iframe 裁剪未接；B08
 对话框/popup 已过真机验收（25/25，依赖 bytehost v0.4.29），B10 诊断已过真机验收
-（17/17，依赖 bytehost v0.4.30），B09 上传下载未做；T7 大部分落地
+（17/17，依赖 bytehost v0.4.30），B09 上传下载已过真机验收（17/17，依赖
+bytehost v0.4.31）；T7 大部分落地
 （后台路由、operation 查询/取消/幂等、接管与等待用户），MCP 仍未暴露 ref/role/name 动作；
 T8 分层矩阵已建、**G3 未通过**；T9 只有 SDK manifest 与开发包基础，Developer ID/公证按 A18
 裁决**永久阻塞**（见该切片注记）；T10 未做。
@@ -142,8 +143,9 @@ T5/T7；不是重复发布 Bytehost，也不是先扩展 T6。**
   无 patch 消费已验证。不要重复发布该 tag；相邻 Bytehost 工作树可能仍在旧提交，不能把
   其源码或本地 patch 当成 v0.4.28。**2026-11-26 追加 v0.4.29**（提交 `bc2162d4`，CEF
   对话框/popup 记录），**2026-11-27 追加 v0.4.30**（提交 `6a48b7f7`，DevToolsEvent 带
-  target）；本仓清单与锁文件已钉 v0.4.30，同样不要重复发布。浏览器两个旧 path
-  覆盖已移除，其他库仍有本地联调配置，发布依赖验证继续使用干净 checkout。
+  target）与 **v0.4.31**（提交 `8604a19`，下载 handler）；本仓清单与锁文件已钉
+  v0.4.31，同样不要重复发布。浏览器两个旧 path 覆盖已移除，其他库仍有本地联调配置，
+  发布依赖验证继续使用干净 checkout。
 - 已有四阶段真实 CEF 平台 fixture 严格通过。实现未变时无需为了推进任务反复重跑同一平台
   suite；平台/profile/退出逻辑变更后再按影响复跑。探针通过不替代 App/MCP 或人工输入验收。
 - 候选 App 开发包已构建于
@@ -382,7 +384,7 @@ T5/T7；不是重复发布 Bytehost，也不是先扩展 T6。**
 - [ ] 分层报告编译、纯契约、mock/DOM、真实 CEF、本机 GUI、真实站点与安装包验收。无 GUI/受限沙箱环境下无法启动的项标为未测，必须在能运行的环境补齐。
 
 **2026-11-22 状态：** 已建立分层矩阵 [T8 验收](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)：
-B01–B06/B11/B12 部分通过，B09 未验；隔离脚本最新 41/41 但未入仓。**Gate G3 未通过。**
+B01–B12 均有部分证据（B07–B10 见下）；隔离脚本未入仓。**Gate G3 未通过。**
 
 **2026-11-26 状态：** B07 的 GUI 执行端已接线（viewport + full_page；element 仍明确拒绝），
 `--features cef-browser` 编译/clippy 干净、dozer-app 1150 项测试通过，B07 从「未验」升为
@@ -405,6 +407,15 @@ DPR 2、full-page 1222×5240 = 2620 CSS×2、JPEG、预算/element 拒绝、隐�
 不采集 header/body。隔离实例 **17/17**（console/page_error/失败请求、丢弃计数、分页、
 target/document 绑定、未知 filter），详见 T8 验收的「2026-11-27：B10」一节。时间过滤、
 响应摘要、去重、面板 UI 与真实站点仍未验，**B10 保持「部分」**。
+
+**2026-11-27 B09：** bytehost `v0.4.31` 新增 CEF `DownloadHandler`（下载路径/限额/记录/
+取消）；本仓 0.5.368 增加 v2 `Upload`/`DownloadList`/`DownloadCancel` 与 MCP
+`browser_v2_upload`/`browser_v2_downloads`/`browser_v2_cancel_download`。上传走 CDP
+`DOM.setFileInputFiles`，MCP 先 canonicalize 并把路径限制在项目根（拒绝项目外、符号链接
+逃逸、目录、非 file-input）。隔离实例 **17/17**（两文件上传、落盘内容/进度/target 绑定、
+超限自动取消 `too_large`、已完成下载 cancel 报 `invalid_params`），详见 T8 验收的
+「2026-11-27：B09」一节。进行中下载的手动 cancel、原生选择器、真实站点/面板 UI 仍未验，
+**B09 保持「部分」**。
 
 **Gate G3：** B01–B12 与 A03–A07 对应证据齐全。仅 unit test 或 jsdom 通过不能通过此 gate。
 
