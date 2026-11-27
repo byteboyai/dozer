@@ -117,6 +117,9 @@ pub struct BrowserUseParams {
 #[serde(deny_unknown_fields)]
 pub struct BrowserV2CssParams {
     pub css: String,
+    /// Frame id from `browser_v2_frames`; omit for the main frame.
+    #[serde(default)]
+    pub frame: Option<String>,
     #[serde(default)]
     pub target_id: Option<String>,
     #[serde(default)]
@@ -128,6 +131,9 @@ pub struct BrowserV2CssParams {
 pub struct BrowserV2FillParams {
     pub css: String,
     pub text: String,
+    /// Frame id from `browser_v2_frames`; omit for the main frame.
+    #[serde(default)]
+    pub frame: Option<String>,
     #[serde(default)]
     pub target_id: Option<String>,
     #[serde(default)]
@@ -418,7 +424,7 @@ impl DozerMcpServer {
             project_id,
             ActionV2::Click {
                 target: ActionTargetV2 {
-                    frame: "main".into(),
+                    frame: p.frame.unwrap_or_else(|| "main".into()),
                     locator: LocatorV2::Css { selector: p.css },
                 },
                 click_count: 1,
@@ -456,7 +462,7 @@ impl DozerMcpServer {
             project_id,
             ActionV2::Fill {
                 target: ActionTargetV2 {
-                    frame: "main".into(),
+                    frame: p.frame.unwrap_or_else(|| "main".into()),
                     locator: LocatorV2::Css { selector: p.css },
                 },
                 text: p.text,

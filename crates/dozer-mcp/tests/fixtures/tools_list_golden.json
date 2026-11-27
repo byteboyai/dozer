@@ -111,6 +111,14 @@
         "css": {
           "type": "string"
         },
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames`; omit for the main frame.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "generation": {
           "default": null,
           "format": "uint64",
@@ -236,6 +244,14 @@
       "properties": {
         "css": {
           "type": "string"
+        },
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames`; omit for the main frame.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "generation": {
           "default": null,

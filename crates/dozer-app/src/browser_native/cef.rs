@@ -273,6 +273,10 @@ struct PendingNativeInput {
     document_id: String,
     action: NativeInputAction,
     deadline: Instant,
+    /// Isolated-world context for a same-process child frame.
+    context_id: Option<i64>,
+    offset_x: f64,
+    offset_y: f64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -301,6 +305,13 @@ enum FramesAwait {
 }
 
 /// Native v2 frame tree walk, including cross-origin frames (isolated worlds).
+#[derive(Clone)]
+struct CdpChildSession {
+    frame_id: String,
+    session_id: String,
+    url: String,
+}
+
 struct PendingNativeFrames {
     request: browser_use::v2::BrowserRequestV2,
     identity: TargetIdentity,
@@ -313,6 +324,7 @@ struct PendingNativeFrames {
     await_stage: FramesAwait,
     context_id: Option<i64>,
     offset: Option<browser_use::v2::PointV2>,
+    oopif: bool,
 }
 
 const FRAME_OBSERVE_SCRIPT: &str = r#"(function () {
@@ -367,6 +379,8 @@ const FRAME_OBSERVE_SCRIPT: &str = r#"(function () {
   }
   return {
     title: document.title || '',
+    url: location.href,
+    origin: location.origin,
     text: (document.body ? document.body.innerText : '').slice(0, 4000),
     elements: elements,
     viewport: {
@@ -410,6 +424,28 @@ fn collect_frames(
             collect_frames(child, Some(id), depth + 1, out);
         }
     }
+}
+
+fn frame_depth(parents: Option<&HashMap<String, String>>, parent: Option<&str>) -> u32 {
+    let Some(mut current) = parent.map(str::to_owned) else {
+        return 0;
+    };
+    let mut depth = 1;
+    let mut guard = 0;
+    while let Some(parents) = parents {
+        match parents.get(&current) {
+            Some(next) if !next.is_empty() => {
+                depth += 1;
+                current = next.clone();
+            }
+            _ => break,
+        }
+        guard += 1;
+        if guard > 32 {
+            break;
+        }
+    }
+    depth
 }
 
 /// Native v2 upload: resolve the file input, then hand it the validated paths.
@@ -537,6 +573,10 @@ pub struct CefBackend {
     pending_native_input: HashMap<i32, PendingNativeInput>,
     pending_native_upload: HashMap<i32, PendingNativeUpload>,
     pending_native_frames: HashMap<i32, PendingNativeFrames>,
+    /// Flat-session OOPIF children, keyed by frame id.
+    sessions: HashMap<TargetKey, HashMap<String, CdpChildSession>>,
+    /// frameId -> parentFrameId from Page.frameAttached.
+    frame_parents: HashMap<TargetKey, HashMap<String, String>>,
     pending_native_capture: HashMap<i32, PendingNativeCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
@@ -550,6 +590,10 @@ pub struct CefBackend {
     documents: HashMap<TargetKey, String>,
     last_snapshot: HashMap<TargetKey, String>,
     diagnostics: HashMap<TargetKey, DiagnosticsBuffer>,
+    /// Same-process child frame -> isolated world context.
+    frame_contexts: HashMap<TargetKey, HashMap<String, i64>>,
+    /// Same-process child frame -> owner content-box origin.
+    frame_offsets: HashMap<TargetKey, HashMap<String, browser_use::v2::PointV2>>,
     next_snapshot: u64,
     create_failures: HashMap<TargetKey, CreationFailure>,
     closing: HashSet<TargetKey>,
@@ -918,6 +962,8 @@ impl CefBackend {
             pending_native_input: HashMap::new(),
             pending_native_upload: HashMap::new(),
             pending_native_frames: HashMap::new(),
+            sessions: HashMap::new(),
+            frame_parents: HashMap::new(),
             pending_native_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
@@ -929,6 +975,8 @@ impl CefBackend {
             documents: HashMap::new(),
             last_snapshot: HashMap::new(),
             diagnostics: HashMap::new(),
+            frame_contexts: HashMap::new(),
+            frame_offsets: HashMap::new(),
             next_snapshot: 0,
             create_failures: HashMap::new(),
             closing: HashSet::new(),
@@ -1195,6 +1243,17 @@ impl CefBackend {
         };
         for event in events {
             self.route_event(event);
+        }
+        for result in &results {
+            if result.method.is_some() && result.body.contains("\"error\"") {
+                dozer_core::log_info!(
+                    super::LOG,
+                    "CEF devtools error: method={:?} session={:?} body={}",
+                    result.method,
+                    result.session_id,
+                    &result.body[..result.body.len().min(240)]
+                );
+            }
         }
         for result in results {
             self.route_devtools(&result);
@@ -1558,6 +1617,94 @@ impl CefBackend {
                     detail: Some(method),
                 });
             }
+            "Target.attachedToTarget" => {
+                let session = params
+                    .get("sessionId")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let info = params.get("targetInfo");
+                let kind = info
+                    .and_then(|info| info.get("type"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let target_id = info
+                    .and_then(|info| info.get("targetId"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let url = info
+                    .and_then(|info| info.get("url"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if kind == "iframe" && !session.is_empty() && !target_id.is_empty() {
+                    self.sessions.entry(key).or_default().insert(
+                        target_id.to_owned(),
+                        CdpChildSession {
+                            frame_id: target_id.to_owned(),
+                            session_id: session.to_owned(),
+                            url: url.to_owned(),
+                        },
+                    );
+                    if let (Some(runtime), Some(identity)) =
+                        (self.runtime.as_ref(), self.targets.get(&key))
+                    {
+                        let _ = runtime.send_devtools_in_session(
+                            &identity.target,
+                            session,
+                            "Runtime.runIfWaitingForDebugger",
+                            None,
+                        );
+                    }
+                }
+                dozer_core::log_info!(
+                    super::LOG,
+                    "CEF attached target: session={session} type={kind} target={target_id} url={url}"
+                );
+            }
+            "Target.detachedFromTarget" => {
+                let session = params
+                    .get("sessionId")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if let Some(sessions) = self.sessions.get_mut(&key) {
+                    sessions.retain(|_, child| child.session_id != session);
+                }
+                dozer_core::log_info!(super::LOG, "CEF detached target: session={session}");
+            }
+            "Page.frameAttached" => {
+                let frame = params
+                    .get("frameId")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                let parent = params
+                    .get("parentFrameId")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if !frame.is_empty() {
+                    self.frame_parents
+                        .entry(key)
+                        .or_default()
+                        .insert(frame.to_owned(), parent.to_owned());
+                }
+                dozer_core::log_info!(
+                    super::LOG,
+                    "CEF frame attached: frame={frame} parent={parent}"
+                );
+            }
+            "Page.frameDetached" => {
+                let frame = params
+                    .get("frameId")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if !frame.is_empty() {
+                    if let Some(parents) = self.frame_parents.get_mut(&key) {
+                        parents.remove(frame);
+                    }
+                    if let Some(sessions) = self.sessions.get_mut(&key) {
+                        sessions.remove(frame);
+                    }
+                }
+                dozer_core::log_info!(super::LOG, "CEF frame detached: frame={frame}");
+            }
             _ => {}
         }
     }
@@ -1786,6 +1933,8 @@ impl CefBackend {
             self.documents.remove(&key);
             self.last_snapshot.remove(&key);
             self.diagnostics.remove(&key);
+            self.frame_contexts.remove(&key);
+            self.frame_offsets.remove(&key);
             self.auth_challenges.remove(&key);
             self.last_url.remove(&key);
             self.closing.remove(&key);
@@ -1831,6 +1980,12 @@ impl CefBackend {
                             );
                         }
                     }
+                    // CEF 156 attaches an OOPIF target and detaches it ~2ms
+                    // later even with waitForDebuggerOnStart +
+                    // runIfWaitingForDebugger, and the page session's frame
+                    // tree excludes it. Flat sessions stay available in the
+                    // seam but auto-attach is disabled until CEF supports it.
+                    let _ = runtime.send_devtools(&identity.target, "Page.enable", None);
                 }
             }
             BrowserEvent::NavigationReady {
@@ -3703,6 +3858,7 @@ impl CefBackend {
                         await_stage: FramesAwait::Tree,
                         context_id: None,
                         offset: None,
+                        oopif: false,
                     },
                 );
                 None
@@ -3753,10 +3909,38 @@ impl CefBackend {
             if let Some(tree) = value.pointer("/result/frameTree") {
                 collect_frames(tree, None, 0, &mut pending.frames);
             }
+            if let Some(sessions) = self.sessions.get(&pending.key) {
+                let parents = self.frame_parents.get(&pending.key);
+                for session in sessions.values() {
+                    if pending
+                        .frames
+                        .iter()
+                        .any(|frame| frame.id == session.frame_id)
+                    {
+                        continue;
+                    }
+                    let parent = parents
+                        .and_then(|parents| parents.get(&session.frame_id))
+                        .cloned();
+                    let depth = frame_depth(parents, parent.as_deref());
+                    pending.frames.push(FrameNode {
+                        id: session.frame_id.clone(),
+                        parent_id: parent,
+                        depth,
+                        url: session.url.clone(),
+                        origin: String::new(),
+                    });
+                }
+            }
             pending.index = 0;
             return self.advance_frames(pending);
         }
         if let Some(error) = value.get("error") {
+            if pending.oopif && matches!(pending.await_stage, FramesAwait::Owner | FramesAwait::Box)
+            {
+                pending.offset = None;
+                return self.send_frames_evaluate(pending);
+            }
             let message = error
                 .get("message")
                 .and_then(|message| message.as_str())
@@ -3791,11 +3975,16 @@ impl CefBackend {
                 match node {
                     Some(node) => self.send_frames_box(pending, node),
                     None => {
-                        self.mark_frame_unavailable(
-                            &mut pending,
-                            "The frame owner node was not found".to_owned(),
-                        );
-                        self.advance_frames(pending)
+                        if pending.oopif {
+                            pending.offset = None;
+                            self.send_frames_evaluate(pending)
+                        } else {
+                            self.mark_frame_unavailable(
+                                &mut pending,
+                                "The frame owner node was not found".to_owned(),
+                            );
+                            self.advance_frames(pending)
+                        }
                     }
                 }
             }
@@ -3813,6 +4002,20 @@ impl CefBackend {
             }
             FramesAwait::Evaluate => {
                 let frame = self.build_frame(&pending, &value);
+                if frame.status == "loaded" {
+                    if let Some(context) = pending.context_id {
+                        self.frame_contexts
+                            .entry(pending.key)
+                            .or_default()
+                            .insert(frame.frame_id.clone(), context);
+                    }
+                    if let Some(offset) = frame.offset.clone() {
+                        self.frame_offsets
+                            .entry(pending.key)
+                            .or_default()
+                            .insert(frame.frame_id.clone(), offset);
+                    }
+                }
                 pending.results.push(frame);
                 pending.index += 1;
                 self.advance_frames(pending)
@@ -4001,6 +4204,18 @@ impl CefBackend {
             .and_then(|text| text.as_str())
             .unwrap_or_default()
             .to_owned();
+        let url = payload
+            .get("url")
+            .and_then(|url| url.as_str())
+            .filter(|url| !url.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| node.url.clone());
+        let origin = payload
+            .get("origin")
+            .and_then(|origin| origin.as_str())
+            .filter(|origin| !origin.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| node.origin.clone());
         let title = payload
             .get("title")
             .and_then(|title| title.as_str())
@@ -4050,8 +4265,8 @@ impl CefBackend {
             frame_id: node.id.clone(),
             parent_id: node.parent_id.clone(),
             depth: node.depth,
-            url: node.url.clone(),
-            origin: node.origin.clone(),
+            url,
+            origin,
             status: "loaded".to_owned(),
             reason: None,
             title,
@@ -4331,12 +4546,16 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
+        let frame = action_target.frame.clone();
+        let mut context_id: Option<i64> = None;
+        let mut offset_x = 0.0;
+        let mut offset_y = 0.0;
         match &action_target.locator {
             browser_use::v2::LocatorV2::ElementRef { element } => {
-                if action_target.frame != element.frame_id && action_target.frame != "main" {
+                if frame != "main" {
                     return fail(
-                        ErrorClassV2::StaleElement,
-                        "Element ref frame does not match the action target frame",
+                        ErrorClassV2::UnsupportedCapability,
+                        "Ref actions are main-frame only; use a CSS locator with a frame id",
                     );
                 }
                 if let Some((code, message)) = ref_mismatch(
@@ -4357,13 +4576,34 @@ impl CefBackend {
                     ));
                 }
             }
-            _ if action_target.frame != "main" => {
-                return fail(
-                    ErrorClassV2::UnsupportedCapability,
-                    "Non-ref locators are supported in the main frame only",
-                );
+            _ if frame == "main" => {}
+            _ => {
+                let Some(context) = self
+                    .frame_contexts
+                    .get(&key)
+                    .and_then(|contexts| contexts.get(&frame))
+                    .copied()
+                else {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        "Unknown or unsupported frame; call browser_v2_frames first and use a same-process frame id",
+                    );
+                };
+                let Some(offset) = self
+                    .frame_offsets
+                    .get(&key)
+                    .and_then(|offsets| offsets.get(&frame))
+                    .cloned()
+                else {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        "The frame offset is unknown; call browser_v2_frames first",
+                    );
+                };
+                context_id = Some(context);
+                offset_x = offset.x as f64;
+                offset_y = offset.y as f64;
             }
-            _ => {}
         }
         if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
             tracker.agent_started()
@@ -4377,12 +4617,15 @@ impl CefBackend {
         let intent = matches!(input, NativeInputAction::Fill(_)).then_some("fill");
         let script =
             browser_use::locate::locator_script_for(&action_target.locator, &snapshot, intent);
-        let params = serde_json::json!({
+        let mut params = serde_json::json!({
             "expression": script,
             "returnByValue": true,
             "awaitPromise": false,
             "timeout": 1000,
         });
+        if let Some(context_id) = context_id {
+            params["contextId"] = serde_json::json!(context_id);
+        }
         let target = target_ref_for(&self.instance, &identity);
         match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
             Ok(id) => {
@@ -4400,6 +4643,9 @@ impl CefBackend {
                         document_id,
                         action: input,
                         deadline,
+                        context_id,
+                        offset_x,
+                        offset_y,
                     },
                 );
                 None
@@ -4498,9 +4744,12 @@ impl CefBackend {
             );
         };
         let dispatch = match &pending.action {
-            NativeInputAction::Click => {
-                dispatch_click(runtime, &pending.identity, located.x, located.y)
-            }
+            NativeInputAction::Click => dispatch_click(
+                runtime,
+                &pending.identity,
+                located.x + pending.offset_x,
+                located.y + pending.offset_y,
+            ),
             NativeInputAction::Fill(text) => runtime
                 .send_devtools(
                     &pending.identity.target,
