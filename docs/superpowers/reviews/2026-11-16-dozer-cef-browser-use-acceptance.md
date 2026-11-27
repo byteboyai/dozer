@@ -5,8 +5,9 @@
 > 两次：执行端接线，随后 **真机像素验收 31/31**（viewport/full-page/JPEG/预算/隐藏
 > target）；其余行仍是 2026-11-22 的快照。
 >
-> 构建：`0.5.365`（B08 对话框/popup）/ `0.5.364`（B07 截图），CEF 156.0.30，ad-hoc 签名。
-> 隔离验收使用 `DOZER_STATE_DIR` + 临时 `HOME` 启动独立 `dozerd` + GUI + MCP，不触碰用户日常实例。
+> 构建：`0.5.367`（B10 诊断）/ `0.5.365`（B08 对话框/popup）/ `0.5.364`（B07 截图），
+> CEF 156.0.30，ad-hoc 签名。隔离验收使用 `DOZER_STATE_DIR` + 临时 `HOME` 启动独立
+> `dozerd` + GUI + MCP，不触碰用户日常实例。
 
 ## 证据层级
 
@@ -34,6 +35,9 @@
 - B08 对话框/popup 验收（本机临时）：`/private/tmp/dozer_b08_dialog_acceptance.py`，
   证据 `/private/tmp/dozer-b08-evidence/results.json`，2026-11-26 **25/25**；
   依赖 bytehost `v0.4.29`；脚本未提交仓库。
+- B10 诊断验收（本机临时）：`/private/tmp/dozer_b10_diagnostics_acceptance.py`，
+  证据 `/private/tmp/dozer-b10-evidence/`（`results.json` + `console.txt`），2026-11-27
+  **17/17**；依赖 bytehost `v0.4.30`（DevToolsEvent 带 target）；脚本未提交仓库。
 
 ## B01–B12 矩阵
 
@@ -48,7 +52,7 @@
 | B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据，像素走 artifact 不进 UDS 文本帧，读取经 `ProjectRoot` 的 O_NOFOLLOW 沙箱（`unit`，12/12）；GUI 执行端已接线（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`），`--features cef-browser` 下 cargo check/clippy 干净、dozer-app 1150 项测试通过（2026-11-26）；**同日晚些时候真机像素 31/31（`CEF`+`MCP`）**：viewport 1252×1604（CSS 626×802 @ DPR 2）与 full-page 1222×5240（2620 CSS × 2，宽度少 30px = 15 CSS 滚动条）的真实 PNG，JPEG q70，MCP image content 与 artifact 字节一致，截图绑定 observe 的 target/document，隐藏 target 走 `fromSurface=false` 也有真实像素，预算/element 拒绝与 operation 缓存查询符合契约 | element 截图未接（明确返回 `unsupported_capability`）；iframe 元素/裁剪、导航中截图、项目切换或隐藏面板 park 后的读回未验；全部为 `file://` fixture，真实站点/登录页与人工可读性判断未做；G3 需要 |
 | B08 | ◐ 部分 | alert/confirm/prompt/beforeunload 真机 **25/25**（`CEF`+`MCP`，0.5.365）：pending 列举、accept/dismiss、prompt 文本回填、beforeunload 取消留在原页/确认离开、30s 未答自动取消、popup url/opener 记录且不创建未跟踪 target、未知 dialog_id 为 `invalid_params` | 真实站点对话框与 opener 的 UI 展示未验；对话框挂起期间 observe/写命令的超时与队列释放没有单独计时；popup 只记录不打开（B01 的 popup 新 tab 仍未做）；无人工 GUI |
 | B09 | ⏳ 未验 | wry 路径下载一律拒绝的既有策略 | CEF 上传文件选择、下载事件/进度/最终文件、宿主路径策略未验 |
-| B10 | ⏳ 未验 | 无 | console/page-error、失败请求摘要、分页/时间过滤、敏感信息默认排除未做 |
+| B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | 时间过滤、响应状态/耗时等请求摘要、面板 UI、真实站点与后台项目未验；`Log.entryAdded` 与 `Runtime.consoleAPICalled` 可能重复计入（未去重）；无人工 GUI |
 | B11 | ◐ 部分 | `AwaitingUser` 密码/CAPTCHA 只读探测；登录页 observe 不解锁；`UserTakingOver` + AppKit 真实输入监视 + 写命令取消/`user_interrupted`；面板 chip/交还按钮（视图级） | 真实人工输入密码/扫码/验证码后 agent 继续未验；系统 UI/文件选择器；面板按钮点击无 e2e；CAPTCHA 为启发式 |
 | B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串 | 关闭/重开 tab 后的表单/滚动状态；LocalStorage/IndexedDB；升级包路径；scope 清理/登出/过期未复测 |
 
@@ -156,10 +160,35 @@ Dozer 侧追加 v2 `ActionV2::DialogList/DialogHandle` 的结果字段（`dialog
 **仍未验：** 真实站点的对话框；对话框挂起期间对 observe/写命令的预算与队列释放没有单独
 计时（只有“列表仍可用 + 30s 恢复”）；popup 仍只记录不打开；无人工 GUI。
 
+## 2026-11-27：B10 Console / Network 诊断（17/17）
+
+Bytehost `v0.4.30`（`6a48b7f`）给 `DevToolsEvent` 带上 target 归属（共享事件队列原本会丢掉
+browser id）。Dozer 在 `TargetCreated` 后为每个 target 打开 `Runtime`/`Log`/`Network` 三个域，
+把事件记进每 target 256 条的环形缓冲；v2 新增 `Diagnostics` 结果
+（`entries`/`dropped`/`truncated`/`requests`）与 MCP `browser_v2_diagnostics`
+（`kind` + `page`，每页 50，新在前）。URL 进缓冲前去掉 userinfo/fragment，并把敏感 query
+值替换为 `redacted`；header/body 从不读取。
+
+隔离实例 0.5.367（file:// fixture，脚本 `/private/tmp/dozer_b10_diagnostics_acceptance.py`，
+证据 `/private/tmp/dozer-b10-evidence/`）**17/17**：
+
+- console：log/error 文本与级别；CDP 的 warn 类型是 `warning`（按引擎原样保留）。
+- page_error：未捕获异常带 message、source url 与行号。
+- request_failed：`ERR_UNSAFE_PORT`、method GET；URL 保留 `ok=1` 且
+  `access_token=redacted`，原始 secret 不出现在任何返回里。
+- 300+ 条日志：`dropped > 0`，环形保持 256 条；page 0 = 50 条且 `truncated=true`，
+  page 5 不再截断；时间戳新在前。
+- 诊断绑定 observe 的 target/document；未知 `kind` 返回 `failed/invalid_params`；
+  `requests` 汇总 ≥ 2。
+
+**仍未验：** 时间过滤、响应状态/耗时等更完整的请求摘要（当前只有失败请求 + 总数）、
+console API 与 Log 域的重复去重、面板 UI、真实站点与后台项目；无人工 GUI。
+
 ## 结论
 
 - 可重复的自动化证据集中在 v2 observe/输入、operation、并发/幂等、GUI 生命周期、接管/等待
-  用户、**B07 真机截图**与 **B08 对话框/popup**；**B01–B08、B11、B12 为部分通过，B09/B10 未验**。
+  用户、**B07 真机截图**、**B08 对话框/popup** 与 **B10 诊断**；**B01–B08、B10–B12
+  为部分通过，B09 未验**。
 - Gate G3 要求的“B01–B12 与 A03–A07 证据齐全”**未达到**；T8 未完成。
-- 下一步优先级：B09 上传下载、B10 console/network、B03 跨源/OOPIF、B12 关闭重开/升级、
-  B07 的 element/iframe 与导航中截图；随后再用可用权限的环境补人工 G2 矩阵。
+- 下一步优先级：B09 上传下载、B03 跨源/OOPIF、B12 关闭重开/升级、B07 的 element/iframe
+  与导航中截图；随后再用可用权限的环境补人工 G2 矩阵。
