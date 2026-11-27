@@ -43,6 +43,9 @@
 - B09 上传/下载验收（本机临时）：`/private/tmp/dozer_b09_transfer_acceptance.py`，
   证据 `/private/tmp/dozer-b09-evidence/results.json`，2026-11-27 **17/17**；
   依赖 bytehost `v0.4.31`（DownloadHandler）；脚本未提交仓库。
+- B12 持久化验收（本机临时）：`/private/tmp/dozer_b12_persistence_acceptance.py`，
+  证据 `/private/tmp/dozer-b12-evidence/results.json`，2026-11-27 **11/11**；
+  纯验证（0.5.374），脚本未提交仓库。
 - B03 frame 树 / 跨 frame 输入验收（本机临时）：`/private/tmp/dozer_b03_frames_acceptance.py`，
   证据 `/private/tmp/dozer-b03-evidence/results.json`，2026-11-27 **24/24**；
   0.5.374 + bytehost `v0.4.32`（session 透传；探针证明 CEF 会立即 detach OOPIF），
@@ -63,7 +66,7 @@
 | B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params` | 进行中下载的手动 cancel 只有单测/代码路径（真机只跑超限自动取消）；原生文件选择器、真实站点、面板 UI 未验；上传只支持主 frame CSS；无人工 GUI |
 | B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | 时间过滤、响应状态/耗时等请求摘要、面板 UI、真实站点与后台项目未验；`Log.entryAdded` 与 `Runtime.consoleAPICalled` 可能重复计入（未去重）；无人工 GUI |
 | B11 | ◐ 部分 | `AwaitingUser` 密码/CAPTCHA 只读探测；登录页 observe 不解锁；`UserTakingOver` + AppKit 真实输入监视 + 写命令取消/`user_interrupted`；面板 chip/交还按钮（视图级） | 真实人工输入密码/扫码/验证码后 agent 继续未验；系统 UI/文件选择器；面板按钮点击无 e2e；CAPTCHA 为启发式 |
-| B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串 | 关闭/重开 tab 后的表单/滚动状态；LocalStorage/IndexedDB；升级包路径；scope 清理/登出/过期未复测 |
+| B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB + 持久 Cookie 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1` | 关闭/重开 tab 的未提交表单/滚动位置未验（重开是新导航）；Global/A/B scope 隔离只有 T3 fixture 证据；降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验 |
 
 ## 已明确失败/不可自动化的项
 
@@ -253,12 +256,33 @@ iframe；同源 iframe 内再嵌 depth-2 `data:` iframe；脚本
 （需要沿 parent 组合偏移）；frame 内 ref 动作、每 frame AX、把 frame 内容合并进 `observe`；
 人工 GUI。
 
+## 2026-11-27：B12 持久化与恢复（11/11）
+
+纯验证（0.5.374，无代码改动）。本地 HTTP fixture 在每次加载时把 localStorage `b12_runs`
+加一、读写 IndexedDB `b12db/kv`，并显示持久 Cookie `b12_cookie`；首次通过 `/init` 设置
+Cookie，`/reset` 登出。隔离实例（`DOZER_STATE_DIR` + 临时 `HOME`，脚本
+`/private/tmp/dozer_b12_persistence_acceptance.py`，证据 `/private/tmp/dozer-b12-evidence/`）
+**11/11**：
+
+- 首次加载：`runs=1`、`idb=idb-1`、Cookie 已设置。
+- 关闭 tab 再 `open_tab` 同一 URL：`runs=2`，IndexedDB 与 Cookie 都在（profile 未丢）。
+- 只重启 GUI 进程（daemon 保持）：`runs=3`，IndexedDB/Cookie 保持；profile 位于
+  `<state>/browser/cef/profiles/project-p1`。
+- 用 `ditto` 把 bundle 复制到另一路径并启动（模拟升级包路径）：`runs=4`，存储与 Cookie
+  保持——profile 不随安装路径变化。
+- 访问 `/reset` 登出后再加载：Cookie 变 `none`，但 localStorage/IndexedDB 保留
+  （`runs=5`、`idb=idb-1`）。
+
+**仍未验：** 关闭/重开 tab 的未提交表单与滚动位置（重开走的是新导航，按设计不保留）；
+Global/项目 A/B 的 storage 隔离（只有 T3 fixture 证据）；降级/回滚；按 scope 清理的 UI；
+真实站点 Cookie 过期/服务端失效。
+
 ## 结论
 
 - 可重复的自动化证据集中在 v2 observe/输入、operation、并发/幂等、GUI 生命周期、接管/等待
   用户、**B07 真机截图**、**B08 对话框/popup**、**B10 诊断**、**B09 上传下载** 与
   **B03 跨源/嵌套 frame**；**B01–B12 均为部分通过，没有整项未验的 B。**
 - Gate G3 要求的“B01–B12 与 A03–A07 证据齐全”**未达到**；T8 未完成。
-- 下一步优先级：B12 关闭重开/升级、B07 的 element/iframe 与导航中截图、B09 的进行中
-  cancel/原生选择器；OOPIF 等待 CEF 支持 flat session 后再接。随后再用可用权限的环境
-  补人工 G2 矩阵。
+- 下一步优先级：B07 的 element/iframe 与导航中截图、B12 的未提交表单/滚动与 scope
+  隔离、B09 的进行中 cancel/原生选择器；OOPIF 等待 CEF 支持 flat session 后再接。
+  随后再用可用权限的环境补人工 G2 矩阵。

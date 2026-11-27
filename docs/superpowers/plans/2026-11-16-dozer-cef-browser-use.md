@@ -4,7 +4,7 @@
 
 状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
 T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
-T3 部分完成；T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
+T3 部分完成（B12 持久化真机 11/11）；T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
 引擎输入已通；同源/跨源(同进程)/嵌套 frame 由 `FrameList` 真机 24/24 覆盖，depth-1 跨 frame
 click/fill 已通；**OOPIF 被 CEF 平台阻塞**，depth>1 输入、多数输入动作与条件等待未做）；
 T6 的 B07 截图已过真机像素
@@ -430,8 +430,15 @@ tree 也不含它（`waitForDebuggerOnStart` + `runIfWaitingForDebugger` 无效�
 v0.4.32 已提供 session 透传，但 dozer 现在不启用 auto-attach。depth>1 输入、frame 内 ref、
 每 frame AX、与 observe 合并仍未做。详见 T8 验收的「2026-11-27：B03」一节。
 
-**2026-11-27 下一步：** OOPIF 等 CEF 支持 flat session 后再接；先做 B12（关 tab 重开/
-升级）、B07 的 element/iframe 截图与导航中截图。
+**2026-11-27 B12：** 纯验证（0.5.374）本地 HTTP fixture：localStorage + IndexedDB + 持久
+Cookie 在关闭/重开 tab、GUI 进程重启、从另一路径启动复制后的 bundle 后都保留；`/reset`
+登出清 Cookie 但保留 localStorage/IndexedDB；profile 固定在
+`<state>/browser/cef/profiles/project-p1`，隔离实例 **11/11**。仍未验未提交表单/滚动
+（重开是新导航）、Global/A/B 隔离、降级/回滚与 scope 清理 UI。详见 T8 验收的
+「2026-11-27：B12」一节。
+
+**2026-11-27 下一步：** B07 的 element/iframe 截图与导航中截图、B12 的表单/滚动与 scope
+隔离、B09 的进行中 cancel/原生选择器；OOPIF 等 CEF 支持 flat session 后再接。
 
 **Gate G3：** B01–B12 与 A03–A07 对应证据齐全。仅 unit test 或 jsdom 通过不能通过此 gate。
 
