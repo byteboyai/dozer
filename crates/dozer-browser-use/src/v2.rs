@@ -910,6 +910,37 @@ pub struct PopupV2 {
     pub at_ms: u64,
 }
 
+/// One console message, page error or failed request. Bodies, headers and
+/// credential-bearing query values are never included.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticV2 {
+    pub at_ms: u64,
+    /// `console` / `page_error` / `request_failed`.
+    pub kind: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Paginated diagnostics for one target, newest entries first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticsV2 {
+    pub entries: Vec<DiagnosticV2>,
+    /// Entries evicted from the bounded ring since the target was created.
+    pub dropped: u64,
+    /// More matching entries exist after this page.
+    pub truncated: bool,
+    /// Requests observed on the target (a summary count, not a log of each).
+    pub requests: u64,
+}
+
+/// Page size used by both the GUI and the MCP tool.
+pub const DIAGNOSTICS_PAGE_SIZE: usize = 50;
+
 /// Result envelope. `unknown_after_dispatch` is a terminal state: the caller must
 /// observe again, never replay the write.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -939,6 +970,9 @@ pub struct BrowserResultV2 {
     /// `DialogList` results: popup attempts blocked and recorded (newest kept).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub popups: Option<Vec<PopupV2>>,
+    /// `Diagnostics` results: paginated console/error/network entries.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<DiagnosticsV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<BrowserErrorV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -965,6 +999,7 @@ impl BrowserResultV2 {
             tabs: None,
             dialogs: None,
             popups: None,
+            diagnostics: None,
             error: Some(error),
             finished_at_ms: Some(crate::legacy::now_ms()),
         }

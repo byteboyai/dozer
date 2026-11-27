@@ -4,7 +4,7 @@
 //! focus and identity-preserving GUI events. CEF lifecycle lives in
 //! `bytehost-browser-cef::runtime`; no engine handle escapes this module.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use bytehost_browser_cef::core::{
     BrowserEvent, EventEnvelope, ProfileScope, TabId, TargetIdentity, TargetInfo,
 };
-use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig};
+use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig, DevToolsEvent};
 use dozer_core::browser_use;
 use winit::event_loop::EventLoopProxy;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -27,6 +27,173 @@ use crate::preview::WebviewSpec;
 struct TargetKey {
     context: Context,
     tab: usize,
+}
+
+/// Bounded diagnostic history per target. Queries paginate over this ring.
+const DIAGNOSTICS_CAP: usize = 256;
+const DIAGNOSTICS_MESSAGE_CAP: usize = 4_000;
+const DIAGNOSTICS_URL_CAP: usize = 2_048;
+const NETWORK_REQUEST_CAP: usize = 512;
+
+struct DiagnosticEntry {
+    at_ms: u64,
+    kind: &'static str,
+    message: String,
+    url: Option<String>,
+    detail: Option<String>,
+}
+
+#[derive(Default)]
+struct DiagnosticsBuffer {
+    entries: VecDeque<DiagnosticEntry>,
+    dropped: u64,
+    requests_total: u64,
+    /// requestId -> (url, method); only used to label `loadingFailed`.
+    requests: HashMap<String, (String, String)>,
+    request_order: VecDeque<String>,
+}
+
+impl DiagnosticsBuffer {
+    fn push(&mut self, entry: DiagnosticEntry) {
+        if self.entries.len() >= DIAGNOSTICS_CAP {
+            self.entries.pop_front();
+            self.dropped += 1;
+        }
+        self.entries.push_back(entry);
+    }
+
+    fn remember_request(&mut self, id: &str, url: String, method: String) {
+        if self.requests.contains_key(id) {
+            // Redirects reuse the id; keep the latest url/method in place.
+            self.requests.insert(id.to_owned(), (url, method));
+            return;
+        }
+        self.requests_total += 1;
+        while self.requests.len() >= NETWORK_REQUEST_CAP {
+            match self.request_order.pop_front() {
+                Some(old) => {
+                    self.requests.remove(&old);
+                }
+                None => break,
+            }
+        }
+        self.requests.insert(id.to_owned(), (url, method));
+        self.request_order.push_back(id.to_owned());
+    }
+
+    fn request(&self, id: &str) -> Option<(String, String)> {
+        self.requests.get(id).cloned()
+    }
+}
+
+const SENSITIVE_QUERY_KEYS: &[&str] = &[
+    "token",
+    "access_token",
+    "id_token",
+    "refresh_token",
+    "auth",
+    "authorization",
+    "code",
+    "session",
+    "sessionid",
+    "session_id",
+    "password",
+    "passwd",
+    "secret",
+    "key",
+    "api_key",
+    "apikey",
+    "sig",
+    "signature",
+    "credential",
+    "credentials",
+    "jwt",
+];
+
+fn is_sensitive_query_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    SENSITIVE_QUERY_KEYS
+        .iter()
+        .any(|candidate| key == *candidate)
+}
+
+fn truncate_chars(mut text: String, cap: usize) -> String {
+    if text.chars().count() <= cap {
+        return text;
+    }
+    let cut = text
+        .char_indices()
+        .nth(cap)
+        .map(|(index, _)| index)
+        .unwrap_or(text.len());
+    text.truncate(cut);
+    text.push('…');
+    text
+}
+
+/// Strip userinfo, the fragment, and credential-bearing query values before a
+/// URL enters the diagnostic ring. Bodies/headers are never read at all.
+fn redact_url(raw: &str) -> String {
+    let mut text = raw.trim().to_owned();
+    if let Some((head, _)) = text.split_once('#') {
+        text = head.to_owned();
+    }
+    let (base, query) = match text.split_once('?') {
+        Some((base, query)) => (base.to_owned(), Some(query.to_owned())),
+        None => (text, None),
+    };
+    let base = match base.split_once("://") {
+        Some((scheme, rest)) => match rest.split_once('@') {
+            Some((_, host)) => format!("{scheme}://{host}"),
+            None => base,
+        },
+        None => base,
+    };
+    let mut out = base;
+    if let Some(query) = query {
+        let redacted: Vec<String> = query
+            .split('&')
+            .map(|pair| match pair.split_once('=') {
+                Some((key, _)) if is_sensitive_query_key(key) => format!("{key}=redacted"),
+                _ => pair.to_owned(),
+            })
+            .collect();
+        out.push('?');
+        out.push_str(&redacted.join("&"));
+    }
+    truncate_chars(out, DIAGNOSTICS_URL_CAP)
+}
+
+fn console_text(params: &serde_json::Value) -> String {
+    let mut parts = Vec::new();
+    if let Some(args) = params.get("args").and_then(|args| args.as_array()) {
+        for arg in args {
+            let text = arg
+                .get("value")
+                .map(|value| match value {
+                    serde_json::Value::String(text) => text.clone(),
+                    other => other.to_string(),
+                })
+                .or_else(|| {
+                    arg.get("description")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                })
+                .or_else(|| {
+                    arg.get("unserializableValue")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                })
+                .or_else(|| {
+                    arg.get("type")
+                        .and_then(|value| value.as_str())
+                        .map(|kind| format!("[{kind}]"))
+                })
+                .unwrap_or_default();
+            parts.push(text);
+        }
+    }
+    truncate_chars(parts.join(" "), DIAGNOSTICS_MESSAGE_CAP)
 }
 
 /// GUI message retains the owner and complete engine identity until consumption.
@@ -231,6 +398,7 @@ pub struct CefBackend {
     monitor: Option<EventMonitor>,
     documents: HashMap<TargetKey, String>,
     last_snapshot: HashMap<TargetKey, String>,
+    diagnostics: HashMap<TargetKey, DiagnosticsBuffer>,
     next_snapshot: u64,
     create_failures: HashMap<TargetKey, CreationFailure>,
     closing: HashSet<TargetKey>,
@@ -563,6 +731,7 @@ impl CefBackend {
             monitor: None,
             documents: HashMap::new(),
             last_snapshot: HashMap::new(),
+            diagnostics: HashMap::new(),
             next_snapshot: 0,
             create_failures: HashMap::new(),
             closing: HashSet::new(),
@@ -812,18 +981,25 @@ impl CefBackend {
 
     pub fn poll(&mut self) {
         self.drain_user_input();
-        let (events, results) = {
+        let (events, results, devtools_events) = {
             let Some(runtime) = self.runtime.as_ref() else {
                 return;
             };
             runtime.pump();
-            (runtime.drain_events(), runtime.drain_devtools_results())
+            (
+                runtime.drain_events(),
+                runtime.drain_devtools_results(),
+                runtime.drain_devtools_events(),
+            )
         };
         for event in events {
             self.route_event(event);
         }
         for result in results {
             self.route_devtools(&result);
+        }
+        for event in devtools_events {
+            self.route_devtools_event(event);
         }
         let expired: Vec<_> = self
             .pending_legacy
@@ -1027,6 +1203,203 @@ impl CefBackend {
         }
     }
 
+    /// Record CDP events into the per-target diagnostic ring. Only the fields
+    /// needed for diagnosis are read: headers, bodies and credentials never
+    /// enter this path.
+    fn route_devtools_event(&mut self, event: DevToolsEvent) {
+        let Some(target) = event.target else { return };
+        let Some(key) = self
+            .targets
+            .iter()
+            .find(|(_, identity)| identity.target == target)
+            .map(|(key, _)| *key)
+        else {
+            return;
+        };
+        let params: serde_json::Value =
+            serde_json::from_str(&event.params).unwrap_or(serde_json::Value::Null);
+        let at_ms = browser_use::now_ms();
+        let buffer = self.diagnostics.entry(key).or_default();
+        match event.method.as_str() {
+            "Runtime.consoleAPICalled" => {
+                let level = params
+                    .get("type")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("log");
+                let text = console_text(&params);
+                if text.is_empty() {
+                    return;
+                }
+                let frame = params
+                    .get("stackTrace")
+                    .and_then(|value| value.get("callFrames"))
+                    .and_then(|value| value.as_array())
+                    .and_then(|frames| frames.first());
+                let url = frame
+                    .and_then(|frame| frame.get("url"))
+                    .and_then(|value| value.as_str())
+                    .filter(|url| !url.is_empty())
+                    .map(redact_url);
+                let detail = frame
+                    .and_then(|frame| frame.get("lineNumber"))
+                    .and_then(|value| value.as_u64())
+                    .map(|line| format!("line {}", line + 1));
+                buffer.push(DiagnosticEntry {
+                    at_ms,
+                    kind: "console",
+                    message: truncate_chars(format!("[{level}] {text}"), DIAGNOSTICS_MESSAGE_CAP),
+                    url,
+                    detail,
+                });
+            }
+            "Runtime.exceptionThrown" => {
+                let details = params.get("exceptionDetails");
+                let message = details
+                    .and_then(|details| details.get("exception"))
+                    .and_then(|exception| exception.get("description"))
+                    .and_then(|value| value.as_str())
+                    .or_else(|| {
+                        details
+                            .and_then(|details| details.get("text"))
+                            .and_then(|value| value.as_str())
+                    })
+                    .unwrap_or("page error");
+                let url = details
+                    .and_then(|details| details.get("url"))
+                    .and_then(|value| value.as_str())
+                    .filter(|url| !url.is_empty())
+                    .map(redact_url);
+                let detail = details
+                    .and_then(|details| details.get("lineNumber"))
+                    .and_then(|value| value.as_u64())
+                    .map(|line| format!("line {}", line + 1));
+                buffer.push(DiagnosticEntry {
+                    at_ms,
+                    kind: "page_error",
+                    message: truncate_chars(message.to_owned(), DIAGNOSTICS_MESSAGE_CAP),
+                    url,
+                    detail,
+                });
+            }
+            "Log.entryAdded" => {
+                let entry = params.get("entry");
+                let text = entry
+                    .and_then(|entry| entry.get("text"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if text.is_empty() {
+                    return;
+                }
+                let level = entry
+                    .and_then(|entry| entry.get("level"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("info");
+                let source = entry
+                    .and_then(|entry| entry.get("source"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("log");
+                let url = entry
+                    .and_then(|entry| entry.get("url"))
+                    .and_then(|value| value.as_str())
+                    .filter(|url| !url.is_empty())
+                    .map(redact_url);
+                let line = entry
+                    .and_then(|entry| entry.get("lineNumber"))
+                    .and_then(|value| value.as_u64());
+                buffer.push(DiagnosticEntry {
+                    at_ms,
+                    kind: "console",
+                    message: truncate_chars(format!("[{level}] {text}"), DIAGNOSTICS_MESSAGE_CAP),
+                    url,
+                    detail: Some(match line {
+                        Some(line) => format!("source={source} line {line}"),
+                        None => format!("source={source}"),
+                    }),
+                });
+            }
+            "Network.requestWillBeSent" => {
+                let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
+                    return;
+                };
+                let request = params.get("request");
+                let url = request
+                    .and_then(|request| request.get("url"))
+                    .and_then(|value| value.as_str())
+                    .map(redact_url)
+                    .unwrap_or_default();
+                let method = request
+                    .and_then(|request| request.get("method"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("GET")
+                    .to_owned();
+                buffer.remember_request(id, url, method);
+            }
+            "Network.loadingFailed" => {
+                let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
+                    return;
+                };
+                let Some((url, method)) = buffer.request(id) else {
+                    return;
+                };
+                let error = params
+                    .get("errorText")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("request failed");
+                let message = match params.get("blockedReason").and_then(|value| value.as_str()) {
+                    Some(reason) => format!("{error} ({reason})"),
+                    None => error.to_owned(),
+                };
+                buffer.push(DiagnosticEntry {
+                    at_ms,
+                    kind: "request_failed",
+                    message: truncate_chars(message, DIAGNOSTICS_MESSAGE_CAP),
+                    url: Some(url),
+                    detail: Some(method),
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn diagnostics_report(
+        &self,
+        key: &TargetKey,
+        filter: Option<&str>,
+        page: u32,
+    ) -> browser_use::v2::DiagnosticsV2 {
+        use browser_use::v2::{DIAGNOSTICS_PAGE_SIZE, DiagnosticV2, DiagnosticsV2};
+        let empty = DiagnosticsBuffer::default();
+        let buffer = self.diagnostics.get(key).unwrap_or(&empty);
+        let matches_filter = |entry: &&DiagnosticEntry| match filter {
+            Some("console") => entry.kind == "console",
+            Some("page_error") => entry.kind == "page_error",
+            Some("request_failed") | Some("network") => entry.kind == "request_failed",
+            _ => true,
+        };
+        let mut matching: Vec<&DiagnosticEntry> =
+            buffer.entries.iter().filter(matches_filter).collect();
+        matching.reverse(); // newest first
+        let start = (page as usize).saturating_mul(DIAGNOSTICS_PAGE_SIZE);
+        let entries = matching
+            .iter()
+            .skip(start)
+            .take(DIAGNOSTICS_PAGE_SIZE)
+            .map(|entry| DiagnosticV2 {
+                at_ms: entry.at_ms,
+                kind: entry.kind.to_owned(),
+                message: entry.message.clone(),
+                url: entry.url.clone(),
+                detail: entry.detail.clone(),
+            })
+            .collect();
+        DiagnosticsV2 {
+            entries,
+            dropped: buffer.dropped,
+            truncated: matching.len() > start + DIAGNOSTICS_PAGE_SIZE,
+            requests: buffer.requests_total,
+        }
+    }
+
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
         if result.method.as_deref() == Some("Runtime.evaluate")
             && let Some((key, deadline)) = self.pending_auth_probe.remove(&result.id)
@@ -1199,6 +1572,7 @@ impl CefBackend {
             self.tab_by_target.remove(identity.target.as_str());
             self.documents.remove(&key);
             self.last_snapshot.remove(&key);
+            self.diagnostics.remove(&key);
             self.auth_challenges.remove(&key);
             self.last_url.remove(&key);
             self.closing.remove(&key);
@@ -1231,6 +1605,19 @@ impl CefBackend {
                         super::LOG,
                         "CEF target view: tab={tab} view={handle:#x}"
                     );
+                }
+                // Enable diagnostics here, not right after create: the
+                // DevTools agent only accepts domain commands once
+                // OnAfterCreated has published the browser.
+                if let Some(runtime) = self.runtime.as_ref() {
+                    for method in ["Runtime.enable", "Log.enable", "Network.enable"] {
+                        if let Err(error) = runtime.send_devtools(&identity.target, method, None) {
+                            dozer_core::log_error!(
+                                super::LOG,
+                                "CEF diagnostics {method} failed: {error}"
+                            );
+                        }
+                    }
                 }
             }
             BrowserEvent::NavigationReady {
@@ -2402,6 +2789,7 @@ impl CefBackend {
                 tabs: Some(tabs),
                 dialogs: None,
                 popups: None,
+                diagnostics: None,
                 error: None,
                 finished_at_ms: Some(browser_use::now_ms()),
             });
@@ -2530,6 +2918,7 @@ impl CefBackend {
                 tabs: None,
                 dialogs: Some(dialogs),
                 popups: Some(popups),
+                diagnostics: None,
                 error: None,
                 finished_at_ms: Some(browser_use::now_ms()),
             });
@@ -2568,6 +2957,57 @@ impl CefBackend {
                 );
             }
             ActionV2::Observe { .. } => {}
+            ActionV2::Diagnostics { filter, page } => {
+                if let Some(filter) = filter.as_deref()
+                    && !matches!(
+                        filter,
+                        "console" | "page_error" | "request_failed" | "network"
+                    )
+                {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::InvalidParams,
+                        "Unknown diagnostics filter; use console, page_error or request_failed",
+                    );
+                }
+                let Some(target_ref) = request.target.as_ref() else {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::InvalidParams,
+                        "Diagnostics requires an explicit target",
+                    );
+                };
+                let Some((key, identity)) = self
+                    .targets
+                    .iter()
+                    .find(|(_, identity)| target_matches(&self.instance, identity, target_ref))
+                    .map(|(key, identity)| (*key, identity.clone()))
+                else {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::TargetUnavailable,
+                        "The target is not available",
+                    );
+                };
+                let report = self.diagnostics_report(&key, filter.as_deref(), page.unwrap_or(0));
+                let operation_id: String = request.request_id.clone().into();
+                return Some(browser_use::v2::BrowserResultV2 {
+                    schema_version: browser_use::v2::SCHEMA_VERSION,
+                    request_id: request.request_id.clone(),
+                    operation_id: Some(operation_id),
+                    status: OperationStateV2::Completed,
+                    target: Some(target_ref_for(&self.instance, &identity)),
+                    document_id: self.documents.get(&key).cloned(),
+                    observation: None,
+                    capture: None,
+                    tabs: None,
+                    dialogs: None,
+                    popups: None,
+                    diagnostics: Some(report),
+                    error: None,
+                    finished_at_ms: Some(browser_use::now_ms()),
+                });
+            }
             ActionV2::Screenshot {
                 capture,
                 target,
@@ -3105,6 +3545,7 @@ impl CefBackend {
             tabs: None,
             dialogs: None,
             popups: None,
+            diagnostics: None,
             error: None,
             finished_at_ms: Some(browser_use::now_ms()),
         }
@@ -3318,6 +3759,7 @@ impl CefBackend {
             tabs: None,
             dialogs: None,
             popups: None,
+            diagnostics: None,
             error: None,
             finished_at_ms: Some(browser_use::now_ms()),
         }
@@ -3501,6 +3943,7 @@ fn native_result(
         tabs: None,
         dialogs: None,
         popups: None,
+        diagnostics: None,
         error: None,
         finished_at_ms: Some(browser_use::now_ms()),
     }
@@ -4204,5 +4647,86 @@ mod tests {
             "the oldest capture was swept"
         );
         assert!(root.join("foreign.txt").exists());
+    }
+
+    #[test]
+    fn diagnostic_urls_drop_credentials_and_sensitive_query_values() {
+        let url = redact_url(
+            "https://user:pass@example.test/path?ok=1&access_token=secret&sig=abc#fragment",
+        );
+        assert_eq!(
+            url,
+            "https://example.test/path?ok=1&access_token=redacted&sig=redacted"
+        );
+        assert!(!url.contains("user:pass"));
+        assert!(!url.contains("secret"));
+        assert!(!url.contains("fragment"));
+    }
+
+    #[test]
+    fn diagnostic_urls_are_capped() {
+        let long = format!(
+            "https://example.test/{}",
+            "a".repeat(DIAGNOSTICS_URL_CAP + 10)
+        );
+        let url = redact_url(&long);
+        assert!(url.chars().count() <= DIAGNOSTICS_URL_CAP + 1, "{url}");
+        assert!(url.ends_with('…'));
+    }
+
+    #[test]
+    fn diagnostics_ring_bounds_and_counts_dropped_entries() {
+        let mut buffer = DiagnosticsBuffer::default();
+        for index in 0..(DIAGNOSTICS_CAP + 3) {
+            buffer.push(DiagnosticEntry {
+                at_ms: index as u64,
+                kind: "console",
+                message: format!("m{index}"),
+                url: None,
+                detail: None,
+            });
+        }
+        assert_eq!(buffer.entries.len(), DIAGNOSTICS_CAP);
+        assert_eq!(buffer.dropped, 3);
+        assert_eq!(buffer.entries.front().unwrap().message, "m3");
+        assert_eq!(
+            buffer.entries.back().unwrap().message,
+            format!("m{}", DIAGNOSTICS_CAP + 2)
+        );
+    }
+
+    #[test]
+    fn network_requests_are_bounded_and_redirects_do_not_double_count() {
+        let mut buffer = DiagnosticsBuffer::default();
+        buffer.remember_request("r1", "https://example.test/a".into(), "POST".into());
+        buffer.remember_request("r1", "https://example.test/b".into(), "GET".into());
+        assert_eq!(buffer.requests_total, 1);
+        assert_eq!(
+            buffer.request("r1"),
+            Some(("https://example.test/b".into(), "GET".into()))
+        );
+
+        for index in 0..(NETWORK_REQUEST_CAP + 2) {
+            buffer.remember_request(
+                &format!("n{index}"),
+                "https://example.test/".into(),
+                "GET".into(),
+            );
+        }
+        assert_eq!(buffer.requests.len(), NETWORK_REQUEST_CAP);
+        assert_eq!(
+            buffer.requests_total,
+            (NETWORK_REQUEST_CAP + 3) as u64,
+            "r1 plus every distinct new id"
+        );
+        assert!(buffer.request("r1").is_none(), "oldest ids are evicted");
+    }
+
+    #[test]
+    fn console_text_flattens_values_and_descriptions() {
+        let params = serde_json::json!({
+            "args": [{"value": "hello"}, {"value": 42}, {"description": "Object"}]
+        });
+        assert_eq!(console_text(&params), "hello 42 Object");
     }
 }

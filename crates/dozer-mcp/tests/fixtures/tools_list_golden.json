@@ -118,6 +118,52 @@
     }
   },
   {
+    "name": "browser_v2_diagnostics",
+    "description": "读取原生 v2 目标的有界诊断：console、page_error、失败请求（request_failed）。新条目在前，每页 50 条；kind 过滤可选；URL 的 userinfo 与敏感 query 值已脱敏，不返回请求头/body。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "default": null,
+          "description": "`console`, `page_error`, `request_failed` (or `network`); omit for all.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "page": {
+          "default": null,
+          "description": "Zero-based page of 50 entries, newest first.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "description": "Target from `browser_v2_targets`; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "browser_v2_dialog",
     "description": "处理原生 v2 待处理对话框：accept=true 确认/确定（prompt 用 prompt_text 作为输入），false 取消；beforeunload 的 false 表示留在当前页，true 表示允许离开。dialog_id 来自 browser_v2_dialogs。",
     "inputSchema": {

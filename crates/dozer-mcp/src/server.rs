@@ -183,6 +183,22 @@ pub struct BrowserV2DialogParams {
     pub prompt_text: Option<String>,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2DiagnosticsParams {
+    /// Target from `browser_v2_targets`; omit to use the active tab.
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+    /// `console`, `page_error`, `request_failed` (or `network`); omit for all.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Zero-based page of 50 entries, newest first.
+    #[serde(default)]
+    pub page: Option<u32>,
+}
+
 #[tool_router(vis = "pub")]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
@@ -584,6 +600,40 @@ impl DozerMcpServer {
                 prompt_text: p.prompt_text,
             },
             None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "读取原生 v2 目标的有界诊断：console、page_error、失败请求（request_failed）。新条目在前，每页 50 条；kind 过滤可选；URL 的 userinfo 与敏感 query 值已脱敏，不返回请求头/body。"
+    )]
+    pub async fn browser_v2_diagnostics(
+        &self,
+        Parameters(p): Parameters<BrowserV2DiagnosticsParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Diagnostics {
+                filter: p.kind,
+                page: p.page,
+            },
+            Some(target),
         )?;
         let result = self
             .client

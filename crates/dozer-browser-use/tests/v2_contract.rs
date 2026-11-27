@@ -422,12 +422,69 @@ fn dialog_result_carries_pending_dialogs_and_popups() {
             opener: Some(target()),
             at_ms: 2,
         }]),
+        diagnostics: None,
         error: None,
         finished_at_ms: Some(3),
     };
     let value = serde_json::to_value(&result).unwrap();
     assert_eq!(value["dialogs"][0]["kind"], "before_unload");
     assert_eq!(value["popups"][0]["opener"]["target_id"], "target-1");
+    let back: BrowserResultV2 = serde_json::from_value(value).unwrap();
+    assert_eq!(back, result);
+}
+
+#[test]
+fn diagnostics_action_and_result_round_trip() {
+    let request = BrowserRequestV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("diag-1").unwrap(),
+        scope: scope_for_project(7),
+        target: Some(target()),
+        action: ActionV2::Diagnostics {
+            filter: Some("console".into()),
+            page: Some(1),
+        },
+        deadline_ms: 1_795_000_000_000,
+        expected_document: None,
+        limits: None,
+    };
+    assert_eq!(request.action.kind(), "diagnostics");
+    request.validate(0).unwrap();
+    let value = serde_json::to_value(&request.action).unwrap();
+    assert_eq!(value["kind"], "diagnostics");
+    assert_eq!(value["filter"], "console");
+    assert_eq!(value["page"], 1);
+
+    let result = BrowserResultV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: request.request_id.clone(),
+        operation_id: Some("diag-1".into()),
+        status: OperationStateV2::Completed,
+        target: Some(target()),
+        document_id: Some("doc-1".into()),
+        observation: None,
+        capture: None,
+        tabs: None,
+        dialogs: None,
+        popups: None,
+        diagnostics: Some(DiagnosticsV2 {
+            entries: vec![DiagnosticV2 {
+                at_ms: 4,
+                kind: "request_failed".into(),
+                message: "net::ERR_CONNECTION_REFUSED".into(),
+                url: Some("http://127.0.0.1:1/?access_token=redacted".into()),
+                detail: Some("GET".into()),
+            }],
+            dropped: 2,
+            truncated: true,
+            requests: 9,
+        }),
+        error: None,
+        finished_at_ms: Some(5),
+    };
+    let value = serde_json::to_value(&result).unwrap();
+    assert_eq!(value["diagnostics"]["entries"][0]["kind"], "request_failed");
+    assert_eq!(value["diagnostics"]["dropped"], 2);
     let back: BrowserResultV2 = serde_json::from_value(value).unwrap();
     assert_eq!(back, result);
 }
