@@ -5,8 +5,9 @@
 状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
 T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
 T3 部分完成；T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
-引擎输入已通；同源/跨源(同进程)/嵌套 frame 已由 `FrameList` 真机 19/19 覆盖，OOPIF 与
-跨 frame 输入、多数输入动作与条件等待未做）；T6 的 B07 截图已过真机像素
+引擎输入已通；同源/跨源(同进程)/嵌套 frame 由 `FrameList` 真机 24/24 覆盖，depth-1 跨 frame
+click/fill 已通；**OOPIF 被 CEF 平台阻塞**，depth>1 输入、多数输入动作与条件等待未做）；
+T6 的 B07 截图已过真机像素
 验收（viewport/full-page/JPEG/预算/隐藏 target，31/31），element/iframe 裁剪未接；B08
 对话框/popup 已过真机验收（25/25，依赖 bytehost v0.4.29），B10 诊断已过真机验收
 （17/17，依赖 bytehost v0.4.30），B09 上传下载已过真机验收（17/17，依赖
@@ -144,8 +145,9 @@ T5/T7；不是重复发布 Bytehost，也不是先扩展 T6。**
   无 patch 消费已验证。不要重复发布该 tag；相邻 Bytehost 工作树可能仍在旧提交，不能把
   其源码或本地 patch 当成 v0.4.28。**2026-11-26 追加 v0.4.29**（提交 `bc2162d4`，CEF
   对话框/popup 记录），**2026-11-27 追加 v0.4.30**（提交 `6a48b7f7`，DevToolsEvent 带
-  target）与 **v0.4.31**（提交 `8604a19`，下载 handler）；本仓清单与锁文件已钉
-  v0.4.31，同样不要重复发布。浏览器两个旧 path 覆盖已移除，其他库仍有本地联调配置，
+  target）与 **v0.4.31**（提交 `8604a19`，下载 handler）、**v0.4.32**（提交 `ee950e9`，
+  flat DevTools session 透传）；本仓清单与锁文件已钉 v0.4.32，同样不要重复发布。
+  浏览器两个旧 path 覆盖已移除，其他库仍有本地联调配置，
   发布依赖验证继续使用干净 checkout。
 - 已有四阶段真实 CEF 平台 fixture 严格通过。实现未变时无需为了推进任务反复重跑同一平台
   suite；平台/profile/退出逻辑变更后再按影响复跑。探针通过不替代 App/MCP 或人工输入验收。
@@ -418,15 +420,18 @@ target/document 绑定、未知 filter），详见 T8 验收的「2026-11-27：B
 「2026-11-27：B09」一节。进行中下载的手动 cancel、原生选择器、真实站点/面板 UI 仍未验，
 **B09 保持「部分」**。
 
-**2026-11-27 B03：** 纯 dozer（0.5.369）新增 v2 `FrameList` 与 MCP `browser_v2_frames`：
-`Page.getFrameTree` → `Page.createIsolatedWorld` → `DOM.getFrameOwner`/`DOM.getBoxModel` →
-有界 frame 脚本，返回同源/`data:` 跨源/depth-2 嵌套 frame 的文本、元素（frame 内坐标）、
-viewport 与 owner 偏移，隔离实例 **19/19**。HTTP 跨站 iframe 能加载但 CEF page session
-的 frame tree 看不到它——**OOPIF 需要 flat Target sessions，未做**；跨 frame 的
-locator/click/fill 仍只支持主 frame。详见 T8 验收的「2026-11-27：B03」一节。
+**2026-11-27 B03：** 纯 dozer（0.5.374）新增 v2 `FrameList` / MCP `browser_v2_frames` 与
+`browser_v2_click/fill` 的 `frame` 参数：`Page.getFrameTree` → `Page.createIsolatedWorld` →
+`DOM.getFrameOwner`/`DOM.getBoxModel` → 有界 frame 脚本；同源/`data:` 跨源/depth-2 嵌套
+frame 的文本、元素（frame 内坐标）、viewport 与 owner 偏移都能读到，depth-1 同进程跨源
+frame 内的 click/fill 通过缓存的 context + 偏移执行。隔离实例 **24/24**。**OOPIF 被 CEF
+阻塞**：`Target.attachedToTarget` 后约 2ms 就 `Page.frameDetached`，page session 的 frame
+tree 也不含它（`waitForDebuggerOnStart` + `runIfWaitingForDebugger` 无效）；bytehost
+v0.4.32 已提供 session 透传，但 dozer 现在不启用 auto-attach。depth>1 输入、frame 内 ref、
+每 frame AX、与 observe 合并仍未做。详见 T8 验收的「2026-11-27：B03」一节。
 
-**2026-11-27 下一步：** OOPIF（bytehost flat session：事件/回包带 sessionId，dozer 按
-session 路由）与跨 frame 输入是 B03 收口的关键；之后 B12、B07 的 element/iframe。
+**2026-11-27 下一步：** OOPIF 等 CEF 支持 flat session 后再接；先做 B12（关 tab 重开/
+升级）、B07 的 element/iframe 截图与导航中截图。
 
 **Gate G3：** B01–B12 与 A03–A07 对应证据齐全。仅 unit test 或 jsdom 通过不能通过此 gate。
 

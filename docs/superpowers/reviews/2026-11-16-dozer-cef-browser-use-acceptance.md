@@ -5,7 +5,8 @@
 > 两次：执行端接线，随后 **真机像素验收 31/31**（viewport/full-page/JPEG/预算/隐藏
 > target）；其余行仍是 2026-11-22 的快照。
 >
-> 构建：`0.5.369`（B03 frame 树）/ `0.5.368`（B09 上传下载）/ `0.5.367`（B10 诊断）/
+> 构建：`0.5.374`（B03 跨 frame 输入）/ `0.5.369`（B03 frame 树）/ `0.5.368`（B09 上传下载）/
+> `0.5.367`（B10 诊断）/
 > `0.5.365`（B08 对话框/popup）/ `0.5.364`（B07 截图），CEF 156.0.30，ad-hoc 签名。
 > 隔离验收使用 `DOZER_STATE_DIR` + 临时 `HOME` 启动独立 `dozerd` + GUI + MCP，不触碰
 > 用户日常实例。
@@ -42,17 +43,18 @@
 - B09 上传/下载验收（本机临时）：`/private/tmp/dozer_b09_transfer_acceptance.py`，
   证据 `/private/tmp/dozer-b09-evidence/results.json`，2026-11-27 **17/17**；
   依赖 bytehost `v0.4.31`（DownloadHandler）；脚本未提交仓库。
-- B03 frame 树验收（本机临时）：`/private/tmp/dozer_b03_frames_acceptance.py`，
-  证据 `/private/tmp/dozer-b03-evidence/results.json`，2026-11-27 **19/19**；
-  dozer-only（0.5.369），脚本未提交仓库。
+- B03 frame 树 / 跨 frame 输入验收（本机临时）：`/private/tmp/dozer_b03_frames_acceptance.py`，
+  证据 `/private/tmp/dozer-b03-evidence/results.json`，2026-11-27 **24/24**；
+  0.5.374 + bytehost `v0.4.32`（session 透传；探针证明 CEF 会立即 detach OOPIF），
+  脚本未提交仓库。
 
 ## B01–B12 矩阵
 
 | 编号 | 结论 | 已证内容 | 未验/缺口 |
 | --- | --- | --- | --- |
 | B01 | ◐ 部分 | 多 tab 创建/后台读取/关闭（`MCP`，0.5.337）；v2 TabList 新 target 身份；导航、慢导航 `page_not_ready`；GUI 重启后新 target 前缀（`MCP` §15） | 后退/前进/刷新/停止最近未复测；链接新窗口/popup 与 opener 未验；tab 拖拽/激活切换的 v2 语义未验 |
-| B02 | ◐ 部分 | v2 observe：URL/title/loading/viewport/frame 树/正文/elements/refs/AX/截断字段（`CEF`+`MCP`，§7、§10）；同源 iframe 元素 | 嵌套 iframe、跨源/OOPIF、每 frame AX、元素截图未验；分页/范围只验字段存在 |
-| B03 | ◐ 部分 | 页面 locator 支持 ref/role+name/label/text/CSS 与 open Shadow DOM（`CEF` T5 8/8）；宿主 target/generation/document/snapshot 校验；进程实例前缀（§15）；**`browser_v2_frames` 真机 19/19（0.5.369）**：同源/data 跨源/depth-2 嵌套 frame 用 CDP isolated world 读到文本、交互元素（frame 内坐标）、viewport 与 owner 偏移 | **OOPIF 仍不可见**（HTTP 跨站 iframe 页面已加载，但 CEF page session 的 `Page.getFrameTree` 不含它，需要 flat Target sessions）；跨 frame 的 locator/click/fill 仍只支持主 frame；MCP v2 动作只暴露 CSS；ref 动作仍走 legacy 工具 |
+| B02 | ◐ 部分 | v2 observe：URL/title/loading/viewport/frame 树/正文/elements/refs/AX/截断字段（`CEF`+`MCP`，§7、§10）；同源 iframe 元素；跨源/嵌套 frame 内容已由 `browser_v2_frames` 提供 | observe 本身仍未合并跨源 frame（用独立工具替代）；OOPIF、每 frame AX、元素截图未验；分页/范围只验字段存在 |
+| B03 | ◐ 部分 | 页面 locator 支持 ref/role+name/label/text/CSS 与 open Shadow DOM（`CEF` T5 8/8）；宿主 target/generation/document/snapshot 校验；进程实例前缀（§15）；**frame 树 + 跨 frame 输入真机 24/24（0.5.374）**：同源/data 跨源/depth-2 嵌套 frame 用 isolated world 读到文本、元素、viewport、owner 偏移；`browser_v2_click/fill` 可通过 `frame` 在 depth-1 同进程跨源 frame 内点击/输入（context + owner 偏移） | **OOPIF 被 CEF 阻塞**：`Target.attachedToTarget` 后约 2ms 就 `Page.frameDetached`，page session 的 frame tree 也不含它（已试 `waitForDebuggerOnStart` + `Runtime.runIfWaitingForDebugger`）；嵌套 depth>1 的输入（偏移组合）、frame 内 ref、每 frame AX、与 observe 合并未做 |
 | B04 | ◐ 部分 | 单次左键 click（`CEF`+`MCP`，#box 计数）；禁用目标 `not_interactable`；用户真实输入检测 | 双击/右键/hover/drag 未接；遮挡/滚动后重新定位未验 |
 | B05 | ◐ 部分 | fill `replace=true`（`CEF`+`MCP`，fill+submit）；legacy click/fill/scroll 真实 CDP 输入；登录页等待用户 | checkbox/radio/select_option/press_key 未验；`replace=false` 未接；IME/受控表单只做了基础 |
 | B06 | ◐ 部分 | 导航中 `page_not_ready`（0.35s 慢导航）；请求 deadline；GUI 离线/项目关闭即时失败（§14–§16） | 显式元素/URL/ready 条件等待、SPA 条件、长 operation/进度未做；固定 sleep 仍出现在测试侧 |
@@ -218,30 +220,38 @@ Bytehost `v0.4.31`（`8604a19`）新增 CEF `DownloadHandler`：下载写入
 原生文件选择器/用户手选、真实站点下载、面板 UI、上传的 iframe/shadow DOM 元素；
 无人工 GUI。
 
-## 2026-11-27：B03 跨源与嵌套 frame（19/19）
+## 2026-11-27：B03 跨源/嵌套 frame 与跨 frame 输入（24/24）
 
-纯 dozer 实现（0.5.369）：observe 之外的 `FrameList` 先用 `Page.getFrameTree` 取全树，对每个
-非主 frame 走 `Page.createIsolatedWorld` → `DOM.getFrameOwner` → `DOM.getBoxModel` →
-`Runtime.evaluate`（固定的有界 `FRAME_SCRIPT`），返回文本、交互元素、viewport 与 owner
-iframe 的 content-box 偏移。元素坐标是 **frame 本地 CSS 整数**，偏移是相对父 frame 的，
-消费方可沿 `parent_id` 组合。MCP 新增 `browser_v2_frames`。
+纯 dozer 实现（0.5.374）：`FrameList` 先用 `Page.getFrameTree` 取全树，对每个非主 frame 走
+`Page.createIsolatedWorld` → `DOM.getFrameOwner` → `DOM.getBoxModel` → `Runtime.evaluate`
+（固定的有界 `FRAME_SCRIPT`），返回文本、交互元素、viewport 与 owner iframe 的 content-box
+偏移。FrameList 会把每个已加载 frame 的 isolated-world context 与偏移缓存下来；
+`browser_v2_click/fill` 新增 `frame` 参数，对 depth-1 的同进程跨源 frame，用该 context 执行
+locator 脚本、把元素坐标加上 owner 偏移后再向页面 session 发引擎输入。元素坐标是 frame
+本地 CSS 整数，偏移相对父 frame。
 
-隔离实例 0.5.369（fixture：file:// 主页面 + 同源 iframe + `data:` 跨源 iframe + HTTP 跨站
+隔离实例 0.5.374（fixture：file:// 主页面 + 同源 iframe + `data:` 跨源 iframe + HTTP 跨站
 iframe；同源 iframe 内再嵌 depth-2 `data:` iframe；脚本
-`/private/tmp/dozer_b03_frames_acceptance.py`，证据 `/private/tmp/dozer-b03-evidence/`）**19/19**：
+`/private/tmp/dozer_b03_frames_acceptance.py`，证据 `/private/tmp/dozer-b03-evidence/`）**24/24**：
 
 - frame 树包含主 frame、同源 frame、`data:` 跨源 frame、depth-2 嵌套 frame，depth 为
   0/1/1/2；嵌套 frame 的 `parent_id` 指向同源 frame。
 - 三个非主 frame 都通过 isolated world 读到文本；跨源 `data:` frame 的按钮以
   `role=button` + `name` 返回，坐标在自身 viewport 内；每个 frame 都有 viewport 与
   owner 偏移。
-- **OOPIF 明确未过**：HTTP 跨站 iframe 的页面确实加载了（本地服务器收到 200），但 CEF
-  的 page DevTools session 返回的 `Page.getFrameTree` 里没有它；要看到它需要 flat Target
-  session（sessionId 路由），那是 bytehost 的下一块工作。这条在验收里作为已知缺口记录，
-  不当作通过。
+- **跨 frame 输入**：用 data frame 的 `frame_id` 调 `browser_v2_click`，按钮文案变成
+  “data clicked”；调 `browser_v2_fill` 后 frame 内出现 `input:跨源输入`；未知 frame id 返回
+  `invalid_params`。
+- **OOPIF 未过（CEF 平台限制）**：HTTP 跨站 iframe 的页面确实加载（本地服务器 200），
+  但 CEF 在 `Target.attachedToTarget` 后约 2ms 就发 `Page.frameDetached`；
+  `waitForDebuggerOnStart: true` + `Runtime.runIfWaitingForDebugger` 也留不住 session，
+  page session 的 `Page.getFrameTree` 也不含该 frame。bytehost v0.4.32 已提供
+  session 透传与 `send_devtools_in_session`，但 dozer 现在不启用 auto-attach，等 CEF 支持
+  后再接。这条在验收里作为已知缺口记录，不当作通过。
 
-**仍未验：** OOPIF（flat sessions）、跨 frame 的 locator/click/fill（仍只支持主 frame）、
-把 frame 内容合并进 `observe`（目前是独立工具）、每 frame AX、人工 GUI。
+**仍未验：** OOPIF（等待 CEF 支持 flat session 的 OOPIF）；depth>1 嵌套 frame 的输入
+（需要沿 parent 组合偏移）；frame 内 ref 动作、每 frame AX、把 frame 内容合并进 `observe`；
+人工 GUI。
 
 ## 结论
 
@@ -249,5 +259,6 @@ iframe；同源 iframe 内再嵌 depth-2 `data:` iframe；脚本
   用户、**B07 真机截图**、**B08 对话框/popup**、**B10 诊断**、**B09 上传下载** 与
   **B03 跨源/嵌套 frame**；**B01–B12 均为部分通过，没有整项未验的 B。**
 - Gate G3 要求的“B01–B12 与 A03–A07 证据齐全”**未达到**；T8 未完成。
-- 下一步优先级：OOPIF（flat Target sessions）、跨 frame 的 locator/输入、B12 关闭重开/
-  升级、B07 的 element/iframe 与导航中截图；随后再用可用权限的环境补人工 G2 矩阵。
+- 下一步优先级：B12 关闭重开/升级、B07 的 element/iframe 与导航中截图、B09 的进行中
+  cancel/原生选择器；OOPIF 等待 CEF 支持 flat session 后再接。随后再用可用权限的环境
+  补人工 G2 矩阵。
