@@ -275,6 +275,24 @@ struct PendingNativeInput {
     deadline: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UploadStage {
+    Locate,
+    SetFiles,
+}
+
+/// Native v2 upload: resolve the file input, then hand it the validated paths.
+struct PendingNativeUpload {
+    request: browser_use::v2::BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    target: browser_use::v2::TargetRef,
+    document_id: String,
+    files: Vec<String>,
+    stage: UploadStage,
+    deadline: Instant,
+}
+
 /// Native v2 observe waiting for its AX tree.
 struct PendingNativeAx {
     request: browser_use::v2::BrowserRequestV2,
@@ -386,6 +404,7 @@ pub struct CefBackend {
     pending_native: HashMap<i32, PendingNativeObserve>,
     pending_native_ax: HashMap<i32, PendingNativeAx>,
     pending_native_input: HashMap<i32, PendingNativeInput>,
+    pending_native_upload: HashMap<i32, PendingNativeUpload>,
     pending_native_capture: HashMap<i32, PendingNativeCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
@@ -556,6 +575,28 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        let upload_ids: Vec<i32> = self
+            .pending_native_upload
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in upload_ids {
+            if let Some(pending) = self.pending_native_upload.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed before the upload was dispatched",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         let native_capture_ids: Vec<i32> = self
             .pending_native_capture
             .iter()
@@ -721,6 +762,7 @@ impl CefBackend {
             pending_native: HashMap::new(),
             pending_native_ax: HashMap::new(),
             pending_native_input: HashMap::new(),
+            pending_native_upload: HashMap::new(),
             pending_native_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
@@ -963,6 +1005,10 @@ impl CefBackend {
             no_sandbox: false,
             persist_session_cookies: true,
             user_agent: None,
+            max_download_bytes: std::env::var("DOZER_CEF_MAX_DOWNLOAD_BYTES")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(bytehost_browser_cef::runtime::DEFAULT_MAX_DOWNLOAD_BYTES),
             scheduler,
             navigation_policy: None,
         })
@@ -1414,6 +1460,12 @@ impl CefBackend {
         if let Some(pending) = self.pending_native_input.remove(&result.id) {
             let result = self.finish_native_input(pending, &result.body);
             let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            return;
+        }
+        if let Some(pending) = self.pending_native_upload.remove(&result.id) {
+            if let Some(result) = self.continue_native_upload(pending, &result.body) {
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
             return;
         }
         if let Some(pending) = self.pending_native_ax.remove(&result.id) {
@@ -2790,6 +2842,7 @@ impl CefBackend {
                 dialogs: None,
                 popups: None,
                 diagnostics: None,
+                downloads: None,
                 error: None,
                 finished_at_ms: Some(browser_use::now_ms()),
             });
@@ -2919,11 +2972,128 @@ impl CefBackend {
                 dialogs: Some(dialogs),
                 popups: Some(popups),
                 diagnostics: None,
+                downloads: None,
+                error: None,
+                finished_at_ms: Some(browser_use::now_ms()),
+            });
+        }
+        if matches!(
+            request.action,
+            ActionV2::DownloadList | ActionV2::DownloadCancel { .. }
+        ) {
+            let context = match &request.scope {
+                browser_use::v2::Scope::Project { project } => project
+                    .as_str()
+                    .strip_prefix('p')
+                    .and_then(|id| id.parse::<i64>().ok())
+                    .map(|project_id| Context {
+                        project_id: Some(project_id),
+                        home: false,
+                    }),
+                browser_use::v2::Scope::Global => Some(Context {
+                    project_id: None,
+                    home: true,
+                }),
+            };
+            let Some(context) = context else {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::InvalidParams,
+                    "Invalid project scope",
+                );
+            };
+            if self.current != Some(context) {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::ProjectUnavailable,
+                    "The requested scope is not the active browser context",
+                );
+            }
+            let Some(runtime) = self.runtime.as_ref() else {
+                return fail(
+                    OperationStateV2::Failed,
+                    ErrorClassV2::ProviderUnavailable,
+                    "CEF runtime is not initialized",
+                );
+            };
+            let target_ref_of = |target: &str| {
+                self.targets
+                    .iter()
+                    .find(|(key, identity)| {
+                        key.context == context && identity.target.as_str() == target
+                    })
+                    .map(|(_, identity)| target_ref_for(&self.instance, identity))
+            };
+            if let ActionV2::DownloadCancel { download_id } = &request.action {
+                let owned = runtime.downloads().iter().any(|download| {
+                    &download.download_id == download_id
+                        && download
+                            .target
+                            .as_ref()
+                            .is_some_and(|target| target_ref_of(target.as_str()).is_some())
+                });
+                if !owned {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::TargetUnavailable,
+                        "The download does not belong to this project",
+                    );
+                }
+                if let Err(error) = runtime.cancel_download(download_id) {
+                    return fail(
+                        OperationStateV2::Failed,
+                        map_cef_error_class(error.class),
+                        &error.message,
+                    );
+                }
+            }
+            let downloads = runtime
+                .downloads()
+                .into_iter()
+                .filter_map(|download| {
+                    let target = match &download.target {
+                        Some(target) => Some(target_ref_of(target.as_str())?),
+                        None => None,
+                    };
+                    Some(browser_use::v2::DownloadV2 {
+                        download_id: download.download_id,
+                        target,
+                        url: download.url,
+                        suggested_name: download.suggested_name,
+                        path: download.path,
+                        state: download.state,
+                        received_bytes: download.received_bytes,
+                        total_bytes: download.total_bytes,
+                        percent: download.percent,
+                        started_at_ms: download.started_at_ms,
+                        updated_at_ms: download.updated_at_ms,
+                        interrupt_reason: download.interrupt_reason,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let operation_id: String = request.request_id.clone().into();
+            return Some(browser_use::v2::BrowserResultV2 {
+                schema_version: browser_use::v2::SCHEMA_VERSION,
+                request_id: request.request_id.clone(),
+                operation_id: Some(operation_id),
+                status: OperationStateV2::Completed,
+                target: None,
+                document_id: None,
+                observation: None,
+                capture: None,
+                tabs: None,
+                dialogs: None,
+                popups: None,
+                diagnostics: None,
+                downloads: Some(downloads),
                 error: None,
                 finished_at_ms: Some(browser_use::now_ms()),
             });
         }
         match &request.action {
+            ActionV2::Upload { target, files } => {
+                return self.start_native_upload(request, target, files);
+            }
             ActionV2::Click {
                 target,
                 click_count,
@@ -3004,6 +3174,7 @@ impl CefBackend {
                     dialogs: None,
                     popups: None,
                     diagnostics: Some(report),
+                    downloads: None,
                     error: None,
                     finished_at_ms: Some(browser_use::now_ms()),
                 });
@@ -3322,6 +3493,228 @@ impl CefBackend {
         Ok((key, identity, document_id))
     }
 
+    fn start_native_upload(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        action_target: &browser_use::v2::ActionTargetV2,
+        files: &[String],
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(browser_use::v2::BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        if action_target.frame != "main" {
+            return fail(
+                ErrorClassV2::UnsupportedCapability,
+                "Uploads are wired in the main frame only",
+            );
+        }
+        let browser_use::v2::LocatorV2::Css { selector } = &action_target.locator else {
+            return fail(
+                ErrorClassV2::UnsupportedCapability,
+                "Uploads accept a CSS selector in this slice",
+            );
+        };
+        if files.is_empty() {
+            return fail(ErrorClassV2::InvalidParams, "No files were supplied");
+        }
+        if files.len() > 8 {
+            return fail(
+                ErrorClassV2::InvalidParams,
+                "At most 8 files can be uploaded at once",
+            );
+        }
+        let (key, identity, document_id) = match self.resolve_native_target(request, "uploading") {
+            Ok(resolved) => resolved,
+            Err((class, message)) => return fail(class, &message),
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+            tracker.agent_started()
+        }) {
+            return fail(
+                ErrorClassV2::UserInterrupted,
+                "The person is using this page; observe again before writing",
+            );
+        }
+        let selector = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_owned());
+        let expression = format!(
+            "(() => {{ const el = document.querySelector({selector}); \
+             if (!el || el.tagName !== 'INPUT' || el.type !== 'file') return null; return el; }})()"
+        );
+        let params = serde_json::json!({
+            "expression": expression,
+            "returnByValue": false,
+            "awaitPromise": false,
+            "timeout": 1000,
+        });
+        match runtime.send_devtools(&identity.target, "Runtime.evaluate", Some(&params)) {
+            Ok(id) => {
+                let deadline = Instant::now()
+                    + Duration::from_millis(
+                        2000.min(request.deadline_ms.saturating_sub(browser_use::now_ms())),
+                    );
+                self.pending_native_upload.insert(
+                    id,
+                    PendingNativeUpload {
+                        request: request.clone(),
+                        identity: identity.clone(),
+                        key,
+                        target: target_ref_for(&self.instance, &identity),
+                        document_id,
+                        files: files.to_vec(),
+                        stage: UploadStage::Locate,
+                        deadline,
+                    },
+                );
+                None
+            }
+            Err(error) => {
+                dozer_core::log_error!(super::LOG, "CEF v2 upload dispatch failed: {error}");
+                apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+                    tracker.agent_finished()
+                });
+                fail(
+                    ErrorClassV2::ProviderUnavailable,
+                    "Could not dispatch the upload",
+                )
+            }
+        }
+    }
+
+    fn continue_native_upload(
+        &mut self,
+        mut pending: PendingNativeUpload,
+        body: &str,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2};
+        if Instant::now() >= pending.deadline
+            || pending.request.deadline_ms <= browser_use::now_ms()
+        {
+            return self.native_upload_failure(
+                &pending,
+                ErrorClassV2::Timeout,
+                "The upload did not finish in time".to_owned(),
+            );
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
+        if let Some(error) = value.get("error") {
+            let message = error
+                .get("message")
+                .and_then(|message| message.as_str())
+                .unwrap_or("The engine rejected the upload")
+                .to_owned();
+            return self.native_upload_failure(&pending, ErrorClassV2::InvalidParams, message);
+        }
+        match pending.stage {
+            UploadStage::Locate => {
+                let object_id = value
+                    .pointer("/result/result/objectId")
+                    .and_then(|object| object.as_str())
+                    .map(str::to_owned);
+                let Some(object_id) = object_id else {
+                    return self.native_upload_failure(
+                        &pending,
+                        ErrorClassV2::NotInteractable,
+                        "The selector does not resolve to a file input".to_owned(),
+                    );
+                };
+                let Some(runtime) = self.runtime.as_ref() else {
+                    return self.native_upload_failure(
+                        &pending,
+                        ErrorClassV2::ProviderUnavailable,
+                        "CEF runtime is not initialized".to_owned(),
+                    );
+                };
+                // DOM.setFileInputFiles works on a RemoteObject, but enabling
+                // the domain keeps older engines from rejecting the call.
+                let _ = runtime.send_devtools(&pending.identity.target, "DOM.enable", None);
+                let params = serde_json::json!({
+                    "files": &pending.files,
+                    "objectId": object_id,
+                });
+                match runtime.send_devtools(
+                    &pending.identity.target,
+                    "DOM.setFileInputFiles",
+                    Some(&params),
+                ) {
+                    Ok(id) => {
+                        pending.stage = UploadStage::SetFiles;
+                        self.pending_native_upload.insert(id, pending);
+                        None
+                    }
+                    Err(error) => {
+                        dozer_core::log_error!(
+                            super::LOG,
+                            "CEF v2 upload setFileInputFiles failed: {error}"
+                        );
+                        self.native_upload_failure(
+                            &pending,
+                            ErrorClassV2::ProviderUnavailable,
+                            "Could not hand the files to the page".to_owned(),
+                        )
+                    }
+                }
+            }
+            UploadStage::SetFiles => {
+                let operation_id: String = pending.request.request_id.clone().into();
+                let result = BrowserResultV2 {
+                    schema_version: browser_use::v2::SCHEMA_VERSION,
+                    request_id: pending.request.request_id.clone(),
+                    operation_id: Some(operation_id),
+                    status: OperationStateV2::Completed,
+                    target: Some(pending.target.clone()),
+                    document_id: Some(pending.document_id.clone()),
+                    observation: None,
+                    capture: None,
+                    tabs: None,
+                    dialogs: None,
+                    popups: None,
+                    diagnostics: None,
+                    downloads: None,
+                    error: None,
+                    finished_at_ms: Some(browser_use::now_ms()),
+                };
+                self.finish_native_upload(&pending, result)
+            }
+        }
+    }
+
+    fn finish_native_upload(
+        &mut self,
+        pending: &PendingNativeUpload,
+        result: browser_use::v2::BrowserResultV2,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        apply_takeover(&mut self.takeover, &self.proxy, pending.key, |tracker| {
+            tracker.agent_finished()
+        });
+        Some(result)
+    }
+
+    fn native_upload_failure(
+        &mut self,
+        pending: &PendingNativeUpload,
+        class: browser_use::v2::ErrorClassV2,
+        message: String,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        let result = browser_use::v2::BrowserResultV2::failure(
+            &pending.request,
+            browser_use::v2::OperationStateV2::Failed,
+            browser_use::v2::BrowserErrorV2::new(class, message),
+        );
+        self.finish_native_upload(pending, result)
+    }
+
     fn start_native_input(
         &mut self,
         request: &browser_use::v2::BrowserRequestV2,
@@ -3546,6 +3939,7 @@ impl CefBackend {
             dialogs: None,
             popups: None,
             diagnostics: None,
+            downloads: None,
             error: None,
             finished_at_ms: Some(browser_use::now_ms()),
         }
@@ -3760,6 +4154,7 @@ impl CefBackend {
             dialogs: None,
             popups: None,
             diagnostics: None,
+            downloads: None,
             error: None,
             finished_at_ms: Some(browser_use::now_ms()),
         }
@@ -3944,6 +4339,7 @@ fn native_result(
         dialogs: None,
         popups: None,
         diagnostics: None,
+        downloads: None,
         error: None,
         finished_at_ms: Some(browser_use::now_ms()),
     }

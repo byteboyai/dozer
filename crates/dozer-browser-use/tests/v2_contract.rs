@@ -423,6 +423,7 @@ fn dialog_result_carries_pending_dialogs_and_popups() {
             at_ms: 2,
         }]),
         diagnostics: None,
+        downloads: None,
         error: None,
         finished_at_ms: Some(3),
     };
@@ -479,12 +480,107 @@ fn diagnostics_action_and_result_round_trip() {
             truncated: true,
             requests: 9,
         }),
+        downloads: None,
         error: None,
         finished_at_ms: Some(5),
     };
     let value = serde_json::to_value(&result).unwrap();
     assert_eq!(value["diagnostics"]["entries"][0]["kind"], "request_failed");
     assert_eq!(value["diagnostics"]["dropped"], 2);
+    let back: BrowserResultV2 = serde_json::from_value(value).unwrap();
+    assert_eq!(back, result);
+}
+
+#[test]
+fn upload_and_download_actions_round_trip() {
+    let mut upload = BrowserRequestV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("upload-1").unwrap(),
+        scope: scope_for_project(7),
+        target: Some(target()),
+        action: ActionV2::Upload {
+            target: ActionTargetV2 {
+                frame: "main".into(),
+                locator: LocatorV2::Css {
+                    selector: "input[type=file]".into(),
+                },
+            },
+            files: vec!["/project/report.pdf".into()],
+        },
+        deadline_ms: 1_795_000_000_000,
+        expected_document: None,
+        limits: None,
+    };
+    assert_eq!(upload.action.kind(), "upload");
+    upload.validate(0).unwrap();
+    upload.target = None;
+    assert!(upload.validate(0).is_err(), "upload needs a tab target");
+    let value = serde_json::to_value(&upload.action).unwrap();
+    assert_eq!(value["kind"], "upload");
+    assert_eq!(value["files"][0], "/project/report.pdf");
+
+    for (action, kind) in [
+        (ActionV2::DownloadList, "download_list"),
+        (
+            ActionV2::DownloadCancel {
+                download_id: "42".into(),
+            },
+            "download_cancel",
+        ),
+    ] {
+        let mut request = BrowserRequestV2 {
+            schema_version: SCHEMA_VERSION,
+            request_id: RequestId::new(kind).unwrap(),
+            scope: scope_for_project(7),
+            target: None,
+            action,
+            deadline_ms: 1_795_000_000_000,
+            expected_document: None,
+            limits: None,
+        };
+        assert_eq!(request.action.kind(), kind);
+        request.validate(0).unwrap();
+        request.target = Some(target());
+        assert!(request.validate(0).is_err(), "{kind} must omit target");
+    }
+}
+
+#[test]
+fn download_result_round_trips_progress_and_path() {
+    let downloads = vec![DownloadV2 {
+        download_id: "42".into(),
+        target: Some(target()),
+        url: "blob:dozer/123".into(),
+        suggested_name: "report.txt".into(),
+        path: Some("/state/browser/cef/artifacts/downloads/report.txt".into()),
+        state: "completed".into(),
+        received_bytes: 12,
+        total_bytes: 12,
+        percent: 100,
+        started_at_ms: 1,
+        updated_at_ms: 2,
+        interrupt_reason: None,
+    }];
+    let result = BrowserResultV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("dl-1").unwrap(),
+        operation_id: Some("dl-1".into()),
+        status: OperationStateV2::Completed,
+        target: None,
+        document_id: None,
+        observation: None,
+        capture: None,
+        tabs: None,
+        dialogs: None,
+        popups: None,
+        diagnostics: None,
+        downloads: Some(downloads),
+        error: None,
+        finished_at_ms: Some(3),
+    };
+    let value = serde_json::to_value(&result).unwrap();
+    assert_eq!(value["downloads"][0]["state"], "completed");
+    assert_eq!(value["downloads"][0]["percent"], 100);
     let back: BrowserResultV2 = serde_json::from_value(value).unwrap();
     assert_eq!(back, result);
 }

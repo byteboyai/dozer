@@ -466,6 +466,9 @@ pub enum ActionV2 {
         files: Vec<String>,
     },
     DownloadList,
+    DownloadCancel {
+        download_id: String,
+    },
     Diagnostics {
         #[serde(default)]
         filter: Option<String>,
@@ -512,6 +515,7 @@ impl ActionV2 {
             Self::DialogHandle { .. } => "dialog_handle",
             Self::Upload { .. } => "upload",
             Self::DownloadList => "download_list",
+            Self::DownloadCancel { .. } => "download_cancel",
             Self::Diagnostics { .. } => "diagnostics",
             Self::ClearScopeStorage { .. } => "clear_scope_storage",
         }
@@ -582,6 +586,8 @@ impl BrowserRequestV2 {
                 | ActionV2::TabNew { .. }
                 | ActionV2::DialogList
                 | ActionV2::DialogHandle { .. }
+                | ActionV2::DownloadList
+                | ActionV2::DownloadCancel { .. }
                 | ActionV2::ClearScopeStorage { .. }
         );
         if needs_target && self.target.is_none() {
@@ -925,6 +931,29 @@ pub struct DiagnosticV2 {
     pub detail: Option<String>,
 }
 
+/// One browser download. The file always lives under the product downloads
+/// root; the product decides whether/how to surface it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DownloadV2 {
+    pub download_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<TargetRef>,
+    pub url: String,
+    pub suggested_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// `in_progress` / `completed` / `canceled` / `interrupted`.
+    pub state: String,
+    pub received_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: i32,
+    pub started_at_ms: u64,
+    pub updated_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupt_reason: Option<String>,
+}
+
 /// Paginated diagnostics for one target, newest entries first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -973,6 +1002,9 @@ pub struct BrowserResultV2 {
     /// `Diagnostics` results: paginated console/error/network entries.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<DiagnosticsV2>,
+    /// `DownloadList` / `DownloadCancel` results.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub downloads: Option<Vec<DownloadV2>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<BrowserErrorV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1000,6 +1032,7 @@ impl BrowserResultV2 {
             dialogs: None,
             popups: None,
             diagnostics: None,
+            downloads: None,
             error: Some(error),
             finished_at_ms: Some(crate::legacy::now_ms()),
         }

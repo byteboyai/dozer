@@ -199,6 +199,26 @@ pub struct BrowserV2DiagnosticsParams {
     pub page: Option<u32>,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2UploadParams {
+    /// CSS selector for an `<input type="file">` in the main frame.
+    pub css: String,
+    /// Absolute paths inside this project. Canonicalized; symlink escapes and
+    /// non-files are rejected.
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2DownloadCancelParams {
+    pub download_id: String,
+}
+
 #[tool_router(vis = "pub")]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
@@ -644,6 +664,153 @@ impl DozerMcpServer {
             serde_json::to_value(result)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?,
         ))
+    }
+
+    #[tool(
+        description = "上传项目内文件到页面的 <input type=\"file\">（CSS selector，主 frame）。文件经 canonicalize：必须是项目根内的普通文件，符号链接逃逸/非文件会被拒绝；最多 8 个、单个 ≤64 MiB、总计 ≤128 MiB。上传后请 observe 确认页面收到的文件名。"
+    )]
+    pub async fn browser_v2_upload(
+        &self,
+        Parameters(p): Parameters<BrowserV2UploadParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2, LocatorV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let files = self
+            .validate_upload_files(project_id, &p.files)
+            .await
+            .map_err(|message| McpError::invalid_params(message, None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Upload {
+                target: ActionTargetV2 {
+                    frame: "main".into(),
+                    locator: LocatorV2::Css { selector: p.css },
+                },
+                files,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "列出原生 v2 浏览器下载（有界历史）：state/received/total/percent/path。文件落在产品的 downloads 目录，不会自动打开或执行。"
+    )]
+    pub async fn browser_v2_downloads(&self) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(project_id, ActionV2::DownloadList, None)?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(description = "取消一个进行中的 v2 下载；已完成、已取消或不存在时返回 invalid_params。")]
+    pub async fn browser_v2_cancel_download(
+        &self,
+        Parameters(p): Parameters<BrowserV2DownloadCancelParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(
+            project_id,
+            ActionV2::DownloadCancel {
+                download_id: p.download_id,
+            },
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    /// Upload paths are agent input that becomes a file read by the renderer.
+    /// Canonicalize first so `..` and symlink escapes cannot leave the project.
+    async fn validate_upload_files(
+        &self,
+        project_id: i64,
+        files: &[String],
+    ) -> Result<Vec<String>, String> {
+        if files.is_empty() {
+            return Err("No files were supplied".into());
+        }
+        if files.len() > 8 {
+            return Err("At most 8 files can be uploaded at once".into());
+        }
+        let projects = self
+            .client
+            .list_projects()
+            .await
+            .map_err(|error| error.to_string())?;
+        let root = projects
+            .iter()
+            .find(|project| project.id == project_id)
+            .map(|project| project.path.clone())
+            .ok_or_else(|| "The project is not available".to_owned())?;
+        let root = std::fs::canonicalize(&root)
+            .map_err(|error| format!("Cannot resolve the project root: {error}"))?;
+        let mut total = 0u64;
+        let mut validated = Vec::with_capacity(files.len());
+        for file in files {
+            if file.is_empty() || file.len() > 4096 {
+                return Err("A file path is empty or too long".into());
+            }
+            let path = std::path::PathBuf::from(file);
+            if !path.is_absolute() {
+                return Err(format!("{file} is not an absolute path"));
+            }
+            let canonical =
+                std::fs::canonicalize(&path).map_err(|error| format!("{file}: {error}"))?;
+            if !canonical.starts_with(&root) {
+                return Err(format!("{file} is outside the project"));
+            }
+            let metadata =
+                std::fs::metadata(&canonical).map_err(|error| format!("{file}: {error}"))?;
+            if !metadata.is_file() {
+                return Err(format!("{file} is not a regular file"));
+            }
+            if metadata.len() > 64 * 1024 * 1024 {
+                return Err(format!("{file} is larger than 64 MiB"));
+            }
+            total += metadata.len();
+            if total > 128 * 1024 * 1024 {
+                return Err("Uploads exceed 128 MiB in total".into());
+            }
+            validated.push(canonical.to_string_lossy().into_owned());
+        }
+        Ok(validated)
     }
 
     async fn resolve_v2_target(

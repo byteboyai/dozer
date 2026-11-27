@@ -65,6 +65,9 @@ fn each_feature_group_removes_exactly_its_tools() {
                 "browser_v2_dialogs",
                 "browser_v2_dialog",
                 "browser_v2_diagnostics",
+                "browser_v2_upload",
+                "browser_v2_downloads",
+                "browser_v2_cancel_download",
             ],
         ),
     ];

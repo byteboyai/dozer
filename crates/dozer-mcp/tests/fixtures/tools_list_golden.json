@@ -85,6 +85,23 @@
     }
   },
   {
+    "name": "browser_v2_cancel_download",
+    "description": "取消一个进行中的 v2 下载；已完成、已取消或不存在时返回 invalid_params。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "download_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "download_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "browser_v2_click",
     "description": "原生 v2 点击（CSS selector，主 frame）：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。",
     "inputSchema": {
@@ -197,6 +214,14 @@
   {
     "name": "browser_v2_dialogs",
     "description": "列出原生 v2 待处理对话框（alert/confirm/prompt/beforeunload）与被拦截的 popup 尝试。对话框会阻塞其 renderer 的后续观察/输入；30 秒内未处理会被自动取消。用 browser_v2_dialog 处理。",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_downloads",
+    "description": "列出原生 v2 浏览器下载（有界历史）：state/received/total/percent/path。文件落在产品的 downloads 目录，不会自动打开或执行。",
     "inputSchema": {
       "properties": {},
       "type": "object"
@@ -378,6 +403,48 @@
     "description": "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active。",
     "inputSchema": {
       "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_upload",
+    "description": "上传项目内文件到页面的 <input type=\"file\">（CSS selector，主 frame）。文件经 canonicalize：必须是项目根内的普通文件，符号链接逃逸/非文件会被拒绝；最多 8 个、单个 ≤64 MiB、总计 ≤128 MiB。上传后请 observe 确认页面收到的文件名。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "description": "CSS selector for an `<input type=\"file\">` in the main frame.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Absolute paths inside this project. Canonicalized; symlink escapes and\nnon-files are rejected.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "css",
+        "files"
+      ],
       "type": "object"
     }
   },
