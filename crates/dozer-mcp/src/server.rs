@@ -667,6 +667,33 @@ impl DozerMcpServer {
     }
 
     #[tool(
+        description = "列出原生 v2 的 frame 树（含跨源/OOPIF）：每个 frame 的 url/origin/depth、文本、交互元素（frame 内坐标）、viewport 与 owner iframe 偏移。跨源 frame 用 CDP isolated world 读取；跨 frame 的 locator/输入仍不支持。"
+    )]
+    pub async fn browser_v2_frames(
+        &self,
+        Parameters(p): Parameters<BrowserV2TargetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(project_id, ActionV2::FrameList, Some(target))?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
         description = "上传项目内文件到页面的 <input type=\"file\">（CSS selector，主 frame）。文件经 canonicalize：必须是项目根内的普通文件，符号链接逃逸/非文件会被拒绝；最多 8 个、单个 ≤64 MiB、总计 ≤128 MiB。上传后请 observe 确认页面收到的文件名。"
     )]
     pub async fn browser_v2_upload(

@@ -186,6 +186,7 @@ fn completed(request: &BrowserRequestV2, capture: CaptureV2) -> BrowserResultV2 
         popups: None,
         diagnostics: None,
         downloads: None,
+        frames: None,
         error: None,
         finished_at_ms: Some(dozer_core::browser_use::now_ms()),
     }
@@ -504,6 +505,7 @@ async fn omitting_the_target_falls_back_to_the_active_tab() {
         popups: None,
         diagnostics: None,
         downloads: None,
+        frames: None,
         error: None,
         finished_at_ms: Some(dozer_core::browser_use::now_ms()),
     };

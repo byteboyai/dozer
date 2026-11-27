@@ -424,6 +424,7 @@ fn dialog_result_carries_pending_dialogs_and_popups() {
         }]),
         diagnostics: None,
         downloads: None,
+        frames: None,
         error: None,
         finished_at_ms: Some(3),
     };
@@ -481,6 +482,7 @@ fn diagnostics_action_and_result_round_trip() {
             requests: 9,
         }),
         downloads: None,
+        frames: None,
         error: None,
         finished_at_ms: Some(5),
     };
@@ -575,12 +577,69 @@ fn download_result_round_trips_progress_and_path() {
         popups: None,
         diagnostics: None,
         downloads: Some(downloads),
+        frames: None,
         error: None,
         finished_at_ms: Some(3),
     };
     let value = serde_json::to_value(&result).unwrap();
     assert_eq!(value["downloads"][0]["state"], "completed");
     assert_eq!(value["downloads"][0]["percent"], 100);
+    let back: BrowserResultV2 = serde_json::from_value(value).unwrap();
+    assert_eq!(back, result);
+}
+
+#[test]
+fn frame_tree_result_round_trips_cross_origin_content() {
+    let result = BrowserResultV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("frames-1").unwrap(),
+        operation_id: Some("frames-1".into()),
+        status: OperationStateV2::Completed,
+        target: Some(target()),
+        document_id: Some("doc-1".into()),
+        observation: None,
+        capture: None,
+        tabs: None,
+        dialogs: None,
+        popups: None,
+        diagnostics: None,
+        downloads: None,
+        frames: Some(vec![FrameV2 {
+            frame_id: "frame-1".into(),
+            parent_id: Some("frame-0".into()),
+            depth: 1,
+            url: "http://127.0.0.1:8137/cross.html".into(),
+            origin: "http://127.0.0.1:8137".into(),
+            status: "loaded".into(),
+            reason: None,
+            title: Some("cross".into()),
+            text: Some("cross origin text".into()),
+            elements: vec![FrameElementV2 {
+                role: "button".into(),
+                name: "cross button".into(),
+                tag: "button".into(),
+                x: 12,
+                y: 40,
+                width: 120,
+                height: 32,
+                visible: true,
+                enabled: true,
+                editable: false,
+            }],
+            viewport: Some(ViewportV2 {
+                width: 420,
+                height: 160,
+                scroll_x: 0,
+                scroll_y: 0,
+            }),
+            offset: Some(PointV2 { x: 24, y: 180 }),
+        }]),
+        error: None,
+        finished_at_ms: Some(9),
+    };
+    let value = serde_json::to_value(&result).unwrap();
+    assert_eq!(value["frames"][0]["depth"], 1);
+    assert_eq!(value["frames"][0]["elements"][0]["name"], "cross button");
     let back: BrowserResultV2 = serde_json::from_value(value).unwrap();
     assert_eq!(back, result);
 }

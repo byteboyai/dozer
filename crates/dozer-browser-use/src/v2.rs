@@ -393,6 +393,7 @@ pub enum ActionV2 {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page: Option<u32>,
     },
+    FrameList,
     Click {
         target: ActionTargetV2,
         #[serde(default = "default_click_count")]
@@ -500,6 +501,7 @@ impl ActionV2 {
             Self::TabActivate { .. } => "tab_activate",
             Self::TabClose { .. } => "tab_close",
             Self::Observe { .. } => "observe",
+            Self::FrameList => "frame_list",
             Self::Click { .. } => "click",
             Self::Hover { .. } => "hover",
             Self::Drag { .. } => "drag",
@@ -887,6 +889,57 @@ pub struct CaptureV2 {
     pub truncated: Option<TruncationV2>,
 }
 
+/// One frame in the tab's frame tree. Cross-origin frames are read through an
+/// isolated world; `elements` use frame-local CSS coordinates and `offset` is
+/// the owner iframe's content-box origin in its parent frame.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameV2 {
+    pub frame_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub depth: u32,
+    pub url: String,
+    pub origin: String,
+    /// `loaded` / `unavailable`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub elements: Vec<FrameElementV2>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub viewport: Option<ViewportV2>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<PointV2>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrameElementV2 {
+    pub role: String,
+    pub name: String,
+    pub tag: String,
+    /// Frame-local CSS pixels, rounded to integers so the wire stays `Eq`.
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub visible: bool,
+    pub enabled: bool,
+    pub editable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PointV2 {
+    pub x: i32,
+    pub y: i32,
+}
+
 /// One JS dialog blocking a renderer, awaiting a product answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1005,6 +1058,9 @@ pub struct BrowserResultV2 {
     /// `DownloadList` / `DownloadCancel` results.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub downloads: Option<Vec<DownloadV2>>,
+    /// `FrameList` results: full frame tree with cross-origin content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frames: Option<Vec<FrameV2>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<BrowserErrorV2>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1033,6 +1089,7 @@ impl BrowserResultV2 {
             popups: None,
             diagnostics: None,
             downloads: None,
+            frames: None,
             error: Some(error),
             finished_at_ms: Some(crate::legacy::now_ms()),
         }

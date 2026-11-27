@@ -59,6 +59,7 @@ impl McpFeatures {
                 "browser_v2_dialogs",
                 "browser_v2_dialog",
                 "browser_v2_diagnostics",
+                "browser_v2_frames",
                 "browser_v2_upload",
                 "browser_v2_downloads",
                 "browser_v2_cancel_download",

@@ -281,6 +281,137 @@ enum UploadStage {
     SetFiles,
 }
 
+/// Native v2 process-backed download? Not here; see upload below.
+#[derive(Clone)]
+struct FrameNode {
+    id: String,
+    parent_id: Option<String>,
+    depth: u32,
+    url: String,
+    origin: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FramesAwait {
+    Tree,
+    World,
+    Owner,
+    Box,
+    Evaluate,
+}
+
+/// Native v2 frame tree walk, including cross-origin frames (isolated worlds).
+struct PendingNativeFrames {
+    request: browser_use::v2::BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    target: browser_use::v2::TargetRef,
+    deadline: Instant,
+    frames: Vec<FrameNode>,
+    index: usize,
+    results: Vec<browser_use::v2::FrameV2>,
+    await_stage: FramesAwait,
+    context_id: Option<i64>,
+    offset: Option<browser_use::v2::PointV2>,
+}
+
+const FRAME_OBSERVE_SCRIPT: &str = r#"(function () {
+  var MAX = 80;
+  var roleOf = function (el) {
+    var named = el.getAttribute('role');
+    if (named) return named;
+    var tag = el.tagName;
+    if (tag === 'BUTTON') return 'button';
+    if (tag === 'A') return 'link';
+    if (tag === 'SELECT') return 'combobox';
+    if (tag === 'TEXTAREA') return 'textbox';
+    if (tag === 'INPUT') {
+      if (el.type === 'checkbox') return 'checkbox';
+      if (el.type === 'radio') return 'radio';
+      if (el.type === 'file') return 'file';
+      return 'textbox';
+    }
+    if (tag === 'H1' || tag === 'H2' || tag === 'H3') return 'heading';
+    return 'generic';
+  };
+  var nameOf = function (el) {
+    var value = el.getAttribute('aria-label') || el.getAttribute('title') ||
+      el.innerText || el.value || '';
+    return String(value).replace(/\s+/g, ' ').trim().slice(0, 120);
+  };
+  var visible = function (el) {
+    var rect = el.getBoundingClientRect();
+    var style = getComputedStyle(el);
+    return rect.width > 1 && rect.height > 1 && style.display !== 'none' &&
+      style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
+  };
+  var elements = [];
+  var all = document.querySelectorAll(
+    'a,button,input,select,textarea,[role],[contenteditable="true"]');
+  for (var i = 0; i < all.length && elements.length < MAX; i += 1) {
+    var el = all[i];
+    if (!visible(el)) continue;
+    var rect = el.getBoundingClientRect();
+    elements.push({
+      role: roleOf(el),
+      name: nameOf(el),
+      tag: el.tagName.toLowerCase(),
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      visible: true,
+      enabled: !el.disabled,
+      editable: el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA'
+    });
+  }
+  return {
+    title: document.title || '',
+    text: (document.body ? document.body.innerText : '').slice(0, 4000),
+    elements: elements,
+    viewport: {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      scroll_x: Math.round(window.scrollX),
+      scroll_y: Math.round(window.scrollY)
+    }
+  };
+})()"#;
+
+fn collect_frames(
+    tree: &serde_json::Value,
+    parent: Option<&str>,
+    depth: u32,
+    out: &mut Vec<FrameNode>,
+) {
+    let Some(frame) = tree.get("frame") else {
+        return;
+    };
+    let Some(id) = frame.get("id").and_then(|value| value.as_str()) else {
+        return;
+    };
+    out.push(FrameNode {
+        id: id.to_owned(),
+        parent_id: parent.map(str::to_owned),
+        depth,
+        url: frame
+            .get("url")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned(),
+        origin: frame
+            .get("securityOrigin")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned(),
+    });
+    if let Some(children) = tree.get("childFrames").and_then(|value| value.as_array()) {
+        for child in children {
+            collect_frames(child, Some(id), depth + 1, out);
+        }
+    }
+}
+
 /// Native v2 upload: resolve the file input, then hand it the validated paths.
 struct PendingNativeUpload {
     request: browser_use::v2::BrowserRequestV2,
@@ -405,6 +536,7 @@ pub struct CefBackend {
     pending_native_ax: HashMap<i32, PendingNativeAx>,
     pending_native_input: HashMap<i32, PendingNativeInput>,
     pending_native_upload: HashMap<i32, PendingNativeUpload>,
+    pending_native_frames: HashMap<i32, PendingNativeFrames>,
     pending_native_capture: HashMap<i32, PendingNativeCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
@@ -597,6 +729,28 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        let frames_ids: Vec<i32> = self
+            .pending_native_frames
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in frames_ids {
+            if let Some(pending) = self.pending_native_frames.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed before the frame tree was read",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         let native_capture_ids: Vec<i32> = self
             .pending_native_capture
             .iter()
@@ -763,6 +917,7 @@ impl CefBackend {
             pending_native_ax: HashMap::new(),
             pending_native_input: HashMap::new(),
             pending_native_upload: HashMap::new(),
+            pending_native_frames: HashMap::new(),
             pending_native_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
@@ -1464,6 +1619,12 @@ impl CefBackend {
         }
         if let Some(pending) = self.pending_native_upload.remove(&result.id) {
             if let Some(result) = self.continue_native_upload(pending, &result.body) {
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+            return;
+        }
+        if let Some(pending) = self.pending_native_frames.remove(&result.id) {
+            if let Some(result) = self.continue_native_frames(pending, &result.body) {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
             return;
@@ -2843,6 +3004,7 @@ impl CefBackend {
                 popups: None,
                 diagnostics: None,
                 downloads: None,
+                frames: None,
                 error: None,
                 finished_at_ms: Some(browser_use::now_ms()),
             });
@@ -2973,6 +3135,7 @@ impl CefBackend {
                 popups: Some(popups),
                 diagnostics: None,
                 downloads: None,
+                frames: None,
                 error: None,
                 finished_at_ms: Some(browser_use::now_ms()),
             });
@@ -3086,6 +3249,7 @@ impl CefBackend {
                 popups: None,
                 diagnostics: None,
                 downloads: Some(downloads),
+                frames: None,
                 error: None,
                 finished_at_ms: Some(browser_use::now_ms()),
             });
@@ -3093,6 +3257,9 @@ impl CefBackend {
         match &request.action {
             ActionV2::Upload { target, files } => {
                 return self.start_native_upload(request, target, files);
+            }
+            ActionV2::FrameList => {
+                return self.start_native_frames(request);
             }
             ActionV2::Click {
                 target,
@@ -3175,6 +3342,7 @@ impl CefBackend {
                     popups: None,
                     diagnostics: Some(report),
                     downloads: None,
+                    frames: None,
                     error: None,
                     finished_at_ms: Some(browser_use::now_ms()),
                 });
@@ -3493,6 +3661,429 @@ impl CefBackend {
         Ok((key, identity, document_id))
     }
 
+    fn start_native_frames(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(browser_use::v2::BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        let (key, identity, _document_id) =
+            match self.resolve_native_target(request, "listing frames") {
+                Ok(resolved) => resolved,
+                Err((class, message)) => return fail(class, &message),
+            };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        match runtime.send_devtools(&identity.target, "Page.getFrameTree", None) {
+            Ok(id) => {
+                self.pending_native_frames.insert(
+                    id,
+                    PendingNativeFrames {
+                        request: request.clone(),
+                        target: target_ref_for(&self.instance, &identity),
+                        identity,
+                        key,
+                        deadline: Instant::now()
+                            + Duration::from_millis(
+                                3000.min(request.deadline_ms.saturating_sub(browser_use::now_ms())),
+                            ),
+                        frames: Vec::new(),
+                        index: 0,
+                        results: Vec::new(),
+                        await_stage: FramesAwait::Tree,
+                        context_id: None,
+                        offset: None,
+                    },
+                );
+                None
+            }
+            Err(error) => {
+                dozer_core::log_error!(super::LOG, "CEF v2 frame tree failed: {error}");
+                fail(
+                    ErrorClassV2::ProviderUnavailable,
+                    "Could not read the frame tree",
+                )
+            }
+        }
+    }
+
+    fn continue_native_frames(
+        &mut self,
+        mut pending: PendingNativeFrames,
+        body: &str,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ErrorClassV2, OperationStateV2};
+        if Instant::now() >= pending.deadline
+            || pending.request.deadline_ms <= browser_use::now_ms()
+        {
+            return Some(browser_use::v2::BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(
+                    ErrorClassV2::Timeout,
+                    "The frame tree did not finish in time",
+                ),
+            ));
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(body).unwrap_or(serde_json::Value::Null);
+        if pending.await_stage == FramesAwait::Tree {
+            if let Some(error) = value.get("error") {
+                let message = error
+                    .get("message")
+                    .and_then(|message| message.as_str())
+                    .unwrap_or("Page.getFrameTree failed")
+                    .to_owned();
+                return Some(browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(ErrorClassV2::Internal, message),
+                ));
+            }
+            if let Some(tree) = value.pointer("/result/frameTree") {
+                collect_frames(tree, None, 0, &mut pending.frames);
+            }
+            pending.index = 0;
+            return self.advance_frames(pending);
+        }
+        if let Some(error) = value.get("error") {
+            let message = error
+                .get("message")
+                .and_then(|message| message.as_str())
+                .unwrap_or("frame stage failed")
+                .to_owned();
+            self.mark_frame_unavailable(&mut pending, message);
+            return self.advance_frames(pending);
+        }
+        match pending.await_stage {
+            FramesAwait::World => {
+                let context = value
+                    .pointer("/result/executionContextId")
+                    .and_then(|context| context.as_i64());
+                match context {
+                    Some(context) => {
+                        pending.context_id = Some(context);
+                        self.send_frames_owner(pending)
+                    }
+                    None => {
+                        self.mark_frame_unavailable(
+                            &mut pending,
+                            "The cross-origin frame did not expose an isolated world".to_owned(),
+                        );
+                        self.advance_frames(pending)
+                    }
+                }
+            }
+            FramesAwait::Owner => {
+                let node = value
+                    .pointer("/result/backendNodeId")
+                    .and_then(|node| node.as_i64());
+                match node {
+                    Some(node) => self.send_frames_box(pending, node),
+                    None => {
+                        self.mark_frame_unavailable(
+                            &mut pending,
+                            "The frame owner node was not found".to_owned(),
+                        );
+                        self.advance_frames(pending)
+                    }
+                }
+            }
+            FramesAwait::Box => {
+                pending.offset = value
+                    .pointer("/result/model/content")
+                    .and_then(|content| content.as_array())
+                    .and_then(|content| {
+                        Some(browser_use::v2::PointV2 {
+                            x: content.first()?.as_f64()?.round() as i32,
+                            y: content.get(1)?.as_f64()?.round() as i32,
+                        })
+                    });
+                self.send_frames_evaluate(pending)
+            }
+            FramesAwait::Evaluate => {
+                let frame = self.build_frame(&pending, &value);
+                pending.results.push(frame);
+                pending.index += 1;
+                self.advance_frames(pending)
+            }
+            FramesAwait::Tree => unreachable!(),
+        }
+    }
+
+    fn advance_frames(
+        &mut self,
+        mut pending: PendingNativeFrames,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        loop {
+            if pending.index >= pending.frames.len() {
+                return Some(self.finish_frames(&pending));
+            }
+            let frame = pending.frames[pending.index].clone();
+            pending.context_id = None;
+            pending.offset = None;
+            let Some(runtime) = self.runtime.as_ref() else {
+                return None;
+            };
+            let sent = if frame.depth == 0 {
+                pending.await_stage = FramesAwait::Evaluate;
+                runtime.send_devtools(
+                    &pending.identity.target,
+                    "Runtime.evaluate",
+                    Some(&frame_eval_params(None)),
+                )
+            } else {
+                pending.await_stage = FramesAwait::World;
+                runtime.send_devtools(
+                    &pending.identity.target,
+                    "Page.createIsolatedWorld",
+                    Some(&serde_json::json!({
+                        "frameId": frame.id,
+                        "worldName": "dozer-frame",
+                        "grantUniveralAccess": false,
+                    })),
+                )
+            };
+            match sent {
+                Ok(id) => {
+                    self.pending_native_frames.insert(id, pending);
+                    return None;
+                }
+                Err(error) => {
+                    pending
+                        .results
+                        .push(unavailable_frame(&frame, error.to_string(), None));
+                    pending.index += 1;
+                }
+            }
+        }
+    }
+
+    fn send_frames_owner(
+        &mut self,
+        mut pending: PendingNativeFrames,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        let frame = pending.frames[pending.index].clone();
+        pending.await_stage = FramesAwait::Owner;
+        let Some(runtime) = self.runtime.as_ref() else {
+            return None;
+        };
+        match runtime.send_devtools(
+            &pending.identity.target,
+            "DOM.getFrameOwner",
+            Some(&serde_json::json!({"frameId": frame.id})),
+        ) {
+            Ok(id) => {
+                self.pending_native_frames.insert(id, pending);
+                None
+            }
+            Err(error) => {
+                self.mark_frame_unavailable(&mut pending, error.to_string());
+                self.advance_frames(pending)
+            }
+        }
+    }
+
+    fn send_frames_box(
+        &mut self,
+        mut pending: PendingNativeFrames,
+        backend_node: i64,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        pending.await_stage = FramesAwait::Box;
+        let Some(runtime) = self.runtime.as_ref() else {
+            return None;
+        };
+        match runtime.send_devtools(
+            &pending.identity.target,
+            "DOM.getBoxModel",
+            Some(&serde_json::json!({"backendNodeId": backend_node})),
+        ) {
+            Ok(id) => {
+                self.pending_native_frames.insert(id, pending);
+                None
+            }
+            Err(error) => {
+                self.mark_frame_unavailable(&mut pending, error.to_string());
+                self.advance_frames(pending)
+            }
+        }
+    }
+
+    fn send_frames_evaluate(
+        &mut self,
+        mut pending: PendingNativeFrames,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        pending.await_stage = FramesAwait::Evaluate;
+        let Some(runtime) = self.runtime.as_ref() else {
+            return None;
+        };
+        match runtime.send_devtools(
+            &pending.identity.target,
+            "Runtime.evaluate",
+            Some(&frame_eval_params(pending.context_id)),
+        ) {
+            Ok(id) => {
+                self.pending_native_frames.insert(id, pending);
+                None
+            }
+            Err(error) => {
+                self.mark_frame_unavailable(&mut pending, error.to_string());
+                self.advance_frames(pending)
+            }
+        }
+    }
+
+    fn mark_frame_unavailable(&self, pending: &mut PendingNativeFrames, reason: String) {
+        let frame = pending.frames.get(pending.index).cloned();
+        let offset = pending.offset.clone();
+        match frame {
+            Some(frame) => pending
+                .results
+                .push(unavailable_frame(&frame, reason, offset)),
+            None => pending.results.push(browser_use::v2::FrameV2 {
+                frame_id: String::new(),
+                parent_id: None,
+                depth: 0,
+                url: String::new(),
+                origin: String::new(),
+                status: "unavailable".to_owned(),
+                reason: Some(reason),
+                title: None,
+                text: None,
+                elements: Vec::new(),
+                viewport: None,
+                offset,
+            }),
+        }
+        pending.index += 1;
+    }
+
+    fn build_frame(
+        &self,
+        pending: &PendingNativeFrames,
+        value: &serde_json::Value,
+    ) -> browser_use::v2::FrameV2 {
+        let Some(node) = pending.frames.get(pending.index) else {
+            return browser_use::v2::FrameV2 {
+                frame_id: String::new(),
+                parent_id: None,
+                depth: 0,
+                url: String::new(),
+                origin: String::new(),
+                status: "unavailable".to_owned(),
+                reason: Some("frame disappeared".to_owned()),
+                title: None,
+                text: None,
+                elements: Vec::new(),
+                viewport: None,
+                offset: None,
+            };
+        };
+        let Some(payload) = value.pointer("/result/result/value") else {
+            return unavailable_frame(
+                node,
+                "frame returned no value".to_owned(),
+                pending.offset.clone(),
+            );
+        };
+        let text = payload
+            .get("text")
+            .and_then(|text| text.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let title = payload
+            .get("title")
+            .and_then(|title| title.as_str())
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned);
+        let elements = payload
+            .get("elements")
+            .and_then(|elements| elements.as_array())
+            .map(|elements| {
+                elements
+                    .iter()
+                    .filter_map(|element| {
+                        Some(browser_use::v2::FrameElementV2 {
+                            role: element.get("role")?.as_str()?.to_owned(),
+                            name: element.get("name")?.as_str()?.to_owned(),
+                            tag: element.get("tag")?.as_str()?.to_owned(),
+                            x: element.get("x")?.as_f64()?.round() as i32,
+                            y: element.get("y")?.as_f64()?.round() as i32,
+                            width: element.get("width")?.as_f64()?.round() as i32,
+                            height: element.get("height")?.as_f64()?.round() as i32,
+                            visible: element
+                                .get("visible")
+                                .and_then(|visible| visible.as_bool())
+                                .unwrap_or(true),
+                            enabled: element
+                                .get("enabled")
+                                .and_then(|enabled| enabled.as_bool())
+                                .unwrap_or(true),
+                            editable: element
+                                .get("editable")
+                                .and_then(|editable| editable.as_bool())
+                                .unwrap_or(false),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let viewport = payload.get("viewport").and_then(|viewport| {
+            Some(browser_use::v2::ViewportV2 {
+                width: u32::try_from(viewport.get("width")?.as_u64()?).ok()?,
+                height: u32::try_from(viewport.get("height")?.as_u64()?).ok()?,
+                scroll_x: i32::try_from(viewport.get("scroll_x")?.as_i64()?).ok()?,
+                scroll_y: i32::try_from(viewport.get("scroll_y")?.as_i64()?).ok()?,
+            })
+        });
+        browser_use::v2::FrameV2 {
+            frame_id: node.id.clone(),
+            parent_id: node.parent_id.clone(),
+            depth: node.depth,
+            url: node.url.clone(),
+            origin: node.origin.clone(),
+            status: "loaded".to_owned(),
+            reason: None,
+            title,
+            text: Some(text),
+            elements,
+            viewport,
+            offset: pending.offset.clone(),
+        }
+    }
+
+    fn finish_frames(&self, pending: &PendingNativeFrames) -> browser_use::v2::BrowserResultV2 {
+        let operation_id: String = pending.request.request_id.clone().into();
+        browser_use::v2::BrowserResultV2 {
+            schema_version: browser_use::v2::SCHEMA_VERSION,
+            request_id: pending.request.request_id.clone(),
+            operation_id: Some(operation_id),
+            status: browser_use::v2::OperationStateV2::Completed,
+            target: Some(pending.target.clone()),
+            document_id: self.documents.get(&pending.key).cloned(),
+            observation: None,
+            capture: None,
+            tabs: None,
+            dialogs: None,
+            popups: None,
+            diagnostics: None,
+            downloads: None,
+            frames: Some(pending.results.clone()),
+            error: None,
+            finished_at_ms: Some(browser_use::now_ms()),
+        }
+    }
+
     fn start_native_upload(
         &mut self,
         request: &browser_use::v2::BrowserRequestV2,
@@ -3682,6 +4273,7 @@ impl CefBackend {
                     popups: None,
                     diagnostics: None,
                     downloads: None,
+                    frames: None,
                     error: None,
                     finished_at_ms: Some(browser_use::now_ms()),
                 };
@@ -3940,6 +4532,7 @@ impl CefBackend {
             popups: None,
             diagnostics: None,
             downloads: None,
+            frames: None,
             error: None,
             finished_at_ms: Some(browser_use::now_ms()),
         }
@@ -4155,6 +4748,7 @@ impl CefBackend {
             popups: None,
             diagnostics: None,
             downloads: None,
+            frames: None,
             error: None,
             finished_at_ms: Some(browser_use::now_ms()),
         }
@@ -4340,6 +4934,7 @@ fn native_result(
         popups: None,
         diagnostics: None,
         downloads: None,
+        frames: None,
         error: None,
         finished_at_ms: Some(browser_use::now_ms()),
     }
@@ -4397,6 +4992,40 @@ fn target_ref_for(instance: &str, identity: &TargetIdentity) -> browser_use::v2:
     browser_use::v2::TargetRef {
         target_id: format!("{instance}:{}", identity.target.as_str()),
         generation: identity.generation.get(),
+    }
+}
+
+fn frame_eval_params(context_id: Option<i64>) -> serde_json::Value {
+    let mut params = serde_json::json!({
+        "expression": FRAME_OBSERVE_SCRIPT,
+        "returnByValue": true,
+        "awaitPromise": false,
+        "timeout": 1000,
+    });
+    if let Some(context_id) = context_id {
+        params["contextId"] = serde_json::json!(context_id);
+    }
+    params
+}
+
+fn unavailable_frame(
+    frame: &FrameNode,
+    reason: String,
+    offset: Option<browser_use::v2::PointV2>,
+) -> browser_use::v2::FrameV2 {
+    browser_use::v2::FrameV2 {
+        frame_id: frame.id.clone(),
+        parent_id: frame.parent_id.clone(),
+        depth: frame.depth,
+        url: frame.url.clone(),
+        origin: frame.origin.clone(),
+        status: "unavailable".to_owned(),
+        reason: Some(reason),
+        title: None,
+        text: None,
+        elements: Vec::new(),
+        viewport: None,
+        offset,
     }
 }
 
