@@ -5,7 +5,8 @@
 > 两次：执行端接线，随后 **真机像素验收 31/31**（viewport/full-page/JPEG/预算/隐藏
 > target）；其余行仍是 2026-11-22 的快照。
 >
-> 构建：`0.5.374`（B03 跨 frame 输入）/ `0.5.369`（B03 frame 树）/ `0.5.368`（B09 上传下载）/
+> 构建：`0.5.378`（B07 element/导航截图）/ `0.5.374`（B03 跨 frame 输入）/ `0.5.369`
+> （B03 frame 树）/ `0.5.368`（B09 上传下载）/
 > `0.5.367`（B10 诊断）/
 > `0.5.365`（B08 对话框/popup）/ `0.5.364`（B07 截图），CEF 156.0.30，ad-hoc 签名。
 > 隔离验收使用 `DOZER_STATE_DIR` + 临时 `HOME` 启动独立 `dozerd` + GUI + MCP，不触碰
@@ -43,6 +44,9 @@
 - B09 上传/下载验收（本机临时）：`/private/tmp/dozer_b09_transfer_acceptance.py`，
   证据 `/private/tmp/dozer-b09-evidence/results.json`，2026-11-27 **17/17**；
   依赖 bytehost `v0.4.31`（DownloadHandler）；脚本未提交仓库。
+- B07 element / iframe / 导航中截图验收（本机临时）：
+  `/private/tmp/dozer_b07_element_acceptance.py`，证据 `/private/tmp/dozer-b07e-evidence/`，
+  2026-11-27 **18/18**；0.5.378，脚本未提交仓库。
 - B12 持久化验收（本机临时）：`/private/tmp/dozer_b12_persistence_acceptance.py`，
   证据 `/private/tmp/dozer-b12-evidence/results.json`，2026-11-27 **11/11**；
   纯验证（0.5.374），脚本未提交仓库。
@@ -61,7 +65,7 @@
 | B04 | ◐ 部分 | 单次左键 click（`CEF`+`MCP`，#box 计数）；禁用目标 `not_interactable`；用户真实输入检测 | 双击/右键/hover/drag 未接；遮挡/滚动后重新定位未验 |
 | B05 | ◐ 部分 | fill `replace=true`（`CEF`+`MCP`，fill+submit）；legacy click/fill/scroll 真实 CDP 输入；登录页等待用户 | checkbox/radio/select_option/press_key 未验；`replace=false` 未接；IME/受控表单只做了基础 |
 | B06 | ◐ 部分 | 导航中 `page_not_ready`（0.35s 慢导航）；请求 deadline；GUI 离线/项目关闭即时失败（§14–§16） | 显式元素/URL/ready 条件等待、SPA 条件、长 operation/进度未做；固定 sleep 仍出现在测试侧 |
-| B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据，像素走 artifact 不进 UDS 文本帧，读取经 `ProjectRoot` 的 O_NOFOLLOW 沙箱（`unit`，12/12）；GUI 执行端已接线（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`），`--features cef-browser` 下 cargo check/clippy 干净、dozer-app 1150 项测试通过（2026-11-26）；**同日晚些时候真机像素 31/31（`CEF`+`MCP`）**：viewport 1252×1604（CSS 626×802 @ DPR 2）与 full-page 1222×5240（2620 CSS × 2，宽度少 30px = 15 CSS 滚动条）的真实 PNG，JPEG q70，MCP image content 与 artifact 字节一致，截图绑定 observe 的 target/document，隐藏 target 走 `fromSurface=false` 也有真实像素，预算/element 拒绝与 operation 缓存查询符合契约 | element 截图未接（明确返回 `unsupported_capability`）；iframe 元素/裁剪、导航中截图、项目切换或隐藏面板 park 后的读回未验；全部为 `file://` fixture，真实站点/登录页与人工可读性判断未做；G3 需要 |
+| B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据；GUI 执行端（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`）；**真机 31/31（0.5.364）**：viewport/full-page/JPEG/预算/隐藏 target/绑定；**element/iframe/导航中 18/18（0.5.378）**：主页面元素与同进程 iframe 内元素按元素框出图（像素与尺寸校验）、截图期间导航返回 `page_not_ready`（0.15s）并在加载完成后恢复、element 缺 css / viewport 带 css 为 `-32602` | OOPIF 内元素（OOPIF 被 CEF 阻塞）、iframe 整块区域/滚动裁剪、项目切换或隐藏面板 park 后的读回、真实站点/登录页与人工可读性未验；G3 需要 |
 | B08 | ◐ 部分 | alert/confirm/prompt/beforeunload 真机 **25/25**（`CEF`+`MCP`，0.5.365）：pending 列举、accept/dismiss、prompt 文本回填、beforeunload 取消留在原页/确认离开、30s 未答自动取消、popup url/opener 记录且不创建未跟踪 target、未知 dialog_id 为 `invalid_params` | 真实站点对话框与 opener 的 UI 展示未验；对话框挂起期间 observe/写命令的超时与队列释放没有单独计时；popup 只记录不打开（B01 的 popup 新 tab 仍未做）；无人工 GUI |
 | B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params` | 进行中下载的手动 cancel 只有单测/代码路径（真机只跑超限自动取消）；原生文件选择器、真实站点、面板 UI 未验；上传只支持主 frame CSS；无人工 GUI |
 | B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | 时间过滤、响应状态/耗时等请求摘要、面板 UI、真实站点与后台项目未验；`Log.entryAdded` 与 `Runtime.consoleAPICalled` 可能重复计入（未去重）；无人工 GUI |
@@ -276,6 +280,29 @@ Cookie，`/reset` 登出。隔离实例（`DOZER_STATE_DIR` + 临时 `HOME`，�
 **仍未验：** 关闭/重开 tab 的未提交表单与滚动位置（重开走的是新导航，按设计不保留）；
 Global/项目 A/B 的 storage 隔离（只有 T3 fixture 证据）；降级/回滚；按 scope 清理的 UI；
 真实站点 Cookie 过期/服务端失效。
+
+## 2026-11-27：B07 element / iframe 元素 / 导航中截图（18/18）
+
+0.5.378 把 element 截图接通：MCP `browser_v2_screenshot` 新增 `css`（element 必填）与
+`frame`（`browser_v2_frames` 的 frame id）；宿主在目标 frame 的 isolated world 里执行
+locator，取元素中心与 `width/height`，减去半宽高得到 clip 原点（frame 内坐标再加 owner
+偏移），再走 `Page.captureScreenshot` 的 clip。`capture=viewport/full_page` 仍拒绝 css。
+导航中的截图继续由 `resolve_native_target` 的 loading 检查返回 `page_not_ready`。
+
+隔离实例 0.5.378（本地 HTTP fixture：红色 div + `data:` iframe 内绿色按钮 + `/slow` 延迟
+1.5s；脚本 `/private/tmp/dozer_b07_element_acceptance.py`，证据
+`/private/tmp/dozer-b07e-evidence/`）**18/18**：
+
+- 主页面 `#red` 元素：PNG 240×120（120×60 CSS @ DPR 2），红色像素占满，`kind=element`，
+  MCP content 含 image block。
+- `data:` iframe 内 `#ib`：用 `frame` 指定 frame id，PNG 按 iframe 元素框出图（160×80），
+  绿色像素占满。
+- element 缺 `css`、viewport 带 `css` 都返回 `-32602`；不存在的元素返回 `failed`。
+- 导航到 `/slow`（1.5s）后立刻截图：`failed/page_not_ready`，0.15s 返回；element 截图同样
+  `page_not_ready`；慢页加载完成后截图恢复 `completed`。
+
+**仍未验：** OOPIF 内元素（受 CEF OOPIF 限制）、iframe 整块区域/滚动区域裁剪、项目切换或
+隐藏面板 park 后的读回、真实站点/登录页与人工可读性。
 
 ## 结论
 

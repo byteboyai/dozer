@@ -8,7 +8,8 @@ T3 部分完成（B12 持久化真机 11/11）；T4 CEF 面板与多 target 可�
 引擎输入已通；同源/跨源(同进程)/嵌套 frame 由 `FrameList` 真机 24/24 覆盖，depth-1 跨 frame
 click/fill 已通；**OOPIF 被 CEF 平台阻塞**，depth>1 输入、多数输入动作与条件等待未做）；
 T6 的 B07 截图已过真机像素
-验收（viewport/full-page/JPEG/预算/隐藏 target，31/31），element/iframe 裁剪未接；B08
+验收（viewport/full-page/JPEG/预算/隐藏 target，31/31），element / 同进程 iframe 内元素 /
+导航中截图也已过（18/18），OOPIF 内元素未接；B08
 对话框/popup 已过真机验收（25/25，依赖 bytehost v0.4.29），B10 诊断已过真机验收
 （17/17，依赖 bytehost v0.4.30），B09 上传下载已过真机验收（17/17，依赖
 bytehost v0.4.31）；T7 大部分落地
@@ -397,6 +398,12 @@ DPR 2、full-page 1222×5240 = 2620 CSS×2、JPEG、预算/element 拒绝、隐�
 [T8 验收](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md) 的「2026-11-26：B07
 真机像素验收」一节。element/iframe 裁剪、导航中截图、真实站点与人工可读性仍未验，
 **B07 保持「部分」，Gate G3 仍未通过。**
+
+**2026-11-27 B07 补充：** 0.5.378 接通 element 截图（`css` + 可选 `frame`）：主页面元素与
+同进程 `data:` iframe 内元素都按元素框出图（尺寸/像素校验），element 缺 css、viewport 带
+css 为 `-32602`；导航中截图返回 `page_not_ready`（0.15s）并在加载完成后恢复。隔离实例
+**18/18**，详见 T8 验收「2026-11-27：B07 element / iframe 元素 / 导航中截图」。OOPIF 内
+元素仍受 CEF 限制。
 
 **2026-11-26 B08：** bytehost `v0.4.29` + 本仓 0.5.365 接通对话框/popup：v2
 `DialogList/DialogHandle`、MCP `browser_v2_dialogs`/`browser_v2_dialog`、CEF 30s 自动取消。
