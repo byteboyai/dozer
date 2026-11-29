@@ -936,6 +936,37 @@ pub fn is_in_content_column(x: f32, window_width: f32, state: &ShellState) -> Op
     None
 }
 
+/// 逻辑点击 `(x, y)` 是否落在浏览器面板的 **webview 内容区**(不含 iced
+/// chrome:页签栏 / 地址栏 / 查找条)。用于鼠标按下的键盘焦点路由:只有点进
+/// 真正的内容区才把键盘焦点交给 webview;点地址栏等 chrome 时返回 `false`,
+/// 焦点留给 iced(否则地址栏拿不到键盘、无法输入/粘贴)。
+///
+/// 与 [`is_in_content_column`] 的差别只在纵向——那个函数只判 x,把整个
+/// Web 面板区(含 chrome)都算"内容列"。这里用 [`content_pane_bounds_for`]
+/// 的真实内容矩形(其 y 已从 `browser_chrome_top_px()` 往下起算)做精确命中。
+pub fn point_in_browser_content(
+    x: f32,
+    y: f32,
+    window_width: f32,
+    window_height: f32,
+    state: &ShellState,
+) -> bool {
+    for side in [Side::Left, Side::Right] {
+        let kind = match side {
+            Side::Left => state.left_view,
+            Side::Right => state.right_view,
+        };
+        if kind != PanelKind::Web {
+            continue;
+        }
+        let (x0, y0, w, h) = content_pane_bounds_for(side, window_width, window_height, state);
+        if w > 0.0 && h > 0.0 && x >= x0 && x < x0 + w && y >= y0 && y < y0 + h {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1096,6 +1127,46 @@ mod tests {
         let left_w = left_zone_width(1440.0, &state);
         assert_eq!(x, byteui::theme::geometry::icon_rail_width() + 8.0 + m.left);
         assert_eq!(w, left_w - 16.0 - m.left - m.right);
+    }
+
+    #[test]
+    fn point_in_browser_content_excludes_the_iced_chrome() {
+        // 地址栏/页签栏是 iced chrome:点那里不能把键盘焦点路由给 webview,
+        // 否则地址栏拿不到 ⌘V 粘贴/键入。这里钉住纵向判定——chrome 之上
+        // false、内容区之内 true。
+        let state = ShellState {
+            left_view: PanelKind::Web,
+            ..test_state()
+        };
+        let (x0, y0, w, h) = content_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
+        assert!(w > 0.0 && h > 0.0);
+        let inside_x = x0 + w * 0.5;
+        // 内容区正中央:true。
+        assert!(point_in_browser_content(
+            inside_x,
+            y0 + h * 0.5,
+            1440.0,
+            900.0,
+            &state
+        ));
+        // 内容区上沿(紧贴 chrome 下边):仍算内容。
+        assert!(point_in_browser_content(inside_x, y0, 1440.0, 900.0, &state));
+        // chrome 区(地址栏所在,内容区上沿之上):false。
+        assert!(!point_in_browser_content(
+            inside_x,
+            y0 - 1.0,
+            1440.0,
+            900.0,
+            &state
+        ));
+        // 顶栏(更靠上):false。
+        assert!(!point_in_browser_content(
+            inside_x,
+            byteui::theme::geometry::top_bar_height() * 0.5,
+            1440.0,
+            900.0,
+            &state
+        ));
     }
 
     #[test]

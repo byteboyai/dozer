@@ -521,7 +521,9 @@ impl Runner {
             } => {
                 let scale = window.scale_factor();
                 let logical_x = (cursor_phys.x / scale) as f32;
+                let logical_y = (cursor_phys.y / scale) as f32;
                 let logical_w = (window.inner_size().width as f64 / scale) as f32;
+                let logical_h = (window.inner_size().height as f64 / scale) as f32;
                 // 点哪侧面板区,哪侧的 left_zone/right_zone 外边框就亮
                 // 起来(与下面窄一些的 webview 焦点路由是两回事:这个
                 // 覆盖整个面板区,不区分区内具体哪个 pane)。
@@ -529,10 +531,20 @@ impl Runner {
                 let state = app.shell_state();
                 // 文件预览与浏览器分别挂在 `Files`/`Project`/`Web` 面板上,
                 // 可能已拖到任一栏:`is_in_content_column` 返回命中的面板,
-                // 据此区分交给哪个 webview 池(浏览器池 vs 预览池)。
+                // 据此区分交给哪个 webview 池(浏览器池 vs 预览池)。浏览器的
+                // 页签栏/地址栏是 iced chrome,不是 webview——点那里必须把
+                // 键盘焦点留给 iced,否则地址栏拿不到 ⌘V 粘贴/键入(见
+                // `point_in_browser_content` 的纵向判定)。
                 let intent = match crate::webview_geometry::is_in_content_column(
                     logical_x, logical_w, &state,
                 ) {
+                    Some(PanelKind::Web)
+                        if !crate::webview_geometry::point_in_browser_content(
+                            logical_x, logical_y, logical_w, logical_h, &state,
+                        ) =>
+                    {
+                        FocusIntent::Terminal
+                    }
                     Some(PanelKind::Web) => FocusIntent::Browser,
                     Some(kind) => FocusIntent::Preview(kind),
                     None => FocusIntent::Terminal,
