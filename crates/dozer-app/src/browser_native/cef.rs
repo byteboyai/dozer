@@ -1997,6 +1997,12 @@ impl CefBackend {
             return;
         }
         match event.event {
+            // 页面请求新页签/新窗口(`target="_blank"` / 用户手势 `window.open`)。
+            // 原生新标签已被运行时拦截;这里转成面板的新页签请求,与 WebKit 路径的
+            // `Message::BrowserNewWindow` 同一条通路(`update.rs` 按 `is_home()` 路由)。
+            BrowserEvent::NewTabRequested { url } => {
+                let _ = self.proxy.send_event(Message::BrowserNewWindow(url));
+            }
             BrowserEvent::NavigationStarted { url, is_main } => {
                 dozer_core::log_info!(
                     super::LOG,
