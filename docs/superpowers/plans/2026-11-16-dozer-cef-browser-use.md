@@ -4,7 +4,9 @@
 
 状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
 T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
-T3 部分完成（B12 持久化真机 11/11）；T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
+T3 部分完成（B12 持久化真机 11/11；2026-11-30 追加 tab park/unpark 与项目 A/B
+localStorage/IndexedDB 隔离 21/21，但持久 Cookie 跨重启复现为 `none`，需复查）；
+T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
 引擎输入已通；同源/跨源(同进程)/嵌套 frame 由 `FrameList` 真机 24/24 覆盖，depth-1 跨 frame
 click/fill 已通；**OOPIF 被 CEF 平台阻塞**，depth>1 输入、多数输入动作与条件等待未做）；
 T6 的 B07 截图已过真机像素
@@ -147,6 +149,17 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   `/private/tmp/dozer-b09-cancel-state-evidence/results.json`
   （`started_at=2026-11-30T08:48:31Z`，`git_dirty=false`）。面板按钮/系统下载 UI 的人工
   取消、原生选择器、真实站点仍未验，B09 仍为「部分」。
+
+- **2026-11-30 B12 tab park/unpark 与项目 A/B 隔离（T3/T8 切片，不改变 gate 结论）**：
+  新增并提交 `scripts/cef/run-b12-park-scope-acceptance.py`。干净提交 `2dfd86f6` 上
+  **21/21**：填表+滚动后开第二 tab、切走/切回两轮，未提交值、scroll、target/document
+  不变，关第二 tab 不影响 tab 0；项目 1 的 A 与项目 2 的 B 在 localStorage/IndexedDB
+  上跨重启互不可见，profile 目录分离。**持久 Cookie 跨 GUI 重启复现为 `cookie:none`**
+  （同会话内可设置/读取，`profiles/project-pN/Cookies` 无行），与 2026-11-27 的 11/11
+  冲突，已用 AppKit graceful quit 复跑；不据此把 Cookie 跨重启记为通过，B12 保持「部分」。
+  证据 `/private/tmp/dozer-b12-park-scope-state-evidence/results.json`
+  （`started_at=2026-11-30T12:48:19Z`，`git_dirty=false`）。GUI 内切项目/隐藏面板 park、
+  Global scope、关闭/重开 tab（新导航）、降级/回滚与 scope 清理 UI 仍未验。
 
 普通桌面终端可运行已准备的隔离验收包：
 
@@ -499,13 +512,18 @@ v0.4.32 已提供 session 透传，但 dozer 现在不启用 auto-attach。depth
 **2026-11-27 B12：** 纯验证（0.5.374）本地 HTTP fixture：localStorage + IndexedDB + 持久
 Cookie 在关闭/重开 tab、GUI 进程重启、从另一路径启动复制后的 bundle 后都保留；`/reset`
 登出清 Cookie 但保留 localStorage/IndexedDB；profile 固定在
-`<state>/browser/cef/profiles/project-p1`，隔离实例 **11/11**。仍未验未提交表单/滚动
-（重开是新导航）、Global/A/B 隔离、降级/回滚与 scope 清理 UI。详见 T8 验收的
-「2026-11-27：B12」一节。
+`<state>/browser/cef/profiles/project-p1`，隔离实例 **11/11**。2026-11-30 追加
+tab park/unpark 与项目 A/B 隔离 **21/21**（`scripts/cef/run-b12-park-scope-acceptance.py`：
+填表+滚动切 tab 两轮保持；项目 1 A / 项目 2 B 的 localStorage/IndexedDB 跨重启互不可见）。
+但同一轮在 0.5.381 上复现 **持久 Cookie 跨 GUI 重启为 `cookie:none`**，与 11/11 的
+Cookie 结论冲突，需单独复查；关闭/重开 tab（新导航）预期不保留，Global scope、GUI 内切
+项目/隐藏面板、降级/回滚与 scope 清理 UI 仍未验。详见 T8 验收的「2026-11-27：B12」与
+「2026-11-30：B12」两节。
 
-**2026-11-27 下一步（2026-11-30 更新）：** B12 的表单/滚动与 scope 隔离、B09 的原生
-文件选择器/真实站点/面板 UI；B07 element/iframe 与导航中截图、B09 进行中 cancel 已完成。
-OOPIF 等 CEF 支持 flat session 后再接。
+**2026-11-27 下一步（2026-11-30 更新）：** B12 的持久 Cookie 跨重启复查（0.5.381 反向
+证据）、GUI 内切项目/隐藏面板与 Global scope、B09 的原生文件选择器/真实站点/面板 UI；
+B12 tab park/unpark 与项目 A/B 的 localStorage/IndexedDB 隔离、B07 element/iframe 与
+导航中截图、B09 进行中 cancel 已完成。OOPIF 等 CEF 支持 flat session 后再接。
 
 **Gate G3：** B01–B12 与 A03–A07 对应证据齐全。仅 unit test 或 jsdom 通过不能通过此 gate。
 
