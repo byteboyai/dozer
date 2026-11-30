@@ -50,13 +50,11 @@ DEFAULT_APP = (
 )
 APP = Path(os.environ.get("DOZER_APP", DEFAULT_APP)).expanduser()
 STATE = Path(
-    os.environ.get("DOZER_B12_STATE_STATE", "/private/tmp/dozer-b12-park-scope-state")
+    os.environ.get("DOZER_B12_STATE", "/private/tmp/dozer-b12-park-scope-state")
 ).expanduser()
-HOME_DIR = Path(os.environ.get("DOZER_B12_STATE_HOME", f"{STATE}-home"))
-FIXTURES = Path(os.environ.get("DOZER_B12_STATE_FIXTURES", f"{STATE}-fixtures"))
-EVIDENCE = Path(
-    os.environ.get("DOZER_B12_STATE_EVIDENCE", f"{STATE}-evidence")
-)
+HOME_DIR = Path(os.environ.get("DOZER_B12_HOME", f"{STATE}-home"))
+FIXTURES = Path(os.environ.get("DOZER_B12_FIXTURES", f"{STATE}-fixtures"))
+EVIDENCE = Path(os.environ.get("DOZER_B12_EVIDENCE", f"{STATE}-evidence"))
 
 checks = []
 server = None
