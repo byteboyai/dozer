@@ -3,8 +3,8 @@
 日期：2026-11-30
 对应：[复核](2026-11-30-browser-v2-mcp-locators.md)、[计划](../plans/2026-11-16-dozer-cef-browser-use.md) 的 2026-11-30 条目、[§17 台账](2026-11-20-browser-v2-observe-bridge.md)。
 
-状态：**P2 已关闭（2026-11-30）；P3 未开始。** F1–F3 的修复与证据见下表和
-「闭合记录」；P3 仍为可选，不要与 P2 混在同一提交。
+状态：**P2 已关闭（2026-11-30）；P3 已处理可安全项（单独提交）。** F1–F3 的修复与证据见下表和
+「闭合记录」；P3 的测试/文档/拒绝语义也已补，未实现的只是 `click_count`/`button` 暴露本身。
 本文同时保留工单与修复记录：每项的状态/证据层级已回填，复核文档 §8「仍未校正」中
 被本轮修掉的条目也已标记。
 
@@ -118,3 +118,17 @@ diagnostics、frames、upload、click、fill）在只给 `target_id` 或只给 `
 - 真实引擎：**23/23**（见上）
 
 P3 未做；未触碰任何 checkbox、gate 结论或 B01–B12 矩阵。
+
+## P3（可选，2026-11-30，单独提交）
+
+| 复核 §6 项 | 处理 | 证据 |
+|---|---|---|
+| `css` 正向映射无测试 | 新增 `css_maps_alone_and_exact_is_rejected_for_css_and_element`，断言 `{css}` 映射为 `LocatorV2::Css` 并完成一次 click | 集成测试，`browser_v2_input.rs` **6/6** |
+| `exact` 对 css/element 静默忽略 | 改为派发前 `-32602`：`exact only applies to name, label or locator_text`；不再“接受但不用” | 同上测试 |
+| `role`/`locator_text` 只搜固定交互候选集 | 在 `role`/`locator_text` 的 schema 文档写明：links/buttons/form controls/`[role]`/contenteditable，`<p>`/`<td>`/裸 `<div>` 文本会 `not_found` | `tools_list_golden.json` |
+| 契约不对称：observe 发 iframe ref，消费端只收主 frame | 在 `browser_v2_observe` 描述中写明：iframe 元素 ref 的 `frame_id != main`，click/fill 只接受主 frame ref，iframe 内定位用 `css`+`frame` | `tools_list_golden.json`；§17 仍列为未做 |
+| `click_count`/`button` 硬编码 | 未实现双击/右键；在 `browser_v2_click` 描述与 §17/计划注记写明只支持单击左键 | `tools_list_golden.json`、§17、计划 2026-11-30 条 |
+| AX 派发降级分支静默 | `Err(_)` 改为记录 `CEF v2 AX dispatch failed, returning observation without AX: {error}` 的 debug 日志；仍未写入 `diagnostics` 环形缓冲 | 代码审阅；无真实引擎 AX 失败 fixture |
+
+P3 未改变任何勾选框、gate 或 B01–B12 矩阵。真实引擎 23/23 仍是 P2 修复提交 `558eadc9`
+上的证据；P3 只改了 MCP 参数文档、`exact` 拒绝语义与一条 debug 日志，未重跑 GUI 验收。

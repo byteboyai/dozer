@@ -3746,7 +3746,14 @@ impl CefBackend {
                     },
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                // The observation is still usable, just without AX nodes; leave
+                // a trace so an empty `accessibility` can be told apart from a
+                // page that genuinely has no AX tree.
+                dozer_core::log_debug!(
+                    super::LOG,
+                    "CEF v2 AX dispatch failed, returning observation without AX: {error}"
+                );
                 let result = complete_native_observation(
                     &mut self.last_snapshot,
                     &pending.request,

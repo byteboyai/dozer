@@ -353,6 +353,9 @@ operation 的缓存结果仍可查询；GUI 重启后页面/cookie 恢复与多�
   静默回落 active tab”改为 `-32602`。这是 fail-closed 改进；上列集成测试逐一覆盖 7 个入口。
 - **未做/未验**：ref 仍限主 frame（iframe 内 ref 未接）；`type`/`press_key`/`hover`/`drag`/
   `check`/`select_option`/`scroll` 仍未暴露为 MCP 工具；`browser_v2_click` 的
-  `click_count`/`button` 仍硬编码为单击左键；role/name 走页面内 role 映射，不是完整 AX
-  locator；ref 的 detach/replace 只有脚本的 `isConnected` 检查与单测，缺真实引擎的 DOM
-  替换竞态；“重新 observe 后旧 ref 失效”是设计行为，agent 每次写后仍应重新观察。
+  `click_count`/`button` 仍硬编码为单击左键；`exact` 只对 `name`/`label`/`locator_text`
+  生效（对 `css`/`element` 传 `exact` 会 `-32602`）；`role`/`locator_text` 只搜固定交互候选集
+  （links/buttons/form controls/`[role]`/contenteditable），非交互文本不匹配；role/name 走
+  页面内 role 映射，不是完整 AX locator；ref 的 detach/replace 只有脚本的 `isConnected`
+  检查与单测，缺真实引擎的 DOM 替换竞态；“重新 observe 后旧 ref 失效”是设计行为，agent
+  每次写后仍应重新观察。

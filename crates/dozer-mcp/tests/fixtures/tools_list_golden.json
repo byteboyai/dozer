@@ -103,7 +103,7 @@
   },
   {
     "name": "browser_v2_click",
-    "description": "原生 v2 点击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
+    "description": "原生 v2 单击（左键；click_count/button 未暴露）：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
     "inputSchema": {
       "$defs": {
         "ElementRefV2": {
@@ -176,7 +176,7 @@
         },
         "exact": {
           "default": false,
-          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.",
+          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.\nRejected with `css`/`element`, which do not use text matching.",
           "type": "boolean"
         },
         "frame": {
@@ -206,7 +206,7 @@
         },
         "locator_text": {
           "default": null,
-          "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe fill value.",
+          "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe fill value. Search is limited to interactive candidates, so plain\ntext in `<p>`/`<td>`/a bare `<div>` returns not_found.",
           "type": [
             "string",
             "null"
@@ -222,7 +222,7 @@
         },
         "role": {
           "default": null,
-          "description": "ARIA role, e.g. `button`; combine with `name` and `exact`.",
+          "description": "ARIA role, e.g. `button`; combine with `name` and `exact`. Search is\nlimited to interactive candidates (links, buttons, form controls,\n`[role]`, contenteditable), not arbitrary page text.",
           "type": [
             "string",
             "null"
@@ -407,7 +407,7 @@
         },
         "exact": {
           "default": false,
-          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.",
+          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.\nRejected with `css`/`element`, which do not use text matching.",
           "type": "boolean"
         },
         "frame": {
@@ -437,7 +437,7 @@
         },
         "locator_text": {
           "default": null,
-          "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe value in `text`.",
+          "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe value in `text`. Search is limited to interactive candidates, so\nplain text in `<p>`/`<td>`/a bare `<div>` returns not_found.",
           "type": [
             "string",
             "null"
@@ -453,7 +453,7 @@
         },
         "role": {
           "default": null,
-          "description": "ARIA role, e.g. `textbox`; combine with `name` and `exact`.",
+          "description": "ARIA role, e.g. `textbox`; combine with `name` and `exact`. Search is\nlimited to interactive candidates (links, buttons, form controls,\n`[role]`, contenteditable), not arbitrary page text.",
           "type": [
             "string",
             "null"
@@ -505,7 +505,7 @@
   },
   {
     "name": "browser_v2_observe",
-    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。",
+    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 元素会带 frame_id != main 的 ref，但 click/fill 目前只接受主 frame ref；iframe 内定位请用 css+frame。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

@@ -196,25 +196,34 @@ observe/screenshot/diagnostics/frames/upload；此前半对 target 会静默落�
   `{css: "#a"}` 单独映射为 `LocatorV2::Css`（`features_gating.rs` 只校验工具已登记；
   `browser_v2_input.rs` 里的 `css` 只出现在 css+role 的拒绝用例）。改动前也没有，所以不是
   回归，但这条最老的兼容路径现在只有 2026-11-22 的 16/16（早于本次参数类型变更）在背书。
+  **修复轮（2026-11-30）**：新增 `css_maps_alone_and_exact_is_rejected_for_css_and_element`，
+  `browser_v2_input.rs` 6/6。
 - **`exact` 对 `css`/`element` 静默忽略**：字段文档已写明「for `name`/`label`/`locator_text`」，
   可接受；若要与本切片「不接受半份输入」的立场一致，可以对 `css`+`exact` 直接报错。
+  **修复轮**：已改为派发前 `-32602`（`exact only applies to name, label or locator_text`）。
 - **`role`/`locator_text` 只在固定候选集里找**：`candidates()`
   （[locator_v2.js:47-69](../../../crates/dozer-browser-use/src/locator_v2.js)）用固定选择器
   `a[href],button,input,textarea,select,[role],[contenteditable="true"]`，因此非交互文本
   （`<p>`、`<td>`、纯 `<div>`）一律 `not_found`。字段文档没提这一点，agent 容易误判为
   「页面上没有这段文字」。建议在 `locator_text` 的 doc comment 里加一句。
+  **修复轮**：`role`/`locator_text` 的 schema 文档已写明候选集与 `not_found` 条件。
 - **契约不对称（已在 §17「未做」列出，此处只记后果）**：`browser_v2_observe` 会为同源 iframe
   元素返回 `frame_id != "main"` 的 ref，而 `input_target` 与宿主
   （[cef.rs:4631-4636](../../../crates/dozer-app/src/browser_native/cef.rs)）都拒绝 iframe ref，
   `browser_v2_screenshot` 的 element capture 又只接受 `css`——即 observe 产出的 iframe ref
   目前没有任何 MCP 工具能消费。错误信息给了替代路径，属可接受的产品缺口。
+  **修复轮**：`browser_v2_observe` 的描述已写明「iframe 元素 ref 为 `frame_id != main`，
+  click/fill 只接受主 frame ref；iframe 内定位用 css+frame」。
 - **`click_count`/`button` 未暴露**：`browser_v2_click` 恒为 `click_count: 1`、`button: None`
   （[server.rs:491-497](../../../crates/dozer-mcp/src/server.rs)），双击与右键不可达。与
   「type/press_key/hover/drag/check/select/scroll 仍未暴露」是同一类缺口，建议在计划那条注记里
   一并写上，免得后来者以为 click 已完整。
+  **修复轮**：工具描述、§17 与计划注记已写明「只支持单击左键」；仍未实现双击/右键。
 - **AX 派发降级分支静默**：[cef.rs:3747](../../../crates/dozer-app/src/browser_native/cef.rs)
   的 `Err(_)` 既不写日志也不在 `diagnostics` 里留痕，agent 只会看到 `accessibility` 为空，
   无法区分「页面没有 AX 节点」和「AX 请求派发失败」。属既有行为，本切片只在其中加了一行。
+  **修复轮**：改为记录 debug 日志（`CEF v2 AX dispatch failed...`）；仍未写入 diagnostics
+  环形缓冲。
 
 ## 7. 预存问题（不属本切片，已按提交归属，勿记在 `b617dc47` 账上）
 

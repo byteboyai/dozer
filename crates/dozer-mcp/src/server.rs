@@ -124,7 +124,9 @@ pub struct BrowserV2ClickParams {
     /// invalidates the old snapshot.
     #[serde(default)]
     pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
-    /// ARIA role, e.g. `button`; combine with `name` and `exact`.
+    /// ARIA role, e.g. `button`; combine with `name` and `exact`. Search is
+    /// limited to interactive candidates (links, buttons, form controls,
+    /// `[role]`, contenteditable), not arbitrary page text.
     #[serde(default)]
     pub role: Option<String>,
     /// Accessible name for `role`; exact match when `exact` is true.
@@ -134,10 +136,12 @@ pub struct BrowserV2ClickParams {
     #[serde(default)]
     pub label: Option<String>,
     /// Visible text content; named `locator_text` so it cannot be confused with
-    /// the fill value.
+    /// the fill value. Search is limited to interactive candidates, so plain
+    /// text in `<p>`/`<td>`/a bare `<div>` returns not_found.
     #[serde(default)]
     pub locator_text: Option<String>,
     /// Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.
+    /// Rejected with `css`/`element`, which do not use text matching.
     #[serde(default)]
     pub exact: bool,
     /// Frame id from `browser_v2_frames`; omit for the main frame. Element refs
@@ -159,7 +163,9 @@ pub struct BrowserV2FillParams {
     /// Element ref copied verbatim from `browser_v2_observe` (`elements[].element`).
     #[serde(default)]
     pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
-    /// ARIA role, e.g. `textbox`; combine with `name` and `exact`.
+    /// ARIA role, e.g. `textbox`; combine with `name` and `exact`. Search is
+    /// limited to interactive candidates (links, buttons, form controls,
+    /// `[role]`, contenteditable), not arbitrary page text.
     #[serde(default)]
     pub role: Option<String>,
     /// Accessible name for `role`; exact match when `exact` is true.
@@ -169,10 +175,12 @@ pub struct BrowserV2FillParams {
     #[serde(default)]
     pub label: Option<String>,
     /// Visible text content; named `locator_text` so it cannot be confused with
-    /// the value in `text`.
+    /// the value in `text`. Search is limited to interactive candidates, so
+    /// plain text in `<p>`/`<td>`/a bare `<div>` returns not_found.
     #[serde(default)]
     pub locator_text: Option<String>,
     /// Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.
+    /// Rejected with `css`/`element`, which do not use text matching.
     #[serde(default)]
     pub exact: bool,
     /// Text written into the field (engine `Input.insertText`).
@@ -380,7 +388,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。"
+        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 元素会带 frame_id != main 的 ref，但 click/fill 目前只接受主 frame ref；iframe 内定位请用 css+frame。"
     )]
     pub async fn browser_v2_observe(
         &self,
@@ -459,7 +467,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 点击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
+        description = "原生 v2 单击（左键；click_count/button 未暴露）：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
     )]
     pub async fn browser_v2_click(
         &self,
@@ -1581,6 +1589,12 @@ fn input_locator(
     if chosen != 1 {
         return Err(McpError::invalid_params(
             "provide exactly one locator: css, element, role, label or locator_text",
+            None,
+        ));
+    }
+    if exact && (css.is_some() || element.is_some()) {
+        return Err(McpError::invalid_params(
+            "exact only applies to name, label or locator_text",
             None,
         ));
     }

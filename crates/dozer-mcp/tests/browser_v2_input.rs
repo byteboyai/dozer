@@ -464,6 +464,62 @@ async fn blank_locator_fields_are_rejected_before_dispatch() {
 }
 
 #[tokio::test]
+async fn css_maps_alone_and_exact_is_rejected_for_css_and_element() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+    let (target_id, generation) = explicit_target();
+
+    let mut css = click_params();
+    css.css = Some("#save".into());
+    css.target_id = target_id;
+    css.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(css)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Click { target, .. } = &request.action else {
+        panic!("expected a click request, got {:?}", request.action);
+    };
+    assert_eq!(
+        target.locator,
+        LocatorV2::Css {
+            selector: "#save".into()
+        },
+        "a lone css selector must still map to LocatorV2::Css"
+    );
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    let mut exact_css = click_params();
+    exact_css.css = Some("#save".into());
+    exact_css.exact = true;
+    let error = server
+        .browser_v2_click(Parameters(exact_css))
+        .await
+        .expect_err("exact with css must be rejected, not ignored");
+    assert!(error.message.contains("exact only applies"), "{error:?}");
+
+    let mut exact_element = click_params();
+    exact_element.element = Some(element_ref());
+    exact_element.exact = true;
+    let error = server
+        .browser_v2_click(Parameters(exact_element))
+        .await
+        .expect_err("exact with element must be rejected, not ignored");
+    assert!(error.message.contains("exact only applies"), "{error:?}");
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending = client.take_pending_browser_v2(project_id).await.unwrap();
+    assert!(
+        pending.is_empty(),
+        "rejected exact usage dispatched {pending:?}"
+    );
+}
+
+#[tokio::test]
 async fn every_v2_tool_rejects_half_a_target_pair() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
