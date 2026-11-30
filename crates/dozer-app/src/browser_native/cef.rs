@@ -3747,15 +3747,12 @@ impl CefBackend {
                 );
             }
             Err(_) => {
-                // Even without the AX pass, this is the snapshot refs belong
-                // to; record it before the result reaches the page's next
-                // action, otherwise every ref is reported stale.
-                self.last_snapshot
-                    .insert(pending.key, observation.snapshot_id.clone());
-                let result = native_result(
+                let result = complete_native_observation(
+                    &mut self.last_snapshot,
                     &pending.request,
                     pending.target,
                     &pending.document_id,
+                    pending.key,
                     observation,
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -3783,15 +3780,12 @@ impl CefBackend {
                 }
             }
         }
-        // The refs in this observation are only valid against this snapshot.
-        // The native v2 observe path must record it just like the legacy
-        // observe_v2 bridge does, or every returned element ref is stale.
-        self.last_snapshot
-            .insert(pending.key, observation.snapshot_id.clone());
-        native_result(
+        complete_native_observation(
+            &mut self.last_snapshot,
             &pending.request,
             pending.target,
             &pending.document_id,
+            pending.key,
             observation,
         )
     }
@@ -5490,6 +5484,25 @@ struct EvaluateError {
 /// Anything else is classified: engine errors during navigation (`page_not_ready`)
 /// are retryable, page-script exceptions (`page_error`) are not a provider fault,
 /// and malformed replies are `invalid_result`.
+/// Finish a native observation by recording the snapshot its refs belong to,
+/// then building the completed result.
+///
+/// Both the AX and AX-dispatch-failure completion paths must go through this
+/// function. The legacy `observe_v2` bridge already wrote `last_snapshot`; when
+/// the native path forgot, every ref returned by `browser_v2_observe` was
+/// immediately rejected as stale.
+fn complete_native_observation(
+    last_snapshot: &mut std::collections::HashMap<TargetKey, String>,
+    request: &browser_use::v2::BrowserRequestV2,
+    target: browser_use::v2::TargetRef,
+    document_id: &str,
+    key: TargetKey,
+    observation: browser_use::v2::ObservationV2,
+) -> browser_use::v2::BrowserResultV2 {
+    last_snapshot.insert(key, observation.snapshot_id.clone());
+    native_result(request, target, document_id, observation)
+}
+
 fn native_result(
     request: &browser_use::v2::BrowserRequestV2,
     target: browser_use::v2::TargetRef,
@@ -6330,5 +6343,84 @@ mod tests {
             "args": [{"value": "hello"}, {"value": 42}, {"description": "Object"}]
         });
         assert_eq!(console_text(&params), "hello 42 Object");
+    }
+
+    #[test]
+    fn completing_an_observation_records_the_snapshot_for_later_refs() {
+        use browser_use::v2::{
+            ActionV2, BrowserRequestV2, ObservationV2, ProjectKey, RequestId, SCHEMA_VERSION,
+            Scope, TargetRef,
+        };
+
+        let key = TargetKey {
+            context: Context {
+                project_id: Some(1),
+                home: false,
+            },
+            tab: 0,
+        };
+        let target = TargetRef {
+            target_id: "inst:target-1".into(),
+            generation: 3,
+        };
+        let request = BrowserRequestV2 {
+            schema_version: SCHEMA_VERSION,
+            request_id: RequestId::new("req-1").unwrap(),
+            scope: Scope::Project {
+                project: ProjectKey::new("p1").unwrap(),
+            },
+            target: Some(target.clone()),
+            action: ActionV2::Observe {
+                all_frames: false,
+                include_shadow_dom: false,
+                page: None,
+            },
+            deadline_ms: browser_use::now_ms() + 1_000,
+            expected_document: None,
+            limits: None,
+        };
+        let observation = |snapshot_id: &str| ObservationV2 {
+            target: target.clone(),
+            frame_id: "main".into(),
+            document_id: "doc-1".into(),
+            snapshot_id: snapshot_id.into(),
+            url: "https://example.test/".into(),
+            title: "test".into(),
+            loading: false,
+            viewport: Default::default(),
+            frames: Vec::new(),
+            text: None,
+            elements: Vec::new(),
+            truncated: Vec::new(),
+            accessibility: Vec::new(),
+            next_page: None,
+        };
+
+        let mut snapshots = std::collections::HashMap::new();
+        let result = complete_native_observation(
+            &mut snapshots,
+            &request,
+            target.clone(),
+            "doc-1",
+            key,
+            observation("snap-1"),
+        );
+        assert_eq!(snapshots.get(&key).map(String::as_str), Some("snap-1"));
+        assert_eq!(
+            result.observation.as_ref().unwrap().snapshot_id,
+            "snap-1",
+            "the result and the recorded ref scope must agree"
+        );
+
+        // A second observation replaces the scope; refs from the first are stale.
+        let _ = complete_native_observation(
+            &mut snapshots,
+            &request,
+            target.clone(),
+            "doc-1",
+            key,
+            observation("snap-2"),
+        );
+        assert_eq!(snapshots.get(&key).map(String::as_str), Some("snap-2"));
     }
 }

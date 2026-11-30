@@ -13,7 +13,10 @@ use dozer_core::browser_use::v2::{
     ActionV2, BrowserRequestV2, BrowserResultV2, ElementRefV2, LocatorV2, OperationStateV2,
     SCHEMA_VERSION, TargetRef,
 };
-use dozer_mcp::server::{BrowserV2ClickParams, BrowserV2FillParams, DozerMcpServer};
+use dozer_mcp::server::{
+    BrowserV2ClickParams, BrowserV2DiagnosticsParams, BrowserV2FillParams,
+    BrowserV2ScreenshotParams, BrowserV2TargetParams, BrowserV2UploadParams, DozerMcpServer,
+};
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 use std::time::Duration;
@@ -129,7 +132,7 @@ fn completed(request: &BrowserRequestV2) -> BrowserResultV2 {
     }
 }
 
-async fn session_for(client: &Client) -> (i64, DozerMcpServer) {
+async fn session_for(client: &Client) -> (i64, DozerMcpServer, tempfile::TempDir) {
     let project_dir = tempfile::tempdir().unwrap();
     let path = project_dir.path().to_str().unwrap().to_owned();
     let project = client.open_project(&path).await.unwrap().unwrap();
@@ -137,10 +140,9 @@ async fn session_for(client: &Client) -> (i64, DozerMcpServer) {
         .create("locator test", "/bin/cat", &[], &path, 80, 24, project.id)
         .await
         .unwrap();
-    // The tempdir must outlive the project row it points at.
-    project_dir.close().unwrap();
     let server = DozerMcpServer::new(client.clone(), session.id.clone());
-    (project.id, server)
+    // Keep the directory alive: upload validation canonicalizes real files.
+    (project.id, server, project_dir)
 }
 
 fn click_params() -> BrowserV2ClickParams {
@@ -195,7 +197,7 @@ fn element_ref() -> ElementRefV2 {
 async fn element_ref_supplies_its_own_target_and_is_main_frame_only() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
-    let (project_id, server) = session_for(&client).await;
+    let (project_id, server, _project_dir) = session_for(&client).await;
 
     let element = element_ref();
     let expected_target = element.target.clone();
@@ -229,7 +231,7 @@ async fn element_ref_supplies_its_own_target_and_is_main_frame_only() {
 async fn role_name_label_and_text_map_to_v2_locators() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
-    let (project_id, server) = session_for(&client).await;
+    let (project_id, server, _project_dir) = session_for(&client).await;
     let (target_id, generation) = explicit_target();
 
     // role + name + exact, inside an explicit frame.
@@ -316,7 +318,7 @@ async fn role_name_label_and_text_map_to_v2_locators() {
 async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
-    let (project_id, server) = session_for(&client).await;
+    let (project_id, server, _project_dir) = session_for(&client).await;
 
     let mut both = click_params();
     both.css = Some("#a".into());
@@ -395,4 +397,159 @@ async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let pending = client.take_pending_browser_v2(project_id).await.unwrap();
     assert!(pending.is_empty(), "rejected inputs dispatched {pending:?}");
+}
+
+#[tokio::test]
+async fn blank_locator_fields_are_rejected_before_dispatch() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+
+    let mut css = click_params();
+    css.css = Some("   ".into());
+    let error = server
+        .browser_v2_click(Parameters(css))
+        .await
+        .expect_err("blank css must be rejected");
+    assert!(error.message.contains("css must not be empty"), "{error:?}");
+
+    let mut role = click_params();
+    role.role = Some("\t".into());
+    let error = server
+        .browser_v2_click(Parameters(role))
+        .await
+        .expect_err("blank role must be rejected");
+    assert!(
+        error.message.contains("role must not be empty"),
+        "{error:?}"
+    );
+
+    let mut label = click_params();
+    label.label = Some("".into());
+    let error = server
+        .browser_v2_click(Parameters(label))
+        .await
+        .expect_err("blank label must be rejected");
+    assert!(
+        error.message.contains("label must not be empty"),
+        "{error:?}"
+    );
+
+    let mut text = click_params();
+    text.locator_text = Some(" \n".into());
+    let error = server
+        .browser_v2_click(Parameters(text))
+        .await
+        .expect_err("blank locator_text must be rejected");
+    assert!(
+        error.message.contains("locator_text must not be empty"),
+        "{error:?}"
+    );
+
+    let mut name = click_params();
+    name.role = Some("button".into());
+    name.name = Some("".into());
+    let error = server
+        .browser_v2_click(Parameters(name))
+        .await
+        .expect_err("blank name must be rejected");
+    assert!(
+        error.message.contains("name must not be empty"),
+        "{error:?}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending = client.take_pending_browser_v2(project_id).await.unwrap();
+    assert!(pending.is_empty(), "blank locators dispatched {pending:?}");
+}
+
+#[tokio::test]
+async fn every_v2_tool_rejects_half_a_target_pair() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, project_dir) = session_for(&client).await;
+    let upload = project_dir.path().join("upload.txt");
+    std::fs::write(&upload, b"x").unwrap();
+    let upload = upload.to_string_lossy().into_owned();
+    const EXPECTED: &str = "pass both target_id and generation, or neither";
+
+    let error = server
+        .browser_v2_observe(Parameters(BrowserV2TargetParams {
+            target_id: Some("target-1".into()),
+            generation: None,
+        }))
+        .await
+        .expect_err("observe must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let error = server
+        .browser_v2_screenshot(Parameters(BrowserV2ScreenshotParams {
+            target_id: None,
+            generation: Some(4),
+            capture: None,
+            css: None,
+            frame: None,
+            format: None,
+            quality: None,
+            max_bytes: None,
+        }))
+        .await
+        .expect_err("screenshot must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let error = server
+        .browser_v2_diagnostics(Parameters(BrowserV2DiagnosticsParams {
+            target_id: Some("target-1".into()),
+            generation: None,
+            kind: None,
+            page: None,
+        }))
+        .await
+        .expect_err("diagnostics must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let error = server
+        .browser_v2_frames(Parameters(BrowserV2TargetParams {
+            target_id: None,
+            generation: Some(4),
+        }))
+        .await
+        .expect_err("frames must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let error = server
+        .browser_v2_upload(Parameters(BrowserV2UploadParams {
+            css: "#file".into(),
+            files: vec![upload],
+            target_id: Some("target-1".into()),
+            generation: None,
+        }))
+        .await
+        .expect_err("upload must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let mut click = click_params();
+    click.role = Some("button".into());
+    click.target_id = Some("target-1".into());
+    let error = server
+        .browser_v2_click(Parameters(click))
+        .await
+        .expect_err("click must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let mut fill = fill_params("x");
+    fill.role = Some("textbox".into());
+    fill.generation = Some(4);
+    let error = server
+        .browser_v2_fill(Parameters(fill))
+        .await
+        .expect_err("fill must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending = client.take_pending_browser_v2(project_id).await.unwrap();
+    assert!(
+        pending.is_empty(),
+        "half target pairs dispatched {pending:?}"
+    );
 }

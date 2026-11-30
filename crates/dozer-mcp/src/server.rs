@@ -1528,6 +1528,23 @@ fn require_text(text: &str) -> Result<(), McpError> {
     }
 }
 
+/// Empty strings are not a "missing" locator: the page script treats `""` as a
+/// match-all for text, drops the name check, and can click or fill an element
+/// the caller never named. Reject them before dispatch.
+fn require_locator_text(field: &str, value: &Option<String>) -> Result<(), McpError> {
+    if value
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        Err(McpError::invalid_params(
+            format!("{field} must not be empty or whitespace"),
+            None,
+        ))
+    } else {
+        Ok(())
+    }
+}
+
 /// Map the MCP flat locator fields onto the single v2 locator. Exactly one
 /// selector form is allowed; `name` only refines `role`.
 fn input_locator(
@@ -1540,6 +1557,11 @@ fn input_locator(
     exact: bool,
 ) -> Result<dozer_core::browser_use::v2::LocatorV2, McpError> {
     use dozer_core::browser_use::v2::LocatorV2;
+    require_locator_text("css", &css)?;
+    require_locator_text("role", &role)?;
+    require_locator_text("name", &name)?;
+    require_locator_text("label", &label)?;
+    require_locator_text("locator_text", &locator_text)?;
     if name.is_some() && role.is_none() {
         return Err(McpError::invalid_params(
             "name requires role; use label or locator_text for text matching",
