@@ -12,7 +12,7 @@ T6 的 B07 截图已过真机像素
 导航中截图也已过（18/18），OOPIF 内元素未接；B08
 对话框/popup 已过真机验收（25/25，依赖 bytehost v0.4.29），B10 诊断已过真机验收
 （17/17，依赖 bytehost v0.4.30），B09 上传下载已过真机验收（17/17，依赖
-bytehost v0.4.31）；T7 大部分落地
+bytehost v0.4.31），进行中下载取消追加真机 15/15（2026-11-30）；T7 大部分落地
 （后台路由、operation 查询/取消/幂等、接管与等待用户），MCP click/fill 已暴露
 ref/role/name/label/text（2026-11-30），其余输入动作（type/press_key/hover/drag/check/
 select/scroll）仍未暴露；
@@ -138,6 +138,15 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   主 frame，故 T5/T7 仍未完成。复核与闭合记录见
   [2026-11-30 复核](../reviews/2026-11-30-browser-v2-mcp-locators.md) 与
   [修复工单](../reviews/2026-11-30-browser-v2-mcp-locators-fixes.md)。
+
+- **2026-11-30 B09 进行中下载取消（T6/T8 切片，不改变 gate 结论）**：
+  新增并提交 `scripts/cef/run-b09-download-cancel-acceptance.py`。隔离实例在干净提交
+  `22135743` 上 **15/15**：16 MiB 慢速附件进入 `in_progress` 且已有字节，MCP cancel 后
+  异步变为 `canceled`、部分字节保留且不留下完整文件；页面仍可 observe，后续小下载仍完成，
+  未知 id 与已完成 cancel 均干净失败。证据
+  `/private/tmp/dozer-b09-cancel-state-evidence/results.json`
+  （`started_at=2026-11-30T08:48:31Z`，`git_dirty=false`）。面板按钮/系统下载 UI 的人工
+  取消、原生选择器、真实站点仍未验，B09 仍为「部分」。
 
 普通桌面终端可运行已准备的隔离验收包：
 
@@ -472,8 +481,10 @@ target/document 绑定、未知 filter），详见 T8 验收的「2026-11-27：B
 `DOM.setFileInputFiles`，MCP 先 canonicalize 并把路径限制在项目根（拒绝项目外、符号链接
 逃逸、目录、非 file-input）。隔离实例 **17/17**（两文件上传、落盘内容/进度/target 绑定、
 超限自动取消 `too_large`、已完成下载 cancel 报 `invalid_params`），详见 T8 验收的
-「2026-11-27：B09」一节。进行中下载的手动 cancel、原生选择器、真实站点/面板 UI 仍未验，
-**B09 保持「部分」**。
+「2026-11-27：B09」一节。2026-11-30 追加进行中取消真机 **15/15**
+（`scripts/cef/run-b09-download-cancel-acceptance.py`：慢速 16 MiB → `in_progress` →
+cancel → 异步 `canceled`、部分文件不完整、页面/后续下载仍可用）；面板按钮/系统下载 UI 的
+人工取消、原生选择器、真实站点仍未验，**B09 保持「部分」**。
 
 **2026-11-27 B03：** 纯 dozer（0.5.374）新增 v2 `FrameList` / MCP `browser_v2_frames` 与
 `browser_v2_click/fill` 的 `frame` 参数：`Page.getFrameTree` → `Page.createIsolatedWorld` →
@@ -492,8 +503,9 @@ Cookie 在关闭/重开 tab、GUI 进程重启、从另一路径启动复制后�
 （重开是新导航）、Global/A/B 隔离、降级/回滚与 scope 清理 UI。详见 T8 验收的
 「2026-11-27：B12」一节。
 
-**2026-11-27 下一步：** B07 的 element/iframe 截图与导航中截图、B12 的表单/滚动与 scope
-隔离、B09 的进行中 cancel/原生选择器；OOPIF 等 CEF 支持 flat session 后再接。
+**2026-11-27 下一步（2026-11-30 更新）：** B12 的表单/滚动与 scope 隔离、B09 的原生
+文件选择器/真实站点/面板 UI；B07 element/iframe 与导航中截图、B09 进行中 cancel 已完成。
+OOPIF 等 CEF 支持 flat session 后再接。
 
 **Gate G3：** B01–B12 与 A03–A07 对应证据齐全。仅 unit test 或 jsdom 通过不能通过此 gate。
 

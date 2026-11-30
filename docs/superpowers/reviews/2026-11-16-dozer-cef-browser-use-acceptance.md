@@ -3,10 +3,10 @@
 > 状态：**未完成 Gate G3**。本文件只汇总可复核的证据，并明确标出未验项；它不代表
 > B01–B12 全部通过，也不代表 G2 人工矩阵通过。B07 行与文末结论于 **2026-11-26** 更新
 > 两次：执行端接线，随后 **真机像素验收 31/31**（viewport/full-page/JPEG/预算/隐藏
-> target）；其余行仍是 2026-11-22 的快照。
+> target）；B09 行于 **2026-11-30** 补上进行中取消 **15/15**；其余行仍是原快照。
 >
-> 构建：`0.5.378`（B07 element/导航截图）/ `0.5.374`（B03 跨 frame 输入）/ `0.5.369`
-> （B03 frame 树）/ `0.5.368`（B09 上传下载）/
+> 构建：`0.5.381`（B09 进行中取消）/ `0.5.378`（B07 element/导航截图）/ `0.5.374`
+> （B03 跨 frame 输入）/ `0.5.369`（B03 frame 树）/ `0.5.368`（B09 上传下载）/
 > `0.5.367`（B10 诊断）/
 > `0.5.365`（B08 对话框/popup）/ `0.5.364`（B07 截图），CEF 156.0.30，ad-hoc 签名。
 > 隔离验收使用 `DOZER_STATE_DIR` + 临时 `HOME` 启动独立 `dozerd` + GUI + MCP，不触碰
@@ -67,7 +67,7 @@
 | B06 | ◐ 部分 | 导航中 `page_not_ready`（0.35s 慢导航）；请求 deadline；GUI 离线/项目关闭即时失败（§14–§16） | 显式元素/URL/ready 条件等待、SPA 条件、长 operation/进度未做；固定 sleep 仍出现在测试侧 |
 | B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据；GUI 执行端（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`）；**真机 31/31（0.5.364）**：viewport/full-page/JPEG/预算/隐藏 target/绑定；**element/iframe/导航中 18/18（0.5.378）**：主页面元素与同进程 iframe 内元素按元素框出图（像素与尺寸校验）、截图期间导航返回 `page_not_ready`（0.15s）并在加载完成后恢复、element 缺 css / viewport 带 css 为 `-32602` | OOPIF 内元素（OOPIF 被 CEF 阻塞）、iframe 整块区域/滚动裁剪、项目切换或隐藏面板 park 后的读回、真实站点/登录页与人工可读性未验；G3 需要 |
 | B08 | ◐ 部分 | alert/confirm/prompt/beforeunload 真机 **25/25**（`CEF`+`MCP`，0.5.365）：pending 列举、accept/dismiss、prompt 文本回填、beforeunload 取消留在原页/确认离开、30s 未答自动取消、popup url/opener 记录且不创建未跟踪 target、未知 dialog_id 为 `invalid_params` | 真实站点对话框与 opener 的 UI 展示未验；对话框挂起期间 observe/写命令的超时与队列释放没有单独计时；popup 只记录不打开（B01 的 popup 新 tab 仍未做）；无人工 GUI |
-| B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params` | 进行中下载的手动 cancel 只有单测/代码路径（真机只跑超限自动取消）；原生文件选择器、真实站点、面板 UI 未验；上传只支持主 frame CSS；无人工 GUI |
+| B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params`。**进行中 cancel 真机 15/15（0.5.381，2026-11-30）**：慢速 16 MiB 附件先到 `in_progress`/有字节，cancel 后异步进入 `canceled`、保留部分字节且不留下完整文件；页面仍可 observe，后续小下载仍完成，未知 id 与已完成 cancel 均干净失败 | 仍缺面板按钮/原生文件选择器/真实站点下载与人工 GUI；进行中 cancel 是 MCP 路径，不是用户点击面板取消；上传只支持主 frame CSS |
 | B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | 时间过滤、响应状态/耗时等请求摘要、面板 UI、真实站点与后台项目未验；`Log.entryAdded` 与 `Runtime.consoleAPICalled` 可能重复计入（未去重）；无人工 GUI |
 | B11 | ◐ 部分 | `AwaitingUser` 密码/CAPTCHA 只读探测；登录页 observe 不解锁；`UserTakingOver` + AppKit 真实输入监视 + 写命令取消/`user_interrupted`；面板 chip/交还按钮（视图级） | 真实人工输入密码/扫码/验证码后 agent 继续未验；系统 UI/文件选择器；面板按钮点击无 e2e；CAPTCHA 为启发式 |
 | B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB + 持久 Cookie 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1` | 关闭/重开 tab 的未提交表单/滚动位置未验（重开是新导航）；Global/A/B scope 隔离只有 T3 fixture 证据；降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验 |
@@ -227,6 +227,32 @@ Bytehost `v0.4.31`（`8604a19`）新增 CEF `DownloadHandler`：下载写入
 原生文件选择器/用户手选、真实站点下载、面板 UI、上传的 iframe/shadow DOM 元素；
 无人工 GUI。
 
+## 2026-11-30：B09 进行中下载取消（15/15）
+
+驱动已入仓：`scripts/cef/run-b09-download-cancel-acceptance.py`。它启动隔离
+`dozerd` + 真实 CEF GUI + 本地 HTTP fixture，通过 bundle 内 `dozer-mcp serve` 的 stdio
+调用 MCP；fixture 提供 16 MiB 的慢速附件（64 KiB/50 ms）和一个小附件。运行在干净提交
+`22135743` 的 bundle 上（`dozer`/`dozer-mcp` 均构建于 16:44:25–26 +08:00），
+`git_dirty=false`，`binaries_newer_than_sources` 两项为 true；
+`started_at=2026-11-30T08:48:31+00:00`、`finished_at=08:48:48+00:00`。
+证据：`/private/tmp/dozer-b09-cancel-state-evidence/results.json`。
+
+**15/15**：
+
+- 页面点击 “Download slow” 后下载进入 `state=in_progress`，`total_bytes=16 MiB`，
+  cancel 前已收到 `received_bytes>0`。
+- `browser_v2_cancel_download` 请求返回 completed；CEF 只能从 `on_download_updated`
+  取消，状态随后异步变为 `canceled`，`received_bytes < total_bytes`。
+- 取消 2 秒后仍为 `canceled`，不出现 `completed`；`path` 指向的 partial 文件不存在或
+  ＜ total，不会留下完整文件。
+- cancel 后页面仍可 `browser_v2_observe`（completed）；再点 “Download small”，
+  100 KiB 附件仍能完成，说明下载 handler/队列未卡死。
+- 未知 download id 干净失败（当前先过项目归属，报 `target_unavailable`；也接受
+  `invalid_params`）；对已完成的小下载再 cancel 返回 `failed/invalid_params`。
+
+**仍未验：** 面板按钮/系统下载 UI 的人工取消、原生文件选择器、真实站点下载、
+上传 iframe/shadow DOM 元素；无人工 GUI。B09 仍为「部分」。
+
 ## 2026-11-27：B03 跨源/嵌套 frame 与跨 frame 输入（24/24）
 
 纯 dozer 实现（0.5.374）：`FrameList` 先用 `Page.getFrameTree` 取全树，对每个非主 frame 走
@@ -310,6 +336,6 @@ locator，取元素中心与 `width/height`，减去半宽高得到 clip 原点�
   用户、**B07 真机截图**、**B08 对话框/popup**、**B10 诊断**、**B09 上传下载** 与
   **B03 跨源/嵌套 frame**；**B01–B12 均为部分通过，没有整项未验的 B。**
 - Gate G3 要求的“B01–B12 与 A03–A07 证据齐全”**未达到**；T8 未完成。
-- 下一步优先级：B07 的 element/iframe 与导航中截图、B12 的未提交表单/滚动与 scope
-  隔离、B09 的进行中 cancel/原生选择器；OOPIF 等待 CEF 支持 flat session 后再接。
-  随后再用可用权限的环境补人工 G2 矩阵。
+- 下一步优先级：B12 的未提交表单/滚动与 scope 隔离、B09 的原生文件选择器/真实站点/面板
+  UI（进行中 cancel 已有 MCP 路径 15/15）；B07 element/iframe 与导航中截图已完成，OOPIF
+  等待 CEF 支持 flat session 后再接。随后再用可用权限的环境补人工 G2 矩阵。
