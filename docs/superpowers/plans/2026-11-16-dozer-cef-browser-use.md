@@ -125,8 +125,12 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   `elements[].element`，并自带 target/generation，传了不匹配的 target pair 会在 MCP 层拒绝。
   真实引擎测试同时暴露并修复了一个更基础的缺陷：原生 v2 observe（`finish_native_ax`）没有把
   snapshot 写入 `last_snapshot`（legacy `observe_v2` 桥才写），导致 `browser_v2_observe`
-  返回的 ref 立即 `stale_document`；两处补齐后 ref click/fill 才真正可用。证据层级
-  **unit + 真实引擎**（隔离实例 23/23，脚本与证据在 `/private/tmp`，未入仓）。仍未暴露
+  返回的 ref 立即 `stale_document`；两处补齐后 ref click/fill 才真正可用。证据层级分两部分：
+  MCP 定位映射为**集成测试 3 项**（`crates/dozer-mcp/tests/browser_v2_input.rs`）；
+  `last_snapshot` 修复只有**真实引擎 23/23**（隔离实例，脚本与证据在 `/private/tmp`，未入仓），
+  该证据的时间戳早于 `cef.rs` 最终修改，且无自动化回归（24 项 `browser_native` 单测没有一项
+  构造 `CefBackend`），需在提交状态的构建上重跑，详见
+  [2026-11-30 复核](../reviews/2026-11-30-browser-v2-mcp-locators.md) §3。仍未暴露
   type/press_key/hover/drag/check/select/scroll，ref 仍限主 frame，故 T5/T7 仍未完成。
 
 普通桌面终端可运行已准备的隔离验收包：
