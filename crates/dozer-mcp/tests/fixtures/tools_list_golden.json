@@ -103,17 +103,85 @@
   },
   {
     "name": "browser_v2_click",
-    "description": "原生 v2 点击（CSS selector，主 frame）：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。",
+    "description": "原生 v2 点击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
     "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "css": {
-          "type": "string"
+          "default": null,
+          "description": "CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Element ref copied verbatim from `browser_v2_observe` (`elements[].element`).\nIt already carries target/frame/document/snapshot; a new observation\ninvalidates the old snapshot."
+        },
+        "exact": {
+          "default": false,
+          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.",
+          "type": "boolean"
         },
         "frame": {
           "default": null,
-          "description": "Frame id from `browser_v2_frames`; omit for the main frame.",
+          "description": "Frame id from `browser_v2_frames`; omit for the main frame. Element refs\nare main-frame only.",
           "type": [
             "string",
             "null"
@@ -128,6 +196,38 @@
             "null"
           ]
         },
+        "label": {
+          "default": null,
+          "description": "Visible label text (form labels).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe fill value.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "description": "Accessible name for `role`; exact match when `exact` is true.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "description": "ARIA role, e.g. `button`; combine with `name` and `exact`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "target_id": {
           "default": null,
           "type": [
@@ -136,9 +236,6 @@
           ]
         }
       },
-      "required": [
-        "css"
-      ],
       "type": "object"
     }
   },
@@ -237,17 +334,85 @@
   },
   {
     "name": "browser_v2_fill",
-    "description": "原生 v2 填充（CSS selector，主 frame，replace=true）：引擎 Input.insertText，随后 observe 验证。",
+    "description": "原生 v2 填充（replace=true）：把 text 写入字段（引擎 Input.insertText），随后 observe 验证。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
     "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "css": {
-          "type": "string"
+          "default": null,
+          "description": "CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Element ref copied verbatim from `browser_v2_observe` (`elements[].element`)."
+        },
+        "exact": {
+          "default": false,
+          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.",
+          "type": "boolean"
         },
         "frame": {
           "default": null,
-          "description": "Frame id from `browser_v2_frames`; omit for the main frame.",
+          "description": "Frame id from `browser_v2_frames`; omit for the main frame. Element refs\nare main-frame only.",
           "type": [
             "string",
             "null"
@@ -262,6 +427,38 @@
             "null"
           ]
         },
+        "label": {
+          "default": null,
+          "description": "Visible label text (form labels).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe value in `text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "description": "Accessible name for `role`; exact match when `exact` is true.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "description": "ARIA role, e.g. `textbox`; combine with `name` and `exact`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "target_id": {
           "default": null,
           "type": [
@@ -270,11 +467,11 @@
           ]
         },
         "text": {
+          "description": "Text written into the field (engine `Input.insertText`).",
           "type": "string"
         }
       },
       "required": [
-        "css",
         "text"
       ],
       "type": "object"

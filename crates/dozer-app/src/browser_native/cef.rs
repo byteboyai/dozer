@@ -603,6 +603,9 @@ pub struct CefBackend {
     user_input_seen: HashMap<TargetKey, u64>,
     monitor: Option<EventMonitor>,
     documents: HashMap<TargetKey, String>,
+    /// Snapshot id of the latest observation per target. Both the legacy
+    /// `observe_v2` bridge and the native v2 observe path must update this;
+    /// otherwise the refs they return are rejected as stale.
     last_snapshot: HashMap<TargetKey, String>,
     diagnostics: HashMap<TargetKey, DiagnosticsBuffer>,
     /// Same-process child frame -> isolated world context.
@@ -3744,6 +3747,11 @@ impl CefBackend {
                 );
             }
             Err(_) => {
+                // Even without the AX pass, this is the snapshot refs belong
+                // to; record it before the result reaches the page's next
+                // action, otherwise every ref is reported stale.
+                self.last_snapshot
+                    .insert(pending.key, observation.snapshot_id.clone());
                 let result = native_result(
                     &pending.request,
                     pending.target,
@@ -3775,6 +3783,11 @@ impl CefBackend {
                 }
             }
         }
+        // The refs in this observation are only valid against this snapshot.
+        // The native v2 observe path must record it just like the legacy
+        // observe_v2 bridge does, or every returned element ref is stale.
+        self.last_snapshot
+            .insert(pending.key, observation.snapshot_id.clone());
         native_result(
             &pending.request,
             pending.target,

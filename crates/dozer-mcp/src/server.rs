@@ -115,9 +115,33 @@ pub struct BrowserUseParams {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct BrowserV2CssParams {
-    pub css: String,
-    /// Frame id from `browser_v2_frames`; omit for the main frame.
+pub struct BrowserV2ClickParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Element ref copied verbatim from `browser_v2_observe` (`elements[].element`).
+    /// It already carries target/frame/document/snapshot; a new observation
+    /// invalidates the old snapshot.
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    /// ARIA role, e.g. `button`; combine with `name` and `exact`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Accessible name for `role`; exact match when `exact` is true.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Visible label text (form labels).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Visible text content; named `locator_text` so it cannot be confused with
+    /// the fill value.
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    /// Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.
+    #[serde(default)]
+    pub exact: bool,
+    /// Frame id from `browser_v2_frames`; omit for the main frame. Element refs
+    /// are main-frame only.
     #[serde(default)]
     pub frame: Option<String>,
     #[serde(default)]
@@ -129,9 +153,32 @@ pub struct BrowserV2CssParams {
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserV2FillParams {
-    pub css: String,
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Element ref copied verbatim from `browser_v2_observe` (`elements[].element`).
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    /// ARIA role, e.g. `textbox`; combine with `name` and `exact`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Accessible name for `role`; exact match when `exact` is true.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Visible label text (form labels).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Visible text content; named `locator_text` so it cannot be confused with
+    /// the value in `text`.
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    /// Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.
+    #[serde(default)]
+    pub exact: bool,
+    /// Text written into the field (engine `Input.insertText`).
     pub text: String,
-    /// Frame id from `browser_v2_frames`; omit for the main frame.
+    /// Frame id from `browser_v2_frames`; omit for the main frame. Element refs
+    /// are main-frame only.
     #[serde(default)]
     pub frame: Option<String>,
     #[serde(default)]
@@ -412,27 +459,39 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 点击（CSS selector，主 frame）：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。"
+        description = "原生 v2 点击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
     )]
     pub async fn browser_v2_click(
         &self,
-        Parameters(p): Parameters<BrowserV2CssParams>,
+        Parameters(p): Parameters<BrowserV2ClickParams>,
     ) -> Result<CallToolResult, McpError> {
-        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2, LocatorV2};
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
         let (project_id, _) = self
             .resolve_project_and_agent()
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        let target = self
-            .resolve_v2_target(project_id, p.target_id, p.generation)
-            .await?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
         let request = v2_request(
             project_id,
             ActionV2::Click {
-                target: ActionTargetV2 {
-                    frame: p.frame.unwrap_or_else(|| "main".into()),
-                    locator: LocatorV2::Css { selector: p.css },
-                },
+                target: ActionTargetV2 { frame, locator },
                 click_count: 1,
                 button: None,
             },
@@ -450,27 +509,39 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 填充（CSS selector，主 frame，replace=true）：引擎 Input.insertText，随后 observe 验证。"
+        description = "原生 v2 填充（replace=true）：把 text 写入字段（引擎 Input.insertText），随后 observe 验证。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
     )]
     pub async fn browser_v2_fill(
         &self,
         Parameters(p): Parameters<BrowserV2FillParams>,
     ) -> Result<CallToolResult, McpError> {
-        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2, LocatorV2};
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
         let (project_id, _) = self
             .resolve_project_and_agent()
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        let target = self
-            .resolve_v2_target(project_id, p.target_id, p.generation)
-            .await?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
         let request = v2_request(
             project_id,
             ActionV2::Fill {
-                target: ActionTargetV2 {
-                    frame: p.frame.unwrap_or_else(|| "main".into()),
-                    locator: LocatorV2::Css { selector: p.css },
-                },
+                target: ActionTargetV2 { frame, locator },
                 text: p.text,
                 replace: true,
             },
@@ -879,6 +950,12 @@ impl DozerMcpServer {
         generation: Option<u64>,
     ) -> Result<dozer_core::browser_use::v2::TargetRef, McpError> {
         use dozer_core::browser_use::v2::{ActionV2, TargetRef};
+        if target_id.is_some() != generation.is_some() {
+            return Err(McpError::invalid_params(
+                "pass both target_id and generation, or neither",
+                None,
+            ));
+        }
         if let (Some(target_id), Some(generation)) = (target_id, generation) {
             return Ok(TargetRef {
                 target_id,
@@ -1448,6 +1525,97 @@ fn require_text(text: &str) -> Result<(), McpError> {
         Err(McpError::invalid_params("任务文字不能为空", None))
     } else {
         Ok(())
+    }
+}
+
+/// Map the MCP flat locator fields onto the single v2 locator. Exactly one
+/// selector form is allowed; `name` only refines `role`.
+fn input_locator(
+    css: Option<String>,
+    element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    role: Option<String>,
+    name: Option<String>,
+    label: Option<String>,
+    locator_text: Option<String>,
+    exact: bool,
+) -> Result<dozer_core::browser_use::v2::LocatorV2, McpError> {
+    use dozer_core::browser_use::v2::LocatorV2;
+    if name.is_some() && role.is_none() {
+        return Err(McpError::invalid_params(
+            "name requires role; use label or locator_text for text matching",
+            None,
+        ));
+    }
+    let chosen = [
+        css.is_some(),
+        element.is_some(),
+        role.is_some(),
+        label.is_some(),
+        locator_text.is_some(),
+    ]
+    .into_iter()
+    .filter(|chosen| *chosen)
+    .count();
+    if chosen != 1 {
+        return Err(McpError::invalid_params(
+            "provide exactly one locator: css, element, role, label or locator_text",
+            None,
+        ));
+    }
+    Ok(match (css, element, role, label, locator_text) {
+        (Some(selector), None, None, None, None) => LocatorV2::Css { selector },
+        (None, Some(element), None, None, None) => LocatorV2::ElementRef { element },
+        (None, None, Some(role), None, None) => LocatorV2::RoleName { role, name, exact },
+        (None, None, None, Some(text), None) => LocatorV2::Label { text, exact },
+        (None, None, None, None, Some(text)) => LocatorV2::Text { text, exact },
+        _ => unreachable!("locator exclusivity was checked above"),
+    })
+}
+
+/// Resolve the v2 action target and frame. An element ref is self-describing:
+/// it supplies its own target and is main-frame only. A caller-supplied target
+/// must match it rather than silently retargeting the ref.
+async fn input_target(
+    server: &DozerMcpServer,
+    project_id: i64,
+    locator: &dozer_core::browser_use::v2::LocatorV2,
+    frame: Option<String>,
+    target_id: Option<String>,
+    generation: Option<u64>,
+) -> Result<(dozer_core::browser_use::v2::TargetRef, String), McpError> {
+    use dozer_core::browser_use::v2::LocatorV2;
+    if let LocatorV2::ElementRef { element } = locator {
+        if element.frame_id != "main" || frame.as_deref().is_some_and(|frame| frame != "main") {
+            return Err(McpError::invalid_params(
+                "Element refs are main-frame only; use css with frame for iframe elements",
+                None,
+            ));
+        }
+        match (target_id, generation) {
+            (None, None) => Ok((element.target.clone(), "main".into())),
+            (Some(target_id), Some(generation)) => {
+                if target_id != element.target.target_id || generation != element.target.generation
+                {
+                    return Err(McpError::invalid_params(
+                        format!(
+                            "element belongs to {} generation {}; omit target_id/generation or pass that exact pair",
+                            element.target.target_id, element.target.generation
+                        ),
+                        None,
+                    ));
+                }
+                Ok((element.target.clone(), "main".into()))
+            }
+            _ => Err(McpError::invalid_params(
+                "pass both target_id and generation, or neither; element refs carry their own target",
+                None,
+            )),
+        }
+    } else {
+        let target = server
+            .resolve_v2_target(project_id, target_id, generation)
+            .await?;
+        Ok((target, frame.unwrap_or_else(|| "main".into())))
     }
 }
 

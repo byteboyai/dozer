@@ -13,7 +13,9 @@ T6 的 B07 截图已过真机像素
 对话框/popup 已过真机验收（25/25，依赖 bytehost v0.4.29），B10 诊断已过真机验收
 （17/17，依赖 bytehost v0.4.30），B09 上传下载已过真机验收（17/17，依赖
 bytehost v0.4.31）；T7 大部分落地
-（后台路由、operation 查询/取消/幂等、接管与等待用户），MCP 仍未暴露 ref/role/name 动作；
+（后台路由、operation 查询/取消/幂等、接管与等待用户），MCP click/fill 已暴露
+ref/role/name/label/text（2026-11-30），其余输入动作（type/press_key/hover/drag/check/
+select/scroll）仍未暴露；
 T8 分层矩阵已建、**G3 未通过**；T9 只有 SDK manifest 与开发包基础，Developer ID/公证按 A18
 裁决**永久阻塞**（见该切片注记）；T10 未做。
 
@@ -59,7 +61,10 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   的 HTTP 导航在当前环境不启动（about:blank 正常、主实例正常），ref 动作 e2e 未验。v2 原生 wire、
   operation/取消、后台路由已成；2026-11-22 原生 v2 click/fill（CSS locator）在隔离实例
   `file://` fixture 上 16/16 通过（计数、fill+submit、禁用态分类），并修复了 `browser_v2_*`
-  工具漏登记 `McpFeatures` 导致的 `-32602 tool not found`；MCP 尚未暴露 ref/role/name 的 v2 动作。
+  工具漏登记 `McpFeatures` 导致的 `-32602 tool not found`；2026-11-30 MCP click/fill 已接受
+  `element`（observe 原样返回的 ref）、`role`+`name`、`label`、`locator_text`；真实引擎
+  23/23，并修复了原生 v2 observe 未登记 snapshot、导致所有 ref 立即 stale 的缺陷；其余输入
+  动作仍未暴露。
   2026-11-22 用户接管首片：`takeover` 状态机 + AppKit 真实输入监视 + 写命令门控/取消，隔离实例
   21/21（合成 AppKit 事件；无硬件输入/Accessibility 权限）。随后补 `AwaitingUser`：密码/CAPTCHA
   只读探测、登录页 observe 不解锁、离页自动清除，以及面板状态 chip + “交还 Agent”按钮；隔离
@@ -89,8 +94,11 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   长 operation/进度，后台成功路径缺 e2e（无法自动切项目）；用户接管首片
   （状态机/门控/取消/AppKit 输入）与等待用户/面板入口已有隔离 26/26，但硬件输入、
   面板按钮点击与 CAPTCHA 启发式未验，
-  refs 动作的产品入口仍走 legacy 桥（宿主 v2 已支持 ElementRef，MCP 首片只暴露 CSS）。仍缺嵌套
-  iframe/每 frame AX/OOPIF 与条件等待，T5 未完成。见
+  refs 动作的产品入口已从仅 CSS 扩到 element/role/name/label/text（2026-11-30，MCP
+  `browser_v2_click`/`browser_v2_fill`，真实引擎 23/23；见
+  [v2 observe 桥 §17](../reviews/2026-11-20-browser-v2-observe-bridge.md)），但 iframe 内 ref
+  与 type/press_key/hover/drag/check/select/scroll 仍未暴露。仍缺嵌套 iframe/每 frame AX/OOPIF
+  与条件等待，T5 未完成。见
   [T5 记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
 
 - **2026-11-29 两处产品修复（均属 G2/T4 缺陷修复，不改变任何 gate 结论）**：
@@ -110,6 +118,16 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
 
   这两条提交在本文件 2026-11-27 那次状态复核之后产生，2026-11-30 回填；未据此勾选任何
   checkbox，也未改动 B01–B12 矩阵。
+
+- **2026-11-30 MCP v2 输入定位扩展（T5/T7 切片，不改变 gate 结论）**：
+  `browser_v2_click`/`browser_v2_fill` 从仅 CSS 扩为 `css`/`element`/`role`+`name`/
+  `label`/`locator_text` 五选一；`element` 直接接受 `browser_v2_observe` 的
+  `elements[].element`，并自带 target/generation，传了不匹配的 target pair 会在 MCP 层拒绝。
+  真实引擎测试同时暴露并修复了一个更基础的缺陷：原生 v2 observe（`finish_native_ax`）没有把
+  snapshot 写入 `last_snapshot`（legacy `observe_v2` 桥才写），导致 `browser_v2_observe`
+  返回的 ref 立即 `stale_document`；两处补齐后 ref click/fill 才真正可用。证据层级
+  **unit + 真实引擎**（隔离实例 23/23，脚本与证据在 `/private/tmp`，未入仓）。仍未暴露
+  type/press_key/hover/drag/check/select/scroll，ref 仍限主 frame，故 T5/T7 仍未完成。
 
 普通桌面终端可运行已准备的隔离验收包：
 

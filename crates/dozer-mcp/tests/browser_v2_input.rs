@@ -1,0 +1,398 @@
+//! v2 click/fill locator mapping over MCP → daemon.
+//!
+//! The test plays the GUI half of the v2 wire, so it covers the MCP parameter
+//! shape and the request that reaches the GUI. It does not exercise the engine
+//! input itself: that needs a real CEF fixture.
+//!
+//! The important contract here is that an element ref is self-describing. An
+//! agent copies `elements[].element` from `browser_v2_observe` and must not be
+//! silently retargeted to whichever tab happens to be active.
+
+use dozer_client::Client;
+use dozer_core::browser_use::v2::{
+    ActionV2, BrowserRequestV2, BrowserResultV2, ElementRefV2, LocatorV2, OperationStateV2,
+    SCHEMA_VERSION, TargetRef,
+};
+use dozer_mcp::server::{BrowserV2ClickParams, BrowserV2FillParams, DozerMcpServer};
+use rmcp::handler::server::wrapper::Parameters;
+use std::sync::Arc;
+use std::time::Duration;
+
+fn temp_sock() -> std::path::PathBuf {
+    let id = uuid::Uuid::new_v4();
+    std::path::PathBuf::from(format!("/tmp/dz-mcp-{}.sock", &id.to_string()[..8]))
+}
+
+struct CleanupGuard(std::path::PathBuf);
+impl Drop for CleanupGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn start_daemon() -> (std::path::PathBuf, CleanupGuard) {
+    let sock = temp_sock();
+    let registry = Arc::new(dozerd::registry::SessionRegistry::new());
+    let db = std::path::PathBuf::from(format!("/tmp/dz-mcp-{}.db", uuid::Uuid::new_v4()));
+    let projects = Arc::new(dozerd::projects::ProjectStore::new(&db).unwrap());
+    let bookmarks = Arc::new(dozerd::bookmarks::BookmarkStore::new(&db).unwrap());
+    let code_health = Arc::new(dozerd::code_health::CodeHealthStore::new(&db).unwrap());
+    let transcripts = Arc::new(dozerd::transcripts::TranscriptStore::open(&db).unwrap());
+    let session_summaries =
+        Arc::new(dozerd::session_summary::SessionSummaryStore::open(&db).unwrap());
+    let summary_jobs = Arc::new(dozerd::summary_jobs::SummaryJobStore::open(&db).unwrap());
+    let backfill_registry = Arc::new(dozerd::session_summary_backfill::BackfillRegistry::new());
+    let todos = Arc::new(dozerd::todo::TodoStore::new(&db).unwrap());
+    let executions = Arc::new(dozerd::task_execution::TaskExecutionStore::open(&db).unwrap());
+    let categories = Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap());
+    let memories = Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap());
+    let file_edit_history =
+        Arc::new(dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap());
+    let groups = dozerd::group_service::GroupService::for_tests();
+    let ide_lock_dir = tempfile::tempdir().expect("ide_lock_dir tempdir");
+    let s = sock.clone();
+    tokio::spawn(async move {
+        dozerd::server::serve(
+            &s,
+            ide_lock_dir.path().to_path_buf(),
+            dozerd::server::Stores {
+                registry,
+                projects,
+                bookmarks,
+                code_health,
+                transcripts,
+                session_summaries,
+                summary_jobs,
+                backfill_registry,
+                todos,
+                executions,
+                categories,
+                memories,
+                file_edit_history,
+                groups,
+                apps: bytehost_apps::service::AppService::unavailable("test"),
+                locale: std::sync::Arc::new(
+                    dozerd::locale_settings::LocaleSettingsStore::open(
+                        &std::env::temp_dir()
+                            .join(format!("dz-locale-{}.json", uuid::Uuid::new_v4())),
+                    )
+                    .unwrap(),
+                ),
+            },
+            dozerd::task_poller::new_in_flight(),
+            true,
+        )
+        .await
+    });
+    for _ in 0..100 {
+        if sock.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let guard = CleanupGuard(sock.clone());
+    (sock, guard)
+}
+
+async fn next_request(client: &Client, project_id: i64) -> BrowserRequestV2 {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let requests = client.take_pending_browser_v2(project_id).await.unwrap();
+            if let Some(request) = requests.into_iter().next() {
+                return request;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the GUI never received a v2 request")
+}
+
+fn completed(request: &BrowserRequestV2) -> BrowserResultV2 {
+    BrowserResultV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: request.request_id.clone(),
+        operation_id: Some(request.request_id.clone().into()),
+        status: OperationStateV2::Completed,
+        target: request.target.clone(),
+        document_id: Some("doc-77".into()),
+        observation: None,
+        capture: None,
+        tabs: None,
+        dialogs: None,
+        popups: None,
+        diagnostics: None,
+        downloads: None,
+        frames: None,
+        error: None,
+        finished_at_ms: Some(dozer_core::browser_use::now_ms()),
+    }
+}
+
+async fn session_for(client: &Client) -> (i64, DozerMcpServer) {
+    let project_dir = tempfile::tempdir().unwrap();
+    let path = project_dir.path().to_str().unwrap().to_owned();
+    let project = client.open_project(&path).await.unwrap().unwrap();
+    let session = client
+        .create("locator test", "/bin/cat", &[], &path, 80, 24, project.id)
+        .await
+        .unwrap();
+    // The tempdir must outlive the project row it points at.
+    project_dir.close().unwrap();
+    let server = DozerMcpServer::new(client.clone(), session.id.clone());
+    (project.id, server)
+}
+
+fn click_params() -> BrowserV2ClickParams {
+    BrowserV2ClickParams {
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        frame: None,
+        target_id: None,
+        generation: None,
+    }
+}
+
+fn fill_params(text: &str) -> BrowserV2FillParams {
+    BrowserV2FillParams {
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        text: text.into(),
+        frame: None,
+        target_id: None,
+        generation: None,
+    }
+}
+
+fn explicit_target() -> (Option<String>, Option<u64>) {
+    (Some("target-1".into()), Some(4))
+}
+
+fn element_ref() -> ElementRefV2 {
+    ElementRefV2 {
+        target: TargetRef {
+            target_id: "target-9".into(),
+            generation: 3,
+        },
+        frame_id: "main".into(),
+        document_id: "doc-9".into(),
+        snapshot_id: "snap-9".into(),
+        node_id: "node-7".into(),
+    }
+}
+
+#[tokio::test]
+async fn element_ref_supplies_its_own_target_and_is_main_frame_only() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server) = session_for(&client).await;
+
+    let element = element_ref();
+    let expected_target = element.target.clone();
+    let mut params = click_params();
+    params.element = Some(element.clone());
+    let tool =
+        tokio::spawn(async move { server.browser_v2_click(Parameters(params)).await.unwrap() });
+
+    let request = next_request(&client, project_id).await;
+    assert_eq!(request.target, Some(expected_target));
+    let ActionV2::Click {
+        target,
+        click_count,
+        ..
+    } = &request.action
+    else {
+        panic!("expected a click request, got {:?}", request.action);
+    };
+    assert_eq!(*click_count, 1);
+    assert_eq!(target.frame, "main");
+    assert_eq!(target.locator, LocatorV2::ElementRef { element });
+
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap();
+}
+
+#[tokio::test]
+async fn role_name_label_and_text_map_to_v2_locators() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server) = session_for(&client).await;
+    let (target_id, generation) = explicit_target();
+
+    // role + name + exact, inside an explicit frame.
+    let mut click = click_params();
+    click.role = Some("button".into());
+    click.name = Some("Save".into());
+    click.exact = true;
+    click.frame = Some("frame-2".into());
+    click.target_id = target_id.clone();
+    click.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(click)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Click { target, .. } = &request.action else {
+        panic!("expected a click request, got {:?}", request.action);
+    };
+    assert_eq!(target.frame, "frame-2");
+    assert_eq!(
+        target.locator,
+        LocatorV2::RoleName {
+            role: "button".into(),
+            name: Some("Save".into()),
+            exact: true,
+        }
+    );
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    // label locator for a fill.
+    let mut fill = fill_params("agent@example.com");
+    fill.label = Some("Email".into());
+    fill.target_id = target_id.clone();
+    fill.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_fill(Parameters(fill)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Fill { target, text, .. } = &request.action else {
+        panic!("expected a fill request, got {:?}", request.action);
+    };
+    assert_eq!(
+        target.locator,
+        LocatorV2::Label {
+            text: "Email".into(),
+            exact: false,
+        }
+    );
+    assert_eq!(text, "agent@example.com");
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    // visible-text locator; the fill value stays in `text`.
+    let mut fill = fill_params("hello");
+    fill.locator_text = Some("Message".into());
+    fill.target_id = target_id;
+    fill.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_fill(Parameters(fill)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Fill { target, text, .. } = &request.action else {
+        panic!("expected a fill request, got {:?}", request.action);
+    };
+    assert_eq!(
+        target.locator,
+        LocatorV2::Text {
+            text: "Message".into(),
+            exact: false,
+        }
+    );
+    assert_eq!(text, "hello");
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server) = session_for(&client).await;
+
+    let mut both = click_params();
+    both.css = Some("#a".into());
+    both.role = Some("button".into());
+    let error = server
+        .browser_v2_click(Parameters(both))
+        .await
+        .expect_err("css + role must be rejected");
+    assert!(error.message.contains("exactly one locator"), "{error:?}");
+
+    let error = server
+        .browser_v2_fill(Parameters(fill_params("x")))
+        .await
+        .expect_err("a fill without a locator must be rejected");
+    assert!(error.message.contains("exactly one locator"), "{error:?}");
+
+    let mut name_only = click_params();
+    name_only.name = Some("Save".into());
+    let error = server
+        .browser_v2_click(Parameters(name_only))
+        .await
+        .expect_err("name without role must be rejected");
+    assert!(error.message.contains("name requires role"), "{error:?}");
+
+    // A ref plus a half-supplied target would otherwise silently retarget it.
+    let mut partial = click_params();
+    partial.element = Some(element_ref());
+    partial.target_id = Some("target-1".into());
+    let error = server
+        .browser_v2_click(Parameters(partial))
+        .await
+        .expect_err("a ref with only target_id must be rejected");
+    assert!(
+        error.message.contains("both target_id and generation"),
+        "{error:?}"
+    );
+
+    // A non-ref locator with half a target would otherwise fall back to the
+    // active tab; reject it instead of acting on a possibly different page.
+    let mut partial_target = click_params();
+    partial_target.role = Some("button".into());
+    partial_target.target_id = Some("target-1".into());
+    let error = server
+        .browser_v2_click(Parameters(partial_target))
+        .await
+        .expect_err("a non-ref locator with only target_id must be rejected");
+    assert!(
+        error.message.contains("both target_id and generation"),
+        "{error:?}"
+    );
+
+    // A mismatched target pair must not act on the ref's element.
+    let mut mismatched = click_params();
+    mismatched.element = Some(element_ref());
+    mismatched.target_id = Some("target-1".into());
+    mismatched.generation = Some(4);
+    let error = server
+        .browser_v2_click(Parameters(mismatched))
+        .await
+        .expect_err("a ref must not be silently retargeted");
+    assert!(error.message.contains("element belongs to"), "{error:?}");
+
+    // An iframe ref is not supported yet; fail clearly instead of guessing.
+    let mut iframe = click_params();
+    iframe.element = Some(ElementRefV2 {
+        frame_id: "frame-2".into(),
+        ..element_ref()
+    });
+    let error = server
+        .browser_v2_click(Parameters(iframe))
+        .await
+        .expect_err("an iframe ref must be rejected");
+    assert!(error.message.contains("main-frame only"), "{error:?}");
+
+    // None of the rejections may leave a command queued for the GUI.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending = client.take_pending_browser_v2(project_id).await.unwrap();
+    assert!(pending.is_empty(), "rejected inputs dispatched {pending:?}");
+}

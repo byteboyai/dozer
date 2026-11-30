@@ -306,3 +306,41 @@ operation 的缓存结果仍可查询；GUI 重启后页面/cookie 恢复与多�
 **未做/未验**：已派发（active）请求仍无法回收；一个项目刚打开但尚未完成首次轮询的窗口内会按
 “未轮询”处理；没有 GUI 实例 lease/persisted epoch，daemon 不校验 operation 归属；系统对话框、
 文件选择器、真实登录站点仍未验。
+
+
+## 17. MCP ref/role/name 输入与快照失效根因（2026-11-30，真实引擎 23/23）
+
+- **暴露缺口**：`browser_v2_click`/`browser_v2_fill` 此前只接受 `css`；宿主虽已实现
+  `LocatorV2::ElementRef`/`RoleName`/`Label`/`Text`，MCP 参数层没有入口。现在两个工具统一接受
+  五选一定位：
+  - `element`：直接粘贴 `browser_v2_observe` 的 `elements[].element`，自带
+    target/generation/frame/document/snapshot/node；未传 `target_id`/`generation` 时使用 ref
+    自带 target，传了则必须完全一致，不允许静默改投 active tab。
+  - `role` + 可选 `name`（`exact` 控制精确匹配）、`label`、`locator_text`；
+    `locator_text` 与 fill 的写入值 `text` 分开命名，避免歧义。
+  - `frame` 仍用于非 ref 的同进程 iframe；ref 暂只支持主 frame，iframe ref 在派发前以
+    `invalid_params` 拒绝。`css` 保持兼容。
+- **真实引擎测试暴露的既有缺陷**：`browser_v2_observe` 的原生 v2 路径
+  （`finish_native_ax`）只返回带 snapshot id 的 refs，却没有把该 snapshot 写入
+  `last_snapshot`；旧的 legacy `observe_v2` 桥在 `finish_v2_ax` 里才写。因此从
+  `browser_v2_observe` 拿到 ref 后立即 click/fill 一律返回 `failed/stale_document`。
+  已在 `finish_native_ax` 与“AX 请求派发失败”的降级分支补写 `last_snapshot`，与 legacy 路径
+  语义一致；重新 observe 后旧 ref 继续按设计失效。
+- **测试**：
+  - MCP/daemon 集成测试新增 `crates/dozer-mcp/tests/browser_v2_input.rs`（3 项）：ref 自带
+    target、role/label/text 映射、混合/缺失/半个 target/不匹配 target/iframe ref 在派发前
+    拒绝且不留下排队命令。
+  - `tools_list_golden.json` 因 click/fill 参数 schema 变化按既有 `UPDATE_GOLDEN=1` 流程
+    更新；`cargo test -p dozer-mcp` 全绿，`cargo test -p dozer-app --features cef-browser
+    --bin dozer browser_native` 24/24。
+  - 隔离真实 CEF 实例 **23/23**（0.5.381 bundle，替换为当前 HEAD 构建的 debug `dozer`/
+    `dozer-mcp`；脚本 `/private/tmp/dozer_v2_locators_acceptance.py`，证据
+    `/private/tmp/dozer-locators-evidence/results.json`）：element-ref click 只触发一次、
+    element-ref fill（input 与 contenteditable）、role/name、label、text locator 都到达页面；
+    重新 observe 后旧 ref 为 `stale_document` 且副作用计数不增加；错配 target pair 与 iframe
+    ref 为 MCP `-32602`；重复 name 的 role 定位为 `ambiguous_target`；跨源 `data:` frame 仍
+    被 frame 列表显式列出而不是静默消失。
+- **未做/未验**：ref 仍限主 frame（iframe 内 ref 未接）；`type`/`press_key`/`hover`/`drag`/
+  `check`/`select_option`/`scroll` 仍未暴露为 MCP 工具；role/name 走页面内 role 映射，不是
+  完整 AX locator；ref 的 detach/replace 只有脚本的 `isConnected` 检查与单测，缺真实引擎的
+  DOM 替换竞态；“重新 observe 后旧 ref 失效”是设计行为，agent 每次写后仍应重新观察。
