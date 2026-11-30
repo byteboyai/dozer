@@ -1,6 +1,6 @@
 # Dozer 内嵌 CEF 与 Browser Use Implementation Plan
 
-日期：2026-11-16；状态复核：2026-11-26
+日期：2026-11-16；状态复核：2026-11-30
 
 状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
 T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
@@ -93,6 +93,24 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   iframe/每 frame AX/OOPIF 与条件等待，T5 未完成。见
   [T5 记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
 
+- **2026-11-29 两处产品修复（均属 G2/T4 缺陷修复，不改变任何 gate 结论）**：
+  1. 焦点路由（`a57762b3`，0.5.380）：左键焦点路由把整个 Web 面板列当成 webview 内容，
+     点 tab 条或地址栏会把键盘焦点交给 webview，地址栏因此收不到输入与 Cmd+V。新增
+     `webview_geometry::point_in_browser_content`，按真实内容矩形（其起点本就在 chrome
+     之下）做纵向命中判定，矩形外的按压路由回窗口（iced）。证据层级 **unit**
+     （`crates/dozer-app/src/webview_geometry.rs` 的 `point_in_browser_content_excludes_the_iced_chrome`）；
+     **无人工 GUI 验收**，G2 的 IME/Edit/复制粘贴/wry 同窗矩阵仍未通过。
+  2. `target=_blank` 与 popup（`a7ad93be`，0.5.381，依赖 bytehost v0.4.33）：CEF 面板原先
+     没有从页面 new-tab/new-window 请求到面板 tab 的路径——`on_open_urlfrom_tab` 返回 0
+     使 CEF 打开不受追踪的原生 tab，`window.open` 被拦截并记录却从不浮出，点新闻标题
+     因此毫无反应。现由 v0.4.33 的 `BrowserEvent::NewTabRequested` 统一上报，`cef.rs`
+     转发到 `Message::BrowserNewWindow`，复用 WebKit 后端既有的 OpenUrl 路径。证据层级
+     **仅实现**（6 行 + 依赖 bump，无 fixture/测试）；对应 T4「popup 等真实事件」与
+     T6/B08「popup/new-window/opener 映射」，两项仍保持未完成/「部分」。
+
+  这两条提交在本文件 2026-11-27 那次状态复核之后产生，2026-11-30 回填；未据此勾选任何
+  checkbox，也未改动 B01–B12 矩阵。
+
 普通桌面终端可运行已准备的隔离验收包：
 
 ```bash
@@ -147,7 +165,9 @@ T5/T7；不是重复发布 Bytehost，也不是先扩展 T6。**
   其源码或本地 patch 当成 v0.4.28。**2026-11-26 追加 v0.4.29**（提交 `bc2162d4`，CEF
   对话框/popup 记录），**2026-11-27 追加 v0.4.30**（提交 `6a48b7f7`，DevToolsEvent 带
   target）与 **v0.4.31**（提交 `8604a19`，下载 handler）、**v0.4.32**（提交 `ee950e9`，
-  flat DevTools session 透传）；本仓清单与锁文件已钉 v0.4.32，同样不要重复发布。
+  flat DevTools session 透传）、**2026-11-29 追加 v0.4.33**（提交 `1be48835`，
+  `BrowserEvent::NewTabRequested`：`target=_blank` 与被拦截的 `window.open` 都上报给宿主）；
+  本仓清单与锁文件已钉 v0.4.33，同样不要重复发布。
   浏览器两个旧 path 覆盖已移除，其他库仍有本地联调配置，
   发布依赖验证继续使用干净 checkout。
 - 已有四阶段真实 CEF 平台 fixture 严格通过。实现未变时无需为了推进任务反复重跑同一平台
