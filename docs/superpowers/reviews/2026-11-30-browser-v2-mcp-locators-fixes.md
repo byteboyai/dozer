@@ -3,8 +3,10 @@
 日期：2026-11-30
 对应：[复核](2026-11-30-browser-v2-mcp-locators.md)、[计划](../plans/2026-11-16-dozer-cef-browser-use.md) 的 2026-11-30 条目、[§17 台账](2026-11-20-browser-v2-observe-bridge.md)。
 
-状态：**未开始（2026-11-30 派发）。** 三项 P2（F1–F3）待关闭；P3 为可选，不要与 P2 混在同一提交。
-本文是工单，不是修复记录：每做完一项，请更新对应行的「状态/证据层级」，并把复核文档 §8「仍未校正」清单里被你顺带修掉的条目划掉。
+状态：**P2 已关闭（2026-11-30）；P3 未开始。** F1–F3 的修复与证据见下表和
+「闭合记录」；P3 仍为可选，不要与 P2 混在同一提交。
+本文同时保留工单与修复记录：每项的状态/证据层级已回填，复核文档 §8「仍未校正」中
+被本轮修掉的条目也已标记。
 
 复核结论已经明确：`b617dc47` 的实现方向正确，**不改变任何 gate 结论**，但 `last_snapshot` 修复目前只有人工验收兜着，且新增定位字段缺少空白校验。
 
@@ -58,8 +60,61 @@
 
 | 项 | 状态 | 证据层级 | 备注 |
 |---|---|---|---|
-| F1 重跑真实引擎验收 | 未开始 | — | 需记录新证据路径与时间戳 |
-| F1 driver 入仓 `scripts/cef/` | 未开始 | — | 含 docstring 修正 |
-| F1 记录路径自动化回归 | 未开始 | — | 收敛两处 `insert` |
-| F2 空白定位符校验 | 未开始 | — | 四个字段 + 集成测试 |
-| F3 跨工具守卫测试与文档 | 未开始 | — | 6 个工具 |
+| F1 重跑真实引擎验收 | 已完成 | 真实引擎 23/23 | 2026-11-30T08:17:51Z–08:18:04Z，干净提交 `558eadc9`；证据 `/private/tmp/dozer-v2-locators-state-evidence/results.json` |
+| F1 driver 入仓 `scripts/cef/` | 已完成 | 脚本 + 元数据 | `scripts/cef/run-v2-locators-acceptance.py`；docstring 已改；记录 bundle 二进制 mtime/SHA-256 且拒绝旧于源码的二进制 |
+| F1 记录路径自动化回归 | 已完成 | 单测 1 项 | `complete_native_observation()` 收敛两处写入；`completing_an_observation_records_the_snapshot_for_later_refs`；`browser_native` 25/25 |
+| F2 空白定位符校验 | 已完成 | 集成测试 1 项（5 个字段） | `css`/`role`/`name`/`label`/`locator_text` 在派发前 `-32602`；`blank_locator_fields_are_rejected_before_dispatch` |
+| F3 跨工具守卫测试与文档 | 已完成 | 集成测试 1 项（7 个工具入口 / 6 条共用路径） | `every_v2_tool_rejects_half_a_target_pair`；click/fill 共用 `input_target`，其余 5 个工具直接走 `resolve_v2_target` |
+
+## 闭合记录（2026-11-30）
+
+修复提交：`558eadc9`「fix(browser): harden v2 locator validation and snapshot recording」。
+提交前工作树干净；下面的真实引擎运行直接以该提交构建的 bundle 二进制执行。
+
+### F1 证据链
+
+- 驱动脚本已入仓：`scripts/cef/run-v2-locators-acceptance.py`。它启动隔离
+  `dozerd` + 真实 CEF `dozer` GUI + 本地 fixture server，通过 bundle 内
+  `dozer-mcp serve` 的 stdio 调 MCP；清理只删隔离 state/home/fixtures，保留 evidence。
+- 脚本在运行前检查 `dozer`/`dozer-mcp` 的 mtime 不早于
+  `crates/dozer-app/src/browser_native/cef.rs` / `crates/dozer-mcp/src/server.rs`，
+  不满足时退出（`ALLOW_STALE_BINARY=1` 仅用于显式审计）。`results.json` 同时记录二进制
+  mtime、SHA-256、源码路径、`git_commit`、`git_dirty` 与起止时间。
+- 本次运行：
+  - `git_commit=558eadc93c875bfcdcc4b63777adf2e610b431de`，`git_dirty=false`
+  - `started_at=2026-11-30T08:17:51+00:00`，`finished_at=2026-11-30T08:18:04+00:00`
+  - `dozer` mtime `2026-11-30T16:17:24+08:00`，SHA-256 前缀 `0c4cdf1a3a1fc328`
+  - `dozer-mcp` mtime `2026-11-30T16:17:24+08:00`，SHA-256 前缀 `659d6ccd39228a2b`
+  - `binaries_newer_than_sources` 两项均为 true；`23/23` 全绿
+  - 证据：`/private/tmp/dozer-v2-locators-state-evidence/results.json`
+- 记录路径回归：两处完成分支都改为调用 `complete_native_observation()`，函数内唯一一处写
+  `last_snapshot`；新增单测 `completing_an_observation_records_the_snapshot_for_later_refs`
+  覆盖写入、结果 observation 与第二次观察替换 scope。`cargo test -p dozer-app --features
+  cef-browser --bin dozer browser_native` = **25 passed**。AX 派发失败分支本身仍未构造出
+  `send_devtools` 失败，但它现在只调用同一个已测函数，不再有第二份写入逻辑。
+
+### F2 空白定位符
+
+`input_locator()` 在计数前对 `css`/`role`/`name`/`label`/`locator_text` 做 trim 非空校验；
+空串或纯空白返回 `-32602`，文案为 `<field> must not be empty or whitespace`。集成测试
+`blank_locator_fields_are_rejected_before_dispatch` 覆盖五个字段，并断言
+`take_pending_browser_v2` 为空。
+
+### F3 共用守卫的影响面
+
+守卫仍在共用的 `resolve_v2_target()`，因此同时约束
+observe/screenshot/diagnostics/frames/upload 与非 ref 的 click/fill。新增集成测试
+`every_v2_tool_rejects_half_a_target_pair`，逐一断言 7 个入口（observe、screenshot、
+diagnostics、frames、upload、click、fill）在只给 `target_id` 或只给 `generation` 时返回同一
+`-32602`，且没有请求进入队列。§17 与计划注记已补「全部 6 个 v2 工具」的作用范围。
+
+### 本轮完整测试
+
+- `cargo test -p dozer-mcp`：全绿；`tests/browser_v2_input.rs` **5/5**
+- `cargo test -p dozer-app --features cef-browser`：**1157 passed / 2 ignored**
+- `cargo test -p dozer-app --features cef-browser --bin dozer browser_native`：**25 passed**
+- `cargo fmt --check -p dozer-mcp`：干净；`cef.rs` 单独 `rustfmt --check`：干净
+- `scripts/check-host-deps.sh`：ok
+- 真实引擎：**23/23**（见上）
+
+P3 未做；未触碰任何 checkbox、gate 结论或 B01–B12 矩阵。

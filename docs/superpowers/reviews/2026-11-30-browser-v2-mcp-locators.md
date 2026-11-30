@@ -250,12 +250,15 @@ observe/screenshot/diagnostics/frames/upload；此前半对 target 会静默落�
   `last_snapshot` 修复而言两个都不成立：没有单测（§3a），真实引擎证据早于最终源码（§3b）。
   已按分别标注改写，并加上指向本文件 §3 的链接。未改动任何 checkbox、gate 结论与
   B01–B12 矩阵。
-- **仍未校正（本轮按最小范围只动了计划）**：
-  [§17](2026-11-20-browser-v2-observe-bridge.md) 的「测试」小节把 `browser_native` **24/24**
-  与 `last_snapshot` 修复并列陈述，容易被读成后者被这 24 项覆盖；本轮确认这 24 项没有一项构造
-  `CefBackend`。同时 §17 与计划那条注记都只描述 click/fill，未写成对守卫位于共用的
-  `resolve_v2_target`（§5），也未提 `click_count`/`button` 未暴露（§6）。建议在重跑验收、
-  闭合 §3 时一并补上。
+- **已校正（修复轮，2026-11-30）**：
+  [§17](2026-11-20-browser-v2-observe-bridge.md) 的「测试」小节不再把 `browser_native` 的
+  数量与 `last_snapshot` 修复混在一起：记录路径现在有专门单测
+  `completing_an_observation_records_the_snapshot_for_later_refs`（`browser_native` 25/25），
+  真实引擎证据已改为干净提交 `558eadc9` 的重跑结果（23/23，驱动入仓
+  `scripts/cef/run-v2-locators-acceptance.py`）。§17 与计划注记都补上了「守卫位于共用
+  `resolve_v2_target`，因此同样约束 observe/screenshot/diagnostics/frames/upload」以及
+  `click_count`/`button` 未暴露（§6）。原工单的 P2 闭合记录见
+  [修复工单](2026-11-30-browser-v2-mcp-locators-fixes.md)。
 - 两处「不改变 gate 结论 / 未勾选 checkbox」的声明本轮核对为真：`git show b617dc47` 未触及
   任何 checkbox 与 B01–B12 矩阵，T5/T7 仍标未完成。
 

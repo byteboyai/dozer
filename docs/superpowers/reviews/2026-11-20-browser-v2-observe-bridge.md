@@ -324,23 +324,35 @@ operation 的缓存结果仍可查询；GUI 重启后页面/cookie 恢复与多�
   （`finish_native_ax`）只返回带 snapshot id 的 refs，却没有把该 snapshot 写入
   `last_snapshot`；旧的 legacy `observe_v2` 桥在 `finish_v2_ax` 里才写。因此从
   `browser_v2_observe` 拿到 ref 后立即 click/fill 一律返回 `failed/stale_document`。
-  已在 `finish_native_ax` 与“AX 请求派发失败”的降级分支补写 `last_snapshot`，与 legacy 路径
-  语义一致；重新 observe 后旧 ref 继续按设计失效。
+  修复把两处完成分支收敛到 `complete_native_observation()`，函数内唯一一处写
+  `last_snapshot`；重新 observe 后旧 ref 继续按设计失效。
 - **测试**：
-  - MCP/daemon 集成测试新增 `crates/dozer-mcp/tests/browser_v2_input.rs`（3 项）：ref 自带
-    target、role/label/text 映射、混合/缺失/半个 target/不匹配 target/iframe ref 在派发前
-    拒绝且不留下排队命令。
+  - `crates/dozer-mcp/tests/browser_v2_input.rs` **5 项集成测试**：ref 自带 target、
+    role/label/text 映射、混合/缺失/不匹配 target/iframe ref 在派发前拒绝、
+    `css`/`role`/`name`/`label`/`locator_text` 五个空串字段拒绝，以及
+    observe/screenshot/diagnostics/frames/upload/click/fill 七个入口的半 target 拒绝。
+    所有拒绝路径都断言没有请求进入 `take_pending_browser_v2`。
+  - `last_snapshot` 记录路径新增单测
+    `completing_an_observation_records_the_snapshot_for_later_refs`：
+    `cargo test -p dozer-app --features cef-browser --bin dozer browser_native` = **25/25**。
+    AX 派发失败的降级分支本身仍未构造 `send_devtools` 失败，但它现在只调用同一个已测函数。
   - `tools_list_golden.json` 因 click/fill 参数 schema 变化按既有 `UPDATE_GOLDEN=1` 流程
-    更新；`cargo test -p dozer-mcp` 全绿，`cargo test -p dozer-app --features cef-browser
-    --bin dozer browser_native` 24/24。
-  - 隔离真实 CEF 实例 **23/23**（0.5.381 bundle，替换为当前 HEAD 构建的 debug `dozer`/
-    `dozer-mcp`；脚本 `/private/tmp/dozer_v2_locators_acceptance.py`，证据
-    `/private/tmp/dozer-locators-evidence/results.json`）：element-ref click 只触发一次、
-    element-ref fill（input 与 contenteditable）、role/name、label、text locator 都到达页面；
-    重新 observe 后旧 ref 为 `stale_document` 且副作用计数不增加；错配 target pair 与 iframe
-    ref 为 MCP `-32602`；重复 name 的 role 定位为 `ambiguous_target`；跨源 `data:` frame 仍
-    被 frame 列表显式列出而不是静默消失。
+    更新；`cargo test -p dozer-mcp` 全绿，`cargo test -p dozer-app --features cef-browser`
+    = **1157 passed / 2 ignored**。
+  - 隔离真实 CEF 实例 **23/23**，运行在干净提交 `558eadc9` 的构建上：
+    `started_at=2026-11-30T08:17:51+00:00`、`finished_at=08:18:04+00:00`，
+    `git_dirty=false`，`dozer`/`dozer-mcp` 均构建于 16:17:24（+08:00）且 mtime 晚于源码。
+    驱动已入仓 `scripts/cef/run-v2-locators-acceptance.py`，证据
+    `/private/tmp/dozer-v2-locators-state-evidence/results.json`。检查内容：element-ref click
+    只触发一次、element-ref fill（input 与 contenteditable）、role/name、label、text locator
+    都到达页面；重新 observe 后旧 ref 为 `stale_document` 且副作用计数不增加；错配 target
+    pair 与 iframe ref 为 MCP `-32602`；重复 name 的 role 定位为 `ambiguous_target`；跨源
+    `data:` frame 仍被 frame 列表显式列出而不是静默消失。
+- **共用守卫的影响面**：`target_id`/`generation` 成对校验位于 `resolve_v2_target()`，因此
+  不只 click/fill，observe、screenshot、diagnostics、frames、upload 也一起从“半对 target
+  静默回落 active tab”改为 `-32602`。这是 fail-closed 改进；上列集成测试逐一覆盖 7 个入口。
 - **未做/未验**：ref 仍限主 frame（iframe 内 ref 未接）；`type`/`press_key`/`hover`/`drag`/
-  `check`/`select_option`/`scroll` 仍未暴露为 MCP 工具；role/name 走页面内 role 映射，不是
-  完整 AX locator；ref 的 detach/replace 只有脚本的 `isConnected` 检查与单测，缺真实引擎的
-  DOM 替换竞态；“重新 observe 后旧 ref 失效”是设计行为，agent 每次写后仍应重新观察。
+  `check`/`select_option`/`scroll` 仍未暴露为 MCP 工具；`browser_v2_click` 的
+  `click_count`/`button` 仍硬编码为单击左键；role/name 走页面内 role 映射，不是完整 AX
+  locator；ref 的 detach/replace 只有脚本的 `isConnected` 检查与单测，缺真实引擎的 DOM
+  替换竞态；“重新 observe 后旧 ref 失效”是设计行为，agent 每次写后仍应重新观察。
