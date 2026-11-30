@@ -335,6 +335,9 @@ Global/项目 A/B 的 storage 隔离（只有 T3 fixture 证据）；降级/回�
 仍是 `cookie:none`。因此本轮**不把“持久 Cookie 跨重启”记为通过**，B12 继续保持「部分」，
 需单独复查是 0.5.374→0.5.381 的回归、profile/退出顺序问题，还是旧证据的测量问题。
 当前脚本只断言 localStorage/IndexedDB 跨重启，以及 Cookie 的同会话隔离。
+另用从 `/Applications` 复制的 0.5.381 signed bundle 复跑（`ALLOW_STALE_BINARY=1`，
+证据 `/private/tmp/dozer-b12-signed-evidence/results.json`）也得到 `cookie:none`；该次的
+fresh-profile 一项因页面未加载失败，只作为 Cookie 诊断，不作为 21/21 证据。
 
 **仍未验：** 关闭/重开 tab 的未提交表单/滚动（重开是新导航，预期不保留，未作为通过项）；
 GUI 内切项目/隐藏面板 park；Global scope 的行为隔离；降级/回滚、按 scope 清理 UI、真实
