@@ -87,6 +87,8 @@
   - `dozer-mcp` mtime `2026-11-30T16:17:24+08:00`，SHA-256 前缀 `659d6ccd39228a2b`
   - `binaries_newer_than_sources` 两项均为 true；`23/23` 全绿
   - 证据：`/private/tmp/dozer-v2-locators-state-evidence/results.json`
+    （该路径在 P3 重跑时被覆盖；P2 的 commit/时间戳/哈希以本段记录为准，可用
+    `git checkout 558eadc9` + 同一脚本复跑）
 - 记录路径回归：两处完成分支都改为调用 `complete_native_observation()`，函数内唯一一处写
   `last_snapshot`；新增单测 `completing_an_observation_records_the_snapshot_for_later_refs`
   覆盖写入、结果 observation 与第二次观察替换 scope。`cargo test -p dozer-app --features
@@ -130,5 +132,8 @@ P3 未做；未触碰任何 checkbox、gate 结论或 B01–B12 矩阵。
 | `click_count`/`button` 硬编码 | 未实现双击/右键；在 `browser_v2_click` 描述与 §17/计划注记写明只支持单击左键 | `tools_list_golden.json`、§17、计划 2026-11-30 条 |
 | AX 派发降级分支静默 | `Err(_)` 改为记录 `CEF v2 AX dispatch failed, returning observation without AX: {error}` 的 debug 日志；仍未写入 `diagnostics` 环形缓冲 | 代码审阅；无真实引擎 AX 失败 fixture |
 
-P3 未改变任何勾选框、gate 或 B01–B12 矩阵。真实引擎 23/23 仍是 P2 修复提交 `558eadc9`
-上的证据；P3 只改了 MCP 参数文档、`exact` 拒绝语义与一条 debug 日志，未重跑 GUI 验收。
+P3 未改变任何勾选框、gate 或 B01–B12 矩阵。P3 提交 `21893ac8` 上重跑了同一真实引擎验收：
+`23/23` 全绿，`started_at=2026-11-30T08:44:28+00:00`、`finished_at=08:45:08+00:00`，
+`git_dirty=false`，`binaries_newer_than_sources` 两项为 true；证据仍是
+`/private/tmp/dozer-v2-locators-state-evidence/results.json`（内容已更新为 P3 运行）。
+因此该路径当前对应 `21893ac8`，P2 的运行元数据见「F1 证据链」段。
