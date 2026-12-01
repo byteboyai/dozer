@@ -27,6 +27,8 @@ Usage
 Environment overrides: ``DOZER_APP``, ``DOZER_B12_STATE`` (state root;
 home/fixtures/evidence derive from it), ``DOZER_B12_EVIDENCE``,
 ``ALLOW_STALE_BINARY=1``, ``KEEP=1`` (leave the isolated state for inspection).
+``DOZER_B12_APP_ARGS`` passes extra CEF/Chromium switches (for example
+``--use-mock-keychain``) to the GUI process for a Cookie-encryption diagnostic.
 """
 
 import datetime
@@ -474,8 +476,14 @@ def launch_gui(binaries, active):
     write_config(active)
     env = dict(os.environ, DOZER_STATE_DIR=str(STATE), HOME=str(HOME_DIR))
     before = log_state()
+    # CEF uses the host Keychain for cookie encryption. Ad-hoc/isolated bundles
+    # report "Encryption is not available" and silently drop persistent
+    # cookies; the mock password store isolates the profile-level cookie test
+    # from that environment limitation. Set DOZER_B12_APP_ARGS="" to audit the
+    # real Keychain path instead.
+    extra = os.environ.get("DOZER_B12_APP_ARGS", "--use-mock-keychain").split()
     gui = subprocess.Popen(
-        [str(binaries["dozer"])],
+        [str(binaries["dozer"]), *extra],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -887,7 +895,7 @@ def main():
         navigate_ready(mcp2, 0, storage_read)
         fresh = await_text(mcp2, "ls:none")
         check("project 2 starts with a fresh profile",
-              "ls:none" in fresh and "idb:none" in fresh,
+              "ls:none" in fresh and "cookie:none" in fresh and "idb:none" in fresh,
               fresh[:300])
         navigate_ready(mcp2, 0, storage_set_b)
         text_b = await_text(mcp2, "ls:B")
@@ -905,6 +913,8 @@ def main():
         check("project 1 survives a restart and is not contaminated by B",
               "ls:A" in back_a and "ls:B" not in back_a and "idb:A" in back_a,
               back_a[:300])
+        check("project 1 cookie survives the restart and is not B",
+              "cookie:A" in back_a and "cookie:B" not in back_a, back_a[:300])
 
         stop_gui(gui, mcp1)
         mcp1 = None
@@ -915,6 +925,8 @@ def main():
         check("project 2 survives a restart and is not contaminated by A",
               "ls:B" in back_b and "ls:A" not in back_b and "idb:B" in back_b,
               back_b[:300])
+        check("project 2 cookie survives the restart and is not A",
+              "cookie:B" in back_b and "cookie:A" not in back_b, back_b[:300])
 
         profile1 = STATE / "browser/cef/profiles/project-p1"
         profile2 = STATE / "browser/cef/profiles/project-p2"
