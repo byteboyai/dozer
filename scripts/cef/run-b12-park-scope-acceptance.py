@@ -27,8 +27,9 @@ Usage
 Environment overrides: ``DOZER_APP``, ``DOZER_B12_STATE`` (state root;
 home/fixtures/evidence derive from it), ``DOZER_B12_EVIDENCE``,
 ``ALLOW_STALE_BINARY=1``, ``KEEP=1`` (leave the isolated state for inspection).
-``DOZER_B12_APP_ARGS`` passes extra CEF/Chromium switches (for example
-``--use-mock-keychain``) to the GUI process for a Cookie-encryption diagnostic.
+``DOZER_B12_APP_ARGS`` passes extra CEF/Chromium switches to the GUI. It
+defaults to ``--use-mock-keychain`` because ad-hoc/isolated bundles otherwise
+drop persistent cookies; set it to the empty string to audit the real Keychain.
 """
 
 import datetime
