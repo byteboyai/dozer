@@ -165,6 +165,12 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   （`started_at=2026-12-01T02:04:59Z`，`git_dirty=false`）。GUI 内切项目/隐藏面板 park、
   Global scope、关闭/重开 tab（新导航）、降级/回滚与 scope 清理 UI 仍未验。
 
+- **2026-12-01 0.5.382 ad-hoc 构建并安装**：`DOZER_CEF=1 scripts/build-macos-app.sh
+  release` 自动 bump 到 `0.5.382`（CFBundleVersion `412`），通过 i18n/资源检查，release
+  配置含 CEF Framework 与五类 helper，ad-hoc 签名；已替换
+  `/Applications/Dozer AI Coder.app` 并启动，日志确认 `version="0.5.382"`。未公证、未打
+  tag、未推送；G4 的正式签名状态不变，T9/T10 仍未完成。
+
 普通桌面终端可运行已准备的隔离验收包：
 
 ```bash
