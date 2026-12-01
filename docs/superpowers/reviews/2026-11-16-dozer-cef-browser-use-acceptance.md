@@ -311,9 +311,9 @@ Global/项目 A/B 的 storage 隔离（只有 T3 fixture 证据）；降级/回�
 ## 2026-11-30：B12 tab park/unpark 与项目 A/B 隔离（21/21）
 
 驱动已入仓：`scripts/cef/run-b12-park-scope-acceptance.py`。运行在干净提交
-`2dfd86f6` 的 bundle 上（`dozer`/`dozer-mcp` 构建于 16:44:25–26 +08:00），
+`02b24549` 的 bundle 上（`dozer`/`dozer-mcp` 构建于 11-30 16:44:25–26 +08:00），
 `git_dirty=false`，`binaries_newer_than_sources` 两项为 true；
-`started_at=2026-11-30T12:48:19+00:00`、`finished_at=12:49:47+00:00`。
+`started_at=2026-12-01T01:58:34+00:00`、`finished_at=01:59:33+00:00`。
 证据：`/private/tmp/dozer-b12-park-scope-state-evidence/results.json`。
 
 **21/21**：
@@ -338,6 +338,10 @@ Global/项目 A/B 的 storage 隔离（只有 T3 fixture 证据）；降级/回�
 另用从 `/Applications` 复制的 0.5.381 signed bundle 复跑（`ALLOW_STALE_BINARY=1`，
 证据 `/private/tmp/dozer-b12-signed-evidence/results.json`）也得到 `cookie:none`；该次的
 fresh-profile 一项因页面未加载失败，只作为 Cookie 诊断，不作为 21/21 证据。
+隔离实例的 `logs/dozer-cef.log` 同时出现
+`ERROR ... Encryption is not available`（`password_manager/login_database`），指向
+OSCrypt/Keychain 不可用；测试包是 ad-hoc 签名，因此这可能是测试环境限制而非产品回归，
+需要在可访问 Keychain 的正式签名包上复测后才能定性。
 
 **仍未验：** 关闭/重开 tab 的未提交表单/滚动（重开是新导航，预期不保留，未作为通过项）；
 GUI 内切项目/隐藏面板 park；Global scope 的行为隔离；降级/回滚、按 scope 清理 UI、真实

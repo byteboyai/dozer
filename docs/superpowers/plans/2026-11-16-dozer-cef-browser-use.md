@@ -151,15 +151,17 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   取消、原生选择器、真实站点仍未验，B09 仍为「部分」。
 
 - **2026-11-30 B12 tab park/unpark 与项目 A/B 隔离（T3/T8 切片，不改变 gate 结论）**：
-  新增并提交 `scripts/cef/run-b12-park-scope-acceptance.py`。干净提交 `2dfd86f6` 上
+  新增并提交 `scripts/cef/run-b12-park-scope-acceptance.py`。干净提交 `02b24549` 上
   **21/21**：填表+滚动后开第二 tab、切走/切回两轮，未提交值、scroll、target/document
   不变，关第二 tab 不影响 tab 0；项目 1 的 A 与项目 2 的 B 在 localStorage/IndexedDB
   上跨重启互不可见，profile 目录分离。**持久 Cookie 跨 GUI 重启复现为 `cookie:none`**
   （同会话内可设置/读取，`profiles/project-pN/Cookies` 无行），与 2026-11-27 的 11/11
   冲突，已用 AppKit graceful quit 与 `/Applications` 复制出的 signed 0.5.381 bundle 复跑，
-  结果相同；不据此把 Cookie 跨重启记为通过，B12 保持「部分」。
+  结果相同；`dozer-cef.log` 同时报 `Encryption is not available`（OSCrypt/Keychain），
+  ad-hoc 测试包可能因此限制 Cookie 加密落盘。不据此把 Cookie 跨重启记为通过，B12 保持
+  「部分」，需在可访问 Keychain 的正式签名包上复测定性。
   证据 `/private/tmp/dozer-b12-park-scope-state-evidence/results.json`
-  （`started_at=2026-11-30T12:48:19Z`，`git_dirty=false`）。GUI 内切项目/隐藏面板 park、
+  （`started_at=2026-12-01T01:58:34Z`，`git_dirty=false`）。GUI 内切项目/隐藏面板 park、
   Global scope、关闭/重开 tab（新导航）、降级/回滚与 scope 清理 UI 仍未验。
 
 普通桌面终端可运行已准备的隔离验收包：
