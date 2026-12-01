@@ -523,8 +523,9 @@ Cookie 结论冲突，需单独复查；关闭/重开 tab（新导航）预期�
 项目/隐藏面板、降级/回滚与 scope 清理 UI 仍未验。详见 T8 验收的「2026-11-27：B12」与
 「2026-11-30：B12」两节。
 
-**2026-11-27 下一步（2026-11-30 更新）：** B12 的持久 Cookie 跨重启复查（0.5.381 反向
-证据）、GUI 内切项目/隐藏面板与 Global scope、B09 的原生文件选择器/真实站点/面板 UI；
+**2026-11-27 下一步（2026-11-30 更新）：** B12 的持久 Cookie 跨重启复查（需可访问
+Keychain 的签名环境；隔离实例 CEF 报 `Encryption is not available`）、GUI 内切项目/
+隐藏面板与 Global scope、B09 的原生文件选择器/真实站点/面板 UI；
 B12 tab park/unpark 与项目 A/B 的 localStorage/IndexedDB 隔离、B07 element/iframe 与
 导航中截图、B09 进行中 cancel 已完成。OOPIF 等 CEF 支持 flat session 后再接。
 
