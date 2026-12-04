@@ -30,6 +30,8 @@ home/fixtures/evidence derive from it), ``DOZER_B12_EVIDENCE``,
 ``DOZER_B12_APP_ARGS`` passes extra CEF/Chromium switches to the GUI. It
 defaults to ``--use-mock-keychain`` because ad-hoc/isolated bundles otherwise
 drop persistent cookies; set it to the empty string to audit the real Keychain.
+``DOZER_B12_EXIT=sigterm`` restarts through SIGTERM instead of the default
+AppKit graceful quit; it exists only to retest the 2026-11-27 cookie result.
 """
 
 import datetime
@@ -421,30 +423,41 @@ def stop_gui(gui, mcp):
     if mcp is not None:
         mcp.close()
     if gui is not None:
-        # SIGTERM bypasses winit's `exiting`, so CEF does not flush its cookie
-        # store. Ask the specific process to terminate through AppKit instead;
-        # this is the same graceful path as Cmd+Q and does not touch the
-        # installed app.
-        quit_script = STATE / "graceful-quit.swift"
-        quit_script.write_text(GRACEFUL_QUIT)
-        try:
-            subprocess.run(
-                ["swift", str(quit_script), str(gui.pid)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=30,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        try:
-            gui.wait(timeout=20)
-        except subprocess.TimeoutExpired:
+        if os.environ.get("DOZER_B12_EXIT") == "sigterm":
+            # Reproduction knob for the 2026-11-27 persistence run: SIGTERM
+            # bypasses winit's `exiting`, so CEF does not flush its cookie store.
+            # Keep the default graceful path below; this mode exists only to
+            # retest whether the exit method explains that run's cookie result.
             gui.terminate()
             try:
-                gui.wait(timeout=10)
+                gui.wait(timeout=20)
             except subprocess.TimeoutExpired:
                 gui.kill()
+        else:
+            # SIGTERM bypasses winit's `exiting`, so CEF does not flush its cookie
+            # store. Ask the specific process to terminate through AppKit instead;
+            # this is the same graceful path as Cmd+Q and does not touch the
+            # installed app.
+            quit_script = STATE / "graceful-quit.swift"
+            quit_script.write_text(GRACEFUL_QUIT)
+            try:
+                subprocess.run(
+                    ["swift", str(quit_script), str(gui.pid)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=30,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            try:
+                gui.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                gui.terminate()
+                try:
+                    gui.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    gui.kill()
     # Let a daemon owned by the old GUI either exit or settle before the next
     # launch; the next connection retries below.
     time.sleep(1)
@@ -632,6 +645,7 @@ def main():
         "  const set = new URLSearchParams(location.search).get('set');"
         "  if (set) {"
         "    localStorage.setItem('b12_scope', set);"
+        "    document.cookie = 'b12_js=' + set + '; max-age=86400; path=/';"
         "    await new Promise((resolve, reject) => {"
         "      const req = indexedDB.open('b12', 1);"
         "      req.onupgradeneeded = () => req.result.createObjectStore('kv');"
@@ -646,6 +660,7 @@ def main():
         "  }"
         "  const ls = localStorage.getItem('b12_scope') || 'none';"
         "  const ck = (document.cookie.match(/(?:^|; )b12_scope=([^;]*)/) || [])[1] || 'none';"
+        "  const jsck = (document.cookie.match(/(?:^|; )b12_js=([^;]*)/) || [])[1] || 'none';"
         "  const idb = await new Promise((resolve) => {"
         "    const req = indexedDB.open('b12', 1);"
         "    req.onupgradeneeded = () => req.result.createObjectStore('kv');"
@@ -658,7 +673,7 @@ def main():
         "    req.onerror = () => resolve('error');"
         "  });"
         "  document.getElementById('out').textContent ="
-        "    'ls:' + ls + ';cookie:' + ck + ';idb:' + idb;"
+        "    'ls:' + ls + ';cookie:' + ck + ';jsck:' + jsck + ';idb:' + idb;"
         "})();"
         "</script></body></html>"
     )
@@ -884,9 +899,9 @@ def main():
         navigate_ready(mcp1, 0, storage_set_a)
         text_a = await_text(mcp1, "ls:A")
         check("project 1 stores localStorage/IndexedDB/cookie",
-              "ls:A" in text_a and "cookie:A" in text_a and "idb:A" in text_a,
-              text_a[:300])
-        # Give CEF's cookie store a moment to flush before SIGTERM.
+              "ls:A" in text_a and "cookie:A" in text_a and "jsck:A" in text_a
+              and "idb:A" in text_a, text_a[:300])
+        # Give CEF's cookie store a moment to flush before stopping the GUI.
         time.sleep(5)
 
         stop_gui(gui, mcp1)
@@ -896,13 +911,13 @@ def main():
         navigate_ready(mcp2, 0, storage_read)
         fresh = await_text(mcp2, "ls:none")
         check("project 2 starts with a fresh profile",
-              "ls:none" in fresh and "cookie:none" in fresh and "idb:none" in fresh,
-              fresh[:300])
+              "ls:none" in fresh and "cookie:none" in fresh
+              and "jsck:none" in fresh and "idb:none" in fresh, fresh[:300])
         navigate_ready(mcp2, 0, storage_set_b)
         text_b = await_text(mcp2, "ls:B")
         check("project 2 stores its own localStorage/IndexedDB/cookie",
-              "ls:B" in text_b and "cookie:B" in text_b and "idb:B" in text_b,
-              text_b[:300])
+              "ls:B" in text_b and "cookie:B" in text_b and "jsck:B" in text_b
+              and "idb:B" in text_b, text_b[:300])
         time.sleep(5)
 
         stop_gui(gui, mcp2)
@@ -915,7 +930,8 @@ def main():
               "ls:A" in back_a and "ls:B" not in back_a and "idb:A" in back_a,
               back_a[:300])
         check("project 1 cookie survives the restart and is not B",
-              "cookie:A" in back_a and "cookie:B" not in back_a, back_a[:300])
+              "cookie:A" in back_a and "jsck:A" in back_a
+              and "cookie:B" not in back_a and "jsck:B" not in back_a, back_a[:300])
 
         stop_gui(gui, mcp1)
         mcp1 = None
@@ -927,7 +943,8 @@ def main():
               "ls:B" in back_b and "ls:A" not in back_b and "idb:B" in back_b,
               back_b[:300])
         check("project 2 cookie survives the restart and is not A",
-              "cookie:B" in back_b and "cookie:A" not in back_b, back_b[:300])
+              "cookie:B" in back_b and "jsck:B" in back_b
+              and "cookie:A" not in back_b and "jsck:A" not in back_b, back_b[:300])
 
         profile1 = STATE / "browser/cef/profiles/project-p1"
         profile2 = STATE / "browser/cef/profiles/project-p2"
@@ -956,6 +973,8 @@ def main():
         "binaries": meta,
         "sources": {name: str(path) for name, path in sources.items()},
         "binaries_newer_than_sources": freshness,
+        "app_args": os.environ.get("DOZER_B12_APP_ARGS", "--use-mock-keychain"),
+        "exit_mode": os.environ.get("DOZER_B12_EXIT", "graceful"),
         "checks": checks,
         "passed": len(checks) - len(failed),
         "total": len(checks),
