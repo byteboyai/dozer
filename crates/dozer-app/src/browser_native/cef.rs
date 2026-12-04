@@ -937,13 +937,12 @@ impl CefBackend {
             // invoke the default close-host-window path. Failed teardown has an
             // explicit fatal outcome instead of continuing or ignoring it.
             if !runtime.targets().is_empty() || runtime.pending_creation() {
-                dozer_core::log_error!(
-                    super::LOG,
-                    "CEF shutdown failed: native surfaces did not close"
-                );
-                eprintln!(
-                    "CEF shutdown failed: native surfaces did not close; process exit required"
-                );
+                let message =
+                    "CEF shutdown failed: native surfaces did not close; process exit required";
+                dozer_core::log_error!(super::LOG, "{message}");
+                // Fatal exit path: mirror the log line to stderr so the failure is
+                // visible even when the log sink is already gone; then exit.
+                eprintln!("{message}"); // cli-output
                 std::mem::forget(runtime);
                 std::process::exit(70);
             }
@@ -957,7 +956,8 @@ impl CefBackend {
                 ),
                 Err(error) => {
                     dozer_core::log_error!(super::LOG, "CEF shutdown_error: {error}");
-                    eprintln!("CEF shutdown_error: {error}");
+                    // Fatal exit path: mirror to stderr before exiting.
+                    eprintln!("CEF shutdown_error: {error}"); // cli-output
                     std::process::exit(70);
                 }
             }

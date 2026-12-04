@@ -1150,7 +1150,9 @@ mod tests {
             &state
         ));
         // 内容区上沿(紧贴 chrome 下边):仍算内容。
-        assert!(point_in_browser_content(inside_x, y0, 1440.0, 900.0, &state));
+        assert!(point_in_browser_content(
+            inside_x, y0, 1440.0, 900.0, &state
+        ));
         // chrome 区(地址栏所在,内容区上沿之上):false。
         assert!(!point_in_browser_content(
             inside_x,

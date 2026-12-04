@@ -534,7 +534,9 @@ impl Runner {
                 // 据此区分交给哪个 webview 池(浏览器池 vs 预览池)。浏览器的
                 // 页签栏/地址栏是 iced chrome,不是 webview——点那里必须把
                 // 键盘焦点留给 iced,否则地址栏拿不到 ⌘V 粘贴/键入(见
-                // `point_in_browser_content` 的纵向判定)。
+                // `point_in_browser_content` 的纵向判定)。点 chrome 与点空白
+                // 列都表示"焦点留在 iced",只在此命名一次。
+                let iced_focus = || FocusIntent::Terminal;
                 let intent = match crate::webview_geometry::is_in_content_column(
                     logical_x, logical_w, &state,
                 ) {
@@ -543,11 +545,11 @@ impl Runner {
                             logical_x, logical_y, logical_w, logical_h, &state,
                         ) =>
                     {
-                        FocusIntent::Terminal
+                        iced_focus()
                     }
                     Some(PanelKind::Web) => FocusIntent::Browser,
                     Some(kind) => FocusIntent::Preview(kind),
-                    None => FocusIntent::Terminal,
+                    None => iced_focus(),
                 };
                 // 左键按下统一 blur 输入框。但若落点是"原生可编辑预览"
                 // 列,它的 `text_editor` 自己这一帧会 self-focus 出光标
