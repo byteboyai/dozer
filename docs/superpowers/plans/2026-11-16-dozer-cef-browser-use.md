@@ -5,9 +5,9 @@
 状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
 T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
 T3 部分完成（**2026-12-04 bisection 已撤回 B12「11/11」里的两项 Cookie 结论**：0.5.374 与
-0.5.382 在 no-mock 下跨 GUI 重启均为 `cookie:none`，退出方式、Cookie 来源（HTTP vs JS）与版本
-均已排除；mock 下 tab park/unpark 与项目 A/B 隔离 23/23；真实 Keychain 的 Cookie 跨重启仍需
-真实 `HOME` 或可访问 Keychain 的环境复测，详见下方 2026-12-04 节）；
+0.5.382 在 no-mock 下跨 GUI 重启均为 `cookie:none`，退出方式、Cookie 来源（HTTP vs JS）、
+版本与 bundle 路径均已排除；mock 下 tab park/unpark 与项目 A/B 隔离 23/23；真实 Keychain 的
+Cookie 跨重启仍需真实 `HOME` 或可访问 Keychain 的环境复测，详见下方 2026-12-04 节）；
 T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
 引擎输入已通；同源/跨源(同进程)/嵌套 frame 由 `FrameList` 真机 24/24 覆盖，depth-1 跨 frame
 click/fill 已通；**OOPIF 被 CEF 平台阻塞**，depth>1 输入、多数输入动作与条件等待未做）；
@@ -228,7 +228,7 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
      [scope/observe 修复记录](../reviews/2026-11-17-browser-scope-and-observe-fixes.md)
      2026-11-19 节：正式安装 App + 真实 Keychain，0.5.336 登录保持**通过**——指向 (b)。
      这会改变待办性质：复测所需的可能不是签名环境，而是一个真实 `HOME`。台账诚实拒绝把真实
-     Keychain 路径标为通过，这点保留。**2026-12-04**：仍是剩余项——本轮 5 次运行全部使用隔离
+     Keychain 路径标为通过，这点保留。**2026-12-04**：仍是剩余项——本轮 6 次运行全部使用隔离
      `HOME`，没有分离 ad-hoc 身份与 Keychain 可用性。
 
   4. **发版时门禁仍是红的**（0.5.382 已装入 `/Applications`）：`cargo fmt --check` 失败于
@@ -264,19 +264,19 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
      （release 验证构建不再自动 patch+1）。本轮 HEAD 0.5.382 dev bundle 用它重建并验签；
      `/Applications` 未替换。
   3. **B12 Cookie bisection 完成**（脚本 `e99e1208` 新增 `DOZER_B12_EXIT=sigterm|graceful`
-     与 HTTP/JS 双 Cookie 断言；干净树 `77cc4021`，5 次运行（C 为诊断轮，`git_dirty=true`），
+     与 HTTP/JS 双 Cookie 断言；干净树 `77cc4021`，6 次运行（C 为诊断轮，`git_dirty=true`），
      矩阵见 [T8 验收 2026-12-04 节](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)）：
      - 0.5.382 + mock = **23/23**；0.5.382 no-mock graceful = 21/23；0.5.382 no-mock
        SIGTERM = 21/23；**0.5.374（`1e016580` 独立重建）= 21/23**。三次失败都只是
        `cookie:none`/`jsck:none`，localStorage/IndexedDB 均保留。
-     - 因此**版本、退出方式、Cookie 来源都不是差异来源**；11/11 的两项 Cookie 结论
-       **撤回**（旧脚本未入仓、不可复现）。剩余变量是 Keychain 可用性（真实 `HOME` vs 隔离
-       `HOME`、ad-hoc 身份），仍未验。
-     - `/Applications` 0.5.382 用新脚本 + mock 重跑 = **23/23**，
-       `project 2 starts with a fresh profile` 通过；原 20/21 的 scope 推论在披露
-       `binaries_newer_than_sources.doze=false`（仅注释级源码差异、
+     - `/Applications` 0.5.382 用新脚本 + mock 重跑 = **23/23**，no-mock = 21/23（同样只有
+       Cookie 两项）；`project 2 starts with a fresh profile` 通过，原 20/21 的 scope 推论在
+       披露 `binaries_newer_than_sources.doze=false`（仅注释级源码差异、
        `ALLOW_STALE_BINARY=1`）后可重新成立。最新二进制另由干净 HEAD 构建的 dev bundle
        23/23 覆盖。
+     - 因此**版本、退出方式、Cookie 来源、bundle 路径都不是差异来源**；11/11 的两项 Cookie
+       结论**撤回**（旧脚本未入仓、不可复现）。剩余变量是 Keychain 可用性（真实 `HOME` vs
+       隔离 `HOME`、ad-hoc 身份），仍未验。
      - **硬教训（务必保留）**：首次重建 0.5.374 时把两个 checkout 指向同一个
        `CARGO_TARGET_DIR`，cargo 把新 checkout 的 `dozer-app`/`dozer-browser-use` 判成
        Fresh，产出了 `Info.plist=0.5.374` 但含 0.5.378 B07 字符串的**混合包**（靠
