@@ -1,14 +1,13 @@
 # Dozer 内嵌 CEF 与 Browser Use Implementation Plan
 
-日期：2026-11-16；状态复核：2026-12-03
+日期：2026-11-16；状态复核：2026-12-04
 
 状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
 T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
-T3 部分完成（**B12「持久化真机 11/11（0.5.374）」与「不加 mock 时 Cookie 跨重启为
-`cookie:none`」两条结论互斥，2026-12-03 复核未消解，且 11/11 的脚本未入仓已不可复现，
-详见下方 2026-12-03 节第 1 条**；2026-11-30 追加 tab park/unpark 与项目 A/B
-localStorage/IndexedDB/Cookie 隔离 23/23，使用 mock password store；真实 Keychain 的
-Cookie 跨重启仍需可访问 Keychain 的环境复测）；
+T3 部分完成（**2026-12-04 bisection 已撤回 B12「11/11」里的两项 Cookie 结论**：0.5.374 与
+0.5.382 在 no-mock 下跨 GUI 重启均为 `cookie:none`，退出方式、Cookie 来源（HTTP vs JS）与版本
+均已排除；mock 下 tab park/unpark 与项目 A/B 隔离 23/23；真实 Keychain 的 Cookie 跨重启仍需
+真实 `HOME` 或可访问 Keychain 的环境复测，详见下方 2026-12-04 节）；
 T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
 引擎输入已通；同源/跨源(同进程)/嵌套 frame 由 `FrameList` 真机 24/24 覆盖，depth-1 跨 frame
 click/fill 已通；**OOPIF 被 CEF 平台阻塞**，depth>1 输入、多数输入动作与条件等待未做）；
@@ -205,6 +204,8 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
      **动作**：补做 bisection 之前，B12 矩阵不得同时保留上述两句——要么撤回/限定 11/11 的
      Cookie 部分，要么按真实回归立项。`5893756e` 的「close the B12 cookie root cause」超出
      证据：已闭合的是「加 mock password store 测试能过」，不是「为什么不加 mock 会失败」。
+     **2026-12-04 已执行**：bisection 完成，11/11 的两项 Cookie 结论撤回；见下方
+     2026-12-04 节第 3 条。
 
   2. **被引用的 signed-bundle 诊断本身不合格**。
      `/private/tmp/dozer-b12-signed-evidence/results.json` 被用来论证「不是 profile/scope
@@ -217,6 +218,9 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
      （15/15、`git_dirty=false`、`newer=true/true`、commit 正是新增该脚本的 `22135743`）——
      纪律标准是存在且被遵守的，仅此份未达。
      **动作**：干净树 + 最新二进制重跑，披露通过数，再重新推导或撤掉该结论。
+     **2026-12-04 已重跑**：`/Applications` 0.5.382 + 新脚本 = **23/23**（干净树，披露
+     `binaries_newer_than_sources.doze=false` 为注释级源码差异、`ALLOW_STALE_BINARY=1`）；
+     原 20/21 的 scope 推论可重新成立，见下方 2026-12-04 节第 3 条。
 
   3. **归因混淆了两个独立变量**。「ad-hoc/隔离环境的 Keychain/OSCrypt 限制」把 (a) ad-hoc
      签名身份与 (b) 临时 `HOME`（无 login keychain）当成同一件事；signed-bundle 那次只换了包、
@@ -224,7 +228,8 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
      [scope/observe 修复记录](../reviews/2026-11-17-browser-scope-and-observe-fixes.md)
      2026-11-19 节：正式安装 App + 真实 Keychain，0.5.336 登录保持**通过**——指向 (b)。
      这会改变待办性质：复测所需的可能不是签名环境，而是一个真实 `HOME`。台账诚实拒绝把真实
-     Keychain 路径标为通过，这点保留。
+     Keychain 路径标为通过，这点保留。**2026-12-04**：仍是剩余项——本轮 5 次运行全部使用隔离
+     `HOME`，没有分离 ad-hoc 身份与 Keychain 可用性。
 
   4. **发版时门禁仍是红的**（0.5.382 已装入 `/Applications`）：`cargo fmt --check` 失败于
      `crates/dozer-app/src/webview_geometry.rs:1150`；`scripts/check-log-scope.sh` 报 3 处裸
@@ -235,12 +240,51 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
      披露并明确延后（分别归因 `a57762b3` / `6eb49ffc`），对那个切片是正确判断；但此后
      0.5.379→0.5.382 四个版本无人接手，而 fmt 那条是两行的机械修复。`fmt --check` 长期为红的
      仓库无法再拿 fmt 当新代码的门禁。
+     **2026-12-04 已修复**（`f479d6b1`）：三处门禁全绿，并顺带修掉
+     `check_panel_boundary.py` 里 `a57762b3` 引入的 R-FOCUS 基线 +1；见下方 2026-12-04 节
+     第 1 条。
 
   本轮值得保留的做法：B09 与 park-scope 两份证据的纪律（dirty 标记 +
   `binaries_newer_than_sources` + commit 对应）是范式；`stop_gui()` 里 SIGTERM 与 AppKit 的
   注释属于该写进代码的硬知识；台账行内直接标注「mock password store」、脚本留
   `DOZER_B12_APP_ARGS` 逃生口、拒绝把真实 Keychain 标为通过，都是诚实的；被冻结的
   `stale_snapshot`/`stale_document` 反置也未被顺手「修好」。
+
+- **2026-12-04 门禁修复与 B12 Cookie bisection（不改任何 gate 结论）**：
+
+  1. **发版门禁修绿**（`f479d6b1`）：`cargo fmt --check` 现在干净（`webview_geometry.rs`
+     测试调用的机械换行）；`scripts/check-log-scope.sh` 的 3 处裸 `eprintln!` 改为
+     `// cli-output`（CEF helper 子进程入口、CEF shutdown 失败退出路径；后者把日志与 stderr
+     收敛到同一个 `message` binding）；运行 `check_panel_boundary.py` 时发现 `a57762b3` 把
+     R-FOCUS-PRODUCT-KEYS 从 25 推到 26，改为「点浏览器 chrome 与点空白列」共用一个
+     `iced_focus` 闭包后回到基线 25。`check-i18n`、`check-host-deps`、`check-shared-deps`
+     同时为绿；`cargo test -p dozer-app --features cef-browser` = **1157 passed / 2 ignored**，
+     `browser_native` = **25/25**。
+  2. **可复现的 no-bump 构建**：`scripts/build-macos-app.sh` 新增 `DOZER_SKIP_BUMP=1`
+     （release 验证构建不再自动 patch+1）。本轮 HEAD 0.5.382 dev bundle 用它重建并验签；
+     `/Applications` 未替换。
+  3. **B12 Cookie bisection 完成**（脚本 `e99e1208` 新增 `DOZER_B12_EXIT=sigterm|graceful`
+     与 HTTP/JS 双 Cookie 断言；干净树 `77cc4021`，5 次运行（C 为诊断轮，`git_dirty=true`），
+     矩阵见 [T8 验收 2026-12-04 节](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)）：
+     - 0.5.382 + mock = **23/23**；0.5.382 no-mock graceful = 21/23；0.5.382 no-mock
+       SIGTERM = 21/23；**0.5.374（`1e016580` 独立重建）= 21/23**。三次失败都只是
+       `cookie:none`/`jsck:none`，localStorage/IndexedDB 均保留。
+     - 因此**版本、退出方式、Cookie 来源都不是差异来源**；11/11 的两项 Cookie 结论
+       **撤回**（旧脚本未入仓、不可复现）。剩余变量是 Keychain 可用性（真实 `HOME` vs 隔离
+       `HOME`、ad-hoc 身份），仍未验。
+     - `/Applications` 0.5.382 用新脚本 + mock 重跑 = **23/23**，
+       `project 2 starts with a fresh profile` 通过；原 20/21 的 scope 推论在披露
+       `binaries_newer_than_sources.doze=false`（仅注释级源码差异、
+       `ALLOW_STALE_BINARY=1`）后可重新成立。最新二进制另由干净 HEAD 构建的 dev bundle
+       23/23 覆盖。
+     - **硬教训（务必保留）**：首次重建 0.5.374 时把两个 checkout 指向同一个
+       `CARGO_TARGET_DIR`，cargo 把新 checkout 的 `dozer-app`/`dozer-browser-use` 判成
+       Fresh，产出了 `Info.plist=0.5.374` 但含 0.5.378 B07 字符串的**混合包**（靠
+       `strings` 校验才发现）。旧包必须在独立 target 目录构建并做产物特征校验；该次运行
+       （`/private/tmp/b12-374-nomock-evidence`，`git_dirty=true`）已作废，正式证据是
+       `/private/tmp/b12-374-nomock3-evidence/results.json`。
+  4. 本轮**未勾选任何 checkbox、未改 B01–B12 的通过状态、未 bump 产品版本、未发布 tag、
+     未替换 `/Applications`**；G1/G2/G3/G4 结论不变。
 
 普通桌面终端可运行已准备的隔离验收包：
 
@@ -593,14 +637,17 @@ v0.4.32 已提供 session 透传，但 dozer 现在不启用 auto-attach。depth
 **2026-11-27 B12：** 纯验证（0.5.374）本地 HTTP fixture：localStorage + IndexedDB + 持久
 Cookie 在关闭/重开 tab、GUI 进程重启、从另一路径启动复制后的 bundle 后都保留；`/reset`
 登出清 Cookie 但保留 localStorage/IndexedDB；profile 固定在
-`<state>/browser/cef/profiles/project-p1`，隔离实例 **11/11**。2026-11-30 追加
+`<state>/browser/cef/profiles/project-p1`，隔离实例 **11/11**（**2026-12-04 撤回其中两项持久
+Cookie 结论**：旧脚本未入仓、不可复现；新脚本在 0.5.374/0.5.382 no-mock 下跨 GUI 重启都是
+`cookie:none`，localStorage/IndexedDB 不受影响，见 2026-12-04 节与 T8 验收）。2026-11-30 追加
 tab park/unpark 与项目 A/B 隔离 **23/23**（`scripts/cef/run-b12-park-scope-acceptance.py`）：
 填表+滚动切 tab 两轮保持；项目 1 A / 项目 2 B 的 localStorage/IndexedDB/Cookie 跨重启
 互不可见。脚本默认 `--use-mock-keychain`；不加 mock 时 0.5.381 上 Cookie 跨重启为
-`cookie:none`，`dozer-cef.log` 报 `Encryption is not available`（OSCrypt/Keychain），
-属 ad-hoc/隔离环境限制；真实 Keychain 路径仍需签名环境复测。关闭/重开 tab（新导航）预期
-不保留，Global scope、GUI 内切项目/隐藏面板、降级/回滚与 scope 清理 UI 仍未验。详见 T8
-验收的「2026-11-27：B12」与「2026-11-30：B12」两节。
+`cookie:none`，`dozer-cef.log` 报 `Encryption is not available`（OSCrypt/Keychain）；
+「属 ad-hoc/隔离环境限制」的归因未成立（2026-12-03 复核撤回，2026-12-04 又排除了退出方式与
+Cookie 来源）。真实 Keychain 路径仍需真实 `HOME`/可访问 Keychain 的环境复测。关闭/重开 tab
+（新导航）预期不保留，Global scope、GUI 内切项目/隐藏面板、降级/回滚与 scope 清理 UI 仍未验。
+详见 T8 验收的「2026-11-27：B12」「2026-11-30：B12」与「2026-12-04：B12 Cookie bisection」三节。
 
 **2026-11-27 下一步（2026-11-30 更新）：** B12 的**真实 Keychain** Cookie 跨重启复测
 （mock password store 下 profile/Cookie 隔离已 23/23；隔离实例不加 mock 时 CEF 报

@@ -18,6 +18,15 @@
 > 另：0.5.382 发版时 `cargo fmt --check` 与 `scripts/check-log-scope.sh` 仍为红（既存问题，
 > 见 [v2 locators 复核](2026-11-30-browser-v2-mcp-locators.md) §7）。
 >
+> **2026-12-04 消解**：完成 0.5.374 × 0.5.382 的 Cookie bisection（干净树 `77cc4021`，5 次
+> 运行；脚本新增 `DOZER_B12_EXIT` 与 HTTP/JS 双 Cookie 断言）——**11/11 的两项持久 Cookie
+> 结论撤回**：0.5.374 与 0.5.382 在 no-mock 下跨 GUI 重启都是 `cookie:none`（21/23，只有
+> Cookie 两项失败），mock 下都是 23/23。退出方式（SIGTERM vs AppKit graceful quit）、
+> Cookie 来源（HTTP `Set-Cookie` vs 页面 JS）与版本均已排除；剩余变量是 Keychain 可用性
+> （隔离 `HOME`/ad-hoc 身份）。同一轮把 `cargo fmt --check`、`scripts/check-log-scope.sh`
+> 与 `scripts/audit/check_panel_boundary.py` 修绿。详见下文
+> 「2026-12-04：B12 Cookie bisection」。
+>
 > 构建：`0.5.381`（B09 进行中取消、B12 park/隔离）/ `0.5.378`（B07 element/导航截图）/ `0.5.374`
 > （B03 跨 frame 输入）/ `0.5.369`（B03 frame 树）/ `0.5.368`（B09 上传下载）/
 > `0.5.367`（B10 诊断）/
@@ -86,7 +95,7 @@
 | B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params`。**进行中 cancel 真机 15/15（0.5.381，2026-11-30）**：慢速 16 MiB 附件先到 `in_progress`/有字节，cancel 后异步进入 `canceled`、保留部分字节且不留下完整文件；页面仍可 observe，后续小下载仍完成，未知 id 与已完成 cancel 均干净失败 | 仍缺面板按钮/原生文件选择器/真实站点下载与人工 GUI；进行中 cancel 是 MCP 路径，不是用户点击面板取消；上传只支持主 frame CSS |
 | B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | 时间过滤、响应状态/耗时等请求摘要、面板 UI、真实站点与后台项目未验；`Log.entryAdded` 与 `Runtime.consoleAPICalled` 可能重复计入（未去重）；无人工 GUI |
 | B11 | ◐ 部分 | `AwaitingUser` 密码/CAPTCHA 只读探测；登录页 observe 不解锁；`UserTakingOver` + AppKit 真实输入监视 + 写命令取消/`user_interrupted`；面板 chip/交还按钮（视图级） | 真实人工输入密码/扫码/验证码后 agent 继续未验；系统 UI/文件选择器；面板按钮点击无 e2e；CAPTCHA 为启发式 |
-| B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留（**其中持久 Cookie 跨 GUI 重启与跨升级包路径两项，已被 2026-11-30 no-mock 轮的 `cookie:none` 否证，2026-12-03 复核判为待消解、不计为通过**）；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1`。**park/isolation 真机 23/23（0.5.381，2026-12-01，mock password store）**：填表+滚动后开第二 tab、切走/切回两轮，未提交值/scroll/target/document 不变，关第二 tab 不影响 tab 0；项目 1 A 与项目 2 B 的 localStorage/IndexedDB/Cookie 跨重启互不可见，profile 目录分离。**不加 mock 时 Cookie 跨重启为 `cookie:none`，CEF 日志报 `Encryption is not available`；bytehost `v0.4.32`→`v0.4.33` 与 CEF 版本已排除为原因，未排除的是退出方式（SIGTERM vs AppKit graceful quit）；ad-hoc 签名身份与隔离 `HOME`（无 login keychain）两个变量尚未分离，真实 Keychain 路径仍未验** | **0.5.374（SIGTERM 重启）与 0.5.381（AppKit graceful quit）的 Cookie 差异 bisection 未做**、真实 Keychain 的 Cookie 跨重启、关闭/重开 tab（新导航，预期不保留）、GUI 内切项目/隐藏面板 park、Global scope 行为隔离、降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验；无人工 GUI |
+| B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留；**其中持久 Cookie 跨 GUI 重启与跨升级包路径两项已于 2026-12-04 撤回**（旧脚本未入仓、不可复现；新脚本在 0.5.374/0.5.382 no-mock 下均为 `cookie:none`，见 2026-12-04 节）；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1`。**park/isolation 真机 23/23（0.5.381，2026-12-01，mock password store）**：填表+滚动后开第二 tab、切走/切回两轮，未提交值/scroll/target/document 不变，关第二 tab 不影响 tab 0；项目 1 A 与项目 2 B 的 localStorage/IndexedDB/Cookie 跨重启互不可见，profile 目录分离。**Cookie 加密环境（2026-12-04 bisection）**：no-mock 时 HTTP `Set-Cookie` 与页面 JS 持久 Cookie 跨 GUI 重启都丢失，`dozer-cef.log` 报 `Encryption is not available`；已排除 bytehost `v0.4.32`→`v0.4.33`、CEF 版本、退出方式（SIGTERM）与 Cookie 来源；未排除的是 Keychain 可用性（隔离 `HOME`/ad-hoc 身份）。mock 下 23/23，真实 Keychain 路径仍未验 | 真实 Keychain 的 Cookie 跨重启（需真实 `HOME` 或可用 Keychain 的环境）、关闭/重开 tab（新导航，预期不保留）、GUI 内切项目/隐藏面板 park、Global scope 行为隔离、降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验；无人工 GUI；11/11 的 Cookie 两项已撤回而非另立回归 |
 
 ## 已明确失败/不可自动化的项
 
@@ -332,10 +341,16 @@ flush。**方法更差的一次通过、方法更严谨的一次失败**，说�
 是在 **mock Keychain** 下验证的，即 mock 依赖比本节早两周，**本节的 no-mock 结果才是离群值**。
 localStorage/IndexedDB 部分两轮一致，不受影响。
 
+**2026-12-04 bisection：撤回本节两项 Cookie 结论。** 新脚本在干净树 `77cc4021` 上重跑：
+0.5.374（`1e016580` 重建）与 0.5.382 在 no-mock 下跨 GUI 重启都是 `cookie:none`/`jsck:none`
+（各 21/23，仅 Cookie 两项失败），mock 下 23/23；退出方式与 Cookie 来源都不是差异来源
+（见「2026-12-04：B12 Cookie bisection」）。旧脚本未入仓，**11/11 的 Cookie 两项无法复现，
+不再计为通过**；localStorage/IndexedDB 的保留结论不受影响。
+
 **仍未验：** 关闭/重开 tab 的未提交表单与滚动位置（重开走的是新导航，按设计不保留）；
 Global/项目 A/B 的 storage 隔离（已由 2026-11-30 轮 23/23 覆盖，mock password store 下）；
 降级/回滚；按 scope 清理的 UI；真实站点 Cookie 过期/服务端失效；
-**0.5.374 与 0.5.381 的 Cookie 差异 bisection（双向：新脚本 × 旧包、旧脚本 × 新包）**。
+真实 Keychain 路径（需要真实 `HOME` 或可用 Keychain 的环境，见 2026-12-04 节）。
 
 ## 2026-11-30：B12 tab park/unpark 与项目 A/B 隔离（23/23，mock password store）
 
@@ -377,7 +392,9 @@ Global/项目 A/B 的 storage 隔离（已由 2026-11-30 轮 23/23 覆盖，mock
   **0 处**；CEF 全程 156.0.30 未变；dozer 与 bytehost 生产代码中 mock-keychain/password-store/
   OSCrypt 设置为 **0 处**（`--use-mock-keychain` 只存在于验收脚本与 `spike/cef-browser-probe`，
   经 cef-rs `args::Args::new()` 捕获 argv 生效，故该开关确实有效、23/23 的 mock 前提成立）。
-- **未排除且最可能是真因的**：退出方式差异（SIGTERM vs AppKit graceful quit），见上一节。
+- **已排除（2026-12-04）**：退出方式差异（SIGTERM vs AppKit graceful quit）——两种退出在
+  0.5.382 上都得到 `cookie:none`；Cookie 来源（HTTP `Set-Cookie` vs 页面 JS）也不是差异来源。
+  详见「2026-12-04：B12 Cookie bisection」。
 - **归因需拆分两个独立变量**：原文的「ad-hoc/隔离环境的 Keychain/OSCrypt 限制」把 (a) ad-hoc
   签名身份与 (b) 临时 `HOME`（无 login keychain）当成一件事。signed-bundle 那次只换了包、
   `HOME` 仍是隔离的，无法区分二者。仓库中唯一的干净数据点——
@@ -394,6 +411,49 @@ mock password store 测试能过」，不是「为什么不加 mock 会失败」
 **仍未验：** 关闭/重开 tab 的未提交表单/滚动（重开是新导航，预期不保留，未作为通过项）；
 GUI 内切项目/隐藏面板 park；Global scope 的行为隔离；降级/回滚、按 scope 清理 UI、真实
 站点 Cookie 过期；真实 Keychain 的 Cookie 跨重启；无人工 GUI。
+
+## 2026-12-04：B12 Cookie bisection（撤回 11/11 的 Cookie 两项）
+
+驱动与 fixture 变更已入仓：`scripts/cef/run-b12-park-scope-acceptance.py` 新增
+`DOZER_B12_EXIT=sigterm|graceful`（默认 graceful）与 HTTP/JS 双 Cookie 断言
+（`b12_scope` 由 `/init` 的 `Set-Cookie` 写入，`b12_js` 由页面 `document.cookie` 写入），
+证据记录 `app_args`/`exit_mode`。除 C 为诊断轮（`git_dirty=true`）外，其余运行在干净提交
+`77cc4021` 上（`git_dirty=false`）；全部使用隔离 `DOZER_STATE_DIR` + 临时 `HOME`，
+CEF 156.0.30，ad-hoc 签名。
+
+| # | bundle | app args | 退出 | 结果 |
+| --- | --- | --- | --- | --- |
+| A | 0.5.382（HEAD 构建） | `--use-mock-keychain` | AppKit graceful | **23/23** |
+| B | 0.5.382 | 无（no-mock） | AppKit graceful | 21/23：两处 `cookie:none`/`jsck:none` |
+| C | 0.5.382 | 无 | SIGTERM | 21/23：同上 |
+| D | **0.5.374**（`1e016580` 干净重建） | 无 | AppKit graceful | 21/23：同上 |
+| E | `/Applications` 0.5.382 | `--use-mock-keychain` | AppKit graceful | **23/23**（见下） |
+
+- 证据：A `/private/tmp/b12-382-mock-evidence/results.json`；B
+  `/private/tmp/b12-382-nomock-evidence/results.json`；C
+  `/private/tmp/b12-exit-sigterm-evidence/results.json`（诊断轮，`git_dirty=true`）；D
+  `/private/tmp/b12-374-nomock3-evidence/results.json`；E
+  `/private/tmp/b12-app-mock2-evidence/results.json`。
+- D 的旧包是 `1e016580` 在**独立 target 目录**中重建的 0.5.374（`Info.plist` 0.5.374，二进制
+  不含 0.5.378 的 B07 字符串，证明没有混入新代码）。同一状态跑了两次：`.../nomock2` 因
+  `project 1 survives a restart` 的 `await_text` 15 秒超时得 20/23（与 2026-12-03 复核指出的
+  signed-bundle 20/21 现象同类，属启动/渲染时序脆弱），`.../nomock3` 得 21/23，只有 Cookie
+  两项失败。
+- E 是 review 第 2 条要求重跑的 signed-bundle 诊断：`git_dirty=false`、`passed 23/23`，
+  `project 2 starts with a fresh profile` 通过，**原 20/21 的 scope 结论可在披露
+  `binaries_newer_than_sources={dozer:false, dozer_mcp:true}` 的前提下重新成立**——该 false
+  仅因本日对 `cef.rs` 的注释级改动（`eprintln!` 去重/标注），产物仍是 0.5.382 且
+  `ALLOW_STALE_BINARY=1`；最新二进制在 A 轮已用干净 HEAD 构建 23/23 覆盖。
+- **结论**：版本（0.5.374 vs 0.5.382）、退出方式、Cookie 来源都不是 no-mock 差异的来源；
+  11/11 的「持久 Cookie 跨 GUI 重启/跨升级包路径保留」**撤回**（旧脚本未入仓，不可复现）。
+  2026-11-17 T3 的 mock 依赖比 11/11 早两周，mock 下 23/23 才是可复现的基线。剩余未分离的
+  变量是 Keychain 可用性：真实 `HOME` vs 隔离 `HOME`、ad-hoc 签名身份；该路径仍未验，不因
+  本轮任何通过而改写为真实 Keychain 通过。
+
+**运维教训（写入脚本与台账）：** 不要把两个 checkout 的 `CARGO_TARGET_DIR` 指到同一目录再
+交替构建——本轮首次重建 0.5.374 时 cargo 把新 checkout 的 `dozer-app`/`dozer-browser-use`
+判成 Fresh，产出一个 `Info.plist=0.5.374` 但含 0.5.378 B07 字符串的混合包，靠 `strings`
+校验才发现；旧包必须在独立 target 目录构建并做产物特征校验。
 
 ## 2026-11-27：B07 element / iframe 元素 / 导航中截图（18/18）
 
@@ -424,18 +484,18 @@ locator，取元素中心与 `width/height`，减去半宽高得到 clip 原点�
   用户、**B07 真机截图**、**B08 对话框/popup**、**B10 诊断**、**B09 上传下载** 与
   **B03 跨源/嵌套 frame**；**B01–B12 均为部分通过，没有整项未验的 B。**
 - Gate G3 要求的“B01–B12 与 A03–A07 证据齐全”**未达到**；T8 未完成。
-- 下一步优先级（2026-12-03 重排）：
-  1. **B12 Cookie 差异 bisection**（最高优先，先于任何真实 Keychain 复测）：双向各跑一次——
-     现有 `run-b12-park-scope-acceptance.py` 以 `DOZER_B12_APP_ARGS=""`（置空即关掉默认的
-     `--use-mock-keychain`，脚本读的是 `os.environ.get(...)`）× 0.5.374 包，以及重建的旧脚本
-     （SIGTERM 重启）× 0.5.381 包。在此之前，11/11 的 Cookie 两项与 no-mock 的
-     `cookie:none` 不得同时计为结论；结果出来后要么撤回前者，要么按真实回归立项。
-  2. **拆分 ad-hoc 签名与隔离 `HOME` 两个变量**：用真实 `HOME`（有 login keychain）跑一次已安装
-     App，再决定是否需要正式签名包。0.5.336 的干净数据点指向 `HOME` 而非签名。
-  3. **重跑 signed-bundle 诊断**：干净树 + 最新二进制，披露通过数并解释
-     `project 2 starts with a fresh profile` 为何失败。
-  4. 补齐既存红门禁：`cargo fmt --check`（`webview_geometry.rs:1150`，两行机械修复）与
-     `scripts/check-log-scope.sh`（3 处裸 `eprintln!`）。二者已跨 0.5.379→0.5.382 四个版本。
+- 下一步优先级（2026-12-04 更新）：
+  1. ~~B12 Cookie 差异 bisection~~ **已完成（2026-12-04）**：0.5.374/0.5.382 在 no-mock 下
+     均为 `cookie:none`，退出方式、Cookie 来源与版本均排除；11/11 的 Cookie 两项已撤回。
+  2. **拆分 ad-hoc 签名与隔离 `HOME` 两个变量**（唯一剩下的 Cookie 变量）：用真实 `HOME`
+     （有 login keychain）跑一次已安装 App，再决定是否需要正式签名包。0.5.336 的干净数据点
+     指向 `HOME` 而非签名。注意不要覆盖用户真实布局/项目配置。
+  3. ~~重跑 signed-bundle 诊断~~ **已完成（2026-12-04）**：`/Applications` 0.5.382 在
+     干净树 + 披露 stale 二进制的前提下 **23/23**，`project 2 starts with a fresh profile`
+     通过；最新二进制另由干净 HEAD 构建的 dev bundle 23/23 覆盖。
+  4. ~~补齐既存红门禁~~ **已完成（2026-12-04，`f479d6b1`）**：`cargo fmt --check`、
+     `scripts/check-log-scope.sh` 与 `scripts/audit/check_panel_boundary.py` 全绿；后者还发现并
+     修掉了 `a57762b3` 引入的 R-FOCUS-PRODUCT-KEYS 基线 +1。
   5. B12 的 GUI 内切项目/隐藏面板 park 与 Global scope；B09 的原生文件选择器/真实站点/面板 UI
      （进行中 cancel 已有 MCP 路径 15/15）。
 - B12 的 tab park/unpark 与项目 A/B 的 localStorage/IndexedDB/Cookie 隔离**在 mock password
