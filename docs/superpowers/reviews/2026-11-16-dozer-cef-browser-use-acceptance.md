@@ -4,8 +4,19 @@
 > B01–B12 全部通过，也不代表 G2 人工矩阵通过。B07 行与文末结论于 **2026-11-26** 更新
 > 两次：执行端接线，随后 **真机像素验收 31/31**（viewport/full-page/JPEG/预算/隐藏
 > target）；B09 行于 **2026-11-30** 补上进行中取消 **15/15**，B12 补上 tab park/unpark 与
-> 项目 A/B 隔离 **23/23**（mock password store；不加 mock 时 Cookie 跨重启受 ad-hoc
-> Keychain/OSCrypt 限制，见该节）；其余行仍是原快照。
+> 项目 A/B 隔离 **23/23**（mock password store；不加 mock 时 Cookie 跨重启为
+> `cookie:none`，见该节）；其余行仍是原快照。
+>
+> **2026-12-03 复核（只读审计）**：B12 的两条 Cookie 结论互斥且尚未消解——本文件同时记有
+> 「持久化真机 **11/11**（0.5.374）：持久 Cookie 跨 GUI 重启保留」与「不加 mock 时 Cookie
+> 跨重启为 `cookie:none`」。支撑「不是项目 scope 或 debug 二进制的问题」这一归因的
+> signed-bundle 复跑，经复核实为 **20/21**（失败项恰是 `project 2 starts with a fresh
+> profile`）、`git_dirty=true`、二进制旧于源码，该推论**已撤回**；bytehost
+> `v0.4.32`→`v0.4.33` 与 CEF 版本**已排除**为原因，未排除的是退出方式差异。详见下文
+> 「2026-11-30：B12 tab park/unpark」节的 Cookie 加密环境诊断，与
+> [计划文件 2026-12-03 复核节](../plans/2026-11-16-dozer-cef-browser-use.md)。
+> 另：0.5.382 发版时 `cargo fmt --check` 与 `scripts/check-log-scope.sh` 仍为红（既存问题，
+> 见 [v2 locators 复核](2026-11-30-browser-v2-mcp-locators.md) §7）。
 >
 > 构建：`0.5.381`（B09 进行中取消、B12 park/隔离）/ `0.5.378`（B07 element/导航截图）/ `0.5.374`
 > （B03 跨 frame 输入）/ `0.5.369`（B03 frame 树）/ `0.5.368`（B09 上传下载）/
@@ -51,7 +62,10 @@
   2026-11-27 **18/18**；0.5.378，脚本未提交仓库。
 - B12 持久化验收（本机临时）：`/private/tmp/dozer_b12_persistence_acceptance.py`，
   证据 `/private/tmp/dozer-b12-evidence/results.json`，2026-11-27 **11/11**；
-  纯验证（0.5.374），脚本未提交仓库。
+  纯验证（0.5.374），脚本未提交仓库。**2026-12-03 注**：其中 Cookie 跨 **GUI 进程重启**与跨
+  **升级包路径**两项结论，与 2026-11-30 轮的 no-mock 结果互斥；因脚本未入仓，已无法用它对新旧
+  bundle 做 bisection，需先重建该脚本或撤回这两项。localStorage/IndexedDB 部分不受影响
+  （no-mock 重启后仍为 `ls:A`/`idb:A`，两轮一致）。
 - B03 frame 树 / 跨 frame 输入验收（本机临时）：`/private/tmp/dozer_b03_frames_acceptance.py`，
   证据 `/private/tmp/dozer-b03-evidence/results.json`，2026-11-27 **24/24**；
   0.5.374 + bytehost `v0.4.32`（session 透传；探针证明 CEF 会立即 detach OOPIF），
@@ -72,7 +86,7 @@
 | B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params`。**进行中 cancel 真机 15/15（0.5.381，2026-11-30）**：慢速 16 MiB 附件先到 `in_progress`/有字节，cancel 后异步进入 `canceled`、保留部分字节且不留下完整文件；页面仍可 observe，后续小下载仍完成，未知 id 与已完成 cancel 均干净失败 | 仍缺面板按钮/原生文件选择器/真实站点下载与人工 GUI；进行中 cancel 是 MCP 路径，不是用户点击面板取消；上传只支持主 frame CSS |
 | B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | 时间过滤、响应状态/耗时等请求摘要、面板 UI、真实站点与后台项目未验；`Log.entryAdded` 与 `Runtime.consoleAPICalled` 可能重复计入（未去重）；无人工 GUI |
 | B11 | ◐ 部分 | `AwaitingUser` 密码/CAPTCHA 只读探测；登录页 observe 不解锁；`UserTakingOver` + AppKit 真实输入监视 + 写命令取消/`user_interrupted`；面板 chip/交还按钮（视图级） | 真实人工输入密码/扫码/验证码后 agent 继续未验；系统 UI/文件选择器；面板按钮点击无 e2e；CAPTCHA 为启发式 |
-| B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB + 持久 Cookie 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1`。**park/isolation 真机 23/23（0.5.381，2026-12-01，mock password store）**：填表+滚动后开第二 tab、切走/切回两轮，未提交值/scroll/target/document 不变，关第二 tab 不影响 tab 0；项目 1 A 与项目 2 B 的 localStorage/IndexedDB/Cookie 跨重启互不可见，profile 目录分离。**不加 mock 时 Cookie 跨重启为 `cookie:none`，CEF 日志报 `Encryption is not available`；这是 ad-hoc/隔离环境的 Keychain/OSCrypt 限制，真实 Keychain 路径仍需签名环境复测** | 真实 Keychain 的 Cookie 跨重启、关闭/重开 tab（新导航，预期不保留）、GUI 内切项目/隐藏面板 park、Global scope 行为隔离、降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验；无人工 GUI |
+| B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留（**其中持久 Cookie 跨 GUI 重启与跨升级包路径两项，已被 2026-11-30 no-mock 轮的 `cookie:none` 否证，2026-12-03 复核判为待消解、不计为通过**）；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1`。**park/isolation 真机 23/23（0.5.381，2026-12-01，mock password store）**：填表+滚动后开第二 tab、切走/切回两轮，未提交值/scroll/target/document 不变，关第二 tab 不影响 tab 0；项目 1 A 与项目 2 B 的 localStorage/IndexedDB/Cookie 跨重启互不可见，profile 目录分离。**不加 mock 时 Cookie 跨重启为 `cookie:none`，CEF 日志报 `Encryption is not available`；bytehost `v0.4.32`→`v0.4.33` 与 CEF 版本已排除为原因，未排除的是退出方式（SIGTERM vs AppKit graceful quit）；ad-hoc 签名身份与隔离 `HOME`（无 login keychain）两个变量尚未分离，真实 Keychain 路径仍未验** | **0.5.374（SIGTERM 重启）与 0.5.381（AppKit graceful quit）的 Cookie 差异 bisection 未做**、真实 Keychain 的 Cookie 跨重启、关闭/重开 tab（新导航，预期不保留）、GUI 内切项目/隐藏面板 park、Global scope 行为隔离、降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验；无人工 GUI |
 
 ## 已明确失败/不可自动化的项
 
@@ -305,9 +319,23 @@ Cookie，`/reset` 登出。隔离实例（`DOZER_STATE_DIR` + 临时 `HOME`，�
 - 访问 `/reset` 登出后再加载：Cookie 变 `none`，但 localStorage/IndexedDB 保留
   （`runs=5`、`idb=idb-1`）。
 
+**2026-12-03 复核：本节 Cookie 结论存疑，不计为通过。** 上面第 2–4 项（跨 tab 关闭重开、
+跨 GUI 进程重启、跨升级包路径）都断言 Cookie 保留，但 2026-11-30 那轮在**同为 ad-hoc + 隔离
+`HOME`/`STATE`、同为 CEF 156.0.30、不加 mock** 的条件下测得 `cookie:none`。两次环境同类，
+「ad-hoc/隔离环境的 Keychain 限制」解释不了差异——若纯属环境限制，本节也应失败。已排除
+bytehost `v0.4.32`→`v0.4.33` 与 CEF 版本（见下节）；未排除的差异是**退出方式**：本节脚本用裸
+`gui.terminate()`（SIGTERM），而 `run-b12-park-scope-acceptance.py` 的 `stop_gui()` 注释明确
+SIGTERM 绕过 winit `exiting` 导致 CEF 不刷 cookie store，故改用 AppKit graceful quit + 5 秒
+flush。**方法更差的一次通过、方法更严谨的一次失败**，说明两次至少有一次测的不是它声称的东西
+（例如服务端 `Set-Cookie: Max-Age=86400` 与页面 JS 写 cookie 在 OSCrypt 是否介入上不同）。
+反向旁证：[T3 profile 复核](2026-11-17-browser-profile-t3.md) 早在 11-17 即记录 Cookie 持久化
+是在 **mock Keychain** 下验证的，即 mock 依赖比本节早两周，**本节的 no-mock 结果才是离群值**。
+localStorage/IndexedDB 部分两轮一致，不受影响。
+
 **仍未验：** 关闭/重开 tab 的未提交表单与滚动位置（重开走的是新导航，按设计不保留）；
-Global/项目 A/B 的 storage 隔离（只有 T3 fixture 证据）；降级/回滚；按 scope 清理的 UI；
-真实站点 Cookie 过期/服务端失效。
+Global/项目 A/B 的 storage 隔离（已由 2026-11-30 轮 23/23 覆盖，mock password store 下）；
+降级/回滚；按 scope 清理的 UI；真实站点 Cookie 过期/服务端失效；
+**0.5.374 与 0.5.381 的 Cookie 差异 bisection（双向：新脚本 × 旧包、旧脚本 × 新包）**。
 
 ## 2026-11-30：B12 tab park/unpark 与项目 A/B 隔离（23/23，mock password store）
 
@@ -329,15 +357,39 @@ Global/项目 A/B 的 storage 隔离（只有 T3 fixture 证据）；降级/回�
 - 这里测试的是**重启切换活动项目**，不是 GUI 内同时打开两个项目后的切项目；后者仍属
   T7 后台路由/人工 GUI。
 
-**Cookie 加密环境诊断：** 不使用 mock password store 时，同一会话内 Cookie 能设置/读取，
-但 GUI 重启后为 `cookie:none`，`profiles/project-pN/Cookies` 没有行，`dozer-cef.log` 报
-`ERROR ... Encryption is not available`（`password_manager/login_database`）。改用从
-`/Applications` 复制的 0.5.381 signed bundle 也相同（证据
-`/private/tmp/dozer-b12-signed-evidence/results.json`），说明不是项目 scope 或 debug
-二进制的问题，而是 **ad-hoc/隔离环境下 OSCrypt/Keychain 不可用，CEF 丢弃持久 Cookie**。
-脚本默认给 GUI 加 `--use-mock-keychain`，把 profile/cookie 隔离与宿主 Keychain 解耦；
-这一模式下 23/23 证明 CEF profile 级 Cookie 跨重启与 A/B 隔离都正常。
-真实 Keychain 加密路径仍需在可访问 Keychain 的正式签名包上复测；本轮不把它记为通过。
+**Cookie 加密环境诊断（2026-12-03 复核后重写；原推论已撤回）：** 不使用 mock password store
+时，同一会话内 Cookie 能设置/读取，但 GUI 重启后为 `cookie:none`，`profiles/project-pN/Cookies`
+没有行，`dozer-cef.log` 报 `ERROR ... Encryption is not available`
+（`password_manager/login_database`）。**观测本身成立**，但原先由它得出的推论不成立：
+
+- **撤回**「改用从 `/Applications` 复制的 0.5.381 signed bundle 也相同，说明不是项目 scope 或
+  debug 二进制的问题」。该证据 `/private/tmp/dozer-b12-signed-evidence/results.json` 经复核为
+  `passed 20 / total 21`，**失败项恰是 `project 2 starts with a fresh profile`**（detail 为空 =
+  `await_text` 15 秒超时，页面根本未渲染），且 `git_dirty=true`、
+  `binaries_newer_than_sources={dozer:false, dozer_mcp:false}`（二进制旧于被认证的源码）。
+  一次项目 2 隔离检查失败的运行，无法支撑关于 scope 的结论；三点当时均未披露。对照同周期 B09
+  证据 `/private/tmp/dozer-b09-cancel-state-evidence/results.json`（15/15、`git_dirty=false`、
+  `newer=true/true`、commit 与新增脚本同为 `22135743`），纪律标准存在且被遵守，仅此份未达。
+- **已排除的原因**：bytehost `v0.4.32`→`v0.4.33`（`a7ad93be`，进 0.5.381）——本地 cargo 缓存中
+  两个 tag 的 checkout 都在，直接 diff 仅 `bytehost-browser-cef/src/runtime.rs` 与
+  `bytehost-browser-core/src/event.rs` 两个源文件变化，内容全为 `target=_blank`/popup →
+  `BrowserEvent::NewTabRequested`，对 `cookie|oscrypt|password|cache_path|persist` 的匹配为
+  **0 处**；CEF 全程 156.0.30 未变；dozer 与 bytehost 生产代码中 mock-keychain/password-store/
+  OSCrypt 设置为 **0 处**（`--use-mock-keychain` 只存在于验收脚本与 `spike/cef-browser-probe`，
+  经 cef-rs `args::Args::new()` 捕获 argv 生效，故该开关确实有效、23/23 的 mock 前提成立）。
+- **未排除且最可能是真因的**：退出方式差异（SIGTERM vs AppKit graceful quit），见上一节。
+- **归因需拆分两个独立变量**：原文的「ad-hoc/隔离环境的 Keychain/OSCrypt 限制」把 (a) ad-hoc
+  签名身份与 (b) 临时 `HOME`（无 login keychain）当成一件事。signed-bundle 那次只换了包、
+  `HOME` 仍是隔离的，无法区分二者。仓库中唯一的干净数据点——
+  [scope/observe 修复记录](2026-11-17-browser-scope-and-observe-fixes.md) 2026-11-19 节：
+  正式安装 App + 真实 Keychain，0.5.336 登录保持**通过**——指向 (b)。因此复测所需的可能不是
+  签名环境，而是一个真实 `HOME`。
+
+脚本默认给 GUI 加 `--use-mock-keychain`（可经 `DOZER_B12_APP_ARGS` 覆盖），把 profile/cookie
+隔离与宿主 Keychain 解耦；这一模式下 23/23 证明 CEF profile 级 Cookie 跨重启与 A/B 隔离都正常
+——**这是 mock password store 下的结论，不外推到真实 Keychain**。真实 Keychain 加密路径仍未验，
+本轮不记为通过；`5893756e`「close the B12 cookie root cause」的说法超出证据：已闭合的是「加
+mock password store 测试能过」，不是「为什么不加 mock 会失败」。
 
 **仍未验：** 关闭/重开 tab 的未提交表单/滚动（重开是新导航，预期不保留，未作为通过项）；
 GUI 内切项目/隐藏面板 park；Global scope 的行为隔离；降级/回滚、按 scope 清理 UI、真实
@@ -372,9 +424,20 @@ locator，取元素中心与 `width/height`，减去半宽高得到 clip 原点�
   用户、**B07 真机截图**、**B08 对话框/popup**、**B10 诊断**、**B09 上传下载** 与
   **B03 跨源/嵌套 frame**；**B01–B12 均为部分通过，没有整项未验的 B。**
 - Gate G3 要求的“B01–B12 与 A03–A07 证据齐全”**未达到**；T8 未完成。
-- 下一步优先级：B12 在**可访问 Keychain 的正式签名环境**复测真实 Cookie 跨重启（mock
-  password store 下 profile/Cookie 隔离已 23/23；ad-hoc 隔离环境 CEF 报
-  `Encryption is not available`）、GUI 内切项目/隐藏面板与 Global scope；B09 的原生文件
-  选择器/真实站点/面板 UI（进行中 cancel 已有 MCP 路径 15/15）。B12 的 tab park/unpark
-  与项目 A/B 的 localStorage/IndexedDB/Cookie 隔离已完成；B07 element/iframe 与导航中截图
-  已完成，OOPIF 等待 CEF 支持 flat session 后再接。随后再用可用权限的环境补人工 G2 矩阵。
+- 下一步优先级（2026-12-03 重排）：
+  1. **B12 Cookie 差异 bisection**（最高优先，先于任何真实 Keychain 复测）：双向各跑一次——
+     现有 `run-b12-park-scope-acceptance.py` 以 `DOZER_B12_APP_ARGS=""`（置空即关掉默认的
+     `--use-mock-keychain`，脚本读的是 `os.environ.get(...)`）× 0.5.374 包，以及重建的旧脚本
+     （SIGTERM 重启）× 0.5.381 包。在此之前，11/11 的 Cookie 两项与 no-mock 的
+     `cookie:none` 不得同时计为结论；结果出来后要么撤回前者，要么按真实回归立项。
+  2. **拆分 ad-hoc 签名与隔离 `HOME` 两个变量**：用真实 `HOME`（有 login keychain）跑一次已安装
+     App，再决定是否需要正式签名包。0.5.336 的干净数据点指向 `HOME` 而非签名。
+  3. **重跑 signed-bundle 诊断**：干净树 + 最新二进制，披露通过数并解释
+     `project 2 starts with a fresh profile` 为何失败。
+  4. 补齐既存红门禁：`cargo fmt --check`（`webview_geometry.rs:1150`，两行机械修复）与
+     `scripts/check-log-scope.sh`（3 处裸 `eprintln!`）。二者已跨 0.5.379→0.5.382 四个版本。
+  5. B12 的 GUI 内切项目/隐藏面板 park 与 Global scope；B09 的原生文件选择器/真实站点/面板 UI
+     （进行中 cancel 已有 MCP 路径 15/15）。
+- B12 的 tab park/unpark 与项目 A/B 的 localStorage/IndexedDB/Cookie 隔离**在 mock password
+  store 下**已完成（23/23）；B07 element/iframe 与导航中截图已完成，OOPIF 等待 CEF 支持 flat
+  session 后再接。随后再用可用权限的环境补人工 G2 矩阵。

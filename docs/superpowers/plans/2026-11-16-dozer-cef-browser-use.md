@@ -1,12 +1,14 @@
 # Dozer 内嵌 CEF 与 Browser Use Implementation Plan
 
-日期：2026-11-16；状态复核：2026-11-30
+日期：2026-11-16；状态复核：2026-12-03
 
 状态（全文 100 个 checkbox 只勾了 8 个，且全部集中在 T1 的解阻塞复核小节；G1/G2/G3/G4 均未通过）：
 T0 部分完成；T1 开发路径通过、**G1 未通过**；T2 契约已落地，v2 执行链路已由 T5/T7 接通；
-T3 部分完成（B12 持久化真机 11/11；2026-11-30 追加 tab park/unpark 与项目 A/B
+T3 部分完成（**B12「持久化真机 11/11（0.5.374）」与「不加 mock 时 Cookie 跨重启为
+`cookie:none`」两条结论互斥，2026-12-03 复核未消解，且 11/11 的脚本未入仓已不可复现，
+详见下方 2026-12-03 节第 1 条**；2026-11-30 追加 tab park/unpark 与项目 A/B
 localStorage/IndexedDB/Cookie 隔离 23/23，使用 mock password store；真实 Keychain 的
-Cookie 跨重启仍需签名环境复测）；
+Cookie 跨重启仍需可访问 Keychain 的环境复测）；
 T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
 引擎输入已通；同源/跨源(同进程)/嵌套 frame 由 `FrameList` 真机 24/24 覆盖，depth-1 跨 frame
 click/fill 已通；**OOPIF 被 CEF 平台阻塞**，depth>1 输入、多数输入动作与条件等待未做）；
@@ -159,8 +161,10 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   **不加 mock 时** Cookie 跨 GUI 重启为 `cookie:none`、`profiles/project-pN/Cookies` 无行，
   `dozer-cef.log` 报 `Encryption is not available`（OSCrypt/Keychain）；用 AppKit graceful
   quit 与 `/Applications` signed 0.5.381 bundle 复跑结果相同，说明是 ad-hoc/隔离环境的
-  Keychain 限制，不是 profile/scope 失败。真实 Keychain 的 Cookie 跨重启仍需在可访问
-  Keychain 的正式签名环境复测，B12 保持「部分」。
+  Keychain 限制，不是 profile/scope 失败。**（2026-12-03 复核：这句「不是 profile/scope
+  失败」所依据的 signed-bundle 复跑实为 20/21，失败项恰是 `project 2 starts with a fresh
+  profile`，且 `git_dirty=true`、二进制旧于源码，结论不成立，见下方第 2 条。）**真实 Keychain
+  的 Cookie 跨重启仍需在可访问 Keychain 的环境复测，B12 保持「部分」。
   证据 `/private/tmp/dozer-b12-park-scope-state-evidence/results.json`
   （`started_at=2026-12-01T02:04:59Z`，`git_dirty=false`）。GUI 内切项目/隐藏面板 park、
   Global scope、关闭/重开 tab（新导航）、降级/回滚与 scope 清理 UI 仍未验。
@@ -170,6 +174,73 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   配置含 CEF Framework 与五类 helper，ad-hoc 签名；已替换
   `/Applications/Dozer AI Coder.app` 并启动，日志确认 `version="0.5.382"`。未公证、未打
   tag、未推送；G4 的正式签名状态不变，T9/T10 仍未完成。
+
+- **2026-12-03 状态复核（只读审计；未改生产代码、未勾选任何 checkbox、未改 B01–B12 矩阵）**：
+  审计范围 `a07f0a57..HEAD`——**零生产 Rust 改动**，只有 B09/B12 两个验收脚本、台账与版本号；
+  `b617dc47`→`21893ac8`（MCP v2 locators）已由两份复核覆盖，不重复审。四条待处理项：
+
+  1. **B12 Cookie 根因并未闭合**。台账同一行并存「持久化真机 11/11（0.5.374）：持久 Cookie
+     跨 GUI 重启保留」与「不加 mock 时 Cookie 跨重启为 `cookie:none`」；两次同为 ad-hoc +
+     隔离 `HOME`/`STATE`、同为 CEF 156.0.30，故「ad-hoc/隔离环境的 Keychain 限制」不足以解释
+     差异——若纯属环境限制，0.5.374 那次也应失败。
+     **已排除**：bytehost `v0.4.32`→`v0.4.33`（`a7ad93be`，进 0.5.381）——本地 cargo 缓存中两个
+     tag 的 checkout 都在，直接 diff 仅 `bytehost-browser-cef/src/runtime.rs` 与
+     `bytehost-browser-core/src/event.rs` 两个源文件变化，内容全为
+     `target=_blank`/popup → `BrowserEvent::NewTabRequested`，对
+     `cookie|oscrypt|password|cache_path|persist` 的匹配为 **0 处**；CEF 版本全程 156.0.30
+     未变；dozer 与 bytehost 生产代码中 mock-keychain / password-store / OSCrypt 设置为
+     **0 处**（`--use-mock-keychain` 只在验收脚本与 `spike/cef-browser-probe`，经 cef-rs
+     `args::Args::new()` 捕获 argv 生效，故该开关确实有效）。
+     **未排除且最可能是真因的是退出方式**：产出 11/11 的
+     `/private/tmp/dozer_b12_persistence_acceptance.py` 用裸 `gui.terminate()`（SIGTERM）重启，
+     而 `scripts/cef/run-b12-park-scope-acceptance.py` 的 `stop_gui()` 注释明确「SIGTERM 绕过
+     winit 的 `exiting`，CEF 不会 flush cookie store」，故改用 AppKit graceful quit + 5 秒
+     flush。**方法更差的一次通过、方法更严谨的一次失败**，说明两次至少有一次测的不是它声称的
+     东西（例如 HTTP `Set-Cookie: Max-Age=86400` 与页面 JS 写 cookie 在 OSCrypt 是否介入上不同）。
+     **双向 bisection（新脚本 × 0.5.374 包、旧脚本 × 0.5.381）从未做过**；且旧脚本从未入仓，
+     11/11 现已不可复现。反向旁证：
+     [T3 profile 复核](../reviews/2026-11-17-browser-profile-t3.md) 早在 11-17 就记录 Cookie
+     持久化是在 **mock Keychain** 下验证的，即 mock 依赖比 11/11 早两周，**11/11 的 no-mock
+     结果才是离群值**。
+     **动作**：补做 bisection 之前，B12 矩阵不得同时保留上述两句——要么撤回/限定 11/11 的
+     Cookie 部分，要么按真实回归立项。`5893756e` 的「close the B12 cookie root cause」超出
+     证据：已闭合的是「加 mock password store 测试能过」，不是「为什么不加 mock 会失败」。
+
+  2. **被引用的 signed-bundle 诊断本身不合格**。
+     `/private/tmp/dozer-b12-signed-evidence/results.json` 被用来论证「不是 profile/scope
+     失败」，但其实际为 `passed 20 / total 21`，**失败项恰是
+     `project 2 starts with a fresh profile`**（detail 为空 = `await_text` 15 秒超时，页面根本
+     未渲染），且 `git_dirty=true`、
+     `binaries_newer_than_sources={dozer:false, dozer_mcp:false}`（二进制旧于被认证的源码），
+     三点均未在台账披露。项目 2 隔离检查失败的运行无法支撑关于 scope 的结论。
+     对照同周期的 B09 证据 `/private/tmp/dozer-b09-cancel-state-evidence/results.json`
+     （15/15、`git_dirty=false`、`newer=true/true`、commit 正是新增该脚本的 `22135743`）——
+     纪律标准是存在且被遵守的，仅此份未达。
+     **动作**：干净树 + 最新二进制重跑，披露通过数，再重新推导或撤掉该结论。
+
+  3. **归因混淆了两个独立变量**。「ad-hoc/隔离环境的 Keychain/OSCrypt 限制」把 (a) ad-hoc
+     签名身份与 (b) 临时 `HOME`（无 login keychain）当成同一件事；signed-bundle 那次只换了包、
+     `HOME` 仍是隔离的，无法区分二者。仓库中唯一的干净数据点——
+     [scope/observe 修复记录](../reviews/2026-11-17-browser-scope-and-observe-fixes.md)
+     2026-11-19 节：正式安装 App + 真实 Keychain，0.5.336 登录保持**通过**——指向 (b)。
+     这会改变待办性质：复测所需的可能不是签名环境，而是一个真实 `HOME`。台账诚实拒绝把真实
+     Keychain 路径标为通过，这点保留。
+
+  4. **发版时门禁仍是红的**（0.5.382 已装入 `/Applications`）：`cargo fmt --check` 失败于
+     `crates/dozer-app/src/webview_geometry.rs:1150`；`scripts/check-log-scope.sh` 报 3 处裸
+     `eprintln!`（`crates/dozer-app/src/bin/cef_helper.rs:9`、
+     `crates/dozer-app/src/browser_native/cef.rs:944`、`:960`）；`scripts/check-host-deps.sh`
+     ok（9 个业务 crate）。前两者在
+     [v2 locators 复核](../reviews/2026-11-30-browser-v2-mcp-locators.md) §7 已作为既存问题
+     披露并明确延后（分别归因 `a57762b3` / `6eb49ffc`），对那个切片是正确判断；但此后
+     0.5.379→0.5.382 四个版本无人接手，而 fmt 那条是两行的机械修复。`fmt --check` 长期为红的
+     仓库无法再拿 fmt 当新代码的门禁。
+
+  本轮值得保留的做法：B09 与 park-scope 两份证据的纪律（dirty 标记 +
+  `binaries_newer_than_sources` + commit 对应）是范式；`stop_gui()` 里 SIGTERM 与 AppKit 的
+  注释属于该写进代码的硬知识；台账行内直接标注「mock password store」、脚本留
+  `DOZER_B12_APP_ARGS` 逃生口、拒绝把真实 Keychain 标为通过，都是诚实的；被冻结的
+  `stale_snapshot`/`stale_document` 反置也未被顺手「修好」。
 
 普通桌面终端可运行已准备的隔离验收包：
 
