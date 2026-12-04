@@ -325,6 +325,10 @@ def write_isolated_config():
     }
     entry["left_view"] = "Web"
     entry["right_view"] = "Agent"
+    # The user's live layout may have the rail collapsed; the fixture needs a
+    # non-zero panel column for real geometry.
+    entry["left_collapsed"] = False
+    entry["right_collapsed"] = False
     (isolated / "panel_layouts.json").write_text(json.dumps({"1": entry}))
     (isolated / "open_projects.json").write_text(
         json.dumps({"project_ids": [1], "active_project_id": 1})
@@ -399,10 +403,25 @@ def main():
         "<div id='msgout'>msg:-</div>"
         "<div id='ce' contenteditable='true'>Editable text</div>"
         "<div id='ceout'>ce:-</div>"
+        "<button id='dblbtn'>Double</button><div id='dblout'>dbl:0</div>"
+        "<button id='ctxbtn'>Context</button><div id='ctxout'>ctx:0</div>"
+        "<div id='hover'>Hover target</div><div id='hoverout'>hover:0</div>"
+        "<label for='agree'>Agree</label><input type='checkbox' id='agree'>"
+        "<div id='agreeout'>agree:false:0</div>"
+        "<label for='color'>Color</label><select id='color'>"
+        "<option value='red'>Red</option><option value='green'>Green</option>"
+        "<option value='blue'>Blue</option></select><div id='colorout'>color:-</div>"
+        "<label for='typed'>Typed</label><input id='typed'>"
+        "<div id='typedout'>typed:-</div>"
+        "<input id='keyin'><div id='keyout'>key:-</div>"
+        "<div id='scroller' style='height:100px;overflow:auto'>"
+        "<div style='height:600px'>tall</div></div>"
+        "<div id='scrollout'>scroll:0</div>"
         f"<iframe id='f' src='data:text/html,{urllib.parse.quote(iframe_html)}' "
         "style='width:300px;height:120px;border:0'></iframe>"
+        "<div style='height:2000px'></div>"
         "<script>"
-        "let rc=0, qc=0;"
+        "let rc=0, qc=0, hc=0, ac=0;"
         "refbtn.addEventListener('click',()=>{rc++;"
         "document.getElementById('refout').textContent='ref:'+rc});"
         "rolebtn.addEventListener('click',()=>{qc++;"
@@ -413,6 +432,25 @@ def main():
         "document.getElementById('msgout').textContent='msg:'+msg.value});"
         "ce.addEventListener('input',()=>{"
         "document.getElementById('ceout').textContent='ce:'+ce.innerText});"
+        "document.getElementById('hover').addEventListener('mouseenter',()=>{hc++;"
+        "document.getElementById('hoverout').textContent='hover:'+hc});"
+        "document.getElementById('dblbtn').addEventListener('dblclick',()=>{"
+        "document.getElementById('dblout').textContent='dbl:1'});"
+        "document.getElementById('ctxbtn').addEventListener('contextmenu',(e)=>{"
+        "e.preventDefault();"
+        "document.getElementById('ctxout').textContent='ctx:1'});"
+        "document.getElementById('agree').addEventListener('change',(e)=>{ac++;"
+        "document.getElementById('agreeout').textContent="
+        "'agree:'+e.target.checked+':'+ac});"
+        "document.getElementById('color').addEventListener('change',(e)=>{"
+        "document.getElementById('colorout').textContent='color:'+e.target.value});"
+        "document.getElementById('typed').addEventListener('input',(e)=>{"
+        "document.getElementById('typedout').textContent='typed:'+e.target.value});"
+        "document.getElementById('keyin').addEventListener('keydown',(e)=>{"
+        "document.getElementById('keyout').textContent='key:'+e.key});"
+        "document.getElementById('scroller').addEventListener('scroll',(e)=>{"
+        "document.getElementById('scrollout').textContent="
+        "'scroll:'+e.target.scrollTop});"
         "</script></body></html>"
     )
 
@@ -483,6 +521,34 @@ def main():
             )
             print("NAV", tab_id, target_url, str(out)[:200], flush=True)
 
+        def legacy_ready(timeout=60):
+            """Wait until the legacy command queue is consumed (same probe as
+            the B12 acceptance): right after launch the workspace may not have
+            published its project id, so an early navigate can sit unread."""
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                out = mcp.tool(
+                    "browser_use", {"action": {"kind": "list_tabs"}}, 8
+                ).get("structured") or {}
+                if out.get("tabs"):
+                    return True
+                time.sleep(0.5)
+            return False
+
+        def observation_url(report):
+            return ((report.get("observation") or {}).get("url")) or ""
+
+        def navigate_ready(tab_id, target_url, timeout=40):
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                navigate(tab_id, target_url)
+                poll_until = min(deadline, time.time() + 10)
+                while time.time() < poll_until:
+                    if observation_url(observe()) == target_url:
+                        return True
+                    time.sleep(0.3)
+            return False
+
         def observe():
             return structured("browser_v2_observe")
 
@@ -527,8 +593,19 @@ def main():
         def failure_class(report):
             return (report.get("error") or {}).get("class")
 
-        navigate(0, url)
+        if not legacy_ready():
+            raise SystemExit("legacy browser command poller never became ready")
+        if not navigate_ready(0, url):
+            raise SystemExit("fixture navigation never became ready")
         base = observe_ready()
+        (EVIDENCE / "base-observation.json").write_text(
+            json.dumps(base, ensure_ascii=False, indent=2)
+        )
+        print(
+            "VIEWPORT",
+            ((base.get("observation") or {}).get("viewport")),
+            flush=True,
+        )
         check("locator fixture observed", base.get("status") == "completed", str(base)[:300])
         names = [item.get("name") for item in elements(base)]
         check(
@@ -628,33 +705,39 @@ def main():
         # A ref plus a mismatched target pair must not silently retarget.
         current = observe()
         current_email = element_named(current, "Email")
-        bad = mcp.tool(
-            "browser_v2_click",
-            {
-                "element": current_email,
-                "target_id": current_email["target"]["target_id"],
-                "generation": current_email["target"]["generation"] + 1,
-            },
-        )
-        check(
-            "mismatched target pair is invalid_params before dispatch",
-            bool(bad.get("_rpc_error")) and bad["_rpc_error"].get("code") == -32602,
-            str(bad)[:300],
-        )
+        if not current_email:
+            check("mismatched target pair is invalid_params before dispatch", False, "no Email ref")
+        else:
+            bad = mcp.tool(
+                "browser_v2_click",
+                {
+                    "element": current_email,
+                    "target_id": current_email["target"]["target_id"],
+                    "generation": current_email["target"]["generation"] + 1,
+                },
+            )
+            check(
+                "mismatched target pair is invalid_params before dispatch",
+                bool(bad.get("_rpc_error")) and bad["_rpc_error"].get("code") == -32602,
+                str(bad)[:300],
+            )
 
         # iframe refs are explicitly unsupported in this slice. The observe
         # path does not emit cross-origin frame elements, so use a synthetic
         # ref to exercise the MCP guard without touching the engine.
         current = observe()
         current_email = element_named(current, "Email")
-        frame_ref = dict(current_email)
-        frame_ref["frame_id"] = "frame-1"
-        bad = mcp.tool("browser_v2_click", {"element": frame_ref})
-        check(
-            "iframe element ref is rejected as main-frame only",
-            bool(bad.get("_rpc_error")) and bad["_rpc_error"].get("code") == -32602,
-            str(bad)[:300],
-        )
+        if not current_email:
+            check("iframe element ref is rejected as main-frame only", False, "no Email ref")
+        else:
+            frame_ref = dict(current_email)
+            frame_ref["frame_id"] = "frame-1"
+            bad = mcp.tool("browser_v2_click", {"element": frame_ref})
+            check(
+                "iframe element ref is rejected as main-frame only",
+                bool(bad.get("_rpc_error")) and bad["_rpc_error"].get("code") == -32602,
+                str(bad)[:300],
+            )
 
         # Ambiguous role/name must fail, not pick one.
         ambiguous = structured("browser_v2_click", {"role": "button", "name": "Dup"})
@@ -663,6 +746,148 @@ def main():
             ambiguous.get("status") == "failed"
             and failure_class(ambiguous) == "ambiguous_target",
             str(ambiguous)[:300],
+        )
+
+        def scroll_y(report):
+            return (((report.get("observation") or {}).get("viewport") or {})
+                    .get("scroll_y") or 0)
+
+        # --- v2 hover / type / press_key / check / select / scroll --------
+        double = structured(
+            "browser_v2_click", {"css": "#dblbtn", "click_count": 2}
+        )
+        text = await_text("dbl:1")
+        check("click_count=2 completes", double.get("status") == "completed", str(double)[:300])
+        check("click_count=2 fires a double click", "dbl:1" in text, text[:300])
+
+        right = structured("browser_v2_click", {"css": "#ctxbtn", "button": "right"})
+        text = await_text("ctx:1")
+        check("right click completes", right.get("status") == "completed", str(right)[:300])
+        check("right click fires contextmenu", "ctx:1" in text, text[:300])
+
+        hover = structured("browser_v2_hover", {"css": "#hover"})
+        text = await_text("hover:1")
+        check("hover completes", hover.get("status") == "completed", str(hover)[:300])
+        check("hover fires mouseenter exactly once", "hover:1" in text, text[:300])
+
+        typed = structured("browser_v2_type", {"label": "Typed", "text": "ab"})
+        typed_again = structured("browser_v2_type", {"label": "Typed", "text": "cd"})
+        text = await_text("typed:abcd")
+        check(
+            "type completes twice",
+            typed.get("status") == "completed"
+            and typed_again.get("status") == "completed",
+            f"{typed} | {typed_again}"[:300],
+        )
+        check("type appends at the caret instead of clearing", "typed:abcd" in text, text[:300])
+
+        pressed = structured("browser_v2_press_key", {"css": "#keyin", "keys": "a"})
+        text = await_text("key:a")
+        check("located press_key completes", pressed.get("status") == "completed", str(pressed)[:300])
+        check("located press_key reaches keydown", "key:a" in text, text[:300])
+        enter = structured("browser_v2_press_key", {"css": "#keyin", "keys": "Enter"})
+        text = await_text("key:Enter")
+        check(
+            "named key Enter reaches keydown",
+            enter.get("status") == "completed" and "key:Enter" in text,
+            f"{enter} | {text[:200]}",
+        )
+        page_key = structured("browser_v2_press_key", {"keys": "Escape"})
+        check(
+            "page-level press_key completes without a locator",
+            page_key.get("status") == "completed",
+            str(page_key)[:300],
+        )
+
+        checked = structured("browser_v2_check", {"label": "Agree", "checked": True})
+        text = await_text("agree:true:1")
+        check("check completes", checked.get("status") == "completed", str(checked)[:300])
+        check("check sets the checkbox once", "agree:true:1" in text, text[:300])
+        again = structured("browser_v2_check", {"label": "Agree", "checked": True})
+        time.sleep(0.5)
+        text = text_of(observe())
+        check(
+            "re-checking an already checked box is a no-op",
+            again.get("status") == "completed"
+            and "agree:true:1" in text
+            and "agree:true:2" not in text,
+            text[:300],
+        )
+        unchecked = structured("browser_v2_check", {"label": "Agree", "checked": False})
+        text = await_text("agree:false:2")
+        check(
+            "unchecking a checkbox fires one more change",
+            unchecked.get("status") == "completed" and "agree:false:2" in text,
+            f"{unchecked} | {text[:200]}",
+        )
+        not_checkbox = structured("browser_v2_check", {"css": "#hover", "checked": True})
+        check(
+            "check rejects a non-checkbox element",
+            not_checkbox.get("status") == "failed"
+            and failure_class(not_checkbox) == "unsupported_capability",
+            str(not_checkbox)[:300],
+        )
+
+        selected = structured("browser_v2_select", {"label": "Color", "values": ["green"]})
+        text = await_text("color:green")
+        check("select completes", selected.get("status") == "completed", str(selected)[:300])
+        check("select applies the option", "color:green" in text, text[:300])
+        multi = structured(
+            "browser_v2_select", {"label": "Color", "values": ["red", "blue"]}
+        )
+        check(
+            "two values on a single-select fail",
+            multi.get("status") == "failed"
+            and failure_class(multi) == "invalid_params",
+            str(multi)[:300],
+        )
+        missing = structured(
+            "browser_v2_select", {"label": "Color", "values": ["orange"]}
+        )
+        check(
+            "an unknown option value fails",
+            missing.get("status") == "failed"
+            and failure_class(missing) == "invalid_params",
+            str(missing)[:300],
+        )
+
+        before = scroll_y(observe())
+        scrolled = structured("browser_v2_scroll", {"y": 700})
+        deadline = time.time() + 10
+        after = before
+        while time.time() < deadline:
+            after = scroll_y(observe())
+            if after >= before + 400:
+                break
+            time.sleep(0.2)
+        check(
+            "page-level scroll completes",
+            scrolled.get("status") == "completed",
+            str(scrolled)[:300],
+        )
+        check(
+            "page-level scroll moves the viewport down",
+            after >= before + 400,
+            f"before={before} after={after}",
+        )
+
+        container = structured("browser_v2_scroll", {"css": "#scroller", "y": 300})
+        deadline = time.time() + 10
+        text = ""
+        while time.time() < deadline:
+            text = text_of(observe())
+            if "scroll:" in text and "scroll:0" not in text:
+                break
+            time.sleep(0.2)
+        check(
+            "located scroll completes",
+            container.get("status") == "completed",
+            str(container)[:300],
+        )
+        check(
+            "located scroll moves the container",
+            "scroll:" in text and "scroll:0" not in text,
+            text[:300],
         )
 
     finally:

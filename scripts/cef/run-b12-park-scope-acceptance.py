@@ -401,6 +401,10 @@ def write_config(active):
         entry = dict(template)
         entry["left_view"] = "Web"
         entry["right_view"] = "Agent"
+        # The user's live layout may have the rail collapsed; the fixture needs
+        # a non-zero panel column for real geometry.
+        entry["left_collapsed"] = False
+        entry["right_collapsed"] = False
         panels[pid] = entry
     (config / "panel_layouts.json").write_text(json.dumps(panels))
     # Keep only the active project open. Two simultaneously open projects make
