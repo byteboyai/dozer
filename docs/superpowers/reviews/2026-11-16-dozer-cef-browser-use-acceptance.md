@@ -28,6 +28,11 @@
 > `scripts/audit/check_panel_boundary.py` 修绿。详见下文
 > 「2026-12-04：B12 Cookie bisection」。
 >
+> **2026-12-05 v2 输入动作**：hover / type / press_key / check / select / scroll 与 click 的
+> `click_count`/`button` 接通 MCP + 宿主，真实引擎 **48/48**（干净提交 `6e8a78d1`，
+> `git_dirty=false`，0.5.382）。drag、显式条件等待、iframe 内 ref 与 OOPIF 仍未做；B04/B05
+> 仍保持「部分」。
+>
 > 构建：`0.5.381`（B09 进行中取消、B12 park/隔离）/ `0.5.378`（B07 element/导航截图）/ `0.5.374`
 > （B03 跨 frame 输入）/ `0.5.369`（B03 frame 树）/ `0.5.368`（B09 上传下载）/
 > `0.5.367`（B10 诊断）/
@@ -80,6 +85,10 @@
   证据 `/private/tmp/dozer-b03-evidence/results.json`，2026-11-27 **24/24**；
   0.5.374 + bytehost `v0.4.32`（session 透传；探针证明 CEF 会立即 detach OOPIF），
   脚本未提交仓库。
+- v2 输入动作验收（**已入仓**）：`scripts/cef/run-v2-locators-acceptance.py`，
+  证据 `/private/tmp/v2-input-clean-evidence/results.json`，2026-12-05 **48/48**，
+  干净提交 `6e8a78d1`、`git_dirty=false`、0.5.382；覆盖 hover/type/press_key/check/select/
+  scroll 与 click_count/button。
 
 ## B01–B12 矩阵
 
@@ -88,8 +97,8 @@
 | B01 | ◐ 部分 | 多 tab 创建/后台读取/关闭（`MCP`，0.5.337）；v2 TabList 新 target 身份；导航、慢导航 `page_not_ready`；GUI 重启后新 target 前缀（`MCP` §15） | 后退/前进/刷新/停止最近未复测；链接新窗口/popup 与 opener 未验；tab 拖拽/激活切换的 v2 语义未验 |
 | B02 | ◐ 部分 | v2 observe：URL/title/loading/viewport/frame 树/正文/elements/refs/AX/截断字段（`CEF`+`MCP`，§7、§10）；同源 iframe 元素；跨源/嵌套 frame 内容已由 `browser_v2_frames` 提供 | observe 本身仍未合并跨源 frame（用独立工具替代）；OOPIF、每 frame AX、元素截图未验；分页/范围只验字段存在 |
 | B03 | ◐ 部分 | 页面 locator 支持 ref/role+name/label/text/CSS 与 open Shadow DOM（`CEF` T5 8/8）；宿主 target/generation/document/snapshot 校验；进程实例前缀（§15）；**frame 树 + 跨 frame 输入真机 24/24（0.5.374）**：同源/data 跨源/depth-2 嵌套 frame 用 isolated world 读到文本、元素、viewport、owner 偏移；`browser_v2_click/fill` 可通过 `frame` 在 depth-1 同进程跨源 frame 内点击/输入（context + owner 偏移） | **OOPIF 被 CEF 阻塞**：`Target.attachedToTarget` 后约 2ms 就 `Page.frameDetached`，page session 的 frame tree 也不含它（已试 `waitForDebuggerOnStart` + `Runtime.runIfWaitingForDebugger`）；嵌套 depth>1 的输入（偏移组合）、frame 内 ref、每 frame AX、与 observe 合并未做 |
-| B04 | ◐ 部分 | 单次左键 click（`CEF`+`MCP`，#box 计数）；禁用目标 `not_interactable`；用户真实输入检测 | 双击/右键/hover/drag 未接；遮挡/滚动后重新定位未验 |
-| B05 | ◐ 部分 | fill `replace=true`（`CEF`+`MCP`，fill+submit）；legacy click/fill/scroll 真实 CDP 输入；登录页等待用户 | checkbox/radio/select_option/press_key 未验；`replace=false` 未接；IME/受控表单只做了基础 |
+| B04 | ◐ 部分 | 单次左键 click（`CEF`+`MCP`，#box 计数）；禁用目标 `not_interactable`；用户真实输入检测；**2026-12-05 真机 48/48**：click_count=2 触发 dblclick、右键触发 contextmenu、hover 触发 mouseenter、滚轮页面/容器滚动 | drag 未接；click 的修饰键与遮挡/滚动后重新定位未单独验 |
+| B05 | ◐ 部分 | fill `replace=true`（`CEF`+`MCP`，fill+submit）；legacy click/fill/scroll 真实 CDP 输入；登录页等待用户；**2026-12-05 真机 48/48**：type 两次追加不覆盖、字符/Enter keydown、页面级 Escape、check 设/取消/重复不翻转/非 checkbox 拒绝、select 改值/单选多值/未知值 | drag 未接；`replace=false` 未接；多选 `<select>`、IME/受控表单只做基础 |
 | B06 | ◐ 部分 | 导航中 `page_not_ready`（0.35s 慢导航）；请求 deadline；GUI 离线/项目关闭即时失败（§14–§16） | 显式元素/URL/ready 条件等待、SPA 条件、长 operation/进度未做；固定 sleep 仍出现在测试侧 |
 | B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据；GUI 执行端（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`）；**真机 31/31（0.5.364）**：viewport/full-page/JPEG/预算/隐藏 target/绑定；**element/iframe/导航中 18/18（0.5.378）**：主页面元素与同进程 iframe 内元素按元素框出图（像素与尺寸校验）、截图期间导航返回 `page_not_ready`（0.15s）并在加载完成后恢复、element 缺 css / viewport 带 css 为 `-32602` | OOPIF 内元素（OOPIF 被 CEF 阻塞）、iframe 整块区域/滚动裁剪、项目切换或隐藏面板 park 后的读回、真实站点/登录页与人工可读性未验；G3 需要 |
 | B08 | ◐ 部分 | alert/confirm/prompt/beforeunload 真机 **25/25**（`CEF`+`MCP`，0.5.365）：pending 列举、accept/dismiss、prompt 文本回填、beforeunload 取消留在原页/确认离开、30s 未答自动取消、popup url/opener 记录且不创建未跟踪 target、未知 dialog_id 为 `invalid_params` | 真实站点对话框与 opener 的 UI 展示未验；对话框挂起期间 observe/写命令的超时与队列释放没有单独计时；popup 只记录不打开（B01 的 popup 新 tab 仍未做）；无人工 GUI |
@@ -462,6 +471,42 @@ CEF 156.0.30，ad-hoc 签名。
 判成 Fresh，产出一个 `Info.plist=0.5.374` 但含 0.5.378 B07 字符串的混合包，靠 `strings`
 校验才发现；旧包必须在独立 target 目录构建并做产物特征校验。
 
+## 2026-12-05：v2 输入动作（48/48）
+
+驱动已入仓：`scripts/cef/run-v2-locators-acceptance.py`。干净提交 `6e8a78d1`、0.5.382、
+`git_dirty=false`、`binaries_newer_than_sources` 两项 true；证据
+`/private/tmp/v2-input-clean-evidence/results.json`（`started_at=2026-12-04T16:34:37Z`）。
+隔离 `DOZER_STATE_DIR` + 临时 `HOME`，CEF 156.0.30，ad-hoc 签名。
+
+**已接并真机断言：**
+
+- `browser_v2_click` 的 `click_count=2` 触发页面 `dblclick`；`button=right` 触发
+  `contextmenu`（页面 preventDefault 计数）。
+- `browser_v2_hover` 在元素中心发 `mouseMoved`，触发一次 `mouseenter`。
+- `browser_v2_type` 两次调用把 `ab` + `cd` 追加为 `abcd`（不 select/清空）；`submit` 未在
+  本 fixture 单独断言。
+- `browser_v2_press_key` 带定位时把焦点移到元素后发送字符 `a` 与命名键 `Enter`，页面
+  `keydown` 分别收到 `a`/`Enter`；不带定位的页面级 `Escape` 在置顶路径完成。
+- `browser_v2_check` 勾选一次只触发一次 `change`；重复勾选不翻转；取消勾选再触发一次；
+  非 checkbox 返回 `unsupported_capability`。
+- `browser_v2_select` 把单选设为 `green` 并触发 `change`；给单选传两个值或未知值都返回
+  `invalid_params`。
+- `browser_v2_scroll` 页面级 `y=700` 使视口下移；带 `css` 定位的滚轮使容器 `scrollTop`
+  从 0 增大。
+
+**证据层级：** MCP 参数映射、可选/必需定位与半 target 拒绝为 `browser_v2_input.rs`
+**10 项集成测试**（`cargo test -p dozer-mcp --test browser_v2_input`）；键位解析、checked/
+options/selector 解码与 select 脚本为 **host/unit**；以上行为为 **真实引擎 48/48**。
+
+**仍未验：** drag、显式条件等待（B06）、iframe 内 ref、OOPIF、多选 `<select>`、click 的
+修饰键组合与遮挡/滚动后重定位。B04/B05 仍为「部分」，G3 不变。
+
+**脚本硬化（不是产品修复）：** 首次 navigate 前等 legacy tab 队列就绪并重试导航；把隔离布局
+的 `left_collapsed`/`right_collapsed` 强制为 false。用户真实 `panel_layouts.json` 若把左栏
+收起（`left_collapsed=true`），隔离实例的 CEF surface 会一直是 `0×0`：observe 的 viewport
+缺省、元素坐标不可按视口校验，所有输入返回 `not_interactable`；这不是输入链路缺陷。缺 ref
+时脚本改为记录 FAIL，不再抛 `TypeError`。
+
 ## 2026-11-27：B07 element / iframe 元素 / 导航中截图（18/18）
 
 0.5.378 把 element 截图接通：MCP `browser_v2_screenshot` 新增 `css`（element 必填）与
@@ -503,7 +548,10 @@ locator，取元素中心与 `width/height`，减去半宽高得到 clip 原点�
   4. ~~补齐既存红门禁~~ **已完成（2026-12-04，`f479d6b1`）**：`cargo fmt --check`、
      `scripts/check-log-scope.sh` 与 `scripts/audit/check_panel_boundary.py` 全绿；后者还发现并
      修掉了 `a57762b3` 引入的 R-FOCUS-PRODUCT-KEYS 基线 +1。
-  5. B12 的 GUI 内切项目/隐藏面板 park 与 Global scope；B09 的原生文件选择器/真实站点/面板 UI
+  5. ~~v2 输入动作~~ **已完成（2026-12-05，`c22e7234`/`6e8a78d1`）**：hover/type/press_key/
+     check/select/scroll 与 click_count/button 真机 **48/48**；下一步是 drag、显式条件等待
+     （B06）、iframe 内 ref 与多选 `<select>`。
+  6. B12 的 GUI 内切项目/隐藏面板 park 与 Global scope；B09 的原生文件选择器/真实站点/面板 UI
      （进行中 cancel 已有 MCP 路径 15/15）。
 - B12 的 tab park/unpark 与项目 A/B 的 localStorage/IndexedDB/Cookie 隔离**在 mock password
   store 下**已完成（23/23）；B07 element/iframe 与导航中截图已完成，OOPIF 等待 CEF 支持 flat

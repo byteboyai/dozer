@@ -10,7 +10,9 @@ T3 部分完成（**2026-12-04 bisection 已撤回 B12「11/11」里的两项 Co
 Cookie 跨重启仍需真实 `HOME` 或可访问 Keychain 的环境复测，详见下方 2026-12-04 节）；
 T4 CEF 面板与多 target 可用、**G2 未通过**；T5 部分完成（observe/refs/locator 与
 引擎输入已通；同源/跨源(同进程)/嵌套 frame 由 `FrameList` 真机 24/24 覆盖，depth-1 跨 frame
-click/fill 已通；**OOPIF 被 CEF 平台阻塞**，depth>1 输入、多数输入动作与条件等待未做）；
+click/fill 已通；2026-12-05 补齐 hover/type/press_key/check/select/scroll 与 click 的
+click_count/button，真机 48/48；**OOPIF 被 CEF 平台阻塞**，drag、条件等待、depth>1 输入与
+frame 内 ref 未做）；
 T6 的 B07 截图已过真机像素
 验收（viewport/full-page/JPEG/预算/隐藏 target，31/31），element / 同进程 iframe 内元素 /
 导航中截图也已过（18/18），OOPIF 内元素未接；B08
@@ -18,8 +20,8 @@ T6 的 B07 截图已过真机像素
 （17/17，依赖 bytehost v0.4.30），B09 上传下载已过真机验收（17/17，依赖
 bytehost v0.4.31），进行中下载取消追加真机 15/15（2026-11-30）；T7 大部分落地
 （后台路由、operation 查询/取消/幂等、接管与等待用户），MCP click/fill 已暴露
-ref/role/name/label/text（2026-11-30），其余输入动作（type/press_key/hover/drag/check/
-select/scroll）仍未暴露；
+ref/role/name/label/text（2026-11-30），2026-12-05 补齐 hover/type/press_key/check/
+select/scroll 与 click_count/button（真机 48/48），drag 与条件等待仍未做；
 T8 分层矩阵已建、**G3 未通过**；T9 只有 SDK manifest 与开发包基础，Developer ID/公证按 A18
 裁决**永久阻塞**（见该切片注记）；T10 未做。
 
@@ -100,9 +102,9 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   面板按钮点击与 CAPTCHA 启发式未验，
   refs 动作的产品入口已从仅 CSS 扩到 element/role/name/label/text（2026-11-30，MCP
   `browser_v2_click`/`browser_v2_fill`，真实引擎 23/23；见
-  [v2 observe 桥 §17](../reviews/2026-11-20-browser-v2-observe-bridge.md)），但 iframe 内 ref
-  与 type/press_key/hover/drag/check/select/scroll 仍未暴露。仍缺嵌套 iframe/每 frame AX/OOPIF
-  与条件等待，T5 未完成。见
+  [v2 observe 桥 §17](../reviews/2026-11-20-browser-v2-observe-bridge.md)），2026-12-05 又补齐
+  hover/type/press_key/check/select/scroll 与 click 的 click_count/button，但 drag、iframe 内
+  ref 与条件等待仍未做。仍缺嵌套 iframe/每 frame AX/OOPIF 与条件等待，T5 未完成。见
   [T5 记录](../reviews/2026-11-20-browser-observe-v2-t5-slice.md)。
 
 - **2026-11-29 两处产品修复（均属 G2/T4 缺陷修复，不改变任何 gate 结论）**：
@@ -137,9 +139,9 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   `scripts/cef/run-v2-locators-acceptance.py`，证据
   `/private/tmp/dozer-v2-locators-state-evidence/results.json`）。`target_id`/`generation`
   成对守卫位于共用的 `resolve_v2_target()`，因此同样约束 observe/screenshot/diagnostics/
-  frames/upload，不只 click/fill；此前半对 target 会静默落到 active tab。仍未暴露
-  type/press_key/hover/drag/check/select/scroll 与 click 的 `click_count`/`button`，ref 仍限
-  主 frame，故 T5/T7 仍未完成。复核与闭合记录见
+  frames/upload，不只 click/fill；此前半对 target 会静默落到 active tab。2026-12-05 补齐
+  hover/type/press_key/check/select/scroll 与 click 的 `click_count`/`button`（真机 48/48），
+  drag、ref 仍限主 frame，故 T5/T7 仍未完成。复核与闭合记录见
   [2026-11-30 复核](../reviews/2026-11-30-browser-v2-mcp-locators.md) 与
   [修复工单](../reviews/2026-11-30-browser-v2-mcp-locators-fixes.md)。
 
@@ -285,6 +287,32 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
        `/private/tmp/b12-374-nomock3-evidence/results.json`。
   4. 本轮**未勾选任何 checkbox、未改 B01–B12 的通过状态、未 bump 产品版本、未发布 tag、
      未替换 `/Applications`**；G1/G2/G3/G4 结论不变。
+
+- **2026-12-05 v2 输入动作（T5/T7 切片，不改变 gate 结论）**：`c22e7234` + `6e8a78d1`。
+
+  - **已接**：宿主 `NativeInputAction` 新增 Hover、Type（追加 + 可选 submit）、PressKey
+    （单键/组合键、可先聚焦元素）、Check（已是目标态不点击；radio 不能取消）、SelectOption
+    （按 `<select>` 自身的 selected/input/change 语义，单选多值/未知值失败）、Scroll（页面或
+    元素容器）；Click 接受 `click_count` 1..=3 与 left/right/middle。MCP 新增
+    `browser_v2_hover`/`type`/`press_key`/`check`/`select`/`scroll`，`browser_v2_click` 增加
+    `click_count`/`button`；无定位的 press_key/scroll 走页面级路径，仍然过 target/document
+    校验与接管门控。locator 回复新增 checked/options/values/multiple/selector，宿主现在把页面
+    的具体 locator 错误文本返回给调用方，不再只给「The page rejected the target」。
+  - **证据层级**：MCP/参数映射与半 target/形状拒绝为 `browser_v2_input.rs` **10 项集成测试**；
+    键位解析（Meta/Shift 组合、Enter/Tab/Arrow/字母/数字、未知键拒绝）与
+    checked/options/selector 解码、select 脚本为 **host/unit**；真实引擎
+    `scripts/cef/run-v2-locators-acceptance.py` 在干净提交 `6e8a78d1` 上 **48/48**
+    （0.5.382，`git_dirty=false`，`binaries_newer_than_sources` 两项 true；证据
+    `/private/tmp/v2-input-clean-evidence/results.json`）。真机覆盖：双击计数、右键
+    contextmenu、hover mouseenter、type 两次追加不覆盖、字符/Enter keydown、页面级 Escape、
+    check 设/取消/重复不翻转/非 checkbox 拒绝、select 改值/单选多值/未知值、页面滚动与容器
+    滚动。
+  - **仍未做**：drag、显式条件等待（B06）、iframe 内 ref、OOPIF、多选 `<select>` 的真机项、
+    click 的 modifier 组合与 hover 保持期。T5/T7 仍未完成。
+  - **验收脚本硬化**：v2 locators 脚本在首次 navigate 前等 legacy tab 队列就绪并对导航重试
+    （B12 同款探针）；把隔离布局的 `left_collapsed`/`right_collapsed` 强制为 false——用户真实
+    布局若收起了左栏，CEF surface 会一直是 0×0，`browser_v2_observe` 的 viewport 缺省、所有
+    输入都 `not_interactable`；缺 ref 时记录失败而不是抛 `TypeError`。
 
 普通桌面终端可运行已准备的隔离验收包：
 
