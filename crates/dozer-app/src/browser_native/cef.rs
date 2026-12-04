@@ -260,8 +260,14 @@ struct PendingNativeObserve {
 
 #[derive(Clone)]
 enum NativeInputAction {
-    Click,
+    Click { click_count: u8, button: String },
+    Hover,
     Fill(String),
+    Type { text: String, submit: bool },
+    PressKey(String),
+    Check(bool),
+    Select(Vec<String>),
+    Scroll { delta_x: i32, delta_y: i32 },
 }
 
 /// Native v2 click/fill waiting for its locator reply.
@@ -2759,7 +2765,9 @@ impl CefBackend {
                 let x = payload.get("x").and_then(serde_json::Value::as_f64);
                 let y = payload.get("y").and_then(serde_json::Value::as_f64);
                 match (x, y) {
-                    (Some(x), Some(y)) => dispatch_click(runtime, &pending.identity, x, y),
+                    (Some(x), Some(y)) => {
+                        dispatch_click(runtime, &pending.identity, x, y, 1, "left")
+                    }
                     _ => Err("CEF input resolution returned no click point".to_owned()),
                 }
             }
@@ -3474,14 +3482,32 @@ impl CefBackend {
                 click_count,
                 button,
             } => {
-                if *click_count != 1 || button.as_deref().is_some_and(|button| button != "left") {
+                let button = button.as_deref().unwrap_or("left");
+                if !matches!(button, "left" | "right" | "middle") {
                     return fail(
                         OperationStateV2::Failed,
-                        ErrorClassV2::UnsupportedCapability,
-                        "Only a single left click is wired in the native v2 path",
+                        ErrorClassV2::InvalidParams,
+                        "button must be left, right or middle",
                     );
                 }
-                return self.start_native_input(request, target, NativeInputAction::Click);
+                if *click_count == 0 || *click_count > 3 {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::InvalidParams,
+                        "click_count must be between 1 and 3",
+                    );
+                }
+                return self.start_native_input(
+                    request,
+                    target,
+                    NativeInputAction::Click {
+                        click_count: *click_count,
+                        button: button.into(),
+                    },
+                );
+            }
+            ActionV2::Hover { target } => {
+                return self.start_native_input(request, target, NativeInputAction::Hover);
             }
             ActionV2::Fill {
                 target,
@@ -3500,6 +3526,57 @@ impl CefBackend {
                     target,
                     NativeInputAction::Fill(text.clone()),
                 );
+            }
+            ActionV2::Type {
+                target,
+                text,
+                submit,
+            } => {
+                return self.start_native_input(
+                    request,
+                    target,
+                    NativeInputAction::Type {
+                        text: text.clone(),
+                        submit: *submit,
+                    },
+                );
+            }
+            ActionV2::PressKey { keys, target } => {
+                return match target {
+                    Some(target) => self.start_native_input(
+                        request,
+                        target,
+                        NativeInputAction::PressKey(keys.clone()),
+                    ),
+                    None => self.start_native_press_key(request, keys),
+                };
+            }
+            ActionV2::Check { target, checked } => {
+                return self.start_native_input(
+                    request,
+                    target,
+                    NativeInputAction::Check(*checked),
+                );
+            }
+            ActionV2::SelectOption { target, values } => {
+                return self.start_native_input(
+                    request,
+                    target,
+                    NativeInputAction::Select(values.clone()),
+                );
+            }
+            ActionV2::Scroll { target, x, y } => {
+                return match target {
+                    Some(target) => self.start_native_input(
+                        request,
+                        target,
+                        NativeInputAction::Scroll {
+                            delta_x: *x,
+                            delta_y: *y,
+                        },
+                    ),
+                    None => self.start_native_scroll(request, *x, *y),
+                };
             }
             ActionV2::Observe { .. } => {}
             ActionV2::Diagnostics { filter, page } => {
@@ -3589,7 +3666,7 @@ impl CefBackend {
                 return fail(
                     OperationStateV2::Failed,
                     ErrorClassV2::UnsupportedCapability,
-                    "Only observe, tab list, click, fill and screenshot are wired in the native v2 path",
+                    "This action is not wired in the native v2 path",
                 );
             }
         }
@@ -4691,7 +4768,16 @@ impl CefBackend {
             );
         }
         let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
-        let intent = matches!(input, NativeInputAction::Fill(_)).then_some("fill");
+        let intent = match &input {
+            NativeInputAction::Fill(_) => Some("fill"),
+            NativeInputAction::Type { .. } => Some("type"),
+            NativeInputAction::Check(_) => Some("check"),
+            NativeInputAction::Select(_) => Some("select"),
+            NativeInputAction::PressKey(_) => Some("focus"),
+            NativeInputAction::Click { .. }
+            | NativeInputAction::Hover
+            | NativeInputAction::Scroll { .. } => None,
+        };
         let script =
             browser_use::locate::locator_script_for(&action_target.locator, &snapshot, intent);
         let mut params = serde_json::json!({
@@ -4738,6 +4824,108 @@ impl CefBackend {
                 )
             }
         }
+    }
+
+    /// Dispatch a write that has no locator (page-level key or wheel). The
+    /// target/document identity is still pinned and the takeover gate applies;
+    /// there is no locator reply to wait for, so the result completes here.
+    fn start_native_unlocated_input<F>(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        verb: &str,
+        dispatch: F,
+    ) -> Option<browser_use::v2::BrowserResultV2>
+    where
+        F: FnOnce(&CefRuntime, &TargetIdentity) -> Result<(), String>,
+    {
+        use browser_use::v2::{BrowserResultV2, ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        let (key, identity, document_id) = match self.resolve_native_target(request, verb) {
+            Ok(resolved) => resolved,
+            Err((class, message)) => return fail(class, &message),
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+            tracker.agent_started()
+        }) {
+            return fail(
+                ErrorClassV2::UserInterrupted,
+                "The person is using this page; observe again before writing",
+            );
+        }
+        if let Err(error) = dispatch(runtime, &identity) {
+            dozer_core::log_error!(super::LOG, "CEF v2 input dispatch failed: {error}");
+            apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+                tracker.agent_finished()
+            });
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "Could not dispatch the input",
+            );
+        }
+        apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+            tracker.agent_finished()
+        });
+        let operation_id: String = request.request_id.clone().into();
+        Some(BrowserResultV2 {
+            schema_version: browser_use::v2::SCHEMA_VERSION,
+            request_id: request.request_id.clone(),
+            operation_id: Some(operation_id),
+            status: OperationStateV2::Completed,
+            target: Some(target_ref_for(&self.instance, &identity)),
+            document_id: Some(document_id),
+            observation: None,
+            capture: None,
+            tabs: None,
+            dialogs: None,
+            popups: None,
+            diagnostics: None,
+            downloads: None,
+            frames: None,
+            error: None,
+            finished_at_ms: Some(browser_use::now_ms()),
+        })
+    }
+
+    fn start_native_press_key(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        keys: &str,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        self.start_native_unlocated_input(request, "pressing a key", |runtime, identity| {
+            dispatch_key_chord(runtime, identity, keys)
+        })
+    }
+
+    fn start_native_scroll(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        delta_x: i32,
+        delta_y: i32,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        self.start_native_unlocated_input(request, "scrolling", |runtime, identity| {
+            // Page-level scroll has no element under a chosen point; dispatch
+            // at the top-left content corner, which routes to the document.
+            dispatch_wheel(
+                runtime,
+                identity,
+                10.0,
+                10.0,
+                f64::from(delta_x),
+                f64::from(delta_y),
+            )
+        })
     }
 
     fn finish_native_input(
@@ -4817,7 +5005,7 @@ impl CefBackend {
                     "unsupported_element" => ErrorClassV2::UnsupportedCapability,
                     _ => ErrorClassV2::Internal,
                 };
-                return fail(class, "The page rejected the target");
+                return fail(class, &error.message);
             }
         };
         let Some(runtime) = self.runtime.as_ref() else {
@@ -4827,20 +5015,108 @@ impl CefBackend {
             );
         };
         let dispatch = match &pending.action {
-            NativeInputAction::Click => dispatch_click(
+            NativeInputAction::Click {
+                click_count,
+                button,
+            } => dispatch_click(
+                runtime,
+                &pending.identity,
+                located.x + pending.offset_x,
+                located.y + pending.offset_y,
+                *click_count,
+                button,
+            ),
+            NativeInputAction::Hover => dispatch_hover(
                 runtime,
                 &pending.identity,
                 located.x + pending.offset_x,
                 located.y + pending.offset_y,
             ),
-            NativeInputAction::Fill(text) => runtime
-                .send_devtools(
-                    &pending.identity.target,
-                    "Input.insertText",
-                    Some(&serde_json::json!({ "text": text })),
-                )
-                .map(|_| ())
-                .map_err(|error| error.to_string()),
+            NativeInputAction::Fill(text) => insert_text(runtime, &pending.identity, text),
+            NativeInputAction::Type { text, submit } => {
+                insert_text(runtime, &pending.identity, text).and_then(|_| {
+                    if *submit {
+                        dispatch_key_chord(runtime, &pending.identity, "Enter")
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+            NativeInputAction::PressKey(keys) => {
+                dispatch_key_chord(runtime, &pending.identity, keys)
+            }
+            NativeInputAction::Check(desired) => {
+                if located.role == "radio" && !*desired {
+                    return fail(
+                        ErrorClassV2::UnsupportedCapability,
+                        "A radio cannot be unchecked by clicking",
+                    );
+                }
+                if located.checked == *desired {
+                    // Already in the requested state: a click would flip it.
+                    Ok(())
+                } else {
+                    dispatch_click(
+                        runtime,
+                        &pending.identity,
+                        located.x + pending.offset_x,
+                        located.y + pending.offset_y,
+                        1,
+                        "left",
+                    )
+                }
+            }
+            NativeInputAction::Select(values) => {
+                if values.is_empty() {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        "Select needs at least one option value",
+                    );
+                }
+                if !located.multiple && values.len() != 1 {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        "A single-select needs exactly one option value",
+                    );
+                }
+                if let Some(missing) = values
+                    .iter()
+                    .find(|value| !located.options.iter().any(|option| option == *value))
+                {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        &format!("No option has the value {missing}"),
+                    );
+                }
+                if located.selector.is_empty() {
+                    return fail(
+                        ErrorClassV2::UnsupportedCapability,
+                        "The select element cannot be re-found for its value change",
+                    );
+                }
+                let script = browser_use::locate::select_option_script(&located.selector, values);
+                runtime
+                    .send_devtools(
+                        &pending.identity.target,
+                        "Runtime.evaluate",
+                        Some(&serde_json::json!({
+                            "expression": script,
+                            "returnByValue": true,
+                            "awaitPromise": false,
+                            "timeout": 1000,
+                        })),
+                    )
+                    .map(|_| ())
+                    .map_err(|error| error.to_string())
+            }
+            NativeInputAction::Scroll { delta_x, delta_y } => dispatch_wheel(
+                runtime,
+                &pending.identity,
+                located.x + pending.offset_x,
+                located.y + pending.offset_y,
+                f64::from(*delta_x),
+                f64::from(*delta_y),
+            ),
         };
         if let Err(error) = dispatch {
             dozer_core::log_error!(super::LOG, "CEF v2 input dispatch failed: {error}");
@@ -5708,26 +5984,229 @@ fn dispatch_click(
     identity: &TargetIdentity,
     x: f64,
     y: f64,
+    click_count: u8,
+    button: &str,
 ) -> Result<(), String> {
+    if !matches!(button, "left" | "right" | "middle") {
+        return Err(format!("unsupported mouse button {button}"));
+    }
+    let pressed_buttons = match button {
+        "left" => 1,
+        "right" => 2,
+        "middle" => 4,
+        _ => unreachable!("button was validated above"),
+    };
     let events = [
         ("mouseMoved", "none", 0, 0),
-        ("mousePressed", "left", 1, 1),
-        ("mouseReleased", "left", 0, 1),
+        ("mousePressed", button, pressed_buttons, click_count),
+        ("mouseReleased", button, 0, click_count),
     ];
-    for (event_type, button, buttons, click_count) in events {
+    for (event_type, event_button, buttons, count) in events {
         let params = serde_json::json!({
             "type": event_type,
             "x": x,
             "y": y,
-            "button": button,
+            "button": event_button,
             "buttons": buttons,
-            "clickCount": click_count,
+            "clickCount": count,
         });
         runtime
             .send_devtools(&identity.target, "Input.dispatchMouseEvent", Some(&params))
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// Move the engine pointer to an element without pressing a button.
+fn dispatch_hover(
+    runtime: &CefRuntime,
+    identity: &TargetIdentity,
+    x: f64,
+    y: f64,
+) -> Result<(), String> {
+    let params = serde_json::json!({
+        "type": "mouseMoved",
+        "x": x,
+        "y": y,
+        "button": "none",
+        "buttons": 0,
+    });
+    runtime
+        .send_devtools(&identity.target, "Input.dispatchMouseEvent", Some(&params))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// Dispatch a wheel event at a page point. `delta_y` is positive to scroll down.
+fn dispatch_wheel(
+    runtime: &CefRuntime,
+    identity: &TargetIdentity,
+    x: f64,
+    y: f64,
+    delta_x: f64,
+    delta_y: f64,
+) -> Result<(), String> {
+    let params = serde_json::json!({
+        "type": "mouseWheel",
+        "x": x,
+        "y": y,
+        "button": "none",
+        "buttons": 0,
+        "deltaX": delta_x,
+        "deltaY": delta_y,
+    });
+    runtime
+        .send_devtools(&identity.target, "Input.dispatchMouseEvent", Some(&params))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+fn insert_text(runtime: &CefRuntime, identity: &TargetIdentity, text: &str) -> Result<(), String> {
+    runtime
+        .send_devtools(
+            &identity.target,
+            "Input.insertText",
+            Some(&serde_json::json!({ "text": text })),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+struct KeyDescriptor {
+    key: String,
+    code: String,
+    virtual_key: i32,
+    text: Option<String>,
+}
+
+/// Parse `Control+A`, `Meta+Shift+Tab`, `Enter` and similar into the CDP
+/// modifier mask and key name. A lone printable character is a key too.
+fn parse_key_chord(keys: &str) -> Result<(i32, String), String> {
+    let trimmed = keys.trim();
+    if trimmed.is_empty() {
+        return Err("keys is empty".into());
+    }
+    let parts: Vec<&str> = trimmed.split('+').collect();
+    let mut modifiers = 0;
+    for part in &parts[..parts.len().saturating_sub(1)] {
+        modifiers |= match part.to_ascii_lowercase().as_str() {
+            "alt" | "option" => 1,
+            "ctrl" | "control" => 2,
+            "meta" | "cmd" | "command" | "super" => 4,
+            "shift" => 8,
+            other => return Err(format!("unknown key modifier {other}")),
+        };
+    }
+    let key = parts[parts.len() - 1].trim();
+    if key.is_empty() {
+        return Err("keys is empty".into());
+    }
+    Ok((modifiers, key.to_string()))
+}
+
+fn key_descriptor(name: &str, modifiers: i32) -> Result<KeyDescriptor, String> {
+    let fixed = |key: &str, code: &str, virtual_key: i32, text: Option<&str>| KeyDescriptor {
+        key: key.into(),
+        code: code.into(),
+        virtual_key,
+        text: text.map(str::to_string),
+    };
+    let descriptor = match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => fixed("Enter", "Enter", 13, Some("\r")),
+        "tab" => fixed("Tab", "Tab", 9, None),
+        "escape" | "esc" => fixed("Escape", "Escape", 27, None),
+        "backspace" => fixed("Backspace", "Backspace", 8, None),
+        "delete" | "del" => fixed("Delete", "Delete", 46, None),
+        "arrowleft" | "left" => fixed("ArrowLeft", "ArrowLeft", 37, None),
+        "arrowup" | "up" => fixed("ArrowUp", "ArrowUp", 38, None),
+        "arrowright" | "right" => fixed("ArrowRight", "ArrowRight", 39, None),
+        "arrowdown" | "down" => fixed("ArrowDown", "ArrowDown", 40, None),
+        "home" => fixed("Home", "Home", 36, None),
+        "end" => fixed("End", "End", 35, None),
+        "pageup" => fixed("PageUp", "PageUp", 33, None),
+        "pagedown" => fixed("PageDown", "PageDown", 34, None),
+        "space" => fixed(" ", "Space", 32, Some(" ")),
+        _ => {
+            let mut chars = name.chars();
+            let ch = chars.next().ok_or_else(|| "keys is empty".to_string())?;
+            if chars.next().is_some() {
+                return Err(format!("unsupported key {name}"));
+            }
+            if ch.is_ascii_alphabetic() {
+                let upper = ch.to_ascii_uppercase();
+                let shifted = modifiers & 8 != 0;
+                let key = if shifted {
+                    upper.to_string()
+                } else {
+                    ch.to_ascii_lowercase().to_string()
+                };
+                KeyDescriptor {
+                    key: key.clone(),
+                    code: format!("Key{upper}"),
+                    virtual_key: i32::from(upper as u8),
+                    text: Some(key),
+                }
+            } else if ch.is_ascii_digit() {
+                KeyDescriptor {
+                    key: ch.to_string(),
+                    code: format!("Digit{ch}"),
+                    virtual_key: i32::from(ch as u8),
+                    text: Some(ch.to_string()),
+                }
+            } else if ch.is_ascii() {
+                KeyDescriptor {
+                    key: ch.to_string(),
+                    code: String::new(),
+                    virtual_key: 0,
+                    text: Some(ch.to_string()),
+                }
+            } else {
+                return Err(format!("unsupported key {name}"));
+            }
+        }
+    };
+    Ok(descriptor)
+}
+
+/// Press and release one key chord through the engine input pipeline.
+fn dispatch_key_chord(
+    runtime: &CefRuntime,
+    identity: &TargetIdentity,
+    keys: &str,
+) -> Result<(), String> {
+    let (modifiers, name) = parse_key_chord(keys)?;
+    let descriptor = key_descriptor(&name, modifiers)?;
+    let mut down = serde_json::json!({
+        "type": "keyDown",
+        "key": descriptor.key,
+        "code": descriptor.code,
+        "windowsVirtualKeyCode": descriptor.virtual_key,
+        "nativeVirtualKeyCode": descriptor.virtual_key,
+        "modifiers": modifiers,
+    });
+    if let Some(text) = descriptor.text {
+        // Ctrl/Meta chords are shortcuts, not text insertion; the browser
+        // handles them on keyDown without a `text` payload.
+        if modifiers & (2 | 4) == 0 {
+            down["text"] = serde_json::json!(text);
+            down["unmodifiedText"] = serde_json::json!(text);
+        }
+    }
+    let up = serde_json::json!({
+        "type": "keyUp",
+        "key": descriptor.key,
+        "code": descriptor.code,
+        "windowsVirtualKeyCode": descriptor.virtual_key,
+        "nativeVirtualKeyCode": descriptor.virtual_key,
+        "modifiers": modifiers,
+    });
+    runtime
+        .send_devtools(&identity.target, "Input.dispatchKeyEvent", Some(&down))
+        .map_err(|error| error.to_string())?;
+    runtime
+        .send_devtools(&identity.target, "Input.dispatchKeyEvent", Some(&up))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn evaluate_payload(body: &str) -> Result<String, EvaluateError> {
@@ -6429,5 +6908,35 @@ mod tests {
             observation("snap-2"),
         );
         assert_eq!(snapshots.get(&key).map(String::as_str), Some("snap-2"));
+    }
+
+    #[test]
+    fn key_chords_parse_modifiers_and_named_keys() {
+        assert_eq!(parse_key_chord("Enter").unwrap(), (0, "Enter".into()));
+        assert_eq!(
+            parse_key_chord("Meta+Shift+A").unwrap(),
+            (4 | 8, "A".into())
+        );
+        assert_eq!(
+            parse_key_chord("control+ArrowDown").unwrap(),
+            (2, "ArrowDown".into())
+        );
+        assert!(parse_key_chord("   ").is_err());
+        assert!(parse_key_chord("Hyper+A").unwrap_err().contains("modifier"));
+
+        let enter = key_descriptor("Enter", 0).unwrap();
+        assert_eq!((enter.key.as_str(), enter.virtual_key), ("Enter", 13));
+        assert_eq!(enter.text.as_deref(), Some("\r"));
+        let tap = key_descriptor("tab", 0).unwrap();
+        assert_eq!((tap.code.as_str(), tap.virtual_key), ("Tab", 9));
+        assert!(tap.text.is_none());
+        let letter = key_descriptor("a", 0).unwrap();
+        assert_eq!((letter.code.as_str(), letter.virtual_key), ("KeyA", 65));
+        let shifted = key_descriptor("a", 8).unwrap();
+        assert_eq!(shifted.key, "A");
+        let digit = key_descriptor("7", 0).unwrap();
+        assert_eq!((digit.code.as_str(), digit.virtual_key), ("Digit7", 55));
+        assert!(key_descriptor("F13", 0).is_err());
+        assert!(key_descriptor("不", 0).is_err());
     }
 }

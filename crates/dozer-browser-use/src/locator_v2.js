@@ -159,6 +159,26 @@ function (locator, snapshotId, intent) {
       el.focus();
       if (typeof el.select === 'function') el.select();
     }
+    if (intent === 'type' || intent === 'focus') {
+      if (!editable && intent === 'type') {
+        return fail('unsupported_element', 'Type supports writable text inputs and textareas');
+      }
+      if (typeof el.focus === 'function') el.focus();
+    }
+    if (intent === 'check') {
+      var inputType = el.localName === 'input'
+        ? (el.getAttribute('type') || '').toLowerCase() : '';
+      if (inputType !== 'checkbox' && inputType !== 'radio') {
+        return fail('unsupported_element', 'Check supports checkbox and radio inputs');
+      }
+    }
+    if (intent === 'select') {
+      var root = el.getRootNode ? el.getRootNode() : null;
+      if (el.localName !== 'select' || root !== document) {
+        return fail('unsupported_element',
+          'Select supports <select> elements in the main document');
+      }
+    }
     bringIntoView(el);
     var box = el.getBoundingClientRect();
     var point = absolutePoint(el);
@@ -167,7 +187,41 @@ function (locator, snapshotId, intent) {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
       return fail('not_interactable', 'Element is outside the viewport');
     }
-    return {
+    var extra = {};
+    if (intent === 'check') {
+      extra.checked = !!el.checked;
+    }
+    if (intent === 'select') {
+      extra.options = Array.prototype.map.call(el.options, function (option) {
+        return String(option.value);
+      });
+      extra.values = Array.prototype.filter.call(el.options, function (option) {
+        return option.selected;
+      }).map(function (option) { return String(option.value); });
+      extra.multiple = !!el.multiple;
+      // A path is enough to re-find this exact element for the value change;
+      // it is only produced for a select in the main document.
+      var parts = [];
+      var node = el;
+      var guard = 0;
+      while (node && node.nodeType === 1 && node !== document.body && guard++ < 16) {
+        var part = node.localName;
+        var parent = node.parentElement;
+        if (parent) {
+          var index = 1;
+          for (var sibling = node.previousElementSibling; sibling;
+               sibling = sibling.previousElementSibling) {
+            if (sibling.localName === node.localName) index++;
+          }
+          part += ':nth-of-type(' + index + ')';
+        }
+        parts.unshift(part);
+        node = parent;
+      }
+      if (node === document.body) parts.unshift('body');
+      extra.selector = parts.join(' > ');
+    }
+    var result = {
       ok: true,
       node_id: nodeId,
       role: roleOf(el),
@@ -179,6 +233,8 @@ function (locator, snapshotId, intent) {
       height: box.height,
       editable: editable,
     };
+    for (var key in extra) result[key] = extra[key];
+    return result;
   } catch (error) {
     return fail('script_error', String(error && error.message || error).slice(0, 300));
   }

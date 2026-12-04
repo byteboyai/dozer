@@ -63,6 +63,16 @@ pub struct LocatedTarget {
     pub width: f64,
     pub height: f64,
     pub editable: bool,
+    /// Current checked state for `input[type=checkbox|radio]` (`check` intent).
+    pub checked: bool,
+    /// Available option values for a `<select>` (`select` intent).
+    pub options: Vec<String>,
+    /// Currently selected option values (`select` intent).
+    pub values: Vec<String>,
+    /// Whether a `<select>` accepts multiple values (`select` intent).
+    pub multiple: bool,
+    /// Unique CSS path used to re-find a `<select>` for the value change.
+    pub selector: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +106,16 @@ struct PageLocator {
     height: f64,
     #[serde(default)]
     editable: bool,
+    #[serde(default)]
+    checked: bool,
+    #[serde(default)]
+    options: Vec<String>,
+    #[serde(default)]
+    values: Vec<String>,
+    #[serde(default)]
+    multiple: bool,
+    #[serde(default)]
+    selector: String,
 }
 
 /// Decode one locator payload. Errors keep the page's bounded error code.
@@ -134,7 +154,26 @@ pub fn decode_locator_result(raw: &str) -> Result<LocatedTarget, LocatorError> {
         width: page.width,
         height: page.height,
         editable: page.editable,
+        checked: page.checked,
+        options: page.options,
+        values: page.values,
+        multiple: page.multiple,
+        selector: page.selector,
     })
+}
+
+/// Fixed script that applies a `<select>` value change to the element a
+/// `select` locator resolved. `selector` comes from that locator reply; the
+/// script re-finds the element, sets `option.selected` and dispatches the
+/// `input`/`change` events a user selection would produce. This is the
+/// select-control semantics, not a generic synthetic-input fallback.
+pub fn select_option_script(selector: &str, values: &[String]) -> String {
+    let selector = serde_json::to_string(selector).expect("serialize selector");
+    let values = serde_json::to_string(values).expect("serialize values");
+    format!(
+        "({})({selector}, {values})",
+        include_str!("select_option.js")
+    )
 }
 
 #[cfg(test)]
@@ -216,6 +255,33 @@ mod tests {
             decode_locator_result("not json").unwrap_err().code,
             "invalid_result"
         );
+    }
+
+    #[test]
+    fn decodes_check_and_select_state() {
+        let check = decode_locator_result(
+            r#"{"ok":true,"role":"checkbox","tag":"input","x":1,"y":2,"width":10,"height":10,"checked":true}"#,
+        )
+        .unwrap();
+        assert!(check.checked);
+
+        let select = decode_locator_result(
+            r#"{"ok":true,"role":"combobox","tag":"select","x":1,"y":2,"options":["a","b"],"values":["b"],"multiple":false,"selector":"body > select:nth-of-type(1)"}"#,
+        )
+        .unwrap();
+        assert_eq!(select.options, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(select.values, vec!["b".to_string()]);
+        assert!(!select.multiple);
+        assert_eq!(select.selector, "body > select:nth-of-type(1)");
+    }
+
+    #[test]
+    fn select_script_embeds_revalidated_selector_and_values() {
+        let script = select_option_script("body > select:nth-of-type(1)", &["b".to_string()]);
+        assert!(script.starts_with("(function (selector, values)"));
+        assert!(script.contains("\"body > select:nth-of-type(1)\""));
+        assert!(script.contains("\"b\""));
+        assert!(script.contains("dispatchEvent(new Event('change'"));
     }
 
     #[test]

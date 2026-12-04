@@ -14,8 +14,10 @@ use dozer_core::browser_use::v2::{
     SCHEMA_VERSION, TargetRef,
 };
 use dozer_mcp::server::{
-    BrowserV2ClickParams, BrowserV2DiagnosticsParams, BrowserV2FillParams,
-    BrowserV2ScreenshotParams, BrowserV2TargetParams, BrowserV2UploadParams, DozerMcpServer,
+    BrowserV2CheckParams, BrowserV2ClickParams, BrowserV2DiagnosticsParams, BrowserV2FillParams,
+    BrowserV2HoverParams, BrowserV2PressKeyParams, BrowserV2ScreenshotParams,
+    BrowserV2ScrollParams, BrowserV2SelectParams, BrowserV2TargetParams, BrowserV2TypeParams,
+    BrowserV2UploadParams, DozerMcpServer,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -154,6 +156,8 @@ fn click_params() -> BrowserV2ClickParams {
         label: None,
         locator_text: None,
         exact: false,
+        click_count: None,
+        button: None,
         frame: None,
         target_id: None,
         generation: None,
@@ -170,6 +174,103 @@ fn fill_params(text: &str) -> BrowserV2FillParams {
         locator_text: None,
         exact: false,
         text: text.into(),
+        frame: None,
+        target_id: None,
+        generation: None,
+    }
+}
+
+fn hover_params() -> BrowserV2HoverParams {
+    BrowserV2HoverParams {
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        frame: None,
+        target_id: None,
+        generation: None,
+    }
+}
+
+fn type_params(text: &str) -> BrowserV2TypeParams {
+    BrowserV2TypeParams {
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        text: text.into(),
+        submit: false,
+        frame: None,
+        target_id: None,
+        generation: None,
+    }
+}
+
+fn press_key_params(keys: &str) -> BrowserV2PressKeyParams {
+    BrowserV2PressKeyParams {
+        keys: keys.into(),
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        frame: None,
+        target_id: None,
+        generation: None,
+    }
+}
+
+fn check_params(checked: bool) -> BrowserV2CheckParams {
+    BrowserV2CheckParams {
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        checked,
+        frame: None,
+        target_id: None,
+        generation: None,
+    }
+}
+
+fn select_params(values: &[&str]) -> BrowserV2SelectParams {
+    BrowserV2SelectParams {
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        values: values.iter().map(|value| (*value).into()).collect(),
+        frame: None,
+        target_id: None,
+        generation: None,
+    }
+}
+
+fn scroll_params(x: i32, y: i32) -> BrowserV2ScrollParams {
+    BrowserV2ScrollParams {
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        x,
+        y,
         frame: None,
         target_id: None,
         generation: None,
@@ -602,10 +703,355 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
         .expect_err("fill must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
 
+    let mut hover = hover_params();
+    hover.role = Some("button".into());
+    hover.target_id = Some("target-1".into());
+    let error = server
+        .browser_v2_hover(Parameters(hover))
+        .await
+        .expect_err("hover must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let mut type_ = type_params("x");
+    type_.role = Some("textbox".into());
+    type_.generation = Some(4);
+    let error = server
+        .browser_v2_type(Parameters(type_))
+        .await
+        .expect_err("type must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let mut press = press_key_params("Enter");
+    press.target_id = Some("target-1".into());
+    let error = server
+        .browser_v2_press_key(Parameters(press))
+        .await
+        .expect_err("press_key must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let mut check = check_params(true);
+    check.role = Some("checkbox".into());
+    check.generation = Some(4);
+    let error = server
+        .browser_v2_check(Parameters(check))
+        .await
+        .expect_err("check must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let mut select = select_params(&["a"]);
+    select.role = Some("combobox".into());
+    select.target_id = Some("target-1".into());
+    let error = server
+        .browser_v2_select(Parameters(select))
+        .await
+        .expect_err("select must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
+    let mut scroll = scroll_params(0, 600);
+    scroll.target_id = Some("target-1".into());
+    let error = server
+        .browser_v2_scroll(Parameters(scroll))
+        .await
+        .expect_err("scroll must reject a half target pair");
+    assert_eq!(error.message.as_ref(), EXPECTED);
+
     tokio::time::sleep(Duration::from_millis(50)).await;
     let pending = client.take_pending_browser_v2(project_id).await.unwrap();
     assert!(
         pending.is_empty(),
         "half target pairs dispatched {pending:?}"
     );
+}
+
+#[tokio::test]
+async fn click_count_and_button_reach_the_wire() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+    let (target_id, generation) = explicit_target();
+
+    let mut click = click_params();
+    click.css = Some("#save".into());
+    click.target_id = target_id;
+    click.generation = generation;
+    click.click_count = Some(2);
+    click.button = Some("right".into());
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(click)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Click {
+        click_count,
+        button,
+        ..
+    } = &request.action
+    else {
+        panic!("expected a click request, got {:?}", request.action);
+    };
+    assert_eq!(*click_count, 2);
+    assert_eq!(button.as_deref(), Some("right"));
+
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    let mut too_many = click_params();
+    too_many.css = Some("#save".into());
+    too_many.click_count = Some(4);
+    let error = server
+        .browser_v2_click(Parameters(too_many))
+        .await
+        .expect_err("click_count 4 must be rejected before dispatch");
+    assert!(error.message.contains("click_count"), "{error:?}");
+
+    let mut bad_button = click_params();
+    bad_button.css = Some("#save".into());
+    bad_button.button = Some("wheel".into());
+    let error = server
+        .browser_v2_click(Parameters(bad_button))
+        .await
+        .expect_err("an unknown button must be rejected before dispatch");
+    assert!(error.message.contains("button must be"), "{error:?}");
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending = client.take_pending_browser_v2(project_id).await.unwrap();
+    assert!(pending.is_empty(), "rejected clicks dispatched {pending:?}");
+}
+
+#[tokio::test]
+async fn hover_type_check_select_and_located_scroll_reach_the_wire() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+    let (target_id, generation) = explicit_target();
+    let expected_target = TargetRef {
+        target_id: target_id.clone().unwrap(),
+        generation: generation.unwrap(),
+    };
+
+    let mut hover = hover_params();
+    hover.css = Some("#card".into());
+    hover.target_id = target_id.clone();
+    hover.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_hover(Parameters(hover)).await });
+    let request = next_request(&client, project_id).await;
+    assert_eq!(request.target, Some(expected_target.clone()));
+    let ActionV2::Hover { target } = &request.action else {
+        panic!("expected a hover request, got {:?}", request.action);
+    };
+    assert_eq!(
+        target.locator,
+        LocatorV2::Css {
+            selector: "#card".into()
+        }
+    );
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    let mut type_ = type_params(" agent");
+    type_.css = Some("#name".into());
+    type_.submit = true;
+    type_.target_id = target_id.clone();
+    type_.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_type(Parameters(type_)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Type {
+        text,
+        submit,
+        target,
+    } = &request.action
+    else {
+        panic!("expected a type request, got {:?}", request.action);
+    };
+    assert_eq!(text, " agent");
+    assert!(*submit);
+    assert_eq!(
+        target.locator,
+        LocatorV2::Css {
+            selector: "#name".into()
+        }
+    );
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    let mut check = check_params(true);
+    check.css = Some("#agree".into());
+    check.target_id = target_id.clone();
+    check.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_check(Parameters(check)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Check { checked, target } = &request.action else {
+        panic!("expected a check request, got {:?}", request.action);
+    };
+    assert!(*checked);
+    assert_eq!(
+        target.locator,
+        LocatorV2::Css {
+            selector: "#agree".into()
+        }
+    );
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    let mut select = select_params(&["green"]);
+    select.css = Some("#color".into());
+    select.target_id = target_id.clone();
+    select.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_select(Parameters(select)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::SelectOption { values, target } = &request.action else {
+        panic!("expected a select request, got {:?}", request.action);
+    };
+    assert_eq!(values, &vec!["green".to_string()]);
+    assert_eq!(
+        target.locator,
+        LocatorV2::Css {
+            selector: "#color".into()
+        }
+    );
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    let mut scroll = scroll_params(0, 600);
+    scroll.css = Some("#list".into());
+    scroll.target_id = target_id;
+    scroll.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_scroll(Parameters(scroll)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Scroll { x, y, target } = &request.action else {
+        panic!("expected a scroll request, got {:?}", request.action);
+    };
+    assert_eq!((*x, *y), (0, 600));
+    let target = target.as_ref().expect("a located scroll keeps its target");
+    assert_eq!(
+        target.locator,
+        LocatorV2::Css {
+            selector: "#list".into()
+        }
+    );
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn press_key_and_page_scroll_can_omit_the_locator() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+    let (target_id, generation) = explicit_target();
+    let expected_target = TargetRef {
+        target_id: target_id.clone().unwrap(),
+        generation: generation.unwrap(),
+    };
+
+    let mut press = press_key_params("Meta+A");
+    press.target_id = target_id.clone();
+    press.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_press_key(Parameters(press)).await });
+    let request = next_request(&client, project_id).await;
+    assert_eq!(request.target, Some(expected_target.clone()));
+    let ActionV2::PressKey { keys, target } = &request.action else {
+        panic!("expected a press_key request, got {:?}", request.action);
+    };
+    assert_eq!(keys, "Meta+A");
+    assert!(target.is_none(), "a page-level press must omit the locator");
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    let mut scroll = scroll_params(0, 600);
+    scroll.target_id = target_id;
+    scroll.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_scroll(Parameters(scroll)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Scroll { x, y, target } = &request.action else {
+        panic!("expected a scroll request, got {:?}", request.action);
+    };
+    assert_eq!((*x, *y), (0, 600));
+    assert!(target.is_none(), "a page-level scroll has no locator");
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending = client.take_pending_browser_v2(project_id).await.unwrap();
+    assert!(pending.is_empty(), "page-level writes disappeared");
+}
+
+#[tokio::test]
+async fn optional_inputs_reject_incomplete_shapes_before_dispatch() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+
+    let error = server
+        .browser_v2_press_key(Parameters(press_key_params("   ")))
+        .await
+        .expect_err("blank keys must be rejected");
+    assert!(
+        error.message.contains("keys must not be empty"),
+        "{error:?}"
+    );
+
+    let mut framed = scroll_params(0, 600);
+    framed.frame = Some("frame-2".into());
+    let error = server
+        .browser_v2_scroll(Parameters(framed))
+        .await
+        .expect_err("frame without a locator must be rejected");
+    assert!(
+        error.message.contains("frame requires a locator"),
+        "{error:?}"
+    );
+
+    let error = server
+        .browser_v2_scroll(Parameters(scroll_params(0, 0)))
+        .await
+        .expect_err("a zero scroll must be rejected");
+    assert!(error.message.contains("non-zero"), "{error:?}");
+
+    let error = server
+        .browser_v2_select(Parameters(select_params(&[])))
+        .await
+        .expect_err("an empty select must be rejected");
+    assert!(error.message.contains("values must contain"), "{error:?}");
+
+    let mut name_only = press_key_params("Enter");
+    name_only.name = Some("Save".into());
+    let error = server
+        .browser_v2_press_key(Parameters(name_only))
+        .await
+        .expect_err("name alone must be rejected");
+    assert!(error.message.contains("name requires role"), "{error:?}");
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending = client.take_pending_browser_v2(project_id).await.unwrap();
+    assert!(pending.is_empty(), "rejected inputs dispatched {pending:?}");
 }

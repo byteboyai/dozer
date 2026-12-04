@@ -144,6 +144,12 @@ pub struct BrowserV2ClickParams {
     /// Rejected with `css`/`element`, which do not use text matching.
     #[serde(default)]
     pub exact: bool,
+    /// Number of clicks (1..=3); 2 is a double click.
+    #[serde(default)]
+    pub click_count: Option<u8>,
+    /// `left` (default), `right` or `middle`.
+    #[serde(default)]
+    pub button: Option<String>,
     /// Frame id from `browser_v2_frames`; omit for the main frame. Element refs
     /// are main-frame only.
     #[serde(default)]
@@ -187,6 +193,195 @@ pub struct BrowserV2FillParams {
     pub text: String,
     /// Frame id from `browser_v2_frames`; omit for the main frame. Element refs
     /// are main-frame only.
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2HoverParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Element ref from `browser_v2_observe`.
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    /// ARIA role, e.g. `button`; combine with `name` and `exact`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Accessible name for `role`.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Visible label text (form labels).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Visible text content of an interactive candidate.
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    /// Exact match for `name`/`label`/`locator_text`.
+    #[serde(default)]
+    pub exact: bool,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2TypeParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Element ref from `browser_v2_observe`.
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    /// ARIA role, e.g. `textbox`; combine with `name` and `exact`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Accessible name for `role`.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Visible label text (form labels).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Visible text content of an interactive candidate.
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    /// Exact match for `name`/`label`/`locator_text`.
+    #[serde(default)]
+    pub exact: bool,
+    /// Text appended at the caret (engine `Input.insertText`); unlike fill it
+    /// does not select or clear existing content.
+    pub text: String,
+    /// Press Enter after typing.
+    #[serde(default)]
+    pub submit: bool,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2PressKeyParams {
+    /// Key chord, e.g. `Enter`, `Tab`, `Escape`, `ArrowDown`, `Meta+A`.
+    pub keys: String,
+    /// Optional element to focus first. Exactly one of `css`, `element`, `role`,
+    /// `label` or `locator_text` when focusing; omit all to press on the page.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2CheckParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    /// Target checked state. A checkbox is clicked only when it differs; a radio
+    /// cannot be unchecked (`false` is rejected).
+    pub checked: bool,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2SelectParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    /// Option values to select. A single-select needs exactly one.
+    pub values: Vec<String>,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2ScrollParams {
+    /// Optional element to route the wheel at (scrolls its container). Exactly
+    /// one of `css`, `element`, `role`, `label` or `locator_text` when present.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    /// Horizontal wheel delta in CSS pixels (positive scrolls right).
+    #[serde(default)]
+    pub x: i32,
+    /// Vertical wheel delta in CSS pixels (positive scrolls down).
+    #[serde(default)]
+    pub y: i32,
     #[serde(default)]
     pub frame: Option<String>,
     #[serde(default)]
@@ -388,13 +583,13 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 元素会带 frame_id != main 的 ref，但 click/fill 目前只接受主 frame ref；iframe 内定位请用 css+frame。"
+        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 元素会带 frame_id != main 的 ref，但输入动作目前只接受主 frame ref；iframe 内定位请用 css+frame。"
     )]
     pub async fn browser_v2_observe(
         &self,
         Parameters(p): Parameters<BrowserV2TargetParams>,
     ) -> Result<CallToolResult, McpError> {
-        use dozer_core::browser_use::v2::{ActionV2, BrowserRequestV2, TargetRef};
+        use dozer_core::browser_use::v2::ActionV2;
         let (project_id, _) = self
             .resolve_project_and_agent()
             .await
@@ -467,7 +662,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 单击（左键；click_count/button 未暴露）：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
+        description = "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
     )]
     pub async fn browser_v2_click(
         &self,
@@ -487,6 +682,20 @@ impl DozerMcpServer {
             p.locator_text,
             p.exact,
         )?;
+        let click_count = p.click_count.unwrap_or(1);
+        if !(1..=3).contains(&click_count) {
+            return Err(McpError::invalid_params(
+                "click_count must be between 1 and 3",
+                None,
+            ));
+        }
+        let button = p.button.unwrap_or_else(|| "left".into());
+        if !matches!(button.as_str(), "left" | "right" | "middle") {
+            return Err(McpError::invalid_params(
+                "button must be left, right or middle",
+                None,
+            ));
+        }
         let (target, frame) = input_target(
             self,
             project_id,
@@ -500,8 +709,8 @@ impl DozerMcpServer {
             project_id,
             ActionV2::Click {
                 target: ActionTargetV2 { frame, locator },
-                click_count: 1,
-                button: None,
+                click_count,
+                button: Some(button),
             },
             Some(target),
         )?;
@@ -552,6 +761,350 @@ impl DozerMcpServer {
                 target: ActionTargetV2 { frame, locator },
                 text: p.text,
                 replace: true,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 悬停：把引擎指针移到元素中心，不按下按钮；随后 observe 验证 hover 态。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。"
+    )]
+    pub async fn browser_v2_hover(
+        &self,
+        Parameters(p): Parameters<BrowserV2HoverParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Hover {
+                target: ActionTargetV2 { frame, locator },
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 键入：把 text 追加到字段当前光标处（引擎 Input.insertText，不先清空；清空后重写用 browser_v2_fill），可选 submit=true 键入后按 Enter。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。"
+    )]
+    pub async fn browser_v2_type(
+        &self,
+        Parameters(p): Parameters<BrowserV2TypeParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Type {
+                target: ActionTargetV2 { frame, locator },
+                text: p.text,
+                submit: p.submit,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 按键：keys 为单键或组合键（Enter/Tab/Escape/ArrowDown/Home/PageDown/单字符/Meta+A 等），通过引擎 Input.dispatchKeyEvent 发送 keyDown+keyUp。可给定位参数先把焦点移到元素（css/element/role+name/label/locator_text 任选其一），省略则对当前页面发送。"
+    )]
+    pub async fn browser_v2_press_key(
+        &self,
+        Parameters(p): Parameters<BrowserV2PressKeyParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        if p.keys.trim().is_empty() {
+            return Err(McpError::invalid_params("keys must not be empty", None));
+        }
+        let locator = optional_input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, action_target) = match locator {
+            Some(locator) => {
+                let (target, frame) = input_target(
+                    self,
+                    project_id,
+                    &locator,
+                    p.frame,
+                    p.target_id,
+                    p.generation,
+                )
+                .await?;
+                (target, Some(ActionTargetV2 { frame, locator }))
+            }
+            None => {
+                if p.frame.is_some() {
+                    return Err(McpError::invalid_params(
+                        "frame requires a locator; omit both to press on the page",
+                        None,
+                    ));
+                }
+                let target = self
+                    .resolve_v2_target(project_id, p.target_id, p.generation)
+                    .await?;
+                (target, None)
+            }
+        };
+        let request = v2_request(
+            project_id,
+            ActionV2::PressKey {
+                keys: p.keys,
+                target: action_target,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 勾选：把 checkbox/radio 设为 checked（已是目标状态则不点击，避免翻转；radio 不能取消）。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。"
+    )]
+    pub async fn browser_v2_check(
+        &self,
+        Parameters(p): Parameters<BrowserV2CheckParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Check {
+                target: ActionTargetV2 { frame, locator },
+                checked: p.checked,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 选择：设置 <select> 的 option values（单选恰一个，多选可多个），按控件自身的 selected/input/change 语义生效；不存在或单选多值会失败。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。"
+    )]
+    pub async fn browser_v2_select(
+        &self,
+        Parameters(p): Parameters<BrowserV2SelectParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        if p.values.is_empty() || p.values.iter().any(|value| value.is_empty()) {
+            return Err(McpError::invalid_params(
+                "values must contain at least one non-empty option value",
+                None,
+            ));
+        }
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::SelectOption {
+                target: ActionTargetV2 { frame, locator },
+                values: p.values,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 滚动：通过引擎 mouseWheel 发送 x/y 像素增量（正 y 向下）；可选定位参数把滚轮指向元素容器，省略则滚页面。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。"
+    )]
+    pub async fn browser_v2_scroll(
+        &self,
+        Parameters(p): Parameters<BrowserV2ScrollParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        if p.x == 0 && p.y == 0 {
+            return Err(McpError::invalid_params(
+                "scroll needs a non-zero x or y delta",
+                None,
+            ));
+        }
+        let locator = optional_input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, action_target) = match locator {
+            Some(locator) => {
+                let (target, frame) = input_target(
+                    self,
+                    project_id,
+                    &locator,
+                    p.frame,
+                    p.target_id,
+                    p.generation,
+                )
+                .await?;
+                (target, Some(ActionTargetV2 { frame, locator }))
+            }
+            None => {
+                if p.frame.is_some() {
+                    return Err(McpError::invalid_params(
+                        "frame requires a locator; omit both to scroll the page",
+                        None,
+                    ));
+                }
+                let target = self
+                    .resolve_v2_target(project_id, p.target_id, p.generation)
+                    .await?;
+                (target, None)
+            }
+        };
+        let request = v2_request(
+            project_id,
+            ActionV2::Scroll {
+                target: action_target,
+                x: p.x,
+                y: p.y,
             },
             Some(target),
         )?;
@@ -1606,6 +2159,35 @@ fn input_locator(
         (None, None, None, None, Some(text)) => LocatorV2::Text { text, exact },
         _ => unreachable!("locator exclusivity was checked above"),
     })
+}
+
+/// Locator for actions where it is optional (page-level press_key/scroll). No
+/// locator fields at all means "act on the page"; a partial locator (name or
+/// exact without a base field) is still a caller error.
+fn optional_input_locator(
+    css: Option<String>,
+    element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    role: Option<String>,
+    name: Option<String>,
+    label: Option<String>,
+    locator_text: Option<String>,
+    exact: bool,
+) -> Result<Option<dozer_core::browser_use::v2::LocatorV2>, McpError> {
+    let any = css.is_some()
+        || element.is_some()
+        || role.is_some()
+        || label.is_some()
+        || locator_text.is_some();
+    if !any {
+        if name.is_some() || exact {
+            return Err(McpError::invalid_params(
+                "name requires role and exact requires a text locator",
+                None,
+            ));
+        }
+        return Ok(None);
+    }
+    input_locator(css, element, role, name, label, locator_text, exact).map(Some)
 }
 
 /// Resolve the v2 action target and frame. An element ref is self-describing:
