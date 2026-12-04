@@ -13,8 +13,9 @@ case "$PROFILE" in
 esac
 
 # 发布打包前自动把版本号 patch +1(debug 构建不自动 bump,避免无意义自增)。
-# 想验证而不改文件时,先手动跑 scripts/bump-version.sh --dry-run。
-if [[ "$PROFILE" == "release" ]]; then
+# 想验证而不改文件时,先手动跑 scripts/bump-version.sh --dry-run,或设
+# DOZER_SKIP_BUMP=1 做一次不改版本号的 release 验证构建。
+if [[ "$PROFILE" == "release" && "${DOZER_SKIP_BUMP:-0}" != "1" ]]; then
   "$(dirname "${BASH_SOURCE[0]}")/bump-version.sh"
 fi
 
