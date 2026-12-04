@@ -301,9 +301,9 @@ Cargo 缓存中，已从 GitHub 重新获取并通过带 cef-browser 的 --locke
   - **证据层级**：MCP/参数映射与半 target/形状拒绝为 `browser_v2_input.rs` **10 项集成测试**；
     键位解析（Meta/Shift 组合、Enter/Tab/Arrow/字母/数字、未知键拒绝）与
     checked/options/selector 解码、select 脚本为 **host/unit**；真实引擎
-    `scripts/cef/run-v2-locators-acceptance.py` 在干净提交 `6e8a78d1` 上 **48/48**
+    `scripts/cef/run-v2-locators-acceptance.py` 在干净提交 `466a330b` 上 **48/48**
     （0.5.382，`git_dirty=false`，`binaries_newer_than_sources` 两项 true；证据
-    `/private/tmp/v2-input-clean-evidence/results.json`）。真机覆盖：双击计数、右键
+    `/private/tmp/v2-input-final-evidence/results.json`）。真机覆盖：双击计数、右键
     contextmenu、hover mouseenter、type 两次追加不覆盖、字符/Enter keydown、页面级 Escape、
     check 设/取消/重复不翻转/非 checkbox 拒绝、select 改值/单选多值/未知值、页面滚动与容器
     滚动。

@@ -29,7 +29,7 @@
 > 「2026-12-04：B12 Cookie bisection」。
 >
 > **2026-12-05 v2 输入动作**：hover / type / press_key / check / select / scroll 与 click 的
-> `click_count`/`button` 接通 MCP + 宿主，真实引擎 **48/48**（干净提交 `6e8a78d1`，
+> `click_count`/`button` 接通 MCP + 宿主，真实引擎 **48/48**（干净提交 `466a330b`，
 > `git_dirty=false`，0.5.382）。drag、显式条件等待、iframe 内 ref 与 OOPIF 仍未做；B04/B05
 > 仍保持「部分」。
 >
@@ -86,8 +86,8 @@
   0.5.374 + bytehost `v0.4.32`（session 透传；探针证明 CEF 会立即 detach OOPIF），
   脚本未提交仓库。
 - v2 输入动作验收（**已入仓**）：`scripts/cef/run-v2-locators-acceptance.py`，
-  证据 `/private/tmp/v2-input-clean-evidence/results.json`，2026-12-05 **48/48**，
-  干净提交 `6e8a78d1`、`git_dirty=false`、0.5.382；覆盖 hover/type/press_key/check/select/
+  证据 `/private/tmp/v2-input-final-evidence/results.json`，2026-12-05 **48/48**，
+  干净提交 `466a330b`、`git_dirty=false`、0.5.382；覆盖 hover/type/press_key/check/select/
   scroll 与 click_count/button。
 
 ## B01–B12 矩阵
@@ -473,9 +473,9 @@ CEF 156.0.30，ad-hoc 签名。
 
 ## 2026-12-05：v2 输入动作（48/48）
 
-驱动已入仓：`scripts/cef/run-v2-locators-acceptance.py`。干净提交 `6e8a78d1`、0.5.382、
+驱动已入仓：`scripts/cef/run-v2-locators-acceptance.py`。干净提交 `466a330b`、0.5.382、
 `git_dirty=false`、`binaries_newer_than_sources` 两项 true；证据
-`/private/tmp/v2-input-clean-evidence/results.json`（`started_at=2026-12-04T16:34:37Z`）。
+`/private/tmp/v2-input-final-evidence/results.json`（`started_at=2026-12-04T16:36:21Z`）。
 隔离 `DOZER_STATE_DIR` + 临时 `HOME`，CEF 156.0.30，ad-hoc 签名。
 
 **已接并真机断言：**
