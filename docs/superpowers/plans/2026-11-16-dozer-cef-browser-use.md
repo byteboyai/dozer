@@ -40,14 +40,14 @@ Gate：**G1、G2、G3、G4 均未通过。**
 
 | # | 计划 | 出口 | 依赖 | 状态 |
 |---|---|---|---|---|
-| P1 | [G1/G2 人工验收与 Profile 收口](2026-12-05-cef-p1-g1-g2-acceptance-and-profile.md) | G1、G2；A01 GUI 部分、A03、A09 提示/清理 | 无 | 任务 1 脚本与任务 2 清单已合并；**待用户在桌面运行 linked 模式与人工清单**；任务 3–6 未开始 |
+| P1 | [G1/G2 人工验收与 Profile 收口](2026-12-05-cef-p1-g1-g2-acceptance-and-profile.md) | G1、G2；A01 GUI 部分、A03、A09 提示/清理 | 无 | 任务 1 脚本、任务 2 清单、任务 3（不可用状态与重试）、任务 4（scope 清理，仅宿主侧）已合并；**待用户在桌面运行 linked 模式与人工清单，并目视确认不可用页**；任务 5–6 未开始 |
 | P2 | [Browser Use 自动化补齐](2026-12-05-cef-p2-browser-use-automation.md) | B02–B06 全部有真机证据；A04 | 无 | **已完成并合并**（103/103，`git_dirty=false`，OOPIF 除外） |
 | P3 | T7 broker 与接管收尾 | A06、A07 | P2 的条件等待 | **未写**（任务正文见归档 T7） |
 | P4 | B07–B10 尾项与 T8 闭环 | G3；A05 | P1、P2、P3 | **未写**（见归档 T6/T8） |
-| P5 | [随包 Release、升级回滚与资源基线](2026-12-05-cef-p5-release-packaging.md) | G4（按 A18 口径）；A08、A10 对照表 | P1（缺资源时的可读故障 UI） | 任务 1、2、3、5、6 已合并；**任务 4（profile 版本标记）待做**，G4 未勾 |
+| P5 | [随包 Release、升级回滚与资源基线](2026-12-05-cef-p5-release-packaging.md) | G4（按 A18 口径）；A08、A10 对照表 | P1（缺资源时的可读故障 UI） | 任务 1–6 已合并（任务 4 profile 版本标记已落地，回滚需恢复升级前 profile 备份）；G4 未勾 |
 | P6 | T10 收口与 Digger CEF-free | A02、A10；迁移整体收口 | P4、P5 | **未写**（见归档 T10） |
 
-后续待办（来自 P2/P5 的发现）：①**缺 CEF Framework 时 GUI 直接 SIGABRT**（cef-rs `LibraryLoader::new` 里 `canonicalize().unwrap()`），需 Rust 修复为返回 `ProviderUnavailable`，并配合 P1 任务 3 的不可用状态；②P5 任务 4 与 P1 任务 3–5 都改 `cef.rs`，应串行；③WebKit 对照包空闲 CPU 需重测（辅助进程归因不干净）；④CEF 更新评估（156.0.33/158.0.7）按 `docs/cef-update-process.md` 做。
+后续待办（来自 P2/P5 的发现）：①缺 CEF Framework 的 SIGABRT 已修（a7df80e0）；②P1 任务 5 仍改 `cef.rs`，与后续任务串行；⑤scope 清理缺口：本次运行未打开、无 cookie 的站点 localStorage/IndexedDB 清不到，需 bytehost 提供销毁 scope context 的接口；③WebKit 对照包空闲 CPU 需重测（辅助进程归因不干净）；④CEF 更新评估（156.0.33/158.0.7）按 `docs/cef-update-process.md` 做。
 
 执行顺序：**P1、P2、P5 可并行起步**（P2、P5 不需要人在场）；P3 接在 P2 后；P4 汇合；P6 最后。P3/P4/P6 依赖前面的结论，等前三份落地后再按实际情况细化，不提前写。
 
