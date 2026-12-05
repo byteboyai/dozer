@@ -554,6 +554,55 @@ def main():
         "</script></body></html>"
     )
 
+    # Frames: same-origin depth-1 and depth-2 (refs), data: cross-origin frames at
+    # depth 1 and depth 2 (CSS locators with summed owner offsets).
+    (FIXTURES / "frames.html").write_text(
+        "<!doctype html><html><head><title>frames</title></head><body>"
+        "<div id='f1out'>f1:0</div><div id='f1in'>f1in:-</div>"
+        "<div id='f2out'>f2:0</div><div id='f2in'>f2in:-</div>"
+        "<div id='f1loaded'>f1loaded:0</div>"
+        "<button id='reload1'>Reload frame 1</button>"
+        "<iframe id='dataf' style='width:260px;height:60px;border:0;margin:6px 0 0 24px' "
+        "src=\"data:text/html,<button id='d1btn' style='width:140px;height:36px' "
+        "onclick='this.textContent=&quot;D1 clicked&quot;'>D1 button</button>\"></iframe>"
+        "<iframe id='f1' src='/frame1.html' "
+        "style='width:420px;height:330px;margin:18px 0 0 32px;border:2px solid #888'></iframe>"
+        "<script>"
+        "let loads=0;"
+        "document.getElementById('f1').addEventListener('load',()=>{loads++;"
+        "document.getElementById('f1loaded').textContent='f1loaded:'+loads});"
+        "document.getElementById('reload1').addEventListener('click',()=>{"
+        "document.getElementById('f1').src='/frame1.html?v=2'});"
+        "</script></body></html>"
+    )
+    (FIXTURES / "frame1.html").write_text(
+        "<!doctype html><html><head><title>frame1</title></head><body style='margin:8px'>"
+        "<button id='b1'>F1 button</button> <input id='i1' aria-label='F1 input'>"
+        "<iframe id='f2' src='/frame2.html' "
+        "style='width:300px;height:90px;margin:8px 0 0 14px;border:1px solid #888'></iframe>"
+        "<iframe id='d2' style='width:220px;height:60px;border:0;margin:8px 0 0 28px' "
+        "src=\"data:text/html,<button id='d2btn' style='width:140px;height:36px' "
+        "onclick='this.textContent=&quot;D2 clicked&quot;'>D2 button</button>\"></iframe>"
+        "<script>"
+        "let n=0;"
+        "document.getElementById('b1').addEventListener('click',()=>{n++;"
+        "top.document.getElementById('f1out').textContent='f1:'+n});"
+        "document.getElementById('i1').addEventListener('input',(e)=>{"
+        "top.document.getElementById('f1in').textContent='f1in:'+e.target.value});"
+        "</script></body></html>"
+    )
+    (FIXTURES / "frame2.html").write_text(
+        "<!doctype html><html><head><title>frame2</title></head><body style='margin:6px'>"
+        "<button id='b2'>F2 button</button> <input id='i2' aria-label='F2 input'>"
+        "<script>"
+        "let n=0;"
+        "document.getElementById('b2').addEventListener('click',()=>{n++;"
+        "top.document.getElementById('f2out').textContent='f2:'+n});"
+        "document.getElementById('i2').addEventListener('input',(e)=>{"
+        "top.document.getElementById('f2in').textContent='f2in:'+e.target.value});"
+        "</script></body></html>"
+    )
+
     env = dict(os.environ, DOZER_STATE_DIR=str(STATE), HOME=str(HOME_DIR))
     daemon = subprocess.Popen(
         [str(binaries["dozerd"])],
@@ -822,21 +871,31 @@ def main():
                 str(bad)[:300],
             )
 
-        # iframe refs are explicitly unsupported in this slice. The observe
-        # path does not emit cross-origin frame elements, so use a synthetic
-        # ref to exercise the MCP guard without touching the engine.
+        # A forged iframe ref (a main-document id relabelled as frame-1) passes
+        # the MCP layer, which only checks shape, and must die in the host's
+        # document check without touching the page.
         current = observe()
         current_email = element_named(current, "Email")
         if not current_email:
-            check("iframe element ref is rejected as main-frame only", False, "no Email ref")
+            check("a forged iframe ref is stale_element", False, "no Email ref")
         else:
             frame_ref = dict(current_email)
             frame_ref["frame_id"] = "frame-1"
-            bad = mcp.tool("browser_v2_click", {"element": frame_ref})
+            forged = structured("browser_v2_click", {"element": frame_ref})
             check(
-                "iframe element ref is rejected as main-frame only",
-                bool(bad.get("_rpc_error")) and bad["_rpc_error"].get("code") == -32602,
-                str(bad)[:300],
+                "a forged iframe ref is stale_element and clicks nothing",
+                forged.get("status") == "failed"
+                and failure_class(forged) == "stale_element",
+                str(forged)[:300],
+            )
+            conflicting = mcp.tool(
+                "browser_v2_click", {"element": current_email, "frame": "frame-1"}
+            )
+            check(
+                "a ref with a conflicting frame is rejected before dispatch",
+                bool(conflicting.get("_rpc_error"))
+                and conflicting["_rpc_error"].get("code") == -32602,
+                str(conflicting)[:300],
             )
 
         # Ambiguous role/name must fail, not pick one.
@@ -1303,6 +1362,138 @@ def main():
             and changes_before.group(1) == changes_after.group(1),
             f"{str(unknown)[:200]} | {text_after[:200]}",
         )
+
+        # --- B03: frame-scoped element refs and depth>1 frame input ---------
+        frames_url = f"http://127.0.0.1:{port}/frames.html"
+        check(
+            "frames fixture navigation",
+            navigate_ready(0, frames_url),
+            observation_url(observe()),
+        )
+        await_text("f1loaded:1", timeout=15)
+        framed = observe_ready()
+        f1_button = element_named(framed, "F1 button")
+        f2_button = element_named(framed, "F2 button")
+        f1_input = element_named(framed, "F1 input")
+        f2_input = element_named(framed, "F2 input")
+        check(
+            "observe returns refs for depth-1 and depth-2 same-origin frame elements",
+            bool(f1_button and f2_button and f1_input and f2_input)
+            and f1_button.get("frame_id") == "frame-1"
+            and f2_button.get("frame_id") == "frame-1-1",
+            f"{f1_button} | {f2_button}",
+        )
+        if f1_button and f2_button and f1_input and f2_input:
+            r1 = structured("browser_v2_click", {"element": f1_button})
+            r2 = structured("browser_v2_click", {"element": f2_button})
+            text = await_text("f2:1")
+            check(
+                "depth-1 and depth-2 ref clicks complete",
+                r1.get("status") == "completed" and r2.get("status") == "completed",
+                f"{str(r1)[:200]} | {str(r2)[:200]}",
+            )
+            check(
+                "each frame ref click fires exactly once",
+                "f1:1" in text and "f2:1" in text,
+                text[:300],
+            )
+            w1 = structured(
+                "browser_v2_fill", {"element": f1_input, "text": "one"}
+            )
+            w2 = structured(
+                "browser_v2_fill", {"element": f2_input, "text": "two"}
+            )
+            text = await_text("f2in:two")
+            check(
+                "depth-1 and depth-2 ref fills complete",
+                w1.get("status") == "completed" and w2.get("status") == "completed",
+                f"{str(w1)[:200]} | {str(w2)[:200]}",
+            )
+            check(
+                "each frame ref fill lands in its own input",
+                "f1in:one" in text and "f2in:two" in text,
+                text[:300],
+            )
+
+        # Cross-origin data: frames take CSS locators with a frame id. The
+        # depth-2 one only works if the owner offsets of both levels are summed.
+        listing = structured("browser_v2_frames")
+        data_frames = [
+            frame
+            for frame in listing.get("frames") or []
+            if (frame.get("url") or "").startswith("data:")
+        ]
+        d1 = next((f for f in data_frames if f.get("depth") == 1), None)
+        d2 = next((f for f in data_frames if f.get("depth") == 2), None)
+        check(
+            "frame listing has a depth-1 and a depth-2 data: frame",
+            bool(d1 and d2),
+            str([(f.get("frame_id"), f.get("depth")) for f in data_frames]),
+        )
+        if d1:
+            clicked = structured(
+                "browser_v2_click", {"css": "#d1btn", "frame": d1["frame_id"]}
+            )
+            check(
+                "depth-1 cross-origin frame click completes",
+                clicked.get("status") == "completed",
+                str(clicked)[:300],
+            )
+        if d2:
+            clicked = structured(
+                "browser_v2_click", {"css": "#d2btn", "frame": d2["frame_id"]}
+            )
+            check(
+                "depth-2 cross-origin frame click completes",
+                clicked.get("status") == "completed",
+                str(clicked)[:300],
+            )
+        deadline = time.time() + 8
+        seen = ""
+        while time.time() < deadline:
+            relisted = structured("browser_v2_frames")
+            seen = " ".join((f.get("text") or "") for f in relisted.get("frames") or [])
+            if "D1 clicked" in seen and "D2 clicked" in seen:
+                break
+            time.sleep(0.4)
+        check(
+            "depth-1 and depth-2 cross-origin buttons were really hit",
+            "D1 clicked" in seen and "D2 clicked" in seen,
+            seen[:300],
+        )
+
+        # Frame navigation invalidates the refs minted before it.
+        if f1_button and f2_button:
+            structured("browser_v2_click", {"css": "#reload1"})
+            await_text("f1loaded:2", timeout=15)
+            time.sleep(0.5)
+            stale1 = structured("browser_v2_click", {"element": f1_button})
+            stale2 = structured("browser_v2_click", {"element": f2_button})
+            text = text_of(observe())
+            check(
+                "a ref into a frame that navigated is stale_element",
+                stale1.get("status") == "failed"
+                and failure_class(stale1) == "stale_element",
+                str(stale1)[:300],
+            )
+            check(
+                "a depth-2 ref under a navigated frame is stale_element",
+                stale2.get("status") == "failed"
+                and failure_class(stale2) == "stale_element",
+                str(stale2)[:300],
+            )
+            check(
+                "stale frame refs did not click anything",
+                "f1:1" in text and "f2:1" in text,
+                text[:300],
+            )
+            fresh = element_named(observe_ready(), "F1 button")
+            again = structured("browser_v2_click", {"element": fresh}) if fresh else {}
+            check(
+                "a fresh observation gives working refs again",
+                again.get("status") == "completed",
+                str(again)[:300],
+            )
 
     finally:
         if mcp:

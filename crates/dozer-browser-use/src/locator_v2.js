@@ -111,6 +111,25 @@ function (locator, snapshotId, intent) {
       if (!el || !el.isConnected) {
         return fail('stale_element', 'Element is no longer attached; observe again');
       }
+      // A ref into a child frame is only as good as that frame's document: after
+      // the frame navigates or reloads, the old document is no longer the frame's
+      // active one and its nodes must not be acted on (a new page at the same
+      // position would otherwise be hit). The observation stamped the frame's
+      // document token (`<timeOrigin>:<url>`) as the tail of the ref's document id.
+      var ownerDoc = el.ownerDocument;
+      if (ownerDoc && ownerDoc !== document) {
+        var ownerWin = ownerDoc.defaultView;
+        var token = ownerWin
+          ? String(ownerWin.performance.timeOrigin) + ':' + String(ownerDoc.location.href).slice(0, 16384)
+          : '';
+        var expected = String((locator.element && locator.element.document_id) || '');
+        var tail = ':' + token;
+        if (!ownerWin || !ownerWin.frameElement || !token ||
+            expected.length < tail.length ||
+            expected.slice(expected.length - tail.length) !== tail) {
+          return fail('stale_element', 'The frame changed since the observation; observe again');
+        }
+      }
     } else if (locator.kind === 'css') {
       var found = document.querySelectorAll(locator.selector);
       if (found.length !== 1) {

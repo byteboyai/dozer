@@ -4237,10 +4237,24 @@ impl CefBackend {
                             .insert(frame.frame_id.clone(), context);
                     }
                     if let Some(offset) = frame.offset.clone() {
+                        // The wire offset stays relative to the parent frame; the
+                        // cache holds the page-absolute origin so a depth-2 frame's
+                        // elements land where the person sees them. Parents are
+                        // walked first, so the parent's entry is already fresh.
+                        let parent = pending
+                            .frames
+                            .get(pending.index)
+                            .and_then(|node| node.parent_id.as_deref())
+                            .and_then(|parent| {
+                                self.frame_offsets
+                                    .get(&pending.key)
+                                    .and_then(|offsets| offsets.get(parent))
+                            });
+                        let absolute = absolute_frame_offset(&offset, parent);
                         self.frame_offsets
                             .entry(pending.key)
                             .or_default()
-                            .insert(frame.frame_id.clone(), offset);
+                            .insert(frame.frame_id.clone(), absolute);
                     }
                 }
                 pending.results.push(frame);
@@ -4764,12 +4778,12 @@ impl CefBackend {
         let frame = action_target.frame.as_str();
         match &action_target.locator {
             browser_use::v2::LocatorV2::ElementRef { element } => {
-                if frame != "main" {
-                    return Err((
-                        ErrorClassV2::UnsupportedCapability,
-                        "Ref actions are main-frame only; use a CSS locator with a frame id"
-                            .to_owned(),
-                    ));
+                // A ref carries its frame (`main` or the same-origin frame id
+                // observe stamped on it). The page resolves it in the main world
+                // and reports page coordinates, so no frame context or owner
+                // offset is needed.
+                if let Some(message) = ref_frame_conflict(frame, element) {
+                    return Err((ErrorClassV2::InvalidParams, message));
                 }
                 if let Some((code, message)) = ref_mismatch(
                     &self.instance,
@@ -6021,6 +6035,31 @@ fn target_matches(
         && target.target_id == format!("{instance}:{}", identity.target.as_str())
 }
 
+/// A ref belongs to one frame; the action's frame must be that frame.
+fn ref_frame_conflict(
+    action_frame: &str,
+    element: &browser_use::v2::ElementRefV2,
+) -> Option<String> {
+    (action_frame != element.frame_id).then(|| {
+        format!(
+            "The element ref belongs to frame {}, not {action_frame}",
+            element.frame_id
+        )
+    })
+}
+
+/// Page-absolute origin of a frame: its owner offset (relative to the parent
+/// frame) plus the parent's own absolute origin. A main-frame parent has none.
+fn absolute_frame_offset(
+    own: &browser_use::v2::PointV2,
+    parent: Option<&browser_use::v2::PointV2>,
+) -> browser_use::v2::PointV2 {
+    browser_use::v2::PointV2 {
+        x: own.x + parent.map_or(0, |parent| parent.x),
+        y: own.y + parent.map_or(0, |parent| parent.y),
+    }
+}
+
 fn ref_mismatch(
     instance: &str,
     identity: &TargetIdentity,
@@ -6682,6 +6721,84 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn depth2_offset_is_the_sum_of_owner_offsets() {
+        use browser_use::v2::PointV2;
+        let depth1 = PointV2 { x: 40, y: 120 };
+        let depth2_relative = PointV2 { x: 15, y: 30 };
+        // Depth 1 hangs off the main frame: nothing to add.
+        assert_eq!(absolute_frame_offset(&depth1, None), depth1);
+        // Depth 2 is positioned inside depth 1, so both owners count.
+        assert_eq!(
+            absolute_frame_offset(&depth2_relative, Some(&depth1)),
+            PointV2 { x: 55, y: 150 }
+        );
+        // A third level keeps adding.
+        let depth3 = absolute_frame_offset(
+            &PointV2 { x: 5, y: -10 },
+            Some(&absolute_frame_offset(&depth2_relative, Some(&depth1))),
+        );
+        assert_eq!(depth3, PointV2 { x: 60, y: 140 });
+    }
+
+    fn frame_ref(frame_id: &str, document_id: &str) -> browser_use::v2::ElementRefV2 {
+        let current = identity(project(1), 7);
+        browser_use::v2::ElementRefV2 {
+            target: target_ref_for("inst", &current),
+            frame_id: frame_id.into(),
+            document_id: document_id.into(),
+            snapshot_id: "snap-1".into(),
+            node_id: "n3".into(),
+        }
+    }
+
+    #[test]
+    fn ref_in_child_frame_resolves_with_page_coordinates() {
+        // A ref in a child frame is accepted for that frame only; it never needs
+        // a frame context or owner offset because the page reports absolute
+        // coordinates for it.
+        let element = frame_ref("frame-1", "doc-1:frame-1:12.5:http://h/f.html");
+        assert_eq!(ref_frame_conflict("frame-1", &element), None);
+        assert!(ref_frame_conflict("main", &element).is_some());
+        assert!(ref_frame_conflict("frame-2", &element).is_some());
+        let nested = frame_ref("frame-1-1", "doc-1:frame-1-1:9.5:http://h/g.html");
+        assert_eq!(ref_frame_conflict("frame-1-1", &nested), None);
+        assert!(ref_frame_conflict("frame-1", &nested).is_some());
+        // The host still pins target, main document and snapshot for it.
+        let current = identity(project(1), 7);
+        assert!(ref_mismatch("inst", &current, "doc-1", Some("snap-1"), &element).is_none());
+    }
+
+    #[test]
+    fn ref_in_child_frame_is_rejected_after_frame_navigates() {
+        let current = identity(project(1), 7);
+        let element = frame_ref("frame-1", "doc-1:frame-1:12.5:http://h/f.html");
+        // The whole page navigated: the main-document prefix no longer matches.
+        assert_eq!(
+            ref_mismatch("inst", &current, "doc-2", Some("snap-1"), &element)
+                .unwrap()
+                .0,
+            "stale_element"
+        );
+        // A ref minted for another frame's document is not this frame's.
+        let other = frame_ref("frame-2", "doc-1:frame-1:12.5:http://h/f.html");
+        assert_eq!(
+            ref_mismatch("inst", &current, "doc-1", Some("snap-1"), &other)
+                .unwrap()
+                .0,
+            "stale_element"
+        );
+        // When only the child frame navigates the host cannot see it; the page
+        // does: the locator script compares the frame's current document token
+        // with the tail of the ref's document id and answers stale_element.
+        let script = browser_use::locate::locator_script(
+            &browser_use::v2::LocatorV2::ElementRef { element },
+            "snap-1",
+        );
+        assert!(script.contains("The frame changed since the observation"));
+        assert!(script.contains("performance.timeOrigin"));
     }
 
     #[test]

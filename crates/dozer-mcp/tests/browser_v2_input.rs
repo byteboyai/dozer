@@ -483,17 +483,21 @@ async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
         .expect_err("a ref must not be silently retargeted");
     assert!(error.message.contains("element belongs to"), "{error:?}");
 
-    // An iframe ref is not supported yet; fail clearly instead of guessing.
+    // A ref names its own frame; a conflicting `frame` must not retarget it.
     let mut iframe = click_params();
     iframe.element = Some(ElementRefV2 {
         frame_id: "frame-2".into(),
         ..element_ref()
     });
+    iframe.frame = Some("main".into());
     let error = server
         .browser_v2_click(Parameters(iframe))
         .await
-        .expect_err("an iframe ref must be rejected");
-    assert!(error.message.contains("main-frame only"), "{error:?}");
+        .expect_err("a ref in one frame must not be redirected to another");
+    assert!(
+        error.message.contains("belongs to frame frame-2"),
+        "{error:?}"
+    );
 
     // None of the rejections may leave a command queued for the GUI.
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -1448,4 +1452,60 @@ async fn click_rejects_unknown_modifier() {
     assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
     assert!(error.message.contains("hyper"), "{error:?}");
     assert_nothing_dispatched(&client, project_id).await;
+}
+
+#[tokio::test]
+async fn a_frame_ref_carries_its_own_frame_and_target_to_the_wire() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+
+    let element = ElementRefV2 {
+        frame_id: "frame-1-1".into(),
+        document_id: "doc-9:frame-1-1:123.5:http://h/f2.html".into(),
+        ..element_ref()
+    };
+    let expected_target = element.target.clone();
+
+    // Click, with the matching frame passed explicitly or omitted.
+    for explicit_frame in [None, Some("frame-1-1".to_owned())] {
+        let mut params = click_params();
+        params.element = Some(element.clone());
+        params.frame = explicit_frame;
+        let handle = server.clone();
+        let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(params)).await });
+        let request = next_request(&client, project_id).await;
+        assert_eq!(request.target, Some(expected_target.clone()));
+        let ActionV2::Click { target, .. } = &request.action else {
+            panic!("expected a click request, got {:?}", request.action);
+        };
+        assert_eq!(target.frame, "frame-1-1");
+        assert_eq!(
+            target.locator,
+            LocatorV2::ElementRef {
+                element: element.clone()
+            }
+        );
+        client
+            .report_browser_v2_result(completed(&request))
+            .await
+            .unwrap();
+        tool.await.unwrap().unwrap();
+    }
+
+    // Fill takes the same path.
+    let mut fill = fill_params("hello");
+    fill.element = Some(element.clone());
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_fill(Parameters(fill)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Fill { target, .. } = &request.action else {
+        panic!("expected a fill request, got {:?}", request.action);
+    };
+    assert_eq!(target.frame, "frame-1-1");
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
 }

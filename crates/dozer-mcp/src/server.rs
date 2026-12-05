@@ -154,8 +154,8 @@ pub struct BrowserV2ClickParams {
     /// `shift` (e.g. `["shift"]` for a range select). Omit for none.
     #[serde(default)]
     pub modifiers: Option<Vec<String>>,
-    /// Frame id from `browser_v2_frames`; omit for the main frame. Element refs
-    /// are main-frame only.
+    /// Frame id from `browser_v2_frames`; omit for the main frame. An element
+    /// ref carries its own frame, so omit this for refs.
     #[serde(default)]
     pub frame: Option<String>,
     #[serde(default)]
@@ -195,8 +195,8 @@ pub struct BrowserV2FillParams {
     pub exact: bool,
     /// Text written into the field (engine `Input.insertText`).
     pub text: String,
-    /// Frame id from `browser_v2_frames`; omit for the main frame. Element refs
-    /// are main-frame only.
+    /// Frame id from `browser_v2_frames`; omit for the main frame. An element
+    /// ref carries its own frame, so omit this for refs.
     #[serde(default)]
     pub frame: Option<String>,
     #[serde(default)]
@@ -754,7 +754,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle，modifiers 可含 alt/ctrl/meta/shift（点击期间按住）。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
+        description = "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle，modifiers 可含 alt/ctrl/meta/shift（点击期间按住）。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
     )]
     pub async fn browser_v2_click(
         &self,
@@ -822,7 +822,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 填充（replace=true）：把 text 写入字段（引擎 Input.insertText），随后 observe 验证。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
+        description = "原生 v2 填充（replace=true）：把 text 写入字段（引擎 Input.insertText），随后 observe 验证。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
     )]
     pub async fn browser_v2_fill(
         &self,
@@ -872,7 +872,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 悬停：把引擎指针移到元素中心，不按下按钮；随后 observe 验证 hover 态。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。"
+        description = "原生 v2 悬停：把引擎指针移到元素中心，不按下按钮；随后 observe 验证 hover 态。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。"
     )]
     pub async fn browser_v2_hover(
         &self,
@@ -920,7 +920,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 键入：把 text 追加到字段当前光标处（引擎 Input.insertText，不先清空；清空后重写用 browser_v2_fill），可选 submit=true 键入后按 Enter。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。"
+        description = "原生 v2 键入：把 text 追加到字段当前光标处（引擎 Input.insertText，不先清空；清空后重写用 browser_v2_fill），可选 submit=true 键入后按 Enter。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。"
     )]
     pub async fn browser_v2_type(
         &self,
@@ -2546,8 +2546,9 @@ fn optional_input_locator(
 }
 
 /// Resolve the v2 action target and frame. An element ref is self-describing:
-/// it supplies its own target and is main-frame only. A caller-supplied target
-/// must match it rather than silently retargeting the ref.
+/// it supplies its own target and its own frame (`main` or the same-origin
+/// frame id observe stamped on it). A caller-supplied target or frame must
+/// match it rather than silently retargeting the ref.
 async fn input_target(
     server: &DozerMcpServer,
     project_id: i64,
@@ -2558,14 +2559,20 @@ async fn input_target(
 ) -> Result<(dozer_core::browser_use::v2::TargetRef, String), McpError> {
     use dozer_core::browser_use::v2::LocatorV2;
     if let LocatorV2::ElementRef { element } = locator {
-        if element.frame_id != "main" || frame.as_deref().is_some_and(|frame| frame != "main") {
+        if frame
+            .as_deref()
+            .is_some_and(|frame| frame != element.frame_id)
+        {
             return Err(McpError::invalid_params(
-                "Element refs are main-frame only; use css with frame for iframe elements",
+                format!(
+                    "element belongs to frame {}; omit frame or pass that exact id",
+                    element.frame_id
+                ),
                 None,
             ));
         }
         match (target_id, generation) {
-            (None, None) => Ok((element.target.clone(), "main".into())),
+            (None, None) => Ok((element.target.clone(), element.frame_id.clone())),
             (Some(target_id), Some(generation)) => {
                 if target_id != element.target.target_id || generation != element.target.generation
                 {
@@ -2577,7 +2584,7 @@ async fn input_target(
                         None,
                     ));
                 }
-                Ok((element.target.clone(), "main".into()))
+                Ok((element.target.clone(), element.frame_id.clone()))
             }
             _ => Err(McpError::invalid_params(
                 "pass both target_id and generation, or neither; element refs carry their own target",
