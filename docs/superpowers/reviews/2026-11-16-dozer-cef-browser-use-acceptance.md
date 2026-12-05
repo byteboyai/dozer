@@ -109,7 +109,7 @@
 | B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据；GUI 执行端（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`）；**真机 31/31（0.5.364）**：viewport/full-page/JPEG/预算/隐藏 target/绑定；**element/iframe/导航中 18/18（0.5.378）**：主页面元素与同进程 iframe 内元素按元素框出图（像素与尺寸校验）、截图期间导航返回 `page_not_ready`（0.15s）并在加载完成后恢复、element 缺 css / viewport 带 css 为 `-32602` | **P4 Task 2（2026-12-05，45/45）**：tab 切换 park 后截图读回（隐藏 tab 现在明确 `target_unavailable`，不再返回别的页的像素；解 park 后像素正确）、超长页 full-page 在引擎上限前出图、超限立即带尺寸拒绝（见下文 P4 Task 2 节） | OOPIF 内元素（OOPIF 被 CEF 阻塞）、iframe 整块区域/滚动裁剪、**项目切换/隐藏整个面板**后的读回（只测了 tab 级 park，面板级按同一 `visible` 判据拒绝但未单独真机跑）、真实站点/登录页与人工可读性未验；G3 需要 |
 | B08 | ◐ 部分 | alert/confirm/prompt/beforeunload 真机 **25/25**（`CEF`+`MCP`，0.5.365）：pending 列举、accept/dismiss、prompt 文本回填、beforeunload 取消留在原页/确认离开、30s 未答自动取消、popup url/opener 记录且不创建未跟踪 target、未知 dialog_id 为 `invalid_params` | 真实站点对话框与 opener 的 UI 展示未验；**P4 Task 2（2026-12-05）**：对话框挂起期间 observe/click/fill/viewport 与 full-page 截图都在 0.03 s 内以 `page_not_ready` 失败并点名 dialog id 与 `browser_v2_dialog`，回答后同 target 立即恢复且点击只落一次，30 s 自动取消后也恢复（见下文 P4 Task 2 节）；B01 的 popup 新 tab 与 opener 已在 P4 Task 1 完成 | 真实站点对话框；无人工 GUI |
 | B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params`。**进行中 cancel 真机 15/15（0.5.381，2026-11-30）**：慢速 16 MiB 附件先到 `in_progress`/有字节，cancel 后异步进入 `canceled`、保留部分字节且不留下完整文件；页面仍可 observe，后续小下载仍完成，未知 id 与已完成 cancel 均干净失败 | 仍缺面板按钮/原生文件选择器/真实站点下载与人工 GUI；进行中 cancel 是 MCP 路径，不是用户点击面板取消；上传只支持主 frame CSS |
-| B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | 时间过滤、响应状态/耗时等请求摘要、面板 UI、真实站点与后台项目未验；`Log.entryAdded` 与 `Runtime.consoleAPICalled` 可能重复计入（未去重）；无人工 GUI |
+| B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | **P4 Task 3（2026-12-05，25/25，1 项未测）**：请求记录带 `status`/`duration_ms`/`resource_type`（HTTP >=400 与传输失败为 `request_failed`，成功但 >=1 s 为 `request_slow`），`since_ms`/`until_ms` 闭开区间过滤，console 跨通道去重，脱敏与“不采集 header/cookie/body”真机断言（见下文 P4 Task 3 节） | 面板 UI、真实站点与**后台项目 target 的诊断读取**（harness 无法自动打开第二个项目，标未测）未验；无人工 GUI |
 | B11 | ◐ 部分 | `AwaitingUser` 密码/CAPTCHA 只读探测；登录页 observe 不解锁；`UserTakingOver` + AppKit 真实输入监视 + 写命令取消/`user_interrupted`；面板 chip/交还按钮（视图级） | 真实人工输入密码/扫码/验证码后 agent 继续未验；系统 UI/文件选择器；面板按钮点击无 e2e；CAPTCHA 为启发式 |
 | B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留；**其中持久 Cookie 跨 GUI 重启与跨升级包路径两项已于 2026-12-04 撤回**（旧脚本未入仓、不可复现；新脚本在 0.5.374/0.5.382 no-mock 下均为 `cookie:none`，见 2026-12-04 节）；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1`。**park/isolation 真机 23/23（0.5.381，2026-12-01，mock password store）**：填表+滚动后开第二 tab、切走/切回两轮，未提交值/scroll/target/document 不变，关第二 tab 不影响 tab 0；项目 1 A 与项目 2 B 的 localStorage/IndexedDB/Cookie 跨重启互不可见，profile 目录分离。**Cookie 加密环境（2026-12-04 bisection）**：no-mock 时 HTTP `Set-Cookie` 与页面 JS 持久 Cookie 跨 GUI 重启都丢失，`dozer-cef.log` 报 `Encryption is not available`；已排除 bytehost `v0.4.32`→`v0.4.33`、CEF 版本、退出方式（SIGTERM）、Cookie 来源与 bundle 路径（dev vs `/Applications`）；未排除的是 Keychain 可用性（隔离 `HOME`/ad-hoc 身份）。mock 下 23/23，真实 Keychain 路径仍未验 | 真实 Keychain 的 Cookie 跨重启（需真实 `HOME` 或可用 Keychain 的环境）、关闭/重开 tab（新导航，预期不保留）、GUI 内切项目/隐藏面板 park、Global scope 行为隔离、降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验；无人工 GUI；11/11 的 Cookie 两项已撤回而非另立回归 |
 
@@ -746,6 +746,45 @@ viewport/element，**0.3 s** 内返回，不裁剪、不落盘、不留 `.part`�
 **未测**：整个浏览器面板被切走（项目切换/换到别的面板）时的截图——与 tab park 共用 `visible`
 判据，但没有单独真机跑；`queue_recovers_after_dialog_auto_cancel` 已真机，但“beforeunload 对话框
 挂起”的同类命令没有单独计时。
+
+## 2026-12-05：P4 Task 3 — B10 诊断补全：请求摘要、时间过滤、去重（25/25，1 项未测）
+
+脚本 `scripts/cef/run-b10-diagnostics-acceptance.py`，证据 `/private/tmp/dozer-b10-evidence/results.json`
+（commit `76c7aae7` 在功能提交之后只改了脚本；`git_dirty=false`，`binaries_newer_than_sources=true`，
+release 包含 `slow response (` 与 `since_ms must be earlier than until_ms`；隔离 state + 临时 HOME +
+`--use-mock-keychain`）。读取全部走 MCP `browser_v2_diagnostics`。
+
+**新增字段（均只追加）**：`DiagnosticV2.status: Option<u16>`、`duration_ms: Option<u64>`、
+`resource_type: Option<String>`（`#[serde(default, skip_serializing_if = "Option::is_none")]`，
+console/page_error 条目与旧负载不变）；`ActionV2::Diagnostics.since_ms/until_ms: Option<u64>`
+（同样默认缺省不序列化，`since >= until` 为 `invalid_params`）；MCP `browser_v2_diagnostics` 新增
+`since_ms`/`until_ms` 两个可选整数参数。`tools_list_golden.json` **变了**，且只变这一个工具：
+description、`kind` 说明文字、两个新参数；其它工具与历史 golden 字节不变。语义变化一处：
+`network` 过滤现在涵盖 `request_failed` 与新的 `request_slow` 两类（`request_failed` 仍只含失败）。
+
+真机断言：
+
+- `GET /missing.txt`（404）→ 一条 `request_failed`，`status=404`、`duration_ms=2`、`resource_type=Fetch`、
+  消息 `HTTP 404 Not Found`；1.6 s 的慢 200 → `request_slow`（`duration_ms=1608`、`status=200`）；
+  快速 200 不占环形缓冲；500 且带 `?token=abc&keep=1` → URL 为 `?token=redacted&keep=1`。
+- 带内嵌凭据的图片 `http://u:p@host/img.png?token=abc#frag-secret`：记录里 URL 已脱敏，
+  `u:p@`、`token=abc`、fragment 均不出现。
+- 响应头 `X-Secret`/`Set-Cookie`、请求头 `Authorization: Bearer …`、响应体里的秘密值**一个都没进**
+  MCP 输出（逐页全量检查）；每条记录只含文档化字段。
+- `since_ms` 只留之后的条目、`until_ms` 只留之前的、两者组成 `[since, until)`、窗口落在全部记录之后为空、
+  `since > until` 为错误。
+- 每页 50 条、新在前、`truncated`、第二页接续；发 300 条 console 后 `dropped=56`；请求总数 8。
+- 去重：页面 `console.log('once')` 在 CEF 156.0.30 上**基线就只有一条**（引擎并不会把普通
+  `console.log` 再经 `Log.entryAdded` 报一次）；页面真的连打两次同一条仍计两条。所以跨通道去重
+  现在是防御性的，由 `cef.rs` 单测覆盖（两通道先后到达都只留一条、同通道两次保留两条、超过 250 ms
+  视为新消息），不是被真机复现的缺陷。
+
+单测：`cef.rs` 新增 `console_message_is_not_counted_twice`、`request_summary_carries_status_and_duration`、
+`time_filter_excludes_outside_range`、`sensitive_url_values_stay_redacted_in_summaries`、
+`headers_and_bodies_are_never_collected` 等；`v2_contract.rs` 新增 `diagnostics_summary_and_window_fields_are_additive`、
+`diagnostics_window_must_be_a_forward_interval`。事件处理从后端方法挪到 `DiagnosticsBuffer::ingest`，不需要引擎就能测。
+
+**未测**：后台项目 target 的诊断读取（需要手工开第二个项目，同 P3 broker 检查 1 的限制）；面板 UI。
 
 ## 结论
 
