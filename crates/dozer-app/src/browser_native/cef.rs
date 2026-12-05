@@ -997,10 +997,6 @@ pub struct CefBackend {
     pending_capture_probe: HashMap<i32, PendingCaptureProbe>,
     /// Targets with native file-chooser interception on, and until when.
     chooser_armed: HashMap<TargetKey, Instant>,
-    /// `Target.getTargetInfo` replies in flight: which target asked.
-    pending_context_probe: HashMap<i32, TargetKey>,
-    /// Browser contexts whose permission defaults are already set.
-    permissions_applied: HashSet<String>,
     pending_native_element_capture: HashMap<i32, PendingNativeElementCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
@@ -1471,8 +1467,6 @@ impl CefBackend {
             pending_native_capture: HashMap::new(),
             pending_capture_probe: HashMap::new(),
             chooser_armed: HashMap::new(),
-            pending_context_probe: HashMap::new(),
-            permissions_applied: HashSet::new(),
             pending_native_element_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
@@ -2288,42 +2282,6 @@ impl CefBackend {
         }
     }
 
-    /// The `Target.getTargetInfo` reply: deny the unanswerable permission prompts
-    /// for this target's browser context (once per context).
-    fn apply_permission_defaults(&mut self, key: TargetKey, body: &str) {
-        let context = serde_json::from_str::<serde_json::Value>(body)
-            .ok()
-            .and_then(|reply| {
-                reply
-                    .pointer("/result/targetInfo/browserContextId")
-                    .and_then(|value| value.as_str())
-                    .map(str::to_owned)
-            });
-        let Some(context) = context else {
-            dozer_core::log_error!(
-                super::LOG,
-                "CEF permission defaults skipped: no browser context for tab={}",
-                key.tab
-            );
-            return;
-        };
-        if !self.permissions_applied.insert(context.clone()) {
-            return;
-        }
-        let (Some(runtime), Some(identity)) = (self.runtime.as_ref(), self.targets.get(&key))
-        else {
-            self.permissions_applied.remove(&context);
-            return;
-        };
-        for params in permission_denials(&context) {
-            let _ = runtime.send_devtools(&identity.target, "Browser.setPermission", Some(&params));
-        }
-        dozer_core::log_info!(
-            super::LOG,
-            "CEF permission prompts denied by default: context={context}"
-        );
-    }
-
     /// The dialog hint for a target of this backend, see [`dialog_block_message`].
     fn dialog_hint(&self, key: &TargetKey) -> Option<String> {
         let identity = self.targets.get(key)?;
@@ -2368,10 +2326,6 @@ impl CefBackend {
     }
 
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
-        if let Some(key) = self.pending_context_probe.remove(&result.id) {
-            self.apply_permission_defaults(key, &result.body);
-            return;
-        }
         if self.clear_waiting.remove(&result.id) {
             self.clear_results.insert(result.id, result.body.clone());
             return;
@@ -2667,18 +2621,6 @@ impl CefBackend {
                     // tree excludes it. Flat sessions stay available in the
                     // seam but auto-attach is disabled until CEF supports it.
                     let _ = runtime.send_devtools(&identity.target, "Page.enable", None);
-                    // Permission defaults are per browser context: ask which one
-                    // this target belongs to, the reply applies them.
-                    if let Ok(id) =
-                        runtime.send_devtools(&identity.target, "Target.getTargetInfo", None)
-                    {
-                        self.pending_context_probe.insert(id, key);
-                    }
-                    self.host_note(
-                        key,
-                        "[info] Permission prompts (location, notifications, camera, microphone, \
-                         ...) are denied by default in this browser",
-                    );
                 }
             }
             BrowserEvent::NavigationReady {
@@ -6656,37 +6598,6 @@ fn chooser_intercept_params(enabled: bool) -> serde_json::Value {
     }
 }
 
-/// Permissions that raise a prompt nobody can answer in this host. They are denied
-/// up front so the page's own callback gets `denied` at once instead of waiting on
-/// a prompt that never appears; nothing is ever granted silently.
-const DENIED_PERMISSIONS: &[&str] = &[
-    "geolocation",
-    "notifications",
-    "midi",
-    "camera",
-    "microphone",
-    "clipboard-read",
-    "idle-detection",
-    "window-management",
-    "local-fonts",
-    "display-capture",
-];
-
-/// The `Browser.setPermission` parameters that deny [`DENIED_PERMISSIONS`] for one
-/// browser context.
-fn permission_denials(browser_context_id: &str) -> Vec<serde_json::Value> {
-    DENIED_PERMISSIONS
-        .iter()
-        .map(|name| {
-            serde_json::json!({
-                "permission": {"name": name},
-                "setting": "denied",
-                "browserContextId": browser_context_id,
-            })
-        })
-        .collect()
-}
-
 /// Why a capture of this tab must be refused, if it must. Only a visible tab has
 /// pixels of its own; see the comment at the call site.
 fn hidden_capture_refusal(visible: bool) -> Option<(browser_use::v2::ErrorClassV2, &'static str)> {
@@ -9067,23 +8978,6 @@ mod tests {
             chooser_step(true, true, Some(until), now),
             ChooserStep::Disarm
         );
-    }
-
-    #[test]
-    fn permission_request_is_denied_by_default() {
-        let denials = permission_denials("ctx-1");
-        let names: Vec<&str> = denials
-            .iter()
-            .filter_map(|params| params.pointer("/permission/name").and_then(|v| v.as_str()))
-            .collect();
-        for needed in ["geolocation", "notifications", "camera", "microphone"] {
-            assert!(names.contains(&needed), "{needed} missing from {names:?}");
-        }
-        assert_eq!(names.len(), DENIED_PERMISSIONS.len());
-        for params in &denials {
-            assert_eq!(params["setting"], "denied", "never grants: {params}");
-            assert_eq!(params["browserContextId"], "ctx-1");
-        }
     }
 
     #[test]
