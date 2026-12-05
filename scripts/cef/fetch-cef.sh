@@ -71,7 +71,7 @@ URL="${CEF_BASE_URL:-https://cef-builds.spotifycdn.com}/${FILE_NAME//+/%2B}"
 if [[ ! -f "$ARCHIVE" ]]; then
   echo "downloading CEF $CEF_VERSION ($CHROMIUM_VERSION) -> $ARCHIVE" >&2
   for attempt in $(seq 1 "${CEF_FETCH_ATTEMPTS:-20}"); do
-    if curl -fL --retry "${CEF_CURL_RETRY:-5}"--retry-all-errors --max-time 900 -C - "$URL" -o "$ARCHIVE"; then
+    if curl -fL --retry "${CEF_CURL_RETRY:-5}" --retry-all-errors --max-time 900 -C - "$URL" -o "$ARCHIVE"; then
       break
     fi
     echo "download attempt $attempt failed at $(stat -f%z "$ARCHIVE" 2>/dev/null || echo 0) bytes" >&2
