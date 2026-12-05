@@ -30,6 +30,13 @@ home/fixtures/evidence derive from it), ``DOZER_B12_EVIDENCE``,
 ``DOZER_B12_APP_ARGS`` passes extra CEF/Chromium switches to the GUI. It
 defaults to ``--use-mock-keychain`` because ad-hoc/isolated bundles otherwise
 drop persistent cookies; set it to the empty string to audit the real Keychain.
+``DOZER_B12_KEYCHAIN=isolated|linked`` (default ``isolated``) controls Keychain
+availability. ``linked`` keeps HOME isolated but symlinks
+``Library/Keychains`` (and ``Library/Preferences/com.apple.security.plist`` if
+present) to the real home's, so Chromium's "Safe Storage" item is available.
+That prompts for Keychain access on first use and is meant to be run by a human
+at the desktop together with ``DOZER_B12_APP_ARGS=""``. ``--self-check`` verifies
+the link/cleanup logic against a throwaway fake home and touches nothing else.
 ``DOZER_B12_EXIT=sigterm`` restarts through SIGTERM instead of the default
 AppKit graceful quit; it exists only to retest the 2026-11-27 cookie result.
 """
@@ -60,6 +67,18 @@ STATE = Path(
 HOME_DIR = Path(os.environ.get("DOZER_B12_HOME", f"{STATE}-home"))
 FIXTURES = Path(os.environ.get("DOZER_B12_FIXTURES", f"{STATE}-fixtures"))
 EVIDENCE = Path(os.environ.get("DOZER_B12_EVIDENCE", f"{STATE}-evidence"))
+
+KEYCHAIN_MODE = os.environ.get("DOZER_B12_KEYCHAIN", "isolated")
+if KEYCHAIN_MODE not in ("isolated", "linked"):
+    raise SystemExit(
+        f"DOZER_B12_KEYCHAIN must be isolated or linked, got {KEYCHAIN_MODE!r}"
+    )
+
+# Paths (relative to HOME) that linked mode may symlink to the real home.
+KEYCHAIN_LINKS = (
+    "Library/Keychains",
+    "Library/Preferences/com.apple.security.plist",
+)
 
 checks = []
 server = None
@@ -228,6 +247,37 @@ class Mcp:
             self.p.kill()
 
 
+def link_keychain(home_dir, real_home):
+    """Symlink the real Keychain files into the isolated HOME.
+
+    Only the Keychains dir and the security plist are linked; HOME itself stays
+    isolated. Sources that do not exist are skipped (no dangling links).
+    Returns the list of created links.
+    """
+    created = []
+    for rel in KEYCHAIN_LINKS:
+        src = Path(real_home) / rel
+        dst = Path(home_dir) / rel
+        if not src.exists():
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.is_symlink():
+            dst.unlink()
+        elif dst.exists():
+            raise SystemExit(f"refusing to replace non-link {dst} with a Keychain link")
+        dst.symlink_to(src)
+        created.append(dst)
+    return created
+
+
+def unlink_keychain_links(home_dir):
+    """Remove Keychain symlinks (never their targets) before any rmtree."""
+    for rel in KEYCHAIN_LINKS:
+        dst = Path(home_dir) / rel
+        if dst.is_symlink():
+            dst.unlink()
+
+
 def cleanup():
     global server, gui
     if server is not None:
@@ -255,6 +305,9 @@ def cleanup():
                 os.kill(int(line.split()[1]), signal.SIGTERM)
             except Exception:
                 pass
+    # Always drop Keychain links first so no rmtree can ever reach the real
+    # Keychain directory, even if a future rmtree follows links.
+    unlink_keychain_links(HOME_DIR)
     if os.environ.get("KEEP"):
         print(f"KEEP=1: leaving {STATE}")
         return
@@ -573,6 +626,10 @@ def main():
     cleanup()
     for path in (STATE, HOME_DIR, FIXTURES, EVIDENCE):
         path.mkdir(parents=True, exist_ok=True)
+    if KEYCHAIN_MODE == "linked":
+        for link in link_keychain(HOME_DIR, Path.home()):
+            print(f"linked Keychain: {link} -> {link.resolve()}")
+    print(f"keychain mode: {KEYCHAIN_MODE}")
 
     binaries = {
         name: APP / "Contents/MacOS" / name
@@ -979,6 +1036,7 @@ def main():
         "binaries_newer_than_sources": freshness,
         "app_args": os.environ.get("DOZER_B12_APP_ARGS", "--use-mock-keychain"),
         "exit_mode": os.environ.get("DOZER_B12_EXIT", "graceful"),
+        "keychain_mode": KEYCHAIN_MODE,
         "checks": checks,
         "passed": len(checks) - len(failed),
         "total": len(checks),
@@ -993,7 +1051,65 @@ def main():
         raise SystemExit(1)
 
 
+def self_check():
+    """Prove link_keychain/cleanup never touch a "real" home, using a fake one."""
+    global STATE, HOME_DIR, FIXTURES
+    import tempfile
+
+    os.environ.pop("KEEP", None)
+    base = Path(tempfile.mkdtemp(prefix="b12-selfcheck-"))
+    try:
+        fake_real = base / "fake-real-home"
+        keychains = fake_real / "Library/Keychains"
+        prefs = fake_real / "Library/Preferences"
+        keychains.mkdir(parents=True)
+        prefs.mkdir(parents=True)
+        (keychains / "login.keychain-db").write_text("secret-keychain")
+        (prefs / "com.apple.security.plist").write_text("secret-plist")
+        STATE = base / "state"
+        HOME_DIR = base / "state-home"
+        FIXTURES = base / "state-fixtures"
+        for path in (STATE, HOME_DIR, FIXTURES):
+            path.mkdir()
+
+        linked = link_keychain(HOME_DIR, fake_real)
+        kc = HOME_DIR / "Library/Keychains"
+        pl = HOME_DIR / "Library/Preferences/com.apple.security.plist"
+        check("self: Keychains link points at the fake real home",
+              kc.is_symlink() and kc.resolve() == keychains.resolve(), str(kc))
+        check("self: security plist link points at the fake real home",
+              pl.is_symlink() and pl.resolve() == (prefs / "com.apple.security.plist").resolve(),
+              str(pl))
+        check("self: link_keychain reports both links", len(linked) == 2, str(linked))
+        check("self: HOME_DIR itself is not a symlink", not HOME_DIR.is_symlink())
+        link_keychain(HOME_DIR, fake_real)  # idempotent
+        check("self: link_keychain is idempotent", kc.is_symlink() and pl.is_symlink())
+
+        cleanup()
+        check("self: cleanup removed the isolated home", not HOME_DIR.exists())
+        check("self: real Keychains dir survives cleanup", keychains.is_dir())
+        check("self: real Keychains content unchanged",
+              (keychains / "login.keychain-db").read_text() == "secret-keychain")
+        check("self: real plist content unchanged",
+              (prefs / "com.apple.security.plist").read_text() == "secret-plist")
+
+        # Missing sources must not create dangling links.
+        empty_real = base / "empty-real"
+        empty_real.mkdir()
+        HOME_DIR.mkdir()
+        check("self: nothing is linked when the real home has no Keychains",
+              link_keychain(HOME_DIR, empty_real) == [])
+        shutil.rmtree(HOME_DIR)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    failed = [c["name"] for c in checks if not c["ok"]]
+    print(f"self-check: {len(checks) - len(failed)}/{len(checks)} passed")
+    raise SystemExit(1 if failed else 0)
+
+
 if __name__ == "__main__":
+    if "--self-check" in sys.argv[1:]:
+        self_check()
     try:
         main()
     finally:
