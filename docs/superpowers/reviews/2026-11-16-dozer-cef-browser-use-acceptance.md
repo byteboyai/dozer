@@ -106,8 +106,8 @@
 | B04 | ◐ 部分（P2：drag 与修饰键已证） | **P2 真机 103/103**：`browser_v2_drag`（pointer 事件排序列表 pointerdown/up 各一次、原生 HTML5 draggable 经 `Input.setInterceptDrags` 得到 dragstart+drop 载荷）；click 修饰键 `modifiers`（shift 单独、meta+alt 组合各恰好一次，未知值 `-32602`）。单次左键 click（`CEF`+`MCP`，#box 计数）；禁用目标 `not_interactable`；用户真实输入检测；**2026-12-05 真机 48/48**：click_count=2 触发 dblclick、右键触发 contextmenu、hover 触发 mouseenter、滚轮页面/容器滚动 | 遮挡/滚动后重新定位未单独验；ctrl+click 在 macOS 是右键（弹原生菜单），故修饰键用例用 meta+alt |
 | B05 | ◐ 部分（P2：drag 与多选已证） | **P2 真机 103/103**：drag 起点/终点任一端缺失、隐藏或在视口外时零鼠标事件（计数不变）；`<select multiple>` 选两值恰为这两值、再选一值整组替换、含未知值整体失败且选中集合不变。fill `replace=true`（`CEF`+`MCP`，fill+submit）；legacy click/fill/scroll 真实 CDP 输入；登录页等待用户；**2026-12-05 真机 48/48**：type 两次追加不覆盖、字符/Enter keydown、页面级 Escape、check 设/取消/重复不翻转/非 checkbox 拒绝、select 改值/单选多值/未知值 | `replace=false` 未接；IME/受控表单只做基础；drag 的目的端必须已在视口内（起点会被滚入视野，终点不滚动，避免起点坐标漂移） |
 | B06 | ◐ 部分（P2：条件等待已证） | **P2 真机 103/103**：`browser_v2_wait` 的 element_visible / element_hidden / text_contains / url_matches（pushState）/ document_ready 各自轮询到条件成立（1.2s 延迟页，耗时落在 0.5–6s）；DOM 整体替换后仍等到新节点；不存在的元素在 `timeout_ms`±500ms 报 `timeout`；歧义定位立即 `ambiguous_target`；缺字段 `-32602`。导航中 `page_not_ready`（0.35s 慢导航）；请求 deadline；GUI 离线/项目关闭即时失败（§14–§16） | 用户接管取消等待只有单测（真机无法伪造真实用户输入）；长 operation/进度未做；固定 sleep 仍出现在测试侧 |
-| B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据；GUI 执行端（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`）；**真机 31/31（0.5.364）**：viewport/full-page/JPEG/预算/隐藏 target/绑定；**element/iframe/导航中 18/18（0.5.378）**：主页面元素与同进程 iframe 内元素按元素框出图（像素与尺寸校验）、截图期间导航返回 `page_not_ready`（0.15s）并在加载完成后恢复、element 缺 css / viewport 带 css 为 `-32602` | OOPIF 内元素（OOPIF 被 CEF 阻塞）、iframe 整块区域/滚动裁剪、项目切换或隐藏面板 park 后的读回、真实站点/登录页与人工可读性未验；G3 需要 |
-| B08 | ◐ 部分 | alert/confirm/prompt/beforeunload 真机 **25/25**（`CEF`+`MCP`，0.5.365）：pending 列举、accept/dismiss、prompt 文本回填、beforeunload 取消留在原页/确认离开、30s 未答自动取消、popup url/opener 记录且不创建未跟踪 target、未知 dialog_id 为 `invalid_params` | 真实站点对话框与 opener 的 UI 展示未验；对话框挂起期间 observe/写命令的超时与队列释放没有单独计时；popup 只记录不打开（B01 的 popup 新 tab 仍未做）；无人工 GUI |
+| B07 | ◐ 部分 | 契约半片 + 单测（`dozer-browser-use/src/capture.rs`：CDP 解码、`capture_params`、预算判定、artifact 命名/清理计划）；MCP `browser_v2_screenshot` 返回标准 image content + structured 元数据；GUI 执行端（`Page.captureScreenshot` → 解码 → 预算 → `.part`+rename 落盘并即时清理 → `CaptureV2`）；**真机 31/31（0.5.364）**：viewport/full-page/JPEG/预算/隐藏 target/绑定；**element/iframe/导航中 18/18（0.5.378）**：主页面元素与同进程 iframe 内元素按元素框出图（像素与尺寸校验）、截图期间导航返回 `page_not_ready`（0.15s）并在加载完成后恢复、element 缺 css / viewport 带 css 为 `-32602` | **P4 Task 2（2026-12-05，45/45）**：tab 切换 park 后截图读回（隐藏 tab 现在明确 `target_unavailable`，不再返回别的页的像素；解 park 后像素正确）、超长页 full-page 在引擎上限前出图、超限立即带尺寸拒绝（见下文 P4 Task 2 节） | OOPIF 内元素（OOPIF 被 CEF 阻塞）、iframe 整块区域/滚动裁剪、**项目切换/隐藏整个面板**后的读回（只测了 tab 级 park，面板级按同一 `visible` 判据拒绝但未单独真机跑）、真实站点/登录页与人工可读性未验；G3 需要 |
+| B08 | ◐ 部分 | alert/confirm/prompt/beforeunload 真机 **25/25**（`CEF`+`MCP`，0.5.365）：pending 列举、accept/dismiss、prompt 文本回填、beforeunload 取消留在原页/确认离开、30s 未答自动取消、popup url/opener 记录且不创建未跟踪 target、未知 dialog_id 为 `invalid_params` | 真实站点对话框与 opener 的 UI 展示未验；**P4 Task 2（2026-12-05）**：对话框挂起期间 observe/click/fill/viewport 与 full-page 截图都在 0.03 s 内以 `page_not_ready` 失败并点名 dialog id 与 `browser_v2_dialog`，回答后同 target 立即恢复且点击只落一次，30 s 自动取消后也恢复（见下文 P4 Task 2 节）；B01 的 popup 新 tab 与 opener 已在 P4 Task 1 完成 | 真实站点对话框；无人工 GUI |
 | B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params`。**进行中 cancel 真机 15/15（0.5.381，2026-11-30）**：慢速 16 MiB 附件先到 `in_progress`/有字节，cancel 后异步进入 `canceled`、保留部分字节且不留下完整文件；页面仍可 observe，后续小下载仍完成，未知 id 与已完成 cancel 均干净失败 | 仍缺面板按钮/原生文件选择器/真实站点下载与人工 GUI；进行中 cancel 是 MCP 路径，不是用户点击面板取消；上传只支持主 frame CSS |
 | B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | 时间过滤、响应状态/耗时等请求摘要、面板 UI、真实站点与后台项目未验；`Log.entryAdded` 与 `Runtime.consoleAPICalled` 可能重复计入（未去重）；无人工 GUI |
 | B11 | ◐ 部分 | `AwaitingUser` 密码/CAPTCHA 只读探测；登录页 observe 不解锁；`UserTakingOver` + AppKit 真实输入监视 + 写命令取消/`user_interrupted`；面板 chip/交还按钮（视图级） | 真实人工输入密码/扫码/验证码后 agent 继续未验；系统 UI/文件选择器；面板按钮点击无 e2e；CAPTCHA 为启发式 |
@@ -696,6 +696,56 @@ frame 立即 detach」做了网页检索，没有找到任何 CEF/Chromium 说�
 **未测/缺口：** 停止（`stop`）——没有 MCP 工具暴露，v2 `ActionV2::Stop`（以及 Back/Forward/
 Reload/Navigate）在原生 v2 路径未接线，后退/前进/刷新是经旧 `browser_use` 面验证的；若要
 v2 一级支持导航动作，需要新增 MCP 工具与 golden，不在本任务内。popup 的 UI 展示、tab 拖拽无人工 GUI。
+
+## 2026-12-05：P4 Task 2 — B08 对话框挂起队列释放 + B07 park 读回与长页边界（45/45）
+
+脚本 `scripts/cef/run-b07-b08-queue-acceptance.py`，证据 `/private/tmp/dozer-b07-b08-evidence/results.json`
+（commit `fe85b55b`，`git_dirty=false`，`binaries_newer_than_sources=true`，release，二进制含
+`is blocking this page; answer it with` / `bring it to the front (select_tab)` /
+`CEF full-page capture size`；隔离 `DOZER_STATE_DIR` + 临时 HOME + `--use-mock-keychain`）。
+
+**Step 1 基线（改动前，同一脚本，22/30 与 38/41）**——alert 挂起时：
+
+| 命令 | 耗时 | 结果 |
+| --- | --- | --- |
+| observe | 2.11 s | `timeout`：“Observation expired; observe again”（没说是对话框） |
+| click（Hit 按钮） | 2.81 s | `timeout`：“Input resolution expired; observe again”，无副作用 |
+| fill | 3.19 s | 同上 |
+| viewport 截图 | 10.0 s | `timeout`：“Browser v2 request expired”（跑满请求期限） |
+| full-page 截图 | 12.3 s | 直到 30 s 自动取消把对话框关掉后才返回 completed |
+| `browser_v2_dialogs` | 0.03 s | 始终可答 |
+
+per-target 队列没有永久阻塞（基线里 30.9 s 自动取消后立即恢复），缺口是：失败要等满预算、
+截图要等满请求期限，且错误里没有任何对话框线索。
+
+**修复**：`resolve_native_target`（observe/输入/wait/drag/upload/frames/capture 的共同入口）在
+目标上有 pending 对话框时立即 `page_not_ready`，消息点名 dialog id 与 `browser_v2_dialog`
+（不回显对话框正文，那是页面内容）；已派发后才弹出的对话框，observe/输入/AX/截图的过期路径
+也用同一条消息。真机后：observe/click/fill/viewport/full-page 均 **0.03 s** 失败并点名对话框；
+`browser_v2_dialogs` 仍可答；无页面副作用（命中数 0→0）；回答后同 target 0.08 s 内恢复
+observe/click/capture，点击恰好落一次；不回答则 30.9 s 自动取消，之后同样恢复。
+
+**B07 park**：以前隐藏 tab 用 `fromSurface=false` 截图，真机发现它在隐藏视图上抓的是
+**屏幕上该位置的内容**——被 park 的蓝色页返回了可见 tab 的红色页（中心像素 (255,0,0)）。
+此前 B07“隐藏 target 读回 217 色真实像素”只验了非空，没验是不是对的页，结论作废。
+现在：不可见 target 的截图（viewport/full-page/element）一律 `target_unavailable`（Safe 重试），消息
+要求先 `select_tab`；解 park 后读回蓝色 (0,0,255)，当前页读回红色 (255,0,0)，新开的前台页读回绿色。
+**限制**：这使“用户把浏览器面板切走时，agent 仍想截图”变成明确拒绝（observe/click 不受影响）；
+需要后台出图得由 bytehost 提供隐藏视图的离屏渲染，不在 dozer 侧。
+
+**B07 长页**：`Page.captureScreenshot` 的引擎边长上限约 16384 设备像素：4000 CSS px（8100 px，
+0.55 s）与 8000 CSS px（16100 px，0.67 s）正常出图且在 8 MiB 预算内；12000 CSS px
+（24100 px）与 60000 CSS px 在引擎里**不返回**，基线里跑满 20 s 后只得到泛泛的
+“request expired”。现在 full-page 先发 `Page.getLayoutMetrics`，超过 16384 px 立即
+`unsupported_capability`（Never 重试），消息和 `detail`（`width_px`/`height_px`/`limit_px`）带尺寸并指向
+viewport/element，**0.3 s** 内返回，不裁剪、不落盘、不留 `.part`，target 之后仍可 observe。
+纯函数单测在 `dozer-browser-use/src/capture.rs`（`full_page_capture_over_limit_reports_crop_or_refusal`
+等）与 `cef.rs`（`commands_during_a_pending_dialog_fail_within_budget`、
+`queue_recovers_after_dialog_is_handled`、`capture_after_park_reads_back_or_fails_clearly`）。
+
+**未测**：整个浏览器面板被切走（项目切换/换到别的面板）时的截图——与 tab park 共用 `visible`
+判据，但没有单独真机跑；`queue_recovers_after_dialog_auto_cancel` 已真机，但“beforeunload 对话框
+挂起”的同类命令没有单独计时。
 
 ## 结论
 
