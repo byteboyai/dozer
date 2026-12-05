@@ -1313,6 +1313,21 @@ impl CefBackend {
             std::env::current_exe().map_err(|error| InitError::StartFailed(error.to_string()))?;
         framework_path_check(&exe)?;
         let data_root = dozer_core::paths::state_dir();
+        // Before CEF touches the profile root: refuse a profile a newer Dozer owns.
+        let profiles_root = data_root.join("browser/cef/profiles");
+        match check_profile_root(&profiles_root, RUNNING_CEF_VERSION) {
+            ProfileCheck::IncompatibleNewer { found_format } => {
+                return Err(InitError::ProfileNewer { found_format });
+            }
+            ProfileCheck::Corrupt(reason) => return Err(InitError::ProfileCorrupt(reason)),
+            ProfileCheck::UpgradedFrom(previous) => {
+                dozer_core::log_info!(
+                    super::LOG,
+                    "浏览器 profile 由 CEF {previous} 升级到 {RUNNING_CEF_VERSION}(旧标记已备份为 {PROFILE_MARKER}.bak)"
+                );
+            }
+            ProfileCheck::Fresh | ProfileCheck::Compatible => {}
+        }
         let framework = std::env::var("DOZER_CEF_FRAMEWORK").ok().map(PathBuf::from);
         let scheduler = {
             let pump = self.pump.clone();
@@ -5866,6 +5881,109 @@ fn parent_view(window: &Window) -> Result<usize, String> {
     }
 }
 
+/// Profile format this build reads and writes. Bump only when the on-disk profile
+/// layout changes in a way an older build cannot use; a marker with a larger value
+/// is refused (see [`check_profile_root`]).
+const PROFILE_FORMAT: u32 = 1;
+/// CEF version this build runs (`scripts/cef/runtime-manifest.json` `cache_version`;
+/// a test keeps the two equal).
+const RUNNING_CEF_VERSION: &str = "156.0.30";
+/// Marker file name, a direct child of `<state>/browser/cef/profiles/`. It is a FILE next
+/// to the `system`/`global`/`project-*` directories, not a nested profile directory.
+const PROFILE_MARKER: &str = ".dozer-profile.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ProfileMarker {
+    format: u32,
+    cef_version: String,
+    written_by: String,
+}
+
+/// Result of inspecting the profiles root before CEF starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProfileCheck {
+    /// No marker: first run, or a profile from a build that predates markers.
+    Fresh,
+    Compatible,
+    /// Same format, different CEF version; carries the previous `cef_version`.
+    UpgradedFrom(String),
+    /// Marker `format` is greater than [`PROFILE_FORMAT`]: nothing was written.
+    IncompatibleNewer {
+        found_format: u32,
+    },
+    /// Marker exists but is not valid JSON of the expected shape: nothing was written.
+    Corrupt(String),
+}
+
+/// Inspect (and, when safe, update) the profile format marker in `profiles_root`.
+///
+/// `Fresh` writes the marker. `Compatible`/`UpgradedFrom` rewrite it with the running CEF
+/// and Dozer version, after copying the previous marker to `<marker>.bak`.
+/// `IncompatibleNewer` and `Corrupt` never write: an old build must not stamp over (and
+/// thereby bless) a profile a newer one owns, and a damaged marker is evidence to keep.
+/// A marker write failure is logged, not fatal: browsing works, only the upgrade/rollback
+/// guard is missing for this run.
+fn check_profile_root(profiles_root: &std::path::Path, running_cef: &str) -> ProfileCheck {
+    let marker_path = profiles_root.join(PROFILE_MARKER);
+    let existing = match std::fs::read_to_string(&marker_path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return ProfileCheck::Corrupt(error.to_string()),
+    };
+    let current = ProfileMarker {
+        format: PROFILE_FORMAT,
+        cef_version: running_cef.to_owned(),
+        written_by: env!("CARGO_PKG_VERSION").to_owned(),
+    };
+    let outcome = match existing {
+        None => ProfileCheck::Fresh,
+        Some(text) => match serde_json::from_str::<ProfileMarker>(&text) {
+            Err(error) => return ProfileCheck::Corrupt(error.to_string()),
+            Ok(found) if found.format > PROFILE_FORMAT => {
+                return ProfileCheck::IncompatibleNewer {
+                    found_format: found.format,
+                };
+            }
+            Ok(found) if found.cef_version == running_cef => ProfileCheck::Compatible,
+            Ok(found) => ProfileCheck::UpgradedFrom(found.cef_version),
+        },
+    };
+    if let Err(error) = write_profile_marker(
+        profiles_root,
+        &marker_path,
+        &current,
+        !matches!(outcome, ProfileCheck::Fresh),
+    ) {
+        dozer_core::log_warn!(
+            super::LOG,
+            "无法写入浏览器 profile 标记 {}: {error}",
+            marker_path.display()
+        );
+    }
+    outcome
+}
+
+fn write_profile_marker(
+    profiles_root: &std::path::Path,
+    marker_path: &std::path::Path,
+    marker: &ProfileMarker,
+    back_up_previous: bool,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(profiles_root)?;
+    if back_up_previous {
+        std::fs::copy(
+            marker_path,
+            profiles_root.join(format!("{PROFILE_MARKER}.bak")),
+        )?;
+    }
+    let tmp = profiles_root.join(format!("{PROFILE_MARKER}.tmp"));
+    std::fs::write(
+        &tmp,
+        serde_json::to_vec_pretty(marker).map_err(std::io::Error::other)?,
+    )?;
+    std::fs::rename(&tmp, marker_path)
+}
+
 /// Framework binary path relative to `Contents/Frameworks`, as cef-rs'
 /// `LibraryLoader` joins it.
 const FRAMEWORK_RELATIVE_PATH: &str =
@@ -5883,6 +6001,12 @@ enum InitError {
         reason: String,
     },
     HelperMissing(String),
+    /// The profile marker says a newer Dozer wrote this profile.
+    ProfileNewer {
+        found_format: u32,
+    },
+    /// The profile marker exists but cannot be parsed; it is left untouched.
+    ProfileCorrupt(String),
     /// `CefRuntime::initialize` (or `current_exe`) failed for another reason.
     StartFailed(String),
 }
@@ -5894,6 +6018,8 @@ impl InitError {
             Self::FrameworkMissing { .. } => "engine.framework_missing",
             Self::FrameworkUnreadable { .. } => "engine.framework_unreadable",
             Self::HelperMissing(_) => "engine.helper_missing",
+            Self::ProfileNewer { .. } => "engine.profile_newer",
+            Self::ProfileCorrupt(_) => "engine.profile_corrupt",
             Self::StartFailed(_) => "engine.init_failed",
         }
     }
@@ -5960,6 +6086,16 @@ impl std::fmt::Display for InitError {
                 path.display()
             ),
             Self::HelperMissing(message) | Self::StartFailed(message) => f.write_str(message),
+            Self::ProfileNewer { found_format } => write!(
+                f,
+                "browser profile format {found_format} was written by a newer Dozer (this build supports {PROFILE_FORMAT}); \
+                 not writing to it. Update Dozer or restore the pre-upgrade profile backup"
+            ),
+            Self::ProfileCorrupt(reason) => write!(
+                f,
+                "browser profile marker is unreadable ({reason}); left untouched. \
+                 Restore the profile backup or remove {PROFILE_MARKER} to start fresh"
+            ),
         }
     }
 }
@@ -6821,6 +6957,120 @@ mod tests {
         assert!(framework_path_check(&link).is_err());
     }
 
+    fn marker_json(format: u32, cef: &str) -> String {
+        format!(r#"{{"format":{format},"cef_version":"{cef}","written_by":"0.0.1"}}"#)
+    }
+
+    #[test]
+    fn profile_fresh_root_writes_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("profiles");
+        assert_eq!(check_profile_root(&root, "156.0.30"), ProfileCheck::Fresh);
+        let written: ProfileMarker =
+            serde_json::from_str(&std::fs::read_to_string(root.join(PROFILE_MARKER)).unwrap())
+                .unwrap();
+        assert_eq!(written.format, PROFILE_FORMAT);
+        assert_eq!(written.cef_version, "156.0.30");
+        assert_eq!(written.written_by, env!("CARGO_PKG_VERSION"));
+        assert!(!root.join(format!("{PROFILE_MARKER}.bak")).exists());
+    }
+
+    #[test]
+    fn profile_same_version_is_compatible() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        assert_eq!(check_profile_root(&root, "156.0.30"), ProfileCheck::Fresh);
+        assert_eq!(
+            check_profile_root(&root, "156.0.30"),
+            ProfileCheck::Compatible
+        );
+    }
+
+    #[test]
+    fn profile_older_cef_version_is_upgraded_and_backed_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let old = marker_json(1, "154.0.34");
+        std::fs::write(root.join(PROFILE_MARKER), &old).unwrap();
+        assert_eq!(
+            check_profile_root(&root, "156.0.30"),
+            ProfileCheck::UpgradedFrom("154.0.34".into())
+        );
+        // The previous marker survives verbatim as the backup; the live one is updated.
+        assert_eq!(
+            std::fs::read_to_string(root.join(format!("{PROFILE_MARKER}.bak"))).unwrap(),
+            old
+        );
+        let now: ProfileMarker =
+            serde_json::from_str(&std::fs::read_to_string(root.join(PROFILE_MARKER)).unwrap())
+                .unwrap();
+        assert_eq!(now.cef_version, "156.0.30");
+        assert_eq!(
+            check_profile_root(&root, "156.0.30"),
+            ProfileCheck::Compatible
+        );
+    }
+
+    #[test]
+    fn profile_newer_format_is_refused_and_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let newer = marker_json(PROFILE_FORMAT + 1, "999.0.0");
+        std::fs::write(root.join(PROFILE_MARKER), &newer).unwrap();
+        assert_eq!(
+            check_profile_root(&root, "156.0.30"),
+            ProfileCheck::IncompatibleNewer {
+                found_format: PROFILE_FORMAT + 1
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(PROFILE_MARKER)).unwrap(),
+            newer
+        );
+        assert!(!root.join(format!("{PROFILE_MARKER}.bak")).exists());
+    }
+
+    #[test]
+    fn profile_corrupt_marker_is_treated_as_incompatible_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        for garbage in ["not json", "{}", r#"{"format":"one"}"#, ""] {
+            std::fs::write(root.join(PROFILE_MARKER), garbage).unwrap();
+            assert!(matches!(
+                check_profile_root(&root, "156.0.30"),
+                ProfileCheck::Corrupt(_)
+            ));
+            assert_eq!(
+                std::fs::read_to_string(root.join(PROFILE_MARKER)).unwrap(),
+                garbage
+            );
+            assert!(!root.join(format!("{PROFILE_MARKER}.bak")).exists());
+        }
+    }
+
+    #[test]
+    fn profile_running_cef_version_matches_the_runtime_manifest() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../scripts/cef/runtime-manifest.json"
+        ))
+        .unwrap();
+        assert_eq!(manifest["cache_version"], RUNNING_CEF_VERSION);
+    }
+
+    #[test]
+    fn profile_errors_map_to_their_own_keys() {
+        assert_eq!(
+            InitError::ProfileNewer { found_format: 2 }.reason_key(),
+            "engine.profile_newer"
+        );
+        assert_eq!(
+            InitError::ProfileCorrupt("x".into()).reason_key(),
+            "engine.profile_corrupt"
+        );
+        let text = InitError::ProfileNewer { found_format: 2 }.to_string();
+        assert!(text.contains("format 2"), "{text}");
+    }
+
     #[test]
     fn init_failure_sets_unavailable_with_reason() {
         let mut gate = EngineGate::default();
@@ -6853,12 +7103,14 @@ mod tests {
                 reason: String::new(),
             },
             InitError::HelperMissing(String::new()),
+            InitError::ProfileNewer { found_format: 2 },
+            InitError::ProfileCorrupt(String::new()),
             InitError::StartFailed(String::new()),
         ]
         .iter()
         .map(InitError::reason_key)
         .collect();
-        assert_eq!(keys.len(), 4);
+        assert_eq!(keys.len(), 6);
     }
 
     #[test]

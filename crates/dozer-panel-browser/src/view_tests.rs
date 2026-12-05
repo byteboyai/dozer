@@ -288,6 +288,7 @@ fn every_reason_key_has_a_translation_in_both_locales() {
         "engine.framework_unreadable",
         "engine.helper_missing",
         "engine.profile_newer",
+        "engine.profile_corrupt",
         "engine.init_failed",
         "engine.retry",
         "engine.retrying",
