@@ -597,6 +597,9 @@ pub struct CefBackend {
     /// `wait` probes in flight, and waits sleeping until their next poll.
     pending_native_wait: HashMap<i32, timed::PendingNativeWait>,
     idle_native_waits: Vec<timed::PendingNativeWait>,
+    /// `drag` resolving an end (reply pending), and drags pacing mouse events.
+    pending_native_drag: HashMap<i32, timed::PendingNativeDrag>,
+    moving_native_drags: Vec<timed::PendingNativeDrag>,
     pending_native_frames: HashMap<i32, PendingNativeFrames>,
     /// Flat-session OOPIF children, keyed by frame id.
     sessions: HashMap<TargetKey, HashMap<String, CdpChildSession>>,
@@ -850,6 +853,7 @@ impl CefBackend {
             key,
             browser_use::v2::ErrorClassV2::TargetUnavailable,
             "The tab closed before the operation completed",
+            false,
         );
         let native_capture_ids: Vec<i32> = self
             .pending_native_capture
@@ -1018,6 +1022,8 @@ impl CefBackend {
             pending_native_input: HashMap::new(),
             pending_native_wait: HashMap::new(),
             idle_native_waits: Vec::new(),
+            pending_native_drag: HashMap::new(),
+            moving_native_drags: Vec::new(),
             pending_native_upload: HashMap::new(),
             pending_native_frames: HashMap::new(),
             sessions: HashMap::new(),
@@ -1828,6 +1834,10 @@ impl CefBackend {
             self.continue_native_wait(pending, &result.body);
             return;
         }
+        if let Some(pending) = self.pending_native_drag.remove(&result.id) {
+            self.continue_native_drag(pending, &result.body);
+            return;
+        }
         if let Some(pending) = self.pending_native_upload.remove(&result.id) {
             if let Some(result) = self.continue_native_upload(pending, &result.body) {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -2381,11 +2391,12 @@ impl CefBackend {
             }
         }
         // A wait is cancelled too: the person owns the page now, so do not keep
-        // polling it.
+        // polling it. A drag in flight puts its button back up first.
         self.cancel_timed(
             key,
             browser_use::v2::ErrorClassV2::UserInterrupted,
             "The person took over the page; observe again before continuing",
+            false,
         );
         let legacy_ids: Vec<i32> = self
             .pending_input
@@ -3538,6 +3549,9 @@ impl CefBackend {
                 timeout_ms,
             } => {
                 return self.start_native_wait(request, condition, *timeout_ms);
+            }
+            ActionV2::Drag { from, to } => {
+                return self.start_native_drag(request, from, to);
             }
             ActionV2::Fill {
                 target,

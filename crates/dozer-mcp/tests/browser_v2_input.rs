@@ -14,8 +14,8 @@ use dozer_core::browser_use::v2::{
     SCHEMA_VERSION, TargetRef,
 };
 use dozer_mcp::server::{
-    BrowserV2CheckParams, BrowserV2ClickParams, BrowserV2DiagnosticsParams, BrowserV2FillParams,
-    BrowserV2HoverParams, BrowserV2PressKeyParams, BrowserV2ScreenshotParams,
+    BrowserV2CheckParams, BrowserV2ClickParams, BrowserV2DiagnosticsParams, BrowserV2DragParams,
+    BrowserV2FillParams, BrowserV2HoverParams, BrowserV2PressKeyParams, BrowserV2ScreenshotParams,
     BrowserV2ScrollParams, BrowserV2SelectParams, BrowserV2TargetParams, BrowserV2TypeParams,
     BrowserV2UploadParams, BrowserV2WaitParams, DozerMcpServer,
 };
@@ -1076,6 +1076,28 @@ fn wait_params(condition: &str) -> BrowserV2WaitParams {
     }
 }
 
+fn drag_params() -> BrowserV2DragParams {
+    BrowserV2DragParams {
+        from_css: None,
+        from_element: None,
+        from_role: None,
+        from_name: None,
+        from_label: None,
+        from_locator_text: None,
+        from_exact: false,
+        to_css: None,
+        to_element: None,
+        to_role: None,
+        to_name: None,
+        to_label: None,
+        to_locator_text: None,
+        to_exact: false,
+        frame: None,
+        target_id: Some("target-1".into()),
+        generation: Some(4),
+    }
+}
+
 async fn assert_nothing_dispatched(client: &Client, project_id: i64) {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let pending = client.take_pending_browser_v2(project_id).await.unwrap();
@@ -1249,5 +1271,115 @@ async fn wait_rejects_half_target_pair() {
         error.message.as_ref(),
         "pass both target_id and generation, or neither"
     );
+    assert_nothing_dispatched(&client, project_id).await;
+}
+
+#[tokio::test]
+async fn drag_maps_from_and_to_locators() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+
+    let mut p = drag_params();
+    p.from_css = Some("#card".into());
+    p.to_role = Some("listitem".into());
+    p.to_name = Some("Done".into());
+    p.frame = Some("frame-3".into());
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_drag(Parameters(p)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Drag { from, to } = &request.action else {
+        panic!("expected a drag request, got {:?}", request.action);
+    };
+    assert_eq!(from.frame, "frame-3");
+    assert_eq!(to.frame, "frame-3");
+    assert_eq!(
+        from.locator,
+        LocatorV2::Css {
+            selector: "#card".into()
+        }
+    );
+    assert_eq!(
+        to.locator,
+        LocatorV2::RoleName {
+            role: "listitem".into(),
+            name: Some("Done".into()),
+            exact: false
+        }
+    );
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn drag_rejects_missing_from_or_to() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+
+    let mut p = drag_params();
+    p.to_css = Some("#to".into());
+    let error = server
+        .browser_v2_drag(Parameters(p))
+        .await
+        .expect_err("a drag without a source");
+    assert!(error.message.starts_with("from:"), "{error:?}");
+
+    let mut p = drag_params();
+    p.from_css = Some("#from".into());
+    let error = server
+        .browser_v2_drag(Parameters(p))
+        .await
+        .expect_err("a drag without a destination");
+    assert!(error.message.starts_with("to:"), "{error:?}");
+
+    let mut p = drag_params();
+    p.from_css = Some("#from".into());
+    p.from_label = Some("also".into());
+    p.to_css = Some("#to".into());
+    let error = server
+        .browser_v2_drag(Parameters(p))
+        .await
+        .expect_err("two source locators");
+    assert!(error.message.starts_with("from:"), "{error:?}");
+    assert_nothing_dispatched(&client, project_id).await;
+}
+
+#[tokio::test]
+async fn drag_rejects_mixed_frames() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+
+    // A main-frame element ref on one end cannot be combined with a frame-scoped
+    // other end: the ends must share target and frame.
+    let mut p = drag_params();
+    p.target_id = None;
+    p.generation = None;
+    p.from_element = Some(element_ref());
+    p.to_css = Some("#to".into());
+    p.frame = Some("frame-1".into());
+    let error = server
+        .browser_v2_drag(Parameters(p))
+        .await
+        .expect_err("a main-frame ref with a frame-scoped end");
+    assert!(error.message.contains("frame"), "{error:?}");
+
+    // Two refs from different targets are a retarget, not a drag.
+    let mut other = element_ref();
+    other.target.target_id = "target-2".into();
+    let mut p = drag_params();
+    p.target_id = None;
+    p.generation = None;
+    p.from_element = Some(element_ref());
+    p.to_element = Some(other);
+    let error = server
+        .browser_v2_drag(Parameters(p))
+        .await
+        .expect_err("refs from two targets");
+    assert!(error.message.contains("element belongs to"), "{error:?}");
     assert_nothing_dispatched(&client, project_id).await;
 }

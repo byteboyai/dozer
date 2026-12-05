@@ -62,6 +62,7 @@ impl McpFeatures {
                 "browser_v2_select",
                 "browser_v2_scroll",
                 "browser_v2_wait",
+                "browser_v2_drag",
                 "browser_v2_screenshot",
                 "browser_v2_dialogs",
                 "browser_v2_dialog",

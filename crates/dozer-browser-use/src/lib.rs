@@ -9,6 +9,7 @@
 
 pub mod ax;
 pub mod capture;
+pub mod drag;
 pub mod legacy;
 pub mod locate;
 pub mod observe;

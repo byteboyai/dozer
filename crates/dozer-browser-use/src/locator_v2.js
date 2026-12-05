@@ -189,7 +189,9 @@ function (locator, snapshotId, intent) {
           'Select supports <select> elements in the main document');
       }
     }
-    bringIntoView(el);
+    // `no_scroll` resolves a drag destination without moving the page, so the
+    // source point resolved first stays valid; an off-screen end fails below.
+    if (intent !== 'no_scroll') bringIntoView(el);
     var box = el.getBoundingClientRect();
     var point = absolutePoint(el);
     var x = point.x;

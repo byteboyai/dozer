@@ -1,4 +1,4 @@
-//! Timer-driven native v2 operations: conditional wait.
+//! Timer-driven native v2 operations: conditional wait and drag.
 //!
 //! Both span several GUI ticks, so they live outside the single
 //! request/reply `PendingNativeInput` path:
@@ -15,9 +15,10 @@
 
 use super::*;
 
+use browser_use::drag::{DRAG_EVENT_INTERVAL, DragEvent, DragEventKind, DragMachine};
 use browser_use::v2::{
-    BrowserErrorV2, BrowserRequestV2, BrowserResultV2, ErrorClassV2, OperationStateV2, TargetRef,
-    WaitConditionV2,
+    ActionTargetV2, BrowserErrorV2, BrowserRequestV2, BrowserResultV2, ErrorClassV2,
+    OperationStateV2, TargetRef, WaitConditionV2,
 };
 use browser_use::wait::{WAIT_POLL_INTERVAL, WaitStep, WaitTick};
 
@@ -32,6 +33,30 @@ pub(super) struct PendingNativeWait {
     next_poll: Instant,
     /// Isolated-world context for an element condition in a child frame.
     context_id: Option<i64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragStage {
+    LocatingSource,
+    LocatingDestination,
+    Moving,
+}
+
+/// A `drag` resolving its ends or dispatching its mouse events.
+pub(super) struct PendingNativeDrag {
+    request: BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    target: TargetRef,
+    to: ActionTargetV2,
+    snapshot: String,
+    context_id: Option<i64>,
+    offset_x: f64,
+    offset_y: f64,
+    machine: DragMachine,
+    stage: DragStage,
+    deadline: Instant,
+    next_event_at: Instant,
 }
 
 /// Remove and return the items that belong to `key`, keeping the rest in order.
@@ -102,6 +127,25 @@ fn evaluate_params(script: &str, context_id: Option<i64>) -> serde_json::Value {
         params["contextId"] = serde_json::json!(context_id);
     }
     params
+}
+
+fn dispatch_drag_event(
+    runtime: &CefRuntime,
+    identity: &TargetIdentity,
+    event: &DragEvent,
+) -> Result<(), String> {
+    let params = serde_json::json!({
+        "type": event.kind.cdp_type(),
+        "x": event.x,
+        "y": event.y,
+        "button": event.button(),
+        "buttons": event.buttons(),
+        "clickCount": if event.kind == DragEventKind::Moved { 0 } else { 1 },
+    });
+    runtime
+        .send_devtools(&identity.target, "Input.dispatchMouseEvent", Some(&params))
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 impl CefBackend {
@@ -283,6 +327,225 @@ impl CefBackend {
         ));
     }
 
+    // ----- drag ---------------------------------------------------------
+
+    pub(super) fn start_native_drag(
+        &mut self,
+        request: &BrowserRequestV2,
+        from: &ActionTargetV2,
+        to: &ActionTargetV2,
+    ) -> Option<BrowserResultV2> {
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(failed(request, OperationStateV2::Failed, class, message))
+        };
+        if from.frame != to.frame {
+            return fail(
+                ErrorClassV2::UnsupportedCapability,
+                "Both ends of a drag must be in the same frame",
+            );
+        }
+        let (key, identity, document_id) = match self.resolve_native_target(request, "dragging") {
+            Ok(resolved) => resolved,
+            Err((class, message)) => return fail(class, &message),
+        };
+        // Both ends are validated now so a stale ref on either side fails before
+        // the first locator evaluation, let alone a mouse event.
+        let (context_id, offset_x, offset_y) =
+            match self.resolve_action_frame(&key, &identity, &document_id, from) {
+                Ok(frame) => frame,
+                Err((class, message)) => return fail(class, &message),
+            };
+        if let Err((class, message)) = self.resolve_action_frame(&key, &identity, &document_id, to)
+        {
+            return fail(class, &message);
+        }
+        if self.runtime.is_none() {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        }
+        if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+            tracker.agent_started()
+        }) {
+            return fail(
+                ErrorClassV2::UserInterrupted,
+                "The person is using this page; observe again before writing",
+            );
+        }
+        let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
+        let target = target_ref_for(&self.instance, &identity);
+        let budget = request.deadline_ms.saturating_sub(browser_use::now_ms());
+        let now = Instant::now();
+        let pending = PendingNativeDrag {
+            request: request.clone(),
+            identity,
+            key,
+            target,
+            to: to.clone(),
+            snapshot,
+            context_id,
+            offset_x,
+            offset_y,
+            machine: DragMachine::new(),
+            stage: DragStage::LocatingSource,
+            deadline: now + Duration::from_millis(budget),
+            next_event_at: now,
+        };
+        // Scroll the source into view; the destination is resolved without
+        // scrolling afterwards so the source point cannot move.
+        let result = self.send_drag_locate(pending, from, None);
+        if result.is_some() {
+            apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+                tracker.agent_finished()
+            });
+        }
+        result
+    }
+
+    /// Ask the page to resolve one end of the drag. `Some` is the failure to
+    /// report (nothing was sent); `None` means the reply is pending.
+    fn send_drag_locate(
+        &mut self,
+        pending: PendingNativeDrag,
+        end: &ActionTargetV2,
+        intent: Option<&str>,
+    ) -> Option<BrowserResultV2> {
+        let script =
+            browser_use::locate::locator_script_for(&end.locator, &pending.snapshot, intent);
+        let params = evaluate_params(&script, pending.context_id);
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Some(failed(
+                &pending.request,
+                OperationStateV2::Failed,
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            ));
+        };
+        match runtime.send_devtools(&pending.identity.target, "Runtime.evaluate", Some(&params)) {
+            Ok(id) => {
+                self.pending_native_drag.insert(id, pending);
+                None
+            }
+            Err(error) => {
+                dozer_core::log_error!(super::super::LOG, "CEF v2 drag locate failed: {error}");
+                Some(failed(
+                    &pending.request,
+                    OperationStateV2::Failed,
+                    ErrorClassV2::ProviderUnavailable,
+                    "Could not dispatch the drag",
+                ))
+            }
+        }
+    }
+
+    fn finish_drag(&mut self, key: TargetKey, result: BrowserResultV2) {
+        apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+            tracker.agent_finished()
+        });
+        self.emit(result);
+    }
+
+    /// A locator reply for one end of a drag.
+    pub(super) fn continue_native_drag(&mut self, mut pending: PendingNativeDrag, body: &str) {
+        let key = pending.key;
+        if Instant::now() >= pending.deadline
+            || pending.request.deadline_ms <= browser_use::now_ms()
+        {
+            let result = failed(
+                &pending.request,
+                OperationStateV2::Expired,
+                ErrorClassV2::Timeout,
+                "Drag resolution expired; observe again",
+            );
+            return self.finish_drag(key, result);
+        }
+        if !self.target_is_live(&pending.identity) {
+            let result = failed(
+                &pending.request,
+                OperationStateV2::Failed,
+                ErrorClassV2::TargetUnavailable,
+                "The tab closed before the drag started",
+            );
+            return self.finish_drag(key, result);
+        }
+        let payload = match evaluate_payload(body) {
+            Ok(payload) => payload,
+            Err(error) => {
+                let class = if error.code == "page_not_ready" {
+                    ErrorClassV2::PageNotReady
+                } else {
+                    ErrorClassV2::Internal
+                };
+                let result = failed(
+                    &pending.request,
+                    OperationStateV2::Failed,
+                    class,
+                    error.message,
+                );
+                return self.finish_drag(key, result);
+            }
+        };
+        let located = match browser_use::locate::decode_locator_result(&payload) {
+            Ok(located) => located,
+            Err(error) => {
+                let end = if pending.stage == DragStage::LocatingSource {
+                    "source"
+                } else {
+                    "destination"
+                };
+                // No mouse event has been dispatched: the page saw nothing.
+                let result = failed(
+                    &pending.request,
+                    OperationStateV2::Failed,
+                    locator_error_class(&error.code),
+                    &format!("Drag {end}: {}", error.message),
+                );
+                return self.finish_drag(key, result);
+            }
+        };
+        let (x, y) = (located.x + pending.offset_x, located.y + pending.offset_y);
+        match pending.stage {
+            DragStage::LocatingSource => {
+                pending.machine.on_source_located(x, y);
+                pending.stage = DragStage::LocatingDestination;
+                let to = pending.to.clone();
+                if let Some(result) = self.send_drag_locate(pending, &to, Some("no_scroll")) {
+                    self.finish_drag(key, result);
+                }
+            }
+            DragStage::LocatingDestination => {
+                if !pending.machine.on_destination_located(x, y) {
+                    let result = failed(
+                        &pending.request,
+                        OperationStateV2::Failed,
+                        ErrorClassV2::Internal,
+                        "The drag source was lost",
+                    );
+                    return self.finish_drag(key, result);
+                }
+                pending.stage = DragStage::Moving;
+                pending.next_event_at = Instant::now();
+                self.moving_native_drags.push(pending);
+                self.poll_native_timed();
+            }
+            DragStage::Moving => {
+                // Moving drags are timer-driven and never wait for a reply.
+                self.moving_native_drags.push(pending);
+            }
+        }
+    }
+
+    /// Release the button if it is down. Used by every early stop.
+    fn release_drag(&self, pending: &mut PendingNativeDrag) {
+        if let Some(release) = pending.machine.abort()
+            && let Some(runtime) = self.runtime.as_ref()
+            && let Err(error) = dispatch_drag_event(runtime, &pending.identity, &release)
+        {
+            dozer_core::log_error!(super::super::LOG, "CEF v2 drag release failed: {error}");
+        }
+    }
+
     // ----- timer --------------------------------------------------------
 
     /// Advance every timer-driven operation. Called from `poll`.
@@ -322,21 +585,126 @@ impl CefBackend {
                 WaitTick::Sleep => self.idle_native_waits.push(pending),
             }
         }
+
+        let overdue: Vec<i32> = self
+            .pending_native_drag
+            .iter()
+            .filter(|(_, pending)| now >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in overdue {
+            if let Some(pending) = self.pending_native_drag.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let key = pending.key;
+                let result = failed(
+                    &pending.request,
+                    OperationStateV2::Expired,
+                    ErrorClassV2::Timeout,
+                    "Drag resolution expired; observe again",
+                );
+                self.finish_drag(key, result);
+            }
+        }
+        let drags = std::mem::take(&mut self.moving_native_drags);
+        for mut pending in drags {
+            let key = pending.key;
+            if !self.target_is_live(&pending.identity) {
+                let result = failed(
+                    &pending.request,
+                    OperationStateV2::Failed,
+                    ErrorClassV2::TargetUnavailable,
+                    "The tab closed during the drag",
+                );
+                self.finish_drag(key, result);
+                continue;
+            }
+            if now >= pending.deadline || pending.request.deadline_ms <= browser_use::now_ms() {
+                // Dispatched input cannot be undone and is never replayed: put
+                // the button back up and tell the caller to observe.
+                self.release_drag(&mut pending);
+                let result = failed(
+                    &pending.request,
+                    OperationStateV2::UnknownAfterDispatch,
+                    ErrorClassV2::UnknownAfterDispatch,
+                    "The drag ran out of time after input was sent; observe before retrying",
+                );
+                self.finish_drag(key, result);
+                continue;
+            }
+            if now < pending.next_event_at {
+                self.moving_native_drags.push(pending);
+                continue;
+            }
+            let Some(event) = pending.machine.next_event() else {
+                // Everything, including the release, has been dispatched.
+                let document_id = self.documents.get(&key).cloned();
+                let result = completed(&pending.request, &pending.target, document_id);
+                self.finish_drag(key, result);
+                continue;
+            };
+            let sent = match self.runtime.as_ref() {
+                Some(runtime) => dispatch_drag_event(runtime, &pending.identity, &event),
+                None => Err("CEF runtime is not initialized".to_owned()),
+            };
+            if let Err(error) = sent {
+                dozer_core::log_error!(super::super::LOG, "CEF v2 drag dispatch failed: {error}");
+                self.release_drag(&mut pending);
+                let (status, class) = if pending.machine.dispatched_any() {
+                    (
+                        OperationStateV2::UnknownAfterDispatch,
+                        ErrorClassV2::UnknownAfterDispatch,
+                    )
+                } else {
+                    (OperationStateV2::Failed, ErrorClassV2::ProviderUnavailable)
+                };
+                let result = failed(
+                    &pending.request,
+                    status,
+                    class,
+                    "Could not dispatch the drag",
+                );
+                self.finish_drag(key, result);
+                continue;
+            }
+            if pending.machine.finished() {
+                // The release just went out; complete without another tick.
+                let document_id = self.documents.get(&key).cloned();
+                let result = completed(&pending.request, &pending.target, document_id);
+                self.finish_drag(key, result);
+                continue;
+            }
+            pending.next_event_at = now + DRAG_EVENT_INTERVAL;
+            self.moving_native_drags.push(pending);
+        }
     }
 
     /// How soon the GUI must come back to advance a timer-driven operation, or
     /// `None` when nothing is pending. The event loop only wakes on input and on
     /// CEF's own scheduling, so a wait or a paced drag asks for its own ticks.
     pub fn timed_poll_interval(&self) -> Option<Duration> {
-        if !self.idle_native_waits.is_empty() || !self.pending_native_wait.is_empty() {
+        if !self.moving_native_drags.is_empty() {
+            Some(DRAG_EVENT_INTERVAL)
+        } else if !self.idle_native_waits.is_empty()
+            || !self.pending_native_wait.is_empty()
+            || !self.pending_native_drag.is_empty()
+        {
             Some(WAIT_POLL_INTERVAL / 2)
         } else {
             None
         }
     }
 
-    /// Stop every wait on `key`. Waits are reads, so there is no takeover state to end.
-    pub(super) fn cancel_timed(&mut self, key: TargetKey, class: ErrorClassV2, message: &str) {
+    /// Stop every wait/drag on `key`. A drag that already pressed its button
+    /// releases it first; `finish_takeover` also ends the agent-operating state.
+    pub(super) fn cancel_timed(
+        &mut self,
+        key: TargetKey,
+        class: ErrorClassV2,
+        message: &str,
+        finish_takeover: bool,
+    ) {
         let wait_ids: Vec<i32> = self
             .pending_native_wait
             .iter()
@@ -364,5 +732,127 @@ impl CefBackend {
                 message,
             ));
         }
+        let drag_ids: Vec<i32> = self
+            .pending_native_drag
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in drag_ids {
+            if let Some(pending) = self.pending_native_drag.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                if finish_takeover {
+                    apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+                        tracker.agent_finished()
+                    });
+                }
+                self.emit(failed(
+                    &pending.request,
+                    OperationStateV2::Failed,
+                    class,
+                    message,
+                ));
+            }
+        }
+        for mut pending in take_for_key(&mut self.moving_native_drags, key, |pending| pending.key) {
+            // The button may be down: always put it back up before reporting.
+            self.release_drag(&mut pending);
+            if finish_takeover {
+                apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+                    tracker.agent_finished()
+                });
+            }
+            self.emit(failed(
+                &pending.request,
+                OperationStateV2::Failed,
+                class,
+                message,
+            ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytehost_browser_cef::core::{
+        BrowserSessionId, ProfileScope, ProviderVersion, TargetGeneration, TargetId,
+    };
+
+    fn key(tab: usize) -> TargetKey {
+        TargetKey {
+            context: Context {
+                project_id: Some(1),
+                home: false,
+            },
+            tab,
+        }
+    }
+
+    fn wait_for(tab: usize) -> PendingNativeWait {
+        let identity = TargetIdentity::new(
+            ProviderVersion::new("cef-156.0.30").unwrap(),
+            ProfileScope::project("p1").unwrap(),
+            BrowserSessionId::new("session-1").unwrap(),
+            TargetId::new(format!("target-{tab}")).unwrap(),
+            TargetGeneration::new(1),
+        );
+        let request = BrowserRequestV2 {
+            schema_version: browser_use::v2::SCHEMA_VERSION,
+            request_id: browser_use::v2::RequestId::new(format!("req-{tab}")).unwrap(),
+            scope: browser_use::v2::Scope::Project {
+                project: browser_use::v2::ProjectKey::new("p1").unwrap(),
+            },
+            target: None,
+            action: browser_use::v2::ActionV2::TabList,
+            deadline_ms: browser_use::now_ms() + 10_000,
+            expected_document: None,
+            limits: None,
+        };
+        let now = Instant::now();
+        PendingNativeWait {
+            request,
+            identity,
+            key: key(tab),
+            target: TargetRef {
+                target_id: format!("inst:target-{tab}"),
+                generation: 1,
+            },
+            condition: WaitConditionV2::DocumentReady {
+                state: "complete".into(),
+            },
+            deadline: now + Duration::from_secs(10),
+            next_poll: now,
+            context_id: None,
+        }
+    }
+
+    #[test]
+    fn wait_is_cancelled_by_takeover() {
+        // A takeover on tab 1 stops that tab's wait and leaves other tabs' waits
+        // polling; the cancelled wait is removed, so it is never polled again.
+        let mut waits = vec![wait_for(1), wait_for(2), wait_for(1)];
+        let cancelled = take_for_key(&mut waits, key(1), |pending| pending.key);
+        assert_eq!(cancelled.len(), 2);
+        assert!(cancelled.iter().all(|pending| pending.key == key(1)));
+        assert_eq!(waits.len(), 1);
+        assert_eq!(waits[0].key, key(2));
+        // Nothing left for that tab: a second takeover event is a no-op.
+        assert!(take_for_key(&mut waits, key(1), |pending| pending.key).is_empty());
+    }
+
+    #[test]
+    fn locator_errors_map_to_v2_classes() {
+        assert_eq!(
+            locator_error_class("ambiguous_target"),
+            ErrorClassV2::AmbiguousTarget
+        );
+        assert_eq!(
+            locator_error_class("not_interactable"),
+            ErrorClassV2::NotInteractable
+        );
+        assert_eq!(locator_error_class("whatever"), ErrorClassV2::Internal);
     }
 }

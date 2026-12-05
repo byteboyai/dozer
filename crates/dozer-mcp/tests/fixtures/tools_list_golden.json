@@ -490,6 +490,189 @@
     }
   },
   {
+    "name": "browser_v2_drag",
+    "description": "原生 v2 拖拽：用引擎真实鼠标事件（mouseMoved、mousePressed、多步插值移动、mouseReleased）把 from 元素拖到 to 元素中心；两端都解析成功且可见后才开始派发，任一端缺失/不可交互则不发任何鼠标事件。已派发后不会自动重放；超时报 unknown_after_dispatch，请随后 observe。from 与 to 各自从 *_css / *_element / *_role(+*_name) / *_label / *_locator_text 中任选其一；frame 对两端生效。HTML5 draggable 原生 DnD 取决于引擎支持。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames`; applies to both ends. Omit for main.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_css": {
+          "default": null,
+          "description": "Source locator: exactly one of `from_css`, `from_element`, `from_role`,\n`from_label` or `from_locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "from_exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "from_label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_css": {
+          "default": null,
+          "description": "Destination locator: exactly one of `to_css`, `to_element`, `to_role`,\n`to_label` or `to_locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "to_exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "to_label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "browser_v2_fill",
     "description": "原生 v2 填充（replace=true）：把 text 写入字段（引擎 Input.insertText），随后 observe 验证。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
     "inputSchema": {

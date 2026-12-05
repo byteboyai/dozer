@@ -38,6 +38,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -485,6 +486,48 @@ def main():
         "$('arm-replace').addEventListener('click',()=>{"
         "$('app').innerHTML='';"
         "setTimeout(()=>{$('app').innerHTML='<p id=\"slot\">fresh</p>'},D)});"
+        "</script></body></html>"
+    )
+
+    # Drag pages: (a) a pointer-event sortable list, (b) native HTML5 DnD.
+    (FIXTURES / "drag.html").write_text(
+        "<!doctype html><html><head><title>drag</title><style>"
+        "li{list-style:none;padding:10px;margin:4px;border:1px solid #888;width:220px}"
+        "#h5card{width:120px;height:40px;background:#cde;margin:8px}"
+        "#h5zone{width:240px;height:60px;border:2px dashed #888;margin:8px}"
+        "#gone{display:none}"
+        "</style></head><body>"
+        "<ul id='list'><li id='item-a'>A</li><li id='item-b'>B</li>"
+        "<li id='item-c'>C</li></ul>"
+        "<div id='order'>order:A,B,C</div>"
+        "<div id='counts'>down:0 up:0 move:0</div>"
+        "<div id='h5card' draggable='true'>H5 card</div>"
+        "<div id='h5zone'>H5 zone</div><div id='h5out'>h5:idle</div>"
+        "<div id='gone'>Gone</div>"
+        "<div id='far' style='position:absolute;top:4000px;left:10px'>Far</div>"
+        "<script>"
+        "const $=(id)=>document.getElementById(id);"
+        "let down=0, up=0, move=0, dragging=null;"
+        "const counts=()=>{$('counts').textContent="
+        "'down:'+down+' up:'+up+' move:'+move};"
+        "const order=()=>{$('order').textContent='order:'+"
+        "Array.from($('list').children).map(x=>x.textContent).join(',')};"
+        "$('list').addEventListener('pointerdown',(e)=>{"
+        "const li=e.target.closest('li'); if(!li) return;"
+        "down++; dragging=li; counts()});"
+        "document.addEventListener('pointermove',(e)=>{"
+        "if(dragging){move++; counts()}});"
+        "document.addEventListener('pointerup',(e)=>{"
+        "up++; const from=dragging; dragging=null;"
+        "const over=document.elementFromPoint(e.clientX,e.clientY);"
+        "const li=over&&over.closest('li');"
+        "if(from&&li&&li!==from){li.after(from); order()} counts()});"
+        "$('h5card').addEventListener('dragstart',(e)=>{"
+        "e.dataTransfer.setData('text/plain','h5card');"
+        "$('h5out').textContent='h5:started'});"
+        "$('h5zone').addEventListener('dragover',(e)=>e.preventDefault());"
+        "$('h5zone').addEventListener('drop',(e)=>{e.preventDefault();"
+        "$('h5out').textContent='h5:dropped:'+e.dataTransfer.getData('text/plain')});"
         "</script></body></html>"
     )
 
@@ -1057,6 +1100,101 @@ def main():
             bool(bad_wait.get("_rpc_error"))
             and bad_wait["_rpc_error"].get("code") == -32602,
             str(bad_wait)[:200],
+        )
+
+        # --- B05: drag -----------------------------------------------------
+        drag_url = f"http://127.0.0.1:{port}/drag.html"
+        check(
+            "drag fixture navigation",
+            navigate_ready(0, drag_url),
+            observation_url(observe()),
+        )
+        observe_ready()
+
+        def counts():
+            text = text_of(observe())
+            match = re.search(r"down:(\d+) up:(\d+) move:(\d+)", text)
+            return tuple(int(x) for x in match.groups()) if match else None
+
+        before = counts()
+        check("drag fixture starts idle", before == (0, 0, 0), str(before))
+
+        started = time.time()
+        dragged = structured(
+            "browser_v2_drag", {"from_css": "#item-a", "to_css": "#item-c"}
+        )
+        text = await_text("order:B,C,A")
+        after = counts()
+        check(
+            "pointer drag completes",
+            dragged.get("status") == "completed",
+            f"{time.time() - started:.2f}s {str(dragged)[:300]}",
+        )
+        check("pointer drag reorders the list", "order:B,C,A" in text, text[:300])
+        check(
+            "pointer drag fires pointerdown once, several moves, pointerup exactly once",
+            after is not None and after[0] == 1 and after[1] == 1 and after[2] >= 5,
+            str(after),
+        )
+
+        settled = counts()
+        for label, args, expected in (
+            (
+                "a missing destination",
+                {"from_css": "#item-b", "to_css": "#nowhere"},
+                "target_unavailable",
+            ),
+            (
+                "a hidden destination",
+                {"from_css": "#item-b", "to_css": "#gone"},
+                "not_interactable",
+            ),
+            (
+                "an off-screen destination",
+                {"from_css": "#item-b", "to_css": "#far"},
+                "not_interactable",
+            ),
+            (
+                "a missing source",
+                {"from_css": "#nowhere", "to_css": "#item-c"},
+                "target_unavailable",
+            ),
+        ):
+            failed_drag = structured("browser_v2_drag", args)
+            check(
+                f"drag with {label} fails as {expected}",
+                failed_drag.get("status") == "failed"
+                and failure_class(failed_drag) == expected,
+                str(failed_drag)[:300],
+            )
+        check(
+            "failed drags dispatched no mouse event at all",
+            counts() == settled and "order:B,C,A" in text_of(observe()),
+            f"{settled} -> {counts()}",
+        )
+        bad_drag = mcp.tool("browser_v2_drag", {"from_css": "#item-a"})
+        check(
+            "drag without a destination is rejected before dispatch",
+            bool(bad_drag.get("_rpc_error"))
+            and bad_drag["_rpc_error"].get("code") == -32602,
+            str(bad_drag)[:200],
+        )
+
+        h5 = structured(
+            "browser_v2_drag", {"from_css": "#h5card", "to_css": "#h5zone"}
+        )
+        h5_text = await_text("h5:dropped", timeout=6)
+        check("HTML5 drag completes", h5.get("status") == "completed", str(h5)[:300])
+        check(
+            "HTML5 draggable drag fires dragstart and drop with the payload",
+            "h5:dropped:h5card" in h5_text,
+            h5_text[:300],
+        )
+        after_h5 = structured("browser_v2_hover", {"css": "#item-a"})
+        check(
+            "page still accepts input after the HTML5 drag (no stuck drag state)",
+            after_h5.get("status") == "completed",
+            str(after_h5)[:200],
         )
 
     finally:

@@ -436,6 +436,50 @@ pub struct BrowserV2WaitParams {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct BrowserV2DragParams {
+    /// Source locator: exactly one of `from_css`, `from_element`, `from_role`,
+    /// `from_label` or `from_locator_text`.
+    #[serde(default)]
+    pub from_css: Option<String>,
+    #[serde(default)]
+    pub from_element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub from_role: Option<String>,
+    #[serde(default)]
+    pub from_name: Option<String>,
+    #[serde(default)]
+    pub from_label: Option<String>,
+    #[serde(default)]
+    pub from_locator_text: Option<String>,
+    #[serde(default)]
+    pub from_exact: bool,
+    /// Destination locator: exactly one of `to_css`, `to_element`, `to_role`,
+    /// `to_label` or `to_locator_text`.
+    #[serde(default)]
+    pub to_css: Option<String>,
+    #[serde(default)]
+    pub to_element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub to_role: Option<String>,
+    #[serde(default)]
+    pub to_name: Option<String>,
+    #[serde(default)]
+    pub to_label: Option<String>,
+    #[serde(default)]
+    pub to_locator_text: Option<String>,
+    #[serde(default)]
+    pub to_exact: bool,
+    /// Frame id from `browser_v2_frames`; applies to both ends. Omit for main.
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BrowserV2OperationParams {
     pub operation_id: String,
 }
@@ -1320,6 +1364,91 @@ impl DozerMcpServer {
             },
             Some(target),
             timeout_ms + WAIT_REPLY_SLACK_MS,
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 拖拽：用引擎真实鼠标事件（mouseMoved、mousePressed、多步插值移动、mouseReleased）把 from 元素拖到 to 元素中心；两端都解析成功且可见后才开始派发，任一端缺失/不可交互则不发任何鼠标事件。已派发后不会自动重放；超时报 unknown_after_dispatch，请随后 observe。from 与 to 各自从 *_css / *_element / *_role(+*_name) / *_label / *_locator_text 中任选其一；frame 对两端生效。HTML5 draggable 原生 DnD 取决于引擎支持。"
+    )]
+    pub async fn browser_v2_drag(
+        &self,
+        Parameters(p): Parameters<BrowserV2DragParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2, INPUT_TIMEOUT_MS};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let from_locator = input_locator(
+            p.from_css,
+            p.from_element,
+            p.from_role,
+            p.from_name,
+            p.from_label,
+            p.from_locator_text,
+            p.from_exact,
+        )
+        .map_err(|e| McpError::invalid_params(format!("from: {}", e.message), None))?;
+        let to_locator = input_locator(
+            p.to_css,
+            p.to_element,
+            p.to_role,
+            p.to_name,
+            p.to_label,
+            p.to_locator_text,
+            p.to_exact,
+        )
+        .map_err(|e| McpError::invalid_params(format!("to: {}", e.message), None))?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &from_locator,
+            p.frame.clone(),
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        // Pin the destination to the same target and frame; an element ref on the
+        // other end must agree with them rather than retarget the drag.
+        let (to_target, to_frame) = input_target(
+            self,
+            project_id,
+            &to_locator,
+            p.frame,
+            Some(target.target_id.clone()),
+            Some(target.generation),
+        )
+        .await?;
+        if to_target != target || to_frame != frame {
+            return Err(McpError::invalid_params(
+                "from and to must be in the same target and frame",
+                None,
+            ));
+        }
+        let request = v2_request_with(
+            project_id,
+            ActionV2::Drag {
+                from: ActionTargetV2 {
+                    frame: frame.clone(),
+                    locator: from_locator,
+                },
+                to: ActionTargetV2 {
+                    frame,
+                    locator: to_locator,
+                },
+            },
+            Some(target),
+            INPUT_TIMEOUT_MS,
             None,
         )?;
         let result = self
