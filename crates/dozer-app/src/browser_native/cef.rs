@@ -4237,24 +4237,16 @@ impl CefBackend {
                             .insert(frame.frame_id.clone(), context);
                     }
                     if let Some(offset) = frame.offset.clone() {
-                        // The wire offset stays relative to the parent frame; the
-                        // cache holds the page-absolute origin so a depth-2 frame's
-                        // elements land where the person sees them. Parents are
-                        // walked first, so the parent's entry is already fresh.
-                        let parent = pending
-                            .frames
-                            .get(pending.index)
-                            .and_then(|node| node.parent_id.as_deref())
-                            .and_then(|parent| {
-                                self.frame_offsets
-                                    .get(&pending.key)
-                                    .and_then(|offsets| offsets.get(parent))
-                            });
-                        let absolute = absolute_frame_offset(&offset, parent);
+                        // DOM.getBoxModel reports the owner iframe's box in the
+                        // main frame's viewport for same-process frames at any
+                        // depth (measured with a depth-2 data: frame under a
+                        // same-origin frame: adding the parent's offset as well
+                        // double counts and misses the button), so the owner box
+                        // is already the page origin of the frame's content.
                         self.frame_offsets
                             .entry(pending.key)
                             .or_default()
-                            .insert(frame.frame_id.clone(), absolute);
+                            .insert(frame.frame_id.clone(), offset);
                     }
                 }
                 pending.results.push(frame);
@@ -6048,18 +6040,6 @@ fn ref_frame_conflict(
     })
 }
 
-/// Page-absolute origin of a frame: its owner offset (relative to the parent
-/// frame) plus the parent's own absolute origin. A main-frame parent has none.
-fn absolute_frame_offset(
-    own: &browser_use::v2::PointV2,
-    parent: Option<&browser_use::v2::PointV2>,
-) -> browser_use::v2::PointV2 {
-    browser_use::v2::PointV2 {
-        x: own.x + parent.map_or(0, |parent| parent.x),
-        y: own.y + parent.map_or(0, |parent| parent.y),
-    }
-}
-
 fn ref_mismatch(
     instance: &str,
     identity: &TargetIdentity,
@@ -6721,26 +6701,6 @@ mod tests {
             )
             .is_err()
         );
-    }
-
-    #[test]
-    fn depth2_offset_is_the_sum_of_owner_offsets() {
-        use browser_use::v2::PointV2;
-        let depth1 = PointV2 { x: 40, y: 120 };
-        let depth2_relative = PointV2 { x: 15, y: 30 };
-        // Depth 1 hangs off the main frame: nothing to add.
-        assert_eq!(absolute_frame_offset(&depth1, None), depth1);
-        // Depth 2 is positioned inside depth 1, so both owners count.
-        assert_eq!(
-            absolute_frame_offset(&depth2_relative, Some(&depth1)),
-            PointV2 { x: 55, y: 150 }
-        );
-        // A third level keeps adding.
-        let depth3 = absolute_frame_offset(
-            &PointV2 { x: 5, y: -10 },
-            Some(&absolute_frame_offset(&depth2_relative, Some(&depth1))),
-        );
-        assert_eq!(depth3, PointV2 { x: 60, y: 140 });
     }
 
     fn frame_ref(frame_id: &str, document_id: &str) -> browser_use::v2::ElementRefV2 {

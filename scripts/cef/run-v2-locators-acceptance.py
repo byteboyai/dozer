@@ -1364,50 +1364,58 @@ def main():
         )
 
         # --- B03: frame-scoped element refs and depth>1 frame input ---------
+        # Refs go stale on every new observation, so this section never calls
+        # observe between taking a ref and using it: waits (reads) and frame
+        # listings do not mint a snapshot.
         frames_url = f"http://127.0.0.1:{port}/frames.html"
         check(
             "frames fixture navigation",
             navigate_ready(0, frames_url),
             observation_url(observe()),
         )
-        await_text("f1loaded:1", timeout=15)
+        loaded = structured(
+            "browser_v2_wait",
+            {
+                "condition": "text_contains",
+                "css": "#f1loaded",
+                "text": "f1loaded:1",
+                "timeout_ms": 15000,
+            },
+        )
+        check("frames fixture loaded", loaded.get("status") == "completed", str(loaded)[:200])
         framed = observe_ready()
         f1_button = element_named(framed, "F1 button")
         f2_button = element_named(framed, "F2 button")
         f1_input = element_named(framed, "F1 input")
         f2_input = element_named(framed, "F2 input")
+        refs_ok = bool(f1_button and f2_button and f1_input and f2_input)
         check(
             "observe returns refs for depth-1 and depth-2 same-origin frame elements",
-            bool(f1_button and f2_button and f1_input and f2_input)
-            and f1_button.get("frame_id") == "frame-1"
-            and f2_button.get("frame_id") == "frame-1-1",
-            f"{f1_button} | {f2_button}",
+            refs_ok
+            and f1_button.get("frame_id") not in (None, "main")
+            and (f2_button.get("frame_id") or "").startswith(f1_button.get("frame_id") + "-"),
+            f"{(f1_button or {}).get('frame_id')} | {(f2_button or {}).get('frame_id')}",
         )
-        if f1_button and f2_button and f1_input and f2_input:
+        if refs_ok:
             r1 = structured("browser_v2_click", {"element": f1_button})
             r2 = structured("browser_v2_click", {"element": f2_button})
-            text = await_text("f2:1")
+            w1 = structured("browser_v2_fill", {"element": f1_input, "text": "one"})
+            w2 = structured("browser_v2_fill", {"element": f2_input, "text": "two"})
+            text = await_text("f2in:two")
             check(
                 "depth-1 and depth-2 ref clicks complete",
                 r1.get("status") == "completed" and r2.get("status") == "completed",
-                f"{str(r1)[:200]} | {str(r2)[:200]}",
+                f"{failure_class(r1)} | {failure_class(r2)}",
             )
             check(
                 "each frame ref click fires exactly once",
                 "f1:1" in text and "f2:1" in text,
                 text[:300],
             )
-            w1 = structured(
-                "browser_v2_fill", {"element": f1_input, "text": "one"}
-            )
-            w2 = structured(
-                "browser_v2_fill", {"element": f2_input, "text": "two"}
-            )
-            text = await_text("f2in:two")
             check(
                 "depth-1 and depth-2 ref fills complete",
                 w1.get("status") == "completed" and w2.get("status") == "completed",
-                f"{str(w1)[:200]} | {str(w2)[:200]}",
+                f"{failure_class(w1)} | {failure_class(w2)}",
             )
             check(
                 "each frame ref fill lands in its own input",
@@ -1416,8 +1424,24 @@ def main():
             )
 
         # Cross-origin data: frames take CSS locators with a frame id. The
-        # depth-2 one only works if the owner offsets of both levels are summed.
+        # depth-2 one sits inside a same-origin frame that itself is offset in
+        # the page, so it only lands if the owner offset is used correctly.
         listing = structured("browser_v2_frames")
+        (EVIDENCE / "frames-listing.json").write_text(
+            json.dumps(
+                [
+                    {
+                        "frame_id": f.get("frame_id"),
+                        "depth": f.get("depth"),
+                        "url": (f.get("url") or "")[:60],
+                        "offset": f.get("offset"),
+                        "viewport": f.get("viewport"),
+                    }
+                    for f in listing.get("frames") or []
+                ],
+                indent=2,
+            )
+        )
         data_frames = [
             frame
             for frame in listing.get("frames") or []
@@ -1462,38 +1486,54 @@ def main():
             seen[:300],
         )
 
-        # Frame navigation invalidates the refs minted before it.
-        if f1_button and f2_button:
+        # Frame navigation invalidates the refs minted before it. Fresh refs,
+        # then reload frame 1 and wait for it without observing.
+        fresh_obs = observe_ready()
+        s1 = element_named(fresh_obs, "F1 button")
+        s2 = element_named(fresh_obs, "F2 button")
+        if s1 and s2:
             structured("browser_v2_click", {"css": "#reload1"})
-            await_text("f1loaded:2", timeout=15)
+            reloaded = structured(
+                "browser_v2_wait",
+                {
+                    "condition": "text_contains",
+                    "css": "#f1loaded",
+                    "text": "f1loaded:2",
+                    "timeout_ms": 15000,
+                },
+            )
             time.sleep(0.5)
-            stale1 = structured("browser_v2_click", {"element": f1_button})
-            stale2 = structured("browser_v2_click", {"element": f2_button})
-            text = text_of(observe())
+            stale1 = structured("browser_v2_click", {"element": s1})
+            stale2 = structured("browser_v2_click", {"element": s2})
+            check("frame 1 reloaded", reloaded.get("status") == "completed", str(reloaded)[:200])
             check(
                 "a ref into a frame that navigated is stale_element",
                 stale1.get("status") == "failed"
                 and failure_class(stale1) == "stale_element",
-                str(stale1)[:300],
+                f"{failure_class(stale1)} {str(stale1)[:200]}",
             )
             check(
                 "a depth-2 ref under a navigated frame is stale_element",
                 stale2.get("status") == "failed"
                 and failure_class(stale2) == "stale_element",
-                str(stale2)[:300],
+                f"{failure_class(stale2)} {str(stale2)[:200]}",
             )
+            text = text_of(observe())
             check(
                 "stale frame refs did not click anything",
-                "f1:1" in text and "f2:1" in text,
+                "f1:1" in text and "f2:1" in text and "f1:2" not in text
+                and "f2:2" not in text,
                 text[:300],
             )
-            fresh = element_named(observe_ready(), "F1 button")
-            again = structured("browser_v2_click", {"element": fresh}) if fresh else {}
+            fresh2 = element_named(observe_ready(), "F1 button")
+            again = structured("browser_v2_click", {"element": fresh2}) if fresh2 else {}
             check(
                 "a fresh observation gives working refs again",
                 again.get("status") == "completed",
                 str(again)[:300],
             )
+        else:
+            check("fresh frame refs for the staleness check", False, str(fresh_obs)[:200])
 
     finally:
         if mcp:
