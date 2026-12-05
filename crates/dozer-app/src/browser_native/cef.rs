@@ -6386,6 +6386,14 @@ impl ClearHost for CefBackend {
         for key in keys {
             self.closing.insert(*key);
             self.cancel_pending(*key);
+            // Waits and drags live in their own tables (`timed.rs`): without this an in-flight
+            // `browser_v2_wait` would run to its own deadline against the dying page.
+            self.cancel_timed(
+                *key,
+                browser_use::v2::ErrorClassV2::Cancelled,
+                "The scope's site data is being cleared",
+                true,
+            );
             self.takeover.remove(key);
             self.auth_challenges.remove(key);
         }
@@ -6457,20 +6465,33 @@ impl ClearHost for CefBackend {
     }
 
     fn close_targets(&mut self, keys: &[TargetKey]) {
-        if let Some(runtime) = &self.runtime {
-            for key in keys {
-                if let Some(identity) = self.targets.get(key)
-                    && let Err(error) = runtime.close_target(&identity.target)
-                {
-                    dozer_core::log_error!(super::LOG, "CEF close target after clear: {error}");
+        // Same teardown as `reconcile_tabs`/`shutdown`: detaching the native view is what makes
+        // CEF close the browser (calling `close_target` on a view-hosted browser is not used
+        // anywhere else and may take the host-window close path). Drain an autorelease pool per
+        // pass or AppKit never deallocs the view and `OnBeforeClose` does not arrive.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let pass = |this: &mut Self| {
+                this.poll();
+                for key in keys {
+                    if this.targets.contains_key(key) {
+                        this.detach_surface(key);
+                    }
                 }
+                this.poll();
+            };
+            #[cfg(target_os = "macos")]
+            objc2::rc::autoreleasepool(|_| pass(self));
+            #[cfg(not(target_os = "macos"))]
+            pass(self);
+            if !keys.iter().any(|key| self.targets.contains_key(key)) {
+                break;
             }
-        }
-        // Wait (bounded) for the close events so the scope has no live target on return.
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while keys.iter().any(|key| self.targets.contains_key(key)) && Instant::now() < deadline {
-            self.poll();
-            std::thread::sleep(Duration::from_millis(5));
+            if Instant::now() >= deadline {
+                dozer_core::log_error!(super::LOG, "CEF clear: targets did not close in time");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 
