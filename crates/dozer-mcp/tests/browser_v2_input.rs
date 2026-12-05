@@ -158,6 +158,7 @@ fn click_params() -> BrowserV2ClickParams {
         exact: false,
         click_count: None,
         button: None,
+        modifiers: None,
         frame: None,
         target_id: None,
         generation: None,
@@ -1381,5 +1382,70 @@ async fn drag_rejects_mixed_frames() {
         .await
         .expect_err("refs from two targets");
     assert!(error.message.contains("element belongs to"), "{error:?}");
+    assert_nothing_dispatched(&client, project_id).await;
+}
+
+#[tokio::test]
+async fn click_modifiers_reach_the_wire_and_unknown_ones_are_rejected() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+    let (target_id, generation) = explicit_target();
+
+    let mut click = click_params();
+    click.css = Some("#row".into());
+    click.target_id = target_id.clone();
+    click.generation = generation;
+    click.modifiers = Some(vec!["shift".into(), "meta".into()]);
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(click)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Click { modifiers, .. } = &request.action else {
+        panic!("expected a click request, got {:?}", request.action);
+    };
+    assert_eq!(modifiers, &vec!["shift".to_owned(), "meta".to_owned()]);
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+
+    // No modifiers: the wire carries none (the field is skipped when empty).
+    let mut plain = click_params();
+    plain.css = Some("#row".into());
+    plain.target_id = target_id.clone();
+    plain.generation = generation;
+    let handle = server.clone();
+    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(plain)).await });
+    let request = next_request(&client, project_id).await;
+    let ActionV2::Click { modifiers, .. } = &request.action else {
+        panic!("expected a click request, got {:?}", request.action);
+    };
+    assert!(modifiers.is_empty());
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    tool.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn click_rejects_unknown_modifier() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+    let (target_id, generation) = explicit_target();
+
+    let mut click = click_params();
+    click.css = Some("#row".into());
+    click.target_id = target_id;
+    click.generation = generation;
+    click.modifiers = Some(vec!["shift".into(), "hyper".into()]);
+    let error = server
+        .browser_v2_click(Parameters(click))
+        .await
+        .expect_err("an unknown modifier must be rejected before dispatch");
+    assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+    assert!(error.message.contains("hyper"), "{error:?}");
     assert_nothing_dispatched(&client, project_id).await;
 }

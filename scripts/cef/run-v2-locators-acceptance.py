@@ -531,6 +531,29 @@ def main():
         "</script></body></html>"
     )
 
+    # Modifier keys on click and a multi-select <select>.
+    (FIXTURES / "mods.html").write_text(
+        "<!doctype html><html><head><title>mods</title></head><body>"
+        "<button id='modbtn' style='width:160px;height:40px'>Mod button</button>"
+        "<div id='modout'>mod:none</div><div id='modcount'>clicks:0</div>"
+        "<select id='multi' multiple size='4'>"
+        "<option value='a'>Alpha</option><option value='b'>Beta</option>"
+        "<option value='c'>Gamma</option><option value='d'>Delta</option></select>"
+        "<div id='multiout'>multi:-</div><div id='multicount'>changes:0</div>"
+        "<script>"
+        "const $=(id)=>document.getElementById(id);"
+        "let clicks=0, changes=0;"
+        "$('modbtn').addEventListener('click',(e)=>{clicks++;"
+        "$('modout').textContent='mod:shift='+e.shiftKey+' ctrl='+e.ctrlKey"
+        "+' meta='+e.metaKey+' alt='+e.altKey;"
+        "$('modcount').textContent='clicks:'+clicks});"
+        "$('multi').addEventListener('change',()=>{changes++;"
+        "$('multiout').textContent='multi:'+"
+        "Array.from($('multi').selectedOptions).map(o=>o.value).join(',');"
+        "$('multicount').textContent='changes:'+changes});"
+        "</script></body></html>"
+    )
+
     env = dict(os.environ, DOZER_STATE_DIR=str(STATE), HOME=str(HOME_DIR))
     daemon = subprocess.Popen(
         [str(binaries["dozerd"])],
@@ -1195,6 +1218,89 @@ def main():
             "page still accepts input after the HTML5 drag (no stuck drag state)",
             after_h5.get("status") == "completed",
             str(after_h5)[:200],
+        )
+
+        # --- B04/B05: click modifiers and multi-select ---------------------
+        mods_url = f"http://127.0.0.1:{port}/mods.html"
+        check(
+            "modifier fixture navigation",
+            navigate_ready(0, mods_url),
+            observation_url(observe()),
+        )
+        observe_ready()
+
+        plain = structured("browser_v2_click", {"css": "#modbtn"})
+        text = await_text("mod:shift=false")
+        check("plain click completes", plain.get("status") == "completed", str(plain)[:200])
+        check(
+            "a click without modifiers reports no held keys",
+            "mod:shift=false ctrl=false meta=false alt=false" in text,
+            text[:200],
+        )
+        shifted = structured(
+            "browser_v2_click", {"css": "#modbtn", "modifiers": ["shift"]}
+        )
+        text = await_text("mod:shift=true")
+        check("shift click completes", shifted.get("status") == "completed", str(shifted)[:200])
+        check(
+            "shift+click reports shiftKey only",
+            "mod:shift=true ctrl=false meta=false alt=false" in text,
+            text[:200],
+        )
+        combo = structured(
+            "browser_v2_click", {"css": "#modbtn", "modifiers": ["ctrl", "alt"]}
+        )
+        text = await_text("alt=true")
+        check(
+            "ctrl+alt click reports both keys and exactly three clicks happened",
+            combo.get("status") == "completed"
+            and "mod:shift=false ctrl=true meta=false alt=true" in text
+            and "clicks:3" in text,
+            text[:200],
+        )
+        bad_mod = mcp.tool(
+            "browser_v2_click", {"css": "#modbtn", "modifiers": ["hyper"]}
+        )
+        check(
+            "an unknown modifier is rejected before dispatch",
+            bool(bad_mod.get("_rpc_error"))
+            and bad_mod["_rpc_error"].get("code") == -32602
+            and "clicks:3" in text_of(observe()),
+            str(bad_mod)[:200],
+        )
+
+        def multi_text(needle, timeout=6):
+            return await_text(needle, timeout)
+
+        first = structured(
+            "browser_v2_select", {"css": "#multi", "values": ["a", "b"]}
+        )
+        text = multi_text("multi:a,b")
+        check("multi-select of two values completes", first.get("status") == "completed", str(first)[:200])
+        check("multi-select selects exactly those two", "multi:a,b" in text, text[:200])
+        second = structured("browser_v2_select", {"css": "#multi", "values": ["c"]})
+        text = multi_text("multi:c")
+        check(
+            "selecting another value replaces the whole selection",
+            second.get("status") == "completed" and "multi:c" in text
+            and "multi:a" not in text,
+            text[:200],
+        )
+        changes_before = re.search(r"changes:(\d+)", text)
+        unknown = structured(
+            "browser_v2_select", {"css": "#multi", "values": ["a", "zzz"]}
+        )
+        text_after = text_of(observe())
+        changes_after = re.search(r"changes:(\d+)", text_after)
+        check(
+            "an unknown value fails the whole select and leaves the selection alone",
+            unknown.get("status") == "failed"
+            and failure_class(unknown) == "invalid_params"
+            and "multi:c" in text_after
+            and changes_before is not None
+            and changes_after is not None
+            and changes_before.group(1) == changes_after.group(1),
+            f"{str(unknown)[:200]} | {text_after[:200]}",
         )
 
     finally:

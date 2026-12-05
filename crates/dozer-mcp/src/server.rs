@@ -150,6 +150,10 @@ pub struct BrowserV2ClickParams {
     /// `left` (default), `right` or `middle`.
     #[serde(default)]
     pub button: Option<String>,
+    /// Modifier keys held during the click: any of `alt`, `ctrl`, `meta`,
+    /// `shift` (e.g. `["shift"]` for a range select). Omit for none.
+    #[serde(default)]
+    pub modifiers: Option<Vec<String>>,
     /// Frame id from `browser_v2_frames`; omit for the main frame. Element refs
     /// are main-frame only.
     #[serde(default)]
@@ -750,7 +754,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
+        description = "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle，modifiers 可含 alt/ctrl/meta/shift（点击期间按住）。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
     )]
     pub async fn browser_v2_click(
         &self,
@@ -784,6 +788,9 @@ impl DozerMcpServer {
                 None,
             ));
         }
+        let modifiers = p.modifiers.unwrap_or_default();
+        dozer_core::browser_use::v2::modifier_mask(&modifiers)
+            .map_err(|message| McpError::invalid_params(message, None))?;
         let (target, frame) = input_target(
             self,
             project_id,
@@ -799,6 +806,7 @@ impl DozerMcpServer {
                 target: ActionTargetV2 { frame, locator },
                 click_count,
                 button: Some(button),
+                modifiers,
             },
             Some(target),
         )?;

@@ -262,14 +262,25 @@ struct PendingNativeObserve {
 
 #[derive(Clone)]
 enum NativeInputAction {
-    Click { click_count: u8, button: String },
+    Click {
+        click_count: u8,
+        button: String,
+        /// CDP modifier bits, see [`browser_use::v2::modifier_mask`].
+        modifiers: u8,
+    },
     Hover,
     Fill(String),
-    Type { text: String, submit: bool },
+    Type {
+        text: String,
+        submit: bool,
+    },
     PressKey(String),
     Check(bool),
     Select(Vec<String>),
-    Scroll { delta_x: i32, delta_y: i32 },
+    Scroll {
+        delta_x: i32,
+        delta_y: i32,
+    },
 }
 
 /// Native v2 click/fill waiting for its locator reply.
@@ -2801,7 +2812,7 @@ impl CefBackend {
                 let y = payload.get("y").and_then(serde_json::Value::as_f64);
                 match (x, y) {
                     (Some(x), Some(y)) => {
-                        dispatch_click(runtime, &pending.identity, x, y, 1, "left")
+                        dispatch_click(runtime, &pending.identity, x, y, ClickParams::plain_left())
                     }
                     _ => Err("CEF input resolution returned no click point".to_owned()),
                 }
@@ -3516,6 +3527,7 @@ impl CefBackend {
                 target,
                 click_count,
                 button,
+                modifiers,
             } => {
                 let button = button.as_deref().unwrap_or("left");
                 if !matches!(button, "left" | "right" | "middle") {
@@ -3532,12 +3544,23 @@ impl CefBackend {
                         "click_count must be between 1 and 3",
                     );
                 }
+                let modifiers = match browser_use::v2::modifier_mask(modifiers) {
+                    Ok(mask) => mask,
+                    Err(message) => {
+                        return fail(
+                            OperationStateV2::Failed,
+                            ErrorClassV2::InvalidParams,
+                            &message,
+                        );
+                    }
+                };
                 return self.start_native_input(
                     request,
                     target,
                     NativeInputAction::Click {
                         click_count: *click_count,
                         button: button.into(),
+                        modifiers,
                     },
                 );
             }
@@ -5075,13 +5098,17 @@ impl CefBackend {
             NativeInputAction::Click {
                 click_count,
                 button,
+                modifiers,
             } => dispatch_click(
                 runtime,
                 &pending.identity,
                 located.x + pending.offset_x,
                 located.y + pending.offset_y,
-                *click_count,
-                button,
+                ClickParams {
+                    click_count: *click_count,
+                    button,
+                    modifiers: *modifiers,
+                },
             ),
             NativeInputAction::Hover => dispatch_hover(
                 runtime,
@@ -5118,8 +5145,7 @@ impl CefBackend {
                         &pending.identity,
                         located.x + pending.offset_x,
                         located.y + pending.offset_y,
-                        1,
-                        "left",
+                        ClickParams::plain_left(),
                     )
                 }
             }
@@ -6035,38 +6061,65 @@ fn observation_outcome(
     }
 }
 
-/// Dispatch a real click through the engine input pipeline.
-fn dispatch_click(
-    runtime: &CefRuntime,
-    identity: &TargetIdentity,
-    x: f64,
-    y: f64,
+/// What a click presses: how many times, with which button and held keys.
+struct ClickParams<'a> {
     click_count: u8,
-    button: &str,
-) -> Result<(), String> {
-    if !matches!(button, "left" | "right" | "middle") {
-        return Err(format!("unsupported mouse button {button}"));
+    button: &'a str,
+    /// CDP modifier bits (Alt=1, Ctrl=2, Meta=4, Shift=8).
+    modifiers: u8,
+}
+
+impl ClickParams<'static> {
+    const fn plain_left() -> Self {
+        Self {
+            click_count: 1,
+            button: "left",
+            modifiers: 0,
+        }
     }
-    let pressed_buttons = match button {
+}
+
+/// The three `Input.dispatchMouseEvent` payloads of a click. The held keys go
+/// on every one of them so the page sees them on `mousedown` and `mouseup`.
+fn click_events(x: f64, y: f64, click: &ClickParams) -> Result<[serde_json::Value; 3], String> {
+    let pressed_buttons = match click.button {
         "left" => 1,
         "right" => 2,
         "middle" => 4,
-        _ => unreachable!("button was validated above"),
+        other => return Err(format!("unsupported mouse button {other}")),
     };
     let events = [
         ("mouseMoved", "none", 0, 0),
-        ("mousePressed", button, pressed_buttons, click_count),
-        ("mouseReleased", button, 0, click_count),
+        (
+            "mousePressed",
+            click.button,
+            pressed_buttons,
+            click.click_count,
+        ),
+        ("mouseReleased", click.button, 0, click.click_count),
     ];
-    for (event_type, event_button, buttons, count) in events {
-        let params = serde_json::json!({
+    Ok(events.map(|(event_type, event_button, buttons, count)| {
+        serde_json::json!({
             "type": event_type,
             "x": x,
             "y": y,
             "button": event_button,
             "buttons": buttons,
             "clickCount": count,
-        });
+            "modifiers": click.modifiers,
+        })
+    }))
+}
+
+/// Dispatch a real click through the engine input pipeline.
+fn dispatch_click(
+    runtime: &CefRuntime,
+    identity: &TargetIdentity,
+    x: f64,
+    y: f64,
+    click: ClickParams,
+) -> Result<(), String> {
+    for params in click_events(x, y, &click)? {
         runtime
             .send_devtools(&identity.target, "Input.dispatchMouseEvent", Some(&params))
             .map_err(|error| error.to_string())?;
@@ -6585,6 +6638,43 @@ mod tests {
                 .unwrap()
                 .0,
             "stale_element"
+        );
+    }
+
+    #[test]
+    fn modifier_bits_follow_cdp_mask() {
+        let mask = browser_use::v2::modifier_mask(&["shift".to_owned(), "alt".to_owned()]).unwrap();
+        assert_eq!(mask, 9);
+        let events = click_events(
+            10.0,
+            20.0,
+            &ClickParams {
+                click_count: 1,
+                button: "left",
+                modifiers: mask,
+            },
+        )
+        .unwrap();
+        // The keys ride on the move, the press and the release alike.
+        for event in &events {
+            assert_eq!(event["modifiers"], 9, "{event}");
+        }
+        assert_eq!(events[1]["type"], "mousePressed");
+        assert_eq!(events[2]["type"], "mouseReleased");
+        // A plain click carries no modifier bits.
+        let plain = click_events(1.0, 2.0, &ClickParams::plain_left()).unwrap();
+        assert!(plain.iter().all(|event| event["modifiers"] == 0));
+        assert!(
+            click_events(
+                1.0,
+                2.0,
+                &ClickParams {
+                    click_count: 1,
+                    button: "wheel",
+                    modifiers: 0
+                }
+            )
+            .is_err()
         );
     }
 

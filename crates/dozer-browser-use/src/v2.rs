@@ -400,6 +400,10 @@ pub enum ActionV2 {
         click_count: u8,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         button: Option<String>,
+        /// Held modifier keys: `alt`, `ctrl`, `meta`, `shift`. Absent means none;
+        /// see [`modifier_mask`].
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        modifiers: Vec<String>,
     },
     Hover {
         target: ActionTargetV2,
@@ -483,6 +487,26 @@ pub enum ActionV2 {
 
 const fn default_click_count() -> u8 {
     1
+}
+
+/// CDP `Input.dispatchMouseEvent.modifiers` bits: Alt=1, Ctrl=2, Meta=4, Shift=8.
+/// A repeated key counts once; an unknown name is an error naming it.
+pub fn modifier_mask(modifiers: &[String]) -> Result<u8, String> {
+    let mut mask = 0;
+    for modifier in modifiers {
+        mask |= match modifier.as_str() {
+            "alt" => 1,
+            "ctrl" => 2,
+            "meta" => 4,
+            "shift" => 8,
+            other => {
+                return Err(format!(
+                    "unknown modifier {other}; use alt, ctrl, meta or shift"
+                ));
+            }
+        };
+    }
+    Ok(mask)
 }
 const fn default_true() -> bool {
     true
@@ -1152,5 +1176,65 @@ pub fn migrate_legacy(
             Err(MigrationError::SyntheticDomNotConvertible)
         }
         L::ClickRef { .. } | L::FillRef { .. } => Err(MigrationError::MissingTarget),
+    }
+}
+
+#[cfg(test)]
+mod modifier_tests {
+    use super::*;
+
+    #[test]
+    fn click_modifiers_roundtrip_and_default_to_empty() {
+        // A click written before the field existed still parses, with no keys.
+        let old: ActionV2 = serde_json::from_str(
+            r##"{"kind":"click","target":{"frame":"main","locator":{"kind":"css","selector":"#a"}}}"##,
+        )
+        .unwrap();
+        let ActionV2::Click {
+            modifiers,
+            click_count,
+            ..
+        } = &old
+        else {
+            panic!("expected a click, got {old:?}");
+        };
+        assert!(modifiers.is_empty());
+        assert_eq!(*click_count, 1);
+        // Empty modifiers stay off the wire so existing goldens are unchanged.
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("modifiers"), "{text}");
+        // A click with keys round-trips them in order.
+        let with: ActionV2 = serde_json::from_str(
+            r##"{"kind":"click","target":{"frame":"main","locator":{"kind":"css","selector":"#a"}},"modifiers":["shift","meta"]}"##,
+        )
+        .unwrap();
+        let again: ActionV2 = serde_json::from_str(&serde_json::to_string(&with).unwrap()).unwrap();
+        assert_eq!(with, again);
+        let ActionV2::Click { modifiers, .. } = with else {
+            unreachable!()
+        };
+        assert_eq!(modifiers, vec!["shift".to_owned(), "meta".to_owned()]);
+    }
+
+    #[test]
+    fn modifier_bits_follow_cdp_mask() {
+        let mask = |names: &[&str]| {
+            modifier_mask(
+                &names
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(mask(&[]), Ok(0));
+        assert_eq!(mask(&["alt"]), Ok(1));
+        assert_eq!(mask(&["ctrl"]), Ok(2));
+        assert_eq!(mask(&["meta"]), Ok(4));
+        assert_eq!(mask(&["shift"]), Ok(8));
+        assert_eq!(mask(&["shift", "ctrl"]), Ok(10));
+        assert_eq!(mask(&["alt", "ctrl", "meta", "shift"]), Ok(15));
+        // A repeated key does not add its bit twice.
+        assert_eq!(mask(&["shift", "shift"]), Ok(8));
+        assert!(mask(&["hyper"]).unwrap_err().contains("hyper"));
     }
 }

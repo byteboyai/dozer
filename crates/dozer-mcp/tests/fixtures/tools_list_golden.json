@@ -241,7 +241,7 @@
   },
   {
     "name": "browser_v2_click",
-    "description": "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
+    "description": "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle，modifiers 可含 alt/ctrl/meta/shift（点击期间按住）。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 仅支持主 frame。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
     "inputSchema": {
       "$defs": {
         "ElementRefV2": {
@@ -366,6 +366,17 @@
           "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe fill value. Search is limited to interactive candidates, so plain\ntext in `<p>`/`<td>`/a bare `<div>` returns not_found.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "modifiers": {
+          "default": null,
+          "description": "Modifier keys held during the click: any of `alt`, `ctrl`, `meta`,\n`shift` (e.g. `[\"shift\"]` for a range select). Omit for none.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
