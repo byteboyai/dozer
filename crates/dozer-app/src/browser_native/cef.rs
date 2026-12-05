@@ -596,6 +596,9 @@ pub struct CefBackend {
     /// "Retry" once and delete it. Lets a script drive the unavailable -> retry path
     /// (synthetic clicks cannot reach iced widgets). Not a user-facing switch.
     autotest_retry_file: Option<PathBuf>,
+    /// Dev/acceptance only (`DOZER_CEF_AUTOTEST_CLEAR_FILE`): when this file appears its content
+    /// (`global` or a project key such as `p1`) names a scope to clear, then it is deleted.
+    autotest_clear_file: Option<PathBuf>,
     autotest_user_input_sent: bool,
     autotest_user_input_at: Option<Instant>,
     autotest_captured: bool,
@@ -644,6 +647,12 @@ pub struct CefBackend {
     next_snapshot: u64,
     create_failures: HashMap<TargetKey, CreationFailure>,
     closing: HashSet<TargetKey>,
+    /// DevTools ids a blocking `clear_scope_storage` is waiting for, and their replies.
+    clear_waiting: HashSet<i32>,
+    clear_results: HashMap<i32, String>,
+    /// Origins each context loaded this run (cookie-less storage cannot be found any other
+    /// way, see `clear_scope_storage`).
+    visited_origins: HashMap<Context, HashSet<String>>,
     shutting_down: bool,
     detached: HashSet<String>,
     visible: HashSet<TargetKey>,
@@ -928,6 +937,12 @@ impl CefBackend {
             // Acknowledge only at consumption, alongside the panel update. This
             // avoids navigating back to a stale spec before this queued event.
             self.last_url.insert(key, url.clone());
+            if let Some(origin) = origin_of(url) {
+                self.visited_origins
+                    .entry(key.context)
+                    .or_default()
+                    .insert(origin);
+            }
         }
         true
     }
@@ -1017,6 +1032,8 @@ impl CefBackend {
             autotest_user_input: std::env::var_os("DOZER_CEF_AUTOTEST_USER_INPUT").is_some(),
             autotest_retry_file: std::env::var_os("DOZER_CEF_AUTOTEST_RETRY_FILE")
                 .map(PathBuf::from),
+            autotest_clear_file: std::env::var_os("DOZER_CEF_AUTOTEST_CLEAR_FILE")
+                .map(PathBuf::from),
             autotest_user_input_delay: std::env::var("DOZER_CEF_AUTOTEST_USER_INPUT")
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
@@ -1062,6 +1079,9 @@ impl CefBackend {
             next_snapshot: 0,
             create_failures: HashMap::new(),
             closing: HashSet::new(),
+            clear_waiting: HashSet::new(),
+            clear_results: HashMap::new(),
+            visited_origins: HashMap::new(),
             shutting_down: false,
             detached: HashSet::new(),
             visible: HashSet::new(),
@@ -1082,6 +1102,26 @@ impl CefBackend {
         {
             dozer_core::log_info!(super::LOG, "CEF autotest: retry requested via file");
             self.retry_engine();
+        }
+        if let Some(file) = &self.autotest_clear_file
+            && let Ok(text) = std::fs::read_to_string(file)
+            && std::fs::remove_file(file).is_ok()
+        {
+            let scope = match text.trim() {
+                "global" => Some(browser_use::v2::Scope::Global),
+                project => browser_use::v2::ProjectKey::new(project)
+                    .ok()
+                    .map(|project| browser_use::v2::Scope::Project { project }),
+            };
+            match scope.map(|scope| self.clear_scope_storage(&scope)) {
+                Some(Ok(())) => dozer_core::log_info!(super::LOG, "CEF autotest: clear ok"),
+                Some(Err((class, message))) => dozer_core::log_error!(
+                    super::LOG,
+                    "CEF autotest: clear failed: {} {message}",
+                    class.code()
+                ),
+                None => dozer_core::log_error!(super::LOG, "CEF autotest: bad clear scope"),
+            }
         }
         let scale_factor = window.scale_factor();
         let logical = window.inner_size().to_logical::<f32>(scale_factor);
@@ -1894,6 +1934,10 @@ impl CefBackend {
     }
 
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
+        if self.clear_waiting.remove(&result.id) {
+            self.clear_results.insert(result.id, result.body.clone());
+            return;
+        }
         if result.method.as_deref() == Some("Runtime.evaluate")
             && let Some((key, deadline)) = self.pending_auth_probe.remove(&result.id)
         {
@@ -2250,6 +2294,49 @@ impl CefBackend {
             }
             _ => {}
         }
+    }
+
+    /// Wipe ALL site data of one scope (cookies, localStorage, IndexedDB, caches, ...).
+    /// A human action: it is deliberately NOT reachable from `run_v2`/MCP (an agent must not be
+    /// able to log the user out); the panel UI (P1 Task 5) is the only caller.
+    ///
+    /// Mechanism (measured 2026-12-05, see `scripts/cef/run-clear-scope-acceptance.py`):
+    /// CEF 156 exposes no "clear site data" API and `bytehost-browser-cef` keeps each scope's
+    /// `RequestContext` private for the whole run, so deleting `profiles/project-<key>` while
+    /// it is open would corrupt live SQLite files and be recreated from memory. We therefore
+    /// go through the DevTools of one live target of the scope (`Network.clearBrowserCookies`,
+    /// `Network.clearBrowserCache`, `Storage.clearDataForOrigin(all)` per origin), which acts on
+    /// the target's own storage partition only. `Storage.clearDataForOrigin` has no wildcard
+    /// (`"*"` is rejected as an invalid URL), so origins are the union of the scope's open
+    /// pages, every origin the scope loaded this run and `http(s)://<domain>` of every cookie
+    /// (`Network.getAllCookies`). KNOWN GAP: cookie-less localStorage/IndexedDB of a site that
+    /// was neither open, nor visited this run, nor left a cookie is not found; closing it needs
+    /// a bytehost API to drop a scope's context and delete its directory.
+    ///
+    /// Order differs from the plan on purpose: the only conduit to the profile is a live
+    /// target, so targets close AFTER the wipe, and pages are first sent to `about:blank` so
+    /// no script re-writes storage between wipe and close: (1) cancel the scope's pending
+    /// agent operations (they fail with `target_unavailable`), mark its targets closing so new
+    /// operations cannot resolve them, (2) blank the pages, (3) wipe, (4) close the targets
+    /// (panel tabs recreate them against the empty profile), (5) drop snapshots/documents so
+    /// old refs go stale. Other scopes are never touched. Blocks the UI thread up to ~15 s.
+    #[allow(dead_code)] // Called by the scope badge menu (P1 Task 5) and the autotest hook.
+    pub fn clear_scope_storage(
+        &mut self,
+        scope: &browser_use::v2::Scope,
+    ) -> Result<(), (browser_use::v2::ErrorClassV2, String)> {
+        use browser_use::v2::ErrorClassV2;
+        let Some(context) = context_for_scope(scope) else {
+            return Err((ErrorClassV2::InvalidParams, "Invalid project scope".into()));
+        };
+        if self.runtime.is_none() {
+            return Err((
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized".into(),
+            ));
+        }
+        let keys = keys_in_context(&self.targets, context);
+        run_clear_sequence(self, context, &keys)
     }
 
     pub fn nav(&mut self, tab: usize, action: browser::NavAction) {
@@ -4047,7 +4134,7 @@ impl CefBackend {
         let candidates: Vec<(TargetKey, TargetIdentity)> = self
             .targets
             .iter()
-            .filter(|(key, _)| key.context == context)
+            .filter(|(key, _)| key.context == context && !self.closing.contains(key))
             .map(|(key, identity)| (*key, identity.clone()))
             .collect();
         let (key, identity) = match &request.target {
@@ -6134,6 +6221,270 @@ fn framework_path_check(exe: &std::path::Path) -> Result<PathBuf, InitError> {
     }
 }
 
+fn context_for_scope(scope: &browser_use::v2::Scope) -> Option<Context> {
+    match scope {
+        browser_use::v2::Scope::Project { project } => project
+            .as_str()
+            .strip_prefix('p')
+            .and_then(|id| id.parse::<i64>().ok())
+            .map(|project_id| Context {
+                project_id: Some(project_id),
+                home: false,
+            }),
+        browser_use::v2::Scope::Global => Some(Context {
+            project_id: None,
+            home: true,
+        }),
+    }
+}
+
+/// Targets of exactly one context, ordered by tab so the anchor choice is deterministic.
+fn keys_in_context(
+    targets: &HashMap<TargetKey, TargetIdentity>,
+    context: Context,
+) -> Vec<TargetKey> {
+    let mut keys: Vec<TargetKey> = targets
+        .keys()
+        .filter(|key| key.context == context)
+        .copied()
+        .collect();
+    keys.sort_by_key(|key| key.tab);
+    keys
+}
+
+/// `scheme://host[:port]` of an http(s) URL, the shape `Storage.clearDataForOrigin` takes.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    (!authority.is_empty()).then(|| format!("{scheme}://{authority}"))
+}
+
+/// Origins implied by one cookie `domain` (leading dot stripped; both schemes, since a cookie
+/// does not say which one stored the data).
+fn origins_for_cookie_domain(domain: &str) -> [String; 2] {
+    let host = domain.trim_start_matches('.');
+    [format!("https://{host}"), format!("http://{host}")]
+}
+
+/// The steps `clear_scope_storage` performs, behind a trait so the ORDER is unit-testable.
+trait ClearHost {
+    /// Fail the scope's pending operations and stop new ones from resolving its targets.
+    fn cancel_pending_and_mark_closing(&mut self, keys: &[TargetKey]);
+    /// Send every page to `about:blank` so no script writes storage during the wipe.
+    fn blank_pages(&mut self, keys: &[TargetKey]) -> Result<(), String>;
+    /// Wipe through the anchor target's DevTools; must verify the cookie jar is empty.
+    fn wipe(&mut self, context: Context, anchor: TargetKey) -> Result<(), String>;
+    fn close_targets(&mut self, keys: &[TargetKey]);
+    /// Drop documents/snapshots/frames so old refs cannot resolve.
+    fn invalidate_refs(&mut self, keys: &[TargetKey]);
+}
+
+fn run_clear_sequence<H: ClearHost>(
+    host: &mut H,
+    context: Context,
+    keys: &[TargetKey],
+) -> Result<(), (browser_use::v2::ErrorClassV2, String)> {
+    use browser_use::v2::ErrorClassV2;
+    let Some(anchor) = keys.first().copied() else {
+        return Err((
+            ErrorClassV2::TargetUnavailable,
+            "No browser target exists in this scope; open a tab in it first".into(),
+        ));
+    };
+    host.cancel_pending_and_mark_closing(keys);
+    let outcome = host
+        .blank_pages(keys)
+        .and_then(|()| host.wipe(context, anchor));
+    // Close and invalidate even when the wipe failed: the pages were already blanked and the
+    // scope's refs no longer describe anything.
+    host.close_targets(keys);
+    host.invalidate_refs(keys);
+    outcome.map_err(|message| (ErrorClassV2::Internal, message))
+}
+
+impl CefBackend {
+    /// Pump until every id has a reply (or `timeout`); returns replies in `ids` order.
+    fn clear_await(
+        &mut self,
+        ids: &[i32],
+        timeout: Duration,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if ids.iter().all(|id| self.clear_results.contains_key(id)) {
+                return ids
+                    .iter()
+                    .map(|id| {
+                        let body = self.clear_results.remove(id).unwrap_or_default();
+                        let value: serde_json::Value =
+                            serde_json::from_str(&body).map_err(|error| error.to_string())?;
+                        match value.get("error") {
+                            Some(error) => Err(format!("DevTools error: {error}")),
+                            None => Ok(value["result"].clone()),
+                        }
+                    })
+                    .collect();
+            }
+            if Instant::now() >= deadline {
+                for id in ids {
+                    self.clear_waiting.remove(id);
+                    self.clear_results.remove(id);
+                    if let Some(runtime) = &self.runtime {
+                        runtime.cancel_devtools(*id);
+                    }
+                }
+                return Err("timed out waiting for the browser".into());
+            }
+            self.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn clear_send(
+        &mut self,
+        key: TargetKey,
+        method: &str,
+        params: Option<serde_json::Value>,
+    ) -> Result<i32, String> {
+        let identity = self
+            .targets
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| "target is gone".to_owned())?;
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or("CEF runtime is not initialized")?;
+        let id = runtime
+            .send_devtools(&identity.target, method, params.as_ref())
+            .map_err(|error| error.to_string())?;
+        self.clear_waiting.insert(id);
+        Ok(id)
+    }
+
+    fn clear_cookie_domains(&mut self, anchor: TargetKey) -> Result<Vec<String>, String> {
+        let id = self.clear_send(anchor, "Network.getAllCookies", None)?;
+        let reply = self.clear_await(&[id], Duration::from_secs(5))?;
+        Ok(reply[0]["cookies"]
+            .as_array()
+            .map(|cookies| {
+                cookies
+                    .iter()
+                    .filter_map(|cookie| cookie["domain"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+}
+
+impl ClearHost for CefBackend {
+    fn cancel_pending_and_mark_closing(&mut self, keys: &[TargetKey]) {
+        for key in keys {
+            self.closing.insert(*key);
+            self.cancel_pending(*key);
+            self.takeover.remove(key);
+            self.auth_challenges.remove(key);
+        }
+    }
+
+    fn blank_pages(&mut self, keys: &[TargetKey]) -> Result<(), String> {
+        let mut ids = Vec::new();
+        for key in keys {
+            ids.push(self.clear_send(
+                *key,
+                "Page.navigate",
+                Some(serde_json::json!({"url": "about:blank"})),
+            )?);
+        }
+        self.clear_await(&ids, Duration::from_secs(5)).map(|_| ())
+    }
+
+    fn wipe(&mut self, context: Context, anchor: TargetKey) -> Result<(), String> {
+        let mut origins: HashSet<String> = self
+            .visited_origins
+            .get(&context)
+            .cloned()
+            .unwrap_or_default();
+        // Open pages' origins were recorded when their navigation was acknowledged; the last
+        // URL covers a page that navigated but whose event is still queued.
+        for key in keys_in_context(&self.targets, context) {
+            if let Some(origin) = self.last_url.get(&key).and_then(|url| origin_of(url)) {
+                origins.insert(origin);
+            }
+        }
+        for domain in self.clear_cookie_domains(anchor)? {
+            origins.extend(origins_for_cookie_domain(&domain));
+        }
+        let mut ids = vec![
+            self.clear_send(anchor, "Network.clearBrowserCookies", None)?,
+            self.clear_send(anchor, "Network.clearBrowserCache", None)?,
+        ];
+        let mut sorted: Vec<String> = origins.into_iter().collect();
+        sorted.sort();
+        for origin in &sorted {
+            ids.push(self.clear_send(
+                anchor,
+                "Storage.clearDataForOrigin",
+                Some(serde_json::json!({"origin": origin, "storageTypes": "all"})),
+            )?);
+        }
+        // An origin that is not a valid URL (e.g. a bare IP cookie domain with a port we do not
+        // know) answers with a DevTools error; that is not a failed wipe, the jar check below is.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for id in ids {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if let Err(error) = self.clear_await(&[id], remaining.max(Duration::from_millis(50)))
+                && error.starts_with("timed out")
+            {
+                return Err(error);
+            }
+        }
+        let left = self.clear_cookie_domains(anchor)?;
+        if left.is_empty() {
+            dozer_core::log_info!(
+                super::LOG,
+                "CEF scope storage cleared: context={context:?} origins={}",
+                sorted.len()
+            );
+            Ok(())
+        } else {
+            Err(format!("{} cookies survived the wipe", left.len()))
+        }
+    }
+
+    fn close_targets(&mut self, keys: &[TargetKey]) {
+        if let Some(runtime) = &self.runtime {
+            for key in keys {
+                if let Some(identity) = self.targets.get(key)
+                    && let Err(error) = runtime.close_target(&identity.target)
+                {
+                    dozer_core::log_error!(super::LOG, "CEF close target after clear: {error}");
+                }
+            }
+        }
+        // Wait (bounded) for the close events so the scope has no live target on return.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while keys.iter().any(|key| self.targets.contains_key(key)) && Instant::now() < deadline {
+            self.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn invalidate_refs(&mut self, keys: &[TargetKey]) {
+        for key in keys {
+            self.documents.remove(key);
+            self.last_snapshot.remove(key);
+            self.frame_contexts.remove(key);
+            self.frame_offsets.remove(key);
+            self.last_url.remove(key);
+        }
+    }
+}
+
 fn helper_path() -> Result<PathBuf, String> {
     if let Ok(path) = std::env::var("DOZER_CEF_HELPER") {
         let path = PathBuf::from(path);
@@ -7069,6 +7420,138 @@ mod tests {
         );
         let text = InitError::ProfileNewer { found_format: 2 }.to_string();
         assert!(text.contains("format 2"), "{text}");
+    }
+
+    #[derive(Default)]
+    struct FakeClearHost {
+        trail: Vec<&'static str>,
+        fail_wipe: bool,
+    }
+
+    impl ClearHost for FakeClearHost {
+        fn cancel_pending_and_mark_closing(&mut self, _: &[TargetKey]) {
+            self.trail.push("cancel");
+        }
+        fn blank_pages(&mut self, _: &[TargetKey]) -> Result<(), String> {
+            self.trail.push("blank");
+            Ok(())
+        }
+        fn wipe(&mut self, _: Context, _: TargetKey) -> Result<(), String> {
+            self.trail.push("wipe");
+            if self.fail_wipe {
+                Err("cookies survived".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn close_targets(&mut self, _: &[TargetKey]) {
+            self.trail.push("close");
+        }
+        fn invalidate_refs(&mut self, _: &[TargetKey]) {
+            self.trail.push("invalidate");
+        }
+    }
+
+    fn project_context(id: i64) -> Context {
+        Context {
+            project_id: Some(id),
+            home: false,
+        }
+    }
+
+    fn key(context: Context, tab: usize) -> TargetKey {
+        TargetKey { context, tab }
+    }
+
+    #[test]
+    fn clear_scope_cancels_pending_then_closes_targets_then_clears() {
+        let context = project_context(1);
+        let mut host = FakeClearHost::default();
+        run_clear_sequence(&mut host, context, &[key(context, 1), key(context, 2)]).unwrap();
+        // Pending ops are cancelled first; the wipe runs on a still-live target and only then
+        // do the targets close and the refs drop.
+        assert_eq!(
+            host.trail,
+            ["cancel", "blank", "wipe", "close", "invalidate"]
+        );
+    }
+
+    #[test]
+    fn clear_scope_still_closes_and_invalidates_when_the_wipe_fails() {
+        let context = project_context(1);
+        let mut host = FakeClearHost {
+            fail_wipe: true,
+            ..FakeClearHost::default()
+        };
+        let error = run_clear_sequence(&mut host, context, &[key(context, 1)]).unwrap_err();
+        assert_eq!(error.0, browser_use::v2::ErrorClassV2::Internal);
+        assert_eq!(
+            host.trail,
+            ["cancel", "blank", "wipe", "close", "invalidate"]
+        );
+    }
+
+    #[test]
+    fn clear_scope_without_a_target_fails_before_touching_anything() {
+        let mut host = FakeClearHost::default();
+        let error = run_clear_sequence(&mut host, project_context(1), &[]).unwrap_err();
+        assert_eq!(error.0, browser_use::v2::ErrorClassV2::TargetUnavailable);
+        assert!(host.trail.is_empty());
+    }
+
+    #[test]
+    fn clear_scope_leaves_other_scopes_untouched() {
+        let one = project_context(1);
+        let two = project_context(2);
+        let home = Context {
+            project_id: None,
+            home: true,
+        };
+        let mut targets = HashMap::new();
+        for (context, tab) in [(one, 2), (one, 1), (two, 1), (home, 1)] {
+            targets.insert(
+                key(context, tab),
+                TargetIdentity::new(
+                    ProviderVersion::new("cef-test").unwrap(),
+                    ProfileScope::Global,
+                    BrowserSessionId::new("session").unwrap(),
+                    TargetId::new(format!("t-{}-{tab}", one == context)).unwrap(),
+                    TargetGeneration::new(1),
+                ),
+            );
+        }
+        // Only the scope's own targets are selected, in tab order.
+        assert_eq!(keys_in_context(&targets, one), [key(one, 1), key(one, 2)]);
+        assert_eq!(keys_in_context(&targets, two), [key(two, 1)]);
+        assert_eq!(keys_in_context(&targets, home), [key(home, 1)]);
+        assert_eq!(
+            context_for_scope(&browser_use::v2::Scope::Global),
+            Some(home)
+        );
+        assert_eq!(
+            context_for_scope(&browser_use::v2::Scope::Project {
+                project: browser_use::v2::ProjectKey::new("p2").unwrap()
+            }),
+            Some(two)
+        );
+    }
+
+    #[test]
+    fn clear_scope_origins_are_derived_from_urls_and_cookie_domains() {
+        assert_eq!(
+            origin_of("http://127.0.0.1:8080/a/b?c#d").as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+        assert_eq!(
+            origin_of("https://user@example.com/x").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(origin_of("about:blank"), None);
+        assert_eq!(origin_of("file:///tmp/x"), None);
+        assert_eq!(
+            origins_for_cookie_domain(".example.com"),
+            ["https://example.com", "http://example.com"]
+        );
     }
 
     #[test]
