@@ -29,6 +29,9 @@ Usage
     DOZER_APP="/path/Dozer AI Coder.app" KEEP=1 \
         python3 scripts/cef/run-v2-locators-acceptance.py
 
+``DOZER_V2_LOCATORS_APP_ARGS`` passes extra switches to the GUI and defaults to
+``--use-mock-keychain`` (the isolated HOME has no Keychain); results.json records it.
+
 Environment overrides: ``DOZER_APP``, ``DOZER_V2_LOCATORS_STATE`` (state root;
 home/fixtures/evidence derive from it), ``DOZER_V2_LOCATORS_EVIDENCE``,
 ``ALLOW_STALE_BINARY=1``, ``KEEP=1`` (leave the isolated state for inspection).
@@ -64,6 +67,8 @@ FIXTURES = Path(os.environ.get("DOZER_V2_LOCATORS_FIXTURES", f"{STATE}-fixtures"
 EVIDENCE = Path(
     os.environ.get("DOZER_V2_LOCATORS_EVIDENCE", f"{STATE}-evidence")
 )
+
+APP_ARGS = os.environ.get("DOZER_V2_LOCATORS_APP_ARGS", "--use-mock-keychain")
 
 checks = []
 server = None
@@ -625,8 +630,12 @@ def main():
         )
     write_isolated_config()
 
+    # The isolated HOME has no Library/Keychains, so without the mock password
+    # store CEF asks the user's machine for a Chromium keychain entry and pops a
+    # "cannot find the keychain" dialog. Set DOZER_V2_LOCATORS_APP_ARGS="" to
+    # audit the real Keychain path instead.
     gui = subprocess.Popen(
-        [str(binaries["dozer"])],
+        [str(binaries["dozer"]), *APP_ARGS.split()],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -1549,6 +1558,7 @@ def main():
         "binaries": meta,
         "sources": {name: str(path) for name, path in sources.items()},
         "binaries_newer_than_sources": freshness,
+        "app_args": APP_ARGS,
         "checks": checks,
         "passed": len(checks) - len(failed),
         "total": len(checks),
