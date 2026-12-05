@@ -101,6 +101,15 @@ def owned_by(root_pid, rows, responsible=_responsible):
     return list(owned.values())
 
 
+def new_webkit_xpc(rows, pre_pids):
+    """WebKit's XPC services (WebContent/GPU/Networking) that appeared after ``pre_pids`` was
+    taken. macOS attributes them to the first app with the same bundle id (here possibly the
+    user's own, already running, installed Dozer), not to the GUI under test, so neither the
+    parent chain nor the responsible pid finds them. This is therefore a heuristic: any WebKit
+    service that another app starts during the window is counted too, and the report says so."""
+    return [r for r in rows if r["pid"] not in pre_pids and "com.apple.WebKit." in r["command"]]
+
+
 def split_groups(procs, app_path):
     """Separate the GUI + browser engine processes from the session daemon tree."""
     daemon_roots = {p["pid"] for p in procs if p["command"].startswith(str(app_path / "Contents/MacOS/dozerd"))}
@@ -318,6 +327,7 @@ class Run:
     # -- GUI lifecycle ----------------------------------------------------------------
     def launch(self, extra_env=None, wrapper=()):
         env = dict(self.env, **(extra_env or {}))
+        self.pre_pids = {r["pid"] for r in ps_table()}
         self.t_launch = time.monotonic()
         # -ApplePersistenceIgnoreState: AppKit shows a modal "reopen windows?" prompt after an
         # unclean exit of the same bundle id, which would block a headless run forever.
@@ -388,13 +398,15 @@ class Run:
         return False
 
     def open_tab_and_wait(self, url, marker, timeout=45):
+        """open_tab, select it (a background tab is not observable on every engine), wait for
+        ``marker`` in its observation. Returns the tab id or None."""
         out = self.tool("browser_use", {"action": {"kind": "open_tab", "url": url}})
-        tabs = self.tool("browser_use", {"action": {"kind": "list_tabs"}}).get("tabs") or []
-        tab_id = (out.get("tab") or {}).get("id")
-        if tab_id is None and tabs:
-            tab_id = max(t.get("id", 0) for t in tabs)
+        tab_id = out.get("tab_id")
+        if tab_id is None:
+            return None
+        self.mcp.tool("browser_use", {"tab_id": tab_id, "action": {"kind": "select_tab"}}, 15)
         deadline = time.time() + timeout
-        while tab_id is not None and time.time() < deadline:
+        while time.time() < deadline:
             seen = self.mcp.tool("browser_use", {"tab_id": tab_id, "action": {"kind": "observe"}}, 15)
             if marker in json.dumps(seen.get("structured") or {}, ensure_ascii=False):
                 return tab_id
@@ -449,6 +461,17 @@ class Run:
         self.kill_everything()
         if not keep:
             shutil.rmtree(self.root, ignore_errors=True)
+
+
+def gui_app_args(label="cef"):
+    """Extra GUI arguments. The isolated runs use a temp HOME with no login Keychain, so Chromium
+    would pop the "cannot find a keychain to store Chromium" dialog; the mock password store
+    avoids it. DOZER_MEASURE_APP_ARGS overrides (empty string = real Keychain path). Results
+    obtained with the mock store say nothing about real-Keychain cookie persistence. WebKit
+    does not take Chromium switches, so that label gets none."""
+    if label != "cef":
+        return []
+    return os.environ.get("DOZER_MEASURE_APP_ARGS", "--use-mock-keychain").split()
 
 
 def dir_bytes(path):

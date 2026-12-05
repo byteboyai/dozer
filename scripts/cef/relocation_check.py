@@ -162,7 +162,7 @@ def main():
     check("relocated copy exists in a path with a space and CJK", (relocated / "Contents/MacOS/dozer").exists(), str(relocated))
 
     quit_tool = h.build_quit_tool(scratch / "quit-app")
-    run = h.Run(relocated, scratch / "run", gui_args=["--use-mock-keychain"])
+    run = h.Run(relocated, scratch / "run", gui_args=h.gui_app_args("cef"))
     caches = sdk_cache_candidates()
     # The real cache must not be visible through HOME either (run.home is a temp dir).
     check("temp HOME has no SDK cache", not (run.home / "Library/Caches/dozer/cef-sdk").exists())
@@ -255,7 +255,7 @@ def main():
         check("cleanup left nothing running", not leftover, json.dumps(leftover)[:200])
 
     failed = [r for r in RESULTS if not r["ok"]]
-    summary = {"app": str(src), "mode": mode_used, "break_framework": args.break_framework,
+    summary = {"app": str(src), "app_args": run.gui_args, "keychain": "mock password store" if "--use-mock-keychain" in run.gui_args else "default", "mode": mode_used, "break_framework": args.break_framework,
                "results": RESULTS, "failed": len(failed),
                "date": time.strftime("%Y-%m-%d %H:%M:%S"),
                "commit": subprocess.run(["git", "-C", str(h.REPO), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()}
