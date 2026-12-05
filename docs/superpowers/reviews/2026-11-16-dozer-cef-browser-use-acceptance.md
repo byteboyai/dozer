@@ -607,6 +607,63 @@ frame 立即 detach」做了网页检索，没有找到任何 CEF/Chromium 说�
 **人工补充（未测）**：用户停在项目 B、agent 操作项目 A（A 已访问过、有页面）时，A 的命令成功、
 目标身份不串线、且不抢 B 的焦点。
 
+## 2026-12-05：P3 用户接管与系统 UI（合成输入 14/14）
+
+脚本 `scripts/cef/run-takeover-acceptance.py`；隔离 daemon+GUI+MCP，loopback http/https fixture。
+证据 `/private/tmp/dozer-takeover-evidence/results.json`：commit `f2ee814d`、`git_dirty=false`、
+`binaries_newer_than_sources=true`（release 包由 `adfe193f` 构建，其后只改了脚本）。
+**「用户」是合成 NSEvent（`DOZER_CEF_AUTOTEST_USER_INPUT_FILE` 触发 `NSApplication.sendEvent`），
+只证明接管状态机与取消路径，不是硬件输入。**
+
+接管审查结论（Task 4 Step 1）：`note_user_input` 已经取消在飞的 native click/fill、所有 wait（含排队未开始的）
+与 drag（定位阶段尚未按下；移动阶段经 `release_drag` 做 dragCancel + `mouseReleased`）。P2 报告的
+「仅单测覆盖」属实，缺口是真机证据而非行为，因此没有改取消逻辑，只补了触发钩子与脚本。
+
+| 检查 | 结果 |
+|---|---|
+| wait 进行中输入 | `user_interrupted`，输入后 0.00s 返回，状态 `user_taking_over` |
+| 接管后写命令 | 被拒 `user_interrupted`，页面点击计数 +0 |
+| 重新 observe 后 | observe 完成，状态回 `idle`；随后 click 恰好执行一次 |
+| 排在 wait 后面的 click | wait 与 click 均 `user_interrupted`，页面点击 +0 |
+| drag 中输入（30 次随机时刻） | 18 次落在拖拽中途并被取消、12 次已完成、0 次异常；每次页面 pointerdown 与 pointerup 数相等（无残留按下） |
+| 证书错误 | 进入 `awaiting_user`；observe 证书页不解锁，写命令仍被拒；导航到别的页面后回 `idle` |
+| beforeunload | 列在 `browser_v2_dialogs`，agent 可处理（accept 后 completed），状态保持 `idle`（不是 awaiting_user，见下） |
+
+### 系统 UI 清单（Task 5 Step 1，真机实测）
+
+| 情形 | 现状 | 处理 |
+|---|---|---|
+| HTTP Basic 认证 | 引擎直接取消（`ERR_INVALID_AUTH_CREDENTIALS`，`chrome-error://` 页），无 UI，人也无法输入 | 不纳入：没有人能回答的界面 |
+| 证书错误 | Chromium 页内插页（Your connection is not private）；「继续访问」是安全决定 | **纳入**：`ERR_CERT_*`(-200..-219) → `awaiting_user` |
+| JS 对话框 / beforeunload | bytehost 排队，agent 可列出并处理 | 不纳入：agent 能继续，归 P4 |
+| 权限请求（定位/通知） | bytehost 没有 permission handler；页面回调 4s 内不触发，原生气泡有无无法从这里确认 | **未纳入，需 bytehost 改动**（权限事件 + 处理接口）；列入人工清单 |
+| 原生文件选择器 | 无 handler；真实点击 `<input type=file>` 是否弹 NSOpenPanel 未测 | 未纳入；列入人工清单 |
+
+### 错误分类可达性（Task 5 Step 4）
+
+静态：除 `request_expired`（代码里没有生产者，超时走 `Expired` 状态 + `timeout` 类）外，每个类在生产代码都有
+构造点。动态证据：`invalid_params`、`project_unavailable`、`target_unavailable`、`provider_unavailable`、
+`unknown_after_dispatch`、`cancelled`、`timeout`（broker 验收）；`user_interrupted`（本节）；
+`stale_document`、`stale_element`、`ambiguous_target`、`not_interactable`、`unsupported_capability`（
+前文 locators 验收 48/48）。`page_not_ready` 见 beforeunload 阻塞期间的 observe。`navigation_denied` 与
+`internal` 未单独构造。历史 12 个工具、quiet mode 与 `tools_list_golden` 未动。
+
+### 接管硬件清单（人工，**未测**，与 G2 人工矩阵同一次桌面会话做）
+
+| 步骤 | 期望 | 结果 |
+|---|---|---|
+| agent 发起 60s `browser_v2_wait`，真实敲一个键 | wait 立即 `user_interrupted`，面板 chip 显示接管 | 未测 |
+| agent 发起 wait，真实点击页面 | 同上 | 未测 |
+| agent 发起 wait，触控板滚动页面 | 同上 | 未测 |
+| agent 发起 `browser_v2_drag`，拖拽中真实按键/点击 | drag 取消，页面无残留按下态 | 未测 |
+| agent 发起 `browser_v2_type`，真实键盘打断 | type 取消或拒绝，页面不留半截输入以外的副作用 | 未测 |
+| 打断后 agent 直接写 | `user_interrupted` | 未测 |
+| 点面板「交还 Agent」后 agent 写 | 仍要求先 observe；observe 后恢复 | 未测 |
+| 首次需要 Accessibility / Screen Recording 的操作 | 系统权限提示出现且文案可理解 | 未测 |
+| 页面请求定位/通知权限 | 有可见提示，agent 不会被静默卡住 | 未测（见上，需 bytehost） |
+| 点击 `<input type=file>` | 观察是否弹原生选择器，agent 是否被阻塞 | 未测 |
+| 访问自签名 https 页 | chip 显示等待用户；人点「继续访问」后 agent observe 恢复 | 未测 |
+
 ## 结论
 
 - 可重复的自动化证据集中在 v2 observe/输入、operation、并发/幂等、GUI 生命周期、接管/等待
