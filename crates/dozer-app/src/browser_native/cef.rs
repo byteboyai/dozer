@@ -995,6 +995,12 @@ pub struct CefBackend {
     frame_parents: HashMap<TargetKey, HashMap<String, String>>,
     pending_native_capture: HashMap<i32, PendingNativeCapture>,
     pending_capture_probe: HashMap<i32, PendingCaptureProbe>,
+    /// Targets with native file-chooser interception on, and until when.
+    chooser_armed: HashMap<TargetKey, Instant>,
+    /// `Target.getTargetInfo` replies in flight: which target asked.
+    pending_context_probe: HashMap<i32, TargetKey>,
+    /// Browser contexts whose permission defaults are already set.
+    permissions_applied: HashSet<String>,
     pending_native_element_capture: HashMap<i32, PendingNativeElementCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
@@ -1464,6 +1470,9 @@ impl CefBackend {
             frame_parents: HashMap::new(),
             pending_native_capture: HashMap::new(),
             pending_capture_probe: HashMap::new(),
+            chooser_armed: HashMap::new(),
+            pending_context_probe: HashMap::new(),
+            permissions_applied: HashSet::new(),
             pending_native_element_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
@@ -1818,6 +1827,7 @@ impl CefBackend {
 
     pub fn poll(&mut self) {
         self.drain_user_input();
+        self.update_chooser_interception();
         let (events, results, devtools_events) = {
             let Some(runtime) = self.runtime.as_ref() else {
                 return;
@@ -2110,6 +2120,19 @@ impl CefBackend {
             }
             return;
         }
+        if event.method == "Page.fileChooserOpened" {
+            dozer_core::log_info!(
+                super::LOG,
+                "CEF file chooser cancelled for the page: tab={}",
+                key.tab
+            );
+            self.host_note(
+                key,
+                "[warning] A file chooser opened by the page during an agent action was \
+                 cancelled; attach files with browser_v2_upload",
+            );
+            return;
+        }
         let at_ms = browser_use::now_ms();
         let buffer = self.diagnostics.entry(key).or_default();
         match event.method.as_str() {
@@ -2212,6 +2235,95 @@ impl CefBackend {
         }
     }
 
+    /// A line from the host itself (not the page) in the target's diagnostics, so
+    /// an agent reading them learns what the host did on its behalf.
+    fn host_note(&mut self, key: TargetKey, message: &str) {
+        let mut entry = DiagnosticEntry::new(browser_use::now_ms(), "console", message.to_owned());
+        entry.detail = Some("source=dozer-host".to_owned());
+        self.diagnostics.entry(key).or_default().push(entry);
+    }
+
+    /// Turn chooser interception on while an agent action runs on a target and off
+    /// shortly after it, see [`chooser_step`]. Runs before each poll drains results,
+    /// so the command that enables it is queued ahead of the action's input events.
+    fn update_chooser_interception(&mut self) {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let now = Instant::now();
+        for (key, identity) in &self.targets {
+            let state = self
+                .takeover
+                .get(key)
+                .map(|tracker| tracker.state())
+                .unwrap_or_default();
+            let agent = state == browser_use::takeover::TakeoverState::AgentOperating;
+            let person = matches!(
+                state,
+                browser_use::takeover::TakeoverState::UserTakingOver
+                    | browser_use::takeover::TakeoverState::AwaitingUser
+            );
+            let armed = self.chooser_armed.get(key).copied();
+            match chooser_step(agent, person, armed, now) {
+                ChooserStep::Arm | ChooserStep::Refresh => {
+                    if armed.is_none() {
+                        let _ = runtime.send_devtools(
+                            &identity.target,
+                            "Page.setInterceptFileChooserDialog",
+                            Some(&chooser_intercept_params(true)),
+                        );
+                    }
+                    self.chooser_armed.insert(*key, now + CHOOSER_GRACE);
+                }
+                ChooserStep::Disarm => {
+                    let _ = runtime.send_devtools(
+                        &identity.target,
+                        "Page.setInterceptFileChooserDialog",
+                        Some(&chooser_intercept_params(false)),
+                    );
+                    self.chooser_armed.remove(key);
+                }
+                ChooserStep::Keep => {}
+            }
+        }
+    }
+
+    /// The `Target.getTargetInfo` reply: deny the unanswerable permission prompts
+    /// for this target's browser context (once per context).
+    fn apply_permission_defaults(&mut self, key: TargetKey, body: &str) {
+        let context = serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|reply| {
+                reply
+                    .pointer("/result/targetInfo/browserContextId")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned)
+            });
+        let Some(context) = context else {
+            dozer_core::log_error!(
+                super::LOG,
+                "CEF permission defaults skipped: no browser context for tab={}",
+                key.tab
+            );
+            return;
+        };
+        if !self.permissions_applied.insert(context.clone()) {
+            return;
+        }
+        let (Some(runtime), Some(identity)) = (self.runtime.as_ref(), self.targets.get(&key))
+        else {
+            self.permissions_applied.remove(&context);
+            return;
+        };
+        for params in permission_denials(&context) {
+            let _ = runtime.send_devtools(&identity.target, "Browser.setPermission", Some(&params));
+        }
+        dozer_core::log_info!(
+            super::LOG,
+            "CEF permission prompts denied by default: context={context}"
+        );
+    }
+
     /// The dialog hint for a target of this backend, see [`dialog_block_message`].
     fn dialog_hint(&self, key: &TargetKey) -> Option<String> {
         let identity = self.targets.get(key)?;
@@ -2256,6 +2368,10 @@ impl CefBackend {
     }
 
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
+        if let Some(key) = self.pending_context_probe.remove(&result.id) {
+            self.apply_permission_defaults(key, &result.body);
+            return;
+        }
         if self.clear_waiting.remove(&result.id) {
             self.clear_results.insert(result.id, result.body.clone());
             return;
@@ -2473,6 +2589,7 @@ impl CefBackend {
             self.last_url.remove(&key);
             self.closing.remove(&key);
             self.visible.remove(&key);
+            self.chooser_armed.remove(&key);
             self.openers.forget(&key);
             self.detached.remove(identity.target.as_str());
             self.cancel_pending(key);
@@ -2550,6 +2667,18 @@ impl CefBackend {
                     // tree excludes it. Flat sessions stay available in the
                     // seam but auto-attach is disabled until CEF supports it.
                     let _ = runtime.send_devtools(&identity.target, "Page.enable", None);
+                    // Permission defaults are per browser context: ask which one
+                    // this target belongs to, the reply applies them.
+                    if let Ok(id) =
+                        runtime.send_devtools(&identity.target, "Target.getTargetInfo", None)
+                    {
+                        self.pending_context_probe.insert(id, key);
+                    }
+                    self.host_note(
+                        key,
+                        "[info] Permission prompts (location, notifications, camera, microphone, \
+                         ...) are denied by default in this browser",
+                    );
                 }
             }
             BrowserEvent::NavigationReady {
@@ -6480,6 +6609,84 @@ fn dialog_block_message(
     ))
 }
 
+/// How long after the last agent action a file chooser is still treated as the
+/// agent's: the click is dispatched first, the page asks for the chooser a few
+/// milliseconds later.
+const CHOOSER_GRACE: Duration = Duration::from_millis(1500);
+
+#[derive(Debug, PartialEq, Eq)]
+enum ChooserStep {
+    /// Start intercepting: an agent action began.
+    Arm,
+    /// Still the agent's action (or its grace): push the deadline out.
+    Refresh,
+    /// Stop intercepting: the person is here, or the grace ran out.
+    Disarm,
+    /// Nothing to change.
+    Keep,
+}
+
+/// A native file chooser is intercepted (and cancelled for the page) only while an
+/// agent action runs: the agent cannot use a native dialog and one left open would
+/// pile up unseen, but a person clicking "choose file" in the panel must still get
+/// the real chooser.
+fn chooser_step(
+    agent_operating: bool,
+    person_present: bool,
+    armed_until: Option<Instant>,
+    now: Instant,
+) -> ChooserStep {
+    match armed_until {
+        Some(_) if person_present => ChooserStep::Disarm,
+        Some(_) if agent_operating => ChooserStep::Refresh,
+        Some(until) if now >= until => ChooserStep::Disarm,
+        Some(_) => ChooserStep::Keep,
+        None if agent_operating && !person_present => ChooserStep::Arm,
+        None => ChooserStep::Keep,
+    }
+}
+
+/// `cancel: true` makes the page see the same `cancel` event a dismissed chooser
+/// gives, instead of a chooser that never answers.
+fn chooser_intercept_params(enabled: bool) -> serde_json::Value {
+    if enabled {
+        serde_json::json!({"enabled": true, "cancel": true})
+    } else {
+        serde_json::json!({"enabled": false})
+    }
+}
+
+/// Permissions that raise a prompt nobody can answer in this host. They are denied
+/// up front so the page's own callback gets `denied` at once instead of waiting on
+/// a prompt that never appears; nothing is ever granted silently.
+const DENIED_PERMISSIONS: &[&str] = &[
+    "geolocation",
+    "notifications",
+    "midi",
+    "camera",
+    "microphone",
+    "clipboard-read",
+    "idle-detection",
+    "window-management",
+    "local-fonts",
+    "display-capture",
+];
+
+/// The `Browser.setPermission` parameters that deny [`DENIED_PERMISSIONS`] for one
+/// browser context.
+fn permission_denials(browser_context_id: &str) -> Vec<serde_json::Value> {
+    DENIED_PERMISSIONS
+        .iter()
+        .map(|name| {
+            serde_json::json!({
+                "permission": {"name": name},
+                "setting": "denied",
+                "browserContextId": browser_context_id,
+            })
+        })
+        .collect()
+}
+
 /// Why a capture of this tab must be refused, if it must. Only a visible tab has
 /// pixels of its own; see the comment at the call site.
 fn hidden_capture_refusal(visible: bool) -> Option<(browser_use::v2::ErrorClassV2, &'static str)> {
@@ -8813,6 +9020,70 @@ mod tests {
             assert!(!report.contains(secret), "{secret} leaked into {report}");
         }
         assert_eq!(buffer.entries.len(), 1);
+    }
+
+    #[test]
+    fn file_chooser_is_intercepted_and_cancelled_for_the_page() {
+        let now = Instant::now();
+        // An agent action arms it; the person's input never does.
+        assert_eq!(chooser_step(true, false, None, now), ChooserStep::Arm);
+        assert_eq!(chooser_step(true, true, None, now), ChooserStep::Keep);
+        assert_eq!(chooser_step(false, false, None, now), ChooserStep::Keep);
+        // `cancel: true` is what gives the page its `cancel` event.
+        assert_eq!(
+            chooser_intercept_params(true),
+            serde_json::json!({"enabled": true, "cancel": true})
+        );
+        assert_eq!(
+            chooser_intercept_params(false),
+            serde_json::json!({"enabled": false})
+        );
+    }
+
+    #[test]
+    fn pending_chooser_never_blocks_the_target_queue() {
+        // Interception only ever *removes* a dialog: it is armed for the action and
+        // its grace, never held, and the person disarms it at once.
+        let now = Instant::now();
+        let until = now + CHOOSER_GRACE;
+        assert_eq!(
+            chooser_step(true, false, Some(until), now),
+            ChooserStep::Refresh
+        );
+        assert_eq!(
+            chooser_step(false, false, Some(until), now),
+            ChooserStep::Keep
+        );
+        assert_eq!(
+            chooser_step(false, false, Some(until), until),
+            ChooserStep::Disarm
+        );
+        assert_eq!(
+            chooser_step(false, false, Some(until), until + Duration::from_secs(5)),
+            ChooserStep::Disarm
+        );
+        // A person who starts typing/clicking mid-action gets the real chooser back.
+        assert_eq!(
+            chooser_step(true, true, Some(until), now),
+            ChooserStep::Disarm
+        );
+    }
+
+    #[test]
+    fn permission_request_is_denied_by_default() {
+        let denials = permission_denials("ctx-1");
+        let names: Vec<&str> = denials
+            .iter()
+            .filter_map(|params| params.pointer("/permission/name").and_then(|v| v.as_str()))
+            .collect();
+        for needed in ["geolocation", "notifications", "camera", "microphone"] {
+            assert!(names.contains(&needed), "{needed} missing from {names:?}");
+        }
+        assert_eq!(names.len(), DENIED_PERMISSIONS.len());
+        for params in &denials {
+            assert_eq!(params["setting"], "denied", "never grants: {params}");
+            assert_eq!(params["browserContextId"], "ctx-1");
+        }
     }
 
     #[test]
