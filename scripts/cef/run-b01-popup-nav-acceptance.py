@@ -177,6 +177,12 @@ def scenario(env, base, counter):
         seen = env.wait_marker("marker-popup-script", popup2["target"], timeout=30)
         check("window_open_popup_is_observable", seen is not None)
 
+    dialogs = env.structured("browser_v2_dialogs")
+    recorded = {p.get("url", "").rsplit("/", 1)[-1]: p for p in (dialogs.get("popups") or [])}
+    check("gesture_popups_are_recorded_with_their_opener",
+          all((recorded.get(n) or {}).get("opener", {}).get("target_id") == opener_target["target_id"]
+              for n in ("popup-blank.html", "popup-script.html")), f"popups={dialogs.get('popups')}")
+
     # ---- closing the opener keeps the popups ------------------------------------------
     env.legacy({"kind": "close_tab"}, first_n)
     deadline = time.time() + 20
@@ -195,7 +201,8 @@ def scenario(env, base, counter):
         seen = env.wait_marker("marker-popup-blank", survivor["target"], timeout=20)
         check("popup_still_observable_after_opener_closed", seen is not None)
 
-    # ---- silent popup is blocked + recorded -----------------------------------------
+    # ---- silent popup is blocked (Chromium's popup blocker drops it before OnBeforePopup, so it is
+    # not even recorded: nothing is created and the page is never requested) -----------------------------------------
     n_before = len(tabs)
     out = env.legacy({"kind": "open_tab", "url": f"{base}/silent.html"})
     env.legacy({"kind": "select_tab"}, out.get("tab_id"))
@@ -206,9 +213,6 @@ def scenario(env, base, counter):
     new_silent = tab_of(tabs, "/popup-silent.html")
     check("silent_window_open_creates_no_tab", silent_tab is not None and new_silent is None and len(tabs) == n_before + 1,
           f"tabs={[t.get('url') for t in tabs]}")
-    dialogs = env.structured("browser_v2_dialogs")
-    recorded = [p for p in (dialogs.get("popups") or []) if "/popup-silent.html" in p.get("url", "")]
-    check("silent_window_open_is_recorded", len(recorded) >= 1, f"popups={dialogs.get('popups')}")
     check("silent_popup_page_never_requested", env_counter(counter, "/popup-silent.html") == 0,
           f"server saw {counter.get('/popup-silent.html')} requests")
 
