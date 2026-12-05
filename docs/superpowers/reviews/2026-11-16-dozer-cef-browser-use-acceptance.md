@@ -100,7 +100,7 @@
 
 | 编号 | 结论 | 已证内容 | 未验/缺口 |
 | --- | --- | --- | --- |
-| B01 | ◐ 部分 | 多 tab 创建/后台读取/关闭（`MCP`，0.5.337）；v2 TabList 新 target 身份；导航、慢导航 `page_not_ready`；GUI 重启后新 target 前缀（`MCP` §15） | 后退/前进/刷新/停止最近未复测；链接新窗口/popup 与 opener 未验；tab 拖拽/激活切换的 v2 语义未验 |
+| B01 | ◐ 部分 | 多 tab 创建/后台读取/关闭（`MCP`，0.5.337）；v2 TabList 新 target 身份；导航、慢导航 `page_not_ready`；GUI 重启后新 target 前缀（`MCP` §15） | **P4 Task 1（2026-12-05，29/29，1 项未测）**：后退/前进/刷新、`target=_blank` 与手势 `window.open` 开出同 scope 新 tab 且带 `opener`、关闭 opener 后 popup 不受影响（见下文 P4 Task 1 节） | 停止（`stop`）无任何 MCP 入口且 v2 未接线（`unsupported_capability`），未测；无手势 popup 被 Chromium 拦截不开 tab；tab 拖拽/激活切换的 v2 语义未验 |
 | B02 | ◐ 部分 | v2 observe：URL/title/loading/viewport/frame 树/正文/elements/refs/AX/截断字段（`CEF`+`MCP`，§7、§10）；同源 iframe 元素；跨源/嵌套 frame 内容已由 `browser_v2_frames` 提供 | observe 本身仍未合并跨源 frame（用独立工具替代）；OOPIF、每 frame AX、元素截图未验；分页/范围只验字段存在 |
 | B03 | ◐ 部分（P2：frame 内 ref 与深度 2 输入已证） | **P2 真机 103/103**：observe 为深度 1、深度 2 同源 iframe 内元素给出 ref（`frame-N`、`frame-N-M`），ref click/fill 各恰好生效一次；frame 重载后旧 ref（含其下深度 2）得 `stale_element` 且计数不变；深度 1、深度 2 的跨源 `data:` frame 用 CSS + frame id 真正点中按钮（深度 2 的 owner 盒在主视口坐标，**不需要**沿父链累加，见下节）。页面 locator 支持 ref/role+name/label/text/CSS 与 open Shadow DOM（`CEF` T5 8/8）；宿主 target/generation/document/snapshot 校验；进程实例前缀（§15）；**frame 树 + 跨 frame 输入真机 24/24（0.5.374）**：同源/data 跨源/depth-2 嵌套 frame 用 isolated world 读到文本、元素、viewport、owner 偏移；`browser_v2_click/fill` 可通过 `frame` 在 depth-1 同进程跨源 frame 内点击/输入（context + owner 偏移） | **OOPIF 被 CEF 阻塞**：`Target.attachedToTarget` 后约 2ms 就 `Page.frameDetached`，page session 的 frame tree 也不含它（已试 `waitForDebuggerOnStart` + `Runtime.runIfWaitingForDebugger`）；每 frame AX、与 observe 合并未做；跨源 frame 内元素没有 ref（只有 CSS/role locator + frame）；2026-12-05 复查 OOPIF 仍被阻塞（见下节） |
 | B04 | ◐ 部分（P2：drag 与修饰键已证） | **P2 真机 103/103**：`browser_v2_drag`（pointer 事件排序列表 pointerdown/up 各一次、原生 HTML5 draggable 经 `Input.setInterceptDrags` 得到 dragstart+drop 载荷）；click 修饰键 `modifiers`（shift 单独、meta+alt 组合各恰好一次，未知值 `-32602`）。单次左键 click（`CEF`+`MCP`，#box 计数）；禁用目标 `not_interactable`；用户真实输入检测；**2026-12-05 真机 48/48**：click_count=2 触发 dblclick、右键触发 contextmenu、hover 触发 mouseenter、滚轮页面/容器滚动 | 遮挡/滚动后重新定位未单独验；ctrl+click 在 macOS 是右键（弹原生菜单），故修饰键用例用 meta+alt |
@@ -663,6 +663,39 @@ frame 立即 detach」做了网页检索，没有找到任何 CEF/Chromium 说�
 | 页面请求定位/通知权限 | 有可见提示，agent 不会被静默卡住 | 未测（见上，需 bytehost） |
 | 点击 `<input type=file>` | 观察是否弹原生选择器，agent 是否被阻塞 | 未测 |
 | 访问自签名 https 页 | chip 显示等待用户；人点「继续访问」后 agent observe 恢复 | 未测 |
+
+## 2026-12-05：P4 Task 1 — B01 导航历史与 popup 映射（29/29，1 项未测）
+
+**归属判定（计划 Step 1）：能在 dozer 侧完成，不需要改 bytehost。** bytehost v0.4.33 的
+`on_before_popup` 始终阻断原生 popup，记录 url/opener，用户手势的 popup 再发
+`NewTabRequested`（带来源 target）；dozer 已把它转成 `Message::BrowserNewWindow`，由浏览器
+面板在同一 context 开一个普通 tab——所以 popup 天然落在同 scope profile，不存在未登记 target。
+缺的只是 opener 关系：`TabInfoV2` 追加 `opener: Option<TargetRef>`（`default` +
+`skip_serializing_if`，旧负载/历史 golden 不变），`cef/opener.rs` 在 `NewTabRequested` 时记下
+(context, url, opener)，创建该 URL 的 tab 时在同 context 内认领（10 s TTL，只认同 context，一次
+消费），opener 关闭不清除。单测 4 条（`popup_opens_as_a_tracked_target_in_the_same_scope`、
+`popup_records_the_opener_target`、`closing_the_opener_keeps_the_popup`、`stale_requests_are_never_claimed`），
+另有 `tab_opener_is_additive_on_the_wire` 契约测试。
+
+真机：`scripts/cef/run-b01-popup-nav-acceptance.py`，证据
+`/private/tmp/dozer-b01-evidence/results.json`（commit `2e2a6053`，`git_dirty=false`，
+`binaries_newer_than_sources=true`，release 包含 `CEF popup tab linked to its opener`，隔离
+`DOZER_STATE_DIR` + 临时 HOME + `--use-mock-keychain`）：
+
+- 后退/前进显示上一页/下一页（URL 与页面标记）；刷新让服务器恰好多收到 1 次请求。
+- `target=_blank` 链接与按钮 `window.open`（均由真实 CDP 点击产生手势）各开出一个新 tab，
+  `browser_v2_targets` 里 `opener` 等于来源 target；popup 可 observe，页面标识不串线
+  （popup 只含自己的标记，opener 仍是原页）；opener 页面设置的 Cookie 在 popup 里可见
+  （同 scope profile）。
+- `browser_v2_dialogs.popups` 记录两条手势 popup 及其 opener。
+- 关闭 opener 后两个 popup 仍在、仍可 observe，且保留记录的 opener。
+- 无手势 `window.open`（页面脚本定时器）被 Chromium 的 popup blocker 在 `OnBeforePopup` 之前
+  拦下：没有新 tab、服务器零请求；它也**不会**出现在 popup 记录里（此前 B08 的“被拦下并记录”
+  只覆盖进入 `OnBeforePopup` 的那类）。
+
+**未测/缺口：** 停止（`stop`）——没有 MCP 工具暴露，v2 `ActionV2::Stop`（以及 Back/Forward/
+Reload/Navigate）在原生 v2 路径未接线，后退/前进/刷新是经旧 `browser_use` 面验证的；若要
+v2 一级支持导航动作，需要新增 MCP 工具与 golden，不在本任务内。popup 的 UI 展示、tab 拖拽无人工 GUI。
 
 ## 结论
 
