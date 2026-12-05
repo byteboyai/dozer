@@ -1298,11 +1298,11 @@ async fn handle_conn(
                                 }
                             }
                         }
-                        Request::TakePendingBrowserV2 { project_id } => Reply::PendingBrowserV2 {
-                            requests: browser_v2.take(project_id),
+                        Request::TakePendingBrowserV2 { project_id, gui_instance } => Reply::PendingBrowserV2 {
+                            requests: browser_v2.take(project_id, gui_instance.as_deref()),
                         },
-                        Request::ReportBrowserV2Result { result } => {
-                            if browser_v2.report(result) { Reply::Ok }
+                        Request::ReportBrowserV2Result { result, gui_instance } => {
+                            if browser_v2.report(result, gui_instance.as_deref()) { Reply::Ok }
                             else { Reply::Error { message: "Browser v2 request expired or does not belong to this project".into() } }
                         },
                         Request::QueryBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {

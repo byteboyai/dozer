@@ -24,6 +24,13 @@ pub use dozer_panel_conversations::snapshot::ReviewView;
 
 dozer_core::scope!(LOG, module, "shell");
 
+/// 本进程的 GUI 实例 id(lease):进程内固定、跨进程不同。daemon 据此识别
+/// "旧 GUI 被新 GUI 顶替"并拒绝旧实例迟到的 `ReportBrowserV2Result`。
+pub(crate) fn gui_instance_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| format!("gui-{}", uuid::Uuid::new_v4()))
+}
+
 /// GUI 命令轮询驱动：消费当前项目的预览和 Browser Use 命令。
 /// 聚焦项目由 App::update 同步，首页不请求；同一进程只启动一次。
 pub(crate) fn spawn_gui_command_poller(
@@ -67,7 +74,9 @@ pub(crate) fn spawn_gui_command_poller(
                 }
             }
             for id in polled {
-                if let Ok(requests) = client.take_pending_browser_v2(id).await
+                if let Ok(requests) = client
+                    .take_pending_browser_v2_as(id, Some(gui_instance_id()))
+                    .await
                     && !requests.is_empty()
                 {
                     busy = true;
