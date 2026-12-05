@@ -1555,6 +1555,12 @@ impl CefBackend {
         };
         let params: serde_json::Value =
             serde_json::from_str(&event.params).unwrap_or(serde_json::Value::Null);
+        if event.method == "Input.dragIntercepted" {
+            if let Some(data) = params.get("data") {
+                self.note_drag_intercepted(&target, data.clone());
+            }
+            return;
+        }
         let at_ms = browser_use::now_ms();
         let buffer = self.diagnostics.entry(key).or_default();
         match event.method.as_str() {

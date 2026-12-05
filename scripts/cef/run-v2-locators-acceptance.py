@@ -1247,14 +1247,15 @@ def main():
             "mod:shift=true ctrl=false meta=false alt=false" in text,
             text[:200],
         )
+        # Not ctrl: on macOS ctrl+click is a right click (context menu), not a click.
         combo = structured(
-            "browser_v2_click", {"css": "#modbtn", "modifiers": ["ctrl", "alt"]}
+            "browser_v2_click", {"css": "#modbtn", "modifiers": ["meta", "alt"]}
         )
         text = await_text("alt=true")
         check(
-            "ctrl+alt click reports both keys and exactly three clicks happened",
+            "meta+alt click reports both keys and exactly three clicks happened",
             combo.get("status") == "completed"
-            and "mod:shift=false ctrl=true meta=false alt=true" in text
+            and "mod:shift=false ctrl=false meta=true alt=true" in text
             and "clicks:3" in text,
             text[:200],
         )

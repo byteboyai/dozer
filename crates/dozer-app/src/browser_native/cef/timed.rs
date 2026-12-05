@@ -15,6 +15,8 @@
 
 use super::*;
 
+use bytehost_browser_cef::core::TargetId;
+
 use browser_use::drag::{DRAG_EVENT_INTERVAL, DragEvent, DragEventKind, DragMachine};
 use browser_use::v2::{
     ActionTargetV2, BrowserErrorV2, BrowserRequestV2, BrowserResultV2, ErrorClassV2,
@@ -57,6 +59,12 @@ pub(super) struct PendingNativeDrag {
     stage: DragStage,
     deadline: Instant,
     next_event_at: Instant,
+    /// `Input.setInterceptDrags` is on for this drag (see [`set_drag_intercept`]).
+    intercepting: bool,
+    /// The page started a native HTML5 drag: the engine hands over its payload
+    /// instead of starting an OS drag session, and the host plays the drop.
+    intercepted: Option<serde_json::Value>,
+    dropped: bool,
 }
 
 /// Remove and return the items that belong to `key`, keeping the rest in order.
@@ -148,7 +156,56 @@ fn dispatch_drag_event(
         .map_err(|error| error.to_string())
 }
 
+/// Turn Chromium's drag interception on or off for a page. With it on, a native
+/// HTML5 drag started by synthetic mouse events is reported as
+/// `Input.dragIntercepted` (with its data) instead of entering the OS drag loop,
+/// which never completes for events that did not come from the OS.
+fn set_drag_intercept(
+    runtime: &CefRuntime,
+    identity: &TargetIdentity,
+    enabled: bool,
+) -> Result<(), String> {
+    runtime
+        .send_devtools(
+            &identity.target,
+            "Input.setInterceptDrags",
+            Some(&serde_json::json!({ "enabled": enabled })),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// One `Input.dispatchDragEvent` (`dragEnter`, `dragOver`, `drop`, `dragCancel`).
+fn dispatch_drag_data(
+    runtime: &CefRuntime,
+    identity: &TargetIdentity,
+    kind: &str,
+    x: f64,
+    y: f64,
+    data: &serde_json::Value,
+) -> Result<(), String> {
+    runtime
+        .send_devtools(
+            &identity.target,
+            "Input.dispatchDragEvent",
+            Some(&serde_json::json!({ "type": kind, "x": x, "y": y, "data": data })),
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 impl CefBackend {
+    /// `Input.dragIntercepted` from the page: remember the payload for the drop.
+    pub(super) fn note_drag_intercepted(&mut self, target: &TargetId, data: serde_json::Value) {
+        if let Some(pending) = self
+            .moving_native_drags
+            .iter_mut()
+            .find(|pending| &pending.identity.target == target && pending.intercepting)
+        {
+            pending.intercepted = Some(data);
+        }
+    }
+
     fn emit(&self, result: BrowserResultV2) {
         let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
     }
@@ -391,6 +448,9 @@ impl CefBackend {
             stage: DragStage::LocatingSource,
             deadline: now + Duration::from_millis(budget),
             next_event_at: now,
+            intercepting: false,
+            intercepted: None,
+            dropped: false,
         };
         // Scroll the source into view; the destination is resolved without
         // scrolling afterwards so the source point cannot move.
@@ -526,6 +586,15 @@ impl CefBackend {
                 }
                 pending.stage = DragStage::Moving;
                 pending.next_event_at = Instant::now();
+                if let Some(runtime) = self.runtime.as_ref() {
+                    match set_drag_intercept(runtime, &pending.identity, true) {
+                        Ok(()) => pending.intercepting = true,
+                        Err(error) => dozer_core::log_error!(
+                            super::super::LOG,
+                            "CEF v2 drag interception failed: {error}"
+                        ),
+                    }
+                }
                 self.moving_native_drags.push(pending);
                 self.poll_native_timed();
             }
@@ -536,8 +605,24 @@ impl CefBackend {
         }
     }
 
-    /// Release the button if it is down. Used by every early stop.
+    /// End a drag for any reason: cancel a native drag that was picked up but not
+    /// dropped, put the button back up if it is down, and restore normal drag
+    /// handling for the page.
     fn release_drag(&self, pending: &mut PendingNativeDrag) {
+        if let (Some(data), false, Some(runtime)) = (
+            pending.intercepted.as_ref(),
+            pending.dropped,
+            self.runtime.as_ref(),
+        ) {
+            let _ = dispatch_drag_data(runtime, &pending.identity, "dragCancel", 0.0, 0.0, data);
+            pending.dropped = true;
+        }
+        if pending.intercepting {
+            if let Some(runtime) = self.runtime.as_ref() {
+                let _ = set_drag_intercept(runtime, &pending.identity, false);
+            }
+            pending.intercepting = false;
+        }
         if let Some(release) = pending.machine.abort()
             && let Some(runtime) = self.runtime.as_ref()
             && let Err(error) = dispatch_drag_event(runtime, &pending.identity, &release)
@@ -639,11 +724,32 @@ impl CefBackend {
             }
             let Some(event) = pending.machine.next_event() else {
                 // Everything, including the release, has been dispatched.
+                self.release_drag(&mut pending);
                 let document_id = self.documents.get(&key).cloned();
                 let result = completed(&pending.request, &pending.target, document_id);
                 self.finish_drag(key, result);
                 continue;
             };
+            // A native HTML5 drag never sees the plain release: the engine took the
+            // payload, so enter/over/drop the target first, then release.
+            if event.kind == DragEventKind::Released
+                && !pending.dropped
+                && let (Some(data), Some(runtime)) =
+                    (pending.intercepted.as_ref(), self.runtime.as_ref())
+            {
+                for kind in ["dragEnter", "dragOver", "drop"] {
+                    if let Err(error) =
+                        dispatch_drag_data(runtime, &pending.identity, kind, event.x, event.y, data)
+                    {
+                        dozer_core::log_error!(
+                            super::super::LOG,
+                            "CEF v2 drag {kind} failed: {error}"
+                        );
+                        break;
+                    }
+                }
+                pending.dropped = true;
+            }
             let sent = match self.runtime.as_ref() {
                 Some(runtime) => dispatch_drag_event(runtime, &pending.identity, &event),
                 None => Err("CEF runtime is not initialized".to_owned()),
@@ -670,6 +776,7 @@ impl CefBackend {
             }
             if pending.machine.finished() {
                 // The release just went out; complete without another tick.
+                self.release_drag(&mut pending);
                 let document_id = self.documents.get(&key).cloned();
                 let result = completed(&pending.request, &pending.target, document_id);
                 self.finish_drag(key, result);
