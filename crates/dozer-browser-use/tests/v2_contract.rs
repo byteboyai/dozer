@@ -445,6 +445,8 @@ fn diagnostics_action_and_result_round_trip() {
         action: ActionV2::Diagnostics {
             filter: Some("console".into()),
             page: Some(1),
+            since_ms: None,
+            until_ms: None,
         },
         deadline_ms: 1_795_000_000_000,
         expected_document: None,
@@ -476,6 +478,9 @@ fn diagnostics_action_and_result_round_trip() {
                 message: "net::ERR_CONNECTION_REFUSED".into(),
                 url: Some("http://127.0.0.1:1/?access_token=redacted".into()),
                 detail: Some("GET".into()),
+                status: None,
+                duration_ms: None,
+                resource_type: None,
             }],
             dropped: 2,
             truncated: true,
@@ -683,4 +688,78 @@ fn tab_opener_is_additive_on_the_wire() {
     let value = serde_json::to_value(&popup).unwrap();
     assert_eq!(value["opener"]["target_id"], "t0");
     assert_eq!(serde_json::from_value::<TabInfoV2>(value).unwrap(), popup);
+}
+
+#[test]
+fn diagnostics_summary_and_window_fields_are_additive() {
+    // Entries without the summary fields (every entry written before) parse and
+    // serialize unchanged.
+    let old = serde_json::json!({"at_ms": 5, "kind": "console", "message": "[log] hi"});
+    let entry: DiagnosticV2 = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(entry.status, None);
+    assert_eq!(entry.duration_ms, None);
+    assert_eq!(entry.resource_type, None);
+    assert_eq!(serde_json::to_value(&entry).unwrap(), old);
+    let summary = DiagnosticV2 {
+        at_ms: 9,
+        kind: "request_failed".into(),
+        message: "HTTP 404".into(),
+        url: Some("https://a.test/x".into()),
+        detail: Some("GET".into()),
+        status: Some(404),
+        duration_ms: Some(12),
+        resource_type: Some("Fetch".into()),
+    };
+    let value = serde_json::to_value(&summary).unwrap();
+    assert_eq!(value["status"], 404);
+    assert_eq!(value["duration_ms"], 12);
+    assert_eq!(value["resource_type"], "Fetch");
+    assert_eq!(
+        serde_json::from_value::<DiagnosticV2>(value).unwrap(),
+        summary
+    );
+
+    // An old request without a window still parses and does not grow fields.
+    let action: ActionV2 =
+        serde_json::from_value(serde_json::json!({"kind": "diagnostics", "filter": "console"}))
+            .unwrap();
+    assert_eq!(
+        action,
+        ActionV2::Diagnostics {
+            filter: Some("console".into()),
+            page: None,
+            since_ms: None,
+            until_ms: None,
+        }
+    );
+    assert_eq!(
+        serde_json::to_value(&action).unwrap(),
+        serde_json::json!({"kind": "diagnostics", "filter": "console"})
+    );
+}
+
+#[test]
+fn diagnostics_window_must_be_a_forward_interval() {
+    let request = |since_ms, until_ms| BrowserRequestV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("diag-window").unwrap(),
+        scope: scope_for_project(7),
+        target: Some(target()),
+        action: ActionV2::Diagnostics {
+            filter: None,
+            page: None,
+            since_ms,
+            until_ms,
+        },
+        deadline_ms: 1_795_000_000_000,
+        expected_document: None,
+        limits: None,
+    };
+    request(Some(10), Some(20)).validate(0).unwrap();
+    request(Some(10), None).validate(0).unwrap();
+    request(None, Some(20)).validate(0).unwrap();
+    for (since, until) in [(20, 10), (10, 10)] {
+        let error = request(Some(since), Some(until)).validate(0).unwrap_err();
+        assert_eq!(error.class, ErrorClassV2::InvalidParams, "{since}..{until}");
+    }
 }

@@ -545,12 +545,20 @@ pub struct BrowserV2DiagnosticsParams {
     pub target_id: Option<String>,
     #[serde(default)]
     pub generation: Option<u64>,
-    /// `console`, `page_error`, `request_failed` (or `network`); omit for all.
+    /// `console`, `page_error`, `request_failed`, `request_slow`, or `network` (both request kinds); omit for all.
     #[serde(default)]
     pub kind: Option<String>,
     /// Zero-based page of 50 entries, newest first.
     #[serde(default)]
     pub page: Option<u32>,
+    /// Only entries recorded at or after this time (ms since the Unix epoch, the
+    /// clock of each entry's `at_ms`).
+    #[serde(default)]
+    pub since_ms: Option<u64>,
+    /// Only entries recorded strictly before this time; with `since_ms` the window
+    /// is `[since_ms, until_ms)` and `since_ms` must be smaller.
+    #[serde(default)]
+    pub until_ms: Option<u64>,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -1648,7 +1656,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "读取原生 v2 目标的有界诊断：console、page_error、失败请求（request_failed）。新条目在前，每页 50 条；kind 过滤可选；URL 的 userinfo 与敏感 query 值已脱敏，不返回请求头/body。"
+        description = "读取原生 v2 目标的有界诊断：console、page_error、失败请求（request_failed，含 HTTP >=400）与慢请求（request_slow，成功但 >=1 s）。请求记录带 status/duration_ms/resource_type。新条目在前，每页 50 条；kind 过滤可选（network = 两类请求）；since_ms/until_ms 按记录时间 [since, until) 过滤；URL 的 userinfo 与敏感 query 值已脱敏，不返回请求头/body。"
     )]
     pub async fn browser_v2_diagnostics(
         &self,
@@ -1667,6 +1675,8 @@ impl DozerMcpServer {
             ActionV2::Diagnostics {
                 filter: p.kind,
                 page: p.page,
+                since_ms: p.since_ms,
+                until_ms: p.until_ms,
             },
             Some(target),
         )?;
