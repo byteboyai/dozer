@@ -115,3 +115,5 @@ G4 要求「离线启动 + 不依赖 SDK/Chrome/Node/Python + 签名状态准确
 1. 缺 Framework 时 GUI 直接 panic/SIGABRT（`cef` crate `LibraryLoader::new` 的 `canonicalize().unwrap()`），需 Rust 修复，未改。
 2. release 二进制未 strip，符号表带构建目录路径（低风险，建议）。
 3. WebKit 对照侧空闲 CPU 异常高（待核，可能是测量噪声）。
+
+- 缺陷 1（缺 Framework 时 SIGABRT）已修复于 ca5fead2：dozer 侧在调用 loader 前预检查（`framework_path_check`）。`relocation_check.py --break-framework` 修复前 rc=-6（11/12），修复后 12/12，日志为可读的「CEF framework is missing at …」；构建自 clean 树 ca5fead2，隔离 HOME/DOZER_STATE_DIR、`--use-mock-keychain`。
