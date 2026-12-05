@@ -134,3 +134,7 @@ docs/superpowers/fixtures/            # 说明与用例（代码可放 crates/do
 
 T1 探针结果：[feasibility 报告](2026-11-16-dozer-cef-feasibility.md)。Gate G1 未通过；
 HTTP(S) renderer 与 sandbox 阻塞见该报告第 3 节。
+
+## 9. 发布口径资源对照（2026-12-05，P5）
+
+同 HEAD（0.5.382）、同机、同脚本口径的 CEF 与 WebKit 包对照已采集：安装体积 447.6 MB vs 98.8 MB，压缩 186.8 MB vs 38.3 MB，冷/暖启动约 1.9/0.87 s vs 2.0/1.0 s，1/5 tab RSS 合计 712/1210 MB vs 230/485 MB（RSS 相加重复计入共享页）。CEF 一侧空闲 CPU 1–3%、退出无残留。WebKit 侧的 CPU/进程归因不可靠，不作结论。CEF 一侧使用 mock password store。完整表、方法与限制见 [release-validation 报告](2026-11-16-dozer-cef-release-validation.md)。
