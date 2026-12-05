@@ -1,7 +1,7 @@
 //! 浏览器面板的**产品侧适配层**:面板本体(状态 / 更新 / 视图)在共享库 `dozer-panel-browser`,
 //! 视图向宿主要的展示能力在这里由 `App` 提供,全部转调 Dozer 现有的 chrome 函数(行为与抽库前逐项相同)。
 
-use dozer_panel_browser::{BrowserDisplay, BrowserRegion, TabView};
+use dozer_panel_browser::{BrowserAvailability, BrowserDisplay, BrowserRegion, TabView};
 use iced_widget::Theme;
 use iced_widget::core::Element;
 
@@ -18,6 +18,10 @@ impl BrowserDisplay for crate::app::App {
 
     fn line_height_factor(&self) -> f32 {
         crate::theme::terminal_font::line_height_factor()
+    }
+
+    fn availability(&self) -> BrowserAvailability {
+        self.browser_engine.clone()
     }
 
     fn tab_divider<'a, M: 'a>(&self) -> Element<'a, M, Theme, Renderer> {

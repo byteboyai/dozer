@@ -13,7 +13,7 @@ mod automation;
 #[cfg(feature = "cef-browser")]
 mod cef;
 #[cfg(feature = "cef-browser")]
-pub use cef::{CefPageEvent, CefPageUpdate, CefTakeoverEvent};
+pub use cef::{CefEngineStatus, CefPageEvent, CefPageUpdate, CefTakeoverEvent};
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -335,6 +335,16 @@ impl BrowserNative {
         self.cef.resume_agent(tab);
         #[cfg(not(feature = "cef-browser"))]
         let _ = tab;
+    }
+
+    /// 面板「重试」:引擎初始化失败后至多重建一次。返回是否受理。
+    pub fn retry_engine(&mut self) -> bool {
+        #[cfg(feature = "cef-browser")]
+        {
+            return self.cef.retry_engine();
+        }
+        #[cfg(not(feature = "cef-browser"))]
+        false
     }
 
     /// 把键盘焦点给页签的 webview(`FocusIntent::Browser`)。返回有没有这个页签。主线程。

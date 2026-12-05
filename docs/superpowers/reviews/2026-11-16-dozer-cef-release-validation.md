@@ -115,3 +115,15 @@ G4 要求「离线启动 + 不依赖 SDK/Chrome/Node/Python + 签名状态准确
 1. 缺 Framework 时 GUI 直接 panic/SIGABRT（`cef` crate `LibraryLoader::new` 的 `canonicalize().unwrap()`），需 Rust 修复，未改。
 2. release 二进制未 strip，符号表带构建目录路径（低风险，建议）。
 3. WebKit 对照侧空闲 CPU 异常高（待核，可能是测量噪声）。
+
+- 缺陷 1（缺 Framework 时 SIGABRT）已修复于 ca5fead2：dozer 侧在调用 loader 前预检查（`framework_path_check`）。`relocation_check.py --break-framework` 修复前 rc=-6（11/12），修复后 12/12，日志为可读的「CEF framework is missing at …」；构建自 clean 树 ca5fead2，隔离 HOME/DOZER_STATE_DIR、`--use-mock-keychain`。
+
+## 2026-12-05 dev agent D：缺 Framework / 不可用状态 / profile 标记 / 按 scope 清理
+
+证据均来自 clean 树构建的 bundle（`git_dirty=false`、`binaries_newer_than_sources=true`），隔离 `DOZER_STATE_DIR` 与临时 HOME，`--use-mock-keychain`。原始 JSON 在 `/private/tmp/dozer-d-evidence/`。
+
+- D1 `ca5fead2`：`framework_path_check` 在 `CefRuntime::initialize` 前预检查，缺 Framework 不再 SIGABRT；`relocation_check.py --break-framework` 修复前 11/12（rc=-6），修复后 12/12。
+- D2 `1fce6e2d`/`7de7cfcf`：面板不可用页 + 「重试」，`scripts/cef/run-engine-unavailable-acceptance.py` 13/13（缺 Framework → 不可用；仍缺时重试再失败一次；补回 Framework 重试恢复；健康时重试为 no-op；`browser_v2_targets` 恢复后可见 target）。**面板实际绘制未测**（脚本只断言日志/MCP，合成点击进不了 iced）。用户可执行：用缺 Framework 的包启动，在 Web 面板确认出现「浏览器引擎不可用」+原因+「重试」；补回 Framework 后点「重试」，页面恢复。
+- D3 `ceed318d`/`cfd6bee8`：`profiles/.dozer-profile.json`（format/cef_version/written_by）。B12 23/23，`profiles/project-p1` 仍生成、日志无 `Cannot create profile at path`；`run-profile-upgrade-acceptance.py` 17/17（旧包 1e016580 登录 → 新包仍登录；新→旧旧包无保护，已知限制；format 99 被拒且标记不被改写）。旧包在独立 worktree + 独立 CARGO_TARGET_DIR 构建（旧脚本不识别 `DOZER_SKIP_BUMP`，产物 Info.plist 为 0.5.375，仅版本号差异），并用 `strings` 校验旧包无标记代码、新包有。
+  - **回滚流程：** 旧包无法识别标记，因此回滚只能「退出 Dozer → 用升级前的 profile 备份（`browser/cef/profiles/` 整个目录）覆盖 → 再启动旧版本」；不要直接用旧版本打开已被新版本写过的 profile。标记旧版本备份在 `.dozer-profile.json.bak`。
+- D4 `b95ce340`/`0e070aa6`（修复后复测）：`CefBackend::clear_scope_storage`（仅宿主，不经 MCP，面板入口属 P1 Task 5）；`run-clear-scope-acceptance.py` 19/19。已知缺口：无 cookie、本次运行未访问、且当前未打开的站点的 localStorage/IndexedDB 找不到（`Storage.clearDataForOrigin` 无通配）；彻底解需要 bytehost 提供「释放某 scope 的 request context 并删目录」API。函数在 UI 线程阻塞最多约 15 秒（实测 5.1 秒）。

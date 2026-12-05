@@ -581,7 +581,7 @@ pub struct CefBackend {
     targets: HashMap<TargetKey, TargetIdentity>,
     tab_by_target: HashMap<String, (Context, usize)>,
     pump: Arc<Mutex<Option<Instant>>>,
-    init_error: Option<String>,
+    gate: EngineGate,
     current: Option<Context>,
     window_height: f32,
     last_rect: (f32, f32, f32, f32),
@@ -592,6 +592,13 @@ pub struct CefBackend {
     autotest_shot: Option<PathBuf>,
     autotest_user_input: bool,
     autotest_user_input_delay: Duration,
+    /// Dev/acceptance only (`DOZER_CEF_AUTOTEST_RETRY_FILE`): when this file appears, press
+    /// "Retry" once and delete it. Lets a script drive the unavailable -> retry path
+    /// (synthetic clicks cannot reach iced widgets). Not a user-facing switch.
+    autotest_retry_file: Option<PathBuf>,
+    /// Dev/acceptance only (`DOZER_CEF_AUTOTEST_CLEAR_FILE`): when this file appears its content
+    /// (`global` or a project key such as `p1`) names a scope to clear, then it is deleted.
+    autotest_clear_file: Option<PathBuf>,
     autotest_user_input_sent: bool,
     autotest_user_input_at: Option<Instant>,
     autotest_captured: bool,
@@ -640,6 +647,12 @@ pub struct CefBackend {
     next_snapshot: u64,
     create_failures: HashMap<TargetKey, CreationFailure>,
     closing: HashSet<TargetKey>,
+    /// DevTools ids a blocking `clear_scope_storage` is waiting for, and their replies.
+    clear_waiting: HashSet<i32>,
+    clear_results: HashMap<i32, String>,
+    /// Origins each context loaded this run (cookie-less storage cannot be found any other
+    /// way, see `clear_scope_storage`).
+    visited_origins: HashMap<Context, HashSet<String>>,
     shutting_down: bool,
     detached: HashSet<String>,
     visible: HashSet<TargetKey>,
@@ -924,6 +937,12 @@ impl CefBackend {
             // Acknowledge only at consumption, alongside the panel update. This
             // avoids navigating back to a stale spec before this queued event.
             self.last_url.insert(key, url.clone());
+            if let Some(origin) = origin_of(url) {
+                self.visited_origins
+                    .entry(key.context)
+                    .or_default()
+                    .insert(origin);
+            }
         }
         true
     }
@@ -1002,7 +1021,7 @@ impl CefBackend {
             targets: HashMap::new(),
             tab_by_target: HashMap::new(),
             pump: Arc::new(Mutex::new(None)),
-            init_error: None,
+            gate: EngineGate::default(),
             current: None,
             window_height: 0.0,
             last_rect: (0.0, 0.0, 0.0, 0.0),
@@ -1011,6 +1030,10 @@ impl CefBackend {
             last_url: HashMap::new(),
             autotest_url: std::env::var("DOZER_CEF_AUTOTEST_URL").ok(),
             autotest_user_input: std::env::var_os("DOZER_CEF_AUTOTEST_USER_INPUT").is_some(),
+            autotest_retry_file: std::env::var_os("DOZER_CEF_AUTOTEST_RETRY_FILE")
+                .map(PathBuf::from),
+            autotest_clear_file: std::env::var_os("DOZER_CEF_AUTOTEST_CLEAR_FILE")
+                .map(PathBuf::from),
             autotest_user_input_delay: std::env::var("DOZER_CEF_AUTOTEST_USER_INPUT")
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
@@ -1056,6 +1079,9 @@ impl CefBackend {
             next_snapshot: 0,
             create_failures: HashMap::new(),
             closing: HashSet::new(),
+            clear_waiting: HashSet::new(),
+            clear_results: HashMap::new(),
+            visited_origins: HashMap::new(),
             shutting_down: false,
             detached: HashSet::new(),
             visible: HashSet::new(),
@@ -1070,6 +1096,33 @@ impl CefBackend {
         rect: (f32, f32, f32, f32),
         scale: f64,
     ) -> Result<(), String> {
+        if let Some(file) = &self.autotest_retry_file
+            && file.exists()
+            && std::fs::remove_file(file).is_ok()
+        {
+            dozer_core::log_info!(super::LOG, "CEF autotest: retry requested via file");
+            self.retry_engine();
+        }
+        if let Some(file) = &self.autotest_clear_file
+            && let Ok(text) = std::fs::read_to_string(file)
+            && std::fs::remove_file(file).is_ok()
+        {
+            let scope = match text.trim() {
+                "global" => Some(browser_use::v2::Scope::Global),
+                project => browser_use::v2::ProjectKey::new(project)
+                    .ok()
+                    .map(|project| browser_use::v2::Scope::Project { project }),
+            };
+            match scope.map(|scope| self.clear_scope_storage(&scope)) {
+                Some(Ok(())) => dozer_core::log_info!(super::LOG, "CEF autotest: clear ok"),
+                Some(Err((class, message))) => dozer_core::log_error!(
+                    super::LOG,
+                    "CEF autotest: clear failed: {} {message}",
+                    class.code()
+                ),
+                None => dozer_core::log_error!(super::LOG, "CEF autotest: bad clear scope"),
+            }
+        }
         let scale_factor = window.scale_factor();
         let logical = window.inner_size().to_logical::<f32>(scale_factor);
         let height_changed = self.window_height != logical.height;
@@ -1081,11 +1134,8 @@ impl CefBackend {
         if self.runtime.is_none() && specs.is_empty() {
             return Ok(());
         }
-        if self.runtime.is_none() && self.init_error.is_none() {
-            if let Err(error) = self.initialize() {
-                self.init_error = Some(error.clone());
-                dozer_core::log_error!(super::LOG, "CEF 初始化失败: {error}");
-            }
+        if self.runtime.is_none() && self.gate.may_initialize() {
+            self.try_initialize();
         }
         // Create at most one target per frame: CEF creation is serialized and the
         // harness must keep mapping deterministic until multi-create is verified.
@@ -1263,9 +1313,61 @@ impl CefBackend {
         Ok(())
     }
 
-    fn initialize(&mut self) -> Result<(), String> {
-        let helper = helper_path()?;
+    /// Run `initialize`, record the outcome in the gate and tell the panel.
+    fn try_initialize(&mut self) {
+        match self.initialize() {
+            Ok(()) => {
+                if let Some(status) = self.gate.record_ready() {
+                    dozer_core::log_info!(super::LOG, "CEF 初始化成功(重试后恢复可用)");
+                    self.announce(status);
+                }
+            }
+            Err(error) => {
+                dozer_core::log_error!(super::LOG, "CEF 初始化失败: {error}");
+                let status = self.gate.record_failure(error);
+                self.announce(status);
+            }
+        }
+    }
+
+    fn announce(&self, status: CefEngineStatus) {
+        let _ = self.proxy.send_event(Message::BrowserEngineStatus(status));
+    }
+
+    /// The panel's "Retry". At most one rebuild per recorded failure: with no
+    /// recorded failure (healthy, or a retry already consumed it) this is a
+    /// no-op returning `false`. Initializes right away rather than waiting for
+    /// the next `sync`, which is skipped while the panel has no tab.
+    pub fn retry_engine(&mut self) -> bool {
+        if self.runtime.is_some() || !self.gate.retry() {
+            return false;
+        }
+        dozer_core::log_info!(super::LOG, "CEF 引擎重试");
+        self.try_initialize();
+        true
+    }
+
+    fn initialize(&mut self) -> Result<(), InitError> {
+        let helper = helper_path().map_err(InitError::HelperMissing)?;
+        let exe =
+            std::env::current_exe().map_err(|error| InitError::StartFailed(error.to_string()))?;
+        framework_path_check(&exe)?;
         let data_root = dozer_core::paths::state_dir();
+        // Before CEF touches the profile root: refuse a profile a newer Dozer owns.
+        let profiles_root = data_root.join("browser/cef/profiles");
+        match check_profile_root(&profiles_root, RUNNING_CEF_VERSION) {
+            ProfileCheck::IncompatibleNewer { found_format } => {
+                return Err(InitError::ProfileNewer { found_format });
+            }
+            ProfileCheck::Corrupt(reason) => return Err(InitError::ProfileCorrupt(reason)),
+            ProfileCheck::UpgradedFrom(previous) => {
+                dozer_core::log_info!(
+                    super::LOG,
+                    "浏览器 profile 由 CEF {previous} 升级到 {RUNNING_CEF_VERSION}(旧标记已备份为 {PROFILE_MARKER}.bak)"
+                );
+            }
+            ProfileCheck::Fresh | ProfileCheck::Compatible => {}
+        }
         let framework = std::env::var("DOZER_CEF_FRAMEWORK").ok().map(PathBuf::from);
         let scheduler = {
             let pump = self.pump.clone();
@@ -1291,7 +1393,7 @@ impl CefBackend {
             scheduler,
             navigation_policy: None,
         })
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| InitError::StartFailed(error.to_string()))?;
         self.runtime = Some(runtime);
         Ok(())
     }
@@ -1832,6 +1934,10 @@ impl CefBackend {
     }
 
     fn route_devtools(&mut self, result: &bytehost_browser_cef::runtime::DevToolsResult) {
+        if self.clear_waiting.remove(&result.id) {
+            self.clear_results.insert(result.id, result.body.clone());
+            return;
+        }
         if result.method.as_deref() == Some("Runtime.evaluate")
             && let Some((key, deadline)) = self.pending_auth_probe.remove(&result.id)
         {
@@ -2188,6 +2294,49 @@ impl CefBackend {
             }
             _ => {}
         }
+    }
+
+    /// Wipe ALL site data of one scope (cookies, localStorage, IndexedDB, caches, ...).
+    /// A human action: it is deliberately NOT reachable from `run_v2`/MCP (an agent must not be
+    /// able to log the user out); the panel UI (P1 Task 5) is the only caller.
+    ///
+    /// Mechanism (measured 2026-12-05, see `scripts/cef/run-clear-scope-acceptance.py`):
+    /// CEF 156 exposes no "clear site data" API and `bytehost-browser-cef` keeps each scope's
+    /// `RequestContext` private for the whole run, so deleting `profiles/project-<key>` while
+    /// it is open would corrupt live SQLite files and be recreated from memory. We therefore
+    /// go through the DevTools of one live target of the scope (`Network.clearBrowserCookies`,
+    /// `Network.clearBrowserCache`, `Storage.clearDataForOrigin(all)` per origin), which acts on
+    /// the target's own storage partition only. `Storage.clearDataForOrigin` has no wildcard
+    /// (`"*"` is rejected as an invalid URL), so origins are the union of the scope's open
+    /// pages, every origin the scope loaded this run and `http(s)://<domain>` of every cookie
+    /// (`Network.getAllCookies`). KNOWN GAP: cookie-less localStorage/IndexedDB of a site that
+    /// was neither open, nor visited this run, nor left a cookie is not found; closing it needs
+    /// a bytehost API to drop a scope's context and delete its directory.
+    ///
+    /// Order differs from the plan on purpose: the only conduit to the profile is a live
+    /// target, so targets close AFTER the wipe, and pages are first sent to `about:blank` so
+    /// no script re-writes storage between wipe and close: (1) cancel the scope's pending
+    /// agent operations (they fail with `target_unavailable`), mark its targets closing so new
+    /// operations cannot resolve them, (2) blank the pages, (3) wipe, (4) close the targets
+    /// (panel tabs recreate them against the empty profile), (5) drop snapshots/documents so
+    /// old refs go stale. Other scopes are never touched. Blocks the UI thread up to ~15 s.
+    #[allow(dead_code)] // Called by the scope badge menu (P1 Task 5) and the autotest hook.
+    pub fn clear_scope_storage(
+        &mut self,
+        scope: &browser_use::v2::Scope,
+    ) -> Result<(), (browser_use::v2::ErrorClassV2, String)> {
+        use browser_use::v2::ErrorClassV2;
+        let Some(context) = context_for_scope(scope) else {
+            return Err((ErrorClassV2::InvalidParams, "Invalid project scope".into()));
+        };
+        if self.runtime.is_none() {
+            return Err((
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized".into(),
+            ));
+        }
+        let keys = keys_in_context(&self.targets, context);
+        run_clear_sequence(self, context, &keys)
     }
 
     pub fn nav(&mut self, tab: usize, action: browser::NavAction) {
@@ -3985,7 +4134,7 @@ impl CefBackend {
         let candidates: Vec<(TargetKey, TargetIdentity)> = self
             .targets
             .iter()
-            .filter(|(key, _)| key.context == context)
+            .filter(|(key, _)| key.context == context && !self.closing.contains(key))
             .map(|(key, identity)| (*key, identity.clone()))
             .collect();
         let (key, identity) = match &request.target {
@@ -5819,6 +5968,544 @@ fn parent_view(window: &Window) -> Result<usize, String> {
     }
 }
 
+/// Profile format this build reads and writes. Bump only when the on-disk profile
+/// layout changes in a way an older build cannot use; a marker with a larger value
+/// is refused (see [`check_profile_root`]).
+const PROFILE_FORMAT: u32 = 1;
+/// CEF version this build runs (`scripts/cef/runtime-manifest.json` `cache_version`;
+/// a test keeps the two equal).
+const RUNNING_CEF_VERSION: &str = "156.0.30";
+/// Marker file name, a direct child of `<state>/browser/cef/profiles/`. It is a FILE next
+/// to the `system`/`global`/`project-*` directories, not a nested profile directory.
+const PROFILE_MARKER: &str = ".dozer-profile.json";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ProfileMarker {
+    format: u32,
+    cef_version: String,
+    written_by: String,
+}
+
+/// Result of inspecting the profiles root before CEF starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ProfileCheck {
+    /// No marker: first run, or a profile from a build that predates markers.
+    Fresh,
+    Compatible,
+    /// Same format, different CEF version; carries the previous `cef_version`.
+    UpgradedFrom(String),
+    /// Marker `format` is greater than [`PROFILE_FORMAT`]: nothing was written.
+    IncompatibleNewer {
+        found_format: u32,
+    },
+    /// Marker exists but is not valid JSON of the expected shape: nothing was written.
+    Corrupt(String),
+}
+
+/// Inspect (and, when safe, update) the profile format marker in `profiles_root`.
+///
+/// `Fresh` writes the marker. `Compatible`/`UpgradedFrom` rewrite it with the running CEF
+/// and Dozer version, after copying the previous marker to `<marker>.bak`.
+/// `IncompatibleNewer` and `Corrupt` never write: an old build must not stamp over (and
+/// thereby bless) a profile a newer one owns, and a damaged marker is evidence to keep.
+/// A marker write failure is logged, not fatal: browsing works, only the upgrade/rollback
+/// guard is missing for this run.
+fn check_profile_root(profiles_root: &std::path::Path, running_cef: &str) -> ProfileCheck {
+    let marker_path = profiles_root.join(PROFILE_MARKER);
+    let existing = match std::fs::read_to_string(&marker_path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return ProfileCheck::Corrupt(error.to_string()),
+    };
+    let current = ProfileMarker {
+        format: PROFILE_FORMAT,
+        cef_version: running_cef.to_owned(),
+        written_by: env!("CARGO_PKG_VERSION").to_owned(),
+    };
+    let outcome = match existing {
+        None => ProfileCheck::Fresh,
+        Some(text) => match serde_json::from_str::<ProfileMarker>(&text) {
+            Err(error) => return ProfileCheck::Corrupt(error.to_string()),
+            Ok(found) if found.format > PROFILE_FORMAT => {
+                return ProfileCheck::IncompatibleNewer {
+                    found_format: found.format,
+                };
+            }
+            Ok(found) if found.cef_version == running_cef => ProfileCheck::Compatible,
+            Ok(found) => ProfileCheck::UpgradedFrom(found.cef_version),
+        },
+    };
+    if let Err(error) = write_profile_marker(
+        profiles_root,
+        &marker_path,
+        &current,
+        !matches!(outcome, ProfileCheck::Fresh),
+    ) {
+        dozer_core::log_warn!(
+            super::LOG,
+            "无法写入浏览器 profile 标记 {}: {error}",
+            marker_path.display()
+        );
+    }
+    outcome
+}
+
+fn write_profile_marker(
+    profiles_root: &std::path::Path,
+    marker_path: &std::path::Path,
+    marker: &ProfileMarker,
+    back_up_previous: bool,
+) -> std::io::Result<()> {
+    std::fs::create_dir_all(profiles_root)?;
+    if back_up_previous {
+        std::fs::copy(
+            marker_path,
+            profiles_root.join(format!("{PROFILE_MARKER}.bak")),
+        )?;
+    }
+    let tmp = profiles_root.join(format!("{PROFILE_MARKER}.tmp"));
+    std::fs::write(
+        &tmp,
+        serde_json::to_vec_pretty(marker).map_err(std::io::Error::other)?,
+    )?;
+    std::fs::rename(&tmp, marker_path)
+}
+
+/// Framework binary path relative to `Contents/Frameworks`, as cef-rs'
+/// `LibraryLoader` joins it.
+const FRAMEWORK_RELATIVE_PATH: &str =
+    "Chromium Embedded Framework.framework/Chromium Embedded Framework";
+
+/// Why CEF cannot be started. Surfaced as the init error string, so the
+/// panel can show it instead of the process aborting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InitError {
+    FrameworkMissing {
+        path: PathBuf,
+    },
+    FrameworkUnreadable {
+        path: PathBuf,
+        reason: String,
+    },
+    HelperMissing(String),
+    /// The profile marker says a newer Dozer wrote this profile.
+    ProfileNewer {
+        found_format: u32,
+    },
+    /// The profile marker exists but cannot be parsed; it is left untouched.
+    ProfileCorrupt(String),
+    /// `CefRuntime::initialize` (or `current_exe`) failed for another reason.
+    StartFailed(String),
+}
+
+impl InitError {
+    /// `dozer.web` locale key the panel shows for this failure.
+    fn reason_key(&self) -> &'static str {
+        match self {
+            Self::FrameworkMissing { .. } => "engine.framework_missing",
+            Self::FrameworkUnreadable { .. } => "engine.framework_unreadable",
+            Self::HelperMissing(_) => "engine.helper_missing",
+            Self::ProfileNewer { .. } => "engine.profile_newer",
+            Self::ProfileCorrupt(_) => "engine.profile_corrupt",
+            Self::StartFailed(_) => "engine.init_failed",
+        }
+    }
+}
+
+/// Engine availability as reported to the panel (via `Message::BrowserEngineStatus`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CefEngineStatus {
+    Ready,
+    Unavailable {
+        reason_key: &'static str,
+        detail: String,
+    },
+}
+
+/// Init-failure bookkeeping. A failed init is sticky (no per-frame retry loop)
+/// until `retry`, which clears it exactly once; a retry while healthy or while
+/// no failure is recorded is refused, so two clicks cannot build two runtimes.
+#[derive(Default)]
+struct EngineGate {
+    failure: Option<InitError>,
+    announced_unavailable: bool,
+}
+
+impl EngineGate {
+    fn may_initialize(&self) -> bool {
+        self.failure.is_none()
+    }
+
+    fn record_failure(&mut self, error: InitError) -> CefEngineStatus {
+        let status = CefEngineStatus::Unavailable {
+            reason_key: error.reason_key(),
+            detail: error.to_string(),
+        };
+        self.failure = Some(error);
+        self.announced_unavailable = true;
+        status
+    }
+
+    /// `Some(Ready)` only when the panel was previously told it is unavailable.
+    fn record_ready(&mut self) -> Option<CefEngineStatus> {
+        self.failure = None;
+        std::mem::take(&mut self.announced_unavailable).then_some(CefEngineStatus::Ready)
+    }
+
+    /// Clear the recorded failure so the next init attempt may run. `false`
+    /// when there is nothing to retry (already healthy / retry already taken).
+    fn retry(&mut self) -> bool {
+        self.failure.take().is_some()
+    }
+}
+
+impl std::fmt::Display for InitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FrameworkMissing { path } => write!(
+                f,
+                "CEF framework is missing at {}; build the app with DOZER_CEF=1 or reinstall",
+                path.display()
+            ),
+            Self::FrameworkUnreadable { path, reason } => write!(
+                f,
+                "CEF framework at {} is not readable: {reason}",
+                path.display()
+            ),
+            Self::HelperMissing(message) | Self::StartFailed(message) => f.write_str(message),
+            Self::ProfileNewer { found_format } => write!(
+                f,
+                "browser profile format {found_format} was written by a newer Dozer (this build supports {PROFILE_FORMAT}); \
+                 not writing to it. Update Dozer or restore the pre-upgrade profile backup"
+            ),
+            Self::ProfileCorrupt(reason) => write!(
+                f,
+                "browser profile marker is unreadable ({reason}); left untouched. \
+                 Restore the profile backup or remove {PROFILE_MARKER} to start fresh"
+            ),
+        }
+    }
+}
+
+/// Check the framework binary exists and is readable BEFORE calling
+/// `CefRuntime::initialize`. cef-rs' `LibraryLoader::new` does
+/// `canonicalize().unwrap()` on this exact path (exe parent joined with
+/// `../Frameworks/...`), so a missing framework otherwise panics and aborts
+/// the whole GUI (SIGABRT), which cannot be caught. The path is computed the
+/// same way the loader does so the two never disagree.
+fn framework_path_check(exe: &std::path::Path) -> Result<PathBuf, InitError> {
+    let candidate = exe
+        .parent()
+        .ok_or_else(|| InitError::FrameworkMissing {
+            path: exe.to_path_buf(),
+        })?
+        .join("../Frameworks")
+        .join(FRAMEWORK_RELATIVE_PATH);
+    let resolved = candidate
+        .canonicalize()
+        .map_err(|_| InitError::FrameworkMissing {
+            path: candidate.clone(),
+        })?;
+    match std::fs::File::open(&resolved) {
+        Ok(file) => match file.metadata() {
+            Ok(meta) if meta.is_file() => Ok(resolved),
+            _ => Err(InitError::FrameworkUnreadable {
+                path: resolved,
+                reason: "not a regular file".to_owned(),
+            }),
+        },
+        Err(error) => Err(InitError::FrameworkUnreadable {
+            path: resolved,
+            reason: error.to_string(),
+        }),
+    }
+}
+
+fn context_for_scope(scope: &browser_use::v2::Scope) -> Option<Context> {
+    match scope {
+        browser_use::v2::Scope::Project { project } => project
+            .as_str()
+            .strip_prefix('p')
+            .and_then(|id| id.parse::<i64>().ok())
+            .map(|project_id| Context {
+                project_id: Some(project_id),
+                home: false,
+            }),
+        browser_use::v2::Scope::Global => Some(Context {
+            project_id: None,
+            home: true,
+        }),
+    }
+}
+
+/// Targets of exactly one context, ordered by tab so the anchor choice is deterministic.
+fn keys_in_context(
+    targets: &HashMap<TargetKey, TargetIdentity>,
+    context: Context,
+) -> Vec<TargetKey> {
+    let mut keys: Vec<TargetKey> = targets
+        .keys()
+        .filter(|key| key.context == context)
+        .copied()
+        .collect();
+    keys.sort_by_key(|key| key.tab);
+    keys
+}
+
+/// `scheme://host[:port]` of an http(s) URL, the shape `Storage.clearDataForOrigin` takes.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let authority = authority.rsplit('@').next()?;
+    (!authority.is_empty()).then(|| format!("{scheme}://{authority}"))
+}
+
+/// Origins implied by one cookie `domain` (leading dot stripped; both schemes, since a cookie
+/// does not say which one stored the data).
+fn origins_for_cookie_domain(domain: &str) -> [String; 2] {
+    let host = domain.trim_start_matches('.');
+    [format!("https://{host}"), format!("http://{host}")]
+}
+
+/// The steps `clear_scope_storage` performs, behind a trait so the ORDER is unit-testable.
+trait ClearHost {
+    /// Fail the scope's pending operations and stop new ones from resolving its targets.
+    fn cancel_pending_and_mark_closing(&mut self, keys: &[TargetKey]);
+    /// Send every page to `about:blank` so no script writes storage during the wipe.
+    fn blank_pages(&mut self, keys: &[TargetKey]) -> Result<(), String>;
+    /// Wipe through the anchor target's DevTools; must verify the cookie jar is empty.
+    fn wipe(&mut self, context: Context, anchor: TargetKey) -> Result<(), String>;
+    fn close_targets(&mut self, keys: &[TargetKey]);
+    /// Drop documents/snapshots/frames so old refs cannot resolve.
+    fn invalidate_refs(&mut self, keys: &[TargetKey]);
+}
+
+fn run_clear_sequence<H: ClearHost>(
+    host: &mut H,
+    context: Context,
+    keys: &[TargetKey],
+) -> Result<(), (browser_use::v2::ErrorClassV2, String)> {
+    use browser_use::v2::ErrorClassV2;
+    let Some(anchor) = keys.first().copied() else {
+        return Err((
+            ErrorClassV2::TargetUnavailable,
+            "No browser target exists in this scope; open a tab in it first".into(),
+        ));
+    };
+    host.cancel_pending_and_mark_closing(keys);
+    let outcome = host
+        .blank_pages(keys)
+        .and_then(|()| host.wipe(context, anchor));
+    // Close and invalidate even when the wipe failed: the pages were already blanked and the
+    // scope's refs no longer describe anything.
+    host.close_targets(keys);
+    host.invalidate_refs(keys);
+    outcome.map_err(|message| (ErrorClassV2::Internal, message))
+}
+
+impl CefBackend {
+    /// Pump until every id has a reply (or `timeout`); returns replies in `ids` order.
+    fn clear_await(
+        &mut self,
+        ids: &[i32],
+        timeout: Duration,
+    ) -> Result<Vec<serde_json::Value>, String> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if ids.iter().all(|id| self.clear_results.contains_key(id)) {
+                return ids
+                    .iter()
+                    .map(|id| {
+                        let body = self.clear_results.remove(id).unwrap_or_default();
+                        let value: serde_json::Value =
+                            serde_json::from_str(&body).map_err(|error| error.to_string())?;
+                        match value.get("error") {
+                            Some(error) => Err(format!("DevTools error: {error}")),
+                            None => Ok(value["result"].clone()),
+                        }
+                    })
+                    .collect();
+            }
+            if Instant::now() >= deadline {
+                for id in ids {
+                    self.clear_waiting.remove(id);
+                    self.clear_results.remove(id);
+                    if let Some(runtime) = &self.runtime {
+                        runtime.cancel_devtools(*id);
+                    }
+                }
+                return Err("timed out waiting for the browser".into());
+            }
+            self.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn clear_send(
+        &mut self,
+        key: TargetKey,
+        method: &str,
+        params: Option<serde_json::Value>,
+    ) -> Result<i32, String> {
+        let identity = self
+            .targets
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| "target is gone".to_owned())?;
+        let runtime = self
+            .runtime
+            .as_ref()
+            .ok_or("CEF runtime is not initialized")?;
+        let id = runtime
+            .send_devtools(&identity.target, method, params.as_ref())
+            .map_err(|error| error.to_string())?;
+        self.clear_waiting.insert(id);
+        Ok(id)
+    }
+
+    fn clear_cookie_domains(&mut self, anchor: TargetKey) -> Result<Vec<String>, String> {
+        let id = self.clear_send(anchor, "Network.getAllCookies", None)?;
+        let reply = self.clear_await(&[id], Duration::from_secs(5))?;
+        Ok(reply[0]["cookies"]
+            .as_array()
+            .map(|cookies| {
+                cookies
+                    .iter()
+                    .filter_map(|cookie| cookie["domain"].as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+}
+
+impl ClearHost for CefBackend {
+    fn cancel_pending_and_mark_closing(&mut self, keys: &[TargetKey]) {
+        for key in keys {
+            self.closing.insert(*key);
+            self.cancel_pending(*key);
+            // Waits and drags live in their own tables (`timed.rs`): without this an in-flight
+            // `browser_v2_wait` would run to its own deadline against the dying page.
+            self.cancel_timed(
+                *key,
+                browser_use::v2::ErrorClassV2::Cancelled,
+                "The scope's site data is being cleared",
+                true,
+            );
+            self.takeover.remove(key);
+            self.auth_challenges.remove(key);
+        }
+    }
+
+    fn blank_pages(&mut self, keys: &[TargetKey]) -> Result<(), String> {
+        let mut ids = Vec::new();
+        for key in keys {
+            ids.push(self.clear_send(
+                *key,
+                "Page.navigate",
+                Some(serde_json::json!({"url": "about:blank"})),
+            )?);
+        }
+        self.clear_await(&ids, Duration::from_secs(5)).map(|_| ())
+    }
+
+    fn wipe(&mut self, context: Context, anchor: TargetKey) -> Result<(), String> {
+        let mut origins: HashSet<String> = self
+            .visited_origins
+            .get(&context)
+            .cloned()
+            .unwrap_or_default();
+        // Open pages' origins were recorded when their navigation was acknowledged; the last
+        // URL covers a page that navigated but whose event is still queued.
+        for key in keys_in_context(&self.targets, context) {
+            if let Some(origin) = self.last_url.get(&key).and_then(|url| origin_of(url)) {
+                origins.insert(origin);
+            }
+        }
+        for domain in self.clear_cookie_domains(anchor)? {
+            origins.extend(origins_for_cookie_domain(&domain));
+        }
+        let mut ids = vec![
+            self.clear_send(anchor, "Network.clearBrowserCookies", None)?,
+            self.clear_send(anchor, "Network.clearBrowserCache", None)?,
+        ];
+        let mut sorted: Vec<String> = origins.into_iter().collect();
+        sorted.sort();
+        for origin in &sorted {
+            ids.push(self.clear_send(
+                anchor,
+                "Storage.clearDataForOrigin",
+                Some(serde_json::json!({"origin": origin, "storageTypes": "all"})),
+            )?);
+        }
+        // An origin that is not a valid URL (e.g. a bare IP cookie domain with a port we do not
+        // know) answers with a DevTools error; that is not a failed wipe, the jar check below is.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for id in ids {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if let Err(error) = self.clear_await(&[id], remaining.max(Duration::from_millis(50)))
+                && error.starts_with("timed out")
+            {
+                return Err(error);
+            }
+        }
+        let left = self.clear_cookie_domains(anchor)?;
+        if left.is_empty() {
+            dozer_core::log_info!(
+                super::LOG,
+                "CEF scope storage cleared: context={context:?} origins={}",
+                sorted.len()
+            );
+            Ok(())
+        } else {
+            Err(format!("{} cookies survived the wipe", left.len()))
+        }
+    }
+
+    fn close_targets(&mut self, keys: &[TargetKey]) {
+        // Same teardown as `reconcile_tabs`/`shutdown`: detaching the native view is what makes
+        // CEF close the browser (calling `close_target` on a view-hosted browser is not used
+        // anywhere else and may take the host-window close path). Drain an autorelease pool per
+        // pass or AppKit never deallocs the view and `OnBeforeClose` does not arrive.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let pass = |this: &mut Self| {
+                this.poll();
+                for key in keys {
+                    if this.targets.contains_key(key) {
+                        this.detach_surface(key);
+                    }
+                }
+                this.poll();
+            };
+            #[cfg(target_os = "macos")]
+            objc2::rc::autoreleasepool(|_| pass(self));
+            #[cfg(not(target_os = "macos"))]
+            pass(self);
+            if !keys.iter().any(|key| self.targets.contains_key(key)) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                dozer_core::log_error!(super::LOG, "CEF clear: targets did not close in time");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn invalidate_refs(&mut self, keys: &[TargetKey]) {
+        for key in keys {
+            self.documents.remove(key);
+            self.last_snapshot.remove(key);
+            self.frame_contexts.remove(key);
+            self.frame_offsets.remove(key);
+            self.last_url.remove(key);
+        }
+    }
+}
+
 fn helper_path() -> Result<PathBuf, String> {
     if let Ok(path) = std::env::var("DOZER_CEF_HELPER") {
         let path = PathBuf::from(path);
@@ -6585,6 +7272,379 @@ mod tests {
     use bytehost_browser_cef::core::{
         BrowserSessionId, ProviderVersion, TargetGeneration, TargetId,
     };
+
+    fn fake_exe(root: &std::path::Path) -> PathBuf {
+        let macos = root.join("Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        macos.join("dozer")
+    }
+
+    #[test]
+    fn missing_framework_is_refused_before_the_loader_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_exe(dir.path());
+        let error = framework_path_check(&exe).unwrap_err();
+        assert!(matches!(error, InitError::FrameworkMissing { .. }));
+        let text = error.to_string();
+        assert!(text.contains("Chromium Embedded Framework"), "{text}");
+        assert!(text.contains("DOZER_CEF=1"), "{text}");
+    }
+
+    #[test]
+    fn present_framework_passes_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_exe(dir.path());
+        let binary = dir
+            .path()
+            .join("Contents/Frameworks")
+            .join(FRAMEWORK_RELATIVE_PATH);
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, b"x").unwrap();
+        assert!(framework_path_check(&exe).is_ok());
+    }
+
+    #[test]
+    fn framework_directory_without_binary_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_exe(dir.path());
+        std::fs::create_dir_all(
+            dir.path()
+                .join("Contents/Frameworks/Chromium Embedded Framework.framework"),
+        )
+        .unwrap();
+        assert!(framework_path_check(&exe).is_err());
+    }
+
+    #[test]
+    fn framework_path_check_works_through_a_symlinked_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_exe(dir.path());
+        std::fs::write(&exe, b"x").unwrap();
+        let link_dir = tempfile::tempdir().unwrap();
+        let link = link_dir.path().join("dozer");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        // The loader resolves relative to the exe's parent as given (it does
+        // not follow the exe symlink), so a symlink elsewhere has no
+        // Frameworks sibling and must be refused rather than abort.
+        assert!(framework_path_check(&link).is_err());
+    }
+
+    fn marker_json(format: u32, cef: &str) -> String {
+        format!(r#"{{"format":{format},"cef_version":"{cef}","written_by":"0.0.1"}}"#)
+    }
+
+    #[test]
+    fn profile_fresh_root_writes_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("profiles");
+        assert_eq!(check_profile_root(&root, "156.0.30"), ProfileCheck::Fresh);
+        let written: ProfileMarker =
+            serde_json::from_str(&std::fs::read_to_string(root.join(PROFILE_MARKER)).unwrap())
+                .unwrap();
+        assert_eq!(written.format, PROFILE_FORMAT);
+        assert_eq!(written.cef_version, "156.0.30");
+        assert_eq!(written.written_by, env!("CARGO_PKG_VERSION"));
+        assert!(!root.join(format!("{PROFILE_MARKER}.bak")).exists());
+    }
+
+    #[test]
+    fn profile_same_version_is_compatible() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        assert_eq!(check_profile_root(&root, "156.0.30"), ProfileCheck::Fresh);
+        assert_eq!(
+            check_profile_root(&root, "156.0.30"),
+            ProfileCheck::Compatible
+        );
+    }
+
+    #[test]
+    fn profile_older_cef_version_is_upgraded_and_backed_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let old = marker_json(1, "154.0.34");
+        std::fs::write(root.join(PROFILE_MARKER), &old).unwrap();
+        assert_eq!(
+            check_profile_root(&root, "156.0.30"),
+            ProfileCheck::UpgradedFrom("154.0.34".into())
+        );
+        // The previous marker survives verbatim as the backup; the live one is updated.
+        assert_eq!(
+            std::fs::read_to_string(root.join(format!("{PROFILE_MARKER}.bak"))).unwrap(),
+            old
+        );
+        let now: ProfileMarker =
+            serde_json::from_str(&std::fs::read_to_string(root.join(PROFILE_MARKER)).unwrap())
+                .unwrap();
+        assert_eq!(now.cef_version, "156.0.30");
+        assert_eq!(
+            check_profile_root(&root, "156.0.30"),
+            ProfileCheck::Compatible
+        );
+    }
+
+    #[test]
+    fn profile_newer_format_is_refused_and_not_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let newer = marker_json(PROFILE_FORMAT + 1, "999.0.0");
+        std::fs::write(root.join(PROFILE_MARKER), &newer).unwrap();
+        assert_eq!(
+            check_profile_root(&root, "156.0.30"),
+            ProfileCheck::IncompatibleNewer {
+                found_format: PROFILE_FORMAT + 1
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join(PROFILE_MARKER)).unwrap(),
+            newer
+        );
+        assert!(!root.join(format!("{PROFILE_MARKER}.bak")).exists());
+    }
+
+    #[test]
+    fn profile_corrupt_marker_is_treated_as_incompatible_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        for garbage in ["not json", "{}", r#"{"format":"one"}"#, ""] {
+            std::fs::write(root.join(PROFILE_MARKER), garbage).unwrap();
+            assert!(matches!(
+                check_profile_root(&root, "156.0.30"),
+                ProfileCheck::Corrupt(_)
+            ));
+            assert_eq!(
+                std::fs::read_to_string(root.join(PROFILE_MARKER)).unwrap(),
+                garbage
+            );
+            assert!(!root.join(format!("{PROFILE_MARKER}.bak")).exists());
+        }
+    }
+
+    #[test]
+    fn profile_running_cef_version_matches_the_runtime_manifest() {
+        let manifest: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../scripts/cef/runtime-manifest.json"
+        ))
+        .unwrap();
+        assert_eq!(manifest["cache_version"], RUNNING_CEF_VERSION);
+    }
+
+    #[test]
+    fn profile_errors_map_to_their_own_keys() {
+        assert_eq!(
+            InitError::ProfileNewer { found_format: 2 }.reason_key(),
+            "engine.profile_newer"
+        );
+        assert_eq!(
+            InitError::ProfileCorrupt("x".into()).reason_key(),
+            "engine.profile_corrupt"
+        );
+        let text = InitError::ProfileNewer { found_format: 2 }.to_string();
+        assert!(text.contains("format 2"), "{text}");
+    }
+
+    #[derive(Default)]
+    struct FakeClearHost {
+        trail: Vec<&'static str>,
+        fail_wipe: bool,
+    }
+
+    impl ClearHost for FakeClearHost {
+        fn cancel_pending_and_mark_closing(&mut self, _: &[TargetKey]) {
+            self.trail.push("cancel");
+        }
+        fn blank_pages(&mut self, _: &[TargetKey]) -> Result<(), String> {
+            self.trail.push("blank");
+            Ok(())
+        }
+        fn wipe(&mut self, _: Context, _: TargetKey) -> Result<(), String> {
+            self.trail.push("wipe");
+            if self.fail_wipe {
+                Err("cookies survived".into())
+            } else {
+                Ok(())
+            }
+        }
+        fn close_targets(&mut self, _: &[TargetKey]) {
+            self.trail.push("close");
+        }
+        fn invalidate_refs(&mut self, _: &[TargetKey]) {
+            self.trail.push("invalidate");
+        }
+    }
+
+    fn project_context(id: i64) -> Context {
+        Context {
+            project_id: Some(id),
+            home: false,
+        }
+    }
+
+    fn key(context: Context, tab: usize) -> TargetKey {
+        TargetKey { context, tab }
+    }
+
+    #[test]
+    fn clear_scope_cancels_pending_then_closes_targets_then_clears() {
+        let context = project_context(1);
+        let mut host = FakeClearHost::default();
+        run_clear_sequence(&mut host, context, &[key(context, 1), key(context, 2)]).unwrap();
+        // Pending ops are cancelled first; the wipe runs on a still-live target and only then
+        // do the targets close and the refs drop.
+        assert_eq!(
+            host.trail,
+            ["cancel", "blank", "wipe", "close", "invalidate"]
+        );
+    }
+
+    #[test]
+    fn clear_scope_still_closes_and_invalidates_when_the_wipe_fails() {
+        let context = project_context(1);
+        let mut host = FakeClearHost {
+            fail_wipe: true,
+            ..FakeClearHost::default()
+        };
+        let error = run_clear_sequence(&mut host, context, &[key(context, 1)]).unwrap_err();
+        assert_eq!(error.0, browser_use::v2::ErrorClassV2::Internal);
+        assert_eq!(
+            host.trail,
+            ["cancel", "blank", "wipe", "close", "invalidate"]
+        );
+    }
+
+    #[test]
+    fn clear_scope_without_a_target_fails_before_touching_anything() {
+        let mut host = FakeClearHost::default();
+        let error = run_clear_sequence(&mut host, project_context(1), &[]).unwrap_err();
+        assert_eq!(error.0, browser_use::v2::ErrorClassV2::TargetUnavailable);
+        assert!(host.trail.is_empty());
+    }
+
+    #[test]
+    fn clear_scope_leaves_other_scopes_untouched() {
+        let one = project_context(1);
+        let two = project_context(2);
+        let home = Context {
+            project_id: None,
+            home: true,
+        };
+        let mut targets = HashMap::new();
+        for (context, tab) in [(one, 2), (one, 1), (two, 1), (home, 1)] {
+            targets.insert(
+                key(context, tab),
+                TargetIdentity::new(
+                    ProviderVersion::new("cef-test").unwrap(),
+                    ProfileScope::Global,
+                    BrowserSessionId::new("session").unwrap(),
+                    TargetId::new(format!("t-{}-{tab}", one == context)).unwrap(),
+                    TargetGeneration::new(1),
+                ),
+            );
+        }
+        // Only the scope's own targets are selected, in tab order.
+        assert_eq!(keys_in_context(&targets, one), [key(one, 1), key(one, 2)]);
+        assert_eq!(keys_in_context(&targets, two), [key(two, 1)]);
+        assert_eq!(keys_in_context(&targets, home), [key(home, 1)]);
+        assert_eq!(
+            context_for_scope(&browser_use::v2::Scope::Global),
+            Some(home)
+        );
+        assert_eq!(
+            context_for_scope(&browser_use::v2::Scope::Project {
+                project: browser_use::v2::ProjectKey::new("p2").unwrap()
+            }),
+            Some(two)
+        );
+    }
+
+    #[test]
+    fn clear_scope_origins_are_derived_from_urls_and_cookie_domains() {
+        assert_eq!(
+            origin_of("http://127.0.0.1:8080/a/b?c#d").as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+        assert_eq!(
+            origin_of("https://user@example.com/x").as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(origin_of("about:blank"), None);
+        assert_eq!(origin_of("file:///tmp/x"), None);
+        assert_eq!(
+            origins_for_cookie_domain(".example.com"),
+            ["https://example.com", "http://example.com"]
+        );
+    }
+
+    #[test]
+    fn init_failure_sets_unavailable_with_reason() {
+        let mut gate = EngineGate::default();
+        assert!(gate.may_initialize());
+        let status = gate.record_failure(InitError::FrameworkMissing {
+            path: PathBuf::from("/x/Chromium Embedded Framework"),
+        });
+        match status {
+            CefEngineStatus::Unavailable { reason_key, detail } => {
+                assert_eq!(reason_key, "engine.framework_missing");
+                assert!(
+                    detail.contains("/x/Chromium Embedded Framework"),
+                    "{detail}"
+                );
+            }
+            CefEngineStatus::Ready => panic!("a failure must not report Ready"),
+        }
+        // Sticky: no per-frame re-initialization until an explicit retry.
+        assert!(!gate.may_initialize());
+    }
+
+    #[test]
+    fn every_init_error_maps_to_a_distinct_localized_key() {
+        let keys: std::collections::HashSet<_> = [
+            InitError::FrameworkMissing {
+                path: PathBuf::new(),
+            },
+            InitError::FrameworkUnreadable {
+                path: PathBuf::new(),
+                reason: String::new(),
+            },
+            InitError::HelperMissing(String::new()),
+            InitError::ProfileNewer { found_format: 2 },
+            InitError::ProfileCorrupt(String::new()),
+            InitError::StartFailed(String::new()),
+        ]
+        .iter()
+        .map(InitError::reason_key)
+        .collect();
+        assert_eq!(keys.len(), 6);
+    }
+
+    #[test]
+    fn retry_during_retry_creates_one_runtime() {
+        let mut gate = EngineGate::default();
+        gate.record_failure(InitError::StartFailed("boom".into()));
+        // First click consumes the failure and is allowed to rebuild once...
+        assert!(gate.retry());
+        // ...a second click before the outcome is recorded is refused.
+        assert!(!gate.retry());
+        assert!(gate.may_initialize());
+    }
+
+    #[test]
+    fn retry_without_a_failure_is_refused() {
+        let mut gate = EngineGate::default();
+        assert!(!gate.retry());
+    }
+
+    #[test]
+    fn recovery_is_announced_only_after_an_announced_failure() {
+        let mut gate = EngineGate::default();
+        // Healthy first start: nothing to tell the panel.
+        assert_eq!(gate.record_ready(), None);
+        gate.record_failure(InitError::StartFailed("boom".into()));
+        assert!(gate.retry());
+        assert_eq!(gate.record_ready(), Some(CefEngineStatus::Ready));
+        // Not repeated.
+        assert_eq!(gate.record_ready(), None);
+    }
 
     #[test]
     fn failed_creation_waits_for_backoff_or_an_explicit_retry() {

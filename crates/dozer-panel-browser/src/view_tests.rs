@@ -1,7 +1,7 @@
 //! 视图构建测试:用一个测试用 `FakeDisplay` 实现 `BrowserDisplay`,断言各布局组合都能构建,
 //! 且收藏夹侧栏收起时根本不向宿主要分隔条。
 
-use crate::adapter::{BrowserDisplay, BrowserRegion, TabView, chrome_top_px};
+use crate::adapter::{BrowserAvailability, BrowserDisplay, BrowserRegion, TabView, chrome_top_px};
 use crate::view::view;
 use crate::{AgentState, State, Tabs};
 use dozer_model::{BookmarkInfo, BookmarkScope};
@@ -13,6 +13,7 @@ type Renderer = iced_renderer::Renderer;
 
 #[derive(Default)]
 struct FakeDisplay {
+    availability: BrowserAvailability,
     tab_calls: Cell<usize>,
     tab_divider_calls: Cell<usize>,
     bookmarks_divider_calls: Cell<usize>,
@@ -33,6 +34,10 @@ impl BrowserDisplay for FakeDisplay {
 
     fn line_height_factor(&self) -> f32 {
         1.2
+    }
+
+    fn availability(&self) -> BrowserAvailability {
+        self.availability.clone()
     }
 
     fn tab_divider<'a, M: 'a>(&self) -> Element<'a, M, Theme, Renderer> {
@@ -229,4 +234,81 @@ fn view_builds_for_every_agent_state() {
             false,
         );
     }
+}
+
+fn unavailable(retrying: bool) -> BrowserAvailability {
+    BrowserAvailability::Unavailable {
+        reason_key: "engine.framework_missing".into(),
+        detail: "/x/Frameworks".into(),
+        retrying,
+    }
+}
+
+#[test]
+fn unavailable_state_shows_retry_and_no_blank_content() {
+    use crate::view::unavailable_body;
+    // Ready keeps the transparent webview placeholder (no overlay).
+    assert!(unavailable_body(&BrowserAvailability::Ready, "en", 1.2).is_none());
+    // Unavailable always renders a body, with or without tabs, in every locale.
+    for locale in ["en", "zh-CN"] {
+        assert!(unavailable_body(&unavailable(false), locale, 1.2).is_some());
+        assert!(unavailable_body(&unavailable(true), locale, 1.2).is_some());
+    }
+    for tabs_empty in [false, true] {
+        let display = FakeDisplay {
+            availability: unavailable(false),
+            ..FakeDisplay::default()
+        };
+        let state = if tabs_empty {
+            State {
+                tabs: Tabs::default(),
+                ..State::default()
+            }
+        } else {
+            State::with_initial_url("https://a.com")
+        };
+        let _el: Element<'_, crate::Message, Theme, Renderer> = view(
+            &display,
+            &state,
+            None,
+            0.7,
+            Length::Fill,
+            Border::default(),
+            false,
+        );
+    }
+}
+
+#[test]
+fn every_reason_key_has_a_translation_in_both_locales() {
+    use crate::i18n::t;
+    for key in [
+        "engine.unavailable_title",
+        "engine.framework_missing",
+        "engine.framework_unreadable",
+        "engine.helper_missing",
+        "engine.profile_newer",
+        "engine.profile_corrupt",
+        "engine.init_failed",
+        "engine.retry",
+        "engine.retrying",
+    ] {
+        for locale in ["en", "zh-CN"] {
+            let text = t(key, "<<fallback>>", locale);
+            assert_ne!(text, "<<fallback>>", "{key} missing in {locale}");
+        }
+    }
+}
+
+#[test]
+fn retry_emits_retry_engine_once_per_click() {
+    use crate::Message;
+    use crate::view::retry_press;
+    assert!(matches!(
+        retry_press(&unavailable(false)),
+        Some(Message::RetryEngine)
+    ));
+    // Once a retry is in flight the button has no message: a second click cannot fire.
+    assert!(retry_press(&unavailable(true)).is_none());
+    assert!(retry_press(&BrowserAvailability::Ready).is_none());
 }

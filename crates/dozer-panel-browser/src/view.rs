@@ -2,7 +2,7 @@
 //! 经 [`BrowserDisplay`] 由宿主注入;图标按钮直接用 byteui 的统一 `icon_button_entry`。
 //! 文字全部用系统默认字体(不给地址栏等 UI 上等宽代码字体)。
 
-use crate::adapter::{BrowserDisplay, TabView, TextInputTarget};
+use crate::adapter::{BrowserAvailability, BrowserDisplay, TabView, TextInputTarget};
 use crate::find::{find_bar_bottom_pad, find_bar_height_px, find_field_id};
 use crate::i18n::t;
 use crate::state::{
@@ -574,7 +574,11 @@ pub fn view<'a>(
         ));
     }
 
-    let body: El<'a> = if state.tabs.tabs().is_empty() {
+    let availability = display.availability();
+    let body: El<'a> = if let Some(unavailable) = unavailable_body(&availability, locale, lh_factor)
+    {
+        unavailable
+    } else if state.tabs.tabs().is_empty() {
         container(lh(
             lh_factor,
             text(t(
@@ -628,6 +632,84 @@ pub fn view<'a>(
             ..container::Style::default()
         })
         .into()
+}
+
+/// 「重试」按钮按下时发的消息:不可用且没有重试在途才有;已在重试中返回 `None`(按钮置灰),
+/// 所以一次点击至多发出一条 `RetryEngine`。
+pub(crate) fn retry_press(availability: &BrowserAvailability) -> Option<Message> {
+    match availability {
+        BrowserAvailability::Unavailable {
+            retrying: false, ..
+        } => Some(Message::RetryEngine),
+        _ => None,
+    }
+}
+
+/// 引擎不可用时的内容区:标题 + 原因 + 细节 + 「重试」。`Ready` 返回 `None`。
+/// 占满内容区(不是空白占位),因为不可用时下面根本没有 webview。
+pub(crate) fn unavailable_body<'a>(
+    availability: &BrowserAvailability,
+    locale: &str,
+    lh_factor: f32,
+) -> Option<El<'a>> {
+    let BrowserAvailability::Unavailable {
+        reason_key, detail, ..
+    } = availability
+    else {
+        return None;
+    };
+    let colors = byteui::theme::color::current();
+    let retrying = retry_press(availability).is_none();
+    let button_label = if retrying {
+        t("engine.retrying", "Retrying…", locale)
+    } else {
+        t("engine.retry", "Retry", locale)
+    };
+    let mut retry = button(text(button_label).size(byteui::theme::font::body())).padding([4, 12]);
+    if let Some(message) = retry_press(availability) {
+        retry = retry.on_press(message);
+    }
+    let mut col = column![
+        lh(
+            lh_factor,
+            text(t(
+                "engine.unavailable_title",
+                "The browser engine is unavailable",
+                locale
+            ))
+            .size(byteui::theme::font::subtitle())
+            .color(colors.cream),
+        ),
+        lh(
+            lh_factor,
+            text(t(
+                reason_key,
+                "The browser engine could not be started.",
+                locale
+            ))
+            .size(byteui::theme::font::body())
+            .color(colors.dim),
+        ),
+    ]
+    .spacing(8)
+    .align_x(iced_widget::core::alignment::Horizontal::Center);
+    if !detail.is_empty() {
+        col = col.push(lh(
+            lh_factor,
+            text(detail.clone())
+                .size(byteui::theme::font::body())
+                .color(colors.dim),
+        ));
+    }
+    col = col.push(retry);
+    Some(
+        container(col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced_widget::core::alignment::Horizontal::Center)
+            .align_y(iced_widget::core::alignment::Vertical::Center)
+            .into(),
+    )
 }
 
 /// 地址栏"收藏夹"展开按钮:切换收藏夹侧栏。图标用 `FolderBookmark`,颜色
