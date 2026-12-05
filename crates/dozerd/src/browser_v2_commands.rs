@@ -135,6 +135,30 @@ impl BrowserV2Bus {
         doomed.len()
     }
 
+    /// Fail dispatched requests whose project has not been polled by the GUI
+    /// for `stale_after`. The request was handed to a GUI that has since gone
+    /// away, so its effect is unknown: it is reported as
+    /// `unknown_after_dispatch` and never redispatched.
+    pub fn reap_active(&self, stale_after: Duration) -> usize {
+        let mut state = self.0.lock().expect("browser v2 bus");
+        let now = Instant::now();
+        let doomed: Vec<i64> = state
+            .active
+            .keys()
+            .copied()
+            .filter(|project| {
+                state
+                    .last_polled
+                    .get(project)
+                    .is_none_or(|last| now.duration_since(*last) >= stale_after)
+            })
+            .collect();
+        for project in &doomed {
+            fail_active(&mut state, *project);
+        }
+        doomed.len()
+    }
+
     /// Hand the oldest non-expired request for this project to the GUI.
     pub fn take(&self, project_id: i64) -> Vec<BrowserRequestV2> {
         let mut state = self.0.lock().expect("browser v2 bus");
@@ -250,6 +274,29 @@ impl BrowserV2Bus {
             .retain(|pending| request_id(&pending.request) != id);
         state.active.retain(|_, (active, _)| active != id);
         dispatched
+    }
+}
+
+/// Terminate the dispatched request of `project` as `unknown_after_dispatch`.
+fn fail_active(state: &mut State, project: i64) {
+    let Some((id, request)) = state.active.remove(&project) else {
+        return;
+    };
+    let result = BrowserResultV2::failure(
+        &request,
+        OperationStateV2::Failed,
+        BrowserErrorV2::new(
+            ErrorClassV2::UnknownAfterDispatch,
+            "The request was dispatched but the browser GUI went away; the result is unknown and the request will not be replayed",
+        ),
+    );
+    if let Some(tx) = state.waiters.remove(&id) {
+        let _ = tx.send(result.clone());
+    }
+    state.completed.retain(|(done, _, _)| done != &id);
+    state.completed.push_front((id, project, result));
+    while state.completed.len() > COMPLETED_LIMIT {
+        state.completed.pop_back();
     }
 }
 
@@ -498,5 +545,59 @@ mod tests {
         let _rx = bus.enqueue(request("a", now_ms() + 50), 1).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(120));
         assert!(bus.take(1).is_empty());
+    }
+
+    #[test]
+    fn active_request_of_a_dead_gui_fails_as_unknown_after_dispatch() {
+        let bus = BrowserV2Bus::default();
+        let rx = bus.enqueue(request("a", now_ms() + 60_000), 1).unwrap();
+        let Enqueue::Wait(mut rx) = rx else {
+            panic!("expected wait")
+        };
+        assert_eq!(bus.take(1).len(), 1);
+        assert_eq!(bus.reap_active(Duration::ZERO), 1);
+        let waited = rx.try_recv().expect("waiter is notified");
+        assert_eq!(
+            waited.error.expect("error").class,
+            ErrorClassV2::UnknownAfterDispatch
+        );
+        let queried = bus.query(1, "a").expect("terminal result");
+        assert_eq!(
+            queried.error.expect("error").class,
+            ErrorClassV2::UnknownAfterDispatch
+        );
+        // The active slot is free again for the same project.
+        let _ = bus.enqueue(request("b", now_ms() + 60_000), 1).unwrap();
+        assert_eq!(bus.take(1).len(), 1);
+    }
+
+    #[test]
+    fn active_request_of_a_polling_gui_is_not_reaped() {
+        let bus = BrowserV2Bus::default();
+        let _rx = bus.enqueue(request("a", now_ms() + 60_000), 1).unwrap();
+        assert_eq!(bus.take(1).len(), 1);
+        assert_eq!(bus.reap_active(Duration::from_secs(5)), 0);
+    }
+
+    #[test]
+    fn reaped_active_request_is_not_redispatched() {
+        let bus = BrowserV2Bus::default();
+        let _rx = bus.enqueue(request("a", now_ms() + 60_000), 1).unwrap();
+        assert_eq!(bus.take(1).len(), 1);
+        assert_eq!(bus.reap_active(Duration::ZERO), 1);
+        assert!(bus.take(1).is_empty());
+    }
+
+    #[test]
+    fn late_report_after_active_reap_is_rejected() {
+        let bus = BrowserV2Bus::default();
+        let _rx = bus.enqueue(request("a", now_ms() + 60_000), 1).unwrap();
+        assert_eq!(bus.take(1).len(), 1);
+        assert_eq!(bus.reap_active(Duration::ZERO), 1);
+        assert!(!bus.report(result("a")));
+        assert_eq!(
+            bus.query(1, "a").unwrap().error.expect("error").class,
+            ErrorClassV2::UnknownAfterDispatch
+        );
     }
 }

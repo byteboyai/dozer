@@ -542,6 +542,15 @@ pub async fn serve_with_startup(
                     std::time::Duration::from_secs(2),
                     std::time::Duration::from_millis(1500),
                 );
+                // Already dispatched work of a vanished GUI: result unknown,
+                // never replayed.
+                let reaped = bus.reap_active(std::time::Duration::from_secs(2));
+                if reaped > 0 {
+                    dozer_core::log_warn!(
+                        LOG,
+                        "browser v2: {reaped} dispatched request(s) failed as unknown_after_dispatch (GUI stopped polling)"
+                    );
+                }
             }
         });
     }
