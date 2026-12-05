@@ -159,7 +159,7 @@ def main():
     try:
         env.run.launch(extra_env={"DOZER_CEF_AUTOTEST_USER_INPUT_FILE": str(state / "user-input.trigger")})
         env.gui = env.run.gui
-        scenario(env, state, base, secure)
+        scenario(env, state, base, secure, args.drag_attempts)
     finally:
         env.dispose()
         http.shutdown()
@@ -178,7 +178,7 @@ def main():
     sys.exit(0 if passed == total else 1)
 
 
-def scenario(env, state, base, secure):
+def scenario(env, state, base, secure, args_attempts=30):
     try:
         mcp = env.run.open_mcp(timeout=90)
     except Exception as error:
@@ -254,7 +254,8 @@ def scenario(env, state, base, secure):
     observe_target(state, target)
 
     # ---- drag under input -----------------------------------------------------------------
-    drag_under_input(state, target, mcp, attempts=int(os.environ.get("DRAG_ATTEMPTS", "30")))
+    drag_under_input(state, target, mcp, attempts=args_attempts)
+    observe_target(state, target)  # the last attempt may have left the page in takeover
 
     # ---- certificate error -> awaiting_user -------------------------------------------------
     env.navigate(mcp, 0, f"{secure}/", "Your connection is not private", timeout=25)
