@@ -29,7 +29,7 @@ Gate：**G1、G2、G3、G4 均未通过。**
 | T4 CEF 面板 | 可用，G2 未过 | IME/Edit/焦点/wry 同窗/保活/退出矩阵、故障重试 UI → P1 |
 | T5 自动化 | P2 已落地（真机 103/103，12-05） | 仅剩 OOPIF，被 CEF 阻塞（156.0.30，未发现修复记录） |
 | T6 截图/诊断 | B07–B10 各有真机验收 | 真实站点、面板 UI、原生选择器等尾项 → P4 |
-| T7 MCP/broker | 大半；条件等待已由 P2 落地 | 已派发请求回收、GUI lease、接管硬件输入验证（含 wait/drag 被接管取消的真机项，目前仅单测）→ P3 |
+| T7 MCP/broker | 大半；条件等待已由 P2 落地 | P3 已合并：已派发回收、GUI lease、合成事件接管 wait/drag 真机 14/14、broker 真机 16/16（检查 1 后台项目路由未测）。剩：真实硬件输入接管清单、权限提示/文件选择器（需 bytehost 改动，→ P4） |
 | T8 端到端 | 矩阵已建，G3 未过 | B01–B12 逐行闭合、故障流程、真实站点 → P4 |
 | T9 随包发布 | P5 脚本部分完成（bundle 校验 45/0、重定位 11/11、更新流程文档） | 升级/回滚的 profile 版本标记（P5 任务 4）、强制离线、缺 Framework 崩溃缺陷；公证永久阻塞 |
 | T10 收口 | 未做 | 全量门禁、Digger CEF-free、资源对照、A01–A10 填表 → P6 |
@@ -42,12 +42,12 @@ Gate：**G1、G2、G3、G4 均未通过。**
 |---|---|---|---|---|
 | P1 | [G1/G2 人工验收与 Profile 收口](2026-12-05-cef-p1-g1-g2-acceptance-and-profile.md) | G1、G2；A01 GUI 部分、A03、A09 提示/清理 | 无 | 任务 1 脚本、任务 2 清单、任务 3（不可用状态与重试）、任务 4（scope 清理，仅宿主侧）已合并；**待用户在桌面运行 linked 模式与人工清单，并目视确认不可用页**；任务 5（scope 徽标与迁移说明条）已合并，**需目视**；任务 6（出口回填）待人工验收后做 |
 | P2 | [Browser Use 自动化补齐](2026-12-05-cef-p2-browser-use-automation.md) | B02–B06 全部有真机证据；A04 | 无 | **已完成并合并**（103/103，`git_dirty=false`，OOPIF 除外） |
-| P3 | [broker 收尾与用户接管](2026-12-05-cef-p3-broker-and-takeover.md) | A06、A07 | P2 的条件等待 | **已写，未执行**（6 个任务；硬件输入接管需用户在桌面前） |
+| P3 | [broker 收尾与用户接管](2026-12-05-cef-p3-broker-and-takeover.md) | A06、A07 | P2 的条件等待 | 任务 1–5 已合并，任务 6 回填：**A06 部分**（硬件接管清单未做）、**A07 部分**（检查 2–4 绿，检查 1 后台项目路由未测） |
 | P4 | B07–B10 尾项与 T8 闭环 | G3；A05 | P1、P2、P3 | **未写**（见归档 T6/T8） |
 | P5 | [随包 Release、升级回滚与资源基线](2026-12-05-cef-p5-release-packaging.md) | G4（按 A18 口径）；A08、A10 对照表 | P1（缺资源时的可读故障 UI） | 任务 1–6 已合并（任务 4 profile 版本标记已落地，回滚需恢复升级前 profile 备份）；G4 未勾 |
 | P6 | T10 收口与 Digger CEF-free | A02、A10；迁移整体收口 | P4、P5 | **未写**（见归档 T10） |
 
-后续待办（来自 P2/P5 的发现）：①缺 CEF Framework 的 SIGABRT 已修（a7df80e0）；②P1 任务 5 仍改 `cef.rs`，与后续任务串行；⑤scope 清理缺口：本次运行未打开、无 cookie 的站点 localStorage/IndexedDB 清不到，需 bytehost 提供销毁 scope context 的接口；③WebKit 对照包空闲 CPU 需重测（辅助进程归因不干净）；④CEF 更新评估（156.0.33/158.0.7）按 `docs/cef-update-process.md` 做。
+后续待办（来自 P2/P3/P5 的发现；P3：GUI 启动首次轮询约 1.2s 对 3s 宽限期余量不大，慢机器可能需调大；v2 轮询已改为轮询所有打开项目）：①缺 CEF Framework 的 SIGABRT 已修（a7df80e0）；②P1 任务 5 仍改 `cef.rs`，与后续任务串行；⑤scope 清理缺口：本次运行未打开、无 cookie 的站点 localStorage/IndexedDB 清不到，需 bytehost 提供销毁 scope context 的接口；③WebKit 对照包空闲 CPU 需重测（辅助进程归因不干净）；④CEF 更新评估（156.0.33/158.0.7）按 `docs/cef-update-process.md` 做。
 
 执行顺序：**P1、P2、P5 可并行起步**（P2、P5 不需要人在场）；P3 接在 P2 后；P4 汇合；P6 最后。P3/P4/P6 依赖前面的结论，等前三份落地后再按实际情况细化，不提前写。
 
