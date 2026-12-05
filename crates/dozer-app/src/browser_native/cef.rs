@@ -1265,6 +1265,8 @@ impl CefBackend {
 
     fn initialize(&mut self) -> Result<(), String> {
         let helper = helper_path()?;
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        framework_path_check(&exe).map_err(|error| error.to_string())?;
         let data_root = dozer_core::paths::state_dir();
         let framework = std::env::var("DOZER_CEF_FRAMEWORK").ok().map(PathBuf::from);
         let scheduler = {
@@ -5819,6 +5821,70 @@ fn parent_view(window: &Window) -> Result<usize, String> {
     }
 }
 
+/// Framework binary path relative to `Contents/Frameworks`, as cef-rs'
+/// `LibraryLoader` joins it.
+const FRAMEWORK_RELATIVE_PATH: &str =
+    "Chromium Embedded Framework.framework/Chromium Embedded Framework";
+
+/// Why CEF cannot be started. Surfaced as the init error string, so the
+/// panel can show it instead of the process aborting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InitError {
+    FrameworkMissing { path: PathBuf },
+    FrameworkUnreadable { path: PathBuf, reason: String },
+}
+
+impl std::fmt::Display for InitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::FrameworkMissing { path } => write!(
+                f,
+                "CEF framework is missing at {}; build the app with DOZER_CEF=1 or reinstall",
+                path.display()
+            ),
+            Self::FrameworkUnreadable { path, reason } => write!(
+                f,
+                "CEF framework at {} is not readable: {reason}",
+                path.display()
+            ),
+        }
+    }
+}
+
+/// Check the framework binary exists and is readable BEFORE calling
+/// `CefRuntime::initialize`. cef-rs' `LibraryLoader::new` does
+/// `canonicalize().unwrap()` on this exact path (exe parent joined with
+/// `../Frameworks/...`), so a missing framework otherwise panics and aborts
+/// the whole GUI (SIGABRT), which cannot be caught. The path is computed the
+/// same way the loader does so the two never disagree.
+fn framework_path_check(exe: &std::path::Path) -> Result<PathBuf, InitError> {
+    let candidate = exe
+        .parent()
+        .ok_or_else(|| InitError::FrameworkMissing {
+            path: exe.to_path_buf(),
+        })?
+        .join("../Frameworks")
+        .join(FRAMEWORK_RELATIVE_PATH);
+    let resolved = candidate
+        .canonicalize()
+        .map_err(|_| InitError::FrameworkMissing {
+            path: candidate.clone(),
+        })?;
+    match std::fs::File::open(&resolved) {
+        Ok(file) => match file.metadata() {
+            Ok(meta) if meta.is_file() => Ok(resolved),
+            _ => Err(InitError::FrameworkUnreadable {
+                path: resolved,
+                reason: "not a regular file".to_owned(),
+            }),
+        },
+        Err(error) => Err(InitError::FrameworkUnreadable {
+            path: resolved,
+            reason: error.to_string(),
+        }),
+    }
+}
+
 fn helper_path() -> Result<PathBuf, String> {
     if let Ok(path) = std::env::var("DOZER_CEF_HELPER") {
         let path = PathBuf::from(path);
@@ -6585,6 +6651,62 @@ mod tests {
     use bytehost_browser_cef::core::{
         BrowserSessionId, ProviderVersion, TargetGeneration, TargetId,
     };
+
+    fn fake_exe(root: &std::path::Path) -> PathBuf {
+        let macos = root.join("Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        macos.join("dozer")
+    }
+
+    #[test]
+    fn missing_framework_is_refused_before_the_loader_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_exe(dir.path());
+        let error = framework_path_check(&exe).unwrap_err();
+        assert!(matches!(error, InitError::FrameworkMissing { .. }));
+        let text = error.to_string();
+        assert!(text.contains("Chromium Embedded Framework"), "{text}");
+        assert!(text.contains("DOZER_CEF=1"), "{text}");
+    }
+
+    #[test]
+    fn present_framework_passes_the_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_exe(dir.path());
+        let binary = dir
+            .path()
+            .join("Contents/Frameworks")
+            .join(FRAMEWORK_RELATIVE_PATH);
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        std::fs::write(&binary, b"x").unwrap();
+        assert!(framework_path_check(&exe).is_ok());
+    }
+
+    #[test]
+    fn framework_directory_without_binary_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_exe(dir.path());
+        std::fs::create_dir_all(
+            dir.path()
+                .join("Contents/Frameworks/Chromium Embedded Framework.framework"),
+        )
+        .unwrap();
+        assert!(framework_path_check(&exe).is_err());
+    }
+
+    #[test]
+    fn framework_path_check_works_through_a_symlinked_exe() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = fake_exe(dir.path());
+        std::fs::write(&exe, b"x").unwrap();
+        let link_dir = tempfile::tempdir().unwrap();
+        let link = link_dir.path().join("dozer");
+        std::os::unix::fs::symlink(&exe, &link).unwrap();
+        // The loader resolves relative to the exe's parent as given (it does
+        // not follow the exe symlink), so a symlink elsewhere has no
+        // Frameworks sibling and must be refused rather than abort.
+        assert!(framework_path_check(&link).is_err());
+    }
 
     #[test]
     fn failed_creation_waits_for_backoff_or_an_explicit_retry() {
