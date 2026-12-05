@@ -585,6 +585,28 @@ frame 立即 detach」做了网页检索，没有找到任何 CEF/Chromium 说�
 `156.0.33`/`158.x` 属于 P5 的 CEF 更新流程，升级后需重跑 `Target.attachedToTarget` 探针
 再判断，本计划不实现。
 
+## 2026-12-05：P3 broker 真机验收（A06/A07 的 broker 部分，16/16，1 项未测）
+
+脚本 `scripts/cef/run-broker-acceptance.py`；隔离 `DOZER_STATE_DIR` + 临时 HOME + `--use-mock-keychain`，
+真实 UDS、真实 daemon/GUI/`dozer-mcp`，loopback fixture（页面点击经服务端计数）。证据
+`/private/tmp/dozer-broker-evidence/results.json`：commit `c26c87b4`、`git_dirty=false`、
+`binaries_newer_than_sources=true`（release 包由 `0dc7d273` 构建，其后只加了本脚本）。
+
+| # | 检查 | 结果 |
+|---|---|---|
+| 1 | 多项目后台路由 | **未测**：后台项目必须已有 retained target，只有人访问过该项目才会有；切项目需要真实 GUI 输入，无头无法自动化（p2 `tab_list` → `project_unavailable`）。需人工，见下 |
+| 2 | Global 拒绝 | 通过：raw `Scope::Global` → `project_unavailable`；外来 `target_id` → `target_unavailable`；`p999` → `project_unavailable`。项目 MCP 本身只构造 `Scope::Project`，不存在能发出 Global 的路径 |
+| 3 | 离线/关闭 | 通过：从未打开的项目 1.6s 内 `project_unavailable`；GUI 被杀后 1.5s 内 `provider_unavailable`。「关闭项目」这个 GUI 动作未自动化，用「DB 里有但从未打开」等价（GUI 存活，同一 reap 分支） |
+| 4 | GUI 换代 | 通过：新 GUI 起来后旧 ref → `target_unavailable`；新 GUI 正常服务（observe completed） |
+| 5 | 已派发回收 | 通过：MCP `browser_v2_wait`（60s）派发后杀 GUI，1.9s 返回 `unknown_after_dispatch`；排在它后面、尚未派发的 click → `provider_unavailable`；新 GUI 起来后页面点击计数 0（不重放） |
+| 6 | 迟到回报 | 通过：以外来 `gui_instance` 直连 UDS 伪造完成回报被拒（`error`），`query` 仍 `running`，请求最终是真实的超时结果。被顶替实例的拒绝由 bus 单测覆盖（`report_from_a_replaced_gui_instance_is_rejected`）；无 id 的旧客户端按设计仍被接受 |
+| 7 | 重复 request_id | 通过：同 ID 两次 click 均 completed，页面点击计数 1 |
+| 8 | 并发 | 通过：8s 阻塞 wait 在飞 + 22 读 + 1 写排队，cancel 0.00s 返回 `cancelled`，22/22 读完成、写完成且页面点击恰 1 次，最慢读 4.5s |
+| 9 | 首次轮询窗口 | 通过：daemon socket 出现后立即发 `tab_list`，GUI 启动 1.79s 后得到 completed（首次轮询约 1.2s），无 `provider_unavailable`。`STARTUP_GRACE=3s` 余量不大，慢机器上可能需要上调 |
+
+**人工补充（未测）**：用户停在项目 B、agent 操作项目 A（A 已访问过、有页面）时，A 的命令成功、
+目标身份不串线、且不抢 B 的焦点。
+
 ## 结论
 
 - 可重复的自动化证据集中在 v2 observe/输入、operation、并发/幂等、GUI 生命周期、接管/等待
