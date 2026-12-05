@@ -951,6 +951,26 @@ mod tests {
     }
 
     #[test]
+    fn user_input_cancels_an_inflight_wait_as_user_interrupted() {
+        // The cancellation result a takeover hands a wait: a failed operation of
+        // class user_interrupted that carries the wait's own request id, so the
+        // waiting MCP call returns at once instead of at its deadline.
+        let mut waits = vec![wait_for(1), wait_for(2)];
+        let cancelled = take_for_key(&mut waits, key(1), |pending| pending.key);
+        assert_eq!(cancelled.len(), 1);
+        let request = &cancelled[0].request;
+        let result = failed(
+            request,
+            OperationStateV2::Failed,
+            ErrorClassV2::UserInterrupted,
+            "The person took over the page; observe again before continuing",
+        );
+        assert_eq!(result.status, OperationStateV2::Failed);
+        assert_eq!(result.request_id, request.request_id);
+        assert_eq!(result.error.unwrap().class, ErrorClassV2::UserInterrupted);
+    }
+
+    #[test]
     fn locator_errors_map_to_v2_classes() {
         assert_eq!(
             locator_error_class("ambiguous_target"),

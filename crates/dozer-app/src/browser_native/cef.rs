@@ -599,6 +599,11 @@ pub struct CefBackend {
     /// Dev/acceptance only (`DOZER_CEF_AUTOTEST_CLEAR_FILE`): when this file appears its content
     /// (`global` or a project key such as `p1`) names a scope to clear, then it is deleted.
     autotest_clear_file: Option<PathBuf>,
+    /// Dev/acceptance only (`DOZER_CEF_AUTOTEST_USER_INPUT_FILE`): every time this file appears,
+    /// deliver one synthetic NSEvent click through `sendEvent` and delete it. Lets a script time
+    /// the "user" input while a wait/drag/click is in flight. Synthetic: it proves the takeover
+    /// state machine and cancellation, never real hardware input.
+    autotest_user_input_file: Option<PathBuf>,
     autotest_user_input_sent: bool,
     autotest_user_input_at: Option<Instant>,
     autotest_captured: bool,
@@ -1039,6 +1044,8 @@ impl CefBackend {
                 .and_then(|value| value.parse::<u64>().ok())
                 .map(Duration::from_millis)
                 .unwrap_or(Duration::from_millis(3000)),
+            autotest_user_input_file: std::env::var_os("DOZER_CEF_AUTOTEST_USER_INPUT_FILE")
+                .map(PathBuf::from),
             autotest_user_input_sent: false,
             autotest_user_input_at: None,
             autotest_shot: std::env::var("DOZER_CEF_AUTOTEST_SHOT")
@@ -2606,7 +2613,11 @@ impl CefBackend {
     /// `NSApplication.sendEvent` so the local monitor sees a user event. Never
     /// enabled in normal runs (env-gated).
     fn maybe_autotest_user_input(&mut self) {
-        if !self.autotest_user_input || self.autotest_user_input_sent {
+        let by_file = self
+            .autotest_user_input_file
+            .as_ref()
+            .is_some_and(|file| file.exists());
+        if !by_file && (!self.autotest_user_input || self.autotest_user_input_sent) {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -2628,7 +2639,7 @@ impl CefBackend {
             let at = *self
                 .autotest_user_input_at
                 .get_or_insert_with(|| Instant::now() + self.autotest_user_input_delay);
-            if Instant::now() < at {
+            if !by_file && Instant::now() < at {
                 return;
             }
             for (handle, _) in views {
@@ -2679,6 +2690,9 @@ impl CefBackend {
                     }
                 }
                 self.autotest_user_input_sent = true;
+                if by_file && let Some(file) = &self.autotest_user_input_file {
+                    let _ = std::fs::remove_file(file);
+                }
                 dozer_core::log_info!(
                     super::LOG,
                     "CEF autotest user input: synthetic NSEvent click"
