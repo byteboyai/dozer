@@ -508,6 +508,19 @@ struct PendingNativeCapture {
     deadline: Instant,
 }
 
+/// A full-page capture waiting for `Page.getLayoutMetrics`: the page size decides
+/// whether the engine can render it at all, see [`browser_use::capture::check_full_page_pixels`].
+struct PendingCaptureProbe {
+    request: browser_use::v2::BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    document_id: String,
+    kind: browser_use::v2::CaptureKindV2,
+    format: browser_use::v2::CaptureFormatV2,
+    quality: Option<u8>,
+    deadline: Instant,
+}
+
 /// Element capture waiting for the locator reply (rect) before the engine shot.
 struct PendingNativeElementCapture {
     request: browser_use::v2::BrowserRequestV2,
@@ -642,6 +655,7 @@ pub struct CefBackend {
     /// frameId -> parentFrameId from Page.frameAttached.
     frame_parents: HashMap<TargetKey, HashMap<String, String>>,
     pending_native_capture: HashMap<i32, PendingNativeCapture>,
+    pending_capture_probe: HashMap<i32, PendingCaptureProbe>,
     pending_native_element_capture: HashMap<i32, PendingNativeElementCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
@@ -902,6 +916,28 @@ impl CefBackend {
             "The tab closed before the operation completed",
             false,
         );
+        let probe_ids: Vec<i32> = self
+            .pending_capture_probe
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in probe_ids {
+            if let Some(pending) = self.pending_capture_probe.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed before the capture completed",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         let native_capture_ids: Vec<i32> = self
             .pending_native_capture
             .iter()
@@ -1088,6 +1124,7 @@ impl CefBackend {
             sessions: HashMap::new(),
             frame_parents: HashMap::new(),
             pending_native_capture: HashMap::new(),
+            pending_capture_probe: HashMap::new(),
             pending_native_element_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
@@ -1634,6 +1671,31 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        let expired_probe: Vec<_> = self
+            .pending_capture_probe
+            .iter()
+            .filter(|(_, pending)| Instant::now() >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired_probe {
+            if let Some(pending) = self.pending_capture_probe.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "Capture expired; screenshot again".to_owned());
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Expired,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::Timeout,
+                        &message,
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         let expired_native_capture: Vec<_> = self
             .pending_native_capture
             .iter()
@@ -2034,6 +2096,14 @@ impl CefBackend {
         if let Some(pending) = self.pending_native_element_capture.remove(&result.id) {
             if let Some(result) = self.continue_native_element_capture(pending, &result.body) {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+            return;
+        }
+        if let Some(pending) = self.pending_capture_probe.remove(&result.id) {
+            if let Some(outcome) = self.continue_capture_probe(pending, &result.body) {
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(outcome));
             }
             return;
         }
@@ -5659,6 +5729,13 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
+        // A hidden tab has no picture of its own to take: the engine's
+        // read-back of a hidden view grabs whatever is on screen at its place,
+        // i.e. the page of the *visible* tab (measured: a parked blue tab came
+        // back red). Refuse instead of handing the agent another page's pixels.
+        if let Some((class, message)) = hidden_capture_refusal(self.visible.contains(&key)) {
+            return fail(class, message);
+        }
         if kind == browser_use::v2::CaptureKindV2::Element {
             let Some(action_target) = action_target else {
                 return fail(
@@ -5784,13 +5861,137 @@ impl CefBackend {
                 }
             };
         }
-        // A hidden target has no live compositor surface to copy, so read the
-        // picture back from the renderer instead.
+        if kind == browser_use::v2::CaptureKindV2::FullPage {
+            // The size decides whether the engine can render it at all: ask first.
+            let _ = runtime.send_devtools(&identity.target, "Page.enable", None);
+            return match runtime.send_devtools(&identity.target, "Page.getLayoutMetrics", None) {
+                Ok(id) => {
+                    self.pending_capture_probe.insert(
+                        id,
+                        PendingCaptureProbe {
+                            request: request.clone(),
+                            identity,
+                            key,
+                            document_id,
+                            kind,
+                            format,
+                            quality,
+                            deadline: Instant::now() + Duration::from_millis(3000),
+                        },
+                    );
+                    None
+                }
+                Err(error) => {
+                    dozer_core::log_error!(super::LOG, "CEF v2 capture probe failed: {error}");
+                    fail(
+                        ErrorClassV2::ProviderUnavailable,
+                        "Could not dispatch the capture",
+                    )
+                }
+            };
+        }
+        self.dispatch_page_capture(PendingCaptureProbe {
+            request: request.clone(),
+            identity,
+            key,
+            document_id,
+            kind,
+            format,
+            quality,
+            deadline: Instant::now(),
+        })
+    }
+
+    /// The page size reply of a full-page capture: refuse a page the engine
+    /// cannot render, otherwise take the picture.
+    fn continue_capture_probe(
+        &mut self,
+        pending: PendingCaptureProbe,
+        body: &str,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{BrowserResultV2, ErrorClassV2, OperationStateV2};
+        if Instant::now() >= pending.deadline
+            || pending.request.deadline_ms <= browser_use::now_ms()
+        {
+            return Some(BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Expired,
+                browser_use::v2::BrowserErrorV2::new(
+                    ErrorClassV2::Timeout,
+                    "Capture expired; screenshot again",
+                ),
+            ));
+        }
+        if self
+            .targets
+            .values()
+            .all(|identity| identity != &pending.identity)
+        {
+            return Some(BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(
+                    ErrorClassV2::TargetUnavailable,
+                    "The tab closed before the capture completed",
+                ),
+            ));
+        }
+        if let Some((width, height)) = browser_use::capture::full_page_pixels(body) {
+            dozer_core::log_info!(
+                super::LOG,
+                "CEF full-page capture size: {width}x{height} device px"
+            );
+            if let Err(error) = browser_use::capture::check_full_page_pixels(width, height) {
+                return Some(BrowserResultV2::failure(
+                    &pending.request,
+                    OperationStateV2::Failed,
+                    error,
+                ));
+            }
+        }
+        self.dispatch_page_capture(pending)
+    }
+
+    /// Send `Page.captureScreenshot` for a viewport or full-page capture.
+    ///
+    /// `job.deadline` is unused here: the capture's own budget is computed from the
+    /// request, see below.
+    fn dispatch_page_capture(
+        &mut self,
+        job: PendingCaptureProbe,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ErrorClassV2, OperationStateV2};
+        let PendingCaptureProbe {
+            request,
+            identity,
+            key,
+            document_id,
+            kind,
+            format,
+            quality,
+            ..
+        } = job;
+        let request = &request;
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(browser_use::v2::BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        // Only a visible tab gets here, so the compositor surface is the right
+        // thing to copy.
         let spec = browser_use::capture::CaptureSpec {
             kind,
             format,
             quality,
-            from_surface: self.visible.contains(&key),
+            from_surface: true,
             clip: None,
         };
         let params = browser_use::capture::capture_params(&spec);
@@ -6049,6 +6250,16 @@ fn dialog_block_message(
         "A JavaScript {} dialog (dialog_id {}) is blocking this page; answer it with \
          browser_v2_dialog, then retry",
         dialog.kind, dialog.dialog_id
+    ))
+}
+
+/// Why a capture of this tab must be refused, if it must. Only a visible tab has
+/// pixels of its own; see the comment at the call site.
+fn hidden_capture_refusal(visible: bool) -> Option<(browser_use::v2::ErrorClassV2, &'static str)> {
+    (!visible).then_some((
+        browser_use::v2::ErrorClassV2::TargetUnavailable,
+        "This tab is in the background, so a screenshot would not show its page; \
+         bring it to the front (select_tab) and capture again",
     ))
 }
 
@@ -8084,6 +8295,19 @@ mod tests {
         assert!(dialog_block_message(&dialogs, &target).is_some());
         dialogs.clear();
         assert_eq!(dialog_block_message(&dialogs, &target), None);
+    }
+
+    #[test]
+    fn capture_after_park_reads_back_or_fails_clearly() {
+        use browser_use::v2::{ErrorClassV2, RetryPolicyV2};
+        assert!(
+            hidden_capture_refusal(true).is_none(),
+            "a visible tab is captured"
+        );
+        let (class, message) = hidden_capture_refusal(false).expect("a parked tab is refused");
+        assert_eq!(class, ErrorClassV2::TargetUnavailable);
+        assert_eq!(class.retry_policy(), RetryPolicyV2::Safe);
+        assert!(message.contains("select_tab"), "{message}");
     }
 
     #[test]

@@ -35,6 +35,7 @@ import _v2_accept as a  # noqa: E402
 DEFAULT_APP = Path("/private/tmp/dozer-g-target/aarch64-apple-darwin/bundle/macos/Dozer AI Coder.app")
 check = a.check
 SCREENSHOT_CAP = 8 * 1024 * 1024
+TALL_HEIGHTS = (4000, 8000, 12000, 60000)
 BUDGET_S = 12.0  # generous ceiling: the product budgets are 1-3 s, the request deadline is 10 s
 
 
@@ -43,7 +44,6 @@ HIT_LOG = []
 
 def hit_route(counter):
     def route(handler):
-        counter.add("/hit/click")
         HIT_LOG.append(round(time.time(), 2))
         handler.send_response(204)
         handler.end_headers()
@@ -63,9 +63,11 @@ def routes(counter):
         "/red.html": a.html("red", "<style>html,body{margin:0;background:#ff0000;height:100%}</style><p>marker-red</p>"),
         "/green.html": a.html("green", "<style>html,body{margin:0;background:#00ff00;height:100%}</style><p>marker-green</p>"),
         "/blue.html": a.html("blue", "<style>html,body{margin:0;background:#0000ff;height:100%}</style><p>marker-blue</p>"),
-        "/tall.html": a.html("tall", "<style>html,body{margin:0}</style><p>marker-tall</p>"
-                                       "<div style='height:60000px;background:linear-gradient(#f00,#00f)'></div>"),
     }
+    for height in TALL_HEIGHTS:
+        r[f"/tall{height}.html"] = a.html(
+            f"tall {height}", "<style>html,body{margin:0}</style><p>marker-tall</p>"
+            f"<div style='height:{height}px;background:linear-gradient(#f00,#00f)'></div>")
     return r
 
 
@@ -308,26 +310,32 @@ def scenario(env, base, counter, timings, skip_auto):
         park_check("capture_of_the_active_page_reads_back", tab(first_n), "red")
     timings["surface_visible_log"] = [line[-90:] for line in env.run.log_text().splitlines() if "surface visible" in line][-12:]
 
-    # ---------------- B07: over-limit full page -------------------------------------------
-    env.legacy({"kind": "navigate", "url": f"{base}/tall.html"}, first_n)
-    check("tall_page_loaded", env.wait_marker("marker-tall") is not None)
-    before = {p.name for p in env.state.glob("**/screenshots/*")}
-    shot, t = timed(lambda: env.structured("browser_v2_screenshot", {"capture": "full_page"}, 90))
-    timings["tall_full_page_s"] = t
-    timings["tall_full_page"] = brief(shot)
-    new_files = [p for p in env.state.glob("**/screenshots/*") if p.name not in before]
-    if shot.get("status") == "completed":
-        cap = shot.get("capture") or {}
-        check("full_page_capture_over_limit_reports_crop_or_refusal",
-              cap.get("bytes", 0) <= SCREENSHOT_CAP and all(p.stat().st_size <= SCREENSHOT_CAP for p in new_files),
-              f"completed {cap.get('width')}x{cap.get('height')} {cap.get('bytes')}B truncated={cap.get('truncated')}")
-    else:
-        check("full_page_capture_over_limit_reports_crop_or_refusal",
-              bool(a.err_message(shot)) and not any(p.suffix in (".png", ".jpg") for p in new_files),
-              f"refused {brief(shot)} files={[p.name for p in new_files]}")
-    check("no_partial_artifact_left_by_the_tall_capture", not any(p.suffix == ".part" for p in env.state.glob("**/screenshots/*")))
-    after = env.structured("browser_v2_observe", {}, 30)
-    check("target_still_usable_after_the_tall_capture", after.get("status") == "completed", brief(after))
+    # ---------------- B07: tall full-page captures ---------------------------------------
+    for height in TALL_HEIGHTS:
+        env.legacy({"kind": "navigate", "url": f"{base}/tall{height}.html"}, first_n)
+        check(f"tall_{height}_page_loaded", env.wait_marker("marker-tall", timeout=30) is not None)
+        time.sleep(0.5)
+        before = {p.name for p in env.state.glob("**/screenshots/*")}
+        shot, t = timed(lambda: env.structured("browser_v2_screenshot", {"capture": "full_page"}, 120))
+        timings[f"tall_{height}_s"] = t
+        timings[f"tall_{height}"] = brief(shot)
+        new_files = [p for p in env.state.glob("**/screenshots/*") if p.name not in before]
+        if shot.get("status") == "completed":
+            cap = shot.get("capture") or {}
+            timings[f"tall_{height}_dims"] = [cap.get("width"), cap.get("height"), cap.get("bytes")]
+            check(f"full_page_{height}_completes_within_the_byte_budget",
+                  cap.get("bytes", 0) <= SCREENSHOT_CAP and all(p.stat().st_size <= SCREENSHOT_CAP for p in new_files),
+                  f"{cap.get('width')}x{cap.get('height')} {cap.get('bytes')}B in {t}s truncated={cap.get('truncated')}")
+        else:
+            msg = a.err_message(shot).lower()
+            check(f"full_page_{height}_over_limit_is_refused_with_the_reason",
+                  t < 30 and ("pixel" in msg or "too large" in msg or "limit" in msg or "bytes" in msg)
+                  and not any(p.suffix in (".png", ".jpg") for p in new_files),
+                  f"{t}s {brief(shot)} files={[p.name for p in new_files]}")
+        check(f"no_partial_artifact_after_the_{height}_capture",
+              not any(p.suffix == ".part" for p in env.state.glob("**/screenshots/*")))
+        after = env.structured("browser_v2_observe", {}, 30)
+        check(f"target_still_usable_after_the_{height}_capture", after.get("status") == "completed", brief(after))
 
 
 def main():
