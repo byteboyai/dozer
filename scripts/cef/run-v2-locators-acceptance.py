@@ -367,6 +367,7 @@ def main():
     sources = {
         "cef.rs": REPO / "crates/dozer-app/src/browser_native/cef.rs",
         "server.rs": REPO / "crates/dozer-mcp/src/server.rs",
+        "timed.rs": REPO / "crates/dozer-app/src/browser_native/cef/timed.rs",
     }
     source_mtimes = {
         name: path.stat().st_mtime for name, path in sources.items() if path.exists()
@@ -374,7 +375,8 @@ def main():
     dozer_mtime = binaries["dozer"].stat().st_mtime
     mcp_mtime = binaries["dozer-mcp"].stat().st_mtime
     freshness = {
-        "dozer_newer_than_cef": dozer_mtime >= source_mtimes.get("cef.rs", 0),
+        "dozer_newer_than_cef": dozer_mtime
+        >= max(source_mtimes.get("cef.rs", 0), source_mtimes.get("timed.rs", 0)),
         "dozer_mcp_newer_than_server": mcp_mtime >= source_mtimes.get("server.rs", 0),
     }
     if not all(freshness.values()) and os.environ.get("ALLOW_STALE_BINARY") != "1":
@@ -451,6 +453,38 @@ def main():
         "document.getElementById('scroller').addEventListener('scroll',(e)=>{"
         "document.getElementById('scrollout').textContent="
         "'scroll:'+e.target.scrollTop});"
+        "</script></body></html>"
+    )
+
+    # The conditional-wait page. Each "arm" button schedules a page change 1.2s
+    # after the click, so the wait that follows really has to poll for it.
+    (FIXTURES / "wait.html").write_text(
+        "<!doctype html><html><head><title>wait</title></head><body>"
+        "<button id='arm-show'>Arm show</button>"
+        "<button id='arm-hide'>Arm hide</button>"
+        "<button id='arm-text'>Arm text</button>"
+        "<button id='arm-url'>Arm url</button>"
+        "<button id='arm-replace'>Arm replace</button>"
+        "<div id='victim'>Victim</div>"
+        "<div id='status'>Status: pending</div>"
+        "<div id='app'><p id='slot'>stale</p></div>"
+        "<div id='host'></div>"
+        "<script>"
+        "const D=1200;"
+        "const $=(id)=>document.getElementById(id);"
+        "$('arm-show').addEventListener('click',()=>setTimeout(()=>{"
+        "$('host').innerHTML='<div id=\"shown\">Shown</div>'},D));"
+        "$('arm-hide').addEventListener('click',()=>setTimeout(()=>{"
+        "$('victim').style.display='none'},D));"
+        "$('arm-text').addEventListener('click',()=>setTimeout(()=>{"
+        "$('status').textContent='Status: all done'},D));"
+        "$('arm-url').addEventListener('click',()=>setTimeout(()=>{"
+        "history.pushState({}, '', '?step=done')},D));"
+        # The old node is removed at once; the replacement appears later, so a
+        # wait bound to the old node would fail instead of finding the new one.
+        "$('arm-replace').addEventListener('click',()=>{"
+        "$('app').innerHTML='';"
+        "setTimeout(()=>{$('app').innerHTML='<p id=\"slot\">fresh</p>'},D)});"
         "</script></body></html>"
     )
 
@@ -888,6 +922,141 @@ def main():
             "located scroll moves the container",
             "scroll:" in text and "scroll:0" not in text,
             text[:300],
+        )
+
+        # --- B06: conditional wait -----------------------------------------
+        wait_url = f"http://127.0.0.1:{port}/wait.html"
+        check(
+            "wait fixture navigation",
+            navigate_ready(0, wait_url),
+            observation_url(observe()),
+        )
+        observe_ready()
+
+        def timed_tool(tool, args, timeout=90):
+            started = time.time()
+            report = structured(tool, args, timeout)
+            return report, time.time() - started
+
+        def arm(button_id):
+            return structured("browser_v2_click", {"css": f"#{button_id}"})
+
+        ready, took = timed_tool(
+            "browser_v2_wait", {"condition": "document_ready", "state": "complete"}
+        )
+        check(
+            "wait document_ready=complete is met at once on a loaded page",
+            ready.get("status") == "completed" and took < 3,
+            f"{took:.2f}s {str(ready)[:200]}",
+        )
+        interactive, took = timed_tool(
+            "browser_v2_wait", {"condition": "document_ready", "state": "interactive"}
+        )
+        check(
+            "wait document_ready=interactive is met by a complete page",
+            interactive.get("status") == "completed",
+            str(interactive)[:200],
+        )
+
+        armed = arm("arm-show")
+        shown, took = timed_tool(
+            "browser_v2_wait",
+            {"condition": "element_visible", "css": "#shown", "timeout_ms": 8000},
+        )
+        check("wait arm-show click completes", armed.get("status") == "completed", str(armed)[:200])
+        check(
+            "wait element_visible polls until the element appears",
+            shown.get("status") == "completed" and 0.5 <= took <= 6,
+            f"{took:.2f}s {str(shown)[:200]}",
+        )
+
+        armed = arm("arm-hide")
+        hidden, took = timed_tool(
+            "browser_v2_wait",
+            {"condition": "element_hidden", "css": "#victim", "timeout_ms": 8000},
+        )
+        check(
+            "wait element_hidden polls until the element is hidden",
+            hidden.get("status") == "completed" and 0.5 <= took <= 6,
+            f"{took:.2f}s {str(hidden)[:200]}",
+        )
+
+        armed = arm("arm-text")
+        contains, took = timed_tool(
+            "browser_v2_wait",
+            {
+                "condition": "text_contains",
+                "css": "#status",
+                "text": "all done",
+                "timeout_ms": 8000,
+            },
+        )
+        check(
+            "wait text_contains polls until the text changes",
+            contains.get("status") == "completed" and 0.5 <= took <= 6,
+            f"{took:.2f}s {str(contains)[:200]}",
+        )
+
+        armed = arm("arm-url")
+        url_met, took = timed_tool(
+            "browser_v2_wait",
+            {"condition": "url_matches", "pattern": "*step=done", "timeout_ms": 8000},
+        )
+        check(
+            "wait url_matches follows a pushState URL change",
+            url_met.get("status") == "completed" and 0.5 <= took <= 6,
+            f"{took:.2f}s {str(url_met)[:200]}",
+        )
+
+        armed = arm("arm-replace")
+        replaced, took = timed_tool(
+            "browser_v2_wait",
+            {
+                "condition": "text_contains",
+                "css": "#slot",
+                "text": "fresh",
+                "timeout_ms": 8000,
+            },
+        )
+        check(
+            "wait finds the new node after the DOM was replaced wholesale",
+            replaced.get("status") == "completed" and 0.5 <= took <= 6,
+            f"{took:.2f}s {str(replaced)[:200]}",
+        )
+
+        never, took = timed_tool(
+            "browser_v2_wait",
+            {"condition": "element_visible", "css": "#never-there", "timeout_ms": 1500},
+        )
+        check(
+            "wait on an absent element reports timeout",
+            never.get("status") in ("expired", "failed")
+            and failure_class(never) == "timeout",
+            f"{took:.2f}s {str(never)[:200]}",
+        )
+        check(
+            "wait timeout lands within timeout_ms +/- 500ms",
+            1.0 <= took <= 2.5,
+            f"{took:.2f}s",
+        )
+        ambiguous = structured(
+            "browser_v2_wait",
+            {"condition": "element_visible", "css": "button", "timeout_ms": 3000},
+        )
+        check(
+            "wait on an ambiguous locator fails fast instead of polling",
+            ambiguous.get("status") == "failed"
+            and failure_class(ambiguous) == "ambiguous_target",
+            str(ambiguous)[:200],
+        )
+        bad_wait = mcp.tool(
+            "browser_v2_wait", {"condition": "text_contains", "css": "#status"}
+        )
+        check(
+            "wait rejects a missing text field before dispatch",
+            bool(bad_wait.get("_rpc_error"))
+            and bad_wait["_rpc_error"].get("code") == -32602,
+            str(bad_wait)[:200],
         )
 
     finally:

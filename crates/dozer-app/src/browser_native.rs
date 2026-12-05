@@ -413,6 +413,17 @@ impl BrowserNative {
         self.cef.shutdown();
     }
 
+    /// 等待/拖拽这类定时操作需要多快回来推进一拍；没有则为 `None`。
+    #[cfg(feature = "cef-browser")]
+    pub fn cef_timed_poll_interval(&self) -> Option<std::time::Duration> {
+        self.cef.timed_poll_interval()
+    }
+
+    #[cfg(not(feature = "cef-browser"))]
+    pub fn cef_timed_poll_interval(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     /// CEF 唤醒：把下一帧的泵截止时间交给事件环。
     #[cfg(feature = "cef-browser")]
     pub fn cef_next_wake(&self) -> Option<std::time::Instant> {

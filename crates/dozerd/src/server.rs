@@ -883,7 +883,10 @@ fn is_read_only(action: &dozer_core::browser_use::v2::ActionV2) -> bool {
     use dozer_core::browser_use::v2::ActionV2;
     matches!(
         action,
-        ActionV2::Observe { .. } | ActionV2::TabList | ActionV2::Screenshot { .. }
+        ActionV2::Observe { .. }
+            | ActionV2::TabList
+            | ActionV2::Screenshot { .. }
+            | ActionV2::Wait { .. }
     )
 }
 

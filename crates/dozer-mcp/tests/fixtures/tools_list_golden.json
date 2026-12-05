@@ -1569,6 +1569,179 @@
     }
   },
   {
+    "name": "browser_v2_wait",
+    "description": "原生 v2 条件等待（只读，不会触发页面写操作）：轮询直到条件成立或超时（默认 10 秒，上限 60 秒；超时返回 timeout 且不重试）。condition：element_visible / element_hidden（需 css 或 role/label/locator_text，每次轮询重新查询，所以 DOM 被整体替换后仍能等到新节点；不接受 element 引用）、text_contains（定位元素 + text）、url_matches（pattern：子串或带 * 的通配）、document_ready（state=interactive|complete）。SPA 业务结果用它等，不要假设点击后立即成功。用户接管页面时返回 user_interrupted。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "description": "`element_visible`, `element_hidden`, `text_contains`, `url_matches` or\n`document_ready`.",
+          "type": "string"
+        },
+        "css": {
+          "default": null,
+          "description": "CSS selector for the element conditions. Exactly one of `css`, `role`,\n`label` or `locator_text`; element refs are rejected because a wait has to\nre-query the page after a DOM replacement.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames` for the element conditions.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pattern": {
+          "default": null,
+          "description": "Substring or `*` glob the current URL must match (`url_matches` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": null,
+          "description": "`interactive` or `complete` (`document_ready` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "default": null,
+          "description": "Text the located element must contain (`text_contains` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "default": null,
+          "description": "Condition timeout in milliseconds (default 10000, at most 60000).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "condition"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "edit_todo_text",
     "description": "修改一条任务的文字内容。",
     "inputSchema": {

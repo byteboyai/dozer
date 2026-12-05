@@ -3231,7 +3231,12 @@ impl winit::application::ApplicationHandler<Message> for Runner {
     /// 这里只负责"下次什么时候唤醒",不负责"唤醒后该不该真的做事")。
     fn about_to_wait(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         self.sync_toast_overlay(event_loop);
-        if let Self::Ready { app, .. } = self {
+        if let Self::Ready {
+            app,
+            browser_native,
+            ..
+        } = self
+        {
             // 页签标题 tooltip 的 3s 悬停计时:还没满 3s 的页签需要继续排
             // 唤醒,满 3s 那一刻靠 `next_tooltip_wake` 算出的剩余时间精确
             // 重绘出气泡;满 3s 后 `next_tooltip_wake` 返回 None,不再空转。
@@ -3246,7 +3251,10 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             let next_toast = app.next_toast_wake();
             let store_wake = app.store_removal_wake();
             let next_locale = app.next_locale_wake();
-            let wakes: [(bool, Duration); 11] = [
+            // Browser Use 的条件等待/拖拽：事件环只在输入和 CEF 自己的调度时醒，
+            // 这类定时操作要自己排下一拍。
+            let next_browser_timed = browser_native.cef_timed_poll_interval();
+            let wakes: [(bool, Duration); 12] = [
                 (
                     app.any_hover_anim_active(),
                     crate::event::HOVER_ANIM_INTERVAL,
@@ -3275,6 +3283,10 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 // An in-flight fetch wakes us through its completion event;
                 // only schedule the next poll when no request is pending.
                 (next_locale.is_some(), next_locale.unwrap_or(Duration::ZERO)),
+                (
+                    next_browser_timed.is_some(),
+                    next_browser_timed.unwrap_or(Duration::ZERO),
+                ),
             ];
             if let Some(interval) = wakes
                 .into_iter()

@@ -14,6 +14,7 @@ pub mod locate;
 pub mod observe;
 pub mod takeover;
 pub mod v2;
+pub mod wait;
 
 #[doc(hidden)]
 pub use legacy::*;

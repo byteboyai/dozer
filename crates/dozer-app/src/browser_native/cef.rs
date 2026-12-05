@@ -23,6 +23,8 @@ use crate::app::Message;
 use crate::extensions::browser;
 use crate::preview::WebviewSpec;
 
+mod timed;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct TargetKey {
     context: Context,
@@ -592,6 +594,9 @@ pub struct CefBackend {
     pending_native_ax: HashMap<i32, PendingNativeAx>,
     pending_native_input: HashMap<i32, PendingNativeInput>,
     pending_native_upload: HashMap<i32, PendingNativeUpload>,
+    /// `wait` probes in flight, and waits sleeping until their next poll.
+    pending_native_wait: HashMap<i32, timed::PendingNativeWait>,
+    idle_native_waits: Vec<timed::PendingNativeWait>,
     pending_native_frames: HashMap<i32, PendingNativeFrames>,
     /// Flat-session OOPIF children, keyed by frame id.
     sessions: HashMap<TargetKey, HashMap<String, CdpChildSession>>,
@@ -841,6 +846,11 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        self.cancel_timed(
+            key,
+            browser_use::v2::ErrorClassV2::TargetUnavailable,
+            "The tab closed before the operation completed",
+        );
         let native_capture_ids: Vec<i32> = self
             .pending_native_capture
             .iter()
@@ -1006,6 +1016,8 @@ impl CefBackend {
             pending_native: HashMap::new(),
             pending_native_ax: HashMap::new(),
             pending_native_input: HashMap::new(),
+            pending_native_wait: HashMap::new(),
+            idle_native_waits: Vec::new(),
             pending_native_upload: HashMap::new(),
             pending_native_frames: HashMap::new(),
             sessions: HashMap::new(),
@@ -1308,6 +1320,7 @@ impl CefBackend {
         for event in devtools_events {
             self.route_devtools_event(event);
         }
+        self.poll_native_timed();
         let expired: Vec<_> = self
             .pending_legacy
             .iter()
@@ -1809,6 +1822,10 @@ impl CefBackend {
         if let Some(pending) = self.pending_native_input.remove(&result.id) {
             let result = self.finish_native_input(pending, &result.body);
             let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            return;
+        }
+        if let Some(pending) = self.pending_native_wait.remove(&result.id) {
+            self.continue_native_wait(pending, &result.body);
             return;
         }
         if let Some(pending) = self.pending_native_upload.remove(&result.id) {
@@ -2363,6 +2380,13 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
             }
         }
+        // A wait is cancelled too: the person owns the page now, so do not keep
+        // polling it.
+        self.cancel_timed(
+            key,
+            browser_use::v2::ErrorClassV2::UserInterrupted,
+            "The person took over the page; observe again before continuing",
+        );
         let legacy_ids: Vec<i32> = self
             .pending_input
             .iter()
@@ -3508,6 +3532,12 @@ impl CefBackend {
             }
             ActionV2::Hover { target } => {
                 return self.start_native_input(request, target, NativeInputAction::Hover);
+            }
+            ActionV2::Wait {
+                condition,
+                timeout_ms,
+            } => {
+                return self.start_native_wait(request, condition, *timeout_ms);
             }
             ActionV2::Fill {
                 target,
@@ -4676,6 +4706,73 @@ impl CefBackend {
         self.finish_native_upload(pending, result)
     }
 
+    /// Where an input's locator resolves: the isolated-world context of a
+    /// same-process child frame (or none for the main frame) and the owner
+    /// offset that turns frame coordinates into page coordinates. An element
+    /// ref is validated against the target, document and snapshot first.
+    fn resolve_action_frame(
+        &self,
+        key: &TargetKey,
+        identity: &TargetIdentity,
+        document_id: &str,
+        action_target: &browser_use::v2::ActionTargetV2,
+    ) -> Result<(Option<i64>, f64, f64), (browser_use::v2::ErrorClassV2, String)> {
+        use browser_use::v2::ErrorClassV2;
+        let frame = action_target.frame.as_str();
+        match &action_target.locator {
+            browser_use::v2::LocatorV2::ElementRef { element } => {
+                if frame != "main" {
+                    return Err((
+                        ErrorClassV2::UnsupportedCapability,
+                        "Ref actions are main-frame only; use a CSS locator with a frame id"
+                            .to_owned(),
+                    ));
+                }
+                if let Some((code, message)) = ref_mismatch(
+                    &self.instance,
+                    identity,
+                    document_id,
+                    self.last_snapshot.get(key).map(String::as_str),
+                    element,
+                ) {
+                    let class = match code {
+                        "stale_snapshot" => ErrorClassV2::StaleDocument,
+                        _ => ErrorClassV2::StaleElement,
+                    };
+                    return Err((class, message.to_owned()));
+                }
+                Ok((None, 0.0, 0.0))
+            }
+            _ if frame == "main" => Ok((None, 0.0, 0.0)),
+            _ => {
+                let Some(context) = self
+                    .frame_contexts
+                    .get(key)
+                    .and_then(|contexts| contexts.get(frame))
+                    .copied()
+                else {
+                    return Err((
+                        ErrorClassV2::InvalidParams,
+                        "Unknown or unsupported frame; call browser_v2_frames first and use a same-process frame id"
+                            .to_owned(),
+                    ));
+                };
+                let Some(offset) = self
+                    .frame_offsets
+                    .get(key)
+                    .and_then(|offsets| offsets.get(frame))
+                    .cloned()
+                else {
+                    return Err((
+                        ErrorClassV2::InvalidParams,
+                        "The frame offset is unknown; call browser_v2_frames first".to_owned(),
+                    ));
+                };
+                Ok((Some(context), offset.x as f64, offset.y as f64))
+            }
+        }
+    }
+
     fn start_native_input(
         &mut self,
         request: &browser_use::v2::BrowserRequestV2,
@@ -4700,65 +4797,11 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
-        let frame = action_target.frame.clone();
-        let mut context_id: Option<i64> = None;
-        let mut offset_x = 0.0;
-        let mut offset_y = 0.0;
-        match &action_target.locator {
-            browser_use::v2::LocatorV2::ElementRef { element } => {
-                if frame != "main" {
-                    return fail(
-                        ErrorClassV2::UnsupportedCapability,
-                        "Ref actions are main-frame only; use a CSS locator with a frame id",
-                    );
-                }
-                if let Some((code, message)) = ref_mismatch(
-                    &self.instance,
-                    &identity,
-                    &document_id,
-                    self.last_snapshot.get(&key).map(String::as_str),
-                    element,
-                ) {
-                    let class = match code {
-                        "stale_snapshot" => ErrorClassV2::StaleDocument,
-                        _ => ErrorClassV2::StaleElement,
-                    };
-                    return Some(browser_use::v2::BrowserResultV2::failure(
-                        request,
-                        OperationStateV2::Failed,
-                        browser_use::v2::BrowserErrorV2::new(class, message),
-                    ));
-                }
-            }
-            _ if frame == "main" => {}
-            _ => {
-                let Some(context) = self
-                    .frame_contexts
-                    .get(&key)
-                    .and_then(|contexts| contexts.get(&frame))
-                    .copied()
-                else {
-                    return fail(
-                        ErrorClassV2::InvalidParams,
-                        "Unknown or unsupported frame; call browser_v2_frames first and use a same-process frame id",
-                    );
-                };
-                let Some(offset) = self
-                    .frame_offsets
-                    .get(&key)
-                    .and_then(|offsets| offsets.get(&frame))
-                    .cloned()
-                else {
-                    return fail(
-                        ErrorClassV2::InvalidParams,
-                        "The frame offset is unknown; call browser_v2_frames first",
-                    );
-                };
-                context_id = Some(context);
-                offset_x = offset.x as f64;
-                offset_y = offset.y as f64;
-            }
-        }
+        let (context_id, offset_x, offset_y) =
+            match self.resolve_action_frame(&key, &identity, &document_id, action_target) {
+                Ok(frame) => frame,
+                Err((class, message)) => return fail(class, &message),
+            };
         if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
             tracker.agent_started()
         }) {

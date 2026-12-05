@@ -143,6 +143,16 @@ function (locator, snapshotId, intent) {
       }
       el = matched[0];
     }
+    if (intent === 'probe') {
+      // Read-only wait polling: report presence, visibility and text without
+      // scrolling, focusing or failing on a hidden element.
+      return {
+        ok: true,
+        node_id: nodeId,
+        visible: visible(el),
+        text: String(el.innerText || el.textContent || '').trim().slice(0, 4000),
+      };
+    }
     if (!visible(el) || el.disabled || el.closest('[inert]') ||
         el.getAttribute('aria-disabled') === 'true') {
       return fail('not_interactable', 'Element is hidden, inert or disabled');

@@ -17,7 +17,7 @@ use dozer_mcp::server::{
     BrowserV2CheckParams, BrowserV2ClickParams, BrowserV2DiagnosticsParams, BrowserV2FillParams,
     BrowserV2HoverParams, BrowserV2PressKeyParams, BrowserV2ScreenshotParams,
     BrowserV2ScrollParams, BrowserV2SelectParams, BrowserV2TargetParams, BrowserV2TypeParams,
-    BrowserV2UploadParams, DozerMcpServer,
+    BrowserV2UploadParams, BrowserV2WaitParams, DozerMcpServer,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -1054,4 +1054,200 @@ async fn optional_inputs_reject_incomplete_shapes_before_dispatch() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     let pending = client.take_pending_browser_v2(project_id).await.unwrap();
     assert!(pending.is_empty(), "rejected inputs dispatched {pending:?}");
+}
+
+fn wait_params(condition: &str) -> BrowserV2WaitParams {
+    BrowserV2WaitParams {
+        condition: condition.into(),
+        css: None,
+        element: None,
+        role: None,
+        name: None,
+        label: None,
+        locator_text: None,
+        exact: false,
+        text: None,
+        pattern: None,
+        state: None,
+        timeout_ms: None,
+        frame: None,
+        target_id: Some("target-1".into()),
+        generation: Some(4),
+    }
+}
+
+async fn assert_nothing_dispatched(client: &Client, project_id: i64) {
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let pending = client.take_pending_browser_v2(project_id).await.unwrap();
+    assert!(pending.is_empty(), "a rejected call dispatched {pending:?}");
+}
+
+#[tokio::test]
+async fn wait_maps_each_condition_to_actionv2() {
+    use dozer_core::browser_use::v2::WaitConditionV2;
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+
+    let mut visible = wait_params("element_visible");
+    visible.css = Some("#late".into());
+    visible.timeout_ms = Some(3000);
+    let mut hidden = wait_params("element_hidden");
+    hidden.role = Some("dialog".into());
+    hidden.name = Some("Busy".into());
+    let mut contains = wait_params("text_contains");
+    contains.label = Some("Status".into());
+    contains.text = Some("done".into());
+    contains.frame = Some("frame-2".into());
+    let mut url = wait_params("url_matches");
+    url.pattern = Some("*/done".into());
+    let mut ready = wait_params("document_ready");
+    ready.state = Some("complete".into());
+
+    let cases = vec![visible, hidden, contains, url, ready];
+    for params in cases {
+        let handle = server.clone();
+        let tool = tokio::spawn(async move { handle.browser_v2_wait(Parameters(params)).await });
+        let request = next_request(&client, project_id).await;
+        assert_eq!(
+            request.target,
+            Some(TargetRef {
+                target_id: "target-1".into(),
+                generation: 4
+            })
+        );
+        let ActionV2::Wait {
+            condition,
+            timeout_ms,
+        } = &request.action
+        else {
+            panic!("expected a wait request, got {:?}", request.action);
+        };
+        match condition {
+            WaitConditionV2::ElementVisible { target } => {
+                assert_eq!(target.frame, "main");
+                assert_eq!(
+                    target.locator,
+                    LocatorV2::Css {
+                        selector: "#late".into()
+                    }
+                );
+                assert_eq!(*timeout_ms, Some(3000));
+                // The request outlives the condition so `timeout` is reported by
+                // the GUI, not by the daemon's expiry path.
+                assert!(request.deadline_ms > dozer_core::browser_use::now_ms() + 3000);
+            }
+            WaitConditionV2::ElementHidden { target } => {
+                assert_eq!(
+                    target.locator,
+                    LocatorV2::RoleName {
+                        role: "dialog".into(),
+                        name: Some("Busy".into()),
+                        exact: false
+                    }
+                );
+                assert_eq!(*timeout_ms, Some(10_000));
+            }
+            WaitConditionV2::TextContains { target, text } => {
+                assert_eq!(target.frame, "frame-2");
+                assert_eq!(text, "done");
+                assert_eq!(
+                    target.locator,
+                    LocatorV2::Label {
+                        text: "Status".into(),
+                        exact: false
+                    }
+                );
+            }
+            WaitConditionV2::UrlMatches { pattern } => assert_eq!(pattern, "*/done"),
+            WaitConditionV2::DocumentReady { state } => assert_eq!(state, "complete"),
+        }
+        client
+            .report_browser_v2_result(completed(&request))
+            .await
+            .unwrap();
+        tool.await.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn wait_rejects_missing_condition_fields() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+
+    let mut cases: Vec<(BrowserV2WaitParams, &str)> = Vec::new();
+    let mut p = wait_params("text_contains");
+    p.css = Some("#x".into());
+    cases.push((p, "text_contains needs text"));
+    cases.push((wait_params("url_matches"), "url_matches needs pattern"));
+    let mut p = wait_params("document_ready");
+    p.state = Some("loaded".into());
+    cases.push((p, "document_ready needs state"));
+    cases.push((wait_params("document_ready"), "document_ready needs state"));
+    cases.push((wait_params("element_visible"), "needs a locator"));
+    cases.push((wait_params("element_hidden"), "needs a locator"));
+    cases.push((wait_params("sleep"), "unknown condition"));
+    let mut p = wait_params("element_visible");
+    p.element = Some(element_ref());
+    cases.push((p, "not an element ref"));
+    let mut p = wait_params("url_matches");
+    p.pattern = Some("x".into());
+    p.css = Some("#x".into());
+    cases.push((p, "only apply to element_visible"));
+    let mut p = wait_params("element_visible");
+    p.css = Some("#x".into());
+    p.timeout_ms = Some(0);
+    cases.push((p, "timeout_ms must be between"));
+    let mut p = wait_params("element_visible");
+    p.css = Some("#x".into());
+    p.timeout_ms = Some(60_001);
+    cases.push((p, "timeout_ms must be between"));
+    let mut p = wait_params("element_visible");
+    p.css = Some("#x".into());
+    p.text = Some("stray".into());
+    cases.push((p, "text only applies"));
+
+    for (params, expected) in cases {
+        let condition = params.condition.clone();
+        let error = server
+            .browser_v2_wait(Parameters(params))
+            .await
+            .expect_err("an incomplete wait must be rejected before dispatch");
+        assert!(
+            error.message.contains(expected),
+            "{condition}: expected {expected:?}, got {error:?}"
+        );
+    }
+    assert_nothing_dispatched(&client, project_id).await;
+}
+
+#[tokio::test]
+async fn wait_rejects_half_target_pair() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server, _project_dir) = session_for(&client).await;
+    let mut p = wait_params("url_matches");
+    p.pattern = Some("x".into());
+    p.generation = None;
+    let error = server
+        .browser_v2_wait(Parameters(p))
+        .await
+        .expect_err("half pair");
+    assert_eq!(
+        error.message.as_ref(),
+        "pass both target_id and generation, or neither"
+    );
+    let mut p = wait_params("element_visible");
+    p.css = Some("#x".into());
+    p.target_id = None;
+    let error = server
+        .browser_v2_wait(Parameters(p))
+        .await
+        .expect_err("half pair");
+    assert_eq!(
+        error.message.as_ref(),
+        "pass both target_id and generation, or neither"
+    );
+    assert_nothing_dispatched(&client, project_id).await;
 }

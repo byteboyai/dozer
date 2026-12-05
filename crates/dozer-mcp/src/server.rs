@@ -392,6 +392,50 @@ pub struct BrowserV2ScrollParams {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct BrowserV2WaitParams {
+    /// `element_visible`, `element_hidden`, `text_contains`, `url_matches` or
+    /// `document_ready`.
+    pub condition: String,
+    /// CSS selector for the element conditions. Exactly one of `css`, `role`,
+    /// `label` or `locator_text`; element refs are rejected because a wait has to
+    /// re-query the page after a DOM replacement.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    /// Text the located element must contain (`text_contains` only).
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Substring or `*` glob the current URL must match (`url_matches` only).
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// `interactive` or `complete` (`document_ready` only).
+    #[serde(default)]
+    pub state: Option<String>,
+    /// Condition timeout in milliseconds (default 10000, at most 60000).
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    /// Frame id from `browser_v2_frames` for the element conditions.
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct BrowserV2OperationParams {
     pub operation_id: String,
 }
@@ -1107,6 +1151,176 @@ impl DozerMcpServer {
                 y: p.y,
             },
             Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 条件等待（只读，不会触发页面写操作）：轮询直到条件成立或超时（默认 10 秒，上限 60 秒；超时返回 timeout 且不重试）。condition：element_visible / element_hidden（需 css 或 role/label/locator_text，每次轮询重新查询，所以 DOM 被整体替换后仍能等到新节点；不接受 element 引用）、text_contains（定位元素 + text）、url_matches（pattern：子串或带 * 的通配）、document_ready（state=interactive|complete）。SPA 业务结果用它等，不要假设点击后立即成功。用户接管页面时返回 user_interrupted。"
+    )]
+    pub async fn browser_v2_wait(
+        &self,
+        Parameters(p): Parameters<BrowserV2WaitParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{
+            ActionTargetV2, ActionV2, MAX_COMMAND_TIMEOUT_MS, READ_TIMEOUT_MS, WaitConditionV2,
+        };
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let has_locator = p.css.is_some()
+            || p.element.is_some()
+            || p.role.is_some()
+            || p.name.is_some()
+            || p.label.is_some()
+            || p.locator_text.is_some()
+            || p.exact;
+        let element_condition = matches!(
+            p.condition.as_str(),
+            "element_visible" | "element_hidden" | "text_contains"
+        );
+        match p.condition.as_str() {
+            "element_visible" | "element_hidden" | "text_contains" | "url_matches"
+            | "document_ready" => {}
+            other => {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "unknown condition {other}; use element_visible, element_hidden, text_contains, url_matches or document_ready"
+                    ),
+                    None,
+                ));
+            }
+        }
+        if !element_condition && (has_locator || p.frame.is_some()) {
+            return Err(McpError::invalid_params(
+                "locator fields and frame only apply to element_visible, element_hidden and text_contains",
+                None,
+            ));
+        }
+        if p.condition != "text_contains" && p.text.is_some() {
+            return Err(McpError::invalid_params(
+                "text only applies to text_contains",
+                None,
+            ));
+        }
+        if p.condition != "url_matches" && p.pattern.is_some() {
+            return Err(McpError::invalid_params(
+                "pattern only applies to url_matches",
+                None,
+            ));
+        }
+        if p.condition != "document_ready" && p.state.is_some() {
+            return Err(McpError::invalid_params(
+                "state only applies to document_ready",
+                None,
+            ));
+        }
+        let timeout_ms = p.timeout_ms.unwrap_or(READ_TIMEOUT_MS);
+        if timeout_ms == 0 || timeout_ms > MAX_COMMAND_TIMEOUT_MS {
+            return Err(McpError::invalid_params(
+                format!("timeout_ms must be between 1 and {MAX_COMMAND_TIMEOUT_MS}"),
+                None,
+            ));
+        }
+        let (target, condition) = if element_condition {
+            if p.element.is_some() {
+                return Err(McpError::invalid_params(
+                    "wait re-queries the page, so it takes css, role, label or locator_text, not an element ref",
+                    None,
+                ));
+            }
+            if !has_locator {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "{} needs a locator (css, role, label or locator_text)",
+                        p.condition
+                    ),
+                    None,
+                ));
+            }
+            let locator = input_locator(
+                p.css,
+                None,
+                p.role,
+                p.name,
+                p.label,
+                p.locator_text,
+                p.exact,
+            )?;
+            let (target, frame) = input_target(
+                self,
+                project_id,
+                &locator,
+                p.frame,
+                p.target_id,
+                p.generation,
+            )
+            .await?;
+            let target_spec = ActionTargetV2 { frame, locator };
+            let condition = match p.condition.as_str() {
+                "element_visible" => WaitConditionV2::ElementVisible {
+                    target: target_spec,
+                },
+                "element_hidden" => WaitConditionV2::ElementHidden {
+                    target: target_spec,
+                },
+                _ => {
+                    let Some(text) = p.text else {
+                        return Err(McpError::invalid_params("text_contains needs text", None));
+                    };
+                    require_locator_text("text", &Some(text.clone()))?;
+                    WaitConditionV2::TextContains {
+                        target: target_spec,
+                        text,
+                    }
+                }
+            };
+            (target, condition)
+        } else {
+            let target = self
+                .resolve_v2_target(project_id, p.target_id, p.generation)
+                .await?;
+            let condition = if p.condition == "url_matches" {
+                let Some(pattern) = p.pattern else {
+                    return Err(McpError::invalid_params("url_matches needs pattern", None));
+                };
+                require_locator_text("pattern", &Some(pattern.clone()))?;
+                WaitConditionV2::UrlMatches { pattern }
+            } else {
+                match p.state.as_deref() {
+                    Some(state @ ("interactive" | "complete")) => WaitConditionV2::DocumentReady {
+                        state: state.into(),
+                    },
+                    _ => {
+                        return Err(McpError::invalid_params(
+                            "document_ready needs state interactive or complete",
+                            None,
+                        ));
+                    }
+                }
+            };
+            (target, condition)
+        };
+        // The condition budget is `timeout_ms`; the request deadline leaves the
+        // GUI a little slack to report `timeout` before the daemon expires it.
+        let request = v2_request_with(
+            project_id,
+            ActionV2::Wait {
+                condition,
+                timeout_ms: Some(timeout_ms),
+            },
+            Some(target),
+            timeout_ms + WAIT_REPLY_SLACK_MS,
+            None,
         )?;
         let result = self
             .client
@@ -2092,6 +2306,10 @@ fn require_text(text: &str) -> Result<(), McpError> {
 /// Empty strings are not a "missing" locator: the page script treats `""` as a
 /// match-all for text, drops the name check, and can click or fill an element
 /// the caller never named. Reject them before dispatch.
+/// Extra request budget over a wait's own `timeout_ms`, so the GUI reports
+/// `timeout` before the daemon's expiry path does.
+const WAIT_REPLY_SLACK_MS: u64 = 2_000;
+
 fn require_locator_text(field: &str, value: &Option<String>) -> Result<(), McpError> {
     if value
         .as_deref()
