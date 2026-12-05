@@ -41,6 +41,10 @@ pub struct DragEvent {
     pub kind: DragEventKind,
     pub x: f64,
     pub y: f64,
+    /// The left button is down while this event is dispatched: a move after the
+    /// press. Chromium only starts a native HTML5 drag from moves that report
+    /// `button: left`, not `none`.
+    pub held: bool,
 }
 
 impl DragEvent {
@@ -48,15 +52,18 @@ impl DragEvent {
     /// press and the release, including the press itself.
     pub fn buttons(&self) -> u8 {
         match self.kind {
-            DragEventKind::Moved | DragEventKind::Pressed => 1,
+            DragEventKind::Moved | DragEventKind::Pressed => {
+                u8::from(self.held || self.kind == DragEventKind::Pressed)
+            }
             DragEventKind::Released => 0,
         }
     }
 
-    /// CDP `button`: `none` for plain moves, `left` for press/release.
+    /// CDP `button`: `none` for a move before the press, `left` for the press,
+    /// the moves while it is held, and the release.
     pub fn button(&self) -> &'static str {
         match self.kind {
-            DragEventKind::Moved => "none",
+            DragEventKind::Moved if !self.held => "none",
             _ => "left",
         }
     }
@@ -163,6 +170,7 @@ impl DragMachine {
             kind: DragEventKind::Released,
             x,
             y,
+            held: false,
         })
     }
 }
@@ -175,11 +183,13 @@ pub fn drag_plan(from: (f64, f64), to: (f64, f64), steps: usize) -> Vec<DragEven
         kind: DragEventKind::Moved,
         x: from.0,
         y: from.1,
+        held: false,
     });
     plan.push(DragEvent {
         kind: DragEventKind::Pressed,
         x: from.0,
         y: from.1,
+        held: true,
     });
     for step in 1..=steps {
         let t = step as f64 / (steps + 1) as f64;
@@ -187,17 +197,20 @@ pub fn drag_plan(from: (f64, f64), to: (f64, f64), steps: usize) -> Vec<DragEven
             kind: DragEventKind::Moved,
             x: from.0 + (to.0 - from.0) * t,
             y: from.1 + (to.1 - from.1) * t,
+            held: true,
         });
     }
     plan.push(DragEvent {
         kind: DragEventKind::Moved,
         x: to.0,
         y: to.1,
+        held: true,
     });
     plan.push(DragEvent {
         kind: DragEventKind::Released,
         x: to.0,
         y: to.1,
+        held: false,
     });
     plan
 }
@@ -226,6 +239,20 @@ mod tests {
         assert_eq!((end.x, end.y), (110.0, 60.0));
         // Moves are strictly progressing toward the destination.
         assert!(held.windows(2).all(|pair| pair[1].x >= pair[0].x));
+    }
+
+    #[test]
+    fn moves_after_the_press_report_the_left_button_held() {
+        let plan = drag_plan((0.0, 0.0), (50.0, 0.0), 6);
+        // Before the press: a plain move.
+        assert_eq!((plan[0].button(), plan[0].buttons()), ("none", 0));
+        // The press, every move while held, and the release name the left button.
+        assert_eq!((plan[1].button(), plan[1].buttons()), ("left", 1));
+        for event in &plan[2..plan.len() - 1] {
+            assert_eq!((event.button(), event.buttons()), ("left", 1), "{event:?}");
+        }
+        let release = plan.last().unwrap();
+        assert_eq!((release.button(), release.buttons()), ("left", 0));
     }
 
     #[test]
