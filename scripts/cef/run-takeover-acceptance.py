@@ -9,7 +9,8 @@ cancellation paths; it is NOT hardware input. Real keyboard / mouse / trackpad t
 a manual checklist (docs/superpowers/reviews/2026-12-05-cef-g2-manual-matrix.md).
 
 Checks: wait cancelled by input; queued click after input is refused; drag button released
-under input; tab state transitions.
+under input; tab state transitions; certificate error -> awaiting_user (observe does not
+unlock it, navigating away does); beforeunload stays handleable by the agent (recorded).
 
 Requires the caller to hold /private/tmp/dozer-cef-gui.lock. Usage:
     python3 scripts/cef/run-takeover-acceptance.py [--app PATH] [--evidence DIR] [--drag-attempts N]
@@ -254,6 +255,35 @@ def scenario(env, state, base, secure):
 
     # ---- drag under input -----------------------------------------------------------------
     drag_under_input(state, target, mcp, attempts=int(os.environ.get("DRAG_ATTEMPTS", "30")))
+
+    # ---- certificate error -> awaiting_user -------------------------------------------------
+    env.navigate(mcp, 0, f"{secure}/", "Your connection is not private", timeout=25)
+    cert_state = wait_state(state, "awaiting_user", 8)
+    check("awaiting_user_on_certificate_error", cert_state == "awaiting_user", f"state={cert_state}")
+    seen = observe_target(state, env.first_target(1))
+    still = tab_state(state)
+    blocked = run_v2(state, v2_request(1, {"kind": "click", "target": css_target("#hit")}, env.first_target(1)), 30)
+    check("observing_the_certificate_page_does_not_unlock_writes",
+          still == "awaiting_user" and err_class(blocked) == "user_interrupted",
+          f"observe={seen.get('status')} state={still} write={err_class(blocked)}")
+    mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 60)
+    cleared = wait_state(state, "idle", 10)
+    check("awaiting_user_clears_when_the_page_navigates_away", cleared == "idle", f"state={cleared}")
+
+    # ---- beforeunload: agent-handleable, NOT awaiting_user (recorded) ----------------------
+    env.navigate(mcp, 0, f"{base}/unload.html", "marker-unload")
+    mcp.tool("browser_v2_click", {"css": "#b"}, 20)
+    mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 30)
+    time.sleep(2.5)
+    dialogs = (mcp.tool("browser_v2_dialogs", {}, 20).get("structured") or {}).get("dialogs") or []
+    unload = next((d for d in dialogs if d.get("kind") == "before_unload"), None)
+    state_now = tab_state(state)
+    handled = None
+    if unload:
+        handled = mcp.tool("browser_v2_dialog", {"dialog_id": unload["dialog_id"], "accept": True}, 20).get("structured") or {}
+    check("beforeunload_is_listed_and_agent_handleable_not_awaiting_user",
+          unload is not None and state_now != "awaiting_user" and (handled or {}).get("status") == "completed",
+          f"dialog={'before_unload' if unload else None} tab_state={state_now} handled={(handled or {}).get('status')}")
 
 
 def drag_under_input(state, target, mcp, attempts):
