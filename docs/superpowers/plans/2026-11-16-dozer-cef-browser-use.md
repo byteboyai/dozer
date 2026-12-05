@@ -22,16 +22,16 @@ Gate：**G1、G2、G3、G4 均未通过。**
 
 | 任务 | 状态 | 关键缺口 |
 |---|---|---|
-| T0 基线 | 部分 | 人工浏览基线与同口径资源数据 → P5 |
+| T0 基线 | 资源对照已采（12-05，mock keychain）；人工浏览基线未做 | 人工浏览基线；WebKit 空闲 CPU 数据不可信需重测 → P6 |
 | T1 探针 | 开发路径通过，G1 未过 | 真实 Keychain 登录保持与退出 flush → P1 |
 | T2 契约 | 基本完成 | Digger CEF-free 证据 → P6 |
 | T3 Profile | 部分 | 真实 Keychain Cookie 跨重启（11/11 的 Cookie 两项已于 12-04 撤回）、scope 清理、scope 显示、迁移提示 → P1 |
 | T4 CEF 面板 | 可用，G2 未过 | IME/Edit/焦点/wry 同窗/保活/退出矩阵、故障重试 UI → P1 |
-| T5 自动化 | 大半（真机 48/48） | drag、条件等待、frame 内 ref、depth>1 输入 → P2；OOPIF 被 CEF 阻塞 |
+| T5 自动化 | P2 已落地（真机 103/103，12-05） | 仅剩 OOPIF，被 CEF 阻塞（156.0.30，未发现修复记录） |
 | T6 截图/诊断 | B07–B10 各有真机验收 | 真实站点、面板 UI、原生选择器等尾项 → P4 |
-| T7 MCP/broker | 大半 | 条件等待 → P2；已派发请求回收、GUI lease、接管硬件输入验证 → P3 |
+| T7 MCP/broker | 大半；条件等待已由 P2 落地 | 已派发请求回收、GUI lease、接管硬件输入验证（含 wait/drag 被接管取消的真机项，目前仅单测）→ P3 |
 | T8 端到端 | 矩阵已建，G3 未过 | B01–B12 逐行闭合、故障流程、真实站点 → P4 |
-| T9 随包发布 | 仅 manifest 与开发包 | 离线安装、升级回滚、体积、更新流程 → P5；公证永久阻塞 |
+| T9 随包发布 | P5 脚本部分完成（bundle 校验 45/0、重定位 11/11、更新流程文档） | 升级/回滚的 profile 版本标记（P5 任务 4）、强制离线、缺 Framework 崩溃缺陷；公证永久阻塞 |
 | T10 收口 | 未做 | 全量门禁、Digger CEF-free、资源对照、A01–A10 填表 → P6 |
 
 阻塞项（非「没做」）：**OOPIF**（CEF 平台限制）、**Developer ID 公证**（A18）、**IME 等人工项**（需人在桌面前）、**真实 Keychain 复测**（需放行登录钥匙串的环境）。
@@ -40,12 +40,14 @@ Gate：**G1、G2、G3、G4 均未通过。**
 
 | # | 计划 | 出口 | 依赖 | 状态 |
 |---|---|---|---|---|
-| P1 | [G1/G2 人工验收与 Profile 收口](2026-12-05-cef-p1-g1-g2-acceptance-and-profile.md) | G1、G2；A01 GUI 部分、A03、A09 提示/清理 | 无 | 已写，未开始 |
-| P2 | [Browser Use 自动化补齐](2026-12-05-cef-p2-browser-use-automation.md) | B02–B06 全部有真机证据；A04 | 无 | 已写，未开始 |
+| P1 | [G1/G2 人工验收与 Profile 收口](2026-12-05-cef-p1-g1-g2-acceptance-and-profile.md) | G1、G2；A01 GUI 部分、A03、A09 提示/清理 | 无 | 任务 1 脚本与任务 2 清单已合并；**待用户在桌面运行 linked 模式与人工清单**；任务 3–6 未开始 |
+| P2 | [Browser Use 自动化补齐](2026-12-05-cef-p2-browser-use-automation.md) | B02–B06 全部有真机证据；A04 | 无 | **已完成并合并**（103/103，`git_dirty=false`，OOPIF 除外） |
 | P3 | T7 broker 与接管收尾 | A06、A07 | P2 的条件等待 | **未写**（任务正文见归档 T7） |
 | P4 | B07–B10 尾项与 T8 闭环 | G3；A05 | P1、P2、P3 | **未写**（见归档 T6/T8） |
-| P5 | [随包 Release、升级回滚与资源基线](2026-12-05-cef-p5-release-packaging.md) | G4（按 A18 口径）；A08、A10 对照表 | P1（缺资源时的可读故障 UI） | 已写，未开始 |
+| P5 | [随包 Release、升级回滚与资源基线](2026-12-05-cef-p5-release-packaging.md) | G4（按 A18 口径）；A08、A10 对照表 | P1（缺资源时的可读故障 UI） | 任务 1、2、3、5、6 已合并；**任务 4（profile 版本标记）待做**，G4 未勾 |
 | P6 | T10 收口与 Digger CEF-free | A02、A10；迁移整体收口 | P4、P5 | **未写**（见归档 T10） |
+
+后续待办（来自 P2/P5 的发现）：①**缺 CEF Framework 时 GUI 直接 SIGABRT**（cef-rs `LibraryLoader::new` 里 `canonicalize().unwrap()`），需 Rust 修复为返回 `ProviderUnavailable`，并配合 P1 任务 3 的不可用状态；②P5 任务 4 与 P1 任务 3–5 都改 `cef.rs`，应串行；③WebKit 对照包空闲 CPU 需重测（辅助进程归因不干净）；④CEF 更新评估（156.0.33/158.0.7）按 `docs/cef-update-process.md` 做。
 
 执行顺序：**P1、P2、P5 可并行起步**（P2、P5 不需要人在场）；P3 接在 P2 后；P4 汇合；P6 最后。P3/P4/P6 依赖前面的结论，等前三份落地后再按实际情况细化，不提前写。
 
