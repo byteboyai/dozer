@@ -462,6 +462,8 @@ pub struct App {
     pub(crate) home_browser: browser::State,
     /// CEF 引擎可用性(初始化失败时面板显示不可用页 + 重试);全局一份,经 `BrowserDisplay` 给视图。
     pub(crate) browser_engine: browser::BrowserAvailability,
+    /// 一次性「浏览器已升级」说明条是否还要显示(启动时检测旧 WebKit 数据且未读过;「知道了」后清零并持久化)。
+    pub(crate) browser_migration_pending: bool,
     /// Git Log 面板状态——自己的 `Message`/`update`/`view`,见
     /// `extensions::git_log`。`App` 级共享、不按项目分(现状,纯重构不改,
     /// 见 `sync_git_log_to_active_project`)。
@@ -951,6 +953,7 @@ impl App {
             home_right_view: homespace::HomeRightView::default(),
             home_browser: browser::State::with_initial_url("https://byteboy.ai"),
             browser_engine: browser::BrowserAvailability::Ready,
+            browser_migration_pending: Self::detect_browser_migration_pending(),
             git_log: git_log::State::default(),
             usage_surface: crate::extensions::usage::UsageSurface::new(
                 USAGE_CONTENT_ID_OFFSET as u32,
@@ -2658,7 +2661,7 @@ impl App {
         }
     }
 
-    /// 浏览器查找条和地址提示区占用的额外高度;与共享库视图使用同一几何。
+    /// 浏览器查找条、地址提示区、scope 菜单条与迁移说明条占用的额外高度;与共享库视图使用同一几何。
     pub(crate) fn find_extra_px(state: &browser::State) -> f32 {
         let gap = crate::theme::region::browser_pane().gap;
         let find = if state.find_open() {
@@ -2666,7 +2669,51 @@ impl App {
         } else {
             0.0
         };
-        find + state.addr_suggestions_extra_px(gap)
+        find + state.addr_suggestions_extra_px(gap) + state.scope_strips_extra_px(gap)
+    }
+
+    /// 启动时判断一次性迁移说明条是否要显示;只有 CEF 构建才有「从 WebKit 升级」这回事。
+    fn detect_browser_migration_pending() -> bool {
+        #[cfg(feature = "cef-browser")]
+        {
+            crate::browser_native::migration::notice_pending_now()
+        }
+        #[cfg(not(feature = "cef-browser"))]
+        false
+    }
+
+    /// 把「说明条是否还要显示」同步给当前可见的浏览器状态(每次 `update` 之后,几何据此让出高度)。
+    pub(crate) fn sync_browser_migration_notice(&mut self) {
+        let pending = self.browser_migration_pending;
+        if let Some(state) = self.active_browser_state_mut() {
+            state.set_migration_notice(pending);
+        }
+    }
+
+    /// 迁移说明条的「知道了」:本次运行不再显示,并持久化已读(失败只写日志,下次启动会再提示一次)。
+    #[cfg(feature = "cef-browser")]
+    pub(crate) fn dismiss_browser_migration_notice(&mut self) {
+        self.browser_migration_pending = false;
+        if let Err(error) = crate::browser_native::migration::mark_dismissed_now() {
+            dozer_core::log_warn!(LOG, "迁移说明条已读标记写入失败: {error}");
+        }
+    }
+
+    /// 项目的显示名(浏览器 scope 徽标用):已加载的工作区或启动占位里的名字。
+    pub(crate) fn project_display_name(&self, project_id: i64) -> Option<String> {
+        match self.projects.get(&project_id)? {
+            WorkspaceSlot::Loaded(ws) => ws.project.as_ref().map(|p| p.name.clone()),
+            WorkspaceSlot::Stub { info, .. } => Some(info.name.clone()),
+        }
+    }
+
+    /// 当前可见浏览器所属的 scope:首页 = Global(`None`),项目页 = 该项目 id。
+    pub(crate) fn active_browser_scope_project(&self) -> Option<i64> {
+        if self.is_home() {
+            None
+        } else {
+            self.active_project_id
+        }
     }
 
     /// 首页全局浏览器的查找条额外高度(`home_browser_bounds` 用)。

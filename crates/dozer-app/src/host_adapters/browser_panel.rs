@@ -24,6 +24,10 @@ impl BrowserDisplay for crate::app::App {
         self.browser_engine.clone()
     }
 
+    fn project_name(&self, project_id: i64) -> Option<String> {
+        self.project_display_name(project_id)
+    }
+
     fn tab_divider<'a, M: 'a>(&self) -> Element<'a, M, Theme, Renderer> {
         crate::app::tab_divider()
     }

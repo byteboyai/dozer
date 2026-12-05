@@ -506,6 +506,7 @@ pub fn view<'a>(
     let addr_row = container(
         container(
             row![
+                scope_badge(display, state, project_id, locale),
                 nav_buttons,
                 addr_box,
                 bookmarks_toggle_button(state, locale),
@@ -563,6 +564,20 @@ pub fn view<'a>(
 
     if state.find_open() {
         content = content.push(find_bar(state, locale, lh_factor));
+    }
+
+    if state.migration_notice_visible() {
+        content = content.push(migration_notice_strip(locale, lh_factor));
+    }
+    if state.scope_menu_open() {
+        let scope_name = scope_badge_text(
+            project_id,
+            project_id
+                .and_then(|id| display.project_name(id))
+                .as_deref(),
+            locale,
+        );
+        content = content.push(scope_menu_strip(state, &scope_name, locale, lh_factor));
     }
 
     if let Some(err) = &state.error {
@@ -632,6 +647,155 @@ pub fn view<'a>(
             ..container::Style::default()
         })
         .into()
+}
+
+/// scope 徽标文字:`Global` / `Project: <名>`(取不到名字时 `Project: #<id>`,仍是项目徽标)。
+pub(crate) fn scope_badge_text(
+    project_id: Option<i64>,
+    project_name: Option<&str>,
+    locale: &str,
+) -> String {
+    match project_id {
+        None => t("scope.global", "Global", locale),
+        Some(id) => {
+            let name = project_name.map_or_else(|| format!("#{id}"), str::to_owned);
+            crate::i18n::t_args(
+                "scope.project",
+                "Project: {name}",
+                locale,
+                &[("name", &name)],
+            )
+        }
+    }
+}
+
+/// 地址栏左侧的 scope 徽标:点击展开 / 收起菜单条(清理本范围站点数据、登录不共享的说明)。
+fn scope_badge<'a>(
+    display: &impl BrowserDisplay,
+    state: &State,
+    project_id: Option<i64>,
+    locale: &str,
+) -> El<'a> {
+    let label = scope_badge_text(
+        project_id,
+        project_id
+            .and_then(|id| display.project_name(id))
+            .as_deref(),
+        locale,
+    );
+    let open = state.scope_menu_open();
+    let badge = button(text(label).size(12))
+        .padding([2, 6])
+        .on_press(Message::ScopeMenuToggle)
+        .style(move |_theme: &iced_widget::Theme, status| {
+            let colors = byteui::theme::color::current();
+            let hot = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: None,
+                text_color: if hot { colors.gold } else { colors.dim },
+                border: Border {
+                    color: if hot { colors.gold } else { colors.border },
+                    width: 1.0,
+                    radius: 2.0.into(),
+                },
+                ..button::Style::default()
+            }
+        });
+    container(badge)
+        .height(Length::Fixed(
+            byteui::theme::geometry::tab_button_size() + 4.0,
+        ))
+        .align_y(iced_widget::core::alignment::Vertical::Center)
+        .into()
+}
+
+/// 一次性「浏览器已升级」说明条(单行,固定高度,网页几何让出同样高度)。
+fn migration_notice_strip<'a>(locale: &str, lh_factor: f32) -> El<'a> {
+    let colors = byteui::theme::color::current();
+    let message = lh(
+        lh_factor,
+        text(t(
+            "migration.notice",
+            "The browser has been upgraded: you need to sign in to websites again. Your old data was not deleted.",
+            locale,
+        ))
+        .size(byteui::theme::font::body())
+        .color(colors.cream),
+    );
+    let ack = button(text(t("migration.dismiss", "Got it", locale)).size(12))
+        .padding([2, 8])
+        .on_press(Message::DismissMigrationNotice);
+    strip_row(row![container(message).width(Length::Fill).clip(true), ack])
+}
+
+/// scope 菜单条:说明 + 「清除此范围的站点数据」;点了以后同一行换成二次确认。
+fn scope_menu_strip<'a>(state: &State, scope_name: &str, locale: &str, lh_factor: f32) -> El<'a> {
+    let colors = byteui::theme::color::current();
+    if state.clear_scope_confirming() {
+        let question = crate::i18n::t_args(
+            "scope.clear_confirm",
+            "Clear all cookies and site data of {scope}? You will be signed out of its sites.",
+            locale,
+            &[("scope", scope_name)],
+        );
+        let confirm = button(text(t("scope.clear_confirm_yes", "Clear", locale)).size(12))
+            .padding([2, 8])
+            .on_press(Message::ClearScopeConfirm);
+        let cancel = button(text(t("scope.clear_cancel", "Cancel", locale)).size(12))
+            .padding([2, 8])
+            .on_press(Message::ClearScopeCancel);
+        return strip_row(row![
+            container(lh(
+                lh_factor,
+                text(question)
+                    .size(byteui::theme::font::body())
+                    .color(colors.red),
+            ))
+            .width(Length::Fill)
+            .clip(true),
+            confirm,
+            cancel,
+        ]);
+    }
+    let note = t(
+        "scope.share_note",
+        "Signing in on the home page is not shared with projects automatically.",
+        locale,
+    );
+    let clear = button(text(t("scope.clear", "Clear site data for this scope", locale)).size(12))
+        .padding([2, 8])
+        .on_press(Message::ClearScopeAsk);
+    strip_row(row![
+        container(lh(
+            lh_factor,
+            text(note)
+                .size(byteui::theme::font::body())
+                .color(colors.dim),
+        ))
+        .width(Length::Fill)
+        .clip(true),
+        clear,
+    ])
+}
+
+/// 条带容器:固定行高 + 下留白,与 `scope_strips_extra_px` 同一几何。
+fn strip_row<'a>(
+    items: iced_widget::Row<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
+) -> El<'a> {
+    container(
+        container(
+            items
+                .spacing(8)
+                .align_y(iced_widget::core::alignment::Vertical::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(crate::scope::strip_height_px()))
+        .align_y(iced_widget::core::alignment::Vertical::Center),
+    )
+    .padding(iced_widget::core::padding::bottom(
+        crate::scope::strip_bottom_pad(),
+    ))
+    .into()
 }
 
 /// 「重试」按钮按下时发的消息:不可用且没有重试在途才有;已在重试中返回 `None`(按钮置灰),

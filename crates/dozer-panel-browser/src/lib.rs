@@ -9,6 +9,7 @@ mod autocomplete;
 pub mod bookmarks;
 mod find;
 pub mod i18n;
+mod scope;
 mod state;
 mod tabs;
 mod update;

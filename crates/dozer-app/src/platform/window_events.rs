@@ -2742,6 +2742,51 @@ impl Runner {
                     browser_native.resume_agent(id);
                 }
             }
+            // scope 菜单里二次确认过的「清除此范围的站点数据」:先让面板消费确认(没先询问过就不会产生请求),
+            // 再由宿主对当前可见浏览器所属的 scope 执行清理。清理是人类动作,只经这条面板 UI 路径,不进 MCP。
+            Message::Browser(crate::extensions::browser::Message::ClearScopeConfirm) => {
+                let project = app.active_browser_scope_project();
+                app.update(Message::Browser(
+                    crate::extensions::browser::Message::ClearScopeConfirm,
+                ));
+                let requested = app
+                    .active_browser_state_mut()
+                    .is_some_and(|state| state.take_clear_scope_request());
+                if requested {
+                    let owner = dozer_panel_browser::WEB_OWNER;
+                    match browser_native.clear_panel_scope(project) {
+                        Ok(()) => app.push_toast(
+                            LOG,
+                            crate::extensions::toast::Level::Success,
+                            dozer_model::LocalizedText::keyed(
+                                owner,
+                                "scope.clear_done",
+                                "Site data cleared for this scope.",
+                            ),
+                        ),
+                        Err(error) => app.push_toast(
+                            LOG,
+                            crate::extensions::toast::Level::Error,
+                            dozer_model::LocalizedText::keyed(
+                                owner,
+                                "scope.clear_failed",
+                                "Could not clear site data: {error}",
+                            )
+                            .with_arg("error", error),
+                        ),
+                    }
+                }
+                window.request_redraw();
+            }
+            // 迁移说明条的「知道了」:面板先隐藏,宿主再持久化已读。
+            Message::Browser(crate::extensions::browser::Message::DismissMigrationNotice) => {
+                app.update(Message::Browser(
+                    crate::extensions::browser::Message::DismissMigrationNotice,
+                ));
+                #[cfg(feature = "cef-browser")]
+                app.dismiss_browser_migration_notice();
+                window.request_redraw();
+            }
             // 引擎不可用页上的「重试」:至多重建一次,结果经 `BrowserEngineStatus` 回送面板。
             Message::Browser(crate::extensions::browser::Message::RetryEngine) => {
                 browser_native.retry_engine();

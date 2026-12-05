@@ -84,6 +84,10 @@ pub trait BrowserDisplay {
     fn availability(&self) -> BrowserAvailability {
         BrowserAvailability::Ready
     }
+    /// 项目的显示名(scope 徽标用)。取不到返回 `None`,徽标仍显示为项目而不是 Global。
+    fn project_name(&self, _project_id: i64) -> Option<String> {
+        None
+    }
     /// 网页与收藏夹侧栏之间可拖拽的分隔条(Dozer:`app::divider_bar(Divider::BrowserBookmarksSplit, ..)`)。
     /// 只在侧栏展开时才会被调用。
     fn bookmarks_divider<'a, M: Clone + 'a>(&self, on_drag: M) -> Element<'a, M, Theme, Renderer>;

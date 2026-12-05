@@ -312,3 +312,43 @@ fn retry_emits_retry_engine_once_per_click() {
     assert!(retry_press(&unavailable(true)).is_none());
     assert!(retry_press(&BrowserAvailability::Ready).is_none());
 }
+
+#[test]
+fn scope_badge_shows_global_vs_project() {
+    use crate::view::scope_badge_text;
+    assert_eq!(scope_badge_text(None, None, "en"), "Global");
+    assert_eq!(
+        scope_badge_text(Some(7), Some("Acme"), "en"),
+        "Project: Acme"
+    );
+    // 项目名取不到时仍然是项目徽标,不退回 Global(否则会误导"清理"的范围)。
+    assert_eq!(scope_badge_text(Some(7), None, "en"), "Project: #7");
+    assert_eq!(scope_badge_text(None, None, "zh-CN"), "全局");
+    assert_eq!(
+        scope_badge_text(Some(7), Some("Acme"), "zh-CN"),
+        "项目:Acme"
+    );
+}
+
+#[test]
+fn view_builds_with_scope_menu_confirm_and_notice_open() {
+    for (menu, confirm, notice) in [
+        (true, false, false),
+        (true, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        let display = FakeDisplay::default();
+        let mut state = state_with(false);
+        state.test_set_scope_ui(menu, confirm, notice);
+        let _el: Element<'_, crate::Message, Theme, Renderer> = view(
+            &display,
+            &state,
+            Some(7),
+            0.7,
+            Length::Fill,
+            Border::default(),
+            false,
+        );
+    }
+}

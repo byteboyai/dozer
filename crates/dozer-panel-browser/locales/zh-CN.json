@@ -30,5 +30,16 @@
   "engine.profile_corrupt": "浏览器数据的版本标记已损坏，未改动任何浏览器数据。请恢复浏览器数据备份或删除该标记文件后重试。",
   "engine.init_failed": "浏览器引擎启动失败。可以重试；如果持续失败请重启 Dozer。",
   "engine.retry": "重试",
-  "engine.retrying": "重试中…"
+  "engine.retrying": "重试中…",
+  "scope.global": "全局",
+  "scope.project": "项目:{name}",
+  "scope.clear": "清除此范围的站点数据",
+  "scope.clear_confirm": "清除 {scope} 的所有 Cookie 和站点数据?将退出其网站的登录。",
+  "scope.clear_confirm_yes": "清除",
+  "scope.clear_cancel": "取消",
+  "scope.share_note": "首页登录不会自动共享给项目。",
+  "scope.clear_done": "已清除此范围的站点数据。",
+  "scope.clear_failed": "无法清除站点数据:{error}",
+  "migration.notice": "浏览器已升级,需要重新登录网站;旧数据未被删除。",
+  "migration.dismiss": "知道了"
 }
