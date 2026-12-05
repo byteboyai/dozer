@@ -560,6 +560,18 @@ const AUTH_PROBE_SCRIPT: &str = r#"(function () {
   return null;
 })()"#;
 
+/// `net::ERR_CERT_*` (-200..=-219). The interstitial offers "proceed anyway", a security
+/// decision that belongs to the person, so the target waits for them instead of the agent.
+fn is_certificate_error(code: i32) -> bool {
+    (-219..=-200).contains(&code)
+}
+
+/// Whether the page that just became ready is the interstitial of the navigation that failed
+/// with a certificate error (it keeps the target waiting); any other page ends the wait.
+fn cert_hold_applies(held_url: Option<&String>, ready_url: &str) -> bool {
+    held_url.is_some_and(|held| held == ready_url)
+}
+
 /// Real user input observed by the AppKit event monitor. Provider input via
 /// CDP never becomes an NSEvent, so agent events cannot bump these counters.
 #[derive(Default)]
@@ -599,6 +611,11 @@ pub struct CefBackend {
     /// Dev/acceptance only (`DOZER_CEF_AUTOTEST_CLEAR_FILE`): when this file appears its content
     /// (`global` or a project key such as `p1`) names a scope to clear, then it is deleted.
     autotest_clear_file: Option<PathBuf>,
+    /// Dev/acceptance only (`DOZER_CEF_AUTOTEST_USER_INPUT_FILE`): every time this file appears,
+    /// deliver one synthetic NSEvent click through `sendEvent` and delete it. Lets a script time
+    /// the "user" input while a wait/drag/click is in flight. Synthetic: it proves the takeover
+    /// state machine and cancellation, never real hardware input.
+    autotest_user_input_file: Option<PathBuf>,
     autotest_user_input_sent: bool,
     autotest_user_input_at: Option<Instant>,
     autotest_captured: bool,
@@ -627,6 +644,8 @@ pub struct CefBackend {
     pending_native_element_capture: HashMap<i32, PendingNativeElementCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
+    /// Targets waiting on a certificate-error interstitial, with the URL that failed.
+    cert_holds: HashMap<TargetKey, String>,
     takeover: HashMap<TargetKey, browser_use::takeover::TakeoverTracker>,
     /// Per-process identity prefix so target refs from an earlier GUI process
     /// can never match a restarted one.
@@ -669,6 +688,7 @@ impl CefBackend {
             self.cancel_pending(key);
             self.takeover.remove(&key);
             self.auth_challenges.remove(&key);
+            self.cert_holds.remove(&key);
             self.detach_surface(&key);
         }
     }
@@ -1039,6 +1059,8 @@ impl CefBackend {
                 .and_then(|value| value.parse::<u64>().ok())
                 .map(Duration::from_millis)
                 .unwrap_or(Duration::from_millis(3000)),
+            autotest_user_input_file: std::env::var_os("DOZER_CEF_AUTOTEST_USER_INPUT_FILE")
+                .map(PathBuf::from),
             autotest_user_input_sent: false,
             autotest_user_input_at: None,
             autotest_shot: std::env::var("DOZER_CEF_AUTOTEST_SHOT")
@@ -1066,6 +1088,7 @@ impl CefBackend {
             pending_native_element_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
+            cert_holds: HashMap::new(),
             takeover: HashMap::new(),
             instance: uuid::Uuid::new_v4().simple().to_string(),
             user_input: Arc::new(Mutex::new(UserInputSignal::default())),
@@ -2139,6 +2162,7 @@ impl CefBackend {
             self.frame_contexts.remove(&key);
             self.frame_offsets.remove(&key);
             self.auth_challenges.remove(&key);
+            self.cert_holds.remove(&key);
             self.last_url.remove(&key);
             self.closing.remove(&key);
             self.visible.remove(&key);
@@ -2154,6 +2178,26 @@ impl CefBackend {
         }
         if self.shutting_down || self.closing.contains(&key) {
             return;
+        }
+        if let BrowserEvent::NavigationFailed {
+            url,
+            is_main: true,
+            code,
+            ..
+        } = &event.event
+            && is_certificate_error(*code)
+        {
+            dozer_core::log_info!(
+                super::LOG,
+                "CEF certificate error: tab={} code={code}; waiting for the person",
+                key.tab
+            );
+            self.cert_holds.insert(key, url.to_string());
+            self.auth_challenges
+                .insert(key, "certificate_error".to_owned());
+            apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
+                tracker.awaiting_user()
+            });
         }
         match event.event {
             // 页面请求新页签/新窗口(`target="_blank"` / 用户手势 `window.open`)。
@@ -2206,7 +2250,13 @@ impl CefBackend {
                 self.documents.insert(key, document.to_string());
                 self.last_snapshot.remove(&key);
                 dozer_core::log_info!(super::LOG, "CEF navigation ready: tab={tab} url={url}");
-                self.start_auth_probe(key, identity);
+                if cert_hold_applies(self.cert_holds.get(&key), &url) {
+                    // The certificate interstitial of the failed navigation: keep waiting
+                    // for the person; probing it would find no login field and release.
+                } else {
+                    self.cert_holds.remove(&key);
+                    self.start_auth_probe(key, identity);
+                }
                 if let (Some(path), Some(runtime)) =
                     (self.autotest_shot.clone(), self.runtime.as_ref())
                     && !self.autotest_captured
@@ -2485,6 +2535,7 @@ impl CefBackend {
         };
         let key = TargetKey { context, tab };
         self.auth_challenges.remove(&key);
+        self.cert_holds.remove(&key);
         apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
             tracker.resume_by_user()
         });
@@ -2606,7 +2657,11 @@ impl CefBackend {
     /// `NSApplication.sendEvent` so the local monitor sees a user event. Never
     /// enabled in normal runs (env-gated).
     fn maybe_autotest_user_input(&mut self) {
-        if !self.autotest_user_input || self.autotest_user_input_sent {
+        let by_file = self
+            .autotest_user_input_file
+            .as_ref()
+            .is_some_and(|file| file.exists());
+        if !by_file && (!self.autotest_user_input || self.autotest_user_input_sent) {
             return;
         }
         #[cfg(target_os = "macos")]
@@ -2628,7 +2683,7 @@ impl CefBackend {
             let at = *self
                 .autotest_user_input_at
                 .get_or_insert_with(|| Instant::now() + self.autotest_user_input_delay);
-            if Instant::now() < at {
+            if !by_file && Instant::now() < at {
                 return;
             }
             for (handle, _) in views {
@@ -2679,6 +2734,9 @@ impl CefBackend {
                     }
                 }
                 self.autotest_user_input_sent = true;
+                if by_file && let Some(file) = &self.autotest_user_input_file {
+                    let _ = std::fs::remove_file(file);
+                }
                 dozer_core::log_info!(
                     super::LOG,
                     "CEF autotest user input: synthetic NSEvent click"
@@ -8241,5 +8299,57 @@ mod tests {
         assert_eq!((digit.code.as_str(), digit.virtual_key), ("Digit7", 55));
         assert!(key_descriptor("F13", 0).is_err());
         assert!(key_descriptor("不", 0).is_err());
+    }
+
+    #[test]
+    fn awaiting_user_on_certificate_error() {
+        // net::ERR_CERT_* range is a person's decision (proceed anyway), never the agent's.
+        assert!(is_certificate_error(-202)); // AUTHORITY_INVALID
+        assert!(is_certificate_error(-200));
+        assert!(is_certificate_error(-219));
+        assert!(!is_certificate_error(-3)); // aborted: not a failure to report
+        assert!(!is_certificate_error(-105)); // name not resolved
+        assert!(!is_certificate_error(-220));
+        let mut tracker = browser_use::takeover::TakeoverTracker::default();
+        tracker.awaiting_user();
+        assert_eq!(
+            tracker.state(),
+            browser_use::takeover::TakeoverState::AwaitingUser
+        );
+        assert!(tracker.can_write().is_err());
+    }
+
+    #[test]
+    fn awaiting_user_clears_when_the_page_navigates_away() {
+        let held = "https://127.0.0.1:4433/".to_owned();
+        // The interstitial for the failed navigation itself keeps the hold ...
+        assert!(cert_hold_applies(Some(&held), "https://127.0.0.1:4433/"));
+        // ... any other page, or no hold at all, does not.
+        assert!(!cert_hold_applies(Some(&held), "http://127.0.0.1:8000/"));
+        assert!(!cert_hold_applies(None, "https://127.0.0.1:4433/"));
+        let mut tracker = browser_use::takeover::TakeoverTracker::default();
+        tracker.awaiting_user();
+        tracker.observed();
+        assert_eq!(tracker.state(), browser_use::takeover::TakeoverState::Idle);
+        assert!(tracker.can_write().is_ok());
+    }
+
+    #[test]
+    fn awaiting_user_does_not_read_password_values() {
+        // The login/captcha probe only checks that a visible field exists; it must
+        // never read what the person typed into it.
+        for forbidden in [
+            ".value",
+            "textContent",
+            "innerText",
+            "innerHTML",
+            "autocomplete",
+        ] {
+            assert!(
+                !AUTH_PROBE_SCRIPT.contains(forbidden),
+                "auth probe must not touch {forbidden}"
+            );
+        }
+        assert!(AUTH_PROBE_SCRIPT.contains("input[type=\"password\"]"));
     }
 }

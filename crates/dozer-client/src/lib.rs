@@ -1583,8 +1583,20 @@ impl Client {
         &self,
         project_id: i64,
     ) -> Result<Vec<dozer_core::browser_use::v2::BrowserRequestV2>> {
+        self.take_pending_browser_v2_as(project_id, None).await
+    }
+
+    /// Poll as a leased GUI instance (see `BrowserV2Bus::take`).
+    pub async fn take_pending_browser_v2_as(
+        &self,
+        project_id: i64,
+        gui_instance: Option<&str>,
+    ) -> Result<Vec<dozer_core::browser_use::v2::BrowserRequestV2>> {
         match self
-            .roundtrip(&Request::TakePendingBrowserV2 { project_id })
+            .roundtrip(&Request::TakePendingBrowserV2 {
+                project_id,
+                gui_instance: gui_instance.map(str::to_owned),
+            })
             .await?
         {
             Reply::PendingBrowserV2 { requests } => Ok(requests),
@@ -1596,8 +1608,20 @@ impl Client {
         &self,
         result: dozer_core::browser_use::v2::BrowserResultV2,
     ) -> Result<()> {
+        self.report_browser_v2_result_as(result, None).await
+    }
+
+    /// Report as a leased GUI instance; a replaced instance is rejected.
+    pub async fn report_browser_v2_result_as(
+        &self,
+        result: dozer_core::browser_use::v2::BrowserResultV2,
+        gui_instance: Option<&str>,
+    ) -> Result<()> {
         match self
-            .roundtrip(&Request::ReportBrowserV2Result { result })
+            .roundtrip(&Request::ReportBrowserV2Result {
+                result,
+                gui_instance: gui_instance.map(str::to_owned),
+            })
             .await?
         {
             Reply::Ok => Ok(()),

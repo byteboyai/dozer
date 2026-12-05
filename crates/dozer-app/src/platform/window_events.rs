@@ -2501,7 +2501,12 @@ impl Runner {
                 if let Some(result) = result {
                     let client = io.client.clone();
                     io.handle.spawn(async move {
-                        let _ = client.report_browser_v2_result(result).await;
+                        let _ = client
+                            .report_browser_v2_result_as(
+                                result,
+                                Some(crate::workspace::gui_instance_id()),
+                            )
+                            .await;
                     });
                 }
             }
@@ -2512,7 +2517,10 @@ impl Runner {
             let io = app.shell_io();
             let result = result.clone();
             io.handle.spawn(async move {
-                let _ = io.client.report_browser_v2_result(result).await;
+                let _ = io
+                    .client
+                    .report_browser_v2_result_as(result, Some(crate::workspace::gui_instance_id()))
+                    .await;
             });
             return;
         }

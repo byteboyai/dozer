@@ -542,6 +542,15 @@ pub async fn serve_with_startup(
                     std::time::Duration::from_secs(2),
                     std::time::Duration::from_millis(1500),
                 );
+                // Already dispatched work of a vanished GUI: result unknown,
+                // never replayed.
+                let reaped = bus.reap_active(std::time::Duration::from_secs(2));
+                if reaped > 0 {
+                    dozer_core::log_warn!(
+                        LOG,
+                        "browser v2: {reaped} dispatched request(s) failed as unknown_after_dispatch (GUI stopped polling)"
+                    );
+                }
             }
         });
     }
@@ -1289,11 +1298,11 @@ async fn handle_conn(
                                 }
                             }
                         }
-                        Request::TakePendingBrowserV2 { project_id } => Reply::PendingBrowserV2 {
-                            requests: browser_v2.take(project_id),
+                        Request::TakePendingBrowserV2 { project_id, gui_instance } => Reply::PendingBrowserV2 {
+                            requests: browser_v2.take(project_id, gui_instance.as_deref()),
                         },
-                        Request::ReportBrowserV2Result { result } => {
-                            if browser_v2.report(result) { Reply::Ok }
+                        Request::ReportBrowserV2Result { result, gui_instance } => {
+                            if browser_v2.report(result, gui_instance.as_deref()) { Reply::Ok }
                             else { Reply::Error { message: "Browser v2 request expired or does not belong to this project".into() } }
                         },
                         Request::QueryBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {

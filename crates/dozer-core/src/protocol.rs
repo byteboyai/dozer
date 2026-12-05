@@ -228,9 +228,14 @@ pub enum Request {
     },
     TakePendingBrowserV2 {
         project_id: i64,
+        /// Per-process GUI instance id (lease). Absent for legacy clients.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui_instance: Option<String>,
     },
     ReportBrowserV2Result {
         result: crate::browser_use::v2::BrowserResultV2,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui_instance: Option<String>,
     },
     QueryBrowserV2 {
         project_id: i64,
@@ -920,6 +925,32 @@ pub fn decode_line<T: DeserializeOwned>(line: &str) -> anyhow::Result<T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn browser_v2_lease_field_is_optional_on_the_wire() {
+        let old: Request =
+            serde_json::from_str(r#"{"type":"take_pending_browser_v2","project_id":3}"#).unwrap();
+        assert_eq!(
+            old,
+            Request::TakePendingBrowserV2 {
+                project_id: 3,
+                gui_instance: None
+            }
+        );
+        let new = Request::TakePendingBrowserV2 {
+            project_id: 3,
+            gui_instance: Some("gui-a".into()),
+        };
+        let back: Request = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back, new);
+        // A request without a lease must not grow a key old daemons do not know.
+        let legacy = serde_json::to_value(Request::TakePendingBrowserV2 {
+            project_id: 3,
+            gui_instance: None,
+        })
+        .unwrap();
+        assert!(legacy.get("gui_instance").is_none());
+    }
+
     use super::*;
 
     #[test]
