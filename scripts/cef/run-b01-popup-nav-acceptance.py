@@ -197,7 +197,9 @@ def scenario(env, base, counter):
 
     # ---- silent popup is blocked + recorded -----------------------------------------
     n_before = len(tabs)
-    env.legacy({"kind": "open_tab", "url": f"{base}/silent.html"})
+    out = env.legacy({"kind": "open_tab", "url": f"{base}/silent.html"})
+    env.legacy({"kind": "select_tab"}, out.get("tab_id"))
+    check("silent_fixture_loaded", env.wait_marker("marker-silent") is not None)
     time.sleep(2.5)
     tabs, _ = env.tabs()
     silent_tab = tab_of(tabs, "/silent.html")
