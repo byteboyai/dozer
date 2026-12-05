@@ -38,7 +38,7 @@ SECRETS = ["SECRET-BEARER-123", "SECRET-COOKIE-456", "SECRET-HEADER-789", "SECRE
 def routes(base_ref):
     def secret_api(handler):
         body = b"SECRET-BODY-000"
-        handler.send_response(200)
+        handler.send_response(500)
         handler.send_header("Content-Type", "text/plain")
         handler.send_header("X-Secret", "SECRET-HEADER-789")
         handler.send_header("Set-Cookie", "sid=SECRET-COOKIE-456; Path=/")
@@ -147,7 +147,8 @@ def scenario(env, base):
           f"{[e.get('url') for e in cred_req]}")
     api = by_url("/secret-api")
     check("sensitive_query_values_are_redacted_in_summaries",
-          all("token=abc" not in (e.get("url") or "") for e in api), f"{[e.get('url') for e in api]}")
+          len(api) == 1 and api[0].get("status") == 500 and "token=redacted" in api[0]["url"] and "keep=1" in api[0]["url"],
+          f"{[(e.get('url'), e.get('status')) for e in api]}")
     check("entries_carry_only_the_documented_fields",
           all(set(e) <= {"at_ms", "kind", "message", "url", "detail", "status", "duration_ms", "resource_type"} for e in entries))
 
