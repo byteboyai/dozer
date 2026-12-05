@@ -1,0 +1,117 @@
+# Dozer CEF 随包 Release 验证（P5）
+
+日期：2026-12-05。计划：`docs/superpowers/plans/2026-12-05-cef-p5-release-packaging.md`（Task 1、2、3、5、6；**Task 4 未做**）。更新流程：`docs/cef-update-process.md`。
+
+## 口径与环境
+
+- 构建 commit：`9a470d8d`（两份包同一 HEAD，构建时工作树干净；之后只新增脚本/文档，不影响二进制）。版本 0.5.382。
+- CEF 包：`DOZER_SKIP_BUMP=1 DOZER_CEF=1 CEF_DIR=… CARGO_TARGET_DIR=/private/tmp/dozer-p5-cef-target scripts/build-macos-app.sh release`，耗时 382 s。
+- WebKit 对照包：同一命令、不设 `DOZER_CEF`，`CARGO_TARGET_DIR=/private/tmp/dozer-p5-webkit-target`，耗时 323 s。两包 `Info.plist` 版本均为 0.5.382；CEF 包含 `Frameworks/` 与 `CEF target created` 字符串，WebKit 包没有。
+- 机器：macOS（Darwin 27.2，arm64，16 核），测量时同机还运行着用户自己的已安装 Dozer 与其他应用（见下方 WebKit 一侧的归因限制）。
+- 所有真机运行：隔离 `DOZER_STATE_DIR` + 临时 `HOME`，loopback fixture，全机 GUI 锁，AppKit 优雅退出。
+- **Keychain 口径：CEF 一侧的 GUI 以 `--use-mock-keychain`（mock password store）启动**（`DOZER_MEASURE_APP_ARGS` 可覆盖，结果 JSON 记录 `app_args`/`keychain`）。资源数据（体积、内存、CPU、启动耗时）不受影响，但**本报告任何与 Cookie/登录持久化有关的结论都不是真实 Keychain 验证**；WebKit 一侧不带该参数（WebKit 不识别 Chromium 开关）。
+- 第一轮（`run-*-1`）采集时 JSON 尚不记录 `app_args`，因用户机器上出现过钥匙串弹窗，按协调者要求整轮丢弃，不进入下表；表中数据是之后带 `app_args` 记录的 3 轮（run 2–4）的中位数。本报告无法确认弹窗的具体来源（第一轮脚本同样带了 `--use-mock-keychain`）。
+- 原始 JSON 在 `/private/tmp/dozer-p5-evidence/`（`run-{cef,webkit}-N.json`、`agg-*.json`、`verify-bundle.log`、`reloc-*.json`），不提交。
+
+## Task 1：fetch-cef 失败路径（通过）
+
+`python3 -m unittest scripts/tests/test_cef_fetch.py -v`：8/8 通过（sha256 不符、缓存损坏重下、半下载被拒、缺远端归档、错误平台 manifest、缺 arm64 归档项、api hash 不符、正常路径）。`fetch-cef.sh` 新增 `CEF_MANIFEST/CEF_CACHE_DIR/CEF_BASE_URL/CEF_FETCH_ATTEMPTS/CEF_CURL_RETRY` 覆盖、平台检查、api hash 对照 `include/cef_api_versions.h`、被拒归档挪走。对真实缓存跑 `fetch-cef.sh` 仍通过。说明：测试与实现同一提交写成，未单独演示「先红」；第一个提交里有一个漏空格的笔误（`--retry` 参数），由紧随的修复提交纠正。commits：`1139901e`、`d446f482`。
+
+## Task 2：bundle 内容与签名（真实包通过，含 self-test）
+
+`scripts/cef/verify-bundle.sh "<CEF 包>"`：45 项 ok，0 失败，退出码 0。`--self-test` 对注入的缺陷（SDK headers 目录、主二进制里的 SDK 缓存路径、重复 Framework、缺 GPU helper）逐项抓到，干净包通过。
+
+发现与取舍：
+- 原始字节扫描（`strings -` 与 `grep -a`）显示 `dozer` 里有开发机绝对路径，全部归为非运行时：cargo registry/rustc 的 panic 位置串、`<workspace>/crates/*/{src,assets}`（dev 源码树资源回退与 panic 位置）、build 脚本 `OUT_DIR`、以及链接器调试映射（N_OSO）残留的 `<target>/release/{deps,build}/` 路径。白名单与理由写在脚本里。**SDK 缓存布局（`Library/Caches/dozer/cef-sdk`、`cef-sdk/<ver>`、`~/.local/share/cef`、`~/.cache/cef`）零命中。**
+- 建议（未实施，涉及 cargo profile）：release 构建对二进制 strip，可去掉符号表里的构建目录路径（脚本打印 info 行提示）。
+- 许可：`Contents/Resources/CEF-CREDITS.html` 已随包，非空且含 Chromium，无需补装配。
+- helper 的 entitlements 与角色相符：GPU/Renderer 有 `allow-jit`，Generic/Alerts/Plugin 无（与 `build-macos-app.sh` 实际规则一致；计划里「Plugin 用 jit」与脚本不符，以脚本为准）。
+
+签名状态（`codesign -dv --verbose=4` 逐字）：
+
+```
+Identifier=com.byteboy.dozer
+Format=app bundle with Mach-O thin (arm64)
+CodeDirectory v=20400 size=89898 flags=0x2(adhoc) hashes=2803+3 location=embedded
+Signature=adhoc
+Info.plist entries=12
+TeamIdentifier=not set
+Sealed Resources version=2 rules=13 files=381
+```
+
+结论：**ad-hoc，无 Team ID，无时间戳，不可公证（A18 裁决：Developer ID/公证永久阻塞）**；脚本末尾打印 `NOT NOTARIZABLE`。commit：`bae4c507`。
+
+## Task 3：重定位与离线启动（A08）
+
+`scripts/cef/run-relocation-check.sh`，包被 `ditto` 到 `/private/tmp/dozer 重定位测试/Dozer AI Coder.app`（空格 + 中文），`CEF_PATH/CEF_DIR` 置空，临时 `HOME`。
+
+正常包（`--mode sample`）：11/11 通过——CEF target 创建；fixture 页导航并读回；`browser_v2_targets` 返回 target；helper 进程均来自重定位后的包；整个运行期 lsof 1 Hz 采样无非 loopback 连接；无任何进程打开 SDK 缓存路径下的文件；优雅退出；退出后无 GUI/helper 残留（会话 daemon 按设计仍在，由 harness 清理）。
+
+**离线方式（如实说明）：降级为 lsof 采样，不是被强制的断网。** 先尝试了计划的首选方案 `sandbox-exec`：profile 对普通进程有效（对照实验通过：直连外网被拒、经本机 loopback HTTP 代理 `127.0.0.1:7897` 的外网也被拒——本机外网走该代理，所以 profile 只放行 fixture 端口而不是整个 loopback；SDK 缓存目录读取被拒；fixture 端口可达），但在其下启动 CEF 失败：helper 进程不出现（多次尝试：多数没有任何 helper 进程；有一次探测看到过 helper 进程，但 MCP 始终无法就绪），`browser_v2` 报 `provider_unavailable`。判断为 CEF helper 自带 seatbelt 与外层 sandbox-exec 冲突，但**根因未隔离证实**。脚本自动探测并降级，报告模式写入 JSON。结果不能说成强隔离。
+
+「不依赖 SDK/外部 Chrome/Node/Python」的证据：临时 HOME 下无 SDK 缓存；`CEF_PATH/CEF_DIR` 为空；无进程打开 SDK 缓存文件；`verify-bundle.sh` 的 SDK 缓存路径零命中；运行期使用包内 Framework 与 helper。外部 Chrome/Node 未被调用的证据是间接的（运行成功且仅有包内 helper 进程），未做 syscall 级追踪。
+
+缺 Framework（`--break-framework`）：**FAIL（缺陷）**。删掉 Framework 后 GUI 进程以 SIGABRT 崩溃（rc=-6）。日志里的 panic 来自 `cef-156.6.0/src/library_loader.rs:20`（`LibraryLoader::new` 对不存在的路径 `canonicalize().unwrap()`），不是面板里的可读「不可用」状态。P1 Task 3 的不可用 UI 尚未落地，计划只要求不崩溃——目前崩溃。修复需改 Rust：调用 `LibraryLoader::new` 前先判断 Framework 路径存在并返回 `ProviderUnavailable`（调用点在 bytehost-browser-cef/`cef.rs` 一侧，我没有改）。commit：`25c92e56`、`e9cdd672`。
+
+## Task 5：资源对照（A10 / T0）
+
+方法见 `scripts/cef/measure-resources.py` 头注释。`--self-check` 8/8 通过。每包 3 轮取中位数（min–max 见 JSON）。1 tab 与 5 tab 各：稳定 30 s 后窗口 15 s，CPU 为累计 CPU 秒差分。
+
+| 项 | CEF | WebKit（同 HEAD） | 差 |
+|---|---|---|---|
+| 安装体积（.app） | 447.6 MB | 98.8 MB | +348.8 MB（4.5×） |
+| 压缩体积（`ditto -c -k`） | 186.8 MB | 38.3 MB | +148.5 MB（4.9×） |
+| 其中 CEF（Frameworks 目录） | 342.6 MB（占包 76.5%） | 0 | |
+| 冷启动到首页内容（含 MCP 就绪） | 1919 ms | 2029 ms | 相当 |
+| 暖启动（同状态立即二次） | 867 ms | 1037 ms | 相当 |
+| 1 tab：GUI+引擎进程数 / RSS 合计 | 6 / 711.6 MB | 4 / 229.9 MB | +482 MB |
+| 5 tab：进程数 / RSS 合计 | 10 / 1210.1 MB | 8 / 485.4 MB | +725 MB |
+| 空闲 CPU（1 tab / 5 tab） | 1.4% / 2.6% | **见下，WebKit 侧不可靠** | |
+| 退出耗时（AppKit terminate→进程消失） | 387 ms | 250 ms | |
+| 退出后残留（GUI/helper） | 无 | 无 | |
+| 登录后状态目录增量（隔离 state） | 0.29 → 14.4 MB | 0.29 → 0.29 MB（WebKit 数据不在隔离 HOME 内，未捕获） | |
+| 打包耗时（release） | 382 s | 323 s | +59 s |
+| daemon（dozerd+PTY）RSS | 21.4 MB | 21.2 MB | 相当 |
+
+要点与限制：
+- 规格里「约 300 MB」量级：实测 Framework 342.6 MB、安装体积净增约 349 MB，压缩后净增约 149 MB——比 300 MB 稍大，压缩后约一半。
+- RSS 是各进程 RSS 简单相加，会重复计入共享页，偏高；CEF 与 WebKit 同口径，比值可参考，绝对值不要当真实占用。
+- 冷启动是新状态目录，但 OS 文件缓存无法清空（无 root），所以不是真冷盘；启动耗时含 MCP 会话建立（两边相同）。
+- **WebKit 侧归因不可靠**：WebKit 的 XPC 服务既不是子进程，macOS 的 responsible pid 也指向用户已在运行的同 bundle id 的 Dozer，所以改用「启动后新出现的 `com.apple.WebKit.*` 进程」启发式，会混入同机其他应用同期新建的 WebKit 进程。WebKit 的 RSS/进程数因此是估计值。其空闲 CPU 数值（1 tab 约 75%，5 tab 约 265%，逐进程看 Networking 进程最高 128%、GUI 进程 28–74%）异常偏高，既可能是启发式混入噪声，也可能是该 WebKit 构建在自动化会话下的真实空转，**本轮无法区分，不作为结论**，需要在无其他应用干扰的机器上用 `engine_top` 逐进程再核。CEF 侧归因是精确的（子进程），空闲 CPU 稳定在 1–3%，没有失控。
+- CEF 一侧使用了 mock keychain，对资源数据无影响。
+- 没有崩溃恢复、切项目、真实站点的数据（A10 要求项里仍缺这几项，见未测项）。
+
+commit：见 Task 5 提交。
+
+## Task 3/4/6 门禁
+
+- `cargo fmt --check`：通过。`bash scripts/check-log-scope.sh`：ok。`bash scripts/check-host-deps.sh`：ok。`python3 -m unittest scripts/tests/test_cef_fetch.py`：8/8。
+- `cargo test -p dozer-app --features cef-browser`（独立 target 目录）：1158 passed，0 failed，2 ignored。
+
+## A09：profile 升级/回滚（Task 4 未做）
+
+**待 Task 4**：profile 格式版本标记、新包读旧 profile、旧包不得写新 profile、旧包→新包登录保持（需 `1e016580` 旧包）均未做，不编造结果。`docs/cef-update-process.md` §7 如实写了「回滚靠升级前备份」与待办。
+
+## G4 判定
+
+G4 要求「离线启动 + 不依赖 SDK/Chrome/Node/Python + 签名状态准确」三项都有证据：
+- 签名状态准确：有（ad-hoc 逐字记录）。
+- 离线启动：**部分**。重定位启动、无 SDK 缓存依赖有证据；离线是 lsof 采样而非强制断网（sandbox-exec 与 CEF 冲突）；缺 Framework 时进程崩溃（缺陷）。
+- 不依赖外部 Chrome/Node/Python：间接证据，无 syscall 级追踪。
+
+**不勾选 G4**；公证项保持「永久阻塞（A18）」。总览计划按指示未修改。
+
+## 未测项
+
+- Task 4 全部（A09 升级/回滚实测）。
+- 真实 Keychain 下的登录保持（本轮全是 mock password store）。
+- 强制断网下的 CEF 启动（sandbox-exec 不可用；可行方案：断开网络接口/在无网络的机器或虚拟机里运行 `run-relocation-check.sh --mode sample`，并观察 lsof 输出）。
+- 崩溃恢复、切项目、真实站点、1/5 tab 下含重页面的内存；WebKit 侧干净的 CPU/内存归因（需无其他应用干扰的机器）。
+- 缺 Framework 的可读不可用 UI（依赖 P1 Task 3 + 上述崩溃修复）。
+- 公证（A18，永久阻塞）。
+
+## 发现的缺陷
+
+1. 缺 Framework 时 GUI 直接 panic/SIGABRT（`cef` crate `LibraryLoader::new` 的 `canonicalize().unwrap()`），需 Rust 修复，未改。
+2. release 二进制未 strip，符号表带构建目录路径（低风险，建议）。
+3. WebKit 对照侧空闲 CPU 异常高（待核，可能是测量噪声）。
