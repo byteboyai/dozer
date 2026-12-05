@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use bytehost_browser_cef::core::{
     BrowserEvent, EventEnvelope, ProfileScope, TabId, TargetIdentity, TargetInfo,
 };
-use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig, DevToolsEvent};
+use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig, DevToolsEvent, PendingDialog};
 use dozer_core::browser_use;
 use winit::event_loop::EventLoopProxy;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -1570,12 +1570,15 @@ impl CefBackend {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
                 }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "Observation expired; observe again".to_owned());
                 let result = browser_use::v2::BrowserResultV2::failure(
                     &pending.request,
                     browser_use::v2::OperationStateV2::Expired,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::Timeout,
-                        "Observation expired; observe again",
+                        &message,
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1592,12 +1595,15 @@ impl CefBackend {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
                 }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "Input resolution expired; observe again".to_owned());
                 let result = browser_use::v2::BrowserResultV2::failure(
                     &pending.request,
                     browser_use::v2::OperationStateV2::Expired,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::Timeout,
-                        "Input resolution expired; observe again",
+                        &message,
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1614,12 +1620,15 @@ impl CefBackend {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
                 }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "AX tree did not answer in time; observe again".to_owned());
                 let result = browser_use::v2::BrowserResultV2::failure(
                     &pending.request,
                     browser_use::v2::OperationStateV2::Expired,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::Timeout,
-                        "AX tree did not answer in time; observe again",
+                        &message,
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1636,12 +1645,15 @@ impl CefBackend {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
                 }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "Capture expired; screenshot again".to_owned());
                 let result = browser_use::v2::BrowserResultV2::failure(
                     &pending.request,
                     browser_use::v2::OperationStateV2::Expired,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::Timeout,
-                        "Capture expired; screenshot again",
+                        &message,
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1926,6 +1938,13 @@ impl CefBackend {
             }
             _ => {}
         }
+    }
+
+    /// The dialog hint for a target of this backend, see [`dialog_block_message`].
+    fn dialog_hint(&self, key: &TargetKey) -> Option<String> {
+        let identity = self.targets.get(key)?;
+        let runtime = self.runtime.as_ref()?;
+        dialog_block_message(&runtime.pending_dialogs(), &identity.target)
     }
 
     fn diagnostics_report(
@@ -4265,6 +4284,11 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
+        // A dialog stops the renderer: nothing sent now would be answered, so say
+        // so at once instead of letting the command wait out its whole budget.
+        if let Some(message) = dialog_block_message(&runtime.pending_dialogs(), &identity.target) {
+            return fail(ErrorClassV2::PageNotReady, &message);
+        }
         if runtime
             .targets()
             .iter()
@@ -6009,6 +6033,23 @@ impl CefBackend {
             .map(|runtime| runtime.targets())
             .unwrap_or_default()
     }
+}
+
+/// What to tell a command that cannot run, or ran out of time, because a
+/// JavaScript dialog is blocking the page. The renderer is stopped inside the
+/// dialog, so no DevTools command is answered until it is answered; naming the
+/// dialog lets the agent act on it instead of retrying a command that cannot
+/// succeed. The dialog's own text is page content and stays in `browser_v2_dialogs`.
+fn dialog_block_message(
+    dialogs: &[PendingDialog],
+    target: &bytehost_browser_cef::core::TargetId,
+) -> Option<String> {
+    let dialog = dialogs.iter().find(|dialog| &dialog.target == target)?;
+    Some(format!(
+        "A JavaScript {} dialog (dialog_id {}) is blocking this page; answer it with \
+         browser_v2_dialog, then retry",
+        dialog.kind, dialog.dialog_id
+    ))
 }
 
 fn retired_targets(
@@ -7997,6 +8038,52 @@ mod tests {
             TargetId::new(format!("target-{serial}")).unwrap(),
             TargetGeneration::new(serial),
         )
+    }
+
+    fn pending_dialog(serial: u64, kind: &str) -> PendingDialog {
+        PendingDialog {
+            dialog_id: format!("dialog-{serial}"),
+            target: TargetId::new(format!("target-{serial}")).unwrap(),
+            kind: kind.to_owned(),
+            message: "page text that must not be echoed".to_owned(),
+            default_prompt: None,
+            is_reload: false,
+            opened_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn commands_during_a_pending_dialog_fail_within_budget() {
+        // The check is a pure lookup, so it answers at once instead of waiting
+        // out the observe/input/capture budget.
+        let dialogs = [pending_dialog(1, "alert")];
+        let message = dialog_block_message(&dialogs, &TargetId::new("target-1").unwrap())
+            .expect("a dialog on the target blocks it");
+        assert!(
+            message.contains("dialog-1") && message.contains("alert"),
+            "{message}"
+        );
+        assert!(message.contains("browser_v2_dialog"), "{message}");
+        assert!(
+            !message.contains("page text that must not be echoed"),
+            "the dialog's own text is page content"
+        );
+        // Another target of the same project is not blocked.
+        assert_eq!(
+            dialog_block_message(&dialogs, &TargetId::new("target-2").unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn queue_recovers_after_dialog_is_handled() {
+        // Once the dialog is answered or auto-cancelled it is gone from the
+        // runtime's pending list, and the same lookup stops blocking.
+        let target = TargetId::new("target-1").unwrap();
+        let mut dialogs = vec![pending_dialog(1, "confirm")];
+        assert!(dialog_block_message(&dialogs, &target).is_some());
+        dialogs.clear();
+        assert_eq!(dialog_block_message(&dialogs, &target), None);
     }
 
     #[test]
