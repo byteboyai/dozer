@@ -13,6 +13,8 @@ mod automation;
 #[cfg(feature = "cef-browser")]
 mod cef;
 #[cfg(feature = "cef-browser")]
+pub(crate) mod migration;
+#[cfg(feature = "cef-browser")]
 pub use cef::{CefEngineStatus, CefPageEvent, CefPageUpdate, CefTakeoverEvent};
 
 use std::collections::HashMap;
@@ -335,6 +337,20 @@ impl BrowserNative {
         self.cef.resume_agent(tab);
         #[cfg(not(feature = "cef-browser"))]
         let _ = tab;
+    }
+
+    /// 面板 scope 菜单里二次确认过的「清除此范围的站点数据」。只经面板 UI 调用(不进 MCP)。
+    /// `project_id` 为 `None` = 首页的 Global 范围。非 CEF 构建没有这个能力。
+    pub fn clear_panel_scope(&mut self, project_id: Option<i64>) -> Result<(), String> {
+        #[cfg(feature = "cef-browser")]
+        {
+            return self.cef.clear_panel_scope(project_id);
+        }
+        #[cfg(not(feature = "cef-browser"))]
+        {
+            let _ = project_id;
+            Err("site data clearing needs the CEF browser".to_owned())
+        }
     }
 
     /// 面板「重试」:引擎初始化失败后至多重建一次。返回是否受理。

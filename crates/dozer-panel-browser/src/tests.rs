@@ -176,6 +176,11 @@ async fn update_title_loaded_applies_html_title() {
         find: None,
         find_requests: Vec::new(),
         agent_states: Default::default(),
+        scope_menu_open: false,
+        clear_scope_confirming: false,
+        clear_scope_request: false,
+        migration_notice: false,
+        migration_notice_dismissed: false,
     };
     let id = state.tabs.open_url("https://example.com".into());
     let handle = tokio::runtime::Handle::current();
@@ -365,6 +370,11 @@ async fn update_bookmark_add_without_active_tab_is_noop() {
         find: None,
         find_requests: Vec::new(),
         agent_states: HashMap::new(),
+        scope_menu_open: false,
+        clear_scope_confirming: false,
+        clear_scope_request: false,
+        migration_notice: false,
+        migration_notice_dismissed: false,
     };
     let handle = tokio::runtime::Handle::current();
     let service = service_for_test();
@@ -1105,4 +1115,72 @@ fn agent_state_follows_stable_tab_ids_and_is_pruned_on_close() {
     state.close_tab(0);
     assert_eq!(state.agent_state(first), AgentState::Idle);
     assert_eq!(state.agent_state(second), AgentState::AwaitingUser);
+}
+
+// ---- Task 5: scope 徽标 / 迁移说明条 / 清理二次确认 ----
+
+fn run_update(state: &mut State, msg: Message) {
+    let rt = runtime();
+    update(state, msg, None, &service_for_test(), rt.handle(), |_| {});
+}
+
+#[test]
+fn migration_notice_shows_once_then_stays_dismissed() {
+    let mut state = State::default();
+    assert!(!state.migration_notice_visible(), "宿主没说要显示就不显示");
+    // 宿主在启动时(检测到旧 WebKit 数据且未读过)置位。
+    state.set_migration_notice(true);
+    assert!(state.migration_notice_visible());
+    assert!(
+        state.scope_strips_extra_px(6.0) > 0.0,
+        "说明条占一行,网页几何要让出"
+    );
+    run_update(&mut state, Message::DismissMigrationNotice);
+    assert!(!state.migration_notice_visible());
+    assert_eq!(state.scope_strips_extra_px(6.0), 0.0);
+    // 宿主在同一次运行里重复置位(例如每次同步)也不能把已关闭的条再弹出来。
+    state.set_migration_notice(true);
+    assert!(
+        !state.migration_notice_visible(),
+        "已读后本次运行内不再出现"
+    );
+    // 宿主(已持久化已读)下次启动不会再置位。
+    let fresh = State::default();
+    assert!(!fresh.migration_notice_visible());
+}
+
+#[test]
+fn clear_scope_requires_confirmation() {
+    let mut state = State::default();
+    // 没有先询问就直接确认:不产生清理请求。
+    run_update(&mut state, Message::ClearScopeConfirm);
+    assert!(!state.take_clear_scope_request());
+    // 打开菜单、点「清除」只进入确认态,仍然不清理。
+    run_update(&mut state, Message::ScopeMenuToggle);
+    assert!(state.scope_menu_open());
+    run_update(&mut state, Message::ClearScopeAsk);
+    assert!(state.clear_scope_confirming());
+    assert!(!state.take_clear_scope_request(), "询问不等于确认");
+    // 取消回到菜单,不清理。
+    run_update(&mut state, Message::ClearScopeCancel);
+    assert!(!state.clear_scope_confirming());
+    assert!(!state.take_clear_scope_request());
+    // 再询问并确认:恰好一次请求,并关闭菜单。
+    run_update(&mut state, Message::ClearScopeAsk);
+    run_update(&mut state, Message::ClearScopeConfirm);
+    assert!(state.take_clear_scope_request());
+    assert!(!state.take_clear_scope_request(), "请求一次性消费");
+    assert!(!state.scope_menu_open());
+    assert!(!state.clear_scope_confirming());
+}
+
+#[test]
+fn closing_the_scope_menu_drops_a_pending_confirmation() {
+    let mut state = State::default();
+    run_update(&mut state, Message::ScopeMenuToggle);
+    run_update(&mut state, Message::ClearScopeAsk);
+    run_update(&mut state, Message::ScopeMenuToggle);
+    assert!(!state.scope_menu_open());
+    run_update(&mut state, Message::ClearScopeConfirm);
+    assert!(!state.take_clear_scope_request());
 }

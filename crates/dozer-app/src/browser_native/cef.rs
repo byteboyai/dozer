@@ -2320,7 +2320,6 @@ impl CefBackend {
     /// operations cannot resolve them, (2) blank the pages, (3) wipe, (4) close the targets
     /// (panel tabs recreate them against the empty profile), (5) drop snapshots/documents so
     /// old refs go stale. Other scopes are never touched. Blocks the UI thread up to ~15 s.
-    #[allow(dead_code)] // Called by the scope badge menu (P1 Task 5) and the autotest hook.
     pub fn clear_scope_storage(
         &mut self,
         scope: &browser_use::v2::Scope,
@@ -2337,6 +2336,20 @@ impl CefBackend {
         }
         let keys = keys_in_context(&self.targets, context);
         run_clear_sequence(self, context, &keys)
+    }
+
+    /// The scope badge menu's confirmed "clear site data" (the panel's active scope: `None` =
+    /// the home page's Global scope, `Some(id)` = project `p<id>`). Panel UI is the only caller.
+    pub fn clear_panel_scope(&mut self, project_id: Option<i64>) -> Result<(), String> {
+        let scope = match project_id {
+            None => browser_use::v2::Scope::Global,
+            Some(id) => browser_use::v2::Scope::Project {
+                project: browser_use::v2::ProjectKey::new(&format!("p{id}"))
+                    .map_err(|error| format!("{error:?}"))?,
+            },
+        };
+        self.clear_scope_storage(&scope)
+            .map_err(|(class, message)| format!("{}: {message}", class.code()))
     }
 
     pub fn nav(&mut self, tab: usize, action: browser::NavAction) {

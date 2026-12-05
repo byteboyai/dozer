@@ -54,6 +54,7 @@ fn workspace_activation_ctx<M: Send + 'static>(
 impl App {
     pub fn update(&mut self, message: Message) {
         self.update_inner(message);
+        self.sync_browser_migration_notice();
         // 放在包装里而不是 `match` 末尾:`update_inner` 的许多分支会提前 `return`,
         // 放在 `match` 里会漏排空。
         self.drain_outboxes();

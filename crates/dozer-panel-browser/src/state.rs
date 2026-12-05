@@ -90,6 +90,13 @@ pub struct State {
     pub(crate) find_requests: Vec<crate::find::FindRequest>,
     /// 每个页签的 Agent 占用状态,键为稳定的 `BrowserTab::id`。
     pub(crate) agent_states: HashMap<usize, AgentState>,
+    /// scope 菜单条是否展开 / 是否处于「确认清除」态 / 用户已确认的一次性清理请求(见 `scope.rs`)。
+    pub(crate) scope_menu_open: bool,
+    pub(crate) clear_scope_confirming: bool,
+    pub(crate) clear_scope_request: bool,
+    /// 一次性「浏览器已升级」说明条:宿主置位;关闭后本次运行不再出现(持久化已读在宿主)。
+    pub(crate) migration_notice: bool,
+    pub(crate) migration_notice_dismissed: bool,
 }
 
 impl Default for State {
@@ -119,6 +126,11 @@ impl State {
             find: None,
             find_requests: Vec::new(),
             agent_states: HashMap::new(),
+            scope_menu_open: false,
+            clear_scope_confirming: false,
+            clear_scope_request: false,
+            migration_notice: false,
+            migration_notice_dismissed: false,
         };
         s.tabs.open_url(url.to_string());
         s

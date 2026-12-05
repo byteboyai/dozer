@@ -30,5 +30,16 @@
   "engine.profile_corrupt": "The browser data marker is damaged, so the browser data was not touched. Restore the browser data backup or remove the marker file, then retry.",
   "engine.init_failed": "The browser engine failed to start. Retry, or restart Dozer if it keeps failing.",
   "engine.retry": "Retry",
-  "engine.retrying": "Retrying…"
+  "engine.retrying": "Retrying…",
+  "scope.global": "Global",
+  "scope.project": "Project: {name}",
+  "scope.clear": "Clear site data for this scope",
+  "scope.clear_confirm": "Clear all cookies and site data of {scope}? You will be signed out of its sites.",
+  "scope.clear_confirm_yes": "Clear",
+  "scope.clear_cancel": "Cancel",
+  "scope.share_note": "Signing in on the home page is not shared with projects automatically.",
+  "scope.clear_done": "Site data cleared for this scope.",
+  "scope.clear_failed": "Could not clear site data: {error}",
+  "migration.notice": "The browser has been upgraded: you need to sign in to websites again. Your old data was not deleted.",
+  "migration.dismiss": "Got it"
 }
