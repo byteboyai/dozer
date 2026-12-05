@@ -799,6 +799,10 @@ pub struct TabInfoV2 {
     /// `idle`/`agent_operating`/`awaiting_user`/`user_taking_over`.
     #[serde(default = "default_takeover_state")]
     pub state: String,
+    /// The tab whose `target=_blank` / `window.open` opened this one. Absent for
+    /// tabs the person or the agent opened directly. Survives the opener closing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<TargetRef>,
 }
 
 fn default_takeover_state() -> String {

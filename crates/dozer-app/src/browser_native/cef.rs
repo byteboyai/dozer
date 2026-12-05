@@ -23,6 +23,7 @@ use crate::app::Message;
 use crate::extensions::browser;
 use crate::preview::WebviewSpec;
 
+mod opener;
 mod timed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -675,6 +676,8 @@ pub struct CefBackend {
     shutting_down: bool,
     detached: HashSet<String>,
     visible: HashSet<TargetKey>,
+    /// Which tab opened which popup tab (`target=_blank` / `window.open`).
+    openers: opener::OpenerTracker,
 }
 
 impl CefBackend {
@@ -1107,6 +1110,7 @@ impl CefBackend {
             visited_origins: HashMap::new(),
             shutting_down: false,
             detached: HashSet::new(),
+            openers: opener::OpenerTracker::default(),
             visible: HashSet::new(),
         }
     }
@@ -1211,6 +1215,13 @@ impl CefBackend {
                             target.identity.generation
                         );
                         self.targets.insert(key, target.identity.clone());
+                        if self.openers.claim(key, &spec.url, Instant::now()) {
+                            dozer_core::log_info!(
+                                super::LOG,
+                                "CEF popup tab linked to its opener: tab={}",
+                                spec.id
+                            );
+                        }
                         self.last_url.insert(key, spec.url.clone());
                         self.create_failures.remove(&key);
                         break; // Only one asynchronous create may be pending.
@@ -2166,6 +2177,7 @@ impl CefBackend {
             self.last_url.remove(&key);
             self.closing.remove(&key);
             self.visible.remove(&key);
+            self.openers.forget(&key);
             self.detached.remove(identity.target.as_str());
             self.cancel_pending(key);
             return;
@@ -2204,6 +2216,9 @@ impl CefBackend {
             // 原生新标签已被运行时拦截;这里转成面板的新页签请求,与 WebKit 路径的
             // `Message::BrowserNewWindow` 同一条通路(`update.rs` 按 `is_home()` 路由)。
             BrowserEvent::NewTabRequested { url } => {
+                let opener = target_ref_for(&self.instance, identity);
+                self.openers
+                    .record_request(event_context, &url, opener, Instant::now());
                 let _ = self.proxy.send_event(Message::BrowserNewWindow(url));
             }
             BrowserEvent::NavigationStarted { url, is_main } => {
@@ -3474,6 +3489,7 @@ impl CefBackend {
                     title: info.map(|target| target.title.clone()).unwrap_or_default(),
                     active: info.map(|target| target.active).unwrap_or(false),
                     state: takeover_state,
+                    opener: self.openers.opener_of(key).cloned(),
                 });
             }
             tabs.sort_by(|left, right| left.tab_id.cmp(&right.tab_id));

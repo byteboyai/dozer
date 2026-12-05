@@ -660,3 +660,27 @@ fn capture_format_wire_names_are_stable() {
         assert_eq!(format.mime(), format!("image/{}", format.extension()));
     }
 }
+
+#[test]
+fn tab_opener_is_additive_on_the_wire() {
+    // An old payload without `opener` still parses, and a tab without one
+    // serializes exactly as before.
+    let old = serde_json::json!({
+        "tab_id": "tab-1",
+        "target": { "target_id": "t1", "generation": 1 },
+        "url": "https://a.test/", "title": "a", "active": true, "state": "idle"
+    });
+    let tab: TabInfoV2 = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(tab.opener, None);
+    assert_eq!(serde_json::to_value(&tab).unwrap(), old);
+    let popup = TabInfoV2 {
+        opener: Some(TargetRef {
+            target_id: "t0".into(),
+            generation: 1,
+        }),
+        ..tab
+    };
+    let value = serde_json::to_value(&popup).unwrap();
+    assert_eq!(value["opener"]["target_id"], "t0");
+    assert_eq!(serde_json::from_value::<TabInfoV2>(value).unwrap(), popup);
+}

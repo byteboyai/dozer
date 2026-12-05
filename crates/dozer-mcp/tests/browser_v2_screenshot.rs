@@ -498,6 +498,7 @@ async fn omitting_the_target_falls_back_to_the_active_tab() {
                 title: "background".into(),
                 active: false,
                 state: "idle".into(),
+                opener: None,
             },
             TabInfoV2 {
                 tab_id: "tab-1".into(),
@@ -509,6 +510,7 @@ async fn omitting_the_target_falls_back_to_the_active_tab() {
                 title: "active".into(),
                 active: true,
                 state: "idle".into(),
+                opener: None,
             },
         ]),
         dialogs: None,
