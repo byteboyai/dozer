@@ -460,6 +460,8 @@ pub struct App {
     /// 首页全局浏览器面板状态,不挂在任何 `Workspace` 上;`view`/`update`
     /// 调用时 `project_id` 恒传 `None`(全局收藏夹作用域)。
     pub(crate) home_browser: browser::State,
+    /// CEF 引擎可用性(初始化失败时面板显示不可用页 + 重试);全局一份,经 `BrowserDisplay` 给视图。
+    pub(crate) browser_engine: browser::BrowserAvailability,
     /// Git Log 面板状态——自己的 `Message`/`update`/`view`,见
     /// `extensions::git_log`。`App` 级共享、不按项目分(现状,纯重构不改,
     /// 见 `sync_git_log_to_active_project`)。
@@ -948,6 +950,7 @@ impl App {
             home_project_search_focused: false,
             home_right_view: homespace::HomeRightView::default(),
             home_browser: browser::State::with_initial_url("https://byteboy.ai"),
+            browser_engine: browser::BrowserAvailability::Ready,
             git_log: git_log::State::default(),
             usage_surface: crate::extensions::usage::UsageSurface::new(
                 USAGE_CONTENT_ID_OFFSET as u32,

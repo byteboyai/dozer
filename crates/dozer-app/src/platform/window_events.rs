@@ -2742,6 +2742,11 @@ impl Runner {
                     browser_native.resume_agent(id);
                 }
             }
+            // 引擎不可用页上的「重试」:至多重建一次,结果经 `BrowserEngineStatus` 回送面板。
+            Message::Browser(crate::extensions::browser::Message::RetryEngine) => {
+                browser_native.retry_engine();
+                window.request_redraw();
+            }
             // ⌘F 页内查找:注入 JS 已在页面(含 shadow DOM)里找到并聚焦了
             // 自带搜索框。这里只需把该 webview 设为 first responder——JS 的
             // `focus()` 只把 DOM 焦点移过去,WKWebView 本身不是 first

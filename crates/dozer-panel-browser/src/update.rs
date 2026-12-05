@@ -88,6 +88,9 @@ pub enum Message {
     /// 用户点"交还 Agent":面板本身不改状态,宿主负责清掉接管并回送
     /// 新的 Agent 状态(见 `App::browser_message`)。
     ResumeAgent,
+    /// 引擎不可用页上的「重试」:面板不改状态,宿主至多一次地重建引擎并回送可用性
+    /// (见 `window_events` 里对 `Message::Browser(RetryEngine)` 的拦截)。
+    RetryEngine,
     /// 收藏夹侧栏分割线开始拖:扩展发不了 app 级拖拽消息,由内核代发,见
     /// `App::update` 里 `Message::Browser(Message::ColumnDragStart)` 分支
     /// (同 `extensions::git_log::Message::ColumnDragStart` 的处理方式)。
@@ -156,6 +159,7 @@ pub fn update(
         Message::FindPrev => state.find_step(true),
         Message::FindResult(query, matched) => state.find_apply_result(&query, matched),
         Message::ResumeAgent => {}  // 宿主拦截;面板状态由宿主回送
+        Message::RetryEngine => {}  // 宿主拦截;可用性由宿主经 `BrowserDisplay::availability` 给出
         Message::DragHover(_) => {} // 拖拽换位在 `App::update` 翻译后处理,不落到这里
         // 导航按钮:真正的 webview 历史导航/刷新由 main.rs `dispatch` 拦截
         // `Message::Browser(Nav(..))` 执行,这里不碰状态(no-op)。

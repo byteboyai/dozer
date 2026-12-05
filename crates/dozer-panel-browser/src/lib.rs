@@ -17,7 +17,9 @@ mod view;
 /// 面板 owner id:`locales/`(随库)。
 pub const WEB_OWNER: &str = "dozer.web";
 
-pub use adapter::{BrowserDisplay, BrowserRegion, TAB_TOOLTIP_DELAY, TabView, chrome_top_px};
+pub use adapter::{
+    BrowserAvailability, BrowserDisplay, BrowserRegion, TAB_TOOLTIP_DELAY, TabView, chrome_top_px,
+};
 pub use addr_focus::{CaptureAddrFocus, addr_field_id, take_addr_focused};
 pub use bookmarks::{BookmarkStatus, bookmark_status};
 pub use find::{

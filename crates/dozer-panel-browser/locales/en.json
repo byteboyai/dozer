@@ -21,5 +21,13 @@
   "agent.operating": "Agent is operating",
   "agent.awaiting_user": "Waiting for you to sign in or verify",
   "agent.user_taking_over": "You are in control",
-  "agent.resume": "Hand back to Agent"
+  "agent.resume": "Hand back to Agent",
+  "engine.unavailable_title": "The browser engine is unavailable",
+  "engine.framework_missing": "The bundled browser engine (Chromium Embedded Framework) is missing. Reinstall Dozer, then retry.",
+  "engine.framework_unreadable": "The bundled browser engine could not be read. Check the app's permissions or reinstall, then retry.",
+  "engine.helper_missing": "The browser engine helper is missing from the app. Reinstall Dozer, then retry.",
+  "engine.profile_newer": "Browser data was created by a newer Dozer version and cannot be used safely. Update Dozer, or reset the browser data, then retry.",
+  "engine.init_failed": "The browser engine failed to start. Retry, or restart Dozer if it keeps failing.",
+  "engine.retry": "Retry",
+  "engine.retrying": "Retrying…"
 }

@@ -262,6 +262,9 @@ pub enum Message {
     BrowserCefPump,
     #[cfg(feature = "cef-browser")]
     BrowserCefEvent(crate::browser_native::CefPageEvent),
+    /// CEF 引擎可用性变化(初始化失败 / 重试后恢复),驱动浏览器面板的不可用页。
+    #[cfg(feature = "cef-browser")]
+    BrowserEngineStatus(crate::browser_native::CefEngineStatus),
     /// CEF 页签控制权变化:驱动浏览器面板的 Agent 状态提示/交还入口。
     #[cfg(feature = "cef-browser")]
     BrowserTakeover(crate::browser_native::CefTakeoverEvent),

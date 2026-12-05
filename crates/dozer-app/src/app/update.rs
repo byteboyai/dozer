@@ -887,6 +887,20 @@ impl App {
                 }
             }
             #[cfg(feature = "cef-browser")]
+            Message::BrowserEngineStatus(status) => {
+                use crate::browser_native::CefEngineStatus;
+                self.browser_engine = match status {
+                    CefEngineStatus::Ready => browser::BrowserAvailability::Ready,
+                    CefEngineStatus::Unavailable { reason_key, detail } => {
+                        browser::BrowserAvailability::Unavailable {
+                            reason_key: reason_key.to_owned(),
+                            detail,
+                            retrying: false,
+                        }
+                    }
+                };
+            }
+            #[cfg(feature = "cef-browser")]
             Message::BrowserCefEvent(event) => {
                 use crate::browser_native::CefPageUpdate;
                 let msg = match event.page {

@@ -581,7 +581,7 @@ pub struct CefBackend {
     targets: HashMap<TargetKey, TargetIdentity>,
     tab_by_target: HashMap<String, (Context, usize)>,
     pump: Arc<Mutex<Option<Instant>>>,
-    init_error: Option<String>,
+    gate: EngineGate,
     current: Option<Context>,
     window_height: f32,
     last_rect: (f32, f32, f32, f32),
@@ -592,6 +592,10 @@ pub struct CefBackend {
     autotest_shot: Option<PathBuf>,
     autotest_user_input: bool,
     autotest_user_input_delay: Duration,
+    /// Dev/acceptance only (`DOZER_CEF_AUTOTEST_RETRY_FILE`): when this file appears, press
+    /// "Retry" once and delete it. Lets a script drive the unavailable -> retry path
+    /// (synthetic clicks cannot reach iced widgets). Not a user-facing switch.
+    autotest_retry_file: Option<PathBuf>,
     autotest_user_input_sent: bool,
     autotest_user_input_at: Option<Instant>,
     autotest_captured: bool,
@@ -1002,7 +1006,7 @@ impl CefBackend {
             targets: HashMap::new(),
             tab_by_target: HashMap::new(),
             pump: Arc::new(Mutex::new(None)),
-            init_error: None,
+            gate: EngineGate::default(),
             current: None,
             window_height: 0.0,
             last_rect: (0.0, 0.0, 0.0, 0.0),
@@ -1011,6 +1015,8 @@ impl CefBackend {
             last_url: HashMap::new(),
             autotest_url: std::env::var("DOZER_CEF_AUTOTEST_URL").ok(),
             autotest_user_input: std::env::var_os("DOZER_CEF_AUTOTEST_USER_INPUT").is_some(),
+            autotest_retry_file: std::env::var_os("DOZER_CEF_AUTOTEST_RETRY_FILE")
+                .map(PathBuf::from),
             autotest_user_input_delay: std::env::var("DOZER_CEF_AUTOTEST_USER_INPUT")
                 .ok()
                 .and_then(|value| value.parse::<u64>().ok())
@@ -1070,6 +1076,13 @@ impl CefBackend {
         rect: (f32, f32, f32, f32),
         scale: f64,
     ) -> Result<(), String> {
+        if let Some(file) = &self.autotest_retry_file
+            && file.exists()
+            && std::fs::remove_file(file).is_ok()
+        {
+            dozer_core::log_info!(super::LOG, "CEF autotest: retry requested via file");
+            self.retry_engine();
+        }
         let scale_factor = window.scale_factor();
         let logical = window.inner_size().to_logical::<f32>(scale_factor);
         let height_changed = self.window_height != logical.height;
@@ -1081,11 +1094,8 @@ impl CefBackend {
         if self.runtime.is_none() && specs.is_empty() {
             return Ok(());
         }
-        if self.runtime.is_none() && self.init_error.is_none() {
-            if let Err(error) = self.initialize() {
-                self.init_error = Some(error.clone());
-                dozer_core::log_error!(super::LOG, "CEF 初始化失败: {error}");
-            }
+        if self.runtime.is_none() && self.gate.may_initialize() {
+            self.try_initialize();
         }
         // Create at most one target per frame: CEF creation is serialized and the
         // harness must keep mapping deterministic until multi-create is verified.
@@ -1263,10 +1273,45 @@ impl CefBackend {
         Ok(())
     }
 
-    fn initialize(&mut self) -> Result<(), String> {
-        let helper = helper_path()?;
-        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-        framework_path_check(&exe).map_err(|error| error.to_string())?;
+    /// Run `initialize`, record the outcome in the gate and tell the panel.
+    fn try_initialize(&mut self) {
+        match self.initialize() {
+            Ok(()) => {
+                if let Some(status) = self.gate.record_ready() {
+                    dozer_core::log_info!(super::LOG, "CEF 初始化成功(重试后恢复可用)");
+                    self.announce(status);
+                }
+            }
+            Err(error) => {
+                dozer_core::log_error!(super::LOG, "CEF 初始化失败: {error}");
+                let status = self.gate.record_failure(error);
+                self.announce(status);
+            }
+        }
+    }
+
+    fn announce(&self, status: CefEngineStatus) {
+        let _ = self.proxy.send_event(Message::BrowserEngineStatus(status));
+    }
+
+    /// The panel's "Retry". At most one rebuild per recorded failure: with no
+    /// recorded failure (healthy, or a retry already consumed it) this is a
+    /// no-op returning `false`. Initializes right away rather than waiting for
+    /// the next `sync`, which is skipped while the panel has no tab.
+    pub fn retry_engine(&mut self) -> bool {
+        if self.runtime.is_some() || !self.gate.retry() {
+            return false;
+        }
+        dozer_core::log_info!(super::LOG, "CEF 引擎重试");
+        self.try_initialize();
+        true
+    }
+
+    fn initialize(&mut self) -> Result<(), InitError> {
+        let helper = helper_path().map_err(InitError::HelperMissing)?;
+        let exe =
+            std::env::current_exe().map_err(|error| InitError::StartFailed(error.to_string()))?;
+        framework_path_check(&exe)?;
         let data_root = dozer_core::paths::state_dir();
         let framework = std::env::var("DOZER_CEF_FRAMEWORK").ok().map(PathBuf::from);
         let scheduler = {
@@ -1293,7 +1338,7 @@ impl CefBackend {
             scheduler,
             navigation_policy: None,
         })
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| InitError::StartFailed(error.to_string()))?;
         self.runtime = Some(runtime);
         Ok(())
     }
@@ -5830,8 +5875,75 @@ const FRAMEWORK_RELATIVE_PATH: &str =
 /// panel can show it instead of the process aborting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum InitError {
-    FrameworkMissing { path: PathBuf },
-    FrameworkUnreadable { path: PathBuf, reason: String },
+    FrameworkMissing {
+        path: PathBuf,
+    },
+    FrameworkUnreadable {
+        path: PathBuf,
+        reason: String,
+    },
+    HelperMissing(String),
+    /// `CefRuntime::initialize` (or `current_exe`) failed for another reason.
+    StartFailed(String),
+}
+
+impl InitError {
+    /// `dozer.web` locale key the panel shows for this failure.
+    fn reason_key(&self) -> &'static str {
+        match self {
+            Self::FrameworkMissing { .. } => "engine.framework_missing",
+            Self::FrameworkUnreadable { .. } => "engine.framework_unreadable",
+            Self::HelperMissing(_) => "engine.helper_missing",
+            Self::StartFailed(_) => "engine.init_failed",
+        }
+    }
+}
+
+/// Engine availability as reported to the panel (via `Message::BrowserEngineStatus`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CefEngineStatus {
+    Ready,
+    Unavailable {
+        reason_key: &'static str,
+        detail: String,
+    },
+}
+
+/// Init-failure bookkeeping. A failed init is sticky (no per-frame retry loop)
+/// until `retry`, which clears it exactly once; a retry while healthy or while
+/// no failure is recorded is refused, so two clicks cannot build two runtimes.
+#[derive(Default)]
+struct EngineGate {
+    failure: Option<InitError>,
+    announced_unavailable: bool,
+}
+
+impl EngineGate {
+    fn may_initialize(&self) -> bool {
+        self.failure.is_none()
+    }
+
+    fn record_failure(&mut self, error: InitError) -> CefEngineStatus {
+        let status = CefEngineStatus::Unavailable {
+            reason_key: error.reason_key(),
+            detail: error.to_string(),
+        };
+        self.failure = Some(error);
+        self.announced_unavailable = true;
+        status
+    }
+
+    /// `Some(Ready)` only when the panel was previously told it is unavailable.
+    fn record_ready(&mut self) -> Option<CefEngineStatus> {
+        self.failure = None;
+        std::mem::take(&mut self.announced_unavailable).then_some(CefEngineStatus::Ready)
+    }
+
+    /// Clear the recorded failure so the next init attempt may run. `false`
+    /// when there is nothing to retry (already healthy / retry already taken).
+    fn retry(&mut self) -> bool {
+        self.failure.take().is_some()
+    }
 }
 
 impl std::fmt::Display for InitError {
@@ -5847,6 +5959,7 @@ impl std::fmt::Display for InitError {
                 "CEF framework at {} is not readable: {reason}",
                 path.display()
             ),
+            Self::HelperMissing(message) | Self::StartFailed(message) => f.write_str(message),
         }
     }
 }
@@ -6706,6 +6819,75 @@ mod tests {
         // not follow the exe symlink), so a symlink elsewhere has no
         // Frameworks sibling and must be refused rather than abort.
         assert!(framework_path_check(&link).is_err());
+    }
+
+    #[test]
+    fn init_failure_sets_unavailable_with_reason() {
+        let mut gate = EngineGate::default();
+        assert!(gate.may_initialize());
+        let status = gate.record_failure(InitError::FrameworkMissing {
+            path: PathBuf::from("/x/Chromium Embedded Framework"),
+        });
+        match status {
+            CefEngineStatus::Unavailable { reason_key, detail } => {
+                assert_eq!(reason_key, "engine.framework_missing");
+                assert!(
+                    detail.contains("/x/Chromium Embedded Framework"),
+                    "{detail}"
+                );
+            }
+            CefEngineStatus::Ready => panic!("a failure must not report Ready"),
+        }
+        // Sticky: no per-frame re-initialization until an explicit retry.
+        assert!(!gate.may_initialize());
+    }
+
+    #[test]
+    fn every_init_error_maps_to_a_distinct_localized_key() {
+        let keys: std::collections::HashSet<_> = [
+            InitError::FrameworkMissing {
+                path: PathBuf::new(),
+            },
+            InitError::FrameworkUnreadable {
+                path: PathBuf::new(),
+                reason: String::new(),
+            },
+            InitError::HelperMissing(String::new()),
+            InitError::StartFailed(String::new()),
+        ]
+        .iter()
+        .map(InitError::reason_key)
+        .collect();
+        assert_eq!(keys.len(), 4);
+    }
+
+    #[test]
+    fn retry_during_retry_creates_one_runtime() {
+        let mut gate = EngineGate::default();
+        gate.record_failure(InitError::StartFailed("boom".into()));
+        // First click consumes the failure and is allowed to rebuild once...
+        assert!(gate.retry());
+        // ...a second click before the outcome is recorded is refused.
+        assert!(!gate.retry());
+        assert!(gate.may_initialize());
+    }
+
+    #[test]
+    fn retry_without_a_failure_is_refused() {
+        let mut gate = EngineGate::default();
+        assert!(!gate.retry());
+    }
+
+    #[test]
+    fn recovery_is_announced_only_after_an_announced_failure() {
+        let mut gate = EngineGate::default();
+        // Healthy first start: nothing to tell the panel.
+        assert_eq!(gate.record_ready(), None);
+        gate.record_failure(InitError::StartFailed("boom".into()));
+        assert!(gate.retry());
+        assert_eq!(gate.record_ready(), Some(CefEngineStatus::Ready));
+        // Not repeated.
+        assert_eq!(gate.record_ready(), None);
     }
 
     #[test]
