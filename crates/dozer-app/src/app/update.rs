@@ -961,6 +961,7 @@ impl App {
             | Message::BrowserV2RequestsFetched(_, _) => {} // Native dispatch owns Browser Use.
             #[cfg(feature = "cef-browser")]
             Message::BrowserV2ResultReady(_) => {} // Native dispatch owns Browser Use.
+            #[cfg(not(feature = "cef-browser"))]
             Message::BrowserWidthMeasured(_) => {} // 原生层在 dispatch 中消费。
             #[cfg(feature = "cef-browser")]
             Message::BrowserCefPump => {} // 原生 CEF 层在 sync_previews 中泵送。

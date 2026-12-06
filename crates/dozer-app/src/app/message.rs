@@ -257,6 +257,7 @@ pub enum Message {
     /// 走 `Message::Browser(..)`(那会只落到聚焦工作区)。
     BrowserNavigated(usize, String),
     /// 宿主读取的页面布局宽度，由原生浏览器层消费。
+    #[cfg(not(feature = "cef-browser"))]
     BrowserWidthMeasured(crate::browser_native::WidthMeasured),
     /// CEF `OnScheduleMessagePumpWork` 唤醒：只触发一帧服务/泵，不携带业务语义。
     #[cfg(feature = "cef-browser")]
@@ -491,7 +492,7 @@ pub enum Message {
     BrowserCommandCompleted(dozer_core::browser_use::BrowserOutcome),
     BrowserV2RequestsFetched(i64, Vec<dozer_core::browser_use::v2::BrowserRequestV2>),
     #[cfg(feature = "cef-browser")]
-    BrowserV2ResultReady(dozer_core::browser_use::v2::BrowserResultV2),
+    BrowserV2ResultReady(Box<dozer_core::browser_use::v2::BrowserResultV2>),
     /// 顶栏设置齿轮:打开设置弹窗(独立原生窗口,主题 + Git 账户)。
     SettingsOpen,
     /// 设置弹窗内部消息,转发给 `extensions::settings::update`。

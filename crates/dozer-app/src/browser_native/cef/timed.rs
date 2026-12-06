@@ -207,7 +207,9 @@ impl CefBackend {
     }
 
     fn emit(&self, result: BrowserResultV2) {
-        let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+        let _ = self
+            .proxy
+            .send_event(Message::BrowserV2ResultReady(Box::new(result)));
     }
 
     fn target_is_live(&self, identity: &TargetIdentity) -> bool {

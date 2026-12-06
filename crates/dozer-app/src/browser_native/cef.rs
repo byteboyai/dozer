@@ -662,8 +662,6 @@ struct PendingNativeInput {
     document_id: String,
     action: NativeInputAction,
     deadline: Instant,
-    /// Isolated-world context for a same-process child frame.
-    context_id: Option<i64>,
     offset_x: f64,
     offset_y: f64,
 }
@@ -1172,6 +1170,24 @@ impl CefBackend {
             .filter(|(_, pending)| pending.key == key)
             .map(|(id, _)| *id)
             .collect();
+        for id in native_ids {
+            if let Some(pending) = self.pending_native.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed or crashed before the observation completed",
+                    ),
+                );
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
+            }
+        }
         let native_ax_ids: Vec<i32> = self
             .pending_native_ax
             .iter()
@@ -1191,7 +1207,9 @@ impl CefBackend {
                         "The tab closed or crashed before the observation completed",
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let native_input_ids: Vec<i32> = self
@@ -1213,7 +1231,9 @@ impl CefBackend {
                         "The tab closed or crashed before the input was dispatched",
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let upload_ids: Vec<i32> = self
@@ -1235,7 +1255,9 @@ impl CefBackend {
                         "The tab closed or crashed before the upload was dispatched",
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let frames_ids: Vec<i32> = self
@@ -1257,7 +1279,9 @@ impl CefBackend {
                         "The tab closed or crashed before the frame tree was read",
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let element_capture_ids: Vec<i32> = self
@@ -1279,7 +1303,9 @@ impl CefBackend {
                         "The tab closed or crashed before the element capture completed",
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         self.cancel_timed(
@@ -1307,7 +1333,9 @@ impl CefBackend {
                         "The tab closed or crashed before the capture completed",
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let native_capture_ids: Vec<i32> = self
@@ -1329,7 +1357,9 @@ impl CefBackend {
                         "The tab closed or crashed before the capture completed",
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
     }
@@ -1346,12 +1376,12 @@ impl CefBackend {
                         .filter(|handle| *handle != 0)
                         .map(|handle| (identity.target.as_str().to_owned(), handle))
                 });
-        if let Some((target, handle)) = surface {
-            if self.detached.insert(target) {
-                // Detach at most once: OnBeforeClose can arrive on a later pump,
-                // and the pointer is invalid as soon as removeFromSuperview runs.
-                detach_view(handle);
-            }
+        if let Some((target, handle)) = surface
+            && self.detached.insert(target)
+        {
+            // Detach at most once: OnBeforeClose can arrive on a later pump,
+            // and the pointer is invalid as soon as removeFromSuperview runs.
+            detach_view(handle);
         }
         // Pending creates have no view yet; TargetCreated retries teardown.
     }
@@ -1688,10 +1718,9 @@ impl CefBackend {
             if self.autotest_url.is_none()
                 && !spec.url.trim().is_empty()
                 && previous.is_some_and(|previous| !urls_equivalent(previous, &spec.url))
+                && let Err(error) = runtime.navigate(identity, &spec.url)
             {
-                if let Err(error) = runtime.navigate(identity, &spec.url) {
-                    dozer_core::log_error!(super::LOG, "CEF 导航失败: {error}");
-                }
+                dozer_core::log_error!(super::LOG, "CEF 导航失败: {error}");
             }
             self.last_url.insert(key, spec.url.clone());
         }
@@ -1982,7 +2011,9 @@ impl CefBackend {
                         &message,
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let expired_native_input: Vec<_> = self
@@ -2007,7 +2038,9 @@ impl CefBackend {
                         &message,
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let expired_native_ax: Vec<_> = self
@@ -2032,7 +2065,9 @@ impl CefBackend {
                         &message,
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let expired_probe: Vec<_> = self
@@ -2057,7 +2092,9 @@ impl CefBackend {
                         &message,
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         let expired_native_capture: Vec<_> = self
@@ -2082,7 +2119,9 @@ impl CefBackend {
                         &message,
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         if !self.shutting_down
@@ -2375,7 +2414,9 @@ impl CefBackend {
         }
         if let Some(pending) = self.pending_native_input.remove(&result.id) {
             let result = self.finish_native_input(pending, &result.body);
-            let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             return;
         }
         if let Some(pending) = self.pending_native_wait.remove(&result.id) {
@@ -2388,24 +2429,32 @@ impl CefBackend {
         }
         if let Some(pending) = self.pending_native_upload.remove(&result.id) {
             if let Some(result) = self.continue_native_upload(pending, &result.body) {
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
             return;
         }
         if let Some(pending) = self.pending_native_frames.remove(&result.id) {
             if let Some(result) = self.continue_native_frames(pending, &result.body) {
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
             return;
         }
         if let Some(pending) = self.pending_native_ax.remove(&result.id) {
             let result = self.finish_native_ax(pending, &result.body);
-            let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             return;
         }
         if let Some(pending) = self.pending_native_element_capture.remove(&result.id) {
             if let Some(result) = self.continue_native_element_capture(pending, &result.body) {
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
             return;
         }
@@ -2413,7 +2462,7 @@ impl CefBackend {
             if let Some(outcome) = self.continue_capture_probe(pending, &result.body) {
                 let _ = self
                     .proxy
-                    .send_event(Message::BrowserV2ResultReady(outcome));
+                    .send_event(Message::BrowserV2ResultReady(Box::new(outcome)));
             }
             return;
         }
@@ -2421,7 +2470,7 @@ impl CefBackend {
             let outcome = self.finish_native_capture(&pending, &result.body);
             let _ = self
                 .proxy
-                .send_event(Message::BrowserV2ResultReady(outcome));
+                .send_event(Message::BrowserV2ResultReady(Box::new(outcome)));
             return;
         }
         if let Some(pending) = self.pending_v2_observe.remove(&result.id) {
@@ -2825,7 +2874,7 @@ impl CefBackend {
         let scope = match project_id {
             None => browser_use::v2::Scope::Global,
             Some(id) => browser_use::v2::Scope::Project {
-                project: browser_use::v2::ProjectKey::new(&format!("p{id}"))
+                project: browser_use::v2::ProjectKey::new(format!("p{id}"))
                     .map_err(|error| format!("{error:?}"))?,
             },
         };
@@ -3034,7 +3083,9 @@ impl CefBackend {
                         "The person took over the page; observe again before writing",
                     ),
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
         // A wait is cancelled too: the person owns the page now, so do not keep
@@ -3117,7 +3168,7 @@ impl CefBackend {
                     bounds.size.height / 2.0,
                 );
                 let location = view.convertPoint_toView(center, None);
-                let event = unsafe {
+                let event = {
                     NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
                         NSEventType::LeftMouseDown,
                         location,
@@ -3133,7 +3184,7 @@ impl CefBackend {
                 let Some(event) = event else {
                     continue;
                 };
-                unsafe {
+                {
                     NSApplication::sharedApplication(mtm).sendEvent(&event);
                     let up = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
                         NSEventType::LeftMouseUp,
@@ -3165,10 +3216,10 @@ impl CefBackend {
 
     fn remove_user_input_monitor(&mut self) {
         #[cfg(target_os = "macos")]
-        if let Some(monitor) = self.monitor.take() {
-            if objc2::MainThreadMarker::new().is_some() {
-                unsafe { objc2_app_kit::NSEvent::removeMonitor(&monitor) };
-            }
+        if let Some(monitor) = self.monitor.take()
+            && objc2::MainThreadMarker::new().is_some()
+        {
+            unsafe { objc2_app_kit::NSEvent::removeMonitor(&monitor) };
         }
     }
 
@@ -3879,7 +3930,7 @@ impl CefBackend {
                 let info = live.iter().find(|target| target.identity == *identity);
                 let takeover_state = self
                     .takeover
-                    .get(&key)
+                    .get(key)
                     .map(|tracker| tracker.state().code().to_owned())
                     .unwrap_or_else(|| {
                         browser_use::takeover::TakeoverState::Idle.code().to_owned()
@@ -4463,7 +4514,9 @@ impl CefBackend {
                 status,
                 browser_use::v2::BrowserErrorV2::new(class, message),
             );
-            let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserV2ResultReady(Box::new(result)));
         };
         if Instant::now() >= pending.deadline || request.deadline_ms <= browser_use::now_ms() {
             return fail(
@@ -4570,7 +4623,9 @@ impl CefBackend {
                     pending.key,
                     observation,
                 );
-                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
             }
         }
     }
@@ -4937,9 +4992,7 @@ impl CefBackend {
             let frame = pending.frames[pending.index].clone();
             pending.context_id = None;
             pending.offset = None;
-            let Some(runtime) = self.runtime.as_ref() else {
-                return None;
-            };
+            let runtime = self.runtime.as_ref()?;
             let sent = if frame.depth == 0 {
                 pending.await_stage = FramesAwait::Evaluate;
                 runtime.send_devtools(
@@ -4980,9 +5033,7 @@ impl CefBackend {
     ) -> Option<browser_use::v2::BrowserResultV2> {
         let frame = pending.frames[pending.index].clone();
         pending.await_stage = FramesAwait::Owner;
-        let Some(runtime) = self.runtime.as_ref() else {
-            return None;
-        };
+        let runtime = self.runtime.as_ref()?;
         match runtime.send_devtools(
             &pending.identity.target,
             "DOM.getFrameOwner",
@@ -5005,9 +5056,7 @@ impl CefBackend {
         backend_node: i64,
     ) -> Option<browser_use::v2::BrowserResultV2> {
         pending.await_stage = FramesAwait::Box;
-        let Some(runtime) = self.runtime.as_ref() else {
-            return None;
-        };
+        let runtime = self.runtime.as_ref()?;
         match runtime.send_devtools(
             &pending.identity.target,
             "DOM.getBoxModel",
@@ -5029,9 +5078,7 @@ impl CefBackend {
         mut pending: PendingNativeFrames,
     ) -> Option<browser_use::v2::BrowserResultV2> {
         pending.await_stage = FramesAwait::Evaluate;
-        let Some(runtime) = self.runtime.as_ref() else {
-            return None;
-        };
+        let runtime = self.runtime.as_ref()?;
         match runtime.send_devtools(
             &pending.identity.target,
             "Runtime.evaluate",
@@ -5304,7 +5351,7 @@ impl CefBackend {
         mut pending: PendingNativeUpload,
         body: &str,
     ) -> Option<browser_use::v2::BrowserResultV2> {
-        use browser_use::v2::{BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2};
+        use browser_use::v2::{BrowserResultV2, ErrorClassV2, OperationStateV2};
         if Instant::now() >= pending.deadline
             || pending.request.deadline_ms <= browser_use::now_ms()
         {
@@ -5567,7 +5614,6 @@ impl CefBackend {
                         document_id,
                         action: input,
                         deadline,
-                        context_id,
                         offset_x,
                         offset_y,
                     },
@@ -8806,7 +8852,7 @@ mod tests {
     fn slow_successful_requests_are_summarised_and_fast_ones_are_not() {
         let mut buffer = DiagnosticsBuffer::default();
         for (id, finished) in [("fast", 30.2), ("slow", 31.6)] {
-            let started = if id == "fast" { 30.0 } else { 30.0 };
+            let started = 30.0;
             net(
                 &mut buffer,
                 "Network.requestWillBeSent",

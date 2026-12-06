@@ -17,13 +17,17 @@ pub(crate) mod migration;
 #[cfg(feature = "cef-browser")]
 pub use cef::{CefEngineStatus, CefPageEvent, CefPageUpdate, CefTakeoverEvent};
 
+#[cfg(not(feature = "cef-browser"))]
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 
+#[cfg(not(feature = "cef-browser"))]
 use bytehost_core::LogicalRect;
-use bytehost_desktop::web_child::{WebEvent, WebNav, WebPool, WebTabSpec};
+use bytehost_desktop::web_child::{WebEvent, WebPool};
+#[cfg(not(feature = "cef-browser"))]
+use bytehost_desktop::web_child::{WebNav, WebTabSpec};
 use bytehost_webview::browse::allows_new_tab;
 use winit::event_loop::EventLoopProxy;
 
@@ -48,18 +52,24 @@ pub struct BrowserNative {
     epoch: Arc<AtomicU64>,
     generation: u64,
     context: Option<Context>,
+    #[cfg(not(feature = "cef-browser"))]
     width_measured: Arc<dyn Fn(WidthMeasured) + Send + Sync>,
+    #[cfg(not(feature = "cef-browser"))]
     fit: HashMap<usize, FitRequest>,
+    #[cfg(not(feature = "cef-browser"))]
     next_fit: u64,
 }
 
 /// 一次性读取布局尺寸；不修改网页、不安装监听器、不暴露宿主接口。
+#[cfg(not(feature = "cef-browser"))]
 const MEASURE_WIDTH: &str = "[window.innerWidth, Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0)]";
 
 // WKWebView 的默认 UA 没有 Safari 标识。百度据此返回仅含 HTTPS → HTTP
 // 跳转的空页面，HTTP 被代理/网络拒绝时就永远白屏。仅为百度首页补齐浏览器标识。
+#[cfg(not(feature = "cef-browser"))]
 const BAIDU_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/605.1.15";
 
+#[cfg(not(feature = "cef-browser"))]
 fn site_user_agent(url: &str) -> Option<&'static str> {
     let url = url::Url::parse(url).ok()?;
     (matches!(url.scheme(), "http" | "https")
@@ -68,6 +78,7 @@ fn site_user_agent(url: &str) -> Option<&'static str> {
 }
 
 /// 返回是否改了 UA；新视图需要用新 UA 重新发出首次请求。
+#[cfg(not(feature = "cef-browser"))]
 #[cfg(target_os = "macos")]
 fn configure_site_user_agent(view: &wry::WebView, url: &str) -> bool {
     use objc2_foundation::NSString;
@@ -84,11 +95,12 @@ fn configure_site_user_agent(view: &wry::WebView, url: &str) -> bool {
     true
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), not(feature = "cef-browser")))]
 fn configure_site_user_agent(_: &wry::WebView, _: &str) -> bool {
     false
 }
 
+#[cfg(not(feature = "cef-browser"))]
 #[derive(Debug, Clone)]
 pub struct WidthMeasured {
     generation: u64,
@@ -98,6 +110,7 @@ pub struct WidthMeasured {
     content: f64,
 }
 
+#[cfg(not(feature = "cef-browser"))]
 struct FitRequest {
     request: u64,
     url: String,
@@ -105,6 +118,7 @@ struct FitRequest {
     scale: f64,
 }
 
+#[cfg(not(feature = "cef-browser"))]
 fn fit_scale(base: f64, viewport: f64, content: f64) -> Option<f64> {
     if !base.is_finite()
         || !viewport.is_finite()
@@ -147,10 +161,13 @@ impl BrowserNative {
             epoch,
             generation: 0,
             context: None,
+            #[cfg(not(feature = "cef-browser"))]
             width_measured: Arc::new(move |measured| {
                 let _ = proxy.send_event(Message::BrowserWidthMeasured(measured));
             }),
+            #[cfg(not(feature = "cef-browser"))]
             fit: HashMap::new(),
+            #[cfg(not(feature = "cef-browser"))]
             next_fit: 0,
         }
     }
@@ -158,6 +175,7 @@ impl BrowserNative {
     /// 进入某个上下文:和上一次不同就开新的一代(此前所有在途事件作废),返回当前代号。
     fn enter(&mut self, context: Context) -> u64 {
         if self.context != Some(context) {
+            #[cfg(not(feature = "cef-browser"))]
             self.fit.clear();
             self.generation += 1;
             self.epoch.store(self.generation, Ordering::SeqCst);
@@ -168,6 +186,7 @@ impl BrowserNative {
 
     /// 没有上下文了(没有当前项目也不在首页):销毁全部,并让在途事件作废。
     fn leave(&mut self) -> bool {
+        #[cfg(not(feature = "cef-browser"))]
         self.fit.clear();
         if self.context.take().is_some() {
             self.generation += 1;
@@ -196,14 +215,31 @@ impl BrowserNative {
             }
             return Ok(());
         };
-        let generation = self.enter(context);
         #[cfg(feature = "cef-browser")]
         {
+            self.enter(context);
             self.cef
                 .sync(window, context, specs, rect, scale)
                 .map_err(|error| format!("CEF: {error}"))?;
-            return Ok(());
+            Ok(())
         }
+        #[cfg(not(feature = "cef-browser"))]
+        {
+            let generation = self.enter(context);
+            self.sync_wry(window, generation, specs, rect, scale)
+        }
+    }
+
+    /// wry 路径:让池收敛到库的页签清单,并给新页面测宽度。
+    #[cfg(not(feature = "cef-browser"))]
+    fn sync_wry(
+        &mut self,
+        window: &winit::window::Window,
+        generation: u64,
+        specs: &[WebviewSpec],
+        rect: (f32, f32, f32, f32),
+        scale: f64,
+    ) -> Result<(), String> {
         let tabs: Vec<WebTabSpec> = specs
             .iter()
             .map(|s| WebTabSpec {
@@ -282,9 +318,13 @@ impl BrowserNative {
 
     /// 加载完成（也包括刷新同一 URL）后重新测量最终页面布局。
     pub fn page_loaded(&mut self, tab: usize) {
+        #[cfg(not(feature = "cef-browser"))]
         self.fit.remove(&tab);
+        #[cfg(feature = "cef-browser")]
+        let _ = tab;
     }
 
+    #[cfg(not(feature = "cef-browser"))]
     fn measured_scale(&self, measured: &WidthMeasured) -> Option<f64> {
         if measured.generation != self.generation {
             return None;
@@ -296,6 +336,7 @@ impl BrowserNative {
         fit_scale(request.scale, measured.viewport, measured.content)
     }
 
+    #[cfg(not(feature = "cef-browser"))]
     pub fn apply_width(&self, measured: &WidthMeasured) {
         if let Some(scale) = self.measured_scale(measured) {
             self.pool.with_view(self.generation, measured.tab, |view| {
@@ -307,18 +348,16 @@ impl BrowserNative {
     /// 后退 / 前进 / 刷新(对指定页签)。主线程。
     pub fn nav(&mut self, tab: usize, action: browser::NavAction) {
         #[cfg(feature = "cef-browser")]
+        self.cef.nav(tab, action);
+        #[cfg(not(feature = "cef-browser"))]
         {
-            self.cef.nav(tab, action);
-            return;
+            let nav = match action {
+                browser::NavAction::Back => WebNav::Back,
+                browser::NavAction::Forward => WebNav::Forward,
+                browser::NavAction::Refresh => WebNav::Refresh,
+            };
+            self.pool.navigate_now(self.generation, tab, nav);
         }
-        #[cfg(not(feature = "cef-browser"))]
-        let nav = match action {
-            browser::NavAction::Back => WebNav::Back,
-            browser::NavAction::Forward => WebNav::Forward,
-            browser::NavAction::Refresh => WebNav::Refresh,
-        };
-        #[cfg(not(feature = "cef-browser"))]
-        self.pool.navigate_now(self.generation, tab, nav);
     }
 
     /// 面板"交还 Agent":清掉用户接管标记,但写命令仍需下一次观察解锁。
@@ -334,7 +373,7 @@ impl BrowserNative {
     pub fn clear_panel_scope(&mut self, project_id: Option<i64>) -> Result<(), String> {
         #[cfg(feature = "cef-browser")]
         {
-            return self.cef.clear_panel_scope(project_id);
+            self.cef.clear_panel_scope(project_id)
         }
         #[cfg(not(feature = "cef-browser"))]
         {
@@ -347,7 +386,7 @@ impl BrowserNative {
     pub fn retry_engine(&mut self) -> bool {
         #[cfg(feature = "cef-browser")]
         {
-            return self.cef.retry_engine();
+            self.cef.retry_engine()
         }
         #[cfg(not(feature = "cef-browser"))]
         false
@@ -357,7 +396,7 @@ impl BrowserNative {
     pub fn focus(&mut self, tab: usize) -> bool {
         #[cfg(feature = "cef-browser")]
         {
-            return self.cef.focus(tab);
+            self.cef.focus(tab)
         }
         #[cfg(not(feature = "cef-browser"))]
         self.pool
@@ -372,7 +411,7 @@ impl BrowserNative {
     pub fn find(&mut self, tab: usize, query: &str, backwards: bool) -> bool {
         #[cfg(feature = "cef-browser")]
         {
-            return self.cef.find(tab, query, backwards);
+            self.cef.find(tab, query, backwards)
         }
         #[cfg(not(feature = "cef-browser"))]
         // 大小写不敏感:浏览器地址栏旁的轻量查找条没有「区分大小写」开关。
@@ -385,7 +424,6 @@ impl BrowserNative {
         #[cfg(feature = "cef-browser")]
         {
             self.cef.clear_find(tab);
-            return;
         }
         #[cfg(not(feature = "cef-browser"))]
         self.pool.clear_find(self.generation, tab);
@@ -393,11 +431,11 @@ impl BrowserNative {
 
     /// 全局界面缩放变了:同步给池里已有的全部页面。主线程。
     pub fn zoom_all(&mut self, scale: f64) {
+        #[cfg(not(feature = "cef-browser"))]
         self.fit.clear();
         #[cfg(feature = "cef-browser")]
         {
             self.cef.zoom_all(scale);
-            return;
         }
         #[cfg(not(feature = "cef-browser"))]
         self.pool.zoom_all(self.generation, scale);
@@ -408,7 +446,6 @@ impl BrowserNative {
         #[cfg(feature = "cef-browser")]
         {
             self.cef.poll_stalled();
-            return;
         }
         #[cfg(not(feature = "cef-browser"))]
         self.pool.poll_stalled(std::time::Instant::now());
@@ -536,6 +573,7 @@ fn translate(event: &WebEvent, current: u64) -> Option<Message> {
 mod tests {
     use super::*;
 
+    #[cfg(not(feature = "cef-browser"))]
     #[test]
     fn safari_compatibility_is_limited_to_baidu_web_pages() {
         for url in [
@@ -559,6 +597,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "cef-browser"))]
     #[test]
     fn fit_width_shrinks_overflow_and_preserves_responsive_pages() {
         assert_eq!(fit_scale(1.0, 800.0, 1280.0), Some(0.625));

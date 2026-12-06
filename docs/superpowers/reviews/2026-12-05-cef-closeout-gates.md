@@ -99,6 +99,27 @@
 | `cargo test -p dozer-app --features cef-browser` | 1209 / 0 |
 | `cargo fmt --check`、`check-log-scope.sh`、`check_panel_boundary.py` | 通过 |
 
+### `cef-browser` 下的告警处理（2026-12-06，第三轮）
+
+目标：`cef-browser` 构建里比默认构建多出来的告警（`dozer-app`，按「标题 + 文件」比较）清零。初测时有 16 条，逐项如下：
+
+- **`browser_native.rs` / `automation.rs` 的 `unreachable statement`、`unneeded return`、`unused variable (generation/proxy)`**：根因是用 `#[cfg(cef)] { …; return …; }` 后面再接 wry 代码的写法，CEF 构建里后半截是死代码。改成 `#[cfg(cef)]` 与 `#[cfg(not(cef))]` 两个互斥分支，`sync` 的 wry 部分抽成 `sync_wry`。
+- 上一步暴露出 wry 专用的东西在 CEF 构建里是死的，一并加 `#[cfg(not(feature = "cef-browser"))]`：站点 UA（`BAIDU_USER_AGENT`、`site_user_agent`、`configure_site_user_agent`）、宽度适配（`MEASURE_WIDTH`、`WidthMeasured`、`FitRequest`、`fit_scale`、`fit`/`width_measured`/`next_fit` 字段、`measured_scale`、`apply_width`、`Message::BrowserWidthMeasured` 及其两处处理）、`LogicalRect`/`WebNav`/`WebTabSpec`/`HashMap` 导入。对应的 3 个 wry 专用测试里，2 个（Baidu UA、`fit_width_shrinks…`）在 `cef-browser` 下不再编译，所以该 feature 下测试数 1209 → 1207。
+- **`Message::BrowserV2ResultReady`**：`cef-browser` 下又冒出「枚举变体大小悬殊」（896 字节），改为 `Box<BrowserResultV2>`，构造点在 `cef.rs`、`cef/timed.rs`，消费点在 `window_events.rs`。
+- **`native_ids` 未使用（行为修复，不只是清告警）**：`CefBackend::cancel_pending` 算出了该 tab 上还在等待的 `pending_native`（v2 原生 observe）列表却没遍历，其余各类待处理请求都会在 tab 关闭/崩溃时立刻以 `TargetUnavailable` 结束。现在补上同样的处理，observe 不再挂到超时才报「Observation expired」。**没有新增测试**，只做了编译和既有测试验证。
+- 其余：`PendingNativeInput.context_id`（只写不读，已删）、2 处 `unnecessary unsafe`（objc2 已是安全调用，去掉 `unsafe`）、4 处 `let…else` 改 `?`、3 处可折叠的 `if`、2 处多余借用、`if id == "fast" {30.0} else {30.0}`（测试里的两个相同分支）、未用的 `BrowserErrorV2` 导入。
+
+复测（独立 target 目录）：
+
+| 项 | 结果 |
+|---|---|
+| `cargo clippy --workspace --all-targets`（默认） | 退出 0；116 条，相对 CEF 迁移前基线新增 0 条 |
+| `cargo clippy --all-targets -p dozer-app --features cef-browser` | 退出 0；80 条，其中比默认构建多出来的 0 条（剩下的都是默认构建里也有的、与 CEF 无关的既有告警） |
+| 核心 6 个 crate 测试 | 1136 / 0 |
+| `cargo test -p dozer-app` | 1144 / 0 |
+| `cargo test -p dozer-app --features cef-browser` | 1207 / 0 |
+| `cargo fmt --check`、`check-log-scope.sh`、`check_panel_boundary.py` | 通过 |
+
 ## 依赖闭包检查
 
 `cargo tree -p <crate> -e normal | grep -i -E "cef|bytehost-browser-cef"`：

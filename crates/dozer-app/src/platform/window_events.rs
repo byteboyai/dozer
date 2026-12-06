@@ -2447,10 +2447,10 @@ impl Runner {
             return;
         };
         #[cfg(feature = "cef-browser")]
-        if let Message::BrowserCefEvent(event) = &message {
-            if !browser_native.accepts_cef_event(event) {
-                return;
-            }
+        if let Message::BrowserCefEvent(event) = &message
+            && !browser_native.accepts_cef_event(event)
+        {
+            return;
         }
         if let Message::BrowserCommandCompleted(outcome) = &message {
             let io = app.shell_io();
@@ -2516,7 +2516,7 @@ impl Runner {
         #[cfg(feature = "cef-browser")]
         if let Message::BrowserV2ResultReady(result) = &message {
             let io = app.shell_io();
-            let result = result.clone();
+            let result = (**result).clone();
             io.handle.spawn(async move {
                 let _ = io
                     .client
@@ -2526,6 +2526,7 @@ impl Runner {
             return;
         }
         // 宽度测量结果只交给原生层，不进入面板状态机。
+        #[cfg(not(feature = "cef-browser"))]
         if let Message::BrowserWidthMeasured(measured) = &message {
             browser_native.apply_width(measured);
             return;

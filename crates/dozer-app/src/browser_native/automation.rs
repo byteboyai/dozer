@@ -106,15 +106,16 @@ impl BrowserNative {
         #[cfg(feature = "cef-browser")]
         {
             use browser_use::BrowserAction;
+            let _ = proxy;
             let tab = command.tab_id.expect("validated explicit tab");
             match &command.action {
-                BrowserAction::Observe => return self.cef.observe_legacy(command),
-                BrowserAction::ObserveV2 => return self.cef.observe_v2(command),
+                BrowserAction::Observe => self.cef.observe_legacy(command),
+                BrowserAction::ObserveV2 => self.cef.observe_v2(command),
                 BrowserAction::Click { .. }
                 | BrowserAction::Fill { .. }
-                | BrowserAction::Scroll { .. } => return self.cef.input_legacy(command),
+                | BrowserAction::Scroll { .. } => self.cef.input_legacy(command),
                 BrowserAction::ClickRef { .. } | BrowserAction::FillRef { .. } => {
-                    return self.cef.ref_action(command);
+                    self.cef.ref_action(command)
                 }
                 BrowserAction::Back | BrowserAction::Forward | BrowserAction::Reload => {
                     let action = match &command.action {
@@ -123,82 +124,84 @@ impl BrowserNative {
                         _ => browser::NavAction::Refresh,
                     };
                     self.cef.nav(tab, action);
-                    return Some(BrowserOutcome::success(
+                    Some(BrowserOutcome::success(
                         command,
                         json!({"tab_id": tab, "status": "dispatched"}),
-                    ));
+                    ))
                 }
-                _ => {
-                    return error(
-                        "unsupported_capability",
-                        "CEF Browser Use input is not wired yet; engine input and refs are pending T5",
-                    );
-                }
+                _ => error(
+                    "unsupported_capability",
+                    "CEF Browser Use input is not wired yet; engine input and refs are pending T5",
+                ),
             }
         }
-        let tab = command.tab_id.expect("validated explicit tab");
-        if self.context
-            != Some(Context {
-                project_id: Some(command.project_id),
-                home: false,
-            })
+        #[cfg(not(feature = "cef-browser"))]
         {
-            return error("context_changed", "Browser context changed; observe again");
-        }
-        match &command.action {
-            BrowserAction::Back | BrowserAction::Forward | BrowserAction::Reload => {
-                // navigate_now does not report a missing view, so check first.
-                if self.pool.with_view(self.generation, tab, |_| ()).is_none() {
-                    return error(
-                        "browser_unavailable",
-                        "Show the browser panel before using this tab",
+            let tab = command.tab_id.expect("validated explicit tab");
+            if self.context
+                != Some(Context {
+                    project_id: Some(command.project_id),
+                    home: false,
+                })
+            {
+                return error("context_changed", "Browser context changed; observe again");
+            }
+            match &command.action {
+                BrowserAction::Back | BrowserAction::Forward | BrowserAction::Reload => {
+                    // navigate_now does not report a missing view, so check first.
+                    if self.pool.with_view(self.generation, tab, |_| ()).is_none() {
+                        return error(
+                            "browser_unavailable",
+                            "Show the browser panel before using this tab",
+                        );
+                    }
+                    self.nav(
+                        tab,
+                        match command.action {
+                            BrowserAction::Back => browser::NavAction::Back,
+                            BrowserAction::Forward => browser::NavAction::Forward,
+                            _ => browser::NavAction::Refresh,
+                        },
                     );
                 }
-                self.nav(
-                    tab,
-                    match command.action {
-                        BrowserAction::Back => browser::NavAction::Back,
-                        BrowserAction::Forward => browser::NavAction::Forward,
-                        _ => browser::NavAction::Refresh,
-                    },
-                );
+                action => {
+                    let Some(script) = browser_use::dom_script(action, command.expires_at_ms)
+                    else {
+                        return error("unsupported_action", "Unsupported browser operation");
+                    };
+                    let callback_command = command.clone();
+                    let epoch = self.epoch.clone();
+                    let generation = self.generation;
+                    let dispatched = self.pool.with_view(generation, tab, |view| {
+                                view.evaluate_script_with_callback(&script, move |raw| {
+                                    let outcome = if epoch.load(Ordering::SeqCst) != generation {
+                                        BrowserOutcome::error(&callback_command, "context_changed", "Browser context changed during execution")
+                                    } else if callback_command.expires_at_ms <= browser_use::now_ms() {
+                                        BrowserOutcome::error(&callback_command, "timeout", "Browser operation completed after its deadline; observe before retrying")
+                                    } else {
+                                        browser_use::decode_dom_result(&callback_command, &raw)
+                                    };
+                                    let _ = proxy.send_event(Message::BrowserCommandCompleted(outcome));
+                                })
+                            });
+                    return match dispatched {
+                        None => error(
+                            "browser_unavailable",
+                            "Show the browser panel before using this tab",
+                        ),
+                        Some(Err(_)) => error(
+                            "script_dispatch_failed",
+                            "Could not dispatch browser operation",
+                        ),
+                        Some(Ok(())) => None,
+                    };
+                }
             }
-            action => {
-                let Some(script) = browser_use::dom_script(action, command.expires_at_ms) else {
-                    return error("unsupported_action", "Unsupported browser operation");
-                };
-                let callback_command = command.clone();
-                let epoch = self.epoch.clone();
-                let generation = self.generation;
-                let dispatched = self.pool.with_view(generation, tab, |view| {
-                            view.evaluate_script_with_callback(&script, move |raw| {
-                                let outcome = if epoch.load(Ordering::SeqCst) != generation {
-                                    BrowserOutcome::error(&callback_command, "context_changed", "Browser context changed during execution")
-                                } else if callback_command.expires_at_ms <= browser_use::now_ms() {
-                                    BrowserOutcome::error(&callback_command, "timeout", "Browser operation completed after its deadline; observe before retrying")
-                                } else {
-                                    browser_use::decode_dom_result(&callback_command, &raw)
-                                };
-                                let _ = proxy.send_event(Message::BrowserCommandCompleted(outcome));
-                            })
-                        });
-                return match dispatched {
-                    None => error(
-                        "browser_unavailable",
-                        "Show the browser panel before using this tab",
-                    ),
-                    Some(Err(_)) => error(
-                        "script_dispatch_failed",
-                        "Could not dispatch browser operation",
-                    ),
-                    Some(Ok(())) => None,
-                };
-            }
+            Some(BrowserOutcome::success(
+                command,
+                json!({"tab_id": tab, "status": "dispatched"}),
+            ))
         }
-        Some(BrowserOutcome::success(
-            command,
-            json!({"tab_id": tab, "status": "dispatched"}),
-        ))
     }
 }
 
