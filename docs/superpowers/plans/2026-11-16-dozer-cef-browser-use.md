@@ -45,9 +45,9 @@ Gate：**G1、G2、G3、G4 均未通过。**
 | P3 | [broker 收尾与用户接管](2026-12-05-cef-p3-broker-and-takeover.md) | A06、A07 | P2 的条件等待 | 任务 1–5 已合并，任务 6 回填：**A06 部分**（硬件接管清单未做）、**A07 部分**（检查 2–4 绿，检查 1 后台项目路由未测） |
 | P4 | [B07–B10 尾项与 T8 端到端闭环](2026-12-05-cef-p4-capture-dialog-files-and-e2e.md) | G3；A05 | P1、P2、P3 | 任务 1–4 已合并（popup→tab、对话框挂起快速失败、诊断补全、文件选择器拦截；隐藏 tab 截图改为拒绝）；**权限提示需 bytehost 改动**（需求文档已写）；任务 5（端到端）已合并（核心流程 44/44、故障流程 52/52，另修 3 个缺陷：诊断丢失未读 body 的错误响应、客户端断线占住 in-flight 槽、renderer crash 后挂起）；任务 6（G3 裁决）未做，等人工项 |
 | P5 | [随包 Release、升级回滚与资源基线](2026-12-05-cef-p5-release-packaging.md) | G4（按 A18 口径）；A08、A10 对照表 | P1（缺资源时的可读故障 UI） | 任务 1–6 已合并（任务 4 profile 版本标记已落地，回滚需恢复升级前 profile 备份）；G4 未勾 |
-| P6 | [收口、Digger CEF-free 与资源对照](2026-12-05-cef-p6-closeout-and-digger-cef-free.md) | A02、A10；迁移整体收口 | P4、P5 | **已写，未执行**（5 个任务；任务 2–4 可与 P4 并行，任务 1、5 最后做；Digger 只读核验） |
+| P6 | [收口、Digger CEF-free 与资源对照](2026-12-05-cef-p6-closeout-and-digger-cef-free.md) | A02、A10；迁移整体收口 | P4、P5 | 任务 2–4 已合并（Digger HEAD fbfd07f CEF-free 成立；A10 终表；用户指南 `docs/user_guide/browser-use.md`）；**任务 1（全量门禁）、5（A01–A10 填表与迁移裁决）待人工验收后做** |
 
-后续待办（来自 P2/P3/P5 的发现；P3：GUI 启动首次轮询约 1.2s 对 3s 宽限期余量不大，慢机器可能需调大；v2 轮询已改为轮询所有打开项目）：①缺 CEF Framework 的 SIGABRT 已修（a7df80e0）；②P1 任务 5 仍改 `cef.rs`，与后续任务串行；⑤scope 清理缺口：本次运行未打开、无 cookie 的站点 localStorage/IndexedDB 清不到，需 bytehost 提供销毁 scope context 的接口；③WebKit 对照包空闲 CPU 需重测（辅助进程归因不干净）；④CEF 更新评估（156.0.33/158.0.7）按 `docs/cef-update-process.md` 做。
+后续待办（P6：CEF 156.0.34 补丁升级需先有 bytehost 绑定与 fetch-cef.sh xz 支持；release strip 约省 17.6 MB 安装/2.5 MB 压缩，未启用；Digger 提交的 Cargo.lock 过期；WebKit 模式空闲 CPU 偏高待查。来自 P2/P3/P5 的发现；P3：GUI 启动首次轮询约 1.2s 对 3s 宽限期余量不大，慢机器可能需调大；v2 轮询已改为轮询所有打开项目）：①缺 CEF Framework 的 SIGABRT 已修（a7df80e0）；②P1 任务 5 仍改 `cef.rs`，与后续任务串行；⑤scope 清理缺口：本次运行未打开、无 cookie 的站点 localStorage/IndexedDB 清不到，需 bytehost 提供销毁 scope context 的接口；③WebKit 对照包空闲 CPU 需重测（辅助进程归因不干净）；④CEF 更新评估（156.0.33/158.0.7）按 `docs/cef-update-process.md` 做。
 
 执行顺序：**P1、P2、P5 可并行起步**（P2、P5 不需要人在场）；P3 接在 P2 后；P4 汇合；P6 最后。P3/P4/P6 依赖前面的结论，等前三份落地后再按实际情况细化，不提前写。
 
