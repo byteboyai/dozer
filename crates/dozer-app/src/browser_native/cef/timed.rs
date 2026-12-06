@@ -660,7 +660,7 @@ impl CefBackend {
                     &pending.request,
                     OperationStateV2::Failed,
                     ErrorClassV2::TargetUnavailable,
-                    "The tab closed while waiting",
+                    "The tab closed or crashed while waiting",
                 ));
                 continue;
             }
