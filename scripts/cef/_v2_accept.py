@@ -119,6 +119,12 @@ def serve(routes, counter):
             self.end_headers()
             self.wfile.write(body)
 
+        def do_POST(self):  # noqa: N802
+            # Counted and routed like GET; the (bounded) body is exposed as ``handler.body``.
+            length = min(int(self.headers.get("Content-Length") or 0), 32 * 1024 * 1024)
+            self.body = self.rfile.read(length) if length else b""
+            self.do_GET()
+
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
