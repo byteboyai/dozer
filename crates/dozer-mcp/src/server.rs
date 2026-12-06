@@ -624,7 +624,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "操作当前会话所属项目的 Dozer 浏览器面板。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；observe_v2 额外返回 snapshot refs、frame 树、AX 与 viewport；其元素 refs 可用 click_ref/fill_ref（换页或重新 observe_v2 后旧 ref 失效）。click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。页面操作要求当前项目与浏览器面板可见；返回 dispatched 只表示操作已下发，导航后请重新 observe。DOM 点击/输入不是系统真实键鼠事件；不支持 iframe、shadow DOM、截图或任意 JS。"
+        description = "旧版（schema v1）兼容工具：操作当前会话所属项目的 Dozer 浏览器面板，只为兼容旧调用保留，新工作请用 browser_v2_*（v2 目前没有导航与开关 tab 的工具，这部分仍由本工具提供）。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；observe_v2 额外返回 snapshot refs、frame 树、AX 与 viewport；其元素 refs 可用 click_ref/fill_ref（换页或重新 observe_v2 后旧 ref 失效）。click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。页面操作要求当前项目与浏览器面板可见；返回 dispatched 只表示操作已下发，导航后请重新 observe。本工具的 click/fill 在 WebKit 构建里是合成 DOM 事件（不是系统真实键鼠事件），在 CEF 构建里经引擎输入；它不支持 iframe、shadow DOM、截图或任意 JS，这些需求用 browser_v2_*。"
     )]
     pub async fn browser_use(
         &self,
@@ -683,7 +683,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 元素会带 frame_id != main 的 ref，但输入动作目前只接受主 frame ref；iframe 内定位请用 css+frame。"
+        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。"
     )]
     pub async fn browser_v2_observe(
         &self,
@@ -1692,7 +1692,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "列出原生 v2 的 frame 树（含跨源/OOPIF）：每个 frame 的 url/origin/depth、文本、交互元素（frame 内坐标）、viewport 与 owner iframe 偏移。跨源 frame 用 CDP isolated world 读取；跨 frame 的 locator/输入仍不支持。"
+        description = "列出原生 v2 的 frame 树（同进程的同源/跨源 frame，含嵌套）：每个 frame 的 url/origin/depth、文本、交互元素（frame 内坐标）、viewport 与 owner iframe 偏移。跨源 frame 用 CDP isolated world 读取，其内元素没有 ref，用各输入工具的 css/role/label 定位加 frame 参数操作。真正的 OOPIF（跨进程的跨站 iframe）不支持：CEF 会立即 detach，读不到其内容。"
     )]
     pub async fn browser_v2_frames(
         &self,
