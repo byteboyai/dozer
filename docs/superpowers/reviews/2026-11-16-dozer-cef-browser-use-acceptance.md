@@ -826,6 +826,113 @@ permission handler、默认 Deny 且永不授予、`PermissionDenied` 事件、�
 不能冒充）；(2) geolocation / notifications 的页面回调（需要 bytehost，见需求文档）；
 (3) 下载超限（`too_large`）本轮未重跑，沿用 0.5.368 的 B09 17/17 结论。
 
+## 2026-12-06：P4 Task 5 — T8 端到端核心流程与故障流程（96/96，3 项未测，修了 3 个产品缺陷）
+
+脚本：`scripts/cef/run-e2e-core-flow.py`（**44/44**，1 项未测）、`scripts/cef/run-e2e-fault-flows.py`
+（**52/52**，2 项未测）；共用 `scripts/cef/_e2e.py`（两个项目、可优雅退出/按 pid 杀/复制 bundle
+重启的隔离 GUI）。证据：`/private/tmp/dozer-e2e-evidence/{core-flow,fault-flows}/results.json`
+（含 GUI 日志、截图、诊断摘要），均 `git_dirty=false`、`binaries_newer_than_sources=true`，提交
+`bce0d1aa`；包 `0.5.382`（独立 `CARGO_TARGET_DIR=/private/tmp/dozer-h-target`，`DOZER_SKIP_BUMP=1
+DOZER_CEF=1`，CEF 156.0.30，ad-hoc，`--use-mock-keychain`）。`strings` 校验 GUI 含本轮新增串
+（`renderer crashed; navigate or reload`、`Inspector.enable`），dozerd 含 `client disconnected
+mid-operation`。
+
+**登录是脚本化的，不是真人输入**：浏览器跟随 `/login/preset?as=NAME`，服务器下发会话 Cookie，等价于
+“登录完成后的状态”；没有合成键鼠去输入凭据，也不声称覆盖真人登录。用户中途键入用 GUI 的
+`DOZER_CEF_AUTOTEST_USER_INPUT_FILE` 合成 NSEvent（**不是硬件输入**，硬件另见 P3 清单）。
+
+### 核心流程（逐项见 results.json 的 `B??_*` 名）
+
+登出页（密码框→`awaiting_user`）→脚本化登录→同 tab `observe`→按 ref `fill`/`check`/`select`→
+`click` 提交→`wait` 成功标识→视口截图+诊断摘要；服务器计数断言**只提交一次**且收到的值正确。随后
+跨源 frame、open Shadow DOM、SPA（`pushState`，文档未重载）、`target=_blank` popup（带 opener 且读到
+同 scope Cookie）、`confirm` 对话框、上传（服务器收到字节一致）与下载（落盘、不可执行）、长页
+full_page 与元素截图；然后持久化：关闭重开 tab、GUI 重启（Cmd+Q 路径）、**复制 bundle 到
+`/private/tmp/dozer e2e 重定位/…`（含空格与中文）后启动**，保护页均仍有效；项目 2 看不到项目 1 的登录
+并有自己的登录，回到项目 1 仍是 A 不是 B；`/logout` 后保护页失效；`Max-Age=4` 的登录在 6 s 后失效。
+
+### B01–B12 逐行链接到用例
+
+| B | 用例（脚本内 check 名） | 脚本 |
+|---|---|---|
+| B01 | `B01_target_blank_opens_a_tab_in_the_same_scope`、`B01_popup_records_its_opener`、`B01_popup_sees_the_session_cookie_of_its_scope`（后退/前进/刷新/停止仍见 P4 Task 1 的 29/29） | core |
+| B02 | `B02_observe_lists_the_form_controls_with_refs`、`B02_extras_page_loaded` | core |
+| B03 | `B03_cross_origin_frame_is_enumerated`、`B03_click_inside_the_cross_origin_frame_lands_once`、`B03_click_inside_an_open_shadow_root_lands_once` | core |
+| B04 | `B04_submit_click_completes`、`B04_submit_reaches_the_server_exactly_once`、`B04_still_exactly_one_order_after_all_follow_up_reads`；故障：`B04_click_on_a_ref_of_a_replaced_node_is_stale_and_has_no_effect`、`B04_relocated_click_after_stale_lands_exactly_once`、`B04_clicks_on_a_churning_dom_never_land_more_than_once_each` | core / fault |
+| B05 | `B05_fill_check_select_by_ref_complete`、`B05_no_server_request_before_submit`、`B05_server_received_the_filled_values` | core |
+| B06 | `B06_wait_for_the_success_marker_completes`、`B06_spa_route_change_is_awaited_by_text_and_url`、`B06_spa_navigation_did_not_reload_the_document`；故障：`B06_observe_during_a_navigation_that_never_answers_fails_fast_as_page_not_ready`、`B06_hanging_page_was_requested_exactly_once`、`B06_client_disconnect_does_not_replay_the_click`、`B06_orphaned_wait_does_not_block_the_next_command_for_its_whole_timeout` | core / fault |
+| B07 | `B07_viewport_screenshot_after_submit_is_a_png`、`B07_full_page_capture_covers_the_whole_long_page`、`B07_element_capture_is_only_the_card` | core |
+| B08 | `B08_confirm_dialog_is_pending_and_listed`、`B08_accepting_the_dialog_lets_the_page_continue_once` | core |
+| B09 | `B09_upload_inside_the_project_reaches_the_server_once`、`B09_download_completes_on_disk_and_is_not_executable` | core |
+| B10 | `B10_diagnostics_summary_records_the_failed_request_with_status`、`B10_diagnostics_never_carry_headers_or_cookies` | core |
+| B11 | `B11_password_page_puts_the_tab_in_awaiting_user`、`B11_authed_page_returns_the_tab_to_idle`；故障（合成输入）：`B11_user_input_cancels_an_in_flight_wait`、`B11_write_after_the_user_touched_the_page_is_refused_without_effect`、`B11_user_input_during_a_type_ends_it_cleanly_with_no_submit`、`B11_next_agent_click_after_a_fresh_observe_lands_once` | core / fault |
+| B12 | `B12_scripted_login_cookie_makes_the_protected_page_valid`、`B12_reopened_tab_is_still_logged_in`、`B12_protected_page_valid_after_gui_restart`、`B12_protected_page_valid_from_a_copied_bundle_path`、`B12_project_2_does_not_see_project_1_login`、`B12_project_1_still_sees_its_own_login_not_project_2`、`B12_logout_invalidates_the_protected_page`、`B12_expired_cookie_invalidates_the_protected_page`；故障：`B12_both_projects_use_the_same_tab_number`、`B12_same_tab_number_has_a_different_target_per_project`、`B12_a_project_1_target_cannot_drive_a_project_2_page`、`B12_closed_project_1_is_project_unavailable_in_bounded_time`、`B12_project_2_target_cannot_drive_project_1` | core / fault |
+| A05/A06 | 旧 ref 重放：`A05_old_ref_replayed_after_navigation_is_stale_and_count_unchanged`；renderer crash：`A05_*`（见下）；GUI 被杀：`A06_*`（见下） | fault |
+
+### 故障流程实测
+
+- **DOM 被替换**：对被替换节点的 ref 点击得 `stale_element`、服务器计数不变；重新 observe 后点击恰好一次；
+  每 20 ms 重建按钮的页面上 8 次点击全部落点 ≤ 每次 1 次（8 完成/8 命中）。
+- **用户中途键入（合成）**：进行中的 `wait` 在输入后以 `user_interrupted` 结束；之后的写命令被拒绝且
+  计数不变；打断一次 400 字符 `type` 后无提交；observe 后交还给 agent，下一次点击恰好一次。
+- **导航超时**：服务器永不应答的页面——**v2 线上没有 navigate**（`unsupported_capability`），legacy
+  `browser_use` navigate 只返回 `dispatched`；实测服务器恰好收到一次请求，加载期间 observe 在 0.3 s 内
+  以 `page_not_ready` 失败（不挂起），之后 tab 可恢复且状态回 `idle`。**没有“导航超时”这一终态**，
+  这是契约缺口，记入未测/缺口，不是通过项。
+- **renderer crash（对隔离实例的 renderer helper 按 pid 发 SIGKILL）**：见下节。
+- **断开 MCP（杀 dozer-mcp pid）**：在途的 6 s 忙页点击只落一次（不重放）；新 MCP 会话 3.9 s 内可 observe
+  同一 tab（等页面忙完）；被杀客户端遗留的 60 s `wait` **不再占用队列**——下一条写命令 0.1 s 内完成
+  （修复前 10 s 后失败，见缺陷 2）。
+- **杀 GUI（按 pid）**：已确认完成的点击保留；进行中的 `wait` 2.0 s 内以 `unknown_after_dispatch` 结束；
+  重启后无任何重放（计数仍为 1），旧 request_id 不再执行，旧 target ref 在新 GUI 实例上被拒绝且无副作用。
+- **项目关闭 / 相同 tab 编号**：两个项目的 tab 都是 `tab-0` 但 `target_id` 不同；项目 1 的 target 驱动不了
+  项目 2 的页面（失败且计数不变）；只开项目 2 时项目 1 的请求 <10 s 得 `project_unavailable`，反之亦然。
+  项目关闭用“只开另一个项目重启 GUI”近似，**不是点击关闭项目页签**（需真人）。
+- **旧 ref 重放**：导航离开再回来后重放旧 ref 得 `stale_element`，计数不变。
+
+### renderer crash 实测行为
+
+- 修复前（`0.5.382` 旧二进制，已实测）：in-flight `wait` **不会被打断**，跑满自己的 40 s 超时后才以
+  `timeout` 结束；崩溃后紧接着的 `observe` 以 `expired/timeout` 失败而不是明确的 `target_unavailable`；
+  同 tab 第二次崩溃后的写命令 `Input resolution expired`。
+- 修复后：CEF 经 CDP 报 `Inspector.targetCrashed`（`RendererCrashed` 事件对 SIGKILL 的 renderer 不触发，
+  实测日志无该行）。进行中的 `wait` 在崩溃后 **1.6 s**（崩溃发生在 +1.5 s）以
+  `target_unavailable` 结束；崩溃后 observe **0.3 s** 内 `target_unavailable`（消息指向 navigate/reload）；
+  GUI 进程存活；已确认的忙页点击没有被重放（`/hit/after` 为 0）；**同 tab 可恢复**：换 URL 导航或
+  `reload` 后 observe/写命令正常，`tab state` 回 `idle`。
+- 已知限制：对**与当前 URL 相同**的 URL 做 legacy navigate 对任何 tab（含健康页）都是 no-op
+  （状态差分驱动），所以崩溃后用同 URL navigate 不会恢复，要用 `reload`（脚本第二轮即如此）。
+  **写命令在途时崩溃**：CDP 点击在浏览器进程确认后即返回 `completed`（忙页点击 ≈0.5 s 返回而页面
+  handler 还在跑 6 s），因此“在途写命令以 `unknown_after_dispatch` 结束”这一路径用 `wait`（读）
+  验证为 `target_unavailable`、写命令路径只有确认后崩溃的情形；真正跨崩溃的未确认写命令未构造出来
+  （见未测）。
+
+### 发现并修复的产品缺陷（TDD：先红后绿，各一个提交）
+
+1. `1fba4dad` **诊断漏记页面没读 body 的 4xx/5xx**：`fetch()` 丢弃 Response 时 CEF 不发
+   `Network.loadingFinished`，该请求从摘要里消失（`unread_body_404_has_summary=false`，读 body 的同类请求
+   却有）。改为 `responseReceived` 且状态 ≥400 时即记录，`loadingFinished` 到达时只修正耗时、不重复记。
+2. `3c421ea3` **MCP 客户端断开后其在途请求占着项目唯一的在途槽位直到自己的 deadline**（最长 60 s）：
+   dozerd 在请求运行期间对连接做不消耗字节的 hang-up 探测，断开即取消该请求。
+3. `3106a148` **renderer 崩溃后在途操作与后续命令都等满超时**：见上节；新增 `cef/crash.rs`
+   （`CrashTracker`）+ `Inspector.enable`/`Inspector.targetCrashed`；`bce0d1aa` 撤销了一个不在真实路径上的
+   “同 URL 导航改 reload”分支（实测 legacy navigate 走状态差分，不经过它）。
+
+脚本自身还暴露了一个**harness 缺陷**（不是产品缺陷）：沿用 `broker.Env.kill_gui` 的“排除 dozerd 后代”
+写法，在 Dozer 终端里运行时会把**用户自己的 Dozer** 的 dozerd 后代（含运行脚本的 shell 与被测 GUI）都当成
+守护进程而不杀被测 GUI；`_e2e.py` 现在只排除“命令行含本次 bundle 路径”的 dozerd。
+
+### 未测与缺口
+
+| 项 | 原因 / 补测条件 |
+|---|---|
+| Global scope 隔离（B12） | Global 浏览器不能经 MCP/v2 寻址（设计如此），打开它需要真实 GUI 输入；需人工桌面会话 |
+| 点击关闭项目页签（B12） | 需真实 GUI 输入；本轮用“只开另一个项目重启 GUI”近似，项目 2 无法与项目 1 同时有保留 target（T7 后台路由限制） |
+| 用户真实硬件键入/触控板接管（B11） | 合成 NSEvent 不是硬件；见 P3 硬件清单 |
+| 真人登录、真实 Keychain、真实站点 | 本轮登录是脚本化 Cookie；mock keychain 下的持久化不代表真实 Keychain（见 B12 Cookie 节） |
+| “导航超时”终态 | v2 无 navigate；legacy 只 `dispatched`；缺契约，非测试缺口 |
+| 未确认写命令跨 renderer 崩溃 | CDP 点击确认后即返回，构造不出“已派发未确认”的写命令；该路径仅有单测级覆盖 |
+
 ## 结论
 
 - 可重复的自动化证据集中在 v2 observe/输入、operation、并发/幂等、GUI 生命周期、接管/等待
