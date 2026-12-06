@@ -1,9 +1,12 @@
-//! **Legacy WebKit prototype wire** (schema v1). Kept only so the existing
-//! GUI/daemon/MCP path keeps compiling while the v2 contract is adopted.
+//! **Legacy schema v1 wire** behind the `browser_use` MCP tool. Kept only so the existing
+//! GUI/daemon/MCP path keeps working for old 12-action callers while v2 is the contract
+//! for new work.
 //!
-//! This module encodes the prototype limits that must not leak into new code:
-//! page-reported `document_id`, synthetic DOM click/value writes, a global 5 s
-//! timeout, and an implicit "current tab". New work must use [`crate::v2`].
+//! This module encodes the limits that must not leak into new code: page-reported
+//! `document_id`, a 5 s default timeout (`COMMAND_TIMEOUT_MS`), no operation/cancel API, and
+//! (on a build without the CEF backend) synthetic DOM click/value writes. With the CEF
+//! backend the host dispatches legacy click/fill/scroll as engine input instead. New work
+//! must use [`crate::v2`].
 //! No GUI, transport or MCP dependency.
 
 use serde::{Deserialize, Serialize};

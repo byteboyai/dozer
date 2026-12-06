@@ -61,6 +61,8 @@ Dozer 一共有 10 种面板,挂在左右两条图标栏上(见 [工作区布局
 
 首页右侧那个常驻浏览器(见 [项目管理](projects.md#首页的作用))用的也是这套能力,只是不属于任何具体项目。
 
+发布包里这个面板用随包的 Chromium(CEF)渲染;登录状态按范围(全局/各项目)隔离,agent 可以通过 MCP 操作项目里的页面。详见 [Browser Use 指南](browser-use.md)。
+
 ## Usage
 
 当前项目下各 agent 的 token/工具调用用量统计,用 Canvas 画图表(环形图/柱状图),支持按 agent 筛选。这是少数几个**不经过 `dozerd`、直接读磁盘上的 transcript JSONL 文件**来算数据的面板之一。

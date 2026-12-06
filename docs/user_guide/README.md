@@ -14,6 +14,7 @@ Dozer **不是** IDE、不是代码编辑器、不是 AI 聊天应用、不是�
 - **[面板参考](panels.md)** —— Files / Todo / Git Log / Database / SSH / Web(浏览器) / Usage 逐一说明。
 - **[快捷键](keybindings.md)** —— 应用级快捷键全表(很短)。
 - **[配置与数据位置](configuration.md)** —— 没有图形化设置面板时,配置和数据到底存在哪。
+- **[Browser Use 指南](browser-use.md)** —— 浏览器面板与 agent 浏览器工具:同 target 协作、登录与站点数据范围、接管、已验证与未验证的能力。
 - **[dozer-mcp](mcp.md)** —— 面向外部 agent 的只读 MCP 接口,给需要手动管理接入的人看。
 
 ## 核心心智模型

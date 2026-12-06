@@ -8,7 +8,8 @@
 
 ## 1. 评估新版本
 
-- 来源：`https://cef-builds.spotifycdn.com/index.json`（`macosarm64` 的 `minimal` 分发）。
+- 来源：`https://cef-builds.spotifycdn.com/index.json`（`macosarm64` 的 `minimal` 分发）。**注意归档格式**：不同版本可能是 `.tar.bz2` 或 `.tar.xz`（156.0.34 是 `.tar.xz`），而 `fetch-cef.sh` 目前只处理 `.tar.bz2`（`tar -xjf`）；遇到 xz 先改脚本并补 `test_cef_fetch.py` 用例。
+- **先查绑定**：crates.io 上的 `cef` 版本串形如 `<cef-rs>+<CEF 版本>`，不是每个 CEF 补丁版都有对应绑定（2026-12-06 时 156 线最新只到 `156.7.0+156.0.31`，158 线只有 `158.0.0+158.0.6`）。没有绑定就需要先在 bytehost 侧处理，见 §3。
 - 选择规则：只取 `stable` 通道；优先跟随与当前 Chromium 同主线的安全补丁版本，跨主版本（如 156 → 15x）当作迁移而不是补丁，需要重新过一遍下面 §4 的全部回归。
 - 记录：新版 `cef_version`、`chromium_version`、`api_version`（`include/cef_api_versions.h` 的 `CEF_API_VERSION_<n>`）、macOS 的 `api_hash`、归档的 `size`/`sha1`/`sha256`、发布说明里与 frame/OOPIF、cookie 加密、sandbox 相关的条目。
 
@@ -55,12 +56,12 @@ OOPIF（跨源 iframe 的 DOM/AX/输入）是 CEF flat session auto-attach 的�
 
 ## 7. 升级前备份与回滚
 
-profile 位于应用数据根下的 `browser/cef/profiles/`（项目 scope 在其直接子目录）。**回滚靠备份，不靠旧包识别新 profile**：旧包没有 profile 格式标记逻辑（该标记见 P5 Task 4，**待 Task 4 落地**，落地前本节只能依赖手工备份），无法拒绝被新包写过的 profile。
+profile 位于应用数据根下的 `browser/cef/profiles/`（项目 scope 在其直接子目录）。**回滚靠备份，不靠旧包识别新 profile**：标记落地前发布的旧包没有 profile 格式标记逻辑，无法拒绝被新包写过的 profile。
 
 - 升级前：先完整退出 Dozer（等 CEF 刷盘），复制整个 `browser/cef/` 到带日期的备份目录（`ditto`，保留属性）。
 - 升级后发现问题：退出新版，把 `browser/cef/` 换回备份，再安装旧包。
 - 不要让旧 CEF 去打开被新 CEF 写过的 profile：Chromium 的 profile 格式只保证向前升级，反向可能损坏 Cookie/IndexedDB。
-- profile 格式版本标记（`format`、`cef_version`、`written_by`、拒绝写入更新格式）：待 Task 4，落地后在此补命令与验证结果。
+- profile 格式版本标记已落地（`profiles/.dozer-profile.json`：`format`、`cef_version`、`written_by`；新格式会被旧版本拒绝），验证见 release-validation 报告 D3 一节（`run-profile-upgrade-acceptance.py` 17/17）。旧版本（无标记逻辑）不受保护，回滚仍只靠备份。
 
 ## 8. 记录
 
