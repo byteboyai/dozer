@@ -321,16 +321,6 @@ impl BrowserNative {
         self.pool.navigate_now(self.generation, tab, nav);
     }
 
-    /// 地址栏/自动化直接导航到目标地址（CEF 路径）。WebKit 路径由 `sync` 的 URL 差异处理。
-    pub fn navigate(&mut self, tab: usize, url: &str) {
-        #[cfg(feature = "cef-browser")]
-        self.cef.navigate(tab, url);
-        #[cfg(not(feature = "cef-browser"))]
-        {
-            let _ = (tab, url);
-        }
-    }
-
     /// 面板"交还 Agent":清掉用户接管标记,但写命令仍需下一次观察解锁。
     pub fn resume_agent(&mut self, tab: usize) {
         #[cfg(feature = "cef-browser")]

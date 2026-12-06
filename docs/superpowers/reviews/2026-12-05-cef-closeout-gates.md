@@ -61,6 +61,28 @@
 
 裁决：本次**没有修复也没有放宽**，按计划「新增失败必须修复或明确裁决为已知」留待决定。这些都是 warning，不影响门禁退出码。建议至少处理 #6、#7、#9（死代码/死导入，改动小）；#1–#4 要先量一下变体大小再决定是否装箱，#8 要确认是否应该用 `#[cfg(feature = "cef-browser")]` 限定。
 
+### 死代码告警处理（2026-12-06）
+
+上表 #5 之外的死代码/死导入已处理（#6–#9），另外顺带消掉了 #1 里 `message.rs` 那一条：
+
+- `AgentState` 的重导出加 `#[cfg(feature = "cef-browser")]`（只有 `app/update.rs` 的接管映射用，且该处本来就受 cfg 限定）。
+- `window_events.rs` 解构里的 `browser_native` 加 `#[cfg(feature = "cef-browser")]`（只有 CEF 的关闭路径用）。
+- `Message::BrowserCefPump`、`Message::BrowserV2ResultReady` 两个变体，以及 `update.rs` 里的匹配分支、`window_events.rs` 里的 `BrowserV2ResultReady` 处理块，都限定在 `cef-browser` 下（构造它们的 `cef.rs` 本来就只在该 feature 下编译）。
+- 删除 `BrowserNative::navigate`（`cef-browser` 下也没有调用点，是真死代码）。
+- `message.rs` 的「枚举变体大小悬殊」告警随两个变体限定到 CEF 后在默认 feature 下消失。
+
+复测（独立 target 目录）：
+
+| 项 | 结果 |
+|---|---|
+| `cargo clippy --all-targets` | 退出 0，告警行 141 → 136；逐条比对，消失 5 条（#1 的 `message.rs` 那条、#6–#9），新增 0 条 |
+| `cargo clippy --all-targets -p dozer-app --features cef-browser` | 退出 0，122 → 122；原「`navigate`、`cef_next_wake`、`cef_targets`（、`generation`）从未使用」两条各去掉 `navigate`，剩余项一样 |
+| `cargo test -p dozer-app` | 1144 / 0 |
+| `cargo test -p dozer-app --features cef-browser` | 1209 / 0 |
+| `cargo fmt --check`、`check-log-scope.sh` | 通过 |
+
+仍未处理：#1 里 `protocol.rs`（2 条）、`browser_v2_commands.rs` 的枚举变体大小告警，#5 的 `?` 写法。`cef-browser` 下 `cef_next_wake`、`cef_targets`、`generation` 三项从未使用（本次没动，是否 CEF 迁移引入未对照基线）。
+
 ## 依赖闭包检查
 
 `cargo tree -p <crate> -e normal | grep -i -E "cef|bytehost-browser-cef"`：

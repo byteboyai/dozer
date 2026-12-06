@@ -40,9 +40,12 @@ pub use dozer_panel_browser::{
     take_addr_focused, take_find_focused,
 };
 
+/// 只有 CEF 的接管事件映射(`app/update.rs`)用到。
+#[cfg(feature = "cef-browser")]
+pub use dozer_panel_browser::AgentState;
 /// 状态机 / 消息 / `update` / 收藏夹逻辑已搬进共享库,这里重新导出,`app/` 里的调用点不动。
 pub use dozer_panel_browser::{
-    AgentState, BrowserAvailability, Message, NavAction, State, request_bookmarks_refresh, update,
+    BrowserAvailability, Message, NavAction, State, request_bookmarks_refresh, update,
 };
 
 /// 视图(页签栏 / 地址栏 / 收藏夹侧栏)在共享库里,经 `BrowserDisplay` 取产品展示。

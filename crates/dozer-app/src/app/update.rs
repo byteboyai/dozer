@@ -958,10 +958,12 @@ impl App {
             }
             Message::BrowserCommandsFetched(_, _)
             | Message::BrowserCommandCompleted(_)
-            | Message::BrowserV2RequestsFetched(_, _)
-            | Message::BrowserV2ResultReady(_) => {} // Native dispatch owns Browser Use.
+            | Message::BrowserV2RequestsFetched(_, _) => {} // Native dispatch owns Browser Use.
+            #[cfg(feature = "cef-browser")]
+            Message::BrowserV2ResultReady(_) => {} // Native dispatch owns Browser Use.
             Message::BrowserWidthMeasured(_) => {} // 原生层在 dispatch 中消费。
-            Message::BrowserCefPump => {}          // 原生 CEF 层在 sync_previews 中泵送。
+            #[cfg(feature = "cef-browser")]
+            Message::BrowserCefPump => {} // 原生 CEF 层在 sync_previews 中泵送。
             Message::BrowserNavigated(id, url) => {
                 let msg = browser::Message::Loaded(id, url);
                 if self.is_home() {

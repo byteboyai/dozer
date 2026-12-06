@@ -259,6 +259,7 @@ pub enum Message {
     /// 宿主读取的页面布局宽度，由原生浏览器层消费。
     BrowserWidthMeasured(crate::browser_native::WidthMeasured),
     /// CEF `OnScheduleMessagePumpWork` 唤醒：只触发一帧服务/泵，不携带业务语义。
+    #[cfg(feature = "cef-browser")]
     BrowserCefPump,
     #[cfg(feature = "cef-browser")]
     BrowserCefEvent(crate::browser_native::CefPageEvent),
@@ -489,6 +490,7 @@ pub enum Message {
     BrowserCommandsFetched(i64, Vec<dozer_core::browser_use::BrowserCommand>),
     BrowserCommandCompleted(dozer_core::browser_use::BrowserOutcome),
     BrowserV2RequestsFetched(i64, Vec<dozer_core::browser_use::v2::BrowserRequestV2>),
+    #[cfg(feature = "cef-browser")]
     BrowserV2ResultReady(dozer_core::browser_use::v2::BrowserResultV2),
     /// 顶栏设置齿轮:打开设置弹窗(独立原生窗口,主题 + Git 账户)。
     SettingsOpen,

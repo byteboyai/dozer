@@ -2513,6 +2513,7 @@ impl Runner {
             window.request_redraw();
             return;
         }
+        #[cfg(feature = "cef-browser")]
         if let Message::BrowserV2ResultReady(result) = &message {
             let io = app.shell_io();
             let result = result.clone();
@@ -4180,6 +4181,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         let pending_messages: Vec<Message> = {
             let Self::Ready {
                 window,
+                #[cfg(feature = "cef-browser")]
                 browser_native,
                 device,
                 queue,
