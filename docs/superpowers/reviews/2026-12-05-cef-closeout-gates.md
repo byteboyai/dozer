@@ -10,7 +10,7 @@
 | 门禁 | 命令 | 结果 | 通过/失败 | 归类 |
 |---|---|---|---|---|
 | fmt | `cargo fmt --check` | 通过 | - | - |
-| clippy | `cargo clippy --all-targets` | 通过（退出 0，141 条告警，全是 warning） | - | 见下「clippy 告警」 |
+| clippy | `cargo clippy --all-targets` | 通过（退出 0，141 条告警行，归一后 125 条） | - | 相对 CEF 迁移前基线新增 9 条，见下「clippy 告警」 |
 | clippy（cef-browser） | `cargo clippy --all-targets -p dozer-app --features cef-browser` | 通过（退出 0，122 条告警） | - | 见下「clippy 告警」 |
 | 核心 crate 测试 | `cargo test -p dozer-browser-use -p dozer-core -p dozer-client -p dozer-mcp -p dozer-panel-browser -p dozerd` | 首跑失败，已排除（见下） | 首跑 1115 过 / 5 失败；补跑 `product_isolation` 5/5 通过 | 环境（非产品缺陷） |
 | dozer-app 测试 | `cargo test -p dozer-app` | 通过 | 1144 / 0 | - |
@@ -37,14 +37,29 @@
 
 后续建议（未做）：测试里的二进制查找没有读 `CARGO_TARGET_DIR`，用独立 target 目录的人会反复踩到。是否改，另行决定。
 
-## clippy 告警
+## clippy 告警（与 CEF 迁移前基线对照）
 
-本次没有找到「最近一次已知基线」的告警数，所以没法判断有没有新增。计划要求「新增的逐条说明」这一步没有做完。
+基线：`236c2171`（2026-11-14，`6eb49ffc` 的父提交，即「embed CEF backend」之前）。在临时 worktree 里用独立 target 目录跑 `cargo clippy --offline --all-targets`，退出 0。
 
-- 默认 feature：141 条告警，其中 `dozer-app` bin 69 条、`dozerd` lib 17 条、`dozer-store-project` 8 条。
-- `cef-browser`：122 条告警，其中 `dozer-app` bin 96 条。
+对照方法：把每条告警归一成「告警标题 + 所在文件」（去掉行号），分别对基线和当前（`5b50f59a`，默认 feature）取多重集合，求差。基线 116 条，当前 125 条；基线里有、当前没有的为 0 条，当前新增 9 条。
 
-需要基线数字，或在上一已知好提交上跑一遍做对照，才能判定新增。
+注意：原始 `^warning` 行数（基线 130、当前 141）还含各 crate 的汇总行（`generated N warnings`），所以和归一后的 116/125 不同；原始行数差 11，归一后新增 9，多出的 2 是新增告警所在 crate 的汇总行。以归一后的 9 条为准。
+
+| # | 告警 | 位置（当前） | 说明 |
+|---|---|---|---|
+| 1 | `large size difference between variants` | `crates/dozer-app/src/app/message.rs:20` | 新增的浏览器消息变体拉大了枚举 |
+| 2 | 同上 | `crates/dozer-core/src/protocol.rs:26` | 同上，协议枚举 |
+| 3 | 同上 | `crates/dozer-core/src/protocol.rs:610` | 同上，协议枚举 |
+| 4 | 同上 | `crates/dozerd/src/browser_v2_commands.rs:55` | v2 命令枚举 |
+| 5 | `this let...else may be rewritten with the ? operator` | `crates/dozerd/src/browser_v2_commands.rs:309` | 风格类 |
+| 6 | `unused import: AgentState` | `crates/dozer-app/src/extensions/browser.rs:45` | 死导入 |
+| 7 | `unused variable: browser_native` | `crates/dozer-app/src/platform/window_events.rs:4183` | 默认 feature 下未用 |
+| 8 | `variants BrowserCefPump and BrowserV2ResultReady are never constructed` | `crates/dozer-app/src/app/message.rs:262` | 默认 feature 下未构造 |
+| 9 | `method navigate is never used` | `crates/dozer-app/src/browser_native.rs:325` | 默认 feature 下未用 |
+
+归类：9 条全是 CEF 迁移期间引入的新增，不是既有告警。其中 #7、#8、#9 以及 #6 疑似只在默认 feature（没开 `cef-browser`）下才是死代码，需要核对 `cef-browser` 下是否仍告警；`cef-browser` 下的 122 条本次没有单独做基线对照（基线没有该 feature）。
+
+裁决：本次**没有修复也没有放宽**，按计划「新增失败必须修复或明确裁决为已知」留待决定。这些都是 warning，不影响门禁退出码。建议至少处理 #6、#7、#9（死代码/死导入，改动小）；#1–#4 要先量一下变体大小再决定是否装箱，#8 要确认是否应该用 `#[cfg(feature = "cef-browser")]` 限定。
 
 ## 依赖闭包检查
 
@@ -64,4 +79,5 @@
 ## 结论
 
 - 全部门禁通过，唯一一次失败（`product_isolation`）已确认是独立 target 目录造成的环境问题，补跑通过。
-- 未完成项：clippy 告警与基线的对照（缺基线）。
+- clippy 与迁移前基线对照完成：新增 9 条 warning，均出自 CEF 迁移，待裁决是否修复（见上）。
+- `cef-browser` feature 下的告警没有基线可比，未做对照。
