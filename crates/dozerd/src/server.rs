@@ -923,7 +923,11 @@ async fn run_browser_v2_request(
     let now = dozer_core::browser_use::now_ms();
     if let Err(error) = request.validate(now) {
         return Reply::BrowserV2Result {
-            result: BrowserResultV2::failure(&request, OperationStateV2::Failed, error),
+            result: Box::new(BrowserResultV2::failure(
+                &request,
+                OperationStateV2::Failed,
+                error,
+            )),
         };
     }
     let project_id = match &request.scope {
@@ -935,14 +939,14 @@ async fn run_browser_v2_request(
     };
     let Some(project_id) = project_id else {
         return Reply::BrowserV2Result {
-            result: BrowserResultV2::failure(
+            result: Box::new(BrowserResultV2::failure(
                 &request,
                 OperationStateV2::Failed,
                 BrowserErrorV2::new(
                     ErrorClassV2::ProjectUnavailable,
                     "Global browser scope is not addressable from a project session",
                 ),
-            ),
+            )),
         };
     };
     let id: String = request.request_id.clone().into();
@@ -953,18 +957,20 @@ async fn run_browser_v2_request(
             if message.contains("still in flight")
                 && let Some(running) = bus.query(project_id, &id)
             {
-                return Reply::BrowserV2Result { result: running };
+                return Reply::BrowserV2Result {
+                    result: Box::new(running),
+                };
             }
             Reply::BrowserV2Result {
-                result: BrowserResultV2::failure(
+                result: Box::new(BrowserResultV2::failure(
                     &request,
                     OperationStateV2::Failed,
                     BrowserErrorV2::new(ErrorClassV2::InvalidParams, message),
-                ),
+                )),
             }
         }
         Ok(crate::browser_v2_commands::Enqueue::Completed(result)) => {
-            Reply::BrowserV2Result { result: *result }
+            Reply::BrowserV2Result { result }
         }
         Ok(crate::browser_v2_commands::Enqueue::Wait(rx)) => {
             let result =
@@ -990,7 +996,9 @@ async fn run_browser_v2_request(
                         )
                     }
                 };
-            Reply::BrowserV2Result { result }
+            Reply::BrowserV2Result {
+                result: Box::new(result),
+            }
         }
     }
 }
@@ -1316,18 +1324,18 @@ async fn handle_conn(
                             requests: browser_v2.take(project_id, gui_instance.as_deref()),
                         },
                         Request::ReportBrowserV2Result { result, gui_instance } => {
-                            if browser_v2.report(result, gui_instance.as_deref()) { Reply::Ok }
+                            if browser_v2.report(*result, gui_instance.as_deref()) { Reply::Ok }
                             else { Reply::Error { message: "Browser v2 request expired or does not belong to this project".into() } }
                         },
                         Request::QueryBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {
-                            result: browser_v2.query(project_id, &request_id).unwrap_or_else(|| {
+                            result: Box::new(browser_v2.query(project_id, &request_id).unwrap_or_else(|| {
                                 crate::browser_v2_commands::unknown_result(&request_id)
-                            }),
+                            })),
                         },
                         Request::CancelBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {
-                            result: browser_v2.cancel(project_id, &request_id).unwrap_or_else(|| {
+                            result: Box::new(browser_v2.cancel(project_id, &request_id).unwrap_or_else(|| {
                                 crate::browser_v2_commands::unknown_result(&request_id)
-                            }),
+                            })),
                         },
                         Request::RunBrowserV2 { request } => {
                             drop(_permit);
@@ -1347,14 +1355,14 @@ async fn handle_conn(
                             };
                             if missing {
                                 Reply::BrowserV2Result {
-                                    result: dozer_core::browser_use::v2::BrowserResultV2::failure(
+                                    result: Box::new(dozer_core::browser_use::v2::BrowserResultV2::failure(
                                         &request,
                                         dozer_core::browser_use::v2::OperationStateV2::Failed,
                                         dozer_core::browser_use::v2::BrowserErrorV2::new(
                                             dozer_core::browser_use::v2::ErrorClassV2::ProjectUnavailable,
                                             "Project is not available",
                                         ),
-                                    ),
+                                    )),
                                 }
                             } else {
                                 // The agent's MCP client can vanish mid-operation (crash, kill):
@@ -1368,7 +1376,7 @@ async fn handle_conn(
                                         .and_then(|id| id.parse::<i64>().ok()),
                                     _ => None,
                                 };
-                                let run = run_browser_v2_request(browser_v2.clone(), request);
+                                let run = run_browser_v2_request(browser_v2.clone(), *request);
                                 tokio::pin!(run);
                                 tokio::select! {
                                     reply = &mut run => reply,
@@ -1376,7 +1384,7 @@ async fn handle_conn(
                                         dozer_core::log_info!(LOG, "browser v2 client disconnected mid-operation; cancelling {id}");
                                         let cancelled = project_id.and_then(|project| browser_v2.cancel(project, &id));
                                         match cancelled {
-                                            Some(result) => Reply::BrowserV2Result { result },
+                                            Some(result) => Reply::BrowserV2Result { result: Box::new(result) },
                                             None => (&mut run).await,
                                         }
                                     }

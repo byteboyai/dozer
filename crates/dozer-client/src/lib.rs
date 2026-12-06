@@ -1573,8 +1573,13 @@ impl Client {
         &self,
         request: dozer_core::browser_use::v2::BrowserRequestV2,
     ) -> Result<dozer_core::browser_use::v2::BrowserResultV2> {
-        match self.roundtrip(&Request::RunBrowserV2 { request }).await? {
-            Reply::BrowserV2Result { result } => Ok(result),
+        match self
+            .roundtrip(&Request::RunBrowserV2 {
+                request: Box::new(request),
+            })
+            .await?
+        {
+            Reply::BrowserV2Result { result } => Ok(*result),
             other => bail!("Unexpected browser v2 reply: {other:?}"),
         }
     }
@@ -1619,7 +1624,7 @@ impl Client {
     ) -> Result<()> {
         match self
             .roundtrip(&Request::ReportBrowserV2Result {
-                result,
+                result: Box::new(result),
                 gui_instance: gui_instance.map(str::to_owned),
             })
             .await?
@@ -1641,7 +1646,7 @@ impl Client {
             })
             .await?
         {
-            Reply::BrowserV2Result { result } => Ok(result),
+            Reply::BrowserV2Result { result } => Ok(*result),
             other => bail!("Unexpected browser v2 reply: {other:?}"),
         }
     }
@@ -1658,7 +1663,7 @@ impl Client {
             })
             .await?
         {
-            Reply::BrowserV2Result { result } => Ok(result),
+            Reply::BrowserV2Result { result } => Ok(*result),
             other => bail!("Unexpected browser v2 reply: {other:?}"),
         }
     }

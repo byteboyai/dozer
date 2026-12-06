@@ -84,7 +84,7 @@
 ### 剩余告警处理（2026-12-06，第二轮）
 
 - `dozerd` 的 `Enqueue::Completed` 装箱（内部类型，调用点 2 处）；`browser_v2_commands.rs` 的 `let...else` 改成 `?`。
-- `dozer-core/src/protocol.rs` 的 `Request`、`Reply` 两个枚举**没有装箱**，加了 `#[allow(clippy::large_enum_variant)]` 并写明理由：变体大小悬殊只来自 v2 浏览器结果，装箱会改这个对外协议库的公开类型签名（线上 JSON 不变，但所有构造/匹配方都要改）；这两个值只经本机 socket 逐条收发。如果之后要装箱，需先确认外部仓库没有直接构造/匹配这两个变体。
+- `dozer-core/src/protocol.rs` 的 `Request::RunBrowserV2.request`、`Request::ReportBrowserV2Result.result`、`Reply::BrowserV2Result.result` 装箱，去掉原先的 `#[allow(clippy::large_enum_variant)]`。线上 JSON 不变（`Box` 对 serde 透明）；调用点只在 `dozerd/src/server.rs` 和 `dozer-client/src/lib.rs`。装箱前查过外部仓库：digger 钉在不含 `BrowserV2` 的旧 tag `libs-2026-11-04a`，v8agent、bytehost、byteui、bytegit 均不引用这些变体，没有破坏面；digger 以后升级 tag 时若使用这三个变体，需按 `Box` 构造/解引用。
 - `cef-browser` 下确认为死代码并删除：`BrowserNative::cef_next_wake`、`cef_targets`，`CefBackend::navigate`、`navigate_first`、`next_wake`、`targets`、`pump`，以及只被它们读写的 `pump` 字段（调度回调现在只发 `BrowserCefPump` 消息，事件环靠 `cef_timed_poll_interval` 和 `poll()` 里的泵，没有读过那个截止时间）和随之未用的 `TargetInfo` 导入。
 - `BrowserNative::generation` 只被 `not(cef-browser)` 的两个测试使用，改为 `#[cfg(all(test, not(feature = "cef-browser")))]`。
 
@@ -117,5 +117,5 @@
 ## 结论
 
 - 全部门禁通过，唯一一次失败（`product_isolation`）已确认是独立 target 目录造成的环境问题，补跑通过。
-- clippy 与迁移前基线对照完成：初测新增 9 条 warning，均出自 CEF 迁移；已全部处理（装箱 1 处、`?` 1 处、协议枚举 2 处显式 allow 并写明理由、其余删除或限定 cfg），默认 feature 下告警数回到基线 116 条。
+- clippy 与迁移前基线对照完成：初测新增 9 条 warning，均出自 CEF 迁移；已全部处理（装箱 1 处、`?` 1 处、协议枚举 3 个字段装箱、其余删除或限定 cfg），默认 feature 下告警数回到基线 116 条。
 - `cef-browser` feature 下的告警没有基线可比，未做对照。

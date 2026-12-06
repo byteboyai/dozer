@@ -23,9 +23,6 @@ pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-// 变体大小悬殊只来自 v2 浏览器结果;装箱会改这个对外协议库的公开类型签名(线上 JSON 不变,
-// 但所有构造/匹配方都要改),而它是只经本机 socket 逐条收发的瞬时值,不值得为此破坏兼容。
-#[allow(clippy::large_enum_variant)]
 pub enum Request {
     RuntimeCapabilities,
     GetBackfillState,
@@ -227,7 +224,7 @@ pub enum Request {
     },
     /// Native v2 Browser Use: typed request/result with the same UDS trust level.
     RunBrowserV2 {
-        request: crate::browser_use::v2::BrowserRequestV2,
+        request: Box<crate::browser_use::v2::BrowserRequestV2>,
     },
     TakePendingBrowserV2 {
         project_id: i64,
@@ -236,7 +233,7 @@ pub enum Request {
         gui_instance: Option<String>,
     },
     ReportBrowserV2Result {
-        result: crate::browser_use::v2::BrowserResultV2,
+        result: Box<crate::browser_use::v2::BrowserResultV2>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gui_instance: Option<String>,
     },
@@ -610,9 +607,6 @@ fn is_zero_u32(n: &u32) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-// 变体大小悬殊只来自 v2 浏览器结果;装箱会改这个对外协议库的公开类型签名(线上 JSON 不变,
-// 但所有构造/匹配方都要改),而它是只经本机 socket 逐条收发的瞬时值,不值得为此破坏兼容。
-#[allow(clippy::large_enum_variant)]
 pub enum Reply {
     BackfillState {
         state: BackfillState,
@@ -738,7 +732,7 @@ pub enum Reply {
         commands: Vec<crate::browser_use::BrowserCommand>,
     },
     BrowserV2Result {
-        result: crate::browser_use::v2::BrowserResultV2,
+        result: Box<crate::browser_use::v2::BrowserResultV2>,
     },
     PendingBrowserV2 {
         requests: Vec<crate::browser_use::v2::BrowserRequestV2>,
