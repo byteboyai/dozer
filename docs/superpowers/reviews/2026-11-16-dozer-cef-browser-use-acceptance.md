@@ -959,3 +959,53 @@ full_page 与元素截图；然后持久化：关闭重开 tab、GUI 重启（Cm
 - B12 的 tab park/unpark 与项目 A/B 的 localStorage/IndexedDB/Cookie 隔离**在 mock password
   store 下**已完成（23/23）；B07 element/iframe 与导航中截图已完成，OOPIF 等待 CEF 支持 flat
   session 后再接。随后再用可用权限的环境补人工 G2 矩阵。
+
+## 2026-12-06：A01–A10 终表与迁移裁决（P6 Task 5）
+
+> **裁决：迁移未完成。** G1–G4 全部未通过；缺口主要是人工验收项，不是脚本项。脚本侧的门禁
+> 全绿（见 [收口门禁记录](2026-12-05-cef-closeout-gates.md)，`5b50f59a` 起，后续告警清理提交均复测通过），
+> 这不等于迁移完成。
+
+### A01–A10
+
+结果：✓ 通过 / ◐ 部分 / ✗ 未通过 / ⌛ 待人工。
+
+| A | 结果 | 证据 | 剩余问题 |
+|---|---|---|---|
+| A01 同窗运行 | ⌛ | 开发路径与 T4 已能同窗运行、SDK/bridge 版本冻结（见上文 T1/T4 记录与 [G2 人工矩阵](2026-12-05-cef-g2-manual-matrix.md)） | IME、焦点、wry 同窗、切项目、表单保活、系统对话框、关闭，**全部要人在桌面前验**（G2）；合成点击进不了 iced，自动化覆盖不到 |
+| A02 Digger CEF-free | ◐ | [Digger CEF-free 核验](2026-12-05-cef-digger-cef-free.md)：Digger HEAD `fbfd07f` 依赖图无 cef、app bundle 无 Frameworks/helper/libcef、`cargo test -p digger-desktop` 825/0；Dozer 侧库 `cargo tree` 命中 0；依赖闭包复测见收口门禁记录 | 现在的 CEF-free 是「Digger 钉在迁移前版本」，不是迁移后验证（Digger 重钉 tag 后要重跑）；Digger 行为基线（人工）未测；Digger 已提交的 `Cargo.lock` 过期，`--locked` 会失败 |
+| A03 登录与持久化 | ◐ | 项目 A/B 隔离、tab park/unpark：B12 23/23（mock password store） | 真实 Keychain 下 Cookie 跨重启未过（no-mock 为 `cookie:none`，见 12-04 bisection）；需要用户在放行钥匙串的环境跑 `linked` 模式；升级后保持有效状态依赖这一项 |
+| A04 观察/输入闭环 | ◐ | P2 真机 103/103：主 frame、同源与深度 2 跨源 `data:` frame、open Shadow DOM、受控表单、键盘、条件等待、drag、修饰键、多选 `<select>` | OOPIF 内元素被 CEF 阻塞（156.0.30，未发现修复记录）；真实站点未验 |
+| A05 截图/对话框/上传下载/诊断 | ◐ | B07–B10 与 P4 任务 1–5 的 fixture 真机验收（核心流程 44/44、故障流程 52/52） | 权限提示需要 bytehost 改动（需求已写）；原生文件选择器的人工项、真实站点、面板级隐藏后的截图读回未验 |
+| A06 误写与重复提交 | ◐ | P3/P4 故障流程：旧 ref 重放、GUI 被杀、renderer crash、重复 request、超时/取消（含修的 3 个缺陷）；P3 合成事件接管 14/14 | 真实硬件键盘/触控板接管未测；「已派发未确认」的写命令跨 renderer 崩溃构造不出，仅单测覆盖 |
+| A07 后台项目与 Global | ◐ | P3 broker 真机 16/16（检查 2–4 绿：关项目/GUI/provider 离线报明确错误，Global 不被项目 MCP 操作） | 检查 1（后台项目路由）未测；Global scope 隔离需人工桌面会话 |
+| A08 随包 Release `.app` | ◐ | [发布验证报告](2026-11-16-dozer-cef-release-validation.md)：bundle 内容与签名断言 45/0，重定位启动 11/11，缺 Framework 崩溃已修（`a7df80e0`）并有可读的不可用页，脚本 13/13 | 「离线」只是 lsof 采样，不是强制断网（`sandbox-exec` 与 CEF helper 冲突，未查清）；不可用页的实际绘制未目视；公证按 A18 永久阻塞，只有 ad-hoc 候选包 |
+| A09 迁移与 profile 流程 | ◐ | profile 版本标记、升级/回滚脚本验证（`ceed318d`、`cfd6bee8`）；scope 站点数据清理（宿主侧，`b95ce340`） | scope 徽标、首次 WebKit 迁移说明条要目视；本次运行未打开、无 cookie 的站点的 localStorage/IndexedDB 清不到，需要 bytehost 提供销毁 scope context 的接口；回滚需恢复升级前 profile 备份 |
+| A10 资源对照 | ◐ | 发布验证报告「A10 终表」：安装/压缩体积、冷/暖启、1/5 tabs、空闲 CPU、稳定内存、崩溃恢复、退出残留，均写明方法与 commit | 隐藏整个面板/切项目后的 CPU 与内存未测（harness 无法自动切项目）；WebKit 空闲 CPU 偏高的原因没有隔离，不能当作 WebKit 引擎本身的结论；规格「约 300 MB」口径偏低（实际安装增量约 349 MB、压缩约 149 MB） |
+
+### Gate
+
+| Gate | 裁决 | 缺口 |
+|---|---|---|
+| G1 | ✗ 未通过 | 真实 Keychain 下登录态跨重启与退出 flush（对应 A03）；`linked` 模式需要用户放行钥匙串授权对话框 |
+| G2 | ✗ 未通过 | 人工矩阵整体未做（IME、Edit、焦点、wry 同窗、保活、退出残留）；CEF 不可用页、scope 徽标、迁移说明条的目视确认 |
+| G3 | ✗ 未通过 | 要求「B01–B12 与 A03–A07 证据齐全」；B01–B12 都有真机证据但均为部分通过；缺 OOPIF、权限提示、硬件接管、真实站点、检查 1 |
+| G4 | ✗ 未通过 | 按 A18 口径只能到 ad-hoc 候选包；离线启动是采样而非强制断网；不可用页未目视 |
+
+### 人工项清单（谁在何时做：均为用户，同一次桌面会话）
+
+1. P1：在桌面跑 `DOZER_B12_KEYCHAIN=linked python3 scripts/cef/run-b12-park-scope-acceptance.py`（会弹 Keychain 授权，需点允许）；逐项执行 G2 人工矩阵并记录结果；目视确认 CEF 不可用页、scope 徽标、首次迁移说明条。
+2. P3：硬件接管清单（真实键盘/触控板），A07 检查 1（后台项目路由）。
+3. P4：真实站点清单、真人登录；然后做 P4 任务 6 的 G3 裁决。
+4. P6：Digger 行为基线（`2026-12-05-cef-digger-cef-free.md` 的 Step 5 表）。
+5. 需要其他仓库的需求（不在本计划范围，已写成需求交用户决定）：bytehost 的权限提示接口与销毁 scope context 接口；Digger 提交最新 `Cargo.lock`。
+
+### 三仓库状态（只读，未推送、未打 tag）
+
+| 仓库 | 分支 / HEAD | 工作区 | 说明 |
+|---|---|---|---|
+| dozer | `main` / `7e379dbc` | 干净 | 领先 `origin/main` 164 个提交，最近的 tag 是 `libs-2026-11-03a`（没有新 tag）；`Cargo.lock` 里 `bytehost-browser-cef` 钉 bytehost `v0.4.33`（`1be48835`） |
+| bytehost | `feat/b08-dialogs` / `1be4883` | 干净 | 与最新 tag `v0.4.33` 是同一提交，Dozer 的 lock 与之一致 |
+| digger | `main` / `fbfd07f` | `Cargo.lock` 有未提交改动（本地 `[patch]` 联调副产物） | 钉 bytehost `v0.4.23`、Dozer 库 `libs-2026-11-04a`，都在 CEF 迁移之前 |
+
+本计划没有推送、打 tag 或发版；是否推送 164 个提交、是否发新的 `libs-*` tag 由用户决定。
