@@ -43,7 +43,7 @@ Gate：**G1、G2、G3、G4 均未通过。**
 | P1 | [G1/G2 人工验收与 Profile 收口](2026-12-05-cef-p1-g1-g2-acceptance-and-profile.md) | G1、G2；A01 GUI 部分、A03、A09 提示/清理 | 无 | 任务 1 脚本、任务 2 清单、任务 3（不可用状态与重试）、任务 4（scope 清理，仅宿主侧）已合并；**待用户在桌面运行 linked 模式与人工清单，并目视确认不可用页**；任务 5（scope 徽标与迁移说明条）已合并，**需目视**；任务 6（出口回填）待人工验收后做 |
 | P2 | [Browser Use 自动化补齐](2026-12-05-cef-p2-browser-use-automation.md) | B02–B06 全部有真机证据；A04 | 无 | **已完成并合并**（103/103，`git_dirty=false`，OOPIF 除外） |
 | P3 | [broker 收尾与用户接管](2026-12-05-cef-p3-broker-and-takeover.md) | A06、A07 | P2 的条件等待 | 任务 1–5 已合并，任务 6 回填：**A06 部分**（硬件接管清单未做）、**A07 部分**（检查 2–4 绿，检查 1 后台项目路由未测） |
-| P4 | [B07–B10 尾项与 T8 端到端闭环](2026-12-05-cef-p4-capture-dialog-files-and-e2e.md) | G3；A05 | P1、P2、P3 | **已写，未执行**（6 个任务；任务 1/4 可能需要 bytehost 改动；真实站点需用户） |
+| P4 | [B07–B10 尾项与 T8 端到端闭环](2026-12-05-cef-p4-capture-dialog-files-and-e2e.md) | G3；A05 | P1、P2、P3 | 任务 1–4 已合并（popup→tab、对话框挂起快速失败、诊断补全、文件选择器拦截；隐藏 tab 截图改为拒绝）；**权限提示需 bytehost 改动**（需求文档已写）；任务 5（端到端）、6（G3 裁决）未做 |
 | P5 | [随包 Release、升级回滚与资源基线](2026-12-05-cef-p5-release-packaging.md) | G4（按 A18 口径）；A08、A10 对照表 | P1（缺资源时的可读故障 UI） | 任务 1–6 已合并（任务 4 profile 版本标记已落地，回滚需恢复升级前 profile 备份）；G4 未勾 |
 | P6 | [收口、Digger CEF-free 与资源对照](2026-12-05-cef-p6-closeout-and-digger-cef-free.md) | A02、A10；迁移整体收口 | P4、P5 | **已写，未执行**（5 个任务；任务 2–4 可与 P4 并行，任务 1、5 最后做；Digger 只读核验） |
 
