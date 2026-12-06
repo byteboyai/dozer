@@ -23,6 +23,7 @@ use crate::app::Message;
 use crate::extensions::browser;
 use crate::preview::WebviewSpec;
 
+mod crash;
 mod opener;
 mod timed;
 
@@ -92,6 +93,9 @@ struct RequestMeta {
     started: Option<f64>,
     status: Option<u16>,
     status_text: Option<String>,
+    /// Already summarised (an error status is recorded at the response, see `ingest`): the
+    /// `at_ms` of that entry, so a later `loadingFinished` can refine its duration.
+    recorded: Option<u64>,
 }
 
 #[derive(Default)]
@@ -183,6 +187,22 @@ impl DiagnosticsBuffer {
         let Some((url, method)) = self.request(id) else {
             return;
         };
+        if let Some(recorded_at) = self.request_meta.get(id).and_then(|meta| meta.recorded) {
+            // Recorded when the response arrived (time to response); the total is better.
+            if let (Some(start), Some(end)) = (
+                self.request_meta.get(id).and_then(|meta| meta.started),
+                end_ts,
+            ) && end >= start
+                && let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+                    entry.at_ms == recorded_at
+                        && entry.kind == "request_failed"
+                        && entry.url.as_deref() == Some(url.as_str())
+                })
+            {
+                entry.duration_ms = Some(((end - start) * 1000.0).round() as u64);
+            }
+            return;
+        }
         let meta = self.request_meta.get(id);
         let duration_ms = match (meta.and_then(|meta| meta.started), end_ts) {
             (Some(start), Some(end)) if end >= start => {
@@ -374,6 +394,16 @@ impl DiagnosticsBuffer {
                         .get("type")
                         .and_then(|value| value.as_str())
                         .map(str::to_owned);
+                }
+                // An error status is known now. `loadingFinished` only arrives once the page
+                // consumed the body, so a `fetch()` whose Response is dropped would otherwise
+                // never show up.
+                if meta.status.is_some_and(|status| status >= 400) {
+                    let end = params.get("timestamp").and_then(|value| value.as_f64());
+                    self.finish_request(id, end, None, at_ms);
+                    if let Some(meta) = self.request_meta.get_mut(id) {
+                        meta.recorded = Some(at_ms);
+                    }
                 }
             }
             "Network.loadingFinished" => {
@@ -1033,6 +1063,8 @@ pub struct CefBackend {
     visible: HashSet<TargetKey>,
     /// Which tab opened which popup tab (`target=_blank` / `window.open`).
     openers: opener::OpenerTracker,
+    /// Tabs whose renderer process died (see `crash.rs`).
+    crashed: crash::CrashTracker<TargetKey>,
 }
 
 impl CefBackend {
@@ -1107,7 +1139,7 @@ impl CefBackend {
                     browser_use::BrowserOutcome::error(
                         &pending.command,
                         "context_changed",
-                        "The tab closed before the observation completed; observe again",
+                        "The tab closed or crashed before the observation completed; observe again",
                     ),
                 ));
             }
@@ -1130,7 +1162,7 @@ impl CefBackend {
                     browser_use::BrowserOutcome::error(
                         &pending.command,
                         "context_changed",
-                        "The tab closed before the observation completed; observe again",
+                        "The tab closed or crashed before the observation completed; observe again",
                     ),
                 ));
             }
@@ -1157,7 +1189,7 @@ impl CefBackend {
                     browser_use::v2::OperationStateV2::Failed,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::TargetUnavailable,
-                        "The tab closed before the observation completed",
+                        "The tab closed or crashed before the observation completed",
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1179,7 +1211,7 @@ impl CefBackend {
                     browser_use::v2::OperationStateV2::Failed,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::TargetUnavailable,
-                        "The tab closed before the input was dispatched",
+                        "The tab closed or crashed before the input was dispatched",
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1201,7 +1233,7 @@ impl CefBackend {
                     browser_use::v2::OperationStateV2::Failed,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::TargetUnavailable,
-                        "The tab closed before the upload was dispatched",
+                        "The tab closed or crashed before the upload was dispatched",
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1223,7 +1255,7 @@ impl CefBackend {
                     browser_use::v2::OperationStateV2::Failed,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::TargetUnavailable,
-                        "The tab closed before the frame tree was read",
+                        "The tab closed or crashed before the frame tree was read",
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1245,7 +1277,7 @@ impl CefBackend {
                     browser_use::v2::OperationStateV2::Failed,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::TargetUnavailable,
-                        "The tab closed before the element capture completed",
+                        "The tab closed or crashed before the element capture completed",
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1254,7 +1286,7 @@ impl CefBackend {
         self.cancel_timed(
             key,
             browser_use::v2::ErrorClassV2::TargetUnavailable,
-            "The tab closed before the operation completed",
+            "The tab closed or crashed before the operation completed",
             false,
         );
         let probe_ids: Vec<i32> = self
@@ -1273,7 +1305,7 @@ impl CefBackend {
                     browser_use::v2::OperationStateV2::Failed,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::TargetUnavailable,
-                        "The tab closed before the capture completed",
+                        "The tab closed or crashed before the capture completed",
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1295,7 +1327,7 @@ impl CefBackend {
                     browser_use::v2::OperationStateV2::Failed,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::TargetUnavailable,
-                        "The tab closed before the capture completed",
+                        "The tab closed or crashed before the capture completed",
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1490,6 +1522,7 @@ impl CefBackend {
             shutting_down: false,
             detached: HashSet::new(),
             openers: opener::OpenerTracker::default(),
+            crashed: crash::CrashTracker::default(),
             visible: HashSet::new(),
         }
     }
@@ -2127,6 +2160,18 @@ impl CefBackend {
             );
             return;
         }
+        if event.method == "Inspector.targetCrashed" {
+            dozer_core::log_warn!(
+                super::LOG,
+                "CEF renderer crashed: tab={}; in-flight operations end as target_unavailable",
+                key.tab
+            );
+            // A dead renderer never answers DevTools: end what is in flight now and refuse new
+            // work until a new document commits (crash.rs).
+            self.crashed.mark(key);
+            self.cancel_pending(key);
+            return;
+        }
         let at_ms = browser_use::now_ms();
         let buffer = self.diagnostics.entry(key).or_default();
         match event.method.as_str() {
@@ -2542,6 +2587,7 @@ impl CefBackend {
             self.cert_holds.remove(&key);
             self.last_url.remove(&key);
             self.closing.remove(&key);
+            self.crashed.clear(&key);
             self.visible.remove(&key);
             self.chooser_armed.remove(&key);
             self.openers.forget(&key);
@@ -2607,7 +2653,13 @@ impl CefBackend {
                 // DevTools agent only accepts domain commands once
                 // OnAfterCreated has published the browser.
                 if let Some(runtime) = self.runtime.as_ref() {
-                    for method in ["Runtime.enable", "Log.enable", "Network.enable"] {
+                    for method in [
+                        "Runtime.enable",
+                        "Log.enable",
+                        "Network.enable",
+                        // `Inspector.targetCrashed` is how a dead renderer shows up here.
+                        "Inspector.enable",
+                    ] {
                         if let Err(error) = runtime.send_devtools(&identity.target, method, None) {
                             dozer_core::log_error!(
                                 super::LOG,
@@ -2630,6 +2682,7 @@ impl CefBackend {
                 ..
             } => {
                 self.documents.insert(key, document.to_string());
+                self.crashed.clear(&key);
                 self.last_snapshot.remove(&key);
                 dozer_core::log_info!(super::LOG, "CEF navigation ready: tab={tab} url={url}");
                 if cert_hold_applies(self.cert_holds.get(&key), &url) {
@@ -2711,6 +2764,14 @@ impl CefBackend {
                 ));
             }
             BrowserEvent::RendererCrashed => {
+                dozer_core::log_warn!(
+                    super::LOG,
+                    "CEF renderer crashed: tab={tab}; in-flight operations end as target_unavailable"
+                );
+                // A dead renderer never answers DevTools: end what is in flight now and refuse
+                // new work until a new document commits (crash.rs).
+                self.crashed.mark(key);
+                self.cancel_pending(key);
                 let _ = self.proxy.send_event(Message::Toast(
                     crate::extensions::toast::Message::Push {
                         scope: super::LOG,
@@ -4640,6 +4701,12 @@ impl CefBackend {
                 }
             },
         };
+        if self.crashed.is_crashed(&key) {
+            return fail(
+                ErrorClassV2::TargetUnavailable,
+                "The page's renderer crashed; navigate or reload the tab to recover",
+            );
+        }
         let Some(document_id) = self.documents.get(&key).cloned() else {
             return fail(
                 ErrorClassV2::PageNotReady,
@@ -8723,6 +8790,48 @@ mod tests {
         serde_json::json!({"requestId": id, "timestamp": ts, "type": "Fetch",
             "response": {"url": "https://a.test/x", "status": status, "statusText": "Not Found",
                          "headers": {"Set-Cookie": "sid=SECRET-COOKIE", "X-Secret": "SECRET-HEADER"}}})
+    }
+
+    #[test]
+    fn an_error_status_is_recorded_even_when_the_page_never_reads_the_body() {
+        // `fetch('/x')` whose Response is dropped never gets `loadingFinished` (measured
+        // 2026-12-06): the 404 must still show up, once.
+        let mut buffer = DiagnosticsBuffer::default();
+        net(
+            &mut buffer,
+            "Network.requestWillBeSent",
+            request_sent("r1", "https://a.test/x", "Fetch", 10.0),
+            1_000,
+        );
+        net(
+            &mut buffer,
+            "Network.responseReceived",
+            response("r1", 404, 10.2),
+            1_200,
+        );
+        let entry = buffer
+            .entries
+            .back()
+            .expect("a 404 is recorded at the response");
+        assert_eq!(entry.kind, "request_failed");
+        assert_eq!(entry.status, Some(404));
+        assert_eq!(entry.duration_ms, Some(200));
+        net(
+            &mut buffer,
+            "Network.loadingFinished",
+            serde_json::json!({"requestId": "r1", "timestamp": 10.25}),
+            1_250,
+        );
+        assert_eq!(
+            buffer.entries.len(),
+            1,
+            "loadingFinished must not record it again"
+        );
+        assert_eq!(
+            buffer.entries.back().and_then(|entry| entry.duration_ms),
+            Some(250),
+            "the total duration refines the time-to-response"
+        );
     }
 
     #[test]

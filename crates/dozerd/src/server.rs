@@ -35,6 +35,20 @@ impl<R: tokio::io::AsyncBufRead + Unpin> FrameReader<R> {
         }
     }
 
+    /// Resolves `true` once the peer closed its end (EOF or a read error) while a request is
+    /// being served. Never consumes a byte: a client that already sent its next request keeps
+    /// it for `next_frame`, and then this never resolves (the peer is obviously still there).
+    async fn peer_hung_up(&mut self) -> bool {
+        use tokio::io::AsyncBufReadExt;
+        if !self.pending.is_empty() {
+            return std::future::pending().await;
+        }
+        match self.reader.fill_buf().await {
+            Ok(available) if !available.is_empty() => std::future::pending().await,
+            _ => true,
+        }
+    }
+
     async fn next_frame(&mut self, max: usize) -> std::io::Result<Option<String>> {
         loop {
             // We append only through the first newline in fill_buf, so a
@@ -1343,7 +1357,30 @@ async fn handle_conn(
                                     ),
                                 }
                             } else {
-                                run_browser_v2_request(browser_v2.clone(), request).await
+                                // The agent's MCP client can vanish mid-operation (crash, kill):
+                                // free the project's single in-flight slot instead of letting the
+                                // orphan hold it until its own deadline.
+                                let id: String = request.request_id.clone().into();
+                                let project_id = match &request.scope {
+                                    dozer_core::browser_use::v2::Scope::Project { project } => project
+                                        .as_str()
+                                        .strip_prefix('p')
+                                        .and_then(|id| id.parse::<i64>().ok()),
+                                    _ => None,
+                                };
+                                let run = run_browser_v2_request(browser_v2.clone(), request);
+                                tokio::pin!(run);
+                                tokio::select! {
+                                    reply = &mut run => reply,
+                                    true = reader.peer_hung_up() => {
+                                        dozer_core::log_info!(LOG, "browser v2 client disconnected mid-operation; cancelling {id}");
+                                        let cancelled = project_id.and_then(|project| browser_v2.cancel(project, &id));
+                                        match cancelled {
+                                            Some(result) => Reply::BrowserV2Result { result },
+                                            None => (&mut run).await,
+                                        }
+                                    }
+                                }
                             }
                         }
                         Request::RunPreviewCommand { command } => {
@@ -1608,6 +1645,38 @@ mod tests {
             Some("{\"next\":1}")
         );
         assert!(reader.next_frame(1024).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn peer_hung_up_resolves_on_eof_and_never_eats_a_pipelined_frame() {
+        let (tx, rx) = tokio::io::duplex(1024);
+        let mut reader = FrameReader::new(BufReader::new(rx));
+        // still connected, nothing sent: not hung up
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), reader.peer_hung_up())
+                .await
+                .is_err()
+        );
+        drop(tx);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), reader.peer_hung_up())
+                .await
+                .expect("EOF must resolve")
+        );
+
+        let (mut tx, rx) = tokio::io::duplex(1024);
+        let mut reader = FrameReader::new(BufReader::new(rx));
+        write_frame(&mut tx, b"{\"type\":\"list_sessions\"}\n")
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), reader.peer_hung_up())
+                .await
+                .is_err(),
+            "a pipelined request means the peer is alive"
+        );
+        let frame = reader.next_frame(1024).await.unwrap().unwrap();
+        assert_eq!(frame, "{\"type\":\"list_sessions\"}");
     }
 
     #[tokio::test]
