@@ -93,6 +93,9 @@ struct RequestMeta {
     status: Option<u16>,
     status_text: Option<String>,
 }
+    /// Already summarised (an error status is recorded at the response, see `ingest`): the
+    /// `at_ms` of that entry, so a later `loadingFinished` can refine its duration.
+    recorded: Option<u64>,
 
 #[derive(Default)]
 struct DiagnosticsBuffer {
@@ -184,6 +187,22 @@ impl DiagnosticsBuffer {
             return;
         };
         let meta = self.request_meta.get(id);
+        if let Some(recorded_at) = self.request_meta.get(id).and_then(|meta| meta.recorded) {
+            // Recorded when the response arrived (time to response); the total is better.
+            if let (Some(start), Some(end)) = (
+                self.request_meta.get(id).and_then(|meta| meta.started),
+                end_ts,
+            ) && end >= start
+                && let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+                    entry.at_ms == recorded_at
+                        && entry.kind == "request_failed"
+                        && entry.url.as_deref() == Some(url.as_str())
+                })
+            {
+                entry.duration_ms = Some(((end - start) * 1000.0).round() as u64);
+            }
+            return;
+        }
         let duration_ms = match (meta.and_then(|meta| meta.started), end_ts) {
             (Some(start), Some(end)) if end >= start => {
                 Some(((end - start) * 1000.0).round() as u64)
@@ -376,6 +395,16 @@ impl DiagnosticsBuffer {
                         .map(str::to_owned);
                 }
             }
+                // An error status is known now. `loadingFinished` only arrives once the page
+                // consumed the body, so a `fetch()` whose Response is dropped would otherwise
+                // never show up.
+                if meta.status.is_some_and(|status| status >= 400) {
+                    let end = params.get("timestamp").and_then(|value| value.as_f64());
+                    self.finish_request(id, end, None, at_ms);
+                    if let Some(meta) = self.request_meta.get_mut(id) {
+                        meta.recorded = Some(at_ms);
+                    }
+                }
             "Network.loadingFinished" => {
                 let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
                     return;
@@ -8779,6 +8808,48 @@ mod tests {
             let started = if id == "fast" { 30.0 } else { 30.0 };
             net(
                 &mut buffer,
+    #[test]
+    fn an_error_status_is_recorded_even_when_the_page_never_reads_the_body() {
+        // `fetch('/x')` whose Response is dropped never gets `loadingFinished` (measured
+        // 2026-12-06): the 404 must still show up, once.
+        let mut buffer = DiagnosticsBuffer::default();
+        net(
+            &mut buffer,
+            "Network.requestWillBeSent",
+            request_sent("r1", "https://a.test/x", "Fetch", 10.0),
+            1_000,
+        );
+        net(
+            &mut buffer,
+            "Network.responseReceived",
+            response("r1", 404, 10.2),
+            1_200,
+        );
+        let entry = buffer
+            .entries
+            .back()
+            .expect("a 404 is recorded at the response");
+        assert_eq!(entry.kind, "request_failed");
+        assert_eq!(entry.status, Some(404));
+        assert_eq!(entry.duration_ms, Some(200));
+        net(
+            &mut buffer,
+            "Network.loadingFinished",
+            serde_json::json!({"requestId": "r1", "timestamp": 10.25}),
+            1_250,
+        );
+        assert_eq!(
+            buffer.entries.len(),
+            1,
+            "loadingFinished must not record it again"
+        );
+        assert_eq!(
+            buffer.entries.back().and_then(|entry| entry.duration_ms),
+            Some(250),
+            "the total duration refines the time-to-response"
+        );
+    }
+
                 "Network.requestWillBeSent",
                 request_sent(id, &format!("https://a.test/{id}"), "Fetch", started),
                 3_000,
