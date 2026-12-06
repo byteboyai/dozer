@@ -22,6 +22,15 @@ Definitions (identical for both labels, so only the browser engine differs):
                   (dozerd and its PTY shells) is reported separately as daemon_*.
                   CPU is the difference of accumulated CPU seconds over a fixed window, not
                   ps's decaying %cpu. 1 tab and 5 tabs are each measured after a settle period.
+  WebKit attribution (DOZER_MEASURE_WEBKIT_ATTRIBUTION, label webkit only):
+                  `heuristic` (default) counts every WebKit XPC service that appeared after launch,
+                  which can include other apps' services. `environment` keeps only the services
+                  whose launchd environment has this run's temporary HOME (`launchctl print pid/N`;
+                  XPC services inherit the launching app's environment), so the user's own running
+                  Dozer and other WebKit apps are excluded. NOTE: macOS's responsible-pid and
+                  bundle-id tricks do NOT work here (the services are attributed to the user's
+                  already-running installed Dozer even for a copy with another CFBundleIdentifier).
+  engine_all      every counted engine process with its own CPU/RSS, so attribution can be audited.
   exit_ms         AppKit terminate -> GUI process gone.
   residue         processes of this run still alive 2 s after exit (the daemon excluded: it
                   outlives the GUI by design and is cleaned up by the harness).
@@ -46,6 +55,12 @@ SETTLE_S = 30
 WINDOW_S = 15
 
 
+def webkit_home_is(pid, home):
+    out = subprocess.run(["launchctl", "print", f"pid/{pid}"], capture_output=True, text=True).stdout
+    marker = f"{Path(home).parent.parent.name}/run/home"
+    return any(line.strip().startswith("HOME =>") and marker in line for line in out.splitlines())
+
+
 def usage_window(run, label, app, seconds):
     """CPU seconds consumed over ``seconds`` plus the RSS at the end, per process group."""
     gui_pid = run.gui.pid
@@ -54,7 +69,14 @@ def usage_window(run, label, app, seconds):
         rows = h.ps_table()
         procs = h.owned_by(gui_pid, rows)
         engine, daemon = h.split_groups(procs, app)
-        if label == "webkit":
+        if label == "webkit" and os.environ.get("DOZER_MEASURE_WEBKIT_ATTRIBUTION", "heuristic") == "environment":
+            # WebKit XPC services inherit the launching app's environment (HOME) in launchd, so
+            # `launchctl print pid/N` identifies the ones that belong to THIS run's temp HOME,
+            # and nothing started by other apps (the user's own Dozer, browsers) is counted.
+            seen = {p["pid"] for p in engine}
+            engine = engine + [r for r in h.new_webkit_xpc(rows, run.pre_pids)
+                               if r["pid"] not in seen and webkit_home_is(r["pid"], run.home)]
+        elif label == "webkit" and os.environ.get("DOZER_MEASURE_WEBKIT_ATTRIBUTION", "heuristic") == "heuristic":
             # WebKit's XPC services are not descendants and not attributed to this GUI (see
             # new_webkit_xpc), so add the ones that appeared after launch.
             seen = {p["pid"] for p in engine}
@@ -62,14 +84,19 @@ def usage_window(run, label, app, seconds):
         return engine, daemon
 
     e1, d1 = snapshot()
+    load0 = os.getloadavg()
     t1 = time.monotonic()
     time.sleep(seconds)
     e2, d2 = snapshot()
     wall = time.monotonic() - t1
-    stats = {"engine": group_stats(e1, e2, wall), "daemon": group_stats(d1, d2, wall)}
+    stats = {"engine": group_stats(e1, e2, wall), "daemon": group_stats(d1, d2, wall),
+             "loadavg_before_after": [round(load0[0], 2), round(os.getloadavg()[0], 2)]}
     # per-process breakdown (top 4 by CPU) so a heuristic group can be audited by eye
     prev = {p["pid"]: p["cpu_s"] for p in e1}
     top = sorted(e2, key=lambda p: -(p["cpu_s"] - prev.get(p["pid"], 0.0)))[:4]
+    stats["engine_all"] = [{"pid": p["pid"], "cmd": p["command"].split("/")[-1][:48],
+                            "cpu_pct": round(100 * (p["cpu_s"] - prev.get(p["pid"], 0.0)) / wall, 1),
+                            "rss_mb": round(p["rss_kb"] / 1024, 1)} for p in e2]
     stats["engine_top"] = [{"pid": p["pid"], "cmd": p["command"].split("/")[-1][:48],
                             "cpu_pct": round(100 * (p["cpu_s"] - prev.get(p["pid"], 0.0)) / wall, 1),
                             "rss_mb": round(p["rss_kb"] / 1024, 1)} for p in top]
