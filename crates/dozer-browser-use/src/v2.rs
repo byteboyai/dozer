@@ -479,6 +479,14 @@ pub enum ActionV2 {
         filter: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page: Option<u32>,
+        /// Keep entries recorded at or after this time (ms since the Unix epoch,
+        /// the clock of `DiagnosticV2::at_ms`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since_ms: Option<u64>,
+        /// Keep entries recorded strictly before this time; with `since_ms` the
+        /// window is closed-open, `[since_ms, until_ms)`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until_ms: Option<u64>,
     },
     ClearScopeStorage {
         scope: Scope,
@@ -626,6 +634,18 @@ impl BrowserRequestV2 {
             return Err(BrowserErrorV2::new(
                 ErrorClassV2::InvalidParams,
                 "action must omit target",
+            ));
+        }
+        if let ActionV2::Diagnostics {
+            since_ms: Some(since),
+            until_ms: Some(until),
+            ..
+        } = &self.action
+            && since >= until
+        {
+            return Err(BrowserErrorV2::new(
+                ErrorClassV2::InvalidParams,
+                "since_ms must be earlier than until_ms",
             ));
         }
         Ok(())
@@ -799,6 +819,10 @@ pub struct TabInfoV2 {
     /// `idle`/`agent_operating`/`awaiting_user`/`user_taking_over`.
     #[serde(default = "default_takeover_state")]
     pub state: String,
+    /// The tab whose `target=_blank` / `window.open` opened this one. Absent for
+    /// tabs the person or the agent opened directly. Survives the opener closing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<TargetRef>,
 }
 
 fn default_takeover_state() -> String {
@@ -999,13 +1023,22 @@ pub struct PopupV2 {
 #[serde(deny_unknown_fields)]
 pub struct DiagnosticV2 {
     pub at_ms: u64,
-    /// `console` / `page_error` / `request_failed`.
+    /// `console` / `page_error` / `request_failed` / `request_slow`.
     pub kind: String,
     pub message: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// HTTP status of a request record, when the server answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+    /// How long a request record ran, request start to finish or failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    /// The engine's resource type of a request record, e.g. `Document`, `Fetch`, `Image`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_type: Option<String>,
 }
 
 /// One browser download. The file always lives under the product downloads

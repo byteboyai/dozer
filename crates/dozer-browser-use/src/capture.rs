@@ -269,6 +269,64 @@ pub fn over_budget_error(actual: usize, limit: usize) -> BrowserErrorV2 {
     error
 }
 
+/// Longest side, in device pixels, the engine can render for one capture. Measured
+/// on the pinned engine: an 8000 CSS px page at DPR 2 (16 100 px) is captured in
+/// well under a second, a 12 000 CSS px one (24 100 px) never answers and the
+/// request runs out its whole budget.
+pub const MAX_CAPTURE_EDGE_PX: u64 = 16_384;
+
+/// Device-pixel size a full-page capture would have, read from a raw
+/// `Page.getLayoutMetrics` reply (`cssContentSize` scaled by the viewport's
+/// device-pixel ratio). `None` when the reply has no usable size: the caller
+/// then captures anyway rather than refuse on a guess.
+pub fn full_page_pixels(body: &str) -> Option<(u64, u64)> {
+    let reply: serde_json::Value = serde_json::from_str(body).ok()?;
+    let result = reply.get("result")?;
+    let content = result.get("cssContentSize")?;
+    let width = content.get("width")?.as_f64()?;
+    let height = content.get("height")?.as_f64()?;
+    let device = result
+        .pointer("/layoutViewport/clientWidth")
+        .and_then(serde_json::Value::as_f64);
+    let css = result
+        .pointer("/cssLayoutViewport/clientWidth")
+        .and_then(serde_json::Value::as_f64);
+    let scale = match (device, css) {
+        (Some(device), Some(css)) if device > 0.0 && css > 0.0 => device / css,
+        _ => 1.0,
+    };
+    if !(width > 0.0 && height > 0.0) {
+        return None;
+    }
+    Some((
+        (width * scale).ceil() as u64,
+        (height * scale).ceil() as u64,
+    ))
+}
+
+/// Refuse a full-page capture the engine cannot render, up front and with the
+/// numbers, instead of letting it stall for the whole request budget. Never
+/// crops: a cropped "full page" would silently lose the bottom of the page.
+pub fn check_full_page_pixels(width: u64, height: u64) -> Result<(), BrowserErrorV2> {
+    if width <= MAX_CAPTURE_EDGE_PX && height <= MAX_CAPTURE_EDGE_PX {
+        return Ok(());
+    }
+    let mut error = BrowserErrorV2::new(
+        ErrorClassV2::UnsupportedCapability,
+        format!(
+            "Full-page capture would be {width}x{height} pixels, over the \
+             {MAX_CAPTURE_EDGE_PX}-pixel limit per side; use capture=viewport after \
+             scrolling, or capture=element"
+        ),
+    );
+    error.detail = Some(serde_json::json!({
+        "width_px": width,
+        "height_px": height,
+        "limit_px": MAX_CAPTURE_EDGE_PX,
+    }));
+    Err(error)
+}
+
 /// Inputs for one artifact name. A struct because `scope_segment`/`request_id`
 /// would otherwise be adjacent `&str` parameters that the compiler cannot tell
 /// apart when transposed.
@@ -680,6 +738,59 @@ mod tests {
                 limit: 1024
             }
         );
+    }
+
+    fn metrics(css_w: f64, css_h: f64, css_view: f64, device_view: f64) -> String {
+        serde_json::json!({"result": {
+            "cssContentSize": {"width": css_w, "height": css_h},
+            "cssLayoutViewport": {"clientWidth": css_view, "clientHeight": 800.0},
+            "layoutViewport": {"clientWidth": device_view, "clientHeight": 1600.0},
+        }})
+        .to_string()
+    }
+
+    #[test]
+    fn full_page_size_scales_css_content_by_the_device_ratio() {
+        assert_eq!(
+            full_page_pixels(&metrics(626.0, 8050.0, 626.0, 1252.0)),
+            Some((1252, 16100))
+        );
+        // No viewport sizes: assume 1:1 rather than refuse on a guess.
+        let bare =
+            serde_json::json!({"result": {"cssContentSize": {"width": 10.0, "height": 20.5}}});
+        assert_eq!(full_page_pixels(&bare.to_string()), Some((10, 21)));
+    }
+
+    #[test]
+    fn full_page_size_is_none_for_unusable_replies() {
+        assert_eq!(full_page_pixels("not json"), None);
+        assert_eq!(full_page_pixels("{\"error\":{\"code\":-32601}}"), None);
+        assert_eq!(full_page_pixels(&metrics(0.0, 100.0, 626.0, 1252.0)), None);
+    }
+
+    #[test]
+    fn full_page_capture_over_limit_reports_crop_or_refusal() {
+        // 8000 CSS px at DPR 2 fits (the engine renders it); 12 000 does not.
+        assert!(check_full_page_pixels(1252, 16_100).is_ok());
+        assert!(check_full_page_pixels(1252, MAX_CAPTURE_EDGE_PX).is_ok());
+        let error = check_full_page_pixels(1252, 24_100).unwrap_err();
+        assert_eq!(error.class, ErrorClassV2::UnsupportedCapability);
+        assert_eq!(
+            error.class.retry_policy(),
+            crate::v2::RetryPolicyV2::Never,
+            "the same request would be refused again"
+        );
+        assert!(error.message.contains("1252x24100"), "{}", error.message);
+        assert!(
+            error.message.contains("capture=element"),
+            "{}",
+            error.message
+        );
+        let detail = error.detail.expect("detail");
+        assert_eq!(detail["height_px"], serde_json::json!(24_100));
+        assert_eq!(detail["limit_px"], serde_json::json!(MAX_CAPTURE_EDGE_PX));
+        // A wide page is refused on the same terms.
+        assert!(check_full_page_pixels(20_000, 100).is_err());
     }
 
     #[test]

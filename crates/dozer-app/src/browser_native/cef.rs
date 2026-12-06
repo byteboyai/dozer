@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use bytehost_browser_cef::core::{
     BrowserEvent, EventEnvelope, ProfileScope, TabId, TargetIdentity, TargetInfo,
 };
-use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig, DevToolsEvent};
+use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig, DevToolsEvent, PendingDialog};
 use dozer_core::browser_use;
 use winit::event_loop::EventLoopProxy;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -23,6 +23,7 @@ use crate::app::Message;
 use crate::extensions::browser;
 use crate::preview::WebviewSpec;
 
+mod opener;
 mod timed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43,6 +44,54 @@ struct DiagnosticEntry {
     message: String,
     url: Option<String>,
     detail: Option<String>,
+    /// Request records only; see [`browser_use::v2::DiagnosticV2`].
+    status: Option<u16>,
+    duration_ms: Option<u64>,
+    resource_type: Option<String>,
+}
+
+impl DiagnosticEntry {
+    fn new(at_ms: u64, kind: &'static str, message: String) -> Self {
+        Self {
+            at_ms,
+            kind,
+            message,
+            url: None,
+            detail: None,
+            status: None,
+            duration_ms: None,
+            resource_type: None,
+        }
+    }
+}
+
+/// A successful request at least this slow is worth a ring slot.
+const SLOW_REQUEST_MS: u64 = 1_000;
+/// One console call can be reported through two CDP channels a few ms apart.
+const CONSOLE_DEDUPE_WINDOW_MS: u64 = 250;
+const CONSOLE_RECENT_CAP: usize = 16;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConsoleChannel {
+    Runtime,
+    Log,
+}
+
+struct RecentConsole {
+    at_ms: u64,
+    text: String,
+    channel: ConsoleChannel,
+}
+
+/// What `Network.*` events tell about one request, enough to summarise it when
+/// it ends. Never headers, bodies or cookies.
+#[derive(Default)]
+struct RequestMeta {
+    resource_type: Option<String>,
+    /// CDP monotonic seconds of the request start.
+    started: Option<f64>,
+    status: Option<u16>,
+    status_text: Option<String>,
 }
 
 #[derive(Default)]
@@ -50,9 +99,11 @@ struct DiagnosticsBuffer {
     entries: VecDeque<DiagnosticEntry>,
     dropped: u64,
     requests_total: u64,
-    /// requestId -> (url, method); only used to label `loadingFailed`.
+    /// requestId -> (url, method); only used to label request records.
     requests: HashMap<String, (String, String)>,
+    request_meta: HashMap<String, RequestMeta>,
     request_order: VecDeque<String>,
+    recent_console: VecDeque<RecentConsole>,
 }
 
 impl DiagnosticsBuffer {
@@ -75,6 +126,7 @@ impl DiagnosticsBuffer {
             match self.request_order.pop_front() {
                 Some(old) => {
                     self.requests.remove(&old);
+                    self.request_meta.remove(&old);
                 }
                 None => break,
             }
@@ -86,6 +138,294 @@ impl DiagnosticsBuffer {
     fn request(&self, id: &str) -> Option<(String, String)> {
         self.requests.get(id).cloned()
     }
+
+    /// Record a console message from either CDP channel. One console call can
+    /// arrive through both `Runtime.consoleAPICalled` and `Log.entryAdded`; the
+    /// second report of the same text from the *other* channel within a few
+    /// milliseconds is the echo and is dropped. Two reports from the same
+    /// channel are two real calls and both count.
+    fn push_console(&mut self, entry: DiagnosticEntry, channel: ConsoleChannel) {
+        let text = entry
+            .message
+            .split_once("] ")
+            .map_or(entry.message.as_str(), |(_, text)| text)
+            .to_owned();
+        let now = entry.at_ms;
+        self.recent_console
+            .retain(|recent| now.saturating_sub(recent.at_ms) <= CONSOLE_DEDUPE_WINDOW_MS);
+        if let Some(index) = self
+            .recent_console
+            .iter()
+            .position(|recent| recent.channel != channel && recent.text == text)
+        {
+            self.recent_console.remove(index);
+            return;
+        }
+        if self.recent_console.len() >= CONSOLE_RECENT_CAP {
+            self.recent_console.pop_front();
+        }
+        self.recent_console.push_back(RecentConsole {
+            at_ms: now,
+            text,
+            channel,
+        });
+        self.push(entry);
+    }
+
+    /// A request ended (`loadingFinished`/`loadingFailed`): summarise it.
+    fn finish_request(
+        &mut self,
+        id: &str,
+        end_ts: Option<f64>,
+        failure: Option<String>,
+        at_ms: u64,
+    ) {
+        let Some((url, method)) = self.request(id) else {
+            return;
+        };
+        let meta = self.request_meta.get(id);
+        let duration_ms = match (meta.and_then(|meta| meta.started), end_ts) {
+            (Some(start), Some(end)) if end >= start => {
+                Some(((end - start) * 1000.0).round() as u64)
+            }
+            _ => None,
+        };
+        let status = meta.and_then(|meta| meta.status);
+        let resource_type = meta.and_then(|meta| meta.resource_type.clone());
+        let (kind, message) = match failure {
+            Some(message) => ("request_failed", message),
+            None => match status {
+                Some(status) if status >= 400 => {
+                    let text = meta
+                        .and_then(|meta| meta.status_text.as_deref())
+                        .filter(|text| !text.is_empty());
+                    let message = match text {
+                        Some(text) => format!("HTTP {status} {text}"),
+                        None => format!("HTTP {status}"),
+                    };
+                    ("request_failed", message)
+                }
+                _ if duration_ms.is_some_and(|ms| ms >= SLOW_REQUEST_MS) => (
+                    "request_slow",
+                    format!("slow response ({} ms)", duration_ms.unwrap_or_default()),
+                ),
+                // A fast success is the normal case: not worth a ring slot.
+                _ => return,
+            },
+        };
+        let mut entry = DiagnosticEntry::new(
+            at_ms,
+            kind,
+            truncate_chars(message, DIAGNOSTICS_MESSAGE_CAP),
+        );
+        entry.url = Some(url);
+        entry.detail = Some(method);
+        entry.status = status;
+        entry.duration_ms = duration_ms;
+        entry.resource_type = resource_type;
+        self.push(entry);
+    }
+
+    /// Fold one CDP event into the ring. Only the fields needed for diagnosis are
+    /// read: request/response headers, cookies and bodies are never looked at.
+    fn ingest(&mut self, method: &str, params: &serde_json::Value, at_ms: u64) {
+        match method {
+            "Runtime.consoleAPICalled" => {
+                let level = params
+                    .get("type")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("log");
+                let text = console_text(params);
+                if text.is_empty() {
+                    return;
+                }
+                let frame = params
+                    .get("stackTrace")
+                    .and_then(|value| value.get("callFrames"))
+                    .and_then(|value| value.as_array())
+                    .and_then(|frames| frames.first());
+                let mut entry = DiagnosticEntry::new(
+                    at_ms,
+                    "console",
+                    truncate_chars(format!("[{level}] {text}"), DIAGNOSTICS_MESSAGE_CAP),
+                );
+                entry.url = frame
+                    .and_then(|frame| frame.get("url"))
+                    .and_then(|value| value.as_str())
+                    .filter(|url| !url.is_empty())
+                    .map(redact_url);
+                entry.detail = frame
+                    .and_then(|frame| frame.get("lineNumber"))
+                    .and_then(|value| value.as_u64())
+                    .map(|line| format!("line {}", line + 1));
+                self.push_console(entry, ConsoleChannel::Runtime);
+            }
+            "Runtime.exceptionThrown" => {
+                let details = params.get("exceptionDetails");
+                let message = details
+                    .and_then(|details| details.get("exception"))
+                    .and_then(|exception| exception.get("description"))
+                    .and_then(|value| value.as_str())
+                    .or_else(|| {
+                        details
+                            .and_then(|details| details.get("text"))
+                            .and_then(|value| value.as_str())
+                    })
+                    .unwrap_or("page error");
+                let mut entry = DiagnosticEntry::new(
+                    at_ms,
+                    "page_error",
+                    truncate_chars(message.to_owned(), DIAGNOSTICS_MESSAGE_CAP),
+                );
+                entry.url = details
+                    .and_then(|details| details.get("url"))
+                    .and_then(|value| value.as_str())
+                    .filter(|url| !url.is_empty())
+                    .map(redact_url);
+                entry.detail = details
+                    .and_then(|details| details.get("lineNumber"))
+                    .and_then(|value| value.as_u64())
+                    .map(|line| format!("line {}", line + 1));
+                self.push(entry);
+            }
+            "Log.entryAdded" => {
+                let entry = params.get("entry");
+                let text = entry
+                    .and_then(|entry| entry.get("text"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if text.is_empty() {
+                    return;
+                }
+                let level = entry
+                    .and_then(|entry| entry.get("level"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("info");
+                let source = entry
+                    .and_then(|entry| entry.get("source"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("log");
+                let line = entry
+                    .and_then(|entry| entry.get("lineNumber"))
+                    .and_then(|value| value.as_u64());
+                let mut diagnostic = DiagnosticEntry::new(
+                    at_ms,
+                    "console",
+                    truncate_chars(format!("[{level}] {text}"), DIAGNOSTICS_MESSAGE_CAP),
+                );
+                diagnostic.url = entry
+                    .and_then(|entry| entry.get("url"))
+                    .and_then(|value| value.as_str())
+                    .filter(|url| !url.is_empty())
+                    .map(redact_url);
+                diagnostic.detail = Some(match line {
+                    Some(line) => format!("source={source} line {line}"),
+                    None => format!("source={source}"),
+                });
+                self.push_console(diagnostic, ConsoleChannel::Log);
+            }
+            "Network.requestWillBeSent" => {
+                let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
+                    return;
+                };
+                let request = params.get("request");
+                let url = request
+                    .and_then(|request| request.get("url"))
+                    .and_then(|value| value.as_str())
+                    .map(redact_url)
+                    .unwrap_or_default();
+                let method = request
+                    .and_then(|request| request.get("method"))
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("GET")
+                    .to_owned();
+                self.remember_request(id, url, method);
+                // A redirect reuses the id: the new hop starts a fresh record.
+                self.request_meta.insert(
+                    id.to_owned(),
+                    RequestMeta {
+                        resource_type: params
+                            .get("type")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_owned),
+                        started: params.get("timestamp").and_then(|value| value.as_f64()),
+                        ..RequestMeta::default()
+                    },
+                );
+            }
+            "Network.responseReceived" => {
+                let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
+                    return;
+                };
+                let Some(meta) = self.request_meta.get_mut(id) else {
+                    return;
+                };
+                let response = params.get("response");
+                meta.status = response
+                    .and_then(|response| response.get("status"))
+                    .and_then(|value| value.as_u64())
+                    .and_then(|status| u16::try_from(status).ok());
+                meta.status_text = response
+                    .and_then(|response| response.get("statusText"))
+                    .and_then(|value| value.as_str())
+                    .map(|text| truncate_chars(text.to_owned(), 80));
+                if meta.resource_type.is_none() {
+                    meta.resource_type = params
+                        .get("type")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned);
+                }
+            }
+            "Network.loadingFinished" => {
+                let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
+                    return;
+                };
+                let end = params.get("timestamp").and_then(|value| value.as_f64());
+                self.finish_request(id, end, None, at_ms);
+            }
+            "Network.loadingFailed" => {
+                let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
+                    return;
+                };
+                let error = params
+                    .get("errorText")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("request failed");
+                let message = match params.get("blockedReason").and_then(|value| value.as_str()) {
+                    Some(reason) => format!("{error} ({reason})"),
+                    None => error.to_owned(),
+                };
+                let end = params.get("timestamp").and_then(|value| value.as_f64());
+                self.finish_request(id, end, Some(message), at_ms);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Entries matching `filter` inside `[since_ms, until_ms)`, newest first.
+/// `network` covers both request kinds; `request_failed` only failures.
+fn select_entries<'a>(
+    entries: &'a VecDeque<DiagnosticEntry>,
+    filter: Option<&str>,
+    since_ms: Option<u64>,
+    until_ms: Option<u64>,
+) -> Vec<&'a DiagnosticEntry> {
+    let mut matching: Vec<&DiagnosticEntry> = entries
+        .iter()
+        .filter(|entry| match filter {
+            Some("console") => entry.kind == "console",
+            Some("page_error") => entry.kind == "page_error",
+            Some("request_failed") => entry.kind == "request_failed",
+            Some("request_slow") => entry.kind == "request_slow",
+            Some("network") => entry.kind.starts_with("request_"),
+            _ => true,
+        })
+        .filter(|entry| since_ms.is_none_or(|since| entry.at_ms >= since))
+        .filter(|entry| until_ms.is_none_or(|until| entry.at_ms < until))
+        .collect();
+    matching.reverse(); // newest first
+    matching
 }
 
 const SENSITIVE_QUERY_KEYS: &[&str] = &[
@@ -507,6 +847,19 @@ struct PendingNativeCapture {
     deadline: Instant,
 }
 
+/// A full-page capture waiting for `Page.getLayoutMetrics`: the page size decides
+/// whether the engine can render it at all, see [`browser_use::capture::check_full_page_pixels`].
+struct PendingCaptureProbe {
+    request: browser_use::v2::BrowserRequestV2,
+    identity: TargetIdentity,
+    key: TargetKey,
+    document_id: String,
+    kind: browser_use::v2::CaptureKindV2,
+    format: browser_use::v2::CaptureFormatV2,
+    quality: Option<u8>,
+    deadline: Instant,
+}
+
 /// Element capture waiting for the locator reply (rect) before the engine shot.
 struct PendingNativeElementCapture {
     request: browser_use::v2::BrowserRequestV2,
@@ -641,6 +994,9 @@ pub struct CefBackend {
     /// frameId -> parentFrameId from Page.frameAttached.
     frame_parents: HashMap<TargetKey, HashMap<String, String>>,
     pending_native_capture: HashMap<i32, PendingNativeCapture>,
+    pending_capture_probe: HashMap<i32, PendingCaptureProbe>,
+    /// Targets with native file-chooser interception on, and until when.
+    chooser_armed: HashMap<TargetKey, Instant>,
     pending_native_element_capture: HashMap<i32, PendingNativeElementCapture>,
     pending_auth_probe: HashMap<i32, (TargetKey, Instant)>,
     auth_challenges: HashMap<TargetKey, String>,
@@ -675,6 +1031,8 @@ pub struct CefBackend {
     shutting_down: bool,
     detached: HashSet<String>,
     visible: HashSet<TargetKey>,
+    /// Which tab opened which popup tab (`target=_blank` / `window.open`).
+    openers: opener::OpenerTracker,
 }
 
 impl CefBackend {
@@ -899,6 +1257,28 @@ impl CefBackend {
             "The tab closed before the operation completed",
             false,
         );
+        let probe_ids: Vec<i32> = self
+            .pending_capture_probe
+            .iter()
+            .filter(|(_, pending)| pending.key == key)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in probe_ids {
+            if let Some(pending) = self.pending_capture_probe.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Failed,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::TargetUnavailable,
+                        "The tab closed before the capture completed",
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
         let native_capture_ids: Vec<i32> = self
             .pending_native_capture
             .iter()
@@ -1085,6 +1465,8 @@ impl CefBackend {
             sessions: HashMap::new(),
             frame_parents: HashMap::new(),
             pending_native_capture: HashMap::new(),
+            pending_capture_probe: HashMap::new(),
+            chooser_armed: HashMap::new(),
             pending_native_element_capture: HashMap::new(),
             pending_auth_probe: HashMap::new(),
             auth_challenges: HashMap::new(),
@@ -1107,6 +1489,7 @@ impl CefBackend {
             visited_origins: HashMap::new(),
             shutting_down: false,
             detached: HashSet::new(),
+            openers: opener::OpenerTracker::default(),
             visible: HashSet::new(),
         }
     }
@@ -1211,6 +1594,13 @@ impl CefBackend {
                             target.identity.generation
                         );
                         self.targets.insert(key, target.identity.clone());
+                        if self.openers.claim(key, &spec.url, Instant::now()) {
+                            dozer_core::log_info!(
+                                super::LOG,
+                                "CEF popup tab linked to its opener: tab={}",
+                                spec.id
+                            );
+                        }
                         self.last_url.insert(key, spec.url.clone());
                         self.create_failures.remove(&key);
                         break; // Only one asynchronous create may be pending.
@@ -1431,6 +1821,7 @@ impl CefBackend {
 
     pub fn poll(&mut self) {
         self.drain_user_input();
+        self.update_chooser_interception();
         let (events, results, devtools_events) = {
             let Some(runtime) = self.runtime.as_ref() else {
                 return;
@@ -1559,12 +1950,15 @@ impl CefBackend {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
                 }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "Observation expired; observe again".to_owned());
                 let result = browser_use::v2::BrowserResultV2::failure(
                     &pending.request,
                     browser_use::v2::OperationStateV2::Expired,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::Timeout,
-                        "Observation expired; observe again",
+                        &message,
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1581,12 +1975,15 @@ impl CefBackend {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
                 }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "Input resolution expired; observe again".to_owned());
                 let result = browser_use::v2::BrowserResultV2::failure(
                     &pending.request,
                     browser_use::v2::OperationStateV2::Expired,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::Timeout,
-                        "Input resolution expired; observe again",
+                        &message,
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1603,12 +2000,40 @@ impl CefBackend {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
                 }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "AX tree did not answer in time; observe again".to_owned());
                 let result = browser_use::v2::BrowserResultV2::failure(
                     &pending.request,
                     browser_use::v2::OperationStateV2::Expired,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::Timeout,
-                        "AX tree did not answer in time; observe again",
+                        &message,
+                    ),
+                );
+                let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+        }
+        let expired_probe: Vec<_> = self
+            .pending_capture_probe
+            .iter()
+            .filter(|(_, pending)| Instant::now() >= pending.deadline)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in expired_probe {
+            if let Some(pending) = self.pending_capture_probe.remove(&id) {
+                if let Some(runtime) = &self.runtime {
+                    runtime.cancel_devtools(id);
+                }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "Capture expired; screenshot again".to_owned());
+                let result = browser_use::v2::BrowserResultV2::failure(
+                    &pending.request,
+                    browser_use::v2::OperationStateV2::Expired,
+                    browser_use::v2::BrowserErrorV2::new(
+                        browser_use::v2::ErrorClassV2::Timeout,
+                        &message,
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1625,12 +2050,15 @@ impl CefBackend {
                 if let Some(runtime) = &self.runtime {
                     runtime.cancel_devtools(id);
                 }
+                let message = self
+                    .dialog_hint(&pending.key)
+                    .unwrap_or_else(|| "Capture expired; screenshot again".to_owned());
                 let result = browser_use::v2::BrowserResultV2::failure(
                     &pending.request,
                     browser_use::v2::OperationStateV2::Expired,
                     browser_use::v2::BrowserErrorV2::new(
                         browser_use::v2::ErrorClassV2::Timeout,
-                        "Capture expired; screenshot again",
+                        &message,
                     ),
                 );
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
@@ -1686,145 +2114,29 @@ impl CefBackend {
             }
             return;
         }
+        if event.method == "Page.fileChooserOpened" {
+            dozer_core::log_info!(
+                super::LOG,
+                "CEF file chooser cancelled for the page: tab={}",
+                key.tab
+            );
+            self.host_note(
+                key,
+                "[warning] A file chooser opened by the page during an agent action was \
+                 cancelled; attach files with browser_v2_upload",
+            );
+            return;
+        }
         let at_ms = browser_use::now_ms();
         let buffer = self.diagnostics.entry(key).or_default();
         match event.method.as_str() {
-            "Runtime.consoleAPICalled" => {
-                let level = params
-                    .get("type")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("log");
-                let text = console_text(&params);
-                if text.is_empty() {
-                    return;
-                }
-                let frame = params
-                    .get("stackTrace")
-                    .and_then(|value| value.get("callFrames"))
-                    .and_then(|value| value.as_array())
-                    .and_then(|frames| frames.first());
-                let url = frame
-                    .and_then(|frame| frame.get("url"))
-                    .and_then(|value| value.as_str())
-                    .filter(|url| !url.is_empty())
-                    .map(redact_url);
-                let detail = frame
-                    .and_then(|frame| frame.get("lineNumber"))
-                    .and_then(|value| value.as_u64())
-                    .map(|line| format!("line {}", line + 1));
-                buffer.push(DiagnosticEntry {
-                    at_ms,
-                    kind: "console",
-                    message: truncate_chars(format!("[{level}] {text}"), DIAGNOSTICS_MESSAGE_CAP),
-                    url,
-                    detail,
-                });
-            }
-            "Runtime.exceptionThrown" => {
-                let details = params.get("exceptionDetails");
-                let message = details
-                    .and_then(|details| details.get("exception"))
-                    .and_then(|exception| exception.get("description"))
-                    .and_then(|value| value.as_str())
-                    .or_else(|| {
-                        details
-                            .and_then(|details| details.get("text"))
-                            .and_then(|value| value.as_str())
-                    })
-                    .unwrap_or("page error");
-                let url = details
-                    .and_then(|details| details.get("url"))
-                    .and_then(|value| value.as_str())
-                    .filter(|url| !url.is_empty())
-                    .map(redact_url);
-                let detail = details
-                    .and_then(|details| details.get("lineNumber"))
-                    .and_then(|value| value.as_u64())
-                    .map(|line| format!("line {}", line + 1));
-                buffer.push(DiagnosticEntry {
-                    at_ms,
-                    kind: "page_error",
-                    message: truncate_chars(message.to_owned(), DIAGNOSTICS_MESSAGE_CAP),
-                    url,
-                    detail,
-                });
-            }
-            "Log.entryAdded" => {
-                let entry = params.get("entry");
-                let text = entry
-                    .and_then(|entry| entry.get("text"))
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("");
-                if text.is_empty() {
-                    return;
-                }
-                let level = entry
-                    .and_then(|entry| entry.get("level"))
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("info");
-                let source = entry
-                    .and_then(|entry| entry.get("source"))
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("log");
-                let url = entry
-                    .and_then(|entry| entry.get("url"))
-                    .and_then(|value| value.as_str())
-                    .filter(|url| !url.is_empty())
-                    .map(redact_url);
-                let line = entry
-                    .and_then(|entry| entry.get("lineNumber"))
-                    .and_then(|value| value.as_u64());
-                buffer.push(DiagnosticEntry {
-                    at_ms,
-                    kind: "console",
-                    message: truncate_chars(format!("[{level}] {text}"), DIAGNOSTICS_MESSAGE_CAP),
-                    url,
-                    detail: Some(match line {
-                        Some(line) => format!("source={source} line {line}"),
-                        None => format!("source={source}"),
-                    }),
-                });
-            }
-            "Network.requestWillBeSent" => {
-                let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
-                    return;
-                };
-                let request = params.get("request");
-                let url = request
-                    .and_then(|request| request.get("url"))
-                    .and_then(|value| value.as_str())
-                    .map(redact_url)
-                    .unwrap_or_default();
-                let method = request
-                    .and_then(|request| request.get("method"))
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("GET")
-                    .to_owned();
-                buffer.remember_request(id, url, method);
-            }
-            "Network.loadingFailed" => {
-                let Some(id) = params.get("requestId").and_then(|value| value.as_str()) else {
-                    return;
-                };
-                let Some((url, method)) = buffer.request(id) else {
-                    return;
-                };
-                let error = params
-                    .get("errorText")
-                    .and_then(|value| value.as_str())
-                    .unwrap_or("request failed");
-                let message = match params.get("blockedReason").and_then(|value| value.as_str()) {
-                    Some(reason) => format!("{error} ({reason})"),
-                    None => error.to_owned(),
-                };
-                buffer.push(DiagnosticEntry {
-                    at_ms,
-                    kind: "request_failed",
-                    message: truncate_chars(message, DIAGNOSTICS_MESSAGE_CAP),
-                    url: Some(url),
-                    detail: Some(method),
-                });
-            }
+            "Runtime.consoleAPICalled"
+            | "Runtime.exceptionThrown"
+            | "Log.entryAdded"
+            | "Network.requestWillBeSent"
+            | "Network.responseReceived"
+            | "Network.loadingFinished"
+            | "Network.loadingFailed" => buffer.ingest(&event.method, &params, at_ms),
             "Target.attachedToTarget" => {
                 let session = params
                     .get("sessionId")
@@ -1917,24 +2229,78 @@ impl CefBackend {
         }
     }
 
+    /// A line from the host itself (not the page) in the target's diagnostics, so
+    /// an agent reading them learns what the host did on its behalf.
+    fn host_note(&mut self, key: TargetKey, message: &str) {
+        let mut entry = DiagnosticEntry::new(browser_use::now_ms(), "console", message.to_owned());
+        entry.detail = Some("source=dozer-host".to_owned());
+        self.diagnostics.entry(key).or_default().push(entry);
+    }
+
+    /// Turn chooser interception on while an agent action runs on a target and off
+    /// shortly after it, see [`chooser_step`]. Runs before each poll drains results,
+    /// so the command that enables it is queued ahead of the action's input events.
+    fn update_chooser_interception(&mut self) {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let now = Instant::now();
+        for (key, identity) in &self.targets {
+            let state = self
+                .takeover
+                .get(key)
+                .map(|tracker| tracker.state())
+                .unwrap_or_default();
+            let agent = state == browser_use::takeover::TakeoverState::AgentOperating;
+            let person = matches!(
+                state,
+                browser_use::takeover::TakeoverState::UserTakingOver
+                    | browser_use::takeover::TakeoverState::AwaitingUser
+            );
+            let armed = self.chooser_armed.get(key).copied();
+            match chooser_step(agent, person, armed, now) {
+                ChooserStep::Arm | ChooserStep::Refresh => {
+                    if armed.is_none() {
+                        let _ = runtime.send_devtools(
+                            &identity.target,
+                            "Page.setInterceptFileChooserDialog",
+                            Some(&chooser_intercept_params(true)),
+                        );
+                    }
+                    self.chooser_armed.insert(*key, now + CHOOSER_GRACE);
+                }
+                ChooserStep::Disarm => {
+                    let _ = runtime.send_devtools(
+                        &identity.target,
+                        "Page.setInterceptFileChooserDialog",
+                        Some(&chooser_intercept_params(false)),
+                    );
+                    self.chooser_armed.remove(key);
+                }
+                ChooserStep::Keep => {}
+            }
+        }
+    }
+
+    /// The dialog hint for a target of this backend, see [`dialog_block_message`].
+    fn dialog_hint(&self, key: &TargetKey) -> Option<String> {
+        let identity = self.targets.get(key)?;
+        let runtime = self.runtime.as_ref()?;
+        dialog_block_message(&runtime.pending_dialogs(), &identity.target)
+    }
+
     fn diagnostics_report(
         &self,
         key: &TargetKey,
         filter: Option<&str>,
         page: u32,
+        since_ms: Option<u64>,
+        until_ms: Option<u64>,
     ) -> browser_use::v2::DiagnosticsV2 {
         use browser_use::v2::{DIAGNOSTICS_PAGE_SIZE, DiagnosticV2, DiagnosticsV2};
         let empty = DiagnosticsBuffer::default();
         let buffer = self.diagnostics.get(key).unwrap_or(&empty);
-        let matches_filter = |entry: &&DiagnosticEntry| match filter {
-            Some("console") => entry.kind == "console",
-            Some("page_error") => entry.kind == "page_error",
-            Some("request_failed") | Some("network") => entry.kind == "request_failed",
-            _ => true,
-        };
-        let mut matching: Vec<&DiagnosticEntry> =
-            buffer.entries.iter().filter(matches_filter).collect();
-        matching.reverse(); // newest first
+        let matching = select_entries(&buffer.entries, filter, since_ms, until_ms);
         let start = (page as usize).saturating_mul(DIAGNOSTICS_PAGE_SIZE);
         let entries = matching
             .iter()
@@ -1946,6 +2312,9 @@ impl CefBackend {
                 message: entry.message.clone(),
                 url: entry.url.clone(),
                 detail: entry.detail.clone(),
+                status: entry.status,
+                duration_ms: entry.duration_ms,
+                resource_type: entry.resource_type.clone(),
             })
             .collect();
         DiagnosticsV2 {
@@ -2004,6 +2373,14 @@ impl CefBackend {
         if let Some(pending) = self.pending_native_element_capture.remove(&result.id) {
             if let Some(result) = self.continue_native_element_capture(pending, &result.body) {
                 let _ = self.proxy.send_event(Message::BrowserV2ResultReady(result));
+            }
+            return;
+        }
+        if let Some(pending) = self.pending_capture_probe.remove(&result.id) {
+            if let Some(outcome) = self.continue_capture_probe(pending, &result.body) {
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserV2ResultReady(outcome));
             }
             return;
         }
@@ -2166,6 +2543,8 @@ impl CefBackend {
             self.last_url.remove(&key);
             self.closing.remove(&key);
             self.visible.remove(&key);
+            self.chooser_armed.remove(&key);
+            self.openers.forget(&key);
             self.detached.remove(identity.target.as_str());
             self.cancel_pending(key);
             return;
@@ -2204,6 +2583,9 @@ impl CefBackend {
             // 原生新标签已被运行时拦截;这里转成面板的新页签请求,与 WebKit 路径的
             // `Message::BrowserNewWindow` 同一条通路(`update.rs` 按 `is_home()` 路由)。
             BrowserEvent::NewTabRequested { url } => {
+                let opener = target_ref_for(&self.instance, identity);
+                self.openers
+                    .record_request(event_context, &url, opener, Instant::now());
                 let _ = self.proxy.send_event(Message::BrowserNewWindow(url));
             }
             BrowserEvent::NavigationStarted { url, is_main } => {
@@ -3474,6 +3856,7 @@ impl CefBackend {
                     title: info.map(|target| target.title.clone()).unwrap_or_default(),
                     active: info.map(|target| target.active).unwrap_or(false),
                     state: takeover_state,
+                    opener: self.openers.opener_of(key).cloned(),
                 });
             }
             tabs.sort_by(|left, right| left.tab_id.cmp(&right.tab_id));
@@ -3872,17 +4255,31 @@ impl CefBackend {
                 };
             }
             ActionV2::Observe { .. } => {}
-            ActionV2::Diagnostics { filter, page } => {
+            ActionV2::Diagnostics {
+                filter,
+                page,
+                since_ms,
+                until_ms,
+            } => {
                 if let Some(filter) = filter.as_deref()
                     && !matches!(
                         filter,
-                        "console" | "page_error" | "request_failed" | "network"
+                        "console" | "page_error" | "request_failed" | "request_slow" | "network"
                     )
                 {
                     return fail(
                         OperationStateV2::Failed,
                         ErrorClassV2::InvalidParams,
-                        "Unknown diagnostics filter; use console, page_error or request_failed",
+                        "Unknown diagnostics filter; use console, page_error, request_failed, request_slow or network",
+                    );
+                }
+                if let (Some(since), Some(until)) = (since_ms, until_ms)
+                    && since >= until
+                {
+                    return fail(
+                        OperationStateV2::Failed,
+                        ErrorClassV2::InvalidParams,
+                        "since_ms must be earlier than until_ms",
                     );
                 }
                 let Some(target_ref) = request.target.as_ref() else {
@@ -3904,7 +4301,13 @@ impl CefBackend {
                         "The target is not available",
                     );
                 };
-                let report = self.diagnostics_report(&key, filter.as_deref(), page.unwrap_or(0));
+                let report = self.diagnostics_report(
+                    &key,
+                    filter.as_deref(),
+                    page.unwrap_or(0),
+                    *since_ms,
+                    *until_ms,
+                );
                 let operation_id: String = request.request_id.clone().into();
                 return Some(browser_use::v2::BrowserResultV2 {
                     schema_version: browser_use::v2::SCHEMA_VERSION,
@@ -4249,6 +4652,11 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
+        // A dialog stops the renderer: nothing sent now would be answered, so say
+        // so at once instead of letting the command wait out its whole budget.
+        if let Some(message) = dialog_block_message(&runtime.pending_dialogs(), &identity.target) {
+            return fail(ErrorClassV2::PageNotReady, &message);
+        }
         if runtime
             .targets()
             .iter()
@@ -5619,6 +6027,13 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
+        // A hidden tab has no picture of its own to take: the engine's
+        // read-back of a hidden view grabs whatever is on screen at its place,
+        // i.e. the page of the *visible* tab (measured: a parked blue tab came
+        // back red). Refuse instead of handing the agent another page's pixels.
+        if let Some((class, message)) = hidden_capture_refusal(self.visible.contains(&key)) {
+            return fail(class, message);
+        }
         if kind == browser_use::v2::CaptureKindV2::Element {
             let Some(action_target) = action_target else {
                 return fail(
@@ -5744,13 +6159,137 @@ impl CefBackend {
                 }
             };
         }
-        // A hidden target has no live compositor surface to copy, so read the
-        // picture back from the renderer instead.
+        if kind == browser_use::v2::CaptureKindV2::FullPage {
+            // The size decides whether the engine can render it at all: ask first.
+            let _ = runtime.send_devtools(&identity.target, "Page.enable", None);
+            return match runtime.send_devtools(&identity.target, "Page.getLayoutMetrics", None) {
+                Ok(id) => {
+                    self.pending_capture_probe.insert(
+                        id,
+                        PendingCaptureProbe {
+                            request: request.clone(),
+                            identity,
+                            key,
+                            document_id,
+                            kind,
+                            format,
+                            quality,
+                            deadline: Instant::now() + Duration::from_millis(3000),
+                        },
+                    );
+                    None
+                }
+                Err(error) => {
+                    dozer_core::log_error!(super::LOG, "CEF v2 capture probe failed: {error}");
+                    fail(
+                        ErrorClassV2::ProviderUnavailable,
+                        "Could not dispatch the capture",
+                    )
+                }
+            };
+        }
+        self.dispatch_page_capture(PendingCaptureProbe {
+            request: request.clone(),
+            identity,
+            key,
+            document_id,
+            kind,
+            format,
+            quality,
+            deadline: Instant::now(),
+        })
+    }
+
+    /// The page size reply of a full-page capture: refuse a page the engine
+    /// cannot render, otherwise take the picture.
+    fn continue_capture_probe(
+        &mut self,
+        pending: PendingCaptureProbe,
+        body: &str,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{BrowserResultV2, ErrorClassV2, OperationStateV2};
+        if Instant::now() >= pending.deadline
+            || pending.request.deadline_ms <= browser_use::now_ms()
+        {
+            return Some(BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Expired,
+                browser_use::v2::BrowserErrorV2::new(
+                    ErrorClassV2::Timeout,
+                    "Capture expired; screenshot again",
+                ),
+            ));
+        }
+        if self
+            .targets
+            .values()
+            .all(|identity| identity != &pending.identity)
+        {
+            return Some(BrowserResultV2::failure(
+                &pending.request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(
+                    ErrorClassV2::TargetUnavailable,
+                    "The tab closed before the capture completed",
+                ),
+            ));
+        }
+        if let Some((width, height)) = browser_use::capture::full_page_pixels(body) {
+            dozer_core::log_info!(
+                super::LOG,
+                "CEF full-page capture size: {width}x{height} device px"
+            );
+            if let Err(error) = browser_use::capture::check_full_page_pixels(width, height) {
+                return Some(BrowserResultV2::failure(
+                    &pending.request,
+                    OperationStateV2::Failed,
+                    error,
+                ));
+            }
+        }
+        self.dispatch_page_capture(pending)
+    }
+
+    /// Send `Page.captureScreenshot` for a viewport or full-page capture.
+    ///
+    /// `job.deadline` is unused here: the capture's own budget is computed from the
+    /// request, see below.
+    fn dispatch_page_capture(
+        &mut self,
+        job: PendingCaptureProbe,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{ErrorClassV2, OperationStateV2};
+        let PendingCaptureProbe {
+            request,
+            identity,
+            key,
+            document_id,
+            kind,
+            format,
+            quality,
+            ..
+        } = job;
+        let request = &request;
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(browser_use::v2::BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(class, message),
+            ))
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized",
+            );
+        };
+        // Only a visible tab gets here, so the compositor surface is the right
+        // thing to copy.
         let spec = browser_use::capture::CaptureSpec {
             kind,
             format,
             quality,
-            from_surface: self.visible.contains(&key),
+            from_surface: true,
             clip: None,
         };
         let params = browser_use::capture::capture_params(&spec);
@@ -5993,6 +6532,80 @@ impl CefBackend {
             .map(|runtime| runtime.targets())
             .unwrap_or_default()
     }
+}
+
+/// What to tell a command that cannot run, or ran out of time, because a
+/// JavaScript dialog is blocking the page. The renderer is stopped inside the
+/// dialog, so no DevTools command is answered until it is answered; naming the
+/// dialog lets the agent act on it instead of retrying a command that cannot
+/// succeed. The dialog's own text is page content and stays in `browser_v2_dialogs`.
+fn dialog_block_message(
+    dialogs: &[PendingDialog],
+    target: &bytehost_browser_cef::core::TargetId,
+) -> Option<String> {
+    let dialog = dialogs.iter().find(|dialog| &dialog.target == target)?;
+    Some(format!(
+        "A JavaScript {} dialog (dialog_id {}) is blocking this page; answer it with \
+         browser_v2_dialog, then retry",
+        dialog.kind, dialog.dialog_id
+    ))
+}
+
+/// How long after the last agent action a file chooser is still treated as the
+/// agent's: the click is dispatched first, the page asks for the chooser a few
+/// milliseconds later.
+const CHOOSER_GRACE: Duration = Duration::from_millis(1500);
+
+#[derive(Debug, PartialEq, Eq)]
+enum ChooserStep {
+    /// Start intercepting: an agent action began.
+    Arm,
+    /// Still the agent's action (or its grace): push the deadline out.
+    Refresh,
+    /// Stop intercepting: the person is here, or the grace ran out.
+    Disarm,
+    /// Nothing to change.
+    Keep,
+}
+
+/// A native file chooser is intercepted (and cancelled for the page) only while an
+/// agent action runs: the agent cannot use a native dialog and one left open would
+/// pile up unseen, but a person clicking "choose file" in the panel must still get
+/// the real chooser.
+fn chooser_step(
+    agent_operating: bool,
+    person_present: bool,
+    armed_until: Option<Instant>,
+    now: Instant,
+) -> ChooserStep {
+    match armed_until {
+        Some(_) if person_present => ChooserStep::Disarm,
+        Some(_) if agent_operating => ChooserStep::Refresh,
+        Some(until) if now >= until => ChooserStep::Disarm,
+        Some(_) => ChooserStep::Keep,
+        None if agent_operating && !person_present => ChooserStep::Arm,
+        None => ChooserStep::Keep,
+    }
+}
+
+/// `cancel: true` makes the page see the same `cancel` event a dismissed chooser
+/// gives, instead of a chooser that never answers.
+fn chooser_intercept_params(enabled: bool) -> serde_json::Value {
+    if enabled {
+        serde_json::json!({"enabled": true, "cancel": true})
+    } else {
+        serde_json::json!({"enabled": false})
+    }
+}
+
+/// Why a capture of this tab must be refused, if it must. Only a visible tab has
+/// pixels of its own; see the comment at the call site.
+fn hidden_capture_refusal(visible: bool) -> Option<(browser_use::v2::ErrorClassV2, &'static str)> {
+    (!visible).then_some((
+        browser_use::v2::ErrorClassV2::TargetUnavailable,
+        "This tab is in the background, so a screenshot would not show its page; \
+         bring it to the front (select_tab) and capture again",
+    ))
 }
 
 fn retired_targets(
@@ -7983,6 +8596,390 @@ mod tests {
         )
     }
 
+    fn pending_dialog(serial: u64, kind: &str) -> PendingDialog {
+        PendingDialog {
+            dialog_id: format!("dialog-{serial}"),
+            target: TargetId::new(format!("target-{serial}")).unwrap(),
+            kind: kind.to_owned(),
+            message: "page text that must not be echoed".to_owned(),
+            default_prompt: None,
+            is_reload: false,
+            opened_at_ms: 1,
+        }
+    }
+
+    #[test]
+    fn commands_during_a_pending_dialog_fail_within_budget() {
+        // The check is a pure lookup, so it answers at once instead of waiting
+        // out the observe/input/capture budget.
+        let dialogs = [pending_dialog(1, "alert")];
+        let message = dialog_block_message(&dialogs, &TargetId::new("target-1").unwrap())
+            .expect("a dialog on the target blocks it");
+        assert!(
+            message.contains("dialog-1") && message.contains("alert"),
+            "{message}"
+        );
+        assert!(message.contains("browser_v2_dialog"), "{message}");
+        assert!(
+            !message.contains("page text that must not be echoed"),
+            "the dialog's own text is page content"
+        );
+        // Another target of the same project is not blocked.
+        assert_eq!(
+            dialog_block_message(&dialogs, &TargetId::new("target-2").unwrap()),
+            None
+        );
+    }
+
+    #[test]
+    fn queue_recovers_after_dialog_is_handled() {
+        // Once the dialog is answered or auto-cancelled it is gone from the
+        // runtime's pending list, and the same lookup stops blocking.
+        let target = TargetId::new("target-1").unwrap();
+        let mut dialogs = vec![pending_dialog(1, "confirm")];
+        assert!(dialog_block_message(&dialogs, &target).is_some());
+        dialogs.clear();
+        assert_eq!(dialog_block_message(&dialogs, &target), None);
+    }
+
+    #[test]
+    fn capture_after_park_reads_back_or_fails_clearly() {
+        use browser_use::v2::{ErrorClassV2, RetryPolicyV2};
+        assert!(
+            hidden_capture_refusal(true).is_none(),
+            "a visible tab is captured"
+        );
+        let (class, message) = hidden_capture_refusal(false).expect("a parked tab is refused");
+        assert_eq!(class, ErrorClassV2::TargetUnavailable);
+        assert_eq!(class.retry_policy(), RetryPolicyV2::Safe);
+        assert!(message.contains("select_tab"), "{message}");
+    }
+
+    fn console_api(text: &str) -> serde_json::Value {
+        serde_json::json!({"type": "log", "args": [{"type": "string", "value": text}]})
+    }
+
+    fn log_entry(text: &str) -> serde_json::Value {
+        serde_json::json!({"entry": {"text": text, "level": "info", "source": "console-api"}})
+    }
+
+    fn messages(buffer: &DiagnosticsBuffer) -> Vec<&str> {
+        buffer.entries.iter().map(|e| e.message.as_str()).collect()
+    }
+
+    #[test]
+    fn console_message_is_not_counted_twice() {
+        // CEF can report one console call through both Runtime.consoleAPICalled and
+        // Log.entryAdded; whichever arrives first is kept, the echo is dropped.
+        for order in [true, false] {
+            let mut buffer = DiagnosticsBuffer::default();
+            let runtime = ("Runtime.consoleAPICalled", console_api("hello"), 1_000);
+            let log = ("Log.entryAdded", log_entry("hello"), 1_040);
+            let events = if order {
+                [runtime, log]
+            } else {
+                [log, runtime]
+            };
+            for (method, params, at) in events {
+                buffer.ingest(method, &params, at);
+            }
+            assert_eq!(
+                messages(&buffer).len(),
+                1,
+                "order={order}: {:?}",
+                messages(&buffer)
+            );
+        }
+    }
+
+    #[test]
+    fn a_message_logged_twice_by_the_page_still_counts_twice() {
+        // Regression: de-duplication only pairs *different* channels.
+        let mut buffer = DiagnosticsBuffer::default();
+        buffer.ingest("Runtime.consoleAPICalled", &console_api("twice"), 1_000);
+        buffer.ingest("Runtime.consoleAPICalled", &console_api("twice"), 1_001);
+        assert_eq!(messages(&buffer).len(), 2);
+        // Both echoed: each echo pairs with one original, still two entries.
+        buffer.ingest("Log.entryAdded", &log_entry("twice"), 1_002);
+        buffer.ingest("Log.entryAdded", &log_entry("twice"), 1_003);
+        assert_eq!(messages(&buffer).len(), 2, "{:?}", messages(&buffer));
+        // The same text long after is a new message, not an echo.
+        buffer.ingest("Log.entryAdded", &log_entry("twice"), 5_000);
+        assert_eq!(messages(&buffer).len(), 3);
+    }
+
+    fn net(buffer: &mut DiagnosticsBuffer, method: &str, params: serde_json::Value, at: u64) {
+        buffer.ingest(method, &params, at);
+    }
+
+    fn request_sent(id: &str, url: &str, kind: &str, ts: f64) -> serde_json::Value {
+        serde_json::json!({"requestId": id, "timestamp": ts, "type": kind,
+            "request": {"url": url, "method": "GET",
+                        "headers": {"Authorization": "Bearer SECRET-BEARER"},
+                        "postData": "SECRET-POST-BODY"}})
+    }
+
+    fn response(id: &str, status: u16, ts: f64) -> serde_json::Value {
+        serde_json::json!({"requestId": id, "timestamp": ts, "type": "Fetch",
+            "response": {"url": "https://a.test/x", "status": status, "statusText": "Not Found",
+                         "headers": {"Set-Cookie": "sid=SECRET-COOKIE", "X-Secret": "SECRET-HEADER"}}})
+    }
+
+    #[test]
+    fn request_summary_carries_status_and_duration() {
+        let mut buffer = DiagnosticsBuffer::default();
+        net(
+            &mut buffer,
+            "Network.requestWillBeSent",
+            request_sent("r1", "https://a.test/x", "Fetch", 10.0),
+            1_000,
+        );
+        net(
+            &mut buffer,
+            "Network.responseReceived",
+            response("r1", 404, 10.2),
+            1_200,
+        );
+        net(
+            &mut buffer,
+            "Network.loadingFinished",
+            serde_json::json!({"requestId": "r1", "timestamp": 10.25}),
+            1_250,
+        );
+        let entry = buffer.entries.back().expect("a 404 is recorded");
+        assert_eq!(entry.kind, "request_failed");
+        assert_eq!(entry.status, Some(404));
+        assert_eq!(entry.duration_ms, Some(250));
+        assert_eq!(entry.resource_type.as_deref(), Some("Fetch"));
+        assert_eq!(entry.url.as_deref(), Some("https://a.test/x"));
+        assert!(entry.message.contains("404"), "{}", entry.message);
+
+        // A transport failure carries the type and how long it ran, but no status.
+        net(
+            &mut buffer,
+            "Network.requestWillBeSent",
+            request_sent("r2", "https://a.test/y", "Image", 20.0),
+            2_000,
+        );
+        net(
+            &mut buffer,
+            "Network.loadingFailed",
+            serde_json::json!({"requestId": "r2", "timestamp": 20.5, "errorText": "net::ERR_FAILED"}),
+            2_500,
+        );
+        let failed = buffer.entries.back().unwrap();
+        assert_eq!((failed.status, failed.duration_ms), (None, Some(500)));
+        assert_eq!(failed.resource_type.as_deref(), Some("Image"));
+    }
+
+    #[test]
+    fn slow_successful_requests_are_summarised_and_fast_ones_are_not() {
+        let mut buffer = DiagnosticsBuffer::default();
+        for (id, finished) in [("fast", 30.2), ("slow", 31.6)] {
+            let started = if id == "fast" { 30.0 } else { 30.0 };
+            net(
+                &mut buffer,
+                "Network.requestWillBeSent",
+                request_sent(id, &format!("https://a.test/{id}"), "Fetch", started),
+                3_000,
+            );
+            net(
+                &mut buffer,
+                "Network.responseReceived",
+                response(id, 200, started + 0.1),
+                3_100,
+            );
+            net(
+                &mut buffer,
+                "Network.loadingFinished",
+                serde_json::json!({"requestId": id, "timestamp": finished}),
+                4_600,
+            );
+        }
+        assert_eq!(
+            buffer.entries.len(),
+            1,
+            "only the slow one is worth a ring slot"
+        );
+        let entry = &buffer.entries[0];
+        assert_eq!(entry.kind, "request_slow");
+        assert_eq!((entry.status, entry.duration_ms), (Some(200), Some(1600)));
+        assert_eq!(buffer.requests_total, 2, "both still count as requests");
+    }
+
+    #[test]
+    fn time_filter_excludes_outside_range() {
+        let mut buffer = DiagnosticsBuffer::default();
+        for at in [100, 200, 300, 400] {
+            buffer.ingest(
+                "Runtime.consoleAPICalled",
+                &console_api(&format!("m{at}")),
+                at,
+            );
+        }
+        let texts = |since, until| -> Vec<String> {
+            select_entries(&buffer.entries, None, since, until)
+                .iter()
+                .map(|e| e.message.clone())
+                .collect()
+        };
+        assert_eq!(
+            texts(None, None),
+            ["[log] m400", "[log] m300", "[log] m200", "[log] m100"]
+        );
+        // [since, until): since inclusive, until exclusive.
+        assert_eq!(texts(Some(200), Some(400)), ["[log] m300", "[log] m200"]);
+        assert_eq!(texts(Some(300), None), ["[log] m400", "[log] m300"]);
+        assert_eq!(texts(None, Some(200)), ["[log] m100"]);
+        assert!(texts(Some(500), None).is_empty());
+        // The kind filter still composes with the window; `network` covers both
+        // request kinds, `request_failed` only failures.
+        buffer.push(DiagnosticEntry::new(250, "request_slow", "slow".into()));
+        let kinds = |filter| -> Vec<&'static str> {
+            select_entries(&buffer.entries, Some(filter), Some(200), Some(300))
+                .iter()
+                .map(|e| e.kind)
+                .collect()
+        };
+        assert_eq!(kinds("network"), ["request_slow"]);
+        assert!(kinds("request_failed").is_empty());
+        assert_eq!(kinds("console"), ["console"]);
+    }
+
+    #[test]
+    fn sensitive_url_values_stay_redacted_in_summaries() {
+        let mut buffer = DiagnosticsBuffer::default();
+        let url = "https://u:p@h.test/x?token=abc&keep=1#frag";
+        net(
+            &mut buffer,
+            "Network.requestWillBeSent",
+            request_sent("r1", url, "Image", 1.0),
+            10,
+        );
+        net(
+            &mut buffer,
+            "Network.responseReceived",
+            response("r1", 403, 1.1),
+            11,
+        );
+        net(
+            &mut buffer,
+            "Network.loadingFinished",
+            serde_json::json!({"requestId": "r1", "timestamp": 1.2}),
+            12,
+        );
+        net(
+            &mut buffer,
+            "Network.requestWillBeSent",
+            request_sent("r2", url, "Image", 2.0),
+            20,
+        );
+        net(
+            &mut buffer,
+            "Network.loadingFailed",
+            serde_json::json!({"requestId": "r2", "timestamp": 2.1, "errorText": "net::ERR_X"}),
+            21,
+        );
+        assert_eq!(buffer.entries.len(), 2);
+        for entry in &buffer.entries {
+            assert_eq!(
+                entry.url.as_deref(),
+                Some("https://h.test/x?token=redacted&keep=1")
+            );
+        }
+    }
+
+    #[test]
+    fn headers_and_bodies_are_never_collected() {
+        let mut buffer = DiagnosticsBuffer::default();
+        net(
+            &mut buffer,
+            "Network.requestWillBeSent",
+            request_sent("r1", "https://a.test/x", "Fetch", 1.0),
+            10,
+        );
+        net(
+            &mut buffer,
+            "Network.responseReceived",
+            response("r1", 500, 1.1),
+            11,
+        );
+        net(
+            &mut buffer,
+            "Network.loadingFinished",
+            serde_json::json!({"requestId": "r1", "timestamp": 1.2}),
+            12,
+        );
+        let report: String = buffer
+            .entries
+            .iter()
+            .map(|e| {
+                format!(
+                    "{} {} {:?} {:?} {:?} {:?}",
+                    e.kind, e.message, e.url, e.detail, e.status, e.resource_type
+                )
+            })
+            .collect();
+        for secret in [
+            "SECRET-BEARER",
+            "SECRET-POST-BODY",
+            "SECRET-COOKIE",
+            "SECRET-HEADER",
+            "Authorization",
+            "Set-Cookie",
+        ] {
+            assert!(!report.contains(secret), "{secret} leaked into {report}");
+        }
+        assert_eq!(buffer.entries.len(), 1);
+    }
+
+    #[test]
+    fn file_chooser_is_intercepted_and_cancelled_for_the_page() {
+        let now = Instant::now();
+        // An agent action arms it; the person's input never does.
+        assert_eq!(chooser_step(true, false, None, now), ChooserStep::Arm);
+        assert_eq!(chooser_step(true, true, None, now), ChooserStep::Keep);
+        assert_eq!(chooser_step(false, false, None, now), ChooserStep::Keep);
+        // `cancel: true` is what gives the page its `cancel` event.
+        assert_eq!(
+            chooser_intercept_params(true),
+            serde_json::json!({"enabled": true, "cancel": true})
+        );
+        assert_eq!(
+            chooser_intercept_params(false),
+            serde_json::json!({"enabled": false})
+        );
+    }
+
+    #[test]
+    fn pending_chooser_never_blocks_the_target_queue() {
+        // Interception only ever *removes* a dialog: it is armed for the action and
+        // its grace, never held, and the person disarms it at once.
+        let now = Instant::now();
+        let until = now + CHOOSER_GRACE;
+        assert_eq!(
+            chooser_step(true, false, Some(until), now),
+            ChooserStep::Refresh
+        );
+        assert_eq!(
+            chooser_step(false, false, Some(until), now),
+            ChooserStep::Keep
+        );
+        assert_eq!(
+            chooser_step(false, false, Some(until), until),
+            ChooserStep::Disarm
+        );
+        assert_eq!(
+            chooser_step(false, false, Some(until), until + Duration::from_secs(5)),
+            ChooserStep::Disarm
+        );
+        // A person who starts typing/clicking mid-action gets the real chooser back.
+        assert_eq!(
+            chooser_step(true, true, Some(until), now),
+            ChooserStep::Disarm
+        );
+    }
+
     #[test]
     fn url_normalization_preserves_path_query_and_fragment() {
         assert!(urls_equivalent(
@@ -8140,13 +9137,11 @@ mod tests {
     fn diagnostics_ring_bounds_and_counts_dropped_entries() {
         let mut buffer = DiagnosticsBuffer::default();
         for index in 0..(DIAGNOSTICS_CAP + 3) {
-            buffer.push(DiagnosticEntry {
-                at_ms: index as u64,
-                kind: "console",
-                message: format!("m{index}"),
-                url: None,
-                detail: None,
-            });
+            buffer.push(DiagnosticEntry::new(
+                index as u64,
+                "console",
+                format!("m{index}"),
+            ));
         }
         assert_eq!(buffer.entries.len(), DIAGNOSTICS_CAP);
         assert_eq!(buffer.dropped, 3);

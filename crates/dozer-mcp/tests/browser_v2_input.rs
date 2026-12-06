@@ -665,6 +665,8 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
             generation: None,
             kind: None,
             page: None,
+            since_ms: None,
+            until_ms: None,
         }))
         .await
         .expect_err("diagnostics must reject a half target pair");
