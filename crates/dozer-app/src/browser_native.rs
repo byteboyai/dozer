@@ -440,19 +440,8 @@ impl BrowserNative {
         None
     }
 
-    /// CEF 唤醒：把下一帧的泵截止时间交给事件环。
-    #[cfg(feature = "cef-browser")]
-    pub fn cef_next_wake(&self) -> Option<std::time::Instant> {
-        self.cef.next_wake()
-    }
-
-    #[cfg(feature = "cef-browser")]
-    pub fn cef_targets(&self) -> Vec<bytehost_browser_cef::core::TargetInfo> {
-        self.cef.targets()
-    }
-
-    /// 当前这一代(测试用)。
-    #[cfg(test)]
+    /// 当前这一代(只有 wry 路径的测试用)。
+    #[cfg(all(test, not(feature = "cef-browser")))]
     fn generation(&self) -> u64 {
         self.generation
     }

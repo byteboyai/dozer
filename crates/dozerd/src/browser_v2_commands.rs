@@ -54,7 +54,7 @@ struct State {
 
 pub enum Enqueue {
     Wait(oneshot::Receiver<BrowserResultV2>),
-    Completed(BrowserResultV2),
+    Completed(Box<BrowserResultV2>),
 }
 
 const COMPLETED_LIMIT: usize = 128;
@@ -77,7 +77,7 @@ impl BrowserV2Bus {
         {
             let state = self.state.lock().expect("browser v2 bus");
             if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == &id) {
-                return Ok(Enqueue::Completed(result.clone()));
+                return Ok(Enqueue::Completed(Box::new(result.clone())));
             }
         }
         request
@@ -306,9 +306,7 @@ impl BrowserV2Bus {
                 })
                 .map(|pending| pending.request.clone())
         });
-        let Some(request) = request else {
-            return None;
-        };
+        let request = request?;
         let result = BrowserResultV2::failure(
             &request,
             OperationStateV2::Cancelled,

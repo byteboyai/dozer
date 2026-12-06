@@ -964,7 +964,7 @@ async fn run_browser_v2_request(
             }
         }
         Ok(crate::browser_v2_commands::Enqueue::Completed(result)) => {
-            Reply::BrowserV2Result { result }
+            Reply::BrowserV2Result { result: *result }
         }
         Ok(crate::browser_v2_commands::Enqueue::Wait(rx)) => {
             let result =

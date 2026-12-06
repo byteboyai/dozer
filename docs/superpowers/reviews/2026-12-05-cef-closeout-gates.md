@@ -81,7 +81,23 @@
 | `cargo test -p dozer-app --features cef-browser` | 1209 / 0 |
 | `cargo fmt --check`、`check-log-scope.sh` | 通过 |
 
-仍未处理：#1 里 `protocol.rs`（2 条）、`browser_v2_commands.rs` 的枚举变体大小告警，#5 的 `?` 写法。`cef-browser` 下 `cef_next_wake`、`cef_targets`、`generation` 三项从未使用（本次没动，是否 CEF 迁移引入未对照基线）。
+### 剩余告警处理（2026-12-06，第二轮）
+
+- `dozerd` 的 `Enqueue::Completed` 装箱（内部类型，调用点 2 处）；`browser_v2_commands.rs` 的 `let...else` 改成 `?`。
+- `dozer-core/src/protocol.rs` 的 `Request`、`Reply` 两个枚举**没有装箱**，加了 `#[allow(clippy::large_enum_variant)]` 并写明理由：变体大小悬殊只来自 v2 浏览器结果，装箱会改这个对外协议库的公开类型签名（线上 JSON 不变，但所有构造/匹配方都要改）；这两个值只经本机 socket 逐条收发。如果之后要装箱，需先确认外部仓库没有直接构造/匹配这两个变体。
+- `cef-browser` 下确认为死代码并删除：`BrowserNative::cef_next_wake`、`cef_targets`，`CefBackend::navigate`、`navigate_first`、`next_wake`、`targets`、`pump`，以及只被它们读写的 `pump` 字段（调度回调现在只发 `BrowserCefPump` 消息，事件环靠 `cef_timed_poll_interval` 和 `poll()` 里的泵，没有读过那个截止时间）和随之未用的 `TargetInfo` 导入。
+- `BrowserNative::generation` 只被 `not(cef-browser)` 的两个测试使用，改为 `#[cfg(all(test, not(feature = "cef-browser")))]`。
+
+复测（独立 target 目录，归一后按「标题 + 文件」比较）：
+
+| 项 | 结果 |
+|---|---|
+| 默认 feature `cargo clippy --all-targets` | 退出 0；125 → 116 条，相对本次初测新增 0 条；**与 CEF 迁移前基线（116 条）数量相同**，逐条比对相对基线的新增已清零 |
+| `--features cef-browser` | 退出 0；116 → 110 条（初测 122 行口径），新增 0 条 |
+| `cargo test`（核心 6 crate，含 `product_isolation` 用 `CARGO_BIN_EXE_product_daemon` 指到独立 target） | 1136 / 0 |
+| `cargo test -p dozer-app` | 1144 / 0 |
+| `cargo test -p dozer-app --features cef-browser` | 1209 / 0 |
+| `cargo fmt --check`、`check-log-scope.sh`、`check_panel_boundary.py` | 通过 |
 
 ## 依赖闭包检查
 
@@ -101,5 +117,5 @@
 ## 结论
 
 - 全部门禁通过，唯一一次失败（`product_isolation`）已确认是独立 target 目录造成的环境问题，补跑通过。
-- clippy 与迁移前基线对照完成：新增 9 条 warning，均出自 CEF 迁移，待裁决是否修复（见上）。
+- clippy 与迁移前基线对照完成：初测新增 9 条 warning，均出自 CEF 迁移；已全部处理（装箱 1 处、`?` 1 处、协议枚举 2 处显式 allow 并写明理由、其余删除或限定 cfg），默认 feature 下告警数回到基线 116 条。
 - `cef-browser` feature 下的告警没有基线可比，未做对照。

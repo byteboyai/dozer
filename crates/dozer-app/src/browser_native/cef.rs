@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use bytehost_browser_cef::core::{
-    BrowserEvent, EventEnvelope, ProfileScope, TabId, TargetIdentity, TargetInfo,
+    BrowserEvent, EventEnvelope, ProfileScope, TabId, TargetIdentity,
 };
 use bytehost_browser_cef::runtime::{CefRuntime, CefRuntimeConfig, DevToolsEvent, PendingDialog};
 use dozer_core::browser_use;
@@ -975,7 +975,6 @@ pub struct CefBackend {
     proxy: EventLoopProxy<Message>,
     targets: HashMap<TargetKey, TargetIdentity>,
     tab_by_target: HashMap<String, (Context, usize)>,
-    pump: Arc<Mutex<Option<Instant>>>,
     gate: EngineGate,
     current: Option<Context>,
     window_height: f32,
@@ -1452,7 +1451,6 @@ impl CefBackend {
             proxy,
             targets: HashMap::new(),
             tab_by_target: HashMap::new(),
-            pump: Arc::new(Mutex::new(None)),
             gate: EngineGate::default(),
             current: None,
             window_height: 0.0,
@@ -1816,11 +1814,9 @@ impl CefBackend {
         }
         let framework = std::env::var("DOZER_CEF_FRAMEWORK").ok().map(PathBuf::from);
         let scheduler = {
-            let pump = self.pump.clone();
             let proxy = self.proxy.clone();
-            Arc::new(move |delay_ms: i64| {
-                *pump.lock().expect("cef pump") =
-                    Some(Instant::now() + Duration::from_millis(delay_ms.max(0) as u64));
+            // 延迟参数不用:每次唤醒都发一帧,由 `poll` 里的泵统一处理。
+            Arc::new(move |_delay_ms: i64| {
                 let _ = proxy.send_event(Message::BrowserCefPump);
             })
         };
@@ -1842,14 +1838,6 @@ impl CefBackend {
         .map_err(|error| InitError::StartFailed(error.to_string()))?;
         self.runtime = Some(runtime);
         Ok(())
-    }
-
-    /// Pump CEF once; called from `poll_stalled`/UI ticks and proxy wakeups.
-    pub fn pump(&self) {
-        *self.pump.lock().expect("cef pump") = None;
-        if let Some(runtime) = self.runtime.as_ref() {
-            runtime.pump();
-        }
     }
 
     pub fn poll(&mut self) {
@@ -2866,20 +2854,6 @@ impl CefBackend {
         };
         if let Err(error) = result {
             dozer_core::log_error!(super::LOG, "CEF 导航失败: {error}");
-        }
-    }
-
-    pub fn navigate(&mut self, tab: usize, url: &str) {
-        let Some(runtime) = self.runtime.as_ref() else {
-            return;
-        };
-        let Some(context) = self.current else {
-            return;
-        };
-        if let Some(identity) = self.targets.get(&TargetKey { context, tab }) {
-            if let Err(error) = runtime.navigate(identity, url) {
-                dozer_core::log_error!(super::LOG, "CEF 导航被拒绝: {error}");
-            }
         }
     }
 
@@ -6529,20 +6503,6 @@ impl CefBackend {
         }
     }
 
-    /// Test/dev hook: navigate the first target in the current context.
-    pub fn navigate_first(&self, url: &str) -> bool {
-        let Some(runtime) = self.runtime.as_ref() else {
-            return false;
-        };
-        let Some(context) = self.current else {
-            return false;
-        };
-        self.targets
-            .iter()
-            .find(|(key, _)| key.context == context)
-            .is_some_and(|(_, identity)| runtime.navigate(identity, url).is_ok())
-    }
-
     pub fn hide_all(&mut self) {
         self.current = None;
         self.visible.clear();
@@ -6559,45 +6519,6 @@ impl CefBackend {
 
     pub fn poll_stalled(&mut self) {
         self.poll();
-    }
-
-    pub fn next_wake(&self) -> Option<Instant> {
-        let pump = *self.pump.lock().expect("cef pump");
-        pump.into_iter()
-            .chain(self.pending_legacy.values().map(|pending| pending.deadline))
-            .chain(self.pending_input.values().map(|pending| pending.deadline))
-            .chain(
-                self.pending_v2_observe
-                    .values()
-                    .map(|pending| pending.deadline),
-            )
-            .chain(self.pending_v2_ax.values().map(|pending| pending.deadline))
-            .chain(self.pending_native.values().map(|pending| pending.deadline))
-            .chain(
-                self.pending_native_ax
-                    .values()
-                    .map(|pending| pending.deadline),
-            )
-            .chain(
-                self.pending_native_capture
-                    .values()
-                    .map(|pending| pending.deadline),
-            )
-            .chain(
-                self.create_failures
-                    .iter()
-                    .filter(|(key, _)| Some(key.context) == self.current)
-                    .filter_map(|(_, failure)| failure.retry_at)
-                    .filter(|deadline| *deadline > Instant::now()),
-            )
-            .min()
-    }
-
-    pub fn targets(&self) -> Vec<TargetInfo> {
-        self.runtime
-            .as_ref()
-            .map(|runtime| runtime.targets())
-            .unwrap_or_default()
     }
 }
 
