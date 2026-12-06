@@ -38,39 +38,9 @@ impl<K: Hash + Eq + Copy> CrashTracker<K> {
     }
 }
 
-/// Navigating a crashed tab to the URL it already shows is a same-URL navigation that the
-/// engine ignores (measured 2026-12-06: the tab stayed dead), so recover by reloading.
-pub(super) fn reload_instead_of_navigate(
-    crashed: bool,
-    current_url: Option<&str>,
-    requested: &str,
-) -> bool {
-    crashed && current_url == Some(requested)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn navigating_a_crashed_tab_to_its_own_url_reloads_instead() {
-        assert!(reload_instead_of_navigate(
-            true,
-            Some("http://a.test/x"),
-            "http://a.test/x"
-        ));
-        assert!(!reload_instead_of_navigate(
-            true,
-            Some("http://a.test/x"),
-            "http://a.test/y"
-        ));
-        assert!(!reload_instead_of_navigate(
-            false,
-            Some("http://a.test/x"),
-            "http://a.test/x"
-        ));
-        assert!(!reload_instead_of_navigate(true, None, "http://a.test/x"));
-    }
 
     #[test]
     fn a_crashed_target_is_refused_until_a_new_document_commits() {

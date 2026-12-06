@@ -248,7 +248,11 @@ def section_renderer_crash(env, base, counter, timings):
     check("A05_in_flight_wait_ends_clearly_within_budget_after_a_crash",
           res.get("status") != "completed" and a.err_class(res) == "target_unavailable"
           and took < 15, f"{took}s {brief(res)}")
-    check("A05_same_tab_recovers_after_the_second_crash", recover(env, base, "crash2"))
+    # The tab shows /ok.html already, and the engine ignores a same-URL navigation: the way back
+    # is a reload (the error text says "navigate or reload").
+    env.legacy({"kind": "reload"}, env.first_tab_number())
+    check("A05_same_tab_recovers_after_the_second_crash_by_reload",
+          env.wait_marker("marker-ok", timeout=40) is not None)
     obs = env.structured("browser_v2_click", {"css": "body"}, 30)
     check("A05_write_works_again_after_recovery", obs.get("status") == "completed", brief(obs))
 

@@ -2876,24 +2876,8 @@ impl CefBackend {
         let Some(context) = self.current else {
             return;
         };
-        let key = TargetKey { context, tab };
-        if let Some(identity) = self.targets.get(&key) {
-            let current = runtime
-                .targets()
-                .into_iter()
-                .find(|target| target.identity == *identity)
-                .map(|target| target.url.to_string());
-            let reload = crash::reload_instead_of_navigate(
-                self.crashed.is_crashed(&key),
-                current.as_deref(),
-                url,
-            );
-            let result = if reload {
-                runtime.reload(identity)
-            } else {
-                runtime.navigate(identity, url)
-            };
-            if let Err(error) = result {
+        if let Some(identity) = self.targets.get(&TargetKey { context, tab }) {
+            if let Err(error) = runtime.navigate(identity, url) {
                 dozer_core::log_error!(super::LOG, "CEF 导航被拒绝: {error}");
             }
         }
