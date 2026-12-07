@@ -44,7 +44,7 @@ pub struct TermMods {
 /// - Character keys: raw UTF-8 without Ctrl; with Ctrl, letters map to control
 ///   codes (Ctrl+A..Z → 0x01..0x1a) and classic punctuation follows the same
 ///   convention.
-/// - Enter → `\r`; Backspace → `0x7f` (DEL); Tab → `\t`; Esc → `0x1b`.
+/// - Enter → `\r`; Backspace → `0x7f` (DEL); Tab → `\t` (Shift+Tab → `ESC [ Z`); Esc → `0x1b`.
 /// - Arrows: CSI (`\x1b[A`…) in normal mode, SS3 (`\x1bOA`…) when
 ///   `app_cursor` (DECCKM / application cursor mode) is on.
 pub fn key_to_bytes(key: &TermKey, mods: TermMods, app_cursor: bool) -> Option<Vec<u8>> {
@@ -66,6 +66,9 @@ pub fn key_to_bytes(key: &TermKey, mods: TermMods, app_cursor: bool) -> Option<V
                 Some(vec![b' '])
             }
         }
+        // Shift+Tab is back-tab (CBT, `ESC [ Z`); TUIs such as Claude Code use
+        // it to cycle modes.
+        TermKey::Named(TermNamedKey::Tab) if mods.shift => Some(b"\x1b[Z".to_vec()),
         TermKey::Named(named) => named_key_to_bytes(*named, app_cursor),
     }
 }
@@ -199,6 +202,22 @@ mod tests {
         assert_eq!(
             key_to_bytes(&TermKey::Named(TermNamedKey::ArrowLeft), empty(), false),
             Some(b"\x1b[D".to_vec())
+        );
+    }
+
+    #[test]
+    fn shift_tab_is_back_tab() {
+        let shift = TermMods {
+            shift: true,
+            ..TermMods::default()
+        };
+        assert_eq!(
+            key_to_bytes(&TermKey::Named(TermNamedKey::Tab), shift, false),
+            Some(b"\x1b[Z".to_vec())
+        );
+        assert_eq!(
+            key_to_bytes(&TermKey::Named(TermNamedKey::Tab), empty(), false),
+            Some(vec![b'\t'])
         );
     }
 
