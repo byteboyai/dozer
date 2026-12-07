@@ -3428,6 +3428,9 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             // ⌘Q 不能在事件处理器里直接终止进程,见函数文档。
             #[cfg(target_os = "macos")]
             crate::platform::window::install_terminate_guard();
+            // CEF 要求 NSApp 实现 CefAppProtocol,须在首次初始化 CEF 之前装好。
+            #[cfg(target_os = "macos")]
+            crate::platform::window::install_cef_app_protocol();
             // macOS 原生全屏会把整个标题栏（含交通灯）移出窗口；守卫在
             // 全屏生命周期内把原生按钮临时留在应用顶栏的原位置。
             #[cfg(target_os = "macos")]
