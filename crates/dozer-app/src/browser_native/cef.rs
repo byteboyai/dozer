@@ -1409,6 +1409,9 @@ impl CefBackend {
     }
 
     pub fn shutdown(&mut self) {
+        // `window_event` still runs `sync_previews` after the close handler, and
+        // re-initializing CEF there segfaults (2026-12-07).
+        self.gate.close();
         self.remove_user_input_monitor();
         if self.runtime.is_none() {
             return;
@@ -1598,7 +1601,7 @@ impl CefBackend {
 
         // Do not start CEF (and its 3-5 helper processes) while the browser panel
         // has no tabs. The runtime is initialized on the first real surface.
-        if self.runtime.is_none() && specs.is_empty() {
+        if self.gate.closed || (self.runtime.is_none() && specs.is_empty()) {
             return Ok(());
         }
         if self.runtime.is_none() && self.gate.may_initialize() {
@@ -6847,11 +6850,18 @@ pub enum CefEngineStatus {
 struct EngineGate {
     failure: Option<InitError>,
     announced_unavailable: bool,
+    closed: bool,
 }
 
 impl EngineGate {
     fn may_initialize(&self) -> bool {
-        self.failure.is_none()
+        !self.closed && self.failure.is_none()
+    }
+
+    /// The app is exiting: no initialization or retry from here on.
+    fn close(&mut self) {
+        self.closed = true;
+        self.failure = None;
     }
 
     fn record_failure(&mut self, error: InitError) -> CefEngineStatus {
@@ -7995,6 +8005,16 @@ mod tests {
         let macos = root.join("Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
         macos.join("dozer")
+    }
+
+    #[test]
+    fn a_closed_gate_never_initializes_again() {
+        let mut gate = EngineGate::default();
+        gate.record_failure(InitError::StartFailed("boom".into()));
+        gate.close();
+        assert!(!gate.may_initialize());
+        assert!(!gate.retry());
+        assert!(!gate.may_initialize());
     }
 
     #[test]

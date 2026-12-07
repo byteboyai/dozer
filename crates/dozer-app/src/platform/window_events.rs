@@ -3369,7 +3369,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
     }
 
     /// AppleScript / Cmd+Q 的退出（经 `install_terminate_guard` 转成 `event_loop.exit()`）
-    /// 不会产生 `WindowEvent::CloseRequested`。这条路径必须补同一条关闭顺序，否则 CEF 的
+    /// 不会产生 `WindowEvent::CloseRequested`。CEF 也只在这里关(关闭按钮同样走到这)，否则 CEF 的
     /// profile/cookie 还没 flush 进程就被系统回收：已登录站点重启后全部丢登录态
     /// （2026-11-19 实测 Cookies DB 为 0 行，且没有 `CEF shutdown_complete`）。
     fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
@@ -5199,8 +5199,9 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     // ——这里有限等待,避免用户关 tab 后立刻退出导致请求
                     // 半路被丢弃、daemon 侧会话仍 alive、重启后还魂。
                     app.wait_for_pending_exit_tasks();
-                    #[cfg(feature = "cef-browser")]
-                    browser_native.shutdown_cef();
+                    // CEF 不在这里关:此刻还在 AppKit 的点击事件分发里,加载过
+                    // 网页的子视图释放不掉,`OnBeforeClose` 不到(2026-12-07 实测)。
+                    // 交给事件循环退出后的 `exiting`,与 Cmd+Q 同一条路。
                     event_loop.exit();
                 }
                 _ => {}
