@@ -106,6 +106,9 @@ pub struct PanelDims {
     /// "内容在左、收藏夹侧栏在右"的唯一左面板区配对,详见 spec 第 1 节命名
     /// 理由。
     pub browser_bookmarks_split: f32,
+    /// 收藏夹侧栏的固定像素宽:面板扩大/缩小只改变网页区域,只有拖收藏夹分隔线才改它。
+    /// (上面的 `browser_bookmarks_split` 不再参与布局,仅为宿主 `PaneStore` 的比例槽保留。)
+    pub browser_bookmarks_width: f32,
     /// 数据库面板配对:schema 树占左面板区宽度的比例,右侧内容窗格(表/
     /// 集合/查询 tab)拿剩下的。
     pub database_split: f32,
@@ -127,6 +130,10 @@ pub struct PanelDims {
 /// 就是这组)。作为 `PanelDims::default()`。
 /// 四个 split 用同一个 `default_split_ratio()`:所有左右双栏 zone(文件/项目/
 /// Agent/对话)的初始宽度分配统一。
+pub(crate) fn default_browser_bookmarks_width() -> f32 {
+    280.0
+}
+
 pub(crate) fn default_panel_dims() -> PanelDims {
     PanelDims {
         left_width: 640.0,
@@ -148,6 +155,7 @@ pub(crate) fn default_panel_dims() -> PanelDims {
         agent_split: byteui::theme::geometry::default_split_ratio(),
         conversations_split: byteui::theme::geometry::default_split_ratio(),
         browser_bookmarks_split: byteui::theme::geometry::default_split_ratio(),
+        browser_bookmarks_width: default_browser_bookmarks_width(),
         database_split: byteui::theme::geometry::default_split_ratio(),
         usage_split: byteui::theme::geometry::default_split_ratio(),
         codehealth_split: byteui::theme::geometry::default_split_ratio(),
@@ -360,6 +368,12 @@ pub fn sanitize_panel_dims(d: PanelDims) -> PanelDims {
         agent_split: clamp_split(d.agent_split),
         conversations_split: clamp_split(d.conversations_split),
         browser_bookmarks_split: clamp_split(d.browser_bookmarks_split),
+        browser_bookmarks_width: if d.browser_bookmarks_width.is_finite() {
+            d.browser_bookmarks_width
+                .max(crate::webview_geometry::MIN_BOOKMARKS_WIDTH)
+        } else {
+            default_browser_bookmarks_width()
+        },
         database_split: clamp_split(d.database_split),
         usage_split: clamp_split(d.usage_split),
         codehealth_split: clamp_split(d.codehealth_split),
@@ -781,7 +795,22 @@ pub(crate) fn apply_column_drag(
             apply_pair_split_drag(&state, PanelKind::GitLog, window_width, logical_x)
         }
         Divider::BrowserBookmarksSplit => {
-            apply_pair_split_drag(&state, PanelKind::Web, window_width, logical_x)
+            let side = state.layout.rail_layout.side_of(PanelKind::Web);
+            let (x0, pair_w) =
+                crate::webview_geometry::browser_columns_x0_and_width(side, window_width, &state);
+            if pair_w <= 0.0 {
+                return state.dims;
+            }
+            // 默认栏网页在前、收藏夹在后;挪到对侧后两者对调。
+            let dragged = if side != PanelKind::Web.default_side() {
+                logical_x - x0
+            } else {
+                x0 + pair_w - logical_x
+            };
+            PanelDims {
+                browser_bookmarks_width: crate::webview_geometry::bookmarks_width(pair_w, dragged),
+                ..state.dims
+            }
         }
         // 右栏配对:写哪个 split 取决于右侧当前视图(Agent / Conversations;Usage 有自己的
         // `UsageSplit` 分割线,这里不动它)。
@@ -1303,16 +1332,16 @@ GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=300|git_log_split=0.8
 GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=700|git_log_split=0.8
 GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=1000|git_log_split=0.6401869
 GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=1500|git_log_split=0.19999999
-BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=0|browser_bookmarks_split=0.2
-BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=300|browser_bookmarks_split=0.4050633
-BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=700|browser_bookmarks_split=0.8
-BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=1000|browser_bookmarks_split=0.8
-BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=1500|browser_bookmarks_split=0.8
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=0|browser_bookmarks_split=0.8
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=300|browser_bookmarks_split=0.8
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=700|browser_bookmarks_split=0.8
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=1000|browser_bookmarks_split=0.6401869
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=1500|browser_bookmarks_split=0.19999999
+BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=0|browser_bookmarks_width=379.2
+BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=300|browser_bookmarks_width=376.0
+BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=700|browser_bookmarks_width=160.0
+BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=1000|browser_bookmarks_width=160.0
+BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=1500|browser_bookmarks_width=160.0
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=0|browser_bookmarks_width=160.0
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=300|browser_bookmarks_width=160.0
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=700|browser_bookmarks_width=160.0
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=1000|browser_bookmarks_width=308.0
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=1500|browser_bookmarks_width=513.60004
 DatabaseSplit/Database|mirrored=false|start_collapsed=false|x=0|database_list_collapsed=true
 DatabaseSplit/Database|mirrored=false|start_collapsed=false|x=300|database_split=0.4050633
 DatabaseSplit/Database|mirrored=false|start_collapsed=false|x=700|database_split=0.8

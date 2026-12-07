@@ -3520,6 +3520,15 @@ impl App {
 
     /// 当前外壳几何状态快照(main.rs 拖拽追踪/离屏几何计算用;`Clone`
     /// 类型,按值返回快照)。
+    /// 收藏夹侧栏当前应画多宽(与原生 webview 摆位同一算法)。
+    pub(crate) fn browser_bookmarks_width(&self) -> f32 {
+        let state = self.shell_state();
+        let side = state.layout.rail_layout.side_of(PanelKind::Web);
+        let (_, pair_w) =
+            crate::webview_geometry::browser_columns_x0_and_width(side, self.window_size.0, &state);
+        crate::webview_geometry::bookmarks_width(pair_w, self.dims.browser_bookmarks_width)
+    }
+
     pub fn shell_state(&self) -> ShellState {
         ShellState {
             layout: self.shell_layout.clone(),
@@ -5945,34 +5954,15 @@ mod tests {
     }
 
     #[test]
-    fn apply_column_drag_updates_browser_bookmarks_split_ratio() {
+    fn dragging_the_bookmarks_divider_sets_a_pixel_width() {
+        // 默认栏里收藏夹在右侧:分隔线越往左拖,收藏夹越宽。
         let state = test_state();
-        let window_width = 1600.0;
-        // 拖拽点在左面板区靠右侧,网页内容(拖拽点左侧)占比应偏大。
-        let result = apply_column_drag(state, Divider::BrowserBookmarksSplit, window_width, 500.0);
-        assert!(result.browser_bookmarks_split >= byteui::theme::geometry::min_split_ratio());
-        assert!(result.browser_bookmarks_split <= byteui::theme::geometry::max_split_ratio());
-    }
-
-    #[test]
-    fn apply_column_drag_browser_bookmarks_split_direction_matches_content_side() {
-        // 方向性回归:拖拽点越靠右,网页内容(左侧)占比应该越大——
-        // browser_bookmarks_split 存的是内容占比,不是收藏夹占比。
-        let state = test_state();
-        let window_width = 1600.0;
-        let near = apply_column_drag(
-            state.clone(),
-            Divider::BrowserBookmarksSplit,
-            window_width,
-            100.0,
-        );
-        let far = apply_column_drag(state, Divider::BrowserBookmarksSplit, window_width, 500.0);
-        assert!(
-            far.browser_bookmarks_split > near.browser_bookmarks_split,
-            "near={} far={}",
-            near.browser_bookmarks_split,
-            far.browser_bookmarks_split
-        );
+        let drag = |x| {
+            apply_column_drag(state.clone(), Divider::BrowserBookmarksSplit, 1600.0, x)
+                .browser_bookmarks_width
+        };
+        assert!(drag(300.0) > drag(450.0));
+        assert!(drag(5000.0) >= crate::webview_geometry::MIN_BOOKMARKS_WIDTH);
     }
 
     #[test]
@@ -6710,54 +6700,6 @@ mod tests {
             let logical_x = x0 + target_ratio * pair_w;
             let result = apply_column_drag(state, Divider::ProjectSplit, window_width, logical_x);
             assert!(!result.project_list_collapsed, "宽于两按钮宽度不应收起面板");
-        }
-
-        #[test]
-        fn browser_bookmarks_split_direction_on_default_side_matches_pre_migration_behavior() {
-            // Web 默认"内容在前"且字段存内容占比:默认栏(左)下拖拽点越靠右,
-            // 内容占比越大(与既有 `browser_bookmarks_split_direction_matches_content_side`
-            // 一致的方向锚)。
-            let state = test_state();
-            let window_width = 1600.0;
-            let near = apply_column_drag(
-                state.clone(),
-                Divider::BrowserBookmarksSplit,
-                window_width,
-                100.0,
-            );
-            let far = apply_column_drag(state, Divider::BrowserBookmarksSplit, window_width, 500.0);
-            assert!(
-                far.browser_bookmarks_split > near.browser_bookmarks_split,
-                "near={} far={}",
-                near.browser_bookmarks_split,
-                far.browser_bookmarks_split
-            );
-        }
-
-        #[test]
-        fn browser_bookmarks_split_direction_flips_when_relocated_to_right_side() {
-            let mut state = test_state();
-            relocate_to_right(&mut state, PanelKind::Web);
-            let window_width = 1600.0;
-            let x0 = right_x0_inside(window_width, &state);
-            let near = apply_column_drag(
-                state.clone(),
-                Divider::BrowserBookmarksSplit,
-                window_width,
-                x0 + 50.0,
-            );
-            let far = apply_column_drag(
-                state,
-                Divider::BrowserBookmarksSplit,
-                window_width,
-                x0 + 250.0,
-            );
-            assert!(
-                far.browser_bookmarks_split < near.browser_bookmarks_split,
-                "镜像态下方向应反转:near={} far={}",
-                near.browser_bookmarks_split,
-                far.browser_bookmarks_split
-            );
         }
     }
 

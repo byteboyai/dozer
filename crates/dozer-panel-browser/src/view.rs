@@ -27,14 +27,6 @@ fn lh<'a>(
     t.line_height(LineHeight::Relative(factor))
 }
 
-/// 配对布局"侧栏:内容"的 `FillPortion` 权重对(与 Dozer `workspace::split_portions`
-/// 同一算法:`FillPortion` 在扣掉中间固定宽的分隔条之后按权重分剩余空间)。
-fn split_portions(split: f32) -> (u16, u16) {
-    let list = (split * 10_000.0).round() as u16;
-    let content = ((1.0 - split) * 10_000.0).round() as u16;
-    (list, content)
-}
-
 /// 地址栏后退/前进/刷新导航按钮。复用统一 icon 按钮规范
 /// (`icon_button_entry`),静止 DIM、hover 平滑过渡到 GOLD,与同行星标/
 /// 收藏夹按钮观感一致。点击发 `Message::Nav(action)`,真正的 webview
@@ -327,7 +319,7 @@ pub fn view<'a>(
     display: &impl BrowserDisplay,
     state: &'a State,
     project_id: Option<i64>,
-    bookmarks_split: f32,
+    bookmarks_width: f32,
     width: Length,
     outer: Border,
     mirror: bool,
@@ -617,12 +609,12 @@ pub fn view<'a>(
     };
 
     content = content.push(if state.bookmarks_open() {
-        let (list_portion, content_portion) = split_portions(1.0 - bookmarks_split);
-        let content_box = container(body).width(Length::FillPortion(content_portion));
+        // 收藏夹固定宽,面板扩缩只改变网页区域。
+        let content_box = container(body).width(Length::Fill);
         let bookmarks_box = bookmarks_panel(
             state,
             project_id,
-            Length::FillPortion(list_portion),
+            Length::Fixed(bookmarks_width),
             locale,
             lh_factor,
         );
