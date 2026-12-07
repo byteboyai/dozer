@@ -3290,6 +3290,12 @@ impl winit::application::ApplicationHandler<Message> for Runner {
     /// 解耦重构:每个关注点自己的函数各自按自己的 `last_*_at` 限速,
     /// 这里只负责"下次什么时候唤醒",不负责"唤醒后该不该真的做事")。
     fn about_to_wait(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        // ⌘Q 等退出请求在这里落地,见 `install_terminate_guard`。
+        #[cfg(target_os = "macos")]
+        if crate::platform::window::take_quit_requested() {
+            event_loop.exit();
+            return;
+        }
         self.sync_toast_overlay(event_loop);
         if let Self::Ready {
             app,
@@ -3362,8 +3368,8 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         }
     }
 
-    /// AppleScript / Cmd+Q 的退出（winit 的 `applicationWillTerminate`）不会产生
-    /// `WindowEvent::CloseRequested`。这条路径必须补同一条关闭顺序，否则 CEF 的
+    /// AppleScript / Cmd+Q 的退出（经 `install_terminate_guard` 转成 `event_loop.exit()`）
+    /// 不会产生 `WindowEvent::CloseRequested`。这条路径必须补同一条关闭顺序，否则 CEF 的
     /// profile/cookie 还没 flush 进程就被系统回收：已登录站点重启后全部丢登录态
     /// （2026-11-19 实测 Cookies DB 为 0 行，且没有 `CEF shutdown_complete`）。
     fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
@@ -3419,6 +3425,9 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             // 顶栏原生拖窗守卫：只需装一次方法覆写，见函数文档。
             #[cfg(target_os = "macos")]
             crate::platform::window::install_topbar_drag_guard(&window);
+            // ⌘Q 不能在事件处理器里直接终止进程,见函数文档。
+            #[cfg(target_os = "macos")]
+            crate::platform::window::install_terminate_guard();
             // macOS 原生全屏会把整个标题栏（含交通灯）移出窗口；守卫在
             // 全屏生命周期内把原生按钮临时留在应用顶栏的原位置。
             #[cfg(target_os = "macos")]

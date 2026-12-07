@@ -308,9 +308,85 @@ pub(crate) fn install_topbar_drag_guard(window: &winit::window::Window) {
     }
 }
 
+#[cfg(target_os = "macos")]
+static QUIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 取走一次待处理的退出请求(见 [`install_terminate_guard`])。
+#[cfg(target_os = "macos")]
+pub(crate) fn take_quit_requested() -> bool {
+    QUIT_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// macOS 专有:把 `-[NSApplication terminate:]` 改成"只记一个退出请求"。
+///
+/// 根因:`CefRuntime::pump` 在 winit 事件处理器里跑,Chromium 在其中把 ⌘Q 交给
+/// 主菜单,`terminate:` 同步触发 winit 的 `applicationWillTerminate`,重入事件
+/// 处理器而 abort——`exiting` 没跑,CEF 的 cookie 没落盘。改为记标志后由
+/// `about_to_wait` 调 `event_loop.exit()`,走正常的 `exiting` 关闭顺序。
+/// Dock「退出」与系统注销同样经 `terminate:`,也走这条路径。
+#[cfg(target_os = "macos")]
+pub(crate) fn install_terminate_guard() {
+    use objc2::MainThreadMarker;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        dozer_core::log_warn!(LOG, "不在主线程,未接管 terminate:");
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let object: &AnyObject = app.as_ref();
+    replace_terminate(object.class());
+}
+
+#[cfg(target_os = "macos")]
+fn replace_terminate(class: &objc2::runtime::AnyClass) {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{ffi, sel};
+
+    unsafe extern "C-unwind" fn terminate(_this: &AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
+        QUIT_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    // SAFETY: 函数签名与类型串 `v@:@`(`-(void)terminate:(id)sender`)一致。
+    // `class_replaceMethod` 在该类已有或仅从父类继承该方法时都生效。
+    unsafe {
+        let imp: Imp = core::mem::transmute::<
+            unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+            Imp,
+        >(terminate);
+        ffi::class_replaceMethod(
+            class as *const AnyClass as *mut AnyClass,
+            sel!(terminate:),
+            imp,
+            c"v@:@".as_ptr(),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::traffic_light_origin_y;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn replaced_terminate_only_records_a_quit_request() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, ClassBuilder};
+        use objc2::{class, msg_send};
+
+        let class = ClassBuilder::new(c"DozerTerminateProbe", class!(NSObject))
+            .expect("probe class")
+            .register();
+        super::replace_terminate(class);
+        let probe: Retained<AnyObject> = unsafe { msg_send![class, new] };
+
+        assert!(!super::take_quit_requested());
+        let sender: *mut AnyObject = std::ptr::null_mut();
+        let _: () = unsafe { msg_send![&*probe, terminate: sender] };
+        assert!(super::take_quit_requested());
+        assert!(!super::take_quit_requested());
+    }
 
     #[test]
     fn traffic_light_y_uses_current_unflipped_parent_bounds() {
