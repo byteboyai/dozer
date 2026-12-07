@@ -22,9 +22,9 @@
 | # | 操作 | 期望 | 结果 |
 |---|---|---|---|
 | 1.1 | 先自检：`python3 scripts/cef/run-b12-park-scope-acceptance.py --self-check` | 通过（只碰临时假 home，不碰真实 `~`） | |
-| 1.2 | 跑 linked 模式：`DOZER_B12_KEYCHAIN=linked DOZER_B12_APP_ARGS="" python3 scripts/cef/run-b12-park-scope-acceptance.py` | 脚本起一个隔离 HOME 的 Dozer，HOME 里的 `Library/Keychains` 链到你真实的钥匙串；**首次会弹「Safe Storage」授权对话框，请点允许**；记录弹窗是否出现 | |
-| 1.3 | 看 `results.json` 与终端输出（证据目录 `/private/tmp/dozer-b12-park-scope-state-evidence`，或你设的 `DOZER_B12_EVIDENCE`）：`keychain_mode`、`git_dirty`、`cookie:present` 还是 `cookie:none` | `keychain_mode=linked` | |
-| 1.4 | 判读（见下表）并告诉我结果，我来补 2×2 表和 G1 裁决 | | |
+| 1.2 | 跑 linked 模式：`DOZER_B12_KEYCHAIN=linked DOZER_B12_APP_ARGS="" python3 scripts/cef/run-b12-park-scope-acceptance.py` | 脚本起一个隔离 HOME 的 Dozer，HOME 里的 `Library/Keychains` 链到你真实的钥匙串；**首次会弹「Safe Storage」授权对话框，请点允许**；记录弹窗是否出现 | 2026-12-07：已跑，弹出授权框 |
+| 1.3 | 看 `results.json` 与终端输出（证据目录 `/private/tmp/dozer-b12-park-scope-state-evidence`，或你设的 `DOZER_B12_EVIDENCE`）：`keychain_mode`、`git_dirty`、`cookie:present` 还是 `cookie:none` | `keychain_mode=linked` | `linked`、`git_dirty=false`、Cookie 保留，23/23 |
+| 1.4 | 判读（见下表）并告诉我结果，我来补 2×2 表和 G1 裁决 | | 变量是隔离 HOME 无钥匙串；1.5 不需要；G1 待保护页项 |
 
 判读：
 

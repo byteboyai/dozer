@@ -111,7 +111,7 @@
 | B09 | ◐ 部分 | 真机 **17/17**（`CEF`+`MCP`，0.5.368）：上传经 CDP `DOM.setFileInputFiles`；MCP 侧 canonicalize + 项目根限制（拒绝项目外文件、符号链接逃逸、目录、非 file-input、>8 文件）；下载由 CEF `DownloadHandler` 写入 `artifacts/downloads`，记录 state/bytes/percent/path、target 绑定、不可执行，超过 `max_download_bytes` 自动取消并标 `too_large`；已完成下载的 cancel 返回 `invalid_params`。**进行中 cancel 真机 15/15（0.5.381，2026-11-30）**：慢速 16 MiB 附件先到 `in_progress`/有字节，cancel 后异步进入 `canceled`、保留部分字节且不留下完整文件；页面仍可 observe，后续小下载仍完成，未知 id 与已完成 cancel 均干净失败 | **P4 Task 4（2026-12-05，29/29，3 项未测）**：agent 动作触发的原生文件选择器被拦截并让页面得到 `cancel`（不再留下原生窗口），上传/下载失败路径与取消回归通过（见下文 P4 Task 4 节） | **geolocation/notifications 权限提示**仍是缺口（页面回调永不触发，dozer 侧无 CDP 路径，需要 bytehost，见 `2026-12-05-bytehost-needs-file-chooser-and-permissions.md`）；人亲手点“选择文件”仍得到真选择器这一点未人工验证；面板按钮/真实站点下载与人工 GUI；进行中 cancel 是 MCP 路径，不是用户点击面板取消；上传只支持主 frame CSS |
 | B10 | ◐ 部分 | console/page_error/失败请求真机 **17/17**（`CEF`+`MCP`，0.5.367）：每 target 256 条环形缓冲、`dropped` 计数、每页 50 条 newest-first、kind 过滤、请求总数、target/document 绑定；URL 的 userinfo/fragment/敏感 query 值脱敏，永不采集 header/body | **P4 Task 3（2026-12-05，25/25，1 项未测）**：请求记录带 `status`/`duration_ms`/`resource_type`（HTTP >=400 与传输失败为 `request_failed`，成功但 >=1 s 为 `request_slow`），`since_ms`/`until_ms` 闭开区间过滤，console 跨通道去重，脱敏与“不采集 header/cookie/body”真机断言（见下文 P4 Task 3 节） | 面板 UI、真实站点与**后台项目 target 的诊断读取**（harness 无法自动打开第二个项目，标未测）未验；无人工 GUI |
 | B11 | ◐ 部分 | `AwaitingUser` 密码/CAPTCHA 只读探测；登录页 observe 不解锁；`UserTakingOver` + AppKit 真实输入监视 + 写命令取消/`user_interrupted`；面板 chip/交还按钮（视图级） | 真实人工输入密码/扫码/验证码后 agent 继续未验；系统 UI/文件选择器；面板按钮点击无 e2e；CAPTCHA 为启发式 |
-| B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留；**其中持久 Cookie 跨 GUI 重启与跨升级包路径两项已于 2026-12-04 撤回**（旧脚本未入仓、不可复现；新脚本在 0.5.374/0.5.382 no-mock 下均为 `cookie:none`，见 2026-12-04 节）；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1`。**park/isolation 真机 23/23（0.5.381，2026-12-01，mock password store）**：填表+滚动后开第二 tab、切走/切回两轮，未提交值/scroll/target/document 不变，关第二 tab 不影响 tab 0；项目 1 A 与项目 2 B 的 localStorage/IndexedDB/Cookie 跨重启互不可见，profile 目录分离。**Cookie 加密环境（2026-12-04 bisection）**：no-mock 时 HTTP `Set-Cookie` 与页面 JS 持久 Cookie 跨 GUI 重启都丢失，`dozer-cef.log` 报 `Encryption is not available`；已排除 bytehost `v0.4.32`→`v0.4.33`、CEF 版本、退出方式（SIGTERM）、Cookie 来源与 bundle 路径（dev vs `/Applications`）；未排除的是 Keychain 可用性（隔离 `HOME`/ad-hoc 身份）。mock 下 23/23，真实 Keychain 路径仍未验 | 真实 Keychain 的 Cookie 跨重启（需真实 `HOME` 或可用 Keychain 的环境）、关闭/重开 tab（新导航，预期不保留）、GUI 内切项目/隐藏面板 park、Global scope 行为隔离、降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验；无人工 GUI；11/11 的 Cookie 两项已撤回而非另立回归 |
+| B12 | ◐ 部分 | 真实 Keychain 登录 + Cmd+Q flush + 重启保持（`MCP`，0.5.337）；GUI 重启 target 身份不串；**持久化真机 11/11（0.5.374）**：localStorage + IndexedDB 在关闭/重开 tab、GUI 进程重启、以及从另一路径启动的升级包后都保留；**其中持久 Cookie 跨 GUI 重启与跨升级包路径两项已于 2026-12-04 撤回**（旧脚本未入仓、不可复现；新脚本在 0.5.374/0.5.382 no-mock 下均为 `cookie:none`，见 2026-12-04 节）；`/reset` 登出清 Cookie 但保留 localStorage/IndexedDB；项目 profile 固定在 `<state>/browser/cef/profiles/project-p1`。**park/isolation 真机 23/23（0.5.381，2026-12-01，mock password store）**：填表+滚动后开第二 tab、切走/切回两轮，未提交值/scroll/target/document 不变，关第二 tab 不影响 tab 0；项目 1 A 与项目 2 B 的 localStorage/IndexedDB/Cookie 跨重启互不可见，profile 目录分离。**Cookie 加密环境（2026-12-04 bisection）**：no-mock 时 HTTP `Set-Cookie` 与页面 JS 持久 Cookie 跨 GUI 重启都丢失，`dozer-cef.log` 报 `Encryption is not available`；已排除 bytehost `v0.4.32`→`v0.4.33`、CEF 版本、退出方式（SIGTERM）、Cookie 来源与 bundle 路径（dev vs `/Applications`）；未排除的是 Keychain 可用性（隔离 `HOME`/ad-hoc 身份）。mock 下 23/23。**2026-12-07 linked 模式（真实 Keychain，无 mock）23/23，Cookie 跨重启保留**（见该日小节） | 关闭/重开 tab（新导航，预期不保留）、GUI 内切项目/隐藏面板 park、Global scope 行为隔离、降级/回滚、按 scope 清理 UI、真实站点 cookie 过期未验；无人工 GUI；11/11 的 Cookie 两项已撤回而非另立回归 |
 
 ## 已明确失败/不可自动化的项
 
@@ -326,6 +326,43 @@ iframe；同源 iframe 内再嵌 depth-2 `data:` iframe；脚本
 **仍未验：** OOPIF（等待 CEF 支持 flat session 的 OOPIF）；depth>1 嵌套 frame 的输入
 （需要沿 parent 组合偏移）；frame 内 ref 动作、每 frame AX、把 frame 内容合并进 `observe`；
 人工 GUI。
+
+## 2026-12-07：B12 真实 Keychain（linked 模式，23/23）
+
+用户在桌面运行（agent 代为启动，日常 Dozer 已退出）：
+`DOZER_B12_KEYCHAIN=linked DOZER_B12_APP_ARGS="" python3 scripts/cef/run-b12-park-scope-acceptance.py`
+
+- 构建 0.5.382，commit `ee901865`，`git_dirty=false`，`binaries_newer_than_sources` 两项 true；
+  `dozer` sha256 前缀 `0238b37c29556df3`，`dozer-mcp` `fbfa8c54ab6a1f9e`。
+- `keychain_mode=linked`，`app_args` 为空（无 mock password store），`exit_mode=graceful`。
+- **弹出了 Keychain 授权框**（用户确认）。
+- **23/23**：两个项目的 HTTP 与 JS 持久 Cookie 跨 GUI 重启保留，且互不可见。
+- 证据 `/private/tmp/dozer-b12-park-scope-state-evidence/results.json`（临时目录，可能被清理，关键字段见上）。
+
+与 2026-12-04 的 no-mock 结果对照（均为 ad-hoc 包）：
+
+| Keychain | mock password store | 真实 Keychain（无 mock） |
+|---|---|---|
+| 隔离 `HOME` | 通过 | 失败（`cookie:none`） |
+| linked | 未跑（不需要） | **通过** |
+
+判读：此前的 Cookie 丢失来自隔离 `HOME` 里没有可用钥匙串，不是 ad-hoc 签名身份；P1 Task 1 Step 6 不需要做。
+范围限制：脚本是从外部进程请求应用退出（`NSRunningApplication.terminate`），**不覆盖用户按 Cmd+Q 的路径**（见下节，该路径会崩溃）；
+Cookie 来自脚本化 fixture，不是真实保护页的人工登录；不代表正式签名包。
+
+## 2026-12-07：真实保护页登录经 Cmd+Q 后丢失（失败，G2 第 10 项与 9a）
+
+被测：构建目录的 `Dozer AI Coder.app` 0.5.382（与上节同一二进制），ad-hoc，真实 `HOME` 与真实 profile
+（`<state>/browser/cef/profiles/project-p1`）。页面 `github.com/settings/profile`。
+
+- 用户登录成功（日志 15:12:30 `title=Your profile`），Cmd+Q 后重开，回到登录页。未弹 Keychain 授权框。
+- 15:11:46、15:12:36、15:13:09 三次退出都是崩溃（`~/Library/Logs/DiagnosticReports/dozer-2026-12-07-15*.ips`），
+  日志为 `winit … event_handler.rs:135: tried to handle event while another event is currently being handled`，
+  随后 `panic in a function that cannot unwind`。项目 Cookie 库无 github 记录，文件时间停在 12-03。
+- 调用栈（15:12 那份）：`Runner::user_event 路径 → sync_previews → CefBackend::sync/poll → CefRuntime::pump`
+  → Chromium → `-[NSMenu performKeyEquivalent:]` → `-[NSApplication terminate:]`
+  → winit `app_will_terminate` 重入事件处理器 → abort。`exiting` 未执行，CEF 未 shutdown，Cookie 未落盘。
+- 同一条 panic 在 11-30、12-01 的 `dozer-app.log` 里已出现过。
 
 ## 2026-11-27：B12 持久化与恢复（11/11）
 
@@ -974,7 +1011,7 @@ full_page 与元素截图；然后持久化：关闭重开 tab、GUI 重启（Cm
 |---|---|---|---|
 | A01 同窗运行 | ⌛ | 开发路径与 T4 已能同窗运行、SDK/bridge 版本冻结（见上文 T1/T4 记录与 [G2 人工矩阵](2026-12-05-cef-g2-manual-matrix.md)） | IME、焦点、wry 同窗、切项目、表单保活、系统对话框、关闭，**全部要人在桌面前验**（G2）；合成点击进不了 iced，自动化覆盖不到 |
 | A02 Digger CEF-free | ◐ | [Digger CEF-free 核验](2026-12-05-cef-digger-cef-free.md)：Digger HEAD `fbfd07f` 依赖图无 cef、app bundle 无 Frameworks/helper/libcef、`cargo test -p digger-desktop` 825/0；Dozer 侧库 `cargo tree` 命中 0；依赖闭包复测见收口门禁记录 | 现在的 CEF-free 是「Digger 钉在迁移前版本」，不是迁移后验证（Digger 重钉 tag 后要重跑）；Digger 行为基线（人工）未测；Digger 已提交的 `Cargo.lock` 过期，`--locked` 会失败 |
-| A03 登录与持久化 | ◐ | 项目 A/B 隔离、tab park/unpark：B12 23/23（mock password store） | 真实 Keychain 下 Cookie 跨重启未过（no-mock 为 `cookie:none`，见 12-04 bisection）；需要用户在放行钥匙串的环境跑 `linked` 模式；升级后保持有效状态依赖这一项 |
+| A03 登录与持久化 | ◐ | 项目 A/B 隔离、tab park/unpark：B12 23/23（mock password store）；真实 Keychain 下 Cookie 跨重启：linked 模式 23/23（2026-12-07，`ee901865`） | **真实保护页登录经 Cmd+Q 后丢失（2026-12-07 失败：退出时 winit 重入崩溃）**；升级后保持有效状态未在真实 Keychain 下验 |
 | A04 观察/输入闭环 | ◐ | P2 真机 103/103：主 frame、同源与深度 2 跨源 `data:` frame、open Shadow DOM、受控表单、键盘、条件等待、drag、修饰键、多选 `<select>` | OOPIF 内元素被 CEF 阻塞（156.0.30，未发现修复记录）；真实站点未验 |
 | A05 截图/对话框/上传下载/诊断 | ◐ | B07–B10 与 P4 任务 1–5 的 fixture 真机验收（核心流程 44/44、故障流程 52/52） | 权限提示需要 bytehost 改动（需求已写）；原生文件选择器的人工项、真实站点、面板级隐藏后的截图读回未验 |
 | A06 误写与重复提交 | ◐ | P3/P4 故障流程：旧 ref 重放、GUI 被杀、renderer crash、重复 request、超时/取消（含修的 3 个缺陷）；P3 合成事件接管 14/14 | 真实硬件键盘/触控板接管未测；「已派发未确认」的写命令跨 renderer 崩溃构造不出，仅单测覆盖 |
@@ -987,14 +1024,14 @@ full_page 与元素截图；然后持久化：关闭重开 tab、GUI 重启（Cm
 
 | Gate | 裁决 | 缺口 |
 |---|---|---|
-| G1 | ✗ 未通过 | 真实 Keychain 下登录态跨重启与退出 flush（对应 A03）；`linked` 模式需要用户放行钥匙串授权对话框 |
+| G1 | ✗ 未通过 | 脚本化 Cookie 在外部请求退出下跨重启保留（2026-12-07 linked 23/23）；**Cmd+Q 退出崩溃，真实登录丢失**（G2 矩阵第 10 项失败），待修复后重测 |
 | G2 | ✗ 未通过 | 人工矩阵整体未做（IME、Edit、焦点、wry 同窗、保活、退出残留）；CEF 不可用页、scope 徽标、迁移说明条的目视确认 |
 | G3 | ✗ 未通过 | 要求「B01–B12 与 A03–A07 证据齐全」；B01–B12 都有真机证据但均为部分通过；缺 OOPIF、权限提示、硬件接管、真实站点、检查 1 |
 | G4 | ✗ 未通过 | 按 A18 口径只能到 ad-hoc 候选包；离线启动是采样而非强制断网；不可用页未目视 |
 
 ### 人工项清单（谁在何时做：均为用户，同一次桌面会话）
 
-1. P1：在桌面跑 `DOZER_B12_KEYCHAIN=linked python3 scripts/cef/run-b12-park-scope-acceptance.py`（会弹 Keychain 授权，需点允许）；逐项执行 G2 人工矩阵并记录结果；目视确认 CEF 不可用页、scope 徽标、首次迁移说明条。
+1. P1：~~跑 `linked` 模式~~（2026-12-07 已过）；逐项执行 G2 人工矩阵（含第 10 项保护页登录）并记录结果；目视确认 CEF 不可用页、scope 徽标、首次迁移说明条。
 2. P3：硬件接管清单（真实键盘/触控板），A07 检查 1（后台项目路由）。
 3. P4：真实站点清单、真人登录；然后做 P4 任务 6 的 G3 裁决。
 4. P6：Digger 行为基线（`2026-12-05-cef-digger-cef-free.md` 的 Step 5 表）。

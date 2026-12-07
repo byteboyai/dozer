@@ -59,11 +59,13 @@
 - [ ] **Step 1: 写失败的脚本自检** 在脚本里加 `--self-check`：构造临时目录，调用 `link_keychain(home_dir, real_home)`，断言链接存在且指向 `real_home/Library/Keychains`；再调用 `cleanup()` 后断言 **真实目录仍在且内容未变**（用临时「假 real home」验证，不碰真实 `~`）。运行 `python3 scripts/cef/run-b12-park-scope-acceptance.py --self-check`，预期 FAIL（函数不存在）。
 - [ ] **Step 2: 实现 `link_keychain` 与 cleanup 的 unlink**，重跑 `--self-check`，预期 PASS。
 - [ ] **Step 3: 构建被测包**：`DOZER_SKIP_BUMP=1 DOZER_CEF=1 scripts/build-macos-app.sh release`（需要 `CEF_DIR` 或 `CEF_PATH`），记录 commit、`git_dirty`、产物路径。
-- [ ] **Step 4（人工）: 跑 `linked` 模式**：`DOZER_B12_KEYCHAIN=linked DOZER_B12_APP_ARGS="" python3 scripts/cef/run-b12-park-scope-acceptance.py`。**首次会弹 Keychain 授权对话框（创建/读取「… Safe Storage」项），用户需点允许。** 记录弹窗出现与否。
-- [ ] **Step 5: 判读并写入验收文档**，补成 2×2 表：
+- [x] **Step 4（人工）: 跑 `linked` 模式**：`DOZER_B12_KEYCHAIN=linked DOZER_B12_APP_ARGS="" python3 scripts/cef/run-b12-park-scope-acceptance.py`。**首次会弹 Keychain 授权对话框（创建/读取「… Safe Storage」项），用户需点允许。** 记录弹窗出现与否。
+  - **结果（2026-12-07，0.5.382，`ee901865`，`git_dirty=false`）：23/23 通过；授权框弹出。**
+- [x] **Step 5: 判读并写入验收文档**，补成 2×2 表：
   - `linked` 通过（`cookie:present`）→ 变量是隔离 HOME 的无钥匙串，不是 ad-hoc 身份；G1 的 Cookie 项可勾，B12 的「真实 Keychain」项改为「通过（linked 模式，日期，commit）」。
   - `linked` 仍 `cookie:none` → 变量是 ad-hoc 身份（Keychain ACL 绑定签名），进入 Step 6。
   - 若 Step 4 因授权被拒/无法弹窗而无结果 → 标「未测」，不得推断。
+  - **判读：命中第一条**（变量是隔离 HOME 无钥匙串），Step 6 不需要做。2×2 表见验收文档「2026-12-07」节。G1 仍待保护页登录重启保持。
 - [ ] **Step 6（仅当仍失败）: 与 2026-11-19 的通过点对账**：在 `/Applications` 的已安装包上做同一保护页登录→Cmd+Q→重启，确认通过点仍可复现；若可复现，差异就是签名身份，立项「T9：Developer ID 之外的稳定签名身份」并回写 A18 备注，**不要**在代码里加 mock password store。
 - [ ] **Step 7: 提交** 脚本与文档：`git commit -m "test(cef): separate Keychain availability from ad-hoc identity in B12"`。
 
