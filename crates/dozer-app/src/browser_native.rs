@@ -879,6 +879,12 @@ mod tests {
             "take_browser_find_focus_pending()",
             "find_field_id()",
             "home_browser_find_extra_px()",
+            // 查找框拿着焦点时按键归它,不能同时进终端:每帧查焦点、写回、路由放行,缺一不可。
+            "extensions::browser::CaptureFindFocus",
+            "app.set_browser_find_focused(",
+            "|| app.browser_find_focused()",
+            // 浏览器放在右栏时地址栏同样要查焦点。
+            "matches!(app.right_view(), crate::app::PanelKind::Web)",
         ] {
             assert!(prod.contains(required), "window_events.rs 缺少 {required}");
         }

@@ -1009,6 +1009,7 @@ impl Runner {
         // 被错误地转发进终端而不是交给 text_input 自己内置的粘贴处理。
         if app.files_search_focused()
             || app.browser_addr_focused()
+            || app.browser_find_focused()
             || app.category_rename_focused()
             || app.detail_reply_focused()
             || app.tree_edit_focused()
@@ -4715,6 +4716,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                             // 写回 app 要等 `interface` 释放借用之后。
                             let browser_addr_focused =
                                 if matches!(app.left_view(), crate::app::PanelKind::Web)
+                                    || matches!(app.right_view(), crate::app::PanelKind::Web)
                                     || app.is_home()
                                 {
                                     crate::runtime::run_operate(
@@ -4726,6 +4728,16 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                                 } else {
                                     false
                                 };
+
+                            // 浏览器查找框:同款每帧查真实焦点,条开着才查(左右两栏、首页都算)。
+                            let browser_find_focused = app.browser_find_open() && {
+                                crate::runtime::run_operate(
+                                    &mut interface,
+                                    renderer,
+                                    &mut extensions::browser::CaptureFindFocus,
+                                );
+                                extensions::browser::take_find_focused()
+                            };
 
                             // Todo 分类树行内改名框:同款每帧查真实
                             // 焦点态,只在 Todo 左栏可见时跑。
@@ -4996,6 +5008,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                             // 同上,浏览器地址栏的真实焦点态现在才写回工作区
                             // (供下一帧键盘路由 `browser_addr_focused` 消费)。
                             app.set_browser_addr_focused(browser_addr_focused);
+                            app.set_browser_find_focused(browser_find_focused);
 
                             // 关闭掉 `iced_graphics` 的 `web-colors` 后(见根
                             // Cargo.toml 的 `[patch]`: 阻断 umbrella `iced`

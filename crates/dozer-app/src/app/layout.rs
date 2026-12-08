@@ -801,12 +801,8 @@ pub(crate) fn apply_column_drag(
             if pair_w <= 0.0 {
                 return state.dims;
             }
-            // 默认栏网页在前、收藏夹在后;挪到对侧后两者对调。
-            let dragged = if side != PanelKind::Web.default_side() {
-                logical_x - x0
-            } else {
-                x0 + pair_w - logical_x
-            };
+            // 网页在前、收藏夹在后(放哪一栏都一样)。
+            let dragged = x0 + pair_w - logical_x;
             PanelDims {
                 browser_bookmarks_width: crate::webview_geometry::bookmarks_width(pair_w, dragged),
                 ..state.dims
@@ -1337,11 +1333,11 @@ BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=300|browser_boo
 BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=700|browser_bookmarks_width=160.0
 BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=1000|browser_bookmarks_width=160.0
 BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=1500|browser_bookmarks_width=160.0
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=0|browser_bookmarks_width=160.0
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=300|browser_bookmarks_width=160.0
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=700|browser_bookmarks_width=160.0
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=1000|browser_bookmarks_width=308.0
-BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=1500|browser_bookmarks_width=513.60004
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=0|browser_bookmarks_width=513.60004
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=300|browser_bookmarks_width=513.60004
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=700|browser_bookmarks_width=513.60004
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=1000|browser_bookmarks_width=513.60004
+BrowserBookmarksSplit/Web|mirrored=true|start_collapsed=false|x=1500|browser_bookmarks_width=160.0
 DatabaseSplit/Database|mirrored=false|start_collapsed=false|x=0|database_list_collapsed=true
 DatabaseSplit/Database|mirrored=false|start_collapsed=false|x=300|database_split=0.4050633
 DatabaseSplit/Database|mirrored=false|start_collapsed=false|x=700|database_split=0.8
