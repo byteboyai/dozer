@@ -16,6 +16,8 @@ mod cef;
 pub(crate) mod migration;
 #[cfg(feature = "cef-browser")]
 pub use cef::{CefEngineStatus, CefPageEvent, CefPageUpdate, CefTakeoverEvent};
+#[cfg(feature = "cef-browser")]
+pub use cef::{PopupDestination, popup_destination};
 
 #[cfg(not(feature = "cef-browser"))]
 use std::collections::HashMap;

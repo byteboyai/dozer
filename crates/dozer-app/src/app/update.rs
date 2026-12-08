@@ -1022,6 +1022,34 @@ impl App {
                     });
                 }
             }
+            #[cfg(feature = "cef-browser")]
+            Message::BrowserCefNewWindow { context, url } => {
+                use crate::browser_native::{PopupDestination, popup_destination};
+                let msg = browser::Message::OpenUrl(url);
+                match popup_destination(context) {
+                    PopupDestination::Home => browser::update(
+                        &mut self.home_browser,
+                        msg,
+                        None,
+                        &crate::host_adapters::services::services_for(&self.client).bookmark,
+                        &self.handle,
+                        |_| {},
+                    ),
+                    // A project closed in the meantime has no browser left: dropped.
+                    PopupDestination::Project(project_id) => {
+                        self.with_project(project_id, |ws, io| {
+                            browser::update(
+                                &mut ws.browser,
+                                msg,
+                                Some(project_id),
+                                &crate::host_adapters::services::services_for(&io.client).bookmark,
+                                &io.handle,
+                                |_| {},
+                            );
+                        })
+                    }
+                }
+            }
             Message::Noop => {}
             Message::TermScroll(target, delta) => {
                 if target == terminal::TermTarget::Shared {

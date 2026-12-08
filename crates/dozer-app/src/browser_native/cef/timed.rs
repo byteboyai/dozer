@@ -801,7 +801,8 @@ impl CefBackend {
         {
             Some(WAIT_POLL_INTERVAL / 2)
         } else {
-            None
+            // Nothing in flight: still wake to hide idle background pages.
+            self.background_render_wake()
         }
     }
 
