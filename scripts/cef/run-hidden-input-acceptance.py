@@ -105,6 +105,9 @@ def scenario(env, base):
                                           "timeout_ms": 5000})
     check("animation_frame_runs", body.get("status") == "completed", f"status={body.get('status')} {took}s")
     act("scroll", "browser_v2_scroll", {"y": 400}, "y=400")
+    body, _ = call("browser_v2_screenshot", {})
+    refused = "target_unavailable" in json.dumps(body)
+    check("hidden_capture_still_refused", refused, json.dumps(body)[:200])
 
 
 def main():
