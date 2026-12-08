@@ -101,13 +101,8 @@ pub fn content_pane_bounds_for(
                 if state.browser_bookmarks_open {
                     let pair_w = pair_content_width(avail_w);
                     let bookmarks = bookmarks_width(pair_w, state.dims.browser_bookmarks_width);
-                    let content_x = if mirrored {
-                        avail_w - pair_w + bookmarks
-                    } else {
-                        0.0
-                    };
                     let w = (pair_w - bookmarks - 16.0).max(0.0);
-                    (x0 + content_x + 8.0, y, w, h)
+                    (x0 + 8.0, y, w, h)
                 } else {
                     (x0 + 8.0, y, (avail_w - 16.0).max(0.0), h)
                 }
@@ -222,16 +217,11 @@ pub fn content_pane_bounds_for(
                 Side::Right => right_zone_width(window_width, state),
             };
             let (x, w) = if state.browser_bookmarks_open {
-                // 与 `browser::view` 一致:默认网页在前、收藏夹固定宽在后,镜像时对调。
+                // 与 `browser::view` 一致:网页在前、收藏夹固定宽在后,放哪一栏都一样。
                 // 两栏总宽要扣掉中间分隔线,否则 webview 右边界会戳出内容列。
                 let pair_w = pair_content_width(zone_raw_w);
                 let bookmarks = bookmarks_width(pair_w, state.dims.browser_bookmarks_width);
-                let content_x = if mirrored {
-                    zone_raw_w - pair_w + bookmarks
-                } else {
-                    0.0
-                };
-                let x = zone_x0 + content_x + 8.0 + m.left;
+                let x = zone_x0 + 8.0 + m.left;
                 let w = (pair_w - bookmarks - 16.0 - m.left - m.right).max(0.0);
                 (x, w)
             } else {
@@ -1385,14 +1375,9 @@ mod tests {
         assert_eq!(h_open, h_closed);
     }
 
-    /// Stage 4b 审阅后修复:`Web` 被拖到非默认栏(镜像态)且收藏夹展开时,
-    /// iced 实际渲染顺序反过来(收藏夹先、内容后,见 `browser.rs::view`
-    /// 的 `if mirror { row![bookmarks, divider, content] }`)——webview 的
-    /// `x` 必须跟着挪到收藏夹之后,不能再固定在 zone 左边界;宽度也必须
-    /// 用 `pair_content_width` 扣过分隔线的宽度,否则和 iced 的
-    /// `FillPortion` 实际布局对不上。
+    /// 浏览器面板不随所在栏镜像:收藏夹恒在网页右侧,所以网页从区左边界开始。
     #[test]
-    fn content_pane_bounds_web_view_mirrored_bookmarks_content_follows_render_order() {
+    fn web_bookmarks_stay_right_of_the_page_in_the_right_column() {
         let mut state = ShellState {
             browser_bookmarks_open: true,
             browser_find_extra_px: 0.0,
@@ -1408,27 +1393,12 @@ mod tests {
 
         let window_width = 1600.0;
         let (x, _, w, _) = content_pane_bounds_for(Side::Right, window_width, 900.0, &state);
-        let (zone_x0, zone_w) = pair_x0_and_width(Side::Right, window_width, &state);
-        let raw_zone_w = right_zone_width(window_width, &state);
-
-        // 镜像态下 content 是 pair 里第二个元素(收藏夹先),x 应该落在
-        // 收藏夹列 + 分隔线之后,不是 zone 左边界。
-        assert!(
-            x > zone_x0 + 8.0,
-            "镜像态 content 在收藏夹之后,x 应该比 zone 左边界更靠右: x={x} zone_x0={zone_x0}"
-        );
-        // 宽度按扣过分隔线的 pair 宽分配,不能用裸 zone 宽——否则右边界会
-        // 戳出 iced 实际渲染的内容列。content 列右边界(相对 zone_x0)按
-        // 构造应恰好等于裸区宽(list_w + divider + content_w = raw_zone_w),
-        // 即 webview 右边界不应超出这一侧面板区的实际右边界。
-        assert!(
-            zone_w < raw_zone_w,
-            "pair_x0_and_width 返回的应是扣过分隔线的宽度,测试前提不成立"
-        );
-        assert!(
-            x + w <= zone_x0 + raw_zone_w + 0.5,
-            "webview 右边界不应超出这一侧面板区的实际右边界: x={x} w={w} zone_x0={zone_x0} raw_zone_w={raw_zone_w}"
-        );
+        let mut closed = state.clone();
+        closed.browser_bookmarks_open = false;
+        let (x_closed, _, w_closed, _) =
+            content_pane_bounds_for(Side::Right, window_width, 900.0, &closed);
+        assert_eq!(x, x_closed, "收藏夹在右侧,打开它不移动网页左边界");
+        assert!(w < w_closed);
     }
 
     #[test]

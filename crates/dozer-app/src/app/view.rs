@@ -872,7 +872,8 @@ pub(crate) fn panel_body<'a>(
             app.browser_bookmarks_width(),
             Length::Fill,
             zone_pane_border(zone, ac),
-            app.panel_mirrored(PanelKind::Web),
+            // 浏览器不镜像:收藏夹恒在网页右侧。
+            false,
         )
         .map(Message::Browser),
         PanelKind::Agent => {
