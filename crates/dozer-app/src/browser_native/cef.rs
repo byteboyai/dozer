@@ -8046,6 +8046,11 @@ fn is_find_chord(chars: &str, command: bool, others: bool) -> bool {
     command && !others && chars.eq_ignore_ascii_case("f")
 }
 
+/// ⌘Q, and nothing else held.
+fn is_quit_chord(chars: &str, command: bool, others: bool) -> bool {
+    command && !others && chars.eq_ignore_ascii_case("q")
+}
+
 /// Install an AppKit local monitor that records real user input inside the
 /// visible CEF views. CDP/provider input never passes through this monitor.
 ///
@@ -8154,11 +8159,15 @@ fn install_event_monitor(
                     .charactersIgnoringModifiers()
                     .map(|chars| chars.to_string())
                     .unwrap_or_default();
-                if is_find_chord(
-                    &chars,
-                    flags.contains(NSEventModifierFlags::Command),
-                    others,
-                ) {
+                let command = flags.contains(NSEventModifierFlags::Command);
+                // A page sees a key before the menu does, and a hung renderer never
+                // hands it back: take focus away so Quit reaches the menu.
+                if is_quit_chord(&chars, command, others) {
+                    let view = &*(handle as *const NSView);
+                    window.makeFirstResponder(view.superview().as_deref().map(|v| &**v));
+                    return raw;
+                }
+                if is_find_chord(&chars, command, others) {
                     // The find field is the app's own: it needs the keyboard back.
                     let view = &*(handle as *const NSView);
                     window.makeFirstResponder(view.superview().as_deref().map(|v| &**v));
@@ -9432,6 +9441,10 @@ mod tests {
     #[test]
     fn only_a_plain_command_f_opens_the_find_bar() {
         use super::is_find_chord;
+        use super::is_quit_chord;
+        assert!(is_quit_chord("q", true, false));
+        assert!(!is_quit_chord("q", false, false), "typing q in the page");
+        assert!(!is_quit_chord("q", true, true), "⌃⌘Q locks the screen");
         assert!(is_find_chord("f", true, false));
         assert!(is_find_chord("F", true, false), "caps lock");
         assert!(!is_find_chord("f", false, false), "typing f in the page");
