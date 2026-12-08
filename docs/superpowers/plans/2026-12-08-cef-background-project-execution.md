@@ -91,6 +91,21 @@
 - [ ] **Step 4:** 两套 feature 测试与 clippy 通过。
 - [ ] **Step 5: Commit** `fix(browser): open a page's popup in its own project`
 
+### Task 3b: 按需让后台页面保持渲染（用户 2026-12-08 选定）
+
+**Files:** Modify `cef.rs`（`run_v2`、`sync`、`hide_all`、`poll`、`cef_timed_poll_interval`）；Test 同文件
+
+**Interfaces:**
+- Produces: `struct BackgroundRender`，`touch(key, until: Instant)`（只延后不提前）、`is_active(key, now) -> bool`、
+  `take_expired(now) -> Vec<TargetKey>`、`next_expiry() -> Option<Instant>`、`forget(key)`。
+- 空闲时长常量 `BACKGROUND_RENDER_IDLE = 30s`；`until = 请求截止时间 + BACKGROUND_RENDER_IDLE`。
+- 页面呈现三态：可见 / 后台渲染（原生视图不隐藏、移到窗口外、`set_hidden(false)`）/ 隐藏。
+
+- [ ] **Step 1: 失败测试** `background_render_lasts_until_idle_and_is_never_shortened`、`expired_pages_are_returned_once`。
+- [ ] **Step 2:** 实现；移到窗口外前，若窗口的 first responder 在该视图内，交还给父视图（按键不得进看不见的页面）。
+- [ ] **Step 3:** 探针脚本改为期望 12 项全过（`observe` 前页面为 hidden，操作后为 visible），打包运行。
+- [ ] **Step 4: Commit** `feat(browser): render a background page while an agent is using it`
+
 ### Task 4: 实机验收与收口
 
 **Files:** Modify 验收记录、`docs/user_guide/browser-use.md`、`2026-12-08-cef-remaining.md`
