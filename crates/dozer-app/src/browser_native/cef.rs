@@ -619,6 +619,33 @@ struct PendingV2Ax {
     deadline: Instant,
 }
 
+/// Drop the native observations waiting on `key`, returning the DevTools id to
+/// cancel and the failure to report for each.
+fn end_native_observations(
+    pending: &mut HashMap<i32, PendingNativeObserve>,
+    key: TargetKey,
+) -> Vec<(i32, browser_use::v2::BrowserResultV2)> {
+    let ids: Vec<i32> = pending
+        .iter()
+        .filter(|(_, pending)| pending.key == key)
+        .map(|(id, _)| *id)
+        .collect();
+    ids.into_iter()
+        .filter_map(|id| pending.remove(&id).map(|pending| (id, pending)))
+        .map(|(id, pending)| {
+            let result = browser_use::v2::BrowserResultV2::failure(
+                &pending.request,
+                browser_use::v2::OperationStateV2::Failed,
+                browser_use::v2::BrowserErrorV2::new(
+                    browser_use::v2::ErrorClassV2::TargetUnavailable,
+                    "The tab closed or crashed before the observation completed",
+                ),
+            );
+            (id, result)
+        })
+        .collect()
+}
+
 /// Native v2 observe waiting for its page payload.
 struct PendingNativeObserve {
     request: browser_use::v2::BrowserRequestV2,
@@ -1190,29 +1217,13 @@ impl CefBackend {
                 ));
             }
         }
-        let native_ids: Vec<i32> = self
-            .pending_native
-            .iter()
-            .filter(|(_, pending)| pending.key == key)
-            .map(|(id, _)| *id)
-            .collect();
-        for id in native_ids {
-            if let Some(pending) = self.pending_native.remove(&id) {
-                if let Some(runtime) = &self.runtime {
-                    runtime.cancel_devtools(id);
-                }
-                let result = browser_use::v2::BrowserResultV2::failure(
-                    &pending.request,
-                    browser_use::v2::OperationStateV2::Failed,
-                    browser_use::v2::BrowserErrorV2::new(
-                        browser_use::v2::ErrorClassV2::TargetUnavailable,
-                        "The tab closed or crashed before the observation completed",
-                    ),
-                );
-                let _ = self
-                    .proxy
-                    .send_event(Message::BrowserV2ResultReady(Box::new(result)));
+        for (id, result) in end_native_observations(&mut self.pending_native, key) {
+            if let Some(runtime) = &self.runtime {
+                runtime.cancel_devtools(id);
             }
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserV2ResultReady(Box::new(result)));
         }
         let native_ax_ids: Vec<i32> = self
             .pending_native_ax
@@ -8954,6 +8965,67 @@ mod tests {
             TargetId::new(format!("target-{serial}")).unwrap(),
             TargetGeneration::new(serial),
         )
+    }
+
+    #[test]
+    fn cancelling_a_tab_ends_only_its_native_observations() {
+        use browser_use::v2::*;
+        let pending = |tab: usize, id: &str| {
+            let context = Context {
+                project_id: Some(1),
+                home: false,
+            };
+            let target = TargetRef {
+                target_id: format!("inst:target-{tab}"),
+                generation: 1,
+            };
+            PendingNativeObserve {
+                request: BrowserRequestV2 {
+                    schema_version: SCHEMA_VERSION,
+                    request_id: RequestId::new(id).unwrap(),
+                    scope: Scope::Project {
+                        project: ProjectKey::new("p1").unwrap(),
+                    },
+                    target: Some(target.clone()),
+                    action: ActionV2::Observe {
+                        all_frames: false,
+                        include_shadow_dom: false,
+                        page: None,
+                    },
+                    deadline_ms: browser_use::now_ms() + 1_000,
+                    expected_document: None,
+                    limits: None,
+                },
+                identity: identity(context, tab as u64 + 1),
+                key: TargetKey { context, tab },
+                document_id: "doc-1".into(),
+                snapshot_id: "snap-1".into(),
+                target,
+                deadline: Instant::now(),
+            }
+        };
+        let mut waiting = HashMap::from([(7, pending(0, "closed")), (8, pending(1, "kept"))]);
+        let ended = end_native_observations(
+            &mut waiting,
+            TargetKey {
+                context: Context {
+                    project_id: Some(1),
+                    home: false,
+                },
+                tab: 0,
+            },
+        );
+        assert_eq!(waiting.keys().copied().collect::<Vec<_>>(), vec![8]);
+        let [(devtools_id, result)] = ended.as_slice() else {
+            panic!("expected one ended observation, got {}", ended.len());
+        };
+        assert_eq!(*devtools_id, 7);
+        assert_eq!(result.request_id, RequestId::new("closed").unwrap());
+        assert_eq!(result.status, OperationStateV2::Failed);
+        assert_eq!(
+            result.error.as_ref().unwrap().class,
+            ErrorClassV2::TargetUnavailable
+        );
     }
 
     fn pending_dialog(serial: u64, kind: &str) -> PendingDialog {
