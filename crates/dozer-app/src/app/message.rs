@@ -274,6 +274,13 @@ pub enum Message {
     /// `new_window_req` 分支不知道目标归属哪套浏览器,同 `BrowserTitle` 按
     /// `is_home()` 路由,在其内 `open_url`(总开新 tab,不复用激活 tab)。
     BrowserNewWindow(String),
+    /// CEF 页面的弹出请求:带上页面所属上下文,新页签开在它自己的浏览器里,
+    /// 不是用户正在看的那个(后台项目的页面也会弹窗)。
+    #[cfg(feature = "cef-browser")]
+    BrowserCefNewWindow {
+        context: crate::browser_native::Context,
+        url: String,
+    },
     /// 应用主菜单里的「Find…」(⌘F)被触发(菜单项只在浏览器的 webview 有焦点时启用):打开浏览器查找条。
     BrowserFindShortcut,
     /// 项目:切换到最近项目。

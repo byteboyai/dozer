@@ -2692,7 +2692,10 @@ impl CefBackend {
                 let opener = target_ref_for(&self.instance, identity);
                 self.openers
                     .record_request(event_context, &url, opener, Instant::now());
-                let _ = self.proxy.send_event(Message::BrowserNewWindow(url));
+                let _ = self.proxy.send_event(Message::BrowserCefNewWindow {
+                    context: event_context,
+                    url,
+                });
             }
             BrowserEvent::NavigationStarted { url, is_main } => {
                 release_cert_hold(
@@ -6663,6 +6666,20 @@ fn chooser_intercept_params(enabled: bool) -> serde_json::Value {
     }
 }
 
+/// Where a page's popup belongs: the browser that owns the page, not the one on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopupDestination {
+    Home,
+    Project(i64),
+}
+
+pub fn popup_destination(context: Context) -> PopupDestination {
+    match context.project_id {
+        Some(project_id) if !context.home => PopupDestination::Project(project_id),
+        _ => PopupDestination::Home,
+    }
+}
+
 /// Whether requests for `wanted` can be served: it is on screen, or it is a project that
 /// still holds a page from earlier. The global (home) scope must be on screen.
 fn scope_available(
@@ -9205,6 +9222,16 @@ mod tests {
         assert!(!default_tab_flag(tab(0), background, &last, true));
         // On screen, the engine's answer stands.
         assert!(default_tab_flag(tab(0), Some(project(1)), &last, true));
+    }
+
+    #[test]
+    fn popup_goes_to_the_project_that_owns_the_page() {
+        assert_eq!(popup_destination(project(7)), PopupDestination::Project(7));
+        let home = Context {
+            project_id: None,
+            home: true,
+        };
+        assert_eq!(popup_destination(home), PopupDestination::Home);
     }
 
     #[test]
