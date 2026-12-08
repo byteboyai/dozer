@@ -720,6 +720,36 @@ frame 立即 detach」做了网页检索，没有找到任何 CEF/Chromium 说�
 | 点击 `<input type=file>` | 观察是否弹原生选择器，agent 是否被阻塞 | 未测 |
 | 访问自签名 https 页 | chip 显示等待用户；人点「继续访问」后 agent observe 恢复 | 未测 |
 
+## 2026-12-08：P3 硬件接管清单与后台项目路由（人工）
+
+用户在桌面操作，agent 经 dozer MCP `browser_v2_*` 发起请求，目标为本机测试页。被测实例是 `../target` 下的
+0.5.384（2026-12-08 10:22 构建），**不能确认其不含 bytehost 未提交改动**，按证据纪律不能单独作为勾选依据。
+对照日志 `dozer-app.log` 的 `CEF user takeover` 记录。
+
+| 步骤 | 结果 | 说明 |
+|---|---|---|
+| wait 中真实敲键 | **失败** | 焦点在页面输入框，字符进了页面，日志无接管记录，wait 跑满超时 |
+| wait 中真实点击页面 | 通过 | `user_interrupted`；手动拖动方块时同样打断，pointerdown/up 成对 |
+| wait 中触控板滚动 | 通过 | `user_interrupted`（惯性滚动会产生一串事件） |
+| drag 中真实输入 | 未测 | 派发不到一秒，手工来不及；沿用合成事件证据 |
+| type 中真实键盘打断 | 未测 | 受上面的键盘缺陷影响，修复后测 |
+| 打断后直接写 | 通过 | `user_interrupted` |
+| 「交还 Agent」后写 | 通过 | 仍要求先 observe；observe 后写成功 |
+| Accessibility / Screen Recording 提示 | 未测 | 本轮没有触发这类操作 |
+| 页面请求定位/通知 | **失败** | 无任何可见提示，页面回调不触发；agent 未被卡住（需 bytehost 权限接口） |
+| 点击 `<input type=file>` | 通过 | 用户点击弹出原生选择器；之后 agent 只读请求正常 |
+| 自签名 https 页 | **失败** | 证书页上写被拒（符合预期）；用户点「继续访问」后 observe 仍不解锁，需点「交还 Agent」 |
+| A07 检查 1：后台项目执行 | **失败** | 用户切到另一项目后，本项目请求立即 `project_unavailable`（`The requested scope is not the active browser context`）。用户确认停在另一项目时界面未跳回、输入未被打断；但请求当即被拒、没有实际执行，**不能**据此认定后台执行不抢焦点 |
+
+缺陷与读代码得到的原因（均未经修复验证）：
+
+1. **键盘接管漏检**：事件监视器按 `UserInputSignal.focus` 归属按键，该值只在宿主调用 `CefBackend::focus` 时设置；
+   用户直接点进网页不会更新。建议改为看窗口 first responder 是否在某个页面视图内。
+2. **证书页继续访问后不解锁**：`cert_hold_applies` 以「就绪页 URL 等于出错 URL」判定仍在拦截页；继续访问加载的
+   正是同一 URL，`cert_holds`/`auth_challenges` 不清，observe 不解锁。
+3. **后台项目不可执行**：`cef.rs` 的 v2 执行入口要求 `self.current == 请求的 context`。与规格 A07「后台项目可执行」
+   不符，属功能缺口而非测试缺口。
+
 ## 2026-12-05：P4 Task 1 — B01 导航历史与 popup 映射（29/29，1 项未测）
 
 **归属判定（计划 Step 1）：能在 dozer 侧完成，不需要改 bytehost。** bytehost v0.4.33 的
@@ -1028,7 +1058,7 @@ full_page 与元素截图；然后持久化：关闭重开 tab、GUI 重启（Cm
 
 | A | 结果 | 证据 | 剩余问题 |
 |---|---|---|---|
-| A01 同窗运行 | ⌛ | 开发路径与 T4 已能同窗运行、SDK/bridge 版本冻结（见上文 T1/T4 记录与 [G2 人工矩阵](2026-12-05-cef-g2-manual-matrix.md)） | IME、焦点、wry 同窗、切项目、表单保活、系统对话框、关闭，**全部要人在桌面前验**（G2）；合成点击进不了 iced，自动化覆盖不到 |
+| A01 同窗运行 | ◐ | 开发路径与 T4 已能同窗运行、SDK/bridge 版本冻结（见上文 T1/T4 记录）；[G2 人工矩阵](2026-12-05-cef-g2-manual-matrix.md)（2026-12-07/08，用户确认）：IME、焦点归属、wry 同窗、resize/缩放、切 tab/切项目保活、弹层与系统对话框、拖拽、三种退出均通过 | 矩阵第 2 项记失败：地址栏内「编辑」菜单撤销为灰色（快捷键可用，用户接受为已知限制）；脚本抢焦点只复测一次、此前失败且无针对性修复；启动时 CEF 初始化重入崩溃观察到一次，未处理；第 5、9a–9c 项的打包版含 bytehost 未提交的本地改动，按证据纪律需用已发布 tag 干净重打包复测 |
 | A02 Digger CEF-free | ◐ | [Digger CEF-free 核验](2026-12-05-cef-digger-cef-free.md)：Digger HEAD `fbfd07f` 依赖图无 cef、app bundle 无 Frameworks/helper/libcef、`cargo test -p digger-desktop` 825/0；Dozer 侧库 `cargo tree` 命中 0；依赖闭包复测见收口门禁记录 | 现在的 CEF-free 是「Digger 钉在迁移前版本」，不是迁移后验证（Digger 重钉 tag 后要重跑）；Digger 行为基线（人工）未测；Digger 已提交的 `Cargo.lock` 过期，`--locked` 会失败 |
 | A03 登录与持久化 | ◐ | 项目 A/B 隔离、tab park/unpark：B12 23/23（mock password store）；真实 Keychain 下 Cookie 跨重启：linked 模式 23/23（2026-12-07，`ee901865`） | 真实登录经 Cmd+Q 丢失的问题已修复并复测保持（2026-12-07，0.5.383，用户确认）；升级后保持有效状态未在真实 Keychain 下验 |
 | A04 观察/输入闭环 | ◐ | P2 真机 103/103：主 frame、同源与深度 2 跨源 `data:` frame、open Shadow DOM、受控表单、键盘、条件等待、drag、修饰键、多选 `<select>` | OOPIF 内元素被 CEF 阻塞（156.0.30，未发现修复记录）；真实站点未验 |
@@ -1044,13 +1074,13 @@ full_page 与元素截图；然后持久化：关闭重开 tab、GUI 重启（Cm
 | Gate | 裁决 | 缺口 |
 |---|---|---|
 | G1 | ✗ 未通过 | 脚本化 Cookie 在外部请求退出下跨重启保留（2026-12-07 linked 23/23）；Cmd+Q 崩溃已修复，真实登录重启后保持（0.5.383，G2 第 10 项通过）；是否据此勾 G1 尚未裁决 |
-| G2 | ✗ 未通过 | 人工矩阵整体未做（IME、Edit、焦点、wry 同窗、保活、退出残留）；CEF 不可用页、scope 徽标、迁移说明条的目视确认 |
+| G2 | ✗ 未通过 | [人工矩阵](2026-12-05-cef-g2-manual-matrix.md)已做完：1、3–8、9a–9c、10 通过，第 2 项失败（地址栏「编辑」菜单撤销灰色，用户接受为已知限制，按清单规则仍不记全部通过）；第 5、9a–9c 项的被测包含 bytehost 未提交改动；CEF 不可用页、scope 徽标、迁移说明条未目视 |
 | G3 | ✗ 未通过 | 要求「B01–B12 与 A03–A07 证据齐全」；B01–B12 都有真机证据但均为部分通过；缺 OOPIF、权限提示、硬件接管、真实站点、检查 1 |
 | G4 | ✗ 未通过 | 按 A18 口径只能到 ad-hoc 候选包；离线启动是采样而非强制断网；不可用页未目视 |
 
 ### 人工项清单（谁在何时做：均为用户，同一次桌面会话）
 
-1. P1：~~跑 `linked` 模式~~（2026-12-07 已过）；逐项执行 G2 人工矩阵（含第 10 项保护页登录）并记录结果；目视确认 CEF 不可用页、scope 徽标、首次迁移说明条。
+1. P1：~~跑 `linked` 模式~~（2026-12-07 已过）、~~执行 G2 人工矩阵~~（2026-12-07/08 已做）；剩目视确认 CEF 不可用页、scope 徽标与清除、首次迁移说明条（[会话清单](2026-12-06-cef-p1-manual-session-checklist.md) 2.1–2.8），以及用已发布 bytehost tag 干净重打包复测第 5、9a–9c 项。
 2. P3：硬件接管清单（真实键盘/触控板），A07 检查 1（后台项目路由）。
 3. P4：真实站点清单、真人登录；然后做 P4 任务 6 的 G3 裁决。
 4. P6：Digger 行为基线（`2026-12-05-cef-digger-cef-free.md` 的 Step 5 表）。

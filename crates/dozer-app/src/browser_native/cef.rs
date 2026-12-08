@@ -953,13 +953,33 @@ fn cert_hold_applies(held_url: Option<&String>, ready_url: &str) -> bool {
     held_url.is_some_and(|held| held == ready_url)
 }
 
+/// A new main-frame navigation means the certificate interstitial was left: the person
+/// chose "Proceed" (which loads the very URL that failed, so comparing URLs cannot tell)
+/// or went elsewhere. If the page fails the same way again, the failure re-arms the hold.
+fn release_cert_hold(
+    holds: &mut HashMap<TargetKey, String>,
+    challenges: &mut HashMap<TargetKey, String>,
+    key: TargetKey,
+    url: &str,
+    is_main: bool,
+) {
+    if !is_main || url.starts_with("chrome-error:") || holds.remove(&key).is_none() {
+        return;
+    }
+    if challenges
+        .get(&key)
+        .is_some_and(|reason| reason == "certificate_error")
+    {
+        challenges.remove(&key);
+    }
+}
+
 /// Real user input observed by the AppKit event monitor. Provider input via
 /// CDP never becomes an NSEvent, so agent events cannot bump these counters.
 #[derive(Default)]
 struct UserInputSignal {
     parent: usize,
     views: Vec<(usize, TargetKey)>,
-    focus: Option<TargetKey>,
     seq: HashMap<TargetKey, u64>,
 }
 
@@ -1751,10 +1771,6 @@ impl CefBackend {
             let _ = runtime.set_hidden(identity, !visible);
             if !visible && self.visible.remove(key) {
                 let _ = runtime.set_focus(identity, false);
-                let mut signal = self.user_input.lock().unwrap();
-                if signal.focus == Some(*key) {
-                    signal.focus = None;
-                }
             } else if visible {
                 self.visible.insert(*key);
             }
@@ -2675,6 +2691,13 @@ impl CefBackend {
                 let _ = self.proxy.send_event(Message::BrowserNewWindow(url));
             }
             BrowserEvent::NavigationStarted { url, is_main } => {
+                release_cert_hold(
+                    &mut self.cert_holds,
+                    &mut self.auth_challenges,
+                    key,
+                    &url,
+                    is_main,
+                );
                 dozer_core::log_info!(
                     super::LOG,
                     "CEF navigation started: tab={tab} main={is_main} url={url}"
@@ -2919,11 +2942,7 @@ impl CefBackend {
         let Some(identity) = self.targets.get(&TargetKey { context, tab }) else {
             return false;
         };
-        let ok = runtime.set_focus(identity, true).is_ok();
-        if ok {
-            self.user_input.lock().unwrap().focus = Some(TargetKey { context, tab });
-        }
-        ok
+        runtime.set_focus(identity, true).is_ok()
     }
 
     fn start_auth_probe(&mut self, key: TargetKey, identity: &TargetIdentity) {
@@ -7874,13 +7893,14 @@ fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMon
                 return raw;
             };
             let window_ptr = Retained::as_ptr(&window) as usize;
-            let (views, focus) = {
-                let signal = signal.lock().unwrap();
-                (signal.views.clone(), signal.focus)
-            };
-            let key = if is_key {
-                focus
-            } else {
+            let views = signal.lock().unwrap().views.clone();
+            // Keys go wherever AppKit's first responder is. Asking for it also covers
+            // the person clicking straight into a page, which the host never hears of.
+            let responder = is_key
+                .then(|| window.firstResponder())
+                .flatten()
+                .and_then(|responder| responder.downcast::<NSView>().ok());
+            let key = {
                 let point = event.locationInWindow();
                 views.into_iter().find_map(|(handle, key)| {
                     if handle == 0 {
@@ -7892,6 +7912,12 @@ fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMon
                     }
                     if view.window().map(|w| Retained::as_ptr(&w) as usize) != Some(window_ptr) {
                         return None;
+                    }
+                    if is_key {
+                        return responder
+                            .as_ref()
+                            .is_some_and(|responder| responder.isDescendantOf(view))
+                            .then_some(key);
                     }
                     let point = view.convertPoint_fromView(point, None);
                     let bounds = view.bounds();
@@ -9423,6 +9449,39 @@ mod tests {
         tracker.observed();
         assert_eq!(tracker.state(), browser_use::takeover::TakeoverState::Idle);
         assert!(tracker.can_write().is_ok());
+    }
+
+    #[test]
+    fn leaving_the_certificate_interstitial_releases_the_hold_even_for_the_same_url() {
+        let key = TargetKey {
+            context: Context {
+                project_id: Some(1),
+                home: false,
+            },
+            tab: 0,
+        };
+        let url = "https://127.0.0.1:4433/";
+        let held = || {
+            (
+                HashMap::from([(key, url.to_owned())]),
+                HashMap::from([(key, "certificate_error".to_owned())]),
+            )
+        };
+        // The interstitial itself and subframes leave the hold in place.
+        for (nav_url, is_main) in [("chrome-error://chromewebdata/", true), (url, false)] {
+            let (mut holds, mut challenges) = held();
+            release_cert_hold(&mut holds, &mut challenges, key, nav_url, is_main);
+            assert!(holds.contains_key(&key) && challenges.contains_key(&key));
+        }
+        // "Proceed" loads the very URL that failed.
+        let (mut holds, mut challenges) = held();
+        release_cert_hold(&mut holds, &mut challenges, key, url, true);
+        assert!(holds.is_empty() && challenges.is_empty());
+        // A login challenge that has nothing to do with certificates stays.
+        let mut holds = HashMap::new();
+        let mut challenges = HashMap::from([(key, "password".to_owned())]);
+        release_cert_hold(&mut holds, &mut challenges, key, url, true);
+        assert!(challenges.contains_key(&key));
     }
 
     #[test]
