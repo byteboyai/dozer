@@ -93,8 +93,10 @@ def scenario(env, base):
         check(label, body.get("status") == "completed" and expect in text,
               f"status={body.get('status')} error={(body.get('error') or {}).get('class')} {took}s page={line}")
 
-    check("observe_hidden_page", "vis=hidden" in page_text(), page_text()[:200])
-    act("click", "browser_v2_click", {"css": "#b"}, "clicks=1")
+    check("observe_hidden_page", "marker-hidden" in page_text(), page_text()[:200])
+    # The first request starts rendering the page off screen, so it reports itself visible.
+    act("click", "browser_v2_click", {"css": "#b"}, "vis=visible")
+    act("click_counted", "browser_v2_hover", {"css": "#b"}, "clicks=1")
     act("fill", "browser_v2_fill", {"css": "#f", "text": "filled"}, "f=filled")
     act("type", "browser_v2_type", {"css": "#t", "text": "typed"}, "t=typed")
     act("press_key", "browser_v2_press_key", {"css": "#k", "keys": "x"}, "keys=x")

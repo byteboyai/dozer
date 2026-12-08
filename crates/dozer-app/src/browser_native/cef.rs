@@ -1080,6 +1080,7 @@ pub struct CefBackend {
     visible: HashSet<TargetKey>,
     /// The tab each context showed last, for requests that name no target.
     last_active: HashMap<Context, usize>,
+    background: BackgroundRender,
     /// Which tab opened which popup tab (`target=_blank` / `window.open`).
     openers: opener::OpenerTracker,
     /// Tabs whose renderer process died (see `crash.rs`).
@@ -1098,6 +1099,7 @@ impl CefBackend {
             self.takeover.remove(&key);
             self.auth_challenges.remove(&key);
             self.cert_holds.remove(&key);
+            self.background.forget(&key);
             self.detach_surface(&key);
         }
     }
@@ -1578,6 +1580,7 @@ impl CefBackend {
             crashed: crash::CrashTracker::default(),
             visible: HashSet::new(),
             last_active: HashMap::new(),
+            background: BackgroundRender::default(),
         }
     }
 
@@ -1771,7 +1774,8 @@ impl CefBackend {
                     self.detached.contains(identity.target.as_str())
                 );
             }
-            let _ = runtime.set_hidden(identity, !visible);
+            let rendering = !visible && self.background.is_active(key, Instant::now());
+            let _ = runtime.set_hidden(identity, !visible && !rendering);
             if !visible && self.visible.remove(key) {
                 let _ = runtime.set_focus(identity, false);
             } else if visible {
@@ -1779,9 +1783,13 @@ impl CefBackend {
                 self.last_active.insert(key.context, key.tab);
             }
             if let Ok(handle) = runtime.view_handle(&identity.target) {
-                set_view_visible(handle, visible);
-                if visible {
-                    set_view_frame(handle, rect, self.window_height);
+                if rendering {
+                    set_view_offscreen(handle, rect, self.window_height);
+                } else {
+                    set_view_visible(handle, visible);
+                    if visible {
+                        set_view_frame(handle, rect, self.window_height);
+                    }
                 }
             }
         }
@@ -1892,7 +1900,61 @@ impl CefBackend {
         Ok(())
     }
 
+    /// Keep the hidden page a request is about rendering until it has been idle.
+    fn render_in_background(&mut self, request: &browser_use::v2::BrowserRequestV2) {
+        // A capture of a hidden page is refused either way.
+        if matches!(request.action, browser_use::v2::ActionV2::Screenshot { .. }) {
+            return;
+        }
+        let Ok((key, identity, _)) = self.resolve_native_target(request, "acting") else {
+            return;
+        };
+        if self.visible.contains(&key) {
+            return;
+        }
+        let budget = request.deadline_ms.saturating_sub(browser_use::now_ms());
+        self.background.touch(
+            key,
+            Instant::now() + Duration::from_millis(budget) + BACKGROUND_RENDER_IDLE,
+        );
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let _ = runtime.set_hidden(&identity, false);
+        if let Ok(handle) = runtime.view_handle(&identity.target) {
+            set_view_offscreen(handle, self.last_rect, self.window_height);
+        }
+    }
+
+    /// Hide the background pages nobody has used for a while.
+    fn expire_background_render(&mut self) {
+        let expired = self.background.take_expired(Instant::now());
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        for key in expired {
+            if self.visible.contains(&key) {
+                continue;
+            }
+            let Some(identity) = self.targets.get(&key) else {
+                continue;
+            };
+            let _ = runtime.set_hidden(identity, true);
+            if let Ok(handle) = runtime.view_handle(&identity.target) {
+                set_view_visible(handle, false);
+            }
+        }
+    }
+
+    /// How long until a background page is due to be hidden again.
+    fn background_render_wake(&self) -> Option<Duration> {
+        self.background
+            .next_expiry()
+            .map(|at| at.saturating_duration_since(Instant::now()))
+    }
+
     pub fn poll(&mut self) {
+        self.expire_background_render();
         self.drain_user_input();
         self.update_chooser_interception();
         let (events, results, devtools_events) = {
@@ -4245,6 +4307,7 @@ impl CefBackend {
                 finished_at_ms: Some(browser_use::now_ms()),
             });
         }
+        self.render_in_background(request);
         match &request.action {
             ActionV2::Upload { target, files } => {
                 return self.start_native_upload(request, target, files);
@@ -6587,11 +6650,16 @@ impl CefBackend {
         self.current = None;
         self.visible.clear();
         if let Some(runtime) = self.runtime.as_ref() {
-            for identity in self.targets.values() {
+            for (key, identity) in &self.targets {
+                let rendering = self.background.is_active(key, Instant::now());
                 let _ = runtime.set_focus(identity, false);
-                let _ = runtime.set_hidden(identity, true);
+                let _ = runtime.set_hidden(identity, !rendering);
                 if let Ok(handle) = runtime.view_handle(&identity.target) {
-                    set_view_visible(handle, false);
+                    if rendering {
+                        set_view_offscreen(handle, self.last_rect, self.window_height);
+                    } else {
+                        set_view_visible(handle, false);
+                    }
                 }
             }
         }
@@ -6663,6 +6731,48 @@ fn chooser_intercept_params(enabled: bool) -> serde_json::Value {
         serde_json::json!({"enabled": true, "cancel": true})
     } else {
         serde_json::json!({"enabled": false})
+    }
+}
+
+/// How long a background page keeps rendering after the agent's last request on it.
+const BACKGROUND_RENDER_IDLE: Duration = Duration::from_secs(30);
+
+/// Hidden pages an agent is using. A hidden page runs no animation frames and drops wheel
+/// input, so while one is in use it is kept rendering off screen instead.
+#[derive(Default)]
+struct BackgroundRender {
+    until: HashMap<TargetKey, Instant>,
+}
+
+impl BackgroundRender {
+    fn touch(&mut self, key: TargetKey, until: Instant) {
+        let slot = self.until.entry(key).or_insert(until);
+        *slot = (*slot).max(until);
+    }
+
+    fn is_active(&self, key: &TargetKey, now: Instant) -> bool {
+        self.until.get(key).is_some_and(|until| now < *until)
+    }
+
+    fn take_expired(&mut self, now: Instant) -> Vec<TargetKey> {
+        let expired: Vec<_> = self
+            .until
+            .iter()
+            .filter(|(_, until)| now >= **until)
+            .map(|(key, _)| *key)
+            .collect();
+        for key in &expired {
+            self.until.remove(key);
+        }
+        expired
+    }
+
+    fn next_expiry(&self) -> Option<Instant> {
+        self.until.values().min().copied()
+    }
+
+    fn forget(&mut self, key: &TargetKey) {
+        self.until.remove(key);
     }
 }
 
@@ -7994,6 +8104,42 @@ fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMon
     unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) }
 }
 
+/// Render a page without showing it: the view stays un-hidden but sits outside the window.
+/// Keys must never reach a page the person cannot see, so focus is handed back first.
+#[cfg(target_os = "macos")]
+fn set_view_offscreen(handle: usize, rect: (f32, f32, f32, f32), window_height: f32) {
+    use objc2_app_kit::NSView;
+    if handle == 0 {
+        return;
+    }
+    unsafe {
+        let view = &*(handle as *const NSView);
+        if let Some(window) = view.window() {
+            let holds_focus = window
+                .firstResponder()
+                .and_then(|responder| responder.downcast::<NSView>().ok())
+                .is_some_and(|responder| responder.isDescendantOf(view));
+            if holds_focus {
+                window.makeFirstResponder(view.superview().as_deref().map(|parent| &**parent));
+            }
+        }
+    }
+    let (width, height) = if rect.2 > 0.0 && rect.3 > 0.0 {
+        (rect.2, rect.3)
+    } else {
+        (1280.0, 800.0)
+    };
+    set_view_visible(handle, true);
+    set_view_frame(
+        handle,
+        (-width - 10_000.0, 0.0, width, height),
+        window_height,
+    );
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_view_offscreen(_handle: usize, _rect: (f32, f32, f32, f32), _window_height: f32) {}
+
 #[cfg(target_os = "macos")]
 fn set_view_visible(handle: usize, visible: bool) {
     use objc2_app_kit::NSView;
@@ -9232,6 +9378,43 @@ mod tests {
             home: true,
         };
         assert_eq!(popup_destination(home), PopupDestination::Home);
+    }
+
+    #[test]
+    fn background_render_lasts_until_idle_and_is_never_shortened() {
+        let key = TargetKey {
+            context: project(1),
+            tab: 0,
+        };
+        let now = Instant::now();
+        let at = |secs| now + Duration::from_secs(secs);
+        let mut render = BackgroundRender::default();
+        assert!(!render.is_active(&key, now));
+        render.touch(key, at(60));
+        // A shorter request that arrives later must not cut a longer one off.
+        render.touch(key, at(10));
+        assert!(render.is_active(&key, at(59)));
+        assert!(!render.is_active(&key, at(60)));
+        assert_eq!(render.next_expiry(), Some(at(60)));
+    }
+
+    #[test]
+    fn expired_pages_are_returned_once() {
+        let tab = |tab| TargetKey {
+            context: project(1),
+            tab,
+        };
+        let now = Instant::now();
+        let mut render = BackgroundRender::default();
+        render.touch(tab(0), now + Duration::from_secs(1));
+        render.touch(tab(1), now + Duration::from_secs(100));
+        assert_eq!(
+            render.take_expired(now + Duration::from_secs(2)),
+            vec![tab(0)]
+        );
+        assert!(render.take_expired(now + Duration::from_secs(2)).is_empty());
+        render.forget(&tab(1));
+        assert_eq!(render.next_expiry(), None);
     }
 
     #[test]
