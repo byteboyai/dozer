@@ -45,6 +45,7 @@ k.onkeydown=e=>{keys+=e.key;show()};
 src.onpointerdown=()=>{down=true};
 document.addEventListener('pointerup',e=>{if(down){drag=e.target.id||'other';down=false;show()}},true);
 addEventListener('scroll',show);
+document.addEventListener('visibilitychange',show);
 later.onclick=()=>{requestAnimationFrame(()=>{raf.textContent='raf-done'});setTimeout(()=>{timer.textContent='timer-done'},500)};
 show();
 </script>"""
