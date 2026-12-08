@@ -883,6 +883,8 @@ mod tests {
             "extensions::browser::CaptureFindFocus",
             "app.set_browser_find_focused(",
             "|| app.browser_find_focused()",
+            // 浏览器放在右栏时地址栏同样要查焦点。
+            "matches!(app.right_view(), crate::app::PanelKind::Web)",
         ] {
             assert!(prod.contains(required), "window_events.rs 缺少 {required}");
         }

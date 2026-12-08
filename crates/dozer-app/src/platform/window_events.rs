@@ -4716,6 +4716,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                             // 写回 app 要等 `interface` 释放借用之后。
                             let browser_addr_focused =
                                 if matches!(app.left_view(), crate::app::PanelKind::Web)
+                                    || matches!(app.right_view(), crate::app::PanelKind::Web)
                                     || app.is_home()
                                 {
                                     crate::runtime::run_operate(
