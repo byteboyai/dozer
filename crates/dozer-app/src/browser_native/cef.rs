@@ -3105,7 +3105,10 @@ impl CefBackend {
         }
         #[cfg(target_os = "macos")]
         {
-            self.monitor = install_event_monitor(Arc::clone(&self.user_input));
+            let proxy = self.proxy.clone();
+            self.monitor = install_event_monitor(Arc::clone(&self.user_input), move || {
+                let _ = proxy.send_event(Message::BrowserFindShortcut);
+            });
         }
     }
 
@@ -8037,14 +8040,26 @@ fn apply_takeover<R>(
     result
 }
 
+/// ⌘F, and nothing else held: the find bar's chord inside a page. `others` is Control,
+/// Option or Shift.
+fn is_find_chord(chars: &str, command: bool, others: bool) -> bool {
+    command && !others && chars.eq_ignore_ascii_case("f")
+}
+
 /// Install an AppKit local monitor that records real user input inside the
 /// visible CEF views. CDP/provider input never passes through this monitor.
+///
+/// It also takes ⌘F from a focused page: the Edit menu's Find… only enables itself for
+/// the WebKit pool's views, so without this nothing opens the find bar over CEF.
 #[cfg(target_os = "macos")]
-fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMonitor> {
+fn install_event_monitor(
+    signal: Arc<Mutex<UserInputSignal>>,
+    on_find: impl Fn() + 'static,
+) -> Option<EventMonitor> {
     use block2::RcBlock;
     use objc2::MainThreadMarker;
     use objc2::rc::Retained;
-    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSView};
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView};
     use std::ptr::NonNull;
 
     MainThreadMarker::new()?;
@@ -8090,6 +8105,7 @@ fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMon
                     }
                 }
             }
+            let mut focused_page = None;
             let key = {
                 let point = event.locationInWindow();
                 views.into_iter().find_map(|(handle, key)| {
@@ -8104,10 +8120,13 @@ fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMon
                         return None;
                     }
                     if is_key {
-                        return responder
+                        let owns = responder
                             .as_ref()
-                            .is_some_and(|responder| responder.isDescendantOf(view))
-                            .then_some(key);
+                            .is_some_and(|responder| responder.isDescendantOf(view));
+                        if owns {
+                            focused_page = Some(handle);
+                        }
+                        return owns.then_some(key);
                     }
                     let point = view.convertPoint_fromView(point, None);
                     let bounds = view.bounds();
@@ -8120,6 +8139,32 @@ fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMon
             };
             if let Some(key) = key {
                 *signal.lock().unwrap().seq.entry(key).or_insert(0) += 1;
+            }
+            // Only key-down events carry characters; asking a flags event raises.
+            if let Some(handle) = focused_page
+                && kind == NSEventType::KeyDown
+            {
+                let flags = event.modifierFlags();
+                let others = flags.intersects(
+                    NSEventModifierFlags::Control
+                        | NSEventModifierFlags::Option
+                        | NSEventModifierFlags::Shift,
+                );
+                let chars = event
+                    .charactersIgnoringModifiers()
+                    .map(|chars| chars.to_string())
+                    .unwrap_or_default();
+                if is_find_chord(
+                    &chars,
+                    flags.contains(NSEventModifierFlags::Command),
+                    others,
+                ) {
+                    // The find field is the app's own: it needs the keyboard back.
+                    let view = &*(handle as *const NSView);
+                    window.makeFirstResponder(view.superview().as_deref().map(|v| &**v));
+                    on_find();
+                    return std::ptr::null_mut();
+                }
             }
         }
         raw
@@ -9382,6 +9427,16 @@ mod tests {
         let targets = HashMap::from([(key, identity(home, 1))]);
         assert!(!scope_available(&targets, Some(project(1)), home));
         assert!(scope_available(&targets, Some(home), home));
+    }
+
+    #[test]
+    fn only_a_plain_command_f_opens_the_find_bar() {
+        use super::is_find_chord;
+        assert!(is_find_chord("f", true, false));
+        assert!(is_find_chord("F", true, false), "caps lock");
+        assert!(!is_find_chord("f", false, false), "typing f in the page");
+        assert!(!is_find_chord("f", true, true), "⌃⌘F is full screen");
+        assert!(!is_find_chord("g", true, false));
     }
 
     #[test]
