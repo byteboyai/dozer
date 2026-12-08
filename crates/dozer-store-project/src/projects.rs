@@ -8,6 +8,7 @@ use bytegit::{Repo, WorkspaceKey};
 use dozer_model::ProjectInfo;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension;
+use rusqlite::{Transaction, TransactionBehavior};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -139,24 +140,30 @@ impl ProjectStore {
         .context("建表")?;
         // 迁移：老库没有 `created_ms` 列时补上。既有行的创建时间未知，
         // 回落为它们已知的 `last_active_ms`（都是首次 upsert 时写入的）。
-        let has_col: i64 = conn
+        // 查列与加列必须在同一个写事务里：否则并发打开的两个连接都看到
+        // "没有这列"，后一个 ALTER 报 duplicate column；回填失败也要连同
+        // 加列一起回滚。
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)
+            .context("开始迁移事务")?;
+        let has_col: i64 = tx
             .query_row(
                 "SELECT COUNT(*) FROM pragma_table_info('projects') WHERE name = 'created_ms'",
                 [],
                 |r| r.get(0),
             )
-            .unwrap_or(0);
+            .context("检查 created_ms 列")?;
         if has_col == 0 {
-            conn.execute_batch(
+            tx.execute_batch(
                 "ALTER TABLE projects ADD COLUMN created_ms INTEGER NOT NULL DEFAULT 0",
             )
             .context("加 created_ms 列")?;
-            conn.execute(
+            tx.execute(
                 "UPDATE projects SET created_ms = last_active_ms WHERE created_ms = 0",
                 [],
             )
             .context("迁移 created_ms")?;
         }
+        tx.commit().context("提交迁移事务")?;
         Ok(Self {
             conn: Mutex::new(conn),
             git_time: Arc::new(RealGitTime),
@@ -321,6 +328,28 @@ mod tests {
             } else {
                 Some(0)
             }
+        }
+    }
+
+    #[test]
+    fn concurrent_opens_of_an_unmigrated_db_all_succeed() {
+        let dir = tempfile::tempdir().unwrap();
+        for round in 0..50 {
+            let path = dir.path().join(format!("race-{round}.db"));
+            let barrier = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            barrier.wait();
+                            ProjectStore::new(&path).map(|_| ())
+                        })
+                    })
+                    .collect();
+                for worker in workers {
+                    worker.join().unwrap().unwrap();
+                }
+            });
         }
     }
 
