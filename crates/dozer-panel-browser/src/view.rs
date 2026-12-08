@@ -2,7 +2,7 @@
 //! 经 [`BrowserDisplay`] 由宿主注入;图标按钮直接用 byteui 的统一 `icon_button_entry`。
 //! 文字全部用系统默认字体(不给地址栏等 UI 上等宽代码字体)。
 
-use crate::adapter::{BrowserDisplay, TabView, TextInputTarget};
+use crate::adapter::{BrowserAvailability, BrowserDisplay, TabView, TextInputTarget};
 use crate::find::{find_bar_bottom_pad, find_bar_height_px, find_field_id};
 use crate::i18n::t;
 use crate::state::{
@@ -25,14 +25,6 @@ fn lh<'a>(
     t: iced_widget::text::Text<'a, iced_widget::Theme, iced_renderer::Renderer>,
 ) -> iced_widget::text::Text<'a, iced_widget::Theme, iced_renderer::Renderer> {
     t.line_height(LineHeight::Relative(factor))
-}
-
-/// 配对布局"侧栏:内容"的 `FillPortion` 权重对(与 Dozer `workspace::split_portions`
-/// 同一算法:`FillPortion` 在扣掉中间固定宽的分隔条之后按权重分剩余空间)。
-fn split_portions(split: f32) -> (u16, u16) {
-    let list = (split * 10_000.0).round() as u16;
-    let content = ((1.0 - split) * 10_000.0).round() as u16;
-    (list, content)
 }
 
 /// 地址栏后退/前进/刷新导航按钮。复用统一 icon 按钮规范
@@ -327,7 +319,7 @@ pub fn view<'a>(
     display: &impl BrowserDisplay,
     state: &'a State,
     project_id: Option<i64>,
-    bookmarks_split: f32,
+    bookmarks_width: f32,
     width: Length,
     outer: Border,
     mirror: bool,
@@ -429,20 +421,49 @@ pub fn view<'a>(
     // (弹加入/移出收藏夹菜单)。框高由按钮的方形尺寸撑起,文字垂直居中,
     // 视觉上按钮嵌在地址栏右侧。
     let content_h = byteui::theme::geometry::tab_button_size();
+    let active_tab_id = state
+        .tabs
+        .tabs()
+        .get(state.tabs.active_idx())
+        .map(|tab| tab.id);
+    let agent_state = active_tab_id
+        .map(|id| state.agent_state(id))
+        .unwrap_or_default();
+    let agent_chip: Option<El<'a>> = agent_state.is_active().then(|| {
+        let label = t(agent_state.key(), "Agent", locale);
+        if agent_state == crate::AgentState::Operating {
+            container(text(label).size(12)).padding([2, 6]).into()
+        } else {
+            let label = format!(
+                "{label} · {}",
+                t("agent.resume", "Hand back to Agent", locale)
+            );
+            button(text(label).size(12))
+                .padding([2, 6])
+                .on_press(Message::ResumeAgent)
+                .into()
+        }
+    });
+    let mut addr_items: Vec<El<'a>> = vec![
+        container(addr_input)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_y(iced_widget::core::alignment::Vertical::Center)
+            .align_x(iced_widget::core::alignment::Horizontal::Left)
+            .into(),
+    ];
+    addr_items.extend(agent_chip);
+    addr_items.push(
+        container(star_button(state, project_id, locale))
+            .height(Length::Fill)
+            .align_y(iced_widget::core::alignment::Vertical::Center)
+            .into(),
+    );
     let addr_box = container(
-        row![
-            container(addr_input)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_y(iced_widget::core::alignment::Vertical::Center)
-                .align_x(iced_widget::core::alignment::Horizontal::Left),
-            container(star_button(state, project_id, locale))
-                .height(Length::Fill)
-                .align_y(iced_widget::core::alignment::Vertical::Center),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fixed(content_h))
-        .align_y(iced_widget::core::alignment::Vertical::Center),
+        row(addr_items)
+            .width(Length::Fill)
+            .height(Length::Fixed(content_h))
+            .align_y(iced_widget::core::alignment::Vertical::Center),
     )
     .width(Length::Fill)
     .height(Length::Fixed(content_h + 4.0))
@@ -477,6 +498,7 @@ pub fn view<'a>(
     let addr_row = container(
         container(
             row![
+                scope_badge(display, state, project_id, locale),
                 nav_buttons,
                 addr_box,
                 bookmarks_toggle_button(state, locale),
@@ -536,6 +558,20 @@ pub fn view<'a>(
         content = content.push(find_bar(state, locale, lh_factor));
     }
 
+    if state.migration_notice_visible() {
+        content = content.push(migration_notice_strip(locale, lh_factor));
+    }
+    if state.scope_menu_open() {
+        let scope_name = scope_badge_text(
+            project_id,
+            project_id
+                .and_then(|id| display.project_name(id))
+                .as_deref(),
+            locale,
+        );
+        content = content.push(scope_menu_strip(state, &scope_name, locale, lh_factor));
+    }
+
     if let Some(err) = &state.error {
         content = content.push(lh(
             lh_factor,
@@ -545,7 +581,11 @@ pub fn view<'a>(
         ));
     }
 
-    let body: El<'a> = if state.tabs.tabs().is_empty() {
+    let availability = display.availability();
+    let body: El<'a> = if let Some(unavailable) = unavailable_body(&availability, locale, lh_factor)
+    {
+        unavailable
+    } else if state.tabs.tabs().is_empty() {
         container(lh(
             lh_factor,
             text(t(
@@ -569,12 +609,12 @@ pub fn view<'a>(
     };
 
     content = content.push(if state.bookmarks_open() {
-        let (list_portion, content_portion) = split_portions(1.0 - bookmarks_split);
-        let content_box = container(body).width(Length::FillPortion(content_portion));
+        // 收藏夹固定宽,面板扩缩只改变网页区域。
+        let content_box = container(body).width(Length::Fill);
         let bookmarks_box = bookmarks_panel(
             state,
             project_id,
-            Length::FillPortion(list_portion),
+            Length::Fixed(bookmarks_width),
             locale,
             lh_factor,
         );
@@ -599,6 +639,233 @@ pub fn view<'a>(
             ..container::Style::default()
         })
         .into()
+}
+
+/// scope 徽标文字:`Global` / `Project: <名>`(取不到名字时 `Project: #<id>`,仍是项目徽标)。
+pub(crate) fn scope_badge_text(
+    project_id: Option<i64>,
+    project_name: Option<&str>,
+    locale: &str,
+) -> String {
+    match project_id {
+        None => t("scope.global", "Global", locale),
+        Some(id) => {
+            let name = project_name.map_or_else(|| format!("#{id}"), str::to_owned);
+            crate::i18n::t_args(
+                "scope.project",
+                "Project: {name}",
+                locale,
+                &[("name", &name)],
+            )
+        }
+    }
+}
+
+/// 地址栏左侧的 scope 徽标:点击展开 / 收起菜单条(清理本范围站点数据、登录不共享的说明)。
+fn scope_badge<'a>(
+    display: &impl BrowserDisplay,
+    state: &State,
+    project_id: Option<i64>,
+    locale: &str,
+) -> El<'a> {
+    let label = scope_badge_text(
+        project_id,
+        project_id
+            .and_then(|id| display.project_name(id))
+            .as_deref(),
+        locale,
+    );
+    let open = state.scope_menu_open();
+    let badge = button(text(label).size(12))
+        .padding([2, 6])
+        .on_press(Message::ScopeMenuToggle)
+        .style(move |_theme: &iced_widget::Theme, status| {
+            let colors = byteui::theme::color::current();
+            let hot = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
+            button::Style {
+                background: None,
+                text_color: if hot { colors.gold } else { colors.dim },
+                border: Border {
+                    color: if hot { colors.gold } else { colors.border },
+                    width: 1.0,
+                    radius: 2.0.into(),
+                },
+                ..button::Style::default()
+            }
+        });
+    container(badge)
+        .height(Length::Fixed(
+            byteui::theme::geometry::tab_button_size() + 4.0,
+        ))
+        .align_y(iced_widget::core::alignment::Vertical::Center)
+        .into()
+}
+
+/// 一次性「浏览器已升级」说明条(单行,固定高度,网页几何让出同样高度)。
+fn migration_notice_strip<'a>(locale: &str, lh_factor: f32) -> El<'a> {
+    let colors = byteui::theme::color::current();
+    let message = lh(
+        lh_factor,
+        text(t(
+            "migration.notice",
+            "The browser has been upgraded: you need to sign in to websites again. Your old data was not deleted.",
+            locale,
+        ))
+        .size(byteui::theme::font::body())
+        .color(colors.cream),
+    );
+    let ack = button(text(t("migration.dismiss", "Got it", locale)).size(12))
+        .padding([2, 8])
+        .on_press(Message::DismissMigrationNotice);
+    strip_row(row![container(message).width(Length::Fill).clip(true), ack])
+}
+
+/// scope 菜单条:说明 + 「清除此范围的站点数据」;点了以后同一行换成二次确认。
+fn scope_menu_strip<'a>(state: &State, scope_name: &str, locale: &str, lh_factor: f32) -> El<'a> {
+    let colors = byteui::theme::color::current();
+    if state.clear_scope_confirming() {
+        let question = crate::i18n::t_args(
+            "scope.clear_confirm",
+            "Clear all cookies and site data of {scope}? You will be signed out of its sites.",
+            locale,
+            &[("scope", scope_name)],
+        );
+        let confirm = button(text(t("scope.clear_confirm_yes", "Clear", locale)).size(12))
+            .padding([2, 8])
+            .on_press(Message::ClearScopeConfirm);
+        let cancel = button(text(t("scope.clear_cancel", "Cancel", locale)).size(12))
+            .padding([2, 8])
+            .on_press(Message::ClearScopeCancel);
+        return strip_row(row![
+            container(lh(
+                lh_factor,
+                text(question)
+                    .size(byteui::theme::font::body())
+                    .color(colors.red),
+            ))
+            .width(Length::Fill)
+            .clip(true),
+            confirm,
+            cancel,
+        ]);
+    }
+    let note = t(
+        "scope.share_note",
+        "Signing in on the home page is not shared with projects automatically.",
+        locale,
+    );
+    let clear = button(text(t("scope.clear", "Clear site data for this scope", locale)).size(12))
+        .padding([2, 8])
+        .on_press(Message::ClearScopeAsk);
+    strip_row(row![
+        container(lh(
+            lh_factor,
+            text(note)
+                .size(byteui::theme::font::body())
+                .color(colors.dim),
+        ))
+        .width(Length::Fill)
+        .clip(true),
+        clear,
+    ])
+}
+
+/// 条带容器:固定行高 + 下留白,与 `scope_strips_extra_px` 同一几何。
+fn strip_row<'a>(
+    items: iced_widget::Row<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
+) -> El<'a> {
+    container(
+        container(
+            items
+                .spacing(8)
+                .align_y(iced_widget::core::alignment::Vertical::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(crate::scope::strip_height_px()))
+        .align_y(iced_widget::core::alignment::Vertical::Center),
+    )
+    .padding(iced_widget::core::padding::bottom(
+        crate::scope::strip_bottom_pad(),
+    ))
+    .into()
+}
+
+/// 「重试」按钮按下时发的消息:不可用且没有重试在途才有;已在重试中返回 `None`(按钮置灰),
+/// 所以一次点击至多发出一条 `RetryEngine`。
+pub(crate) fn retry_press(availability: &BrowserAvailability) -> Option<Message> {
+    match availability {
+        BrowserAvailability::Unavailable {
+            retrying: false, ..
+        } => Some(Message::RetryEngine),
+        _ => None,
+    }
+}
+
+/// 引擎不可用时的内容区:标题 + 原因 + 细节 + 「重试」。`Ready` 返回 `None`。
+/// 占满内容区(不是空白占位),因为不可用时下面根本没有 webview。
+pub(crate) fn unavailable_body<'a>(
+    availability: &BrowserAvailability,
+    locale: &str,
+    lh_factor: f32,
+) -> Option<El<'a>> {
+    let BrowserAvailability::Unavailable {
+        reason_key, detail, ..
+    } = availability
+    else {
+        return None;
+    };
+    let colors = byteui::theme::color::current();
+    let retrying = retry_press(availability).is_none();
+    let button_label = if retrying {
+        t("engine.retrying", "Retrying…", locale)
+    } else {
+        t("engine.retry", "Retry", locale)
+    };
+    let mut retry = button(text(button_label).size(byteui::theme::font::body())).padding([4, 12]);
+    if let Some(message) = retry_press(availability) {
+        retry = retry.on_press(message);
+    }
+    let mut col = column![
+        lh(
+            lh_factor,
+            text(t(
+                "engine.unavailable_title",
+                "The browser engine is unavailable",
+                locale
+            ))
+            .size(byteui::theme::font::subtitle())
+            .color(colors.cream),
+        ),
+        lh(
+            lh_factor,
+            text(t(
+                reason_key,
+                "The browser engine could not be started.",
+                locale
+            ))
+            .size(byteui::theme::font::body())
+            .color(colors.dim),
+        ),
+    ]
+    .spacing(8)
+    .align_x(iced_widget::core::alignment::Horizontal::Center);
+    if !detail.is_empty() {
+        col = col.push(lh(
+            lh_factor,
+            text(detail.clone())
+                .size(byteui::theme::font::body())
+                .color(colors.dim),
+        ));
+    }
+    col = col.push(retry);
+    Some(
+        container(col)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced_widget::core::alignment::Horizontal::Center)
+            .align_y(iced_widget::core::alignment::Vertical::Center)
+            .into(),
+    )
 }
 
 /// 地址栏"收藏夹"展开按钮:切换收藏夹侧栏。图标用 `FolderBookmark`,颜色

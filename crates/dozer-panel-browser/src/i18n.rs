@@ -37,6 +37,11 @@ pub fn t(key: &str, fallback: &str, locale: &str) -> String {
         .text
 }
 
+/// 带具名参数的文案(`{name}` 占位符由解析器替换)。
+pub fn t_args(key: &str, fallback: &str, locale: &str, args: &[(&str, &str)]) -> String {
+    render(&panel_keyed_args(WEB_OWNER, key, fallback, args), locale)
+}
+
 /// 把一条 `dozer.web` 文案按 locale 渲染成字符串(视图里的内联错误提示用)。库里写进
 /// `State.error` 的文案全部属于 `dozer.web`,与宿主总词表里的同一份资源。
 pub fn render(text: &LocalizedText, locale: &str) -> String {

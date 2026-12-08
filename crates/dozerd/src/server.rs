@@ -35,6 +35,20 @@ impl<R: tokio::io::AsyncBufRead + Unpin> FrameReader<R> {
         }
     }
 
+    /// Resolves `true` once the peer closed its end (EOF or a read error) while a request is
+    /// being served. Never consumes a byte: a client that already sent its next request keeps
+    /// it for `next_frame`, and then this never resolves (the peer is obviously still there).
+    async fn peer_hung_up(&mut self) -> bool {
+        use tokio::io::AsyncBufReadExt;
+        if !self.pending.is_empty() {
+            return std::future::pending().await;
+        }
+        match self.reader.fill_buf().await {
+            Ok(available) if !available.is_empty() => std::future::pending().await,
+            _ => true,
+        }
+    }
+
     async fn next_frame(&mut self, max: usize) -> std::io::Result<Option<String>> {
         loop {
             // We append only through the first newline in fill_buf, so a
@@ -420,6 +434,7 @@ struct ConnectionContext {
     preview_contexts: Arc<PreviewContextStore>,
     preview_commands: Arc<crate::preview_commands::PreviewCommandBus>,
     browser_commands: Arc<crate::browser_commands::BrowserCommandBus>,
+    browser_v2: Arc<crate::browser_v2_commands::BrowserV2Bus>,
     ide_bridge: Arc<IdeBridgeRegistry>,
     in_flight: crate::task_poller::InFlight,
     draining: Arc<AtomicBool>,
@@ -528,6 +543,31 @@ pub async fn serve_with_startup(
     let preview_contexts = Arc::new(PreviewContextStore::new());
     let preview_commands = Arc::new(crate::preview_commands::PreviewCommandBus::new());
     let browser_commands = Arc::new(crate::browser_commands::BrowserCommandBus::default());
+    let browser_v2 = Arc::new(crate::browser_v2_commands::BrowserV2Bus::default());
+    {
+        // A GUI crash or a closed project must not leave MCP requests hanging
+        // until their deadline. The GUI polls open projects continuously; a
+        // project not polled for a couple of seconds is no longer addressable.
+        let bus = browser_v2.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                bus.reap(
+                    std::time::Duration::from_secs(2),
+                    std::time::Duration::from_millis(1500),
+                );
+                // Already dispatched work of a vanished GUI: result unknown,
+                // never replayed.
+                let reaped = bus.reap_active(std::time::Duration::from_secs(2));
+                if reaped > 0 {
+                    dozer_core::log_warn!(
+                        LOG,
+                        "browser v2: {reaped} dispatched request(s) failed as unknown_after_dispatch (GUI stopped polling)"
+                    );
+                }
+            }
+        });
+    }
     // 清扫是同步阻塞 IO(遍历目录+读文件),挪到阻塞线程池执行,不卡住
     // 当前 executor 线程——`serve()` 起监听前先等它跑完,保证不会跟紧接着
     // 写的新锁文件产生"锁文件刚写就被当陈旧清掉"的竞态。
@@ -580,6 +620,7 @@ pub async fn serve_with_startup(
         preview_contexts,
         preview_commands,
         browser_commands,
+        browser_v2,
         ide_bridge: ide_bridge.clone(),
         in_flight,
         draining,
@@ -853,6 +894,115 @@ pub fn agent_state_for(event: &str) -> Option<dozer_core::protocol::AgentState> 
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Whether a v2 action can leave no trace on the page.
+///
+/// This decides what an expiry means: a read that timed out is simply `Expired`
+/// and safe to repeat, while a write that was already dispatched must be
+/// reported as `UnknownAfterDispatch` so the caller observes instead of blindly
+/// replaying it. `Screenshot` counts as a read even though a full-page capture
+/// temporarily resizes the widget — the engine restores it, and nothing
+/// observable to the page changes.
+fn is_read_only(action: &dozer_core::browser_use::v2::ActionV2) -> bool {
+    use dozer_core::browser_use::v2::ActionV2;
+    matches!(
+        action,
+        ActionV2::Observe { .. }
+            | ActionV2::TabList
+            | ActionV2::Screenshot { .. }
+            | ActionV2::Wait { .. }
+    )
+}
+
+async fn run_browser_v2_request(
+    bus: std::sync::Arc<crate::browser_v2_commands::BrowserV2Bus>,
+    request: dozer_core::browser_use::v2::BrowserRequestV2,
+) -> Reply {
+    use dozer_core::browser_use::v2::{
+        BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2, Scope,
+    };
+    let now = dozer_core::browser_use::now_ms();
+    if let Err(error) = request.validate(now) {
+        return Reply::BrowserV2Result {
+            result: Box::new(BrowserResultV2::failure(
+                &request,
+                OperationStateV2::Failed,
+                error,
+            )),
+        };
+    }
+    let project_id = match &request.scope {
+        Scope::Project { project } => project
+            .as_str()
+            .strip_prefix('p')
+            .and_then(|id| id.parse::<i64>().ok()),
+        Scope::Global => None,
+    };
+    let Some(project_id) = project_id else {
+        return Reply::BrowserV2Result {
+            result: Box::new(BrowserResultV2::failure(
+                &request,
+                OperationStateV2::Failed,
+                BrowserErrorV2::new(
+                    ErrorClassV2::ProjectUnavailable,
+                    "Global browser scope is not addressable from a project session",
+                ),
+            )),
+        };
+    };
+    let id: String = request.request_id.clone().into();
+    let read_only = is_read_only(&request.action);
+    let budget = request.deadline_ms.saturating_sub(now);
+    match bus.enqueue(request.clone(), project_id) {
+        Err(message) => {
+            if message.contains("still in flight")
+                && let Some(running) = bus.query(project_id, &id)
+            {
+                return Reply::BrowserV2Result {
+                    result: Box::new(running),
+                };
+            }
+            Reply::BrowserV2Result {
+                result: Box::new(BrowserResultV2::failure(
+                    &request,
+                    OperationStateV2::Failed,
+                    BrowserErrorV2::new(ErrorClassV2::InvalidParams, message),
+                )),
+            }
+        }
+        Ok(crate::browser_v2_commands::Enqueue::Completed(result)) => {
+            Reply::BrowserV2Result { result }
+        }
+        Ok(crate::browser_v2_commands::Enqueue::Wait(rx)) => {
+            let result =
+                match tokio::time::timeout(std::time::Duration::from_millis(budget), rx).await {
+                    Ok(Ok(result)) => result,
+                    _ => {
+                        let dispatched = bus.forget(&id);
+                        let (status, class) = if dispatched && !read_only {
+                            (
+                                OperationStateV2::UnknownAfterDispatch,
+                                ErrorClassV2::UnknownAfterDispatch,
+                            )
+                        } else {
+                            (OperationStateV2::Expired, ErrorClassV2::Timeout)
+                        };
+                        BrowserResultV2::failure(
+                            &request,
+                            status,
+                            BrowserErrorV2::new(
+                                class,
+                                "Browser v2 request expired; observe before retrying",
+                            ),
+                        )
+                    }
+                };
+            Reply::BrowserV2Result {
+                result: Box::new(result),
+            }
+        }
+    }
+}
+
 async fn handle_conn(
     stream: UnixStream,
     context: ConnectionContext,
@@ -863,6 +1013,7 @@ async fn handle_conn(
         preview_contexts,
         preview_commands,
         browser_commands,
+        browser_v2,
         ide_bridge,
         in_flight,
         draining,
@@ -1169,6 +1320,77 @@ async fn handle_conn(
                                 }
                             }
                         }
+                        Request::TakePendingBrowserV2 { project_id, gui_instance } => Reply::PendingBrowserV2 {
+                            requests: browser_v2.take(project_id, gui_instance.as_deref()),
+                        },
+                        Request::ReportBrowserV2Result { result, gui_instance } => {
+                            if browser_v2.report(*result, gui_instance.as_deref()) { Reply::Ok }
+                            else { Reply::Error { message: "Browser v2 request expired or does not belong to this project".into() } }
+                        },
+                        Request::QueryBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {
+                            result: Box::new(browser_v2.query(project_id, &request_id).unwrap_or_else(|| {
+                                crate::browser_v2_commands::unknown_result(&request_id)
+                            })),
+                        },
+                        Request::CancelBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {
+                            result: Box::new(browser_v2.cancel(project_id, &request_id).unwrap_or_else(|| {
+                                crate::browser_v2_commands::unknown_result(&request_id)
+                            })),
+                        },
+                        Request::RunBrowserV2 { request } => {
+                            drop(_permit);
+                            // Unknown project scopes must fail explicitly instead
+                            // of waiting for a GUI poller that will never run.
+                            let missing = match &request.scope {
+                                dozer_core::browser_use::v2::Scope::Project { project } => {
+                                    project
+                                        .as_str()
+                                        .strip_prefix('p')
+                                        .and_then(|id| id.parse::<i64>().ok())
+                                        .is_none_or(|id| {
+                                            matches!(stores.projects.path_of(id), Ok(None))
+                                        })
+                                }
+                                _ => false,
+                            };
+                            if missing {
+                                Reply::BrowserV2Result {
+                                    result: Box::new(dozer_core::browser_use::v2::BrowserResultV2::failure(
+                                        &request,
+                                        dozer_core::browser_use::v2::OperationStateV2::Failed,
+                                        dozer_core::browser_use::v2::BrowserErrorV2::new(
+                                            dozer_core::browser_use::v2::ErrorClassV2::ProjectUnavailable,
+                                            "Project is not available",
+                                        ),
+                                    )),
+                                }
+                            } else {
+                                // The agent's MCP client can vanish mid-operation (crash, kill):
+                                // free the project's single in-flight slot instead of letting the
+                                // orphan hold it until its own deadline.
+                                let id: String = request.request_id.clone().into();
+                                let project_id = match &request.scope {
+                                    dozer_core::browser_use::v2::Scope::Project { project } => project
+                                        .as_str()
+                                        .strip_prefix('p')
+                                        .and_then(|id| id.parse::<i64>().ok()),
+                                    _ => None,
+                                };
+                                let run = run_browser_v2_request(browser_v2.clone(), *request);
+                                tokio::pin!(run);
+                                tokio::select! {
+                                    reply = &mut run => reply,
+                                    true = reader.peer_hung_up() => {
+                                        dozer_core::log_info!(LOG, "browser v2 client disconnected mid-operation; cancelling {id}");
+                                        let cancelled = project_id.and_then(|project| browser_v2.cancel(project, &id));
+                                        match cancelled {
+                                            Some(result) => Reply::BrowserV2Result { result: Box::new(result) },
+                                            None => (&mut run).await,
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         Request::RunPreviewCommand { command } => {
                             let request_id = command.request_id.clone();
                             match preview_commands.enqueue(command) {
@@ -1387,6 +1609,32 @@ pub(crate) fn schedule_post_edit_reveal(
 mod tests {
     use super::*;
 
+    #[test]
+    fn screenshot_expiry_is_a_read_so_it_never_reports_unknown_after_dispatch() {
+        use dozer_core::browser_use::v2::ActionV2;
+        let action = |value: serde_json::Value| serde_json::from_value::<ActionV2>(value).unwrap();
+        let css_target = serde_json::json!({
+            "frame": "main",
+            "locator": { "kind": "css", "selector": "#submit" },
+        });
+
+        for value in [
+            serde_json::json!({ "kind": "screenshot", "capture": "viewport" }),
+            serde_json::json!({ "kind": "screenshot", "capture": "full_page", "format": "jpeg", "quality": 60 }),
+            serde_json::json!({ "kind": "observe" }),
+            serde_json::json!({ "kind": "tab_list" }),
+        ] {
+            assert!(is_read_only(&action(value.clone())), "{value}");
+        }
+        for value in [
+            serde_json::json!({ "kind": "click", "target": css_target }),
+            serde_json::json!({ "kind": "fill", "target": css_target, "text": "x" }),
+            serde_json::json!({ "kind": "navigate", "url": "https://example.test" }),
+        ] {
+            assert!(!is_read_only(&action(value.clone())), "{value}");
+        }
+    }
+
     #[tokio::test]
     async fn read_frame_is_bounded_and_rejects_oversized_input_without_newline() {
         let bytes = vec![b'x'; 64];
@@ -1405,6 +1653,38 @@ mod tests {
             Some("{\"next\":1}")
         );
         assert!(reader.next_frame(1024).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn peer_hung_up_resolves_on_eof_and_never_eats_a_pipelined_frame() {
+        let (tx, rx) = tokio::io::duplex(1024);
+        let mut reader = FrameReader::new(BufReader::new(rx));
+        // still connected, nothing sent: not hung up
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(50), reader.peer_hung_up())
+                .await
+                .is_err()
+        );
+        drop(tx);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_secs(1), reader.peer_hung_up())
+                .await
+                .expect("EOF must resolve")
+        );
+
+        let (mut tx, rx) = tokio::io::duplex(1024);
+        let mut reader = FrameReader::new(BufReader::new(rx));
+        write_frame(&mut tx, b"{\"type\":\"list_sessions\"}\n")
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), reader.peer_hung_up())
+                .await
+                .is_err(),
+            "a pipelined request means the peer is alive"
+        );
+        let frame = reader.next_frame(1024).await.unwrap().unwrap();
+        assert_eq!(frame, "{\"type\":\"list_sessions\"}");
     }
 
     #[tokio::test]

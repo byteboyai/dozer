@@ -81,7 +81,10 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 
 ## Web 浏览器面板：Browser Use
 
-以下描述当前工作树的 WebKit DOM 原型能力。Dozer 内嵌 CEF 的正式目标与 Digger 保留 WebKit 的边界已在 [CEF 规格](../superpowers/specs/2026-11-16-dozer-cef-browser-use-design.md)和[实施计划](../superpowers/plans/2026-11-16-dozer-cef-browser-use.md)中定义，CEF 迁移尚未执行。
+浏览器面板的 Browser Use 有两套工具，完整说明、限制与故障处理见 **[Browser Use 指南](browser-use.md)**：
+
+- **`browser_v2_*`（共 22 个工具）**：发布包里随包 CEF（Chromium）上的正式能力——观察、基于 ref/css/role/label 的点击/填充/键入/拖拽/等待、截图、对话框、诊断、上传下载。不带 CEF 的构建里它们返回 `unsupported_capability`。
+- **`browser_use`**：旧版（schema v1）兼容工具，下面的表格只描述它。它仍提供 v2 暂时没有的导航与 tab 开关；新工作优先用 `browser_v2_*`。
 
 `browser_use` 操作**当前 agent 会话所属项目**的浏览器，复用面板里的页面和登录状态。先切到该项目；读取/操作页面时需要显示浏览器面板。首页全局浏览器不属于项目，不开放给这个工具。
 
@@ -110,7 +113,7 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 
 `observe` 返回最多 16,000 字符页面文本和 100 个可交互元素，以及截断提示、viewport、ready_state 和 iframe 数量；不返回输入框 value。页面跳转后旧的 `document_id` 会得到 `stale_document`，需要重新观察。同一页面动态更新时 selector 也可能失效，操作前应重新观察需要确认的目标。
 
-操作返回 `status: dispatched` 表示已经下发，不承诺页面加载或业务流程完成；导航、提交后请再次 `observe` 确认实际页面状态。点击/填写通过 DOM 完成，不能替代要求真实用户手势的系统功能。第一版不覆盖 iframe、Shadow DOM、截图、下载、文件上传或任意 JavaScript 执行。
+操作返回 `status: dispatched` 表示已经下发，不承诺页面加载或业务流程完成；导航、提交后请再次 `observe` 确认实际页面状态。在不带 CEF 的构建里，点击/填写通过合成 DOM 事件完成，不能替代要求真实用户手势的系统功能；CEF 构建里经引擎输入。这个旧工具不覆盖 iframe、Shadow DOM、截图、下载、文件上传或任意 JavaScript 执行（需要这些请用 `browser_v2_*`；任意 JavaScript 执行两套工具都不提供）。
 
 命令按项目串行执行，5 秒超时；未执行且过期的命令会被丢弃。已下发操作超时可能已经生效，不会自动重试，应先观察。工具错误通过 MCP `isError: true` 和结构化 `error.code/message` 返回。重建后需要重启 Dozer/daemon 和 agent 的 MCP 连接。
 

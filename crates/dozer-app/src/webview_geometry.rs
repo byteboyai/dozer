@@ -98,9 +98,19 @@ pub fn content_pane_bounds_for(
                     - find
                     - 8.0)
                     .max(0.0);
-                let x = x0 + 8.0;
-                let w = (avail_w - 16.0).max(0.0);
-                (x, y, w, h)
+                if state.browser_bookmarks_open {
+                    let pair_w = pair_content_width(avail_w);
+                    let bookmarks = bookmarks_width(pair_w, state.dims.browser_bookmarks_width);
+                    let content_x = if mirrored {
+                        avail_w - pair_w + bookmarks
+                    } else {
+                        0.0
+                    };
+                    let w = (pair_w - bookmarks - 16.0).max(0.0);
+                    (x0 + content_x + 8.0, y, w, h)
+                } else {
+                    (x0 + 8.0, y, (avail_w - 16.0).max(0.0), h)
+                }
             }
             // 应用面板(bytehost A4b1):单栏、无 chrome,放大态占满整条放大盒子。
             PanelKind::App(_) => {
@@ -212,25 +222,17 @@ pub fn content_pane_bounds_for(
                 Side::Right => right_zone_width(window_width, state),
             };
             let (x, w) = if state.browser_bookmarks_open {
-                // `pair_columns` 内建约定是"mirrored=false 时 list 先渲染",
-                // 但 `browser.rs::view` 对 Web 用的是相反约定("mirror=false
-                // 时 content 先渲染",见 `if mirror { row![bookmarks, divider,
-                // content] } else { row![content, divider, bookmarks] }")——
-                // 这里的 `mirrored` 要取反再传给 `pair_columns`,否则
-                // `cols.content_x` 会算成跟实际渲染顺序相反的那一侧,mirrored
-                // 态下 webview 会摆到收藏夹底下而不是收藏夹之后。宽度这半支
-                // 同时要用 `pair_content_width(zone_raw_w)`(扣过中间分隔线)
-                // 而不是裸的 `zone_raw_w`——iced 的 `FillPortion` 就是在扣掉
-                // 固定宽分隔线之后才按权重分剩余空间的(见 `split_portions`
-                // 文档注释),否则 webview 宽度会比实际渲染的内容列宽出一条
-                // 分隔线的量,右边界戳出内容列。
-                let cols = pair_columns(
-                    pair_content_width(zone_raw_w),
-                    1.0 - state.dims.browser_bookmarks_split,
-                    !mirrored,
-                );
-                let x = zone_x0 + cols.content_x + 8.0 + m.left;
-                let w = (cols.content_w - 16.0 - m.left - m.right).max(0.0);
+                // 与 `browser::view` 一致:默认网页在前、收藏夹固定宽在后,镜像时对调。
+                // 两栏总宽要扣掉中间分隔线,否则 webview 右边界会戳出内容列。
+                let pair_w = pair_content_width(zone_raw_w);
+                let bookmarks = bookmarks_width(pair_w, state.dims.browser_bookmarks_width);
+                let content_x = if mirrored {
+                    zone_raw_w - pair_w + bookmarks
+                } else {
+                    0.0
+                };
+                let x = zone_x0 + content_x + 8.0 + m.left;
+                let w = (pair_w - bookmarks - 16.0 - m.left - m.right).max(0.0);
                 (x, w)
             } else {
                 let x = zone_x0 + 8.0 + m.left;
@@ -936,6 +938,70 @@ pub fn is_in_content_column(x: f32, window_width: f32, state: &ShellState) -> Op
     None
 }
 
+/// 收藏夹侧栏的最小宽度。
+pub(crate) const MIN_BOOKMARKS_WIDTH: f32 = 160.0;
+
+/// 收藏夹侧栏的实际宽度:取用户设定值;面板很窄时让步,给网页至少留 40%。
+/// `pair_w` 是扣掉分隔线后的两栏总宽。视图与原生 webview 摆位都用它。
+pub(crate) fn bookmarks_width(pair_w: f32, preferred: f32) -> f32 {
+    let max = (pair_w * 0.6).max(0.0);
+    preferred.max(MIN_BOOKMARKS_WIDTH).min(max)
+}
+
+/// 浏览器面板两栏的左边界与总宽(扣过分隔线),放大态按放大盒子算。
+pub(crate) fn browser_columns_x0_and_width(
+    side: Side,
+    window_width: f32,
+    state: &ShellState,
+) -> (f32, f32) {
+    let showing = match state.maximized {
+        Some(MaximizedPane::Left) => Some(Side::Left),
+        Some(MaximizedPane::Right) => Some(Side::Right),
+        None => None,
+    };
+    if showing == Some(side) {
+        let (x0, avail_w) = maximized_box_x_range(window_width);
+        return (x0, pair_content_width(avail_w));
+    }
+    let (x0, _) = pair_x0_and_width(side, window_width, state);
+    let zone_w = match side {
+        Side::Left => left_zone_width(window_width, state),
+        Side::Right => right_zone_width(window_width, state),
+    };
+    (x0, pair_content_width(zone_w))
+}
+
+/// 逻辑点击 `(x, y)` 是否落在浏览器面板的 **webview 内容区**(不含 iced
+/// chrome:页签栏 / 地址栏 / 查找条)。用于鼠标按下的键盘焦点路由:只有点进
+/// 真正的内容区才把键盘焦点交给 webview;点地址栏等 chrome 时返回 `false`,
+/// 焦点留给 iced(否则地址栏拿不到键盘、无法输入/粘贴)。
+///
+/// 与 [`is_in_content_column`] 的差别只在纵向——那个函数只判 x,把整个
+/// Web 面板区(含 chrome)都算"内容列"。这里用 [`content_pane_bounds_for`]
+/// 的真实内容矩形(其 y 已从 `browser_chrome_top_px()` 往下起算)做精确命中。
+pub fn point_in_browser_content(
+    x: f32,
+    y: f32,
+    window_width: f32,
+    window_height: f32,
+    state: &ShellState,
+) -> bool {
+    for side in [Side::Left, Side::Right] {
+        let kind = match side {
+            Side::Left => state.left_view,
+            Side::Right => state.right_view,
+        };
+        if kind != PanelKind::Web {
+            continue;
+        }
+        let (x0, y0, w, h) = content_pane_bounds_for(side, window_width, window_height, state);
+        if w > 0.0 && h > 0.0 && x >= x0 && x < x0 + w && y >= y0 && y < y0 + h {
+            return true;
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -954,6 +1020,36 @@ mod tests {
             browser_find_extra_px: 0.0,
             maximized: None,
         }
+    }
+
+    #[test]
+    fn resizing_the_window_only_resizes_the_page_not_the_bookmarks() {
+        let mut state = test_state();
+        state.left_view = PanelKind::Web;
+        state.dims.left_width = 700.0;
+        state.browser_bookmarks_open = true;
+        let narrow = content_pane_bounds_for(Side::Left, 1600.0, 900.0, &state).2;
+        state.dims.left_width = 900.0;
+        let wide = content_pane_bounds_for(Side::Left, 1600.0, 900.0, &state).2;
+        assert_eq!(wide - narrow, 200.0);
+    }
+
+    #[test]
+    fn maximized_page_leaves_room_for_the_bookmarks() {
+        let mut state = test_state();
+        state.left_view = PanelKind::Web;
+        state.maximized = Some(MaximizedPane::Left);
+        let full = content_pane_bounds_for(Side::Left, 1600.0, 900.0, &state).2;
+        state.browser_bookmarks_open = true;
+        let shared = content_pane_bounds_for(Side::Left, 1600.0, 900.0, &state).2;
+        assert!(full - shared >= state.dims.browser_bookmarks_width);
+    }
+
+    #[test]
+    fn bookmarks_yield_when_the_panel_is_narrow() {
+        assert_eq!(bookmarks_width(1000.0, 280.0), 280.0);
+        assert_eq!(bookmarks_width(1000.0, 50.0), MIN_BOOKMARKS_WIDTH);
+        assert_eq!(bookmarks_width(300.0, 280.0), 180.0);
     }
 
     // ---- bytehost A4b1:应用面板 ----
@@ -1096,6 +1192,48 @@ mod tests {
         let left_w = left_zone_width(1440.0, &state);
         assert_eq!(x, byteui::theme::geometry::icon_rail_width() + 8.0 + m.left);
         assert_eq!(w, left_w - 16.0 - m.left - m.right);
+    }
+
+    #[test]
+    fn point_in_browser_content_excludes_the_iced_chrome() {
+        // 地址栏/页签栏是 iced chrome:点那里不能把键盘焦点路由给 webview,
+        // 否则地址栏拿不到 ⌘V 粘贴/键入。这里钉住纵向判定——chrome 之上
+        // false、内容区之内 true。
+        let state = ShellState {
+            left_view: PanelKind::Web,
+            ..test_state()
+        };
+        let (x0, y0, w, h) = content_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
+        assert!(w > 0.0 && h > 0.0);
+        let inside_x = x0 + w * 0.5;
+        // 内容区正中央:true。
+        assert!(point_in_browser_content(
+            inside_x,
+            y0 + h * 0.5,
+            1440.0,
+            900.0,
+            &state
+        ));
+        // 内容区上沿(紧贴 chrome 下边):仍算内容。
+        assert!(point_in_browser_content(
+            inside_x, y0, 1440.0, 900.0, &state
+        ));
+        // chrome 区(地址栏所在,内容区上沿之上):false。
+        assert!(!point_in_browser_content(
+            inside_x,
+            y0 - 1.0,
+            1440.0,
+            900.0,
+            &state
+        ));
+        // 顶栏(更靠上):false。
+        assert!(!point_in_browser_content(
+            inside_x,
+            byteui::theme::geometry::top_bar_height() * 0.5,
+            1440.0,
+            900.0,
+            &state
+        ));
     }
 
     #[test]

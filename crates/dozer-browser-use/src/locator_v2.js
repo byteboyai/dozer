@@ -1,4 +1,4 @@
-function (locator, snapshotId) {
+function (locator, snapshotId, intent) {
   // v2 locator resolution: resolve to exactly one visible, interactable element
   // and return its viewport center. Ref locators are bound to the snapshot that
   // produced them; no input is synthesized here.
@@ -111,6 +111,25 @@ function (locator, snapshotId) {
       if (!el || !el.isConnected) {
         return fail('stale_element', 'Element is no longer attached; observe again');
       }
+      // A ref into a child frame is only as good as that frame's document: after
+      // the frame navigates or reloads, the old document is no longer the frame's
+      // active one and its nodes must not be acted on (a new page at the same
+      // position would otherwise be hit). The observation stamped the frame's
+      // document token (`<timeOrigin>:<url>`) as the tail of the ref's document id.
+      var ownerDoc = el.ownerDocument;
+      if (ownerDoc && ownerDoc !== document) {
+        var ownerWin = ownerDoc.defaultView;
+        var token = ownerWin
+          ? String(ownerWin.performance.timeOrigin) + ':' + String(ownerDoc.location.href).slice(0, 16384)
+          : '';
+        var expected = String((locator.element && locator.element.document_id) || '');
+        var tail = ':' + token;
+        if (!ownerWin || !ownerWin.frameElement || !token ||
+            expected.length < tail.length ||
+            expected.slice(expected.length - tail.length) !== tail) {
+          return fail('stale_element', 'The frame changed since the observation; observe again');
+        }
+      }
     } else if (locator.kind === 'css') {
       var found = document.querySelectorAll(locator.selector);
       if (found.length !== 1) {
@@ -143,6 +162,16 @@ function (locator, snapshotId) {
       }
       el = matched[0];
     }
+    if (intent === 'probe') {
+      // Read-only wait polling: report presence, visibility and text without
+      // scrolling, focusing or failing on a hidden element.
+      return {
+        ok: true,
+        node_id: nodeId,
+        visible: visible(el),
+        text: String(el.innerText || el.textContent || '').trim().slice(0, 4000),
+      };
+    }
     if (!visible(el) || el.disabled || el.closest('[inert]') ||
         el.getAttribute('aria-disabled') === 'true') {
       return fail('not_interactable', 'Element is hidden, inert or disabled');
@@ -150,14 +179,80 @@ function (locator, snapshotId) {
     var tag = el.localName;
     var editable = !!(el.isContentEditable ||
       ((tag === 'input' || tag === 'textarea') && !el.readOnly));
-    bringIntoView(el);
+    if (intent === 'fill') {
+      if (!editable) {
+        return fail('unsupported_element', 'Fill supports writable text inputs and textareas');
+      }
+      // Focus and selection are not input events; the host inserts the text
+      // through the engine (Input.insertText) replacing this selection.
+      el.focus();
+      if (typeof el.select === 'function') el.select();
+    }
+    if (intent === 'type' || intent === 'focus') {
+      if (!editable && intent === 'type') {
+        return fail('unsupported_element', 'Type supports writable text inputs and textareas');
+      }
+      if (typeof el.focus === 'function') el.focus();
+    }
+    if (intent === 'check') {
+      var inputType = el.localName === 'input'
+        ? (el.getAttribute('type') || '').toLowerCase() : '';
+      if (inputType !== 'checkbox' && inputType !== 'radio') {
+        return fail('unsupported_element', 'Check supports checkbox and radio inputs');
+      }
+    }
+    if (intent === 'select') {
+      var root = el.getRootNode ? el.getRootNode() : null;
+      if (el.localName !== 'select' || root !== document) {
+        return fail('unsupported_element',
+          'Select supports <select> elements in the main document');
+      }
+    }
+    // `no_scroll` resolves a drag destination without moving the page, so the
+    // source point resolved first stays valid; an off-screen end fails below.
+    if (intent !== 'no_scroll') bringIntoView(el);
+    var box = el.getBoundingClientRect();
     var point = absolutePoint(el);
     var x = point.x;
     var y = point.y;
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) {
       return fail('not_interactable', 'Element is outside the viewport');
     }
-    return {
+    var extra = {};
+    if (intent === 'check') {
+      extra.checked = !!el.checked;
+    }
+    if (intent === 'select') {
+      extra.options = Array.prototype.map.call(el.options, function (option) {
+        return String(option.value);
+      });
+      extra.values = Array.prototype.filter.call(el.options, function (option) {
+        return option.selected;
+      }).map(function (option) { return String(option.value); });
+      extra.multiple = !!el.multiple;
+      // A path is enough to re-find this exact element for the value change;
+      // it is only produced for a select in the main document.
+      var parts = [];
+      var node = el;
+      var guard = 0;
+      while (node && node.nodeType === 1 && node !== document.body && guard++ < 16) {
+        var part = node.localName;
+        var parent = node.parentElement;
+        if (parent) {
+          var index = 1;
+          for (var sibling = node.previousElementSibling; sibling;
+               sibling = sibling.previousElementSibling) {
+            if (sibling.localName === node.localName) index++;
+          }
+          part += ':nth-of-type(' + index + ')';
+        }
+        parts.unshift(part);
+        node = parent;
+      }
+      if (node === document.body) parts.unshift('body');
+      extra.selector = parts.join(' > ');
+    }
+    var result = {
       ok: true,
       node_id: nodeId,
       role: roleOf(el),
@@ -165,8 +260,12 @@ function (locator, snapshotId) {
       tag: tag,
       x: x,
       y: y,
+      width: box.width,
+      height: box.height,
       editable: editable,
     };
+    for (var key in extra) result[key] = extra[key];
+    return result;
   } catch (error) {
     return fail('script_error', String(error && error.message || error).slice(0, 300));
   }

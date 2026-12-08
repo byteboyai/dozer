@@ -26,13 +26,13 @@ fn all_features_match_the_tools_list_golden() {
 }
 
 #[test]
-fn tool_names_cover_exactly_the_thirteen_known_tools_once() {
+fn tool_names_cover_exactly_the_known_tools_once() {
     let mut names = McpFeatures::all_tool_names();
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
     assert_eq!(names, dedup, "不应有重复工具名");
-    assert_eq!(names.len(), 13);
+    assert_eq!(names.len(), golden_names().len());
     assert_eq!(names, golden_names());
 }
 
@@ -51,7 +51,34 @@ fn each_feature_group_removes_exactly_its_tools() {
             &["get_preview_context", "preview_navigate", "locate_in_file"],
         ),
         ("file_edit", &["apply_precise_edit"]),
-        ("browser", &["browser_use"]),
+        (
+            "browser",
+            &[
+                "browser_use",
+                "browser_v2_observe",
+                "browser_v2_targets",
+                "browser_v2_operation",
+                "browser_v2_cancel",
+                "browser_v2_click",
+                "browser_v2_fill",
+                "browser_v2_hover",
+                "browser_v2_type",
+                "browser_v2_press_key",
+                "browser_v2_check",
+                "browser_v2_select",
+                "browser_v2_scroll",
+                "browser_v2_wait",
+                "browser_v2_drag",
+                "browser_v2_screenshot",
+                "browser_v2_dialogs",
+                "browser_v2_dialog",
+                "browser_v2_diagnostics",
+                "browser_v2_frames",
+                "browser_v2_upload",
+                "browser_v2_downloads",
+                "browser_v2_cancel_download",
+            ],
+        ),
     ];
     for (group, removed) in groups {
         let mut f = McpFeatures::all();

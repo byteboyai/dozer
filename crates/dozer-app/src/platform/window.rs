@@ -308,9 +308,200 @@ pub(crate) fn install_topbar_drag_guard(window: &winit::window::Window) {
     }
 }
 
+#[cfg(target_os = "macos")]
+static QUIT_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// 取走一次待处理的退出请求(见 [`install_terminate_guard`])。
+#[cfg(target_os = "macos")]
+pub(crate) fn take_quit_requested() -> bool {
+    QUIT_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// macOS 专有:把 `-[NSApplication terminate:]` 改成"只记一个退出请求"。
+///
+/// 根因:`CefRuntime::pump` 在 winit 事件处理器里跑,Chromium 在其中把 ⌘Q 交给
+/// 主菜单,`terminate:` 同步触发 winit 的 `applicationWillTerminate`,重入事件
+/// 处理器而 abort——`exiting` 没跑,CEF 的 cookie 没落盘。改为记标志后由
+/// `about_to_wait` 调 `event_loop.exit()`,走正常的 `exiting` 关闭顺序。
+/// Dock「退出」与系统注销同样经 `terminate:`,也走这条路径。
+#[cfg(target_os = "macos")]
+pub(crate) fn install_terminate_guard() {
+    use objc2::MainThreadMarker;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        dozer_core::log_warn!(LOG, "不在主线程,未接管 terminate:");
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let object: &AnyObject = app.as_ref();
+    replace_terminate(object.class());
+}
+
+#[cfg(target_os = "macos")]
+fn replace_terminate(class: &objc2::runtime::AnyClass) {
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::{ffi, sel};
+
+    unsafe extern "C-unwind" fn terminate(_this: &AnyObject, _cmd: Sel, _sender: *mut AnyObject) {
+        QUIT_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    // SAFETY: 函数签名与类型串 `v@:@`(`-(void)terminate:(id)sender`)一致。
+    // `class_replaceMethod` 在该类已有或仅从父类继承该方法时都生效。
+    unsafe {
+        let imp: Imp = core::mem::transmute::<
+            unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject),
+            Imp,
+        >(terminate);
+        ffi::class_replaceMethod(
+            class as *const AnyClass as *mut AnyClass,
+            sel!(terminate:),
+            imp,
+            c"v@:@".as_ptr(),
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+static HANDLING_SEND_EVENT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+type SendEvent = unsafe extern "C-unwind" fn(
+    &objc2::runtime::AnyObject,
+    objc2::runtime::Sel,
+    *mut objc2::runtime::AnyObject,
+);
+
+#[cfg(target_os = "macos")]
+static ORIGINAL_SEND_EVENT: std::sync::OnceLock<SendEvent> = std::sync::OnceLock::new();
+
+/// macOS 专有:让 `NSApplication` 满足 CEF 的 `CefAppProtocol`。
+///
+/// Chromium 会向 `NSApp` 发 `isHandlingSendEvent`;winit 用的是原生
+/// `NSApplication`,没有这个方法时,⌘Q 后 CEF 关闭阶段抛 unrecognized selector
+/// 而崩溃。补两个访问器,并在 `sendEvent:` 执行期间置位。包在 winit 已有的
+/// `sendEvent:` 覆写外面,所以要在事件循环启动之后、CEF 初始化之前安装。
+#[cfg(target_os = "macos")]
+pub(crate) fn install_cef_app_protocol() {
+    use objc2::MainThreadMarker;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSApplication;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        dozer_core::log_warn!(LOG, "不在主线程,未安装 CefAppProtocol");
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let object: &AnyObject = app.as_ref();
+    add_cef_app_protocol(object.class());
+}
+
+#[cfg(target_os = "macos")]
+fn add_cef_app_protocol(class: &objc2::runtime::AnyClass) {
+    use objc2::encode::Encode;
+    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
+    use objc2::{ffi, sel};
+    use std::sync::atomic::Ordering;
+
+    unsafe extern "C-unwind" fn is_handling(_this: &AnyObject, _cmd: Sel) -> Bool {
+        Bool::new(HANDLING_SEND_EVENT.load(Ordering::Relaxed))
+    }
+    unsafe extern "C-unwind" fn set_handling(_this: &AnyObject, _cmd: Sel, value: Bool) {
+        HANDLING_SEND_EVENT.store(value.as_bool(), Ordering::Relaxed);
+    }
+    unsafe extern "C-unwind" fn send_event(this: &AnyObject, cmd: Sel, event: *mut AnyObject) {
+        // 嵌套的事件循环会重入这里,退出时恢复原值而不是清零。
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                HANDLING_SEND_EVENT.store(self.0, Ordering::Relaxed);
+            }
+        }
+        let _restore = Restore(HANDLING_SEND_EVENT.swap(true, Ordering::Relaxed));
+        if let Some(original) = ORIGINAL_SEND_EVENT.get() {
+            // SAFETY: 原样转发给被替换掉的实现。
+            unsafe { original(this, cmd, event) }
+        }
+    }
+
+    let Some(method) = class.instance_method(sel!(sendEvent:)) else {
+        dozer_core::log_warn!(LOG, "该类没有 sendEvent:,未安装 CefAppProtocol");
+        return;
+    };
+    // SAFETY: `sendEvent:` 的签名就是 `SendEvent`。
+    let original = unsafe { core::mem::transmute::<Imp, SendEvent>(method.implementation()) };
+    if ORIGINAL_SEND_EVENT.set(original).is_err() {
+        return;
+    }
+
+    let get_types = std::ffi::CString::new(format!(
+        "{}{}{}",
+        Bool::ENCODING,
+        <*mut AnyObject>::ENCODING,
+        Sel::ENCODING
+    ))
+    .expect("type encoding 不含 NUL");
+    let set_types = std::ffi::CString::new(format!(
+        "v{}{}{}",
+        <*mut AnyObject>::ENCODING,
+        Sel::ENCODING,
+        Bool::ENCODING
+    ))
+    .expect("type encoding 不含 NUL");
+    let class = class as *const AnyClass as *mut AnyClass;
+    // SAFETY: 三个函数的签名分别与各自的类型串一致。
+    unsafe {
+        ffi::class_addMethod(
+            class,
+            sel!(isHandlingSendEvent),
+            core::mem::transmute::<unsafe extern "C-unwind" fn(&AnyObject, Sel) -> Bool, Imp>(
+                is_handling,
+            ),
+            get_types.as_ptr(),
+        );
+        ffi::class_addMethod(
+            class,
+            sel!(setHandlingSendEvent:),
+            core::mem::transmute::<unsafe extern "C-unwind" fn(&AnyObject, Sel, Bool), Imp>(
+                set_handling,
+            ),
+            set_types.as_ptr(),
+        );
+        ffi::class_replaceMethod(
+            class,
+            sel!(sendEvent:),
+            core::mem::transmute::<SendEvent, Imp>(send_event),
+            c"v@:@".as_ptr(),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::traffic_light_origin_y;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn replaced_terminate_only_records_a_quit_request() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, ClassBuilder};
+        use objc2::{class, msg_send};
+
+        let class = ClassBuilder::new(c"DozerTerminateProbe", class!(NSObject))
+            .expect("probe class")
+            .register();
+        super::replace_terminate(class);
+        let probe: Retained<AnyObject> = unsafe { msg_send![class, new] };
+
+        assert!(!super::take_quit_requested());
+        let sender: *mut AnyObject = std::ptr::null_mut();
+        let _: () = unsafe { msg_send![&*probe, terminate: sender] };
+        assert!(super::take_quit_requested());
+        assert!(!super::take_quit_requested());
+    }
 
     #[test]
     fn traffic_light_y_uses_current_unflipped_parent_bounds() {
@@ -321,5 +512,43 @@ mod tests {
     #[test]
     fn traffic_light_y_supports_flipped_parent_coordinates() {
         assert_eq!(traffic_light_origin_y(3.0, 28.0, 16.0, 40.0, true), 15.0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn cef_app_protocol_flags_only_while_send_event_runs() {
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyObject, Bool, ClassBuilder, Sel};
+        use objc2::{class, msg_send, sel};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        static SEEN_INSIDE: AtomicBool = AtomicBool::new(false);
+        extern "C-unwind" fn original(this: &AnyObject, _cmd: Sel, _event: *mut AnyObject) {
+            let handling: Bool = unsafe { msg_send![this, isHandlingSendEvent] };
+            SEEN_INSIDE.store(handling.as_bool(), Ordering::Relaxed);
+        }
+
+        let mut builder =
+            ClassBuilder::new(c"DozerCefAppProbe", class!(NSObject)).expect("probe class");
+        unsafe {
+            builder.add_method(sel!(sendEvent:), original as extern "C-unwind" fn(_, _, _));
+        }
+        let class = builder.register();
+        super::add_cef_app_protocol(class);
+        let probe: Retained<AnyObject> = unsafe { msg_send![class, new] };
+        let handling = || -> bool {
+            let value: Bool = unsafe { msg_send![&*probe, isHandlingSendEvent] };
+            value.as_bool()
+        };
+
+        assert!(!handling());
+        let event: *mut AnyObject = std::ptr::null_mut();
+        let _: () = unsafe { msg_send![&*probe, sendEvent: event] };
+        assert!(SEEN_INSIDE.load(Ordering::Relaxed));
+        assert!(!handling());
+
+        let _: () = unsafe { msg_send![&*probe, setHandlingSendEvent: Bool::YES] };
+        assert!(handling());
+        let _: () = unsafe { msg_send![&*probe, setHandlingSendEvent: Bool::NO] };
     }
 }

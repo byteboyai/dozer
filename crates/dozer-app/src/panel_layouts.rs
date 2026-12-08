@@ -68,6 +68,8 @@ fn legacy_global_dims(layout_path: &Path) -> PanelDims {
                 .get("browser_bookmarks_split")
                 .and_then(num)
                 .unwrap_or(byteui::theme::geometry::default_split_ratio()),
+            // 固定宽是后加的字段,旧版全局 layout.json 里没有。
+            browser_bookmarks_width: crate::app::default_browser_bookmarks_width(),
             database_split: v
                 .get("database_split")
                 .and_then(num)

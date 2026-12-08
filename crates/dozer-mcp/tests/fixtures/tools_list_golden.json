@@ -68,6 +68,1894 @@
     }
   },
   {
+    "name": "browser_v2_cancel",
+    "description": "取消原生 v2 operation：在飞请求返回 cancelled；已完成请求返回缓存的终态结果。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_cancel_download",
+    "description": "取消一个进行中的 v2 下载；已完成、已取消或不存在时返回 invalid_params。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "download_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "download_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_check",
+    "description": "原生 v2 勾选：把 checkbox/radio 设为 checked（已是目标状态则不点击，避免翻转；radio 不能取消）。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "checked": {
+          "description": "Target checked state. A checkbox is clicked only when it differs; a radio\ncannot be unchecked (`false` is rejected).",
+          "type": "boolean"
+        },
+        "css": {
+          "default": null,
+          "description": "CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "checked"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_click",
+    "description": "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle，modifiers 可含 alt/ctrl/meta/shift（点击期间按住）。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "default": null,
+          "description": "`left` (default), `right` or `middle`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "click_count": {
+          "default": null,
+          "description": "Number of clicks (1..=3); 2 is a double click.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "css": {
+          "default": null,
+          "description": "CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Element ref copied verbatim from `browser_v2_observe` (`elements[].element`).\nIt already carries target/frame/document/snapshot; a new observation\ninvalidates the old snapshot."
+        },
+        "exact": {
+          "default": false,
+          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.\nRejected with `css`/`element`, which do not use text matching.",
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames`; omit for the main frame. An element\nref carries its own frame, so omit this for refs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "description": "Visible label text (form labels).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe fill value. Search is limited to interactive candidates, so plain\ntext in `<p>`/`<td>`/a bare `<div>` returns not_found.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "modifiers": {
+          "default": null,
+          "description": "Modifier keys held during the click: any of `alt`, `ctrl`, `meta`,\n`shift` (e.g. `[\"shift\"]` for a range select). Omit for none.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "description": "Accessible name for `role`; exact match when `exact` is true.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "description": "ARIA role, e.g. `button`; combine with `name` and `exact`. Search is\nlimited to interactive candidates (links, buttons, form controls,\n`[role]`, contenteditable), not arbitrary page text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_diagnostics",
+    "description": "读取原生 v2 目标的有界诊断：console、page_error、失败请求（request_failed，含 HTTP >=400）与慢请求（request_slow，成功但 >=1 s）。请求记录带 status/duration_ms/resource_type。新条目在前，每页 50 条；kind 过滤可选（network = 两类请求）；since_ms/until_ms 按记录时间 [since, until) 过滤；URL 的 userinfo 与敏感 query 值已脱敏，不返回请求头/body。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "kind": {
+          "default": null,
+          "description": "`console`, `page_error`, `request_failed`, `request_slow`, or `network` (both request kinds); omit for all.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "page": {
+          "default": null,
+          "description": "Zero-based page of 50 entries, newest first.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "since_ms": {
+          "default": null,
+          "description": "Only entries recorded at or after this time (ms since the Unix epoch, the\nclock of each entry's `at_ms`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "description": "Target from `browser_v2_targets`; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "until_ms": {
+          "default": null,
+          "description": "Only entries recorded strictly before this time; with `since_ms` the window\nis `[since_ms, until_ms)` and `since_ms` must be smaller.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_dialog",
+    "description": "处理原生 v2 待处理对话框：accept=true 确认/确定（prompt 用 prompt_text 作为输入），false 取消；beforeunload 的 false 表示留在当前页，true 表示允许离开。dialog_id 来自 browser_v2_dialogs。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "accept": {
+          "description": "`true` accepts (OK / leave the page on beforeunload); `false` cancels.",
+          "type": "boolean"
+        },
+        "dialog_id": {
+          "description": "Dialog id from `browser_v2_dialogs`.",
+          "type": "string"
+        },
+        "prompt_text": {
+          "default": null,
+          "description": "Prompt input; ignored by alert/confirm/beforeunload.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dialog_id",
+        "accept"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_dialogs",
+    "description": "列出原生 v2 待处理对话框（alert/confirm/prompt/beforeunload）与被拦截的 popup 尝试。对话框会阻塞其 renderer 的后续观察/输入；30 秒内未处理会被自动取消。用 browser_v2_dialog 处理。",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_downloads",
+    "description": "列出原生 v2 浏览器下载（有界历史）：state/received/total/percent/path。文件落在产品的 downloads 目录，不会自动打开或执行。",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_drag",
+    "description": "原生 v2 拖拽：用引擎真实鼠标事件（mouseMoved、mousePressed、多步插值移动、mouseReleased）把 from 元素拖到 to 元素中心；两端都解析成功且可见后才开始派发，任一端缺失/不可交互则不发任何鼠标事件。已派发后不会自动重放；超时报 unknown_after_dispatch，请随后 observe。from 与 to 各自从 *_css / *_element / *_role(+*_name) / *_label / *_locator_text 中任选其一；frame 对两端生效。HTML5 draggable 原生 DnD 取决于引擎支持。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames`; applies to both ends. Omit for main.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_css": {
+          "default": null,
+          "description": "Source locator: exactly one of `from_css`, `from_element`, `from_role`,\n`from_label` or `from_locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "from_exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "from_label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from_role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_css": {
+          "default": null,
+          "description": "Destination locator: exactly one of `to_css`, `to_element`, `to_role`,\n`to_label` or `to_locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "to_exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "to_label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "to_role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_fill",
+    "description": "原生 v2 填充（replace=true）：把 text 写入字段（引擎 Input.insertText），随后 observe 验证。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "default": null,
+          "description": "CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Element ref copied verbatim from `browser_v2_observe` (`elements[].element`)."
+        },
+        "exact": {
+          "default": false,
+          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.\nRejected with `css`/`element`, which do not use text matching.",
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames`; omit for the main frame. An element\nref carries its own frame, so omit this for refs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "description": "Visible label text (form labels).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "description": "Visible text content; named `locator_text` so it cannot be confused with\nthe value in `text`. Search is limited to interactive candidates, so\nplain text in `<p>`/`<td>`/a bare `<div>` returns not_found.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "description": "Accessible name for `role`; exact match when `exact` is true.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "description": "ARIA role, e.g. `textbox`; combine with `name` and `exact`. Search is\nlimited to interactive candidates (links, buttons, form controls,\n`[role]`, contenteditable), not arbitrary page text.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Text written into the field (engine `Input.insertText`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_frames",
+    "description": "列出原生 v2 的 frame 树（同进程的同源/跨源 frame，含嵌套）：每个 frame 的 url/origin/depth、文本、交互元素（frame 内坐标）、viewport 与 owner iframe 偏移。跨源 frame 用 CDP isolated world 读取，其内元素没有 ref，用各输入工具的 css/role/label 定位加 frame 参数操作。真正的 OOPIF（跨进程的跨站 iframe）不支持：CEF 会立即 detach，读不到其内容。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_hover",
+    "description": "原生 v2 悬停：把引擎指针移到元素中心，不按下按钮；随后 observe 验证 hover 态。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "default": null,
+          "description": "CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Element ref from `browser_v2_observe`."
+        },
+        "exact": {
+          "default": false,
+          "description": "Exact match for `name`/`label`/`locator_text`.",
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "description": "Visible label text (form labels).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "description": "Visible text content of an interactive candidate.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "description": "Accessible name for `role`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "description": "ARIA role, e.g. `button`; combine with `name` and `exact`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_observe",
+    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_operation",
+    "description": "查询原生 v2 operation：返回缓存的 BrowserResultV2（completed/failed/cancelled/running），跨重连可用。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "operation_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_press_key",
+    "description": "原生 v2 按键：keys 为单键或组合键（Enter/Tab/Escape/ArrowDown/Home/PageDown/单字符/Meta+A 等），通过引擎 Input.dispatchKeyEvent 发送 keyDown+keyUp。可给定位参数先把焦点移到元素（css/element/role+name/label/locator_text 任选其一），省略则对当前页面发送。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "default": null,
+          "description": "Optional element to focus first. Exactly one of `css`, `element`, `role`,\n`label` or `locator_text` when focusing; omit all to press on the page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "keys": {
+          "description": "Key chord, e.g. `Enter`, `Tab`, `Escape`, `ArrowDown`, `Meta+A`.",
+          "type": "string"
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "keys"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_screenshot",
+    "description": "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page/element；element 需带 css（可加 browser_v2_frames 的 frame，用于同进程跨源 iframe）。截图是只读操作，不会因用户接管被拒。",
+    "inputSchema": {
+      "$defs": {
+        "CaptureFormatV2": {
+          "description": "Wire image encoding for a capture. PNG is the default: JPEG ringing degrades\nsmall page text, which is what an agent reads a screenshot for.",
+          "enum": [
+            "png",
+            "jpeg"
+          ],
+          "type": "string"
+        },
+        "CaptureKindV2": {
+          "enum": [
+            "viewport",
+            "full_page",
+            "element"
+          ],
+          "type": "string"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureKindV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`viewport` (default), `full_page`, or `element` (requires `css`)."
+        },
+        "css": {
+          "default": null,
+          "description": "CSS selector for `capture=element` in the main frame.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CaptureFormatV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`png` (default; best for reading page text) or `jpeg`."
+        },
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames` for an element inside a same-process frame.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bytes": {
+          "default": null,
+          "description": "Lower the 8 MiB product cap for this call. `clamped()` means it can never\nraise it, so a small-context agent can ask for a cheaper capture.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "quality": {
+          "default": null,
+          "description": "JPEG only, 1..=100. Rejected for PNG rather than silently ignored.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_scroll",
+    "description": "原生 v2 滚动：通过引擎 mouseWheel 发送 x/y 像素增量（正 y 向下）；可选定位参数把滚轮指向元素容器，省略则滚页面。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "default": null,
+          "description": "Optional element to route the wheel at (scrolls its container). Exactly\none of `css`, `element`, `role`, `label` or `locator_text` when present.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "x": {
+          "default": 0,
+          "description": "Horizontal wheel delta in CSS pixels (positive scrolls right).",
+          "format": "int32",
+          "type": "integer"
+        },
+        "y": {
+          "default": 0,
+          "description": "Vertical wheel delta in CSS pixels (positive scrolls down).",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_select",
+    "description": "原生 v2 选择：设置 <select> 的 option values（单选恰一个，多选可多个），按控件自身的 selected/input/change 语义生效；不存在或单选多值会失败。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "default": null,
+          "description": "CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "values": {
+          "description": "Option values to select. A single-select needs exactly one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_targets",
+    "description": "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active。",
+    "inputSchema": {
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_type",
+    "description": "原生 v2 键入：把 text 追加到字段当前光标处（引擎 Input.insertText，不先清空；清空后重写用 browser_v2_fill），可选 submit=true 键入后按 Enter。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "default": null,
+          "description": "CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Element ref from `browser_v2_observe`."
+        },
+        "exact": {
+          "default": false,
+          "description": "Exact match for `name`/`label`/`locator_text`.",
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "description": "Visible label text (form labels).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "description": "Visible text content of an interactive candidate.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "description": "Accessible name for `role`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "description": "ARIA role, e.g. `textbox`; combine with `name` and `exact`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "submit": {
+          "default": false,
+          "description": "Press Enter after typing.",
+          "type": "boolean"
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "description": "Text appended at the caret (engine `Input.insertText`); unlike fill it\ndoes not select or clear existing content.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_upload",
+    "description": "上传项目内文件到页面的 <input type=\"file\">（CSS selector，主 frame）。文件经 canonicalize：必须是项目根内的普通文件，符号链接逃逸/非文件会被拒绝；最多 8 个、单个 ≤64 MiB、总计 ≤128 MiB。上传后请 observe 确认页面收到的文件名。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "css": {
+          "description": "CSS selector for an `<input type=\"file\">` in the main frame.",
+          "type": "string"
+        },
+        "files": {
+          "description": "Absolute paths inside this project. Canonicalized; symlink escapes and\nnon-files are rejected.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "css",
+        "files"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_wait",
+    "description": "原生 v2 条件等待（只读，不会触发页面写操作）：轮询直到条件成立或超时（默认 10 秒，上限 60 秒；超时返回 timeout 且不重试）。condition：element_visible / element_hidden（需 css 或 role/label/locator_text，每次轮询重新查询，所以 DOM 被整体替换后仍能等到新节点；不接受 element 引用）、text_contains（定位元素 + text）、url_matches（pattern：子串或带 * 的通配）、document_ready（state=interactive|complete）。SPA 业务结果用它等，不要假设点击后立即成功。用户接管页面时返回 user_interrupted。",
+    "inputSchema": {
+      "$defs": {
+        "ElementRefV2": {
+          "properties": {
+            "document_id": {
+              "type": "string"
+            },
+            "frame_id": {
+              "type": "string"
+            },
+            "node_id": {
+              "type": "string"
+            },
+            "snapshot_id": {
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/TargetRef"
+            }
+          },
+          "required": [
+            "target",
+            "frame_id",
+            "document_id",
+            "snapshot_id",
+            "node_id"
+          ],
+          "type": "object"
+        },
+        "TargetRef": {
+          "properties": {
+            "generation": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target_id",
+            "generation"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "condition": {
+          "description": "`element_visible`, `element_hidden`, `text_contains`, `url_matches` or\n`document_ready`.",
+          "type": "string"
+        },
+        "css": {
+          "default": null,
+          "description": "CSS selector for the element conditions. Exactly one of `css`, `role`,\n`label` or `locator_text`; element refs are rejected because a wait has to\nre-query the page after a DOM replacement.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "element": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRefV2"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exact": {
+          "default": false,
+          "type": "boolean"
+        },
+        "frame": {
+          "default": null,
+          "description": "Frame id from `browser_v2_frames` for the element conditions.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "label": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locator_text": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pattern": {
+          "default": null,
+          "description": "Substring or `*` glob the current URL must match (`url_matches` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "default": null,
+          "description": "`interactive` or `complete` (`document_ready` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "default": null,
+          "description": "Text the located element must contain (`text_contains` only).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "default": null,
+          "description": "Condition timeout in milliseconds (default 10000, at most 60000).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "condition"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "edit_todo_text",
     "description": "修改一条任务的文字内容。",
     "inputSchema": {

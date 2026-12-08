@@ -47,7 +47,31 @@ impl McpFeatures {
             names.push("apply_precise_edit");
         }
         if self.browser {
-            names.push("browser_use");
+            names.extend([
+                "browser_use",
+                "browser_v2_observe",
+                "browser_v2_targets",
+                "browser_v2_operation",
+                "browser_v2_cancel",
+                "browser_v2_click",
+                "browser_v2_fill",
+                "browser_v2_hover",
+                "browser_v2_type",
+                "browser_v2_press_key",
+                "browser_v2_check",
+                "browser_v2_select",
+                "browser_v2_scroll",
+                "browser_v2_wait",
+                "browser_v2_drag",
+                "browser_v2_screenshot",
+                "browser_v2_dialogs",
+                "browser_v2_dialog",
+                "browser_v2_diagnostics",
+                "browser_v2_frames",
+                "browser_v2_upload",
+                "browser_v2_downloads",
+                "browser_v2_cancel_download",
+            ]);
         }
         names
     }

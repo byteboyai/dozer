@@ -54,6 +54,7 @@ fn workspace_activation_ctx<M: Send + 'static>(
 impl App {
     pub fn update(&mut self, message: Message) {
         self.update_inner(message);
+        self.sync_browser_migration_notice();
         // 放在包装里而不是 `match` 末尾:`update_inner` 的许多分支会提前 `return`,
         // 放在 `match` 里会漏排空。
         self.drain_outboxes();
@@ -870,6 +871,37 @@ impl App {
                 );
             }
             #[cfg(feature = "cef-browser")]
+            Message::BrowserTakeover(event) => {
+                use dozer_core::browser_use::takeover::TakeoverState;
+                let state = match event.state {
+                    TakeoverState::Idle => browser::AgentState::Idle,
+                    TakeoverState::AgentOperating => browser::AgentState::Operating,
+                    TakeoverState::AwaitingUser => browser::AgentState::AwaitingUser,
+                    TakeoverState::UserTakingOver => browser::AgentState::UserTakingOver,
+                };
+                if event.context.home {
+                    self.home_browser.set_agent_state(event.tab, state);
+                } else if let Some(project) = event.context.project_id {
+                    self.with_project(project, |ws, _| {
+                        ws.browser.set_agent_state(event.tab, state);
+                    });
+                }
+            }
+            #[cfg(feature = "cef-browser")]
+            Message::BrowserEngineStatus(status) => {
+                use crate::browser_native::CefEngineStatus;
+                self.browser_engine = match status {
+                    CefEngineStatus::Ready => browser::BrowserAvailability::Ready,
+                    CefEngineStatus::Unavailable { reason_key, detail } => {
+                        browser::BrowserAvailability::Unavailable {
+                            reason_key: reason_key.to_owned(),
+                            detail,
+                            retrying: false,
+                        }
+                    }
+                };
+            }
+            #[cfg(feature = "cef-browser")]
             Message::BrowserCefEvent(event) => {
                 use crate::browser_native::CefPageUpdate;
                 let msg = match event.page {
@@ -924,9 +956,15 @@ impl App {
                     });
                 }
             }
-            Message::BrowserCommandsFetched(_, _) | Message::BrowserCommandCompleted(_) => {} // Native dispatch owns Browser Use.
+            Message::BrowserCommandsFetched(_, _)
+            | Message::BrowserCommandCompleted(_)
+            | Message::BrowserV2RequestsFetched(_, _) => {} // Native dispatch owns Browser Use.
+            #[cfg(feature = "cef-browser")]
+            Message::BrowserV2ResultReady(_) => {} // Native dispatch owns Browser Use.
+            #[cfg(not(feature = "cef-browser"))]
             Message::BrowserWidthMeasured(_) => {} // 原生层在 dispatch 中消费。
-            Message::BrowserCefPump => {}          // 原生 CEF 层在 sync_previews 中泵送。
+            #[cfg(feature = "cef-browser")]
+            Message::BrowserCefPump => {} // 原生 CEF 层在 sync_previews 中泵送。
             Message::BrowserNavigated(id, url) => {
                 let msg = browser::Message::Loaded(id, url);
                 if self.is_home() {

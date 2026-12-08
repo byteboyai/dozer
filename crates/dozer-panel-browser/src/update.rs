@@ -48,6 +48,9 @@ pub enum Message {
     /// 地址栏草稿变化(iced `text_input::on_input`,每次按键给全量当前
     /// 字符串)。
     AddrInput(String),
+    /// 地址栏 ⌘Z / ⌘⇧Z。
+    AddrUndo,
+    AddrRedo,
     AddrSubmit,
     AddressDataLoaded(
         Option<i64>,
@@ -85,6 +88,22 @@ pub enum Message {
     FindPrev,
     /// 宿主送回的查找结果:`(查找词, 有没有命中)`;和当前查找词不一致的(慢的旧结果)被忽略。
     FindResult(String, bool),
+    /// 用户点"交还 Agent":面板本身不改状态,宿主负责清掉接管并回送
+    /// 新的 Agent 状态(见 `App::browser_message`)。
+    ResumeAgent,
+    /// 引擎不可用页上的「重试」:面板不改状态,宿主至多一次地重建引擎并回送可用性
+    /// (见 `window_events` 里对 `Message::Browser(RetryEngine)` 的拦截)。
+    RetryEngine,
+    /// scope 徽标:展开 / 收起菜单条。
+    ScopeMenuToggle,
+    /// 菜单里的「清除此范围的站点数据」:只进入二次确认态,不清理。
+    ClearScopeAsk,
+    ClearScopeCancel,
+    /// 二次确认:只有先 `ClearScopeAsk` 过才产生清理请求;宿主拦截后经 `take_clear_scope_request`
+    /// 取走并执行(不进 MCP,只经面板 UI)。
+    ClearScopeConfirm,
+    /// 迁移说明条的「知道了」:面板立刻隐藏,宿主拦截后持久化已读。
+    DismissMigrationNotice,
     /// 收藏夹侧栏分割线开始拖:扩展发不了 app 级拖拽消息,由内核代发,见
     /// `App::update` 里 `Message::Browser(Message::ColumnDragStart)` 分支
     /// (同 `extensions::git_log::Message::ColumnDragStart` 的处理方式)。
@@ -152,6 +171,13 @@ pub fn update(
         Message::FindNext => state.find_step(false),
         Message::FindPrev => state.find_step(true),
         Message::FindResult(query, matched) => state.find_apply_result(&query, matched),
+        Message::ResumeAgent => {} // 宿主拦截;面板状态由宿主回送
+        Message::ScopeMenuToggle => state.toggle_scope_menu(),
+        Message::ClearScopeAsk => state.ask_clear_scope(),
+        Message::ClearScopeCancel => state.cancel_clear_scope(),
+        Message::ClearScopeConfirm => state.confirm_clear_scope(),
+        Message::DismissMigrationNotice => state.dismiss_migration_notice(),
+        Message::RetryEngine => {} // 宿主拦截;可用性由宿主经 `BrowserDisplay::availability` 给出
         Message::DragHover(_) => {} // 拖拽换位在 `App::update` 翻译后处理,不落到这里
         // 导航按钮:真正的 webview 历史导航/刷新由 main.rs `dispatch` 拦截
         // `Message::Browser(Nav(..))` 执行,这里不碰状态(no-op)。
@@ -179,8 +205,18 @@ pub fn update(
             state.dismiss_addr_suggestions();
             state.error = None;
         }
+        Message::AddrUndo => {
+            if state.tabs.undo_addr() {
+                state.suggest_addresses();
+            }
+        }
+        Message::AddrRedo => {
+            if state.tabs.redo_addr() {
+                state.suggest_addresses();
+            }
+        }
         Message::AddrInput(s) => {
-            state.tabs.set_addr_buffer(s);
+            state.tabs.edit_addr_buffer(s);
             state.error = None;
             state.suggest_addresses();
         }

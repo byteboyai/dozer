@@ -113,6 +113,474 @@ pub struct BrowserUseParams {
     pub action: dozer_browser_use::BrowserAction,
 }
 
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2ClickParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Element ref copied verbatim from `browser_v2_observe` (`elements[].element`).
+    /// It already carries target/frame/document/snapshot; a new observation
+    /// invalidates the old snapshot.
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    /// ARIA role, e.g. `button`; combine with `name` and `exact`. Search is
+    /// limited to interactive candidates (links, buttons, form controls,
+    /// `[role]`, contenteditable), not arbitrary page text.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Accessible name for `role`; exact match when `exact` is true.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Visible label text (form labels).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Visible text content; named `locator_text` so it cannot be confused with
+    /// the fill value. Search is limited to interactive candidates, so plain
+    /// text in `<p>`/`<td>`/a bare `<div>` returns not_found.
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    /// Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.
+    /// Rejected with `css`/`element`, which do not use text matching.
+    #[serde(default)]
+    pub exact: bool,
+    /// Number of clicks (1..=3); 2 is a double click.
+    #[serde(default)]
+    pub click_count: Option<u8>,
+    /// `left` (default), `right` or `middle`.
+    #[serde(default)]
+    pub button: Option<String>,
+    /// Modifier keys held during the click: any of `alt`, `ctrl`, `meta`,
+    /// `shift` (e.g. `["shift"]` for a range select). Omit for none.
+    #[serde(default)]
+    pub modifiers: Option<Vec<String>>,
+    /// Frame id from `browser_v2_frames`; omit for the main frame. An element
+    /// ref carries its own frame, so omit this for refs.
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2FillParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Element ref copied verbatim from `browser_v2_observe` (`elements[].element`).
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    /// ARIA role, e.g. `textbox`; combine with `name` and `exact`. Search is
+    /// limited to interactive candidates (links, buttons, form controls,
+    /// `[role]`, contenteditable), not arbitrary page text.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Accessible name for `role`; exact match when `exact` is true.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Visible label text (form labels).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Visible text content; named `locator_text` so it cannot be confused with
+    /// the value in `text`. Search is limited to interactive candidates, so
+    /// plain text in `<p>`/`<td>`/a bare `<div>` returns not_found.
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    /// Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.
+    /// Rejected with `css`/`element`, which do not use text matching.
+    #[serde(default)]
+    pub exact: bool,
+    /// Text written into the field (engine `Input.insertText`).
+    pub text: String,
+    /// Frame id from `browser_v2_frames`; omit for the main frame. An element
+    /// ref carries its own frame, so omit this for refs.
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2HoverParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Element ref from `browser_v2_observe`.
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    /// ARIA role, e.g. `button`; combine with `name` and `exact`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Accessible name for `role`.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Visible label text (form labels).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Visible text content of an interactive candidate.
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    /// Exact match for `name`/`label`/`locator_text`.
+    #[serde(default)]
+    pub exact: bool,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2TypeParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Element ref from `browser_v2_observe`.
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    /// ARIA role, e.g. `textbox`; combine with `name` and `exact`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// Accessible name for `role`.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Visible label text (form labels).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Visible text content of an interactive candidate.
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    /// Exact match for `name`/`label`/`locator_text`.
+    #[serde(default)]
+    pub exact: bool,
+    /// Text appended at the caret (engine `Input.insertText`); unlike fill it
+    /// does not select or clear existing content.
+    pub text: String,
+    /// Press Enter after typing.
+    #[serde(default)]
+    pub submit: bool,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2PressKeyParams {
+    /// Key chord, e.g. `Enter`, `Tab`, `Escape`, `ArrowDown`, `Meta+A`.
+    pub keys: String,
+    /// Optional element to focus first. Exactly one of `css`, `element`, `role`,
+    /// `label` or `locator_text` when focusing; omit all to press on the page.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2CheckParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    /// Target checked state. A checkbox is clicked only when it differs; a radio
+    /// cannot be unchecked (`false` is rejected).
+    pub checked: bool,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2SelectParams {
+    /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    /// Option values to select. A single-select needs exactly one.
+    pub values: Vec<String>,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2ScrollParams {
+    /// Optional element to route the wheel at (scrolls its container). Exactly
+    /// one of `css`, `element`, `role`, `label` or `locator_text` when present.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    /// Horizontal wheel delta in CSS pixels (positive scrolls right).
+    #[serde(default)]
+    pub x: i32,
+    /// Vertical wheel delta in CSS pixels (positive scrolls down).
+    #[serde(default)]
+    pub y: i32,
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2WaitParams {
+    /// `element_visible`, `element_hidden`, `text_contains`, `url_matches` or
+    /// `document_ready`.
+    pub condition: String,
+    /// CSS selector for the element conditions. Exactly one of `css`, `role`,
+    /// `label` or `locator_text`; element refs are rejected because a wait has to
+    /// re-query the page after a DOM replacement.
+    #[serde(default)]
+    pub css: Option<String>,
+    #[serde(default)]
+    pub element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub locator_text: Option<String>,
+    #[serde(default)]
+    pub exact: bool,
+    /// Text the located element must contain (`text_contains` only).
+    #[serde(default)]
+    pub text: Option<String>,
+    /// Substring or `*` glob the current URL must match (`url_matches` only).
+    #[serde(default)]
+    pub pattern: Option<String>,
+    /// `interactive` or `complete` (`document_ready` only).
+    #[serde(default)]
+    pub state: Option<String>,
+    /// Condition timeout in milliseconds (default 10000, at most 60000).
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    /// Frame id from `browser_v2_frames` for the element conditions.
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2DragParams {
+    /// Source locator: exactly one of `from_css`, `from_element`, `from_role`,
+    /// `from_label` or `from_locator_text`.
+    #[serde(default)]
+    pub from_css: Option<String>,
+    #[serde(default)]
+    pub from_element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub from_role: Option<String>,
+    #[serde(default)]
+    pub from_name: Option<String>,
+    #[serde(default)]
+    pub from_label: Option<String>,
+    #[serde(default)]
+    pub from_locator_text: Option<String>,
+    #[serde(default)]
+    pub from_exact: bool,
+    /// Destination locator: exactly one of `to_css`, `to_element`, `to_role`,
+    /// `to_label` or `to_locator_text`.
+    #[serde(default)]
+    pub to_css: Option<String>,
+    #[serde(default)]
+    pub to_element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    #[serde(default)]
+    pub to_role: Option<String>,
+    #[serde(default)]
+    pub to_name: Option<String>,
+    #[serde(default)]
+    pub to_label: Option<String>,
+    #[serde(default)]
+    pub to_locator_text: Option<String>,
+    #[serde(default)]
+    pub to_exact: bool,
+    /// Frame id from `browser_v2_frames`; applies to both ends. Omit for main.
+    #[serde(default)]
+    pub frame: Option<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2OperationParams {
+    pub operation_id: String,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2TargetParams {
+    /// Target from browser_v2_targets; omit to use the active tab.
+    pub target_id: Option<String>,
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2ScreenshotParams {
+    /// Target from browser_v2_targets; omit to use the active tab.
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+    /// `viewport` (default), `full_page`, or `element` (requires `css`).
+    #[serde(default)]
+    pub capture: Option<dozer_core::browser_use::v2::CaptureKindV2>,
+    /// CSS selector for `capture=element` in the main frame.
+    #[serde(default)]
+    pub css: Option<String>,
+    /// Frame id from `browser_v2_frames` for an element inside a same-process frame.
+    #[serde(default)]
+    pub frame: Option<String>,
+    /// `png` (default; best for reading page text) or `jpeg`.
+    #[serde(default)]
+    pub format: Option<dozer_core::browser_use::v2::CaptureFormatV2>,
+    /// JPEG only, 1..=100. Rejected for PNG rather than silently ignored.
+    #[serde(default)]
+    pub quality: Option<u8>,
+    /// Lower the 8 MiB product cap for this call. `clamped()` means it can never
+    /// raise it, so a small-context agent can ask for a cheaper capture.
+    #[serde(default)]
+    pub max_bytes: Option<usize>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2DialogParams {
+    /// Dialog id from `browser_v2_dialogs`.
+    pub dialog_id: String,
+    /// `true` accepts (OK / leave the page on beforeunload); `false` cancels.
+    pub accept: bool,
+    /// Prompt input; ignored by alert/confirm/beforeunload.
+    #[serde(default)]
+    pub prompt_text: Option<String>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2DiagnosticsParams {
+    /// Target from `browser_v2_targets`; omit to use the active tab.
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+    /// `console`, `page_error`, `request_failed`, `request_slow`, or `network` (both request kinds); omit for all.
+    #[serde(default)]
+    pub kind: Option<String>,
+    /// Zero-based page of 50 entries, newest first.
+    #[serde(default)]
+    pub page: Option<u32>,
+    /// Only entries recorded at or after this time (ms since the Unix epoch, the
+    /// clock of each entry's `at_ms`).
+    #[serde(default)]
+    pub since_ms: Option<u64>,
+    /// Only entries recorded strictly before this time; with `since_ms` the window
+    /// is `[since_ms, until_ms)` and `since_ms` must be smaller.
+    #[serde(default)]
+    pub until_ms: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2UploadParams {
+    /// CSS selector for an `<input type="file">` in the main frame.
+    pub css: String,
+    /// Absolute paths inside this project. Canonicalized; symlink escapes and
+    /// non-files are rejected.
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2DownloadCancelParams {
+    pub download_id: String,
+}
+
 #[tool_router(vis = "pub")]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
@@ -156,7 +624,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "操作当前会话所属项目的 Dozer 浏览器面板。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；observe_v2 额外返回 snapshot refs、frame 树、AX 与 viewport（refs 暂不能直接用于 click/fill）。click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。页面操作要求当前项目与浏览器面板可见；返回 dispatched 只表示操作已下发，导航后请重新 observe。DOM 点击/输入不是系统真实键鼠事件；不支持 iframe、shadow DOM、截图或任意 JS。"
+        description = "旧版（schema v1）兼容工具：操作当前会话所属项目的 Dozer 浏览器面板，只为兼容旧调用保留，新工作请用 browser_v2_*（v2 目前没有导航与开关 tab 的工具，这部分仍由本工具提供）。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；observe_v2 额外返回 snapshot refs、frame 树、AX 与 viewport；其元素 refs 可用 click_ref/fill_ref（换页或重新 observe_v2 后旧 ref 失效）。click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。页面操作要求当前项目与浏览器面板可见；返回 dispatched 只表示操作已下发，导航后请重新 observe。本工具的 click/fill 在 WebKit 构建里是合成 DOM 事件（不是系统真实键鼠事件），在 CEF 构建里经引擎输入；它不支持 iframe、shadow DOM、截图或任意 JS，这些需求用 browser_v2_*。"
     )]
     pub async fn browser_use(
         &self,
@@ -188,6 +656,1249 @@ impl DozerMcpServer {
                 Ok(result)
             }
         }
+    }
+
+    #[tool(
+        description = "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active。"
+    )]
+    pub async fn browser_v2_targets(&self) -> Result<CallToolResult, McpError> {
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(
+            project_id,
+            dozer_core::browser_use::v2::ActionV2::TabList,
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。"
+    )]
+    pub async fn browser_v2_observe(
+        &self,
+        Parameters(p): Parameters<BrowserV2TargetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Observe {
+                all_frames: true,
+                include_shadow_dom: true,
+                page: None,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "查询原生 v2 operation：返回缓存的 BrowserResultV2（completed/failed/cancelled/running），跨重连可用。"
+    )]
+    pub async fn browser_v2_operation(
+        &self,
+        Parameters(p): Parameters<BrowserV2OperationParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let result = self
+            .client
+            .query_browser_v2(project_id, p.operation_id)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "取消原生 v2 operation：在飞请求返回 cancelled；已完成请求返回缓存的终态结果。"
+    )]
+    pub async fn browser_v2_cancel(
+        &self,
+        Parameters(p): Parameters<BrowserV2OperationParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let result = self
+            .client
+            .cancel_browser_v2(project_id, p.operation_id)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 单击：返回 BrowserResultV2；操作完成不代表页面副作用，请随后 observe。click_count=2 为双击，button 支持 left/right/middle，modifiers 可含 alt/ctrl/meta/shift（点击期间按住）。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
+    )]
+    pub async fn browser_v2_click(
+        &self,
+        Parameters(p): Parameters<BrowserV2ClickParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let click_count = p.click_count.unwrap_or(1);
+        if !(1..=3).contains(&click_count) {
+            return Err(McpError::invalid_params(
+                "click_count must be between 1 and 3",
+                None,
+            ));
+        }
+        let button = p.button.unwrap_or_else(|| "left".into());
+        if !matches!(button.as_str(), "left" | "right" | "middle") {
+            return Err(McpError::invalid_params(
+                "button must be left, right or middle",
+                None,
+            ));
+        }
+        let modifiers = p.modifiers.unwrap_or_default();
+        dozer_core::browser_use::v2::modifier_mask(&modifiers)
+            .map_err(|message| McpError::invalid_params(message, None))?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Click {
+                target: ActionTargetV2 { frame, locator },
+                click_count,
+                button: Some(button),
+                modifiers,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 填充（replace=true）：把 text 写入字段（引擎 Input.insertText），随后 observe 验证。定位方式任选其一：css；element（浏览器 v2 observe 返回的 elements[].element，含 target/document/snapshot，重新 observe 后旧 element 失效）；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。未给 target_id/generation 时，element 自带 target，其他定位用 active tab。"
+    )]
+    pub async fn browser_v2_fill(
+        &self,
+        Parameters(p): Parameters<BrowserV2FillParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Fill {
+                target: ActionTargetV2 { frame, locator },
+                text: p.text,
+                replace: true,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 悬停：把引擎指针移到元素中心，不按下按钮；随后 observe 验证 hover 态。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。"
+    )]
+    pub async fn browser_v2_hover(
+        &self,
+        Parameters(p): Parameters<BrowserV2HoverParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Hover {
+                target: ActionTargetV2 { frame, locator },
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 键入：把 text 追加到字段当前光标处（引擎 Input.insertText，不先清空；清空后重写用 browser_v2_fill），可选 submit=true 键入后按 Enter。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。element 自带 frame（同源 iframe 内的元素也可用其 ref）。"
+    )]
+    pub async fn browser_v2_type(
+        &self,
+        Parameters(p): Parameters<BrowserV2TypeParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Type {
+                target: ActionTargetV2 { frame, locator },
+                text: p.text,
+                submit: p.submit,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 按键：keys 为单键或组合键（Enter/Tab/Escape/ArrowDown/Home/PageDown/单字符/Meta+A 等），通过引擎 Input.dispatchKeyEvent 发送 keyDown+keyUp。可给定位参数先把焦点移到元素（css/element/role+name/label/locator_text 任选其一），省略则对当前页面发送。"
+    )]
+    pub async fn browser_v2_press_key(
+        &self,
+        Parameters(p): Parameters<BrowserV2PressKeyParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        if p.keys.trim().is_empty() {
+            return Err(McpError::invalid_params("keys must not be empty", None));
+        }
+        let locator = optional_input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, action_target) = match locator {
+            Some(locator) => {
+                let (target, frame) = input_target(
+                    self,
+                    project_id,
+                    &locator,
+                    p.frame,
+                    p.target_id,
+                    p.generation,
+                )
+                .await?;
+                (target, Some(ActionTargetV2 { frame, locator }))
+            }
+            None => {
+                if p.frame.is_some() {
+                    return Err(McpError::invalid_params(
+                        "frame requires a locator; omit both to press on the page",
+                        None,
+                    ));
+                }
+                let target = self
+                    .resolve_v2_target(project_id, p.target_id, p.generation)
+                    .await?;
+                (target, None)
+            }
+        };
+        let request = v2_request(
+            project_id,
+            ActionV2::PressKey {
+                keys: p.keys,
+                target: action_target,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 勾选：把 checkbox/radio 设为 checked（已是目标状态则不点击，避免翻转；radio 不能取消）。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。"
+    )]
+    pub async fn browser_v2_check(
+        &self,
+        Parameters(p): Parameters<BrowserV2CheckParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Check {
+                target: ActionTargetV2 { frame, locator },
+                checked: p.checked,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 选择：设置 <select> 的 option values（单选恰一个，多选可多个），按控件自身的 selected/input/change 语义生效；不存在或单选多值会失败。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。"
+    )]
+    pub async fn browser_v2_select(
+        &self,
+        Parameters(p): Parameters<BrowserV2SelectParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        if p.values.is_empty() || p.values.iter().any(|value| value.is_empty()) {
+            return Err(McpError::invalid_params(
+                "values must contain at least one non-empty option value",
+                None,
+            ));
+        }
+        let locator = input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &locator,
+            p.frame,
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::SelectOption {
+                target: ActionTargetV2 { frame, locator },
+                values: p.values,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 滚动：通过引擎 mouseWheel 发送 x/y 像素增量（正 y 向下）；可选定位参数把滚轮指向元素容器，省略则滚页面。定位方式任选其一：css；element；role（可加 name/exact）；label；locator_text。"
+    )]
+    pub async fn browser_v2_scroll(
+        &self,
+        Parameters(p): Parameters<BrowserV2ScrollParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        if p.x == 0 && p.y == 0 {
+            return Err(McpError::invalid_params(
+                "scroll needs a non-zero x or y delta",
+                None,
+            ));
+        }
+        let locator = optional_input_locator(
+            p.css,
+            p.element,
+            p.role,
+            p.name,
+            p.label,
+            p.locator_text,
+            p.exact,
+        )?;
+        let (target, action_target) = match locator {
+            Some(locator) => {
+                let (target, frame) = input_target(
+                    self,
+                    project_id,
+                    &locator,
+                    p.frame,
+                    p.target_id,
+                    p.generation,
+                )
+                .await?;
+                (target, Some(ActionTargetV2 { frame, locator }))
+            }
+            None => {
+                if p.frame.is_some() {
+                    return Err(McpError::invalid_params(
+                        "frame requires a locator; omit both to scroll the page",
+                        None,
+                    ));
+                }
+                let target = self
+                    .resolve_v2_target(project_id, p.target_id, p.generation)
+                    .await?;
+                (target, None)
+            }
+        };
+        let request = v2_request(
+            project_id,
+            ActionV2::Scroll {
+                target: action_target,
+                x: p.x,
+                y: p.y,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 条件等待（只读，不会触发页面写操作）：轮询直到条件成立或超时（默认 10 秒，上限 60 秒；超时返回 timeout 且不重试）。condition：element_visible / element_hidden（需 css 或 role/label/locator_text，每次轮询重新查询，所以 DOM 被整体替换后仍能等到新节点；不接受 element 引用）、text_contains（定位元素 + text）、url_matches（pattern：子串或带 * 的通配）、document_ready（state=interactive|complete）。SPA 业务结果用它等，不要假设点击后立即成功。用户接管页面时返回 user_interrupted。"
+    )]
+    pub async fn browser_v2_wait(
+        &self,
+        Parameters(p): Parameters<BrowserV2WaitParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{
+            ActionTargetV2, ActionV2, MAX_COMMAND_TIMEOUT_MS, READ_TIMEOUT_MS, WaitConditionV2,
+        };
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let has_locator = p.css.is_some()
+            || p.element.is_some()
+            || p.role.is_some()
+            || p.name.is_some()
+            || p.label.is_some()
+            || p.locator_text.is_some()
+            || p.exact;
+        let element_condition = matches!(
+            p.condition.as_str(),
+            "element_visible" | "element_hidden" | "text_contains"
+        );
+        match p.condition.as_str() {
+            "element_visible" | "element_hidden" | "text_contains" | "url_matches"
+            | "document_ready" => {}
+            other => {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "unknown condition {other}; use element_visible, element_hidden, text_contains, url_matches or document_ready"
+                    ),
+                    None,
+                ));
+            }
+        }
+        if !element_condition && (has_locator || p.frame.is_some()) {
+            return Err(McpError::invalid_params(
+                "locator fields and frame only apply to element_visible, element_hidden and text_contains",
+                None,
+            ));
+        }
+        if p.condition != "text_contains" && p.text.is_some() {
+            return Err(McpError::invalid_params(
+                "text only applies to text_contains",
+                None,
+            ));
+        }
+        if p.condition != "url_matches" && p.pattern.is_some() {
+            return Err(McpError::invalid_params(
+                "pattern only applies to url_matches",
+                None,
+            ));
+        }
+        if p.condition != "document_ready" && p.state.is_some() {
+            return Err(McpError::invalid_params(
+                "state only applies to document_ready",
+                None,
+            ));
+        }
+        let timeout_ms = p.timeout_ms.unwrap_or(READ_TIMEOUT_MS);
+        if timeout_ms == 0 || timeout_ms > MAX_COMMAND_TIMEOUT_MS {
+            return Err(McpError::invalid_params(
+                format!("timeout_ms must be between 1 and {MAX_COMMAND_TIMEOUT_MS}"),
+                None,
+            ));
+        }
+        let (target, condition) = if element_condition {
+            if p.element.is_some() {
+                return Err(McpError::invalid_params(
+                    "wait re-queries the page, so it takes css, role, label or locator_text, not an element ref",
+                    None,
+                ));
+            }
+            if !has_locator {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "{} needs a locator (css, role, label or locator_text)",
+                        p.condition
+                    ),
+                    None,
+                ));
+            }
+            let locator = input_locator(
+                p.css,
+                None,
+                p.role,
+                p.name,
+                p.label,
+                p.locator_text,
+                p.exact,
+            )?;
+            let (target, frame) = input_target(
+                self,
+                project_id,
+                &locator,
+                p.frame,
+                p.target_id,
+                p.generation,
+            )
+            .await?;
+            let target_spec = ActionTargetV2 { frame, locator };
+            let condition = match p.condition.as_str() {
+                "element_visible" => WaitConditionV2::ElementVisible {
+                    target: target_spec,
+                },
+                "element_hidden" => WaitConditionV2::ElementHidden {
+                    target: target_spec,
+                },
+                _ => {
+                    let Some(text) = p.text else {
+                        return Err(McpError::invalid_params("text_contains needs text", None));
+                    };
+                    require_locator_text("text", &Some(text.clone()))?;
+                    WaitConditionV2::TextContains {
+                        target: target_spec,
+                        text,
+                    }
+                }
+            };
+            (target, condition)
+        } else {
+            let target = self
+                .resolve_v2_target(project_id, p.target_id, p.generation)
+                .await?;
+            let condition = if p.condition == "url_matches" {
+                let Some(pattern) = p.pattern else {
+                    return Err(McpError::invalid_params("url_matches needs pattern", None));
+                };
+                require_locator_text("pattern", &Some(pattern.clone()))?;
+                WaitConditionV2::UrlMatches { pattern }
+            } else {
+                match p.state.as_deref() {
+                    Some(state @ ("interactive" | "complete")) => WaitConditionV2::DocumentReady {
+                        state: state.into(),
+                    },
+                    _ => {
+                        return Err(McpError::invalid_params(
+                            "document_ready needs state interactive or complete",
+                            None,
+                        ));
+                    }
+                }
+            };
+            (target, condition)
+        };
+        // The condition budget is `timeout_ms`; the request deadline leaves the
+        // GUI a little slack to report `timeout` before the daemon expires it.
+        let request = v2_request_with(
+            project_id,
+            ActionV2::Wait {
+                condition,
+                timeout_ms: Some(timeout_ms),
+            },
+            Some(target),
+            timeout_ms + WAIT_REPLY_SLACK_MS,
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 拖拽：用引擎真实鼠标事件（mouseMoved、mousePressed、多步插值移动、mouseReleased）把 from 元素拖到 to 元素中心；两端都解析成功且可见后才开始派发，任一端缺失/不可交互则不发任何鼠标事件。已派发后不会自动重放；超时报 unknown_after_dispatch，请随后 observe。from 与 to 各自从 *_css / *_element / *_role(+*_name) / *_label / *_locator_text 中任选其一；frame 对两端生效。HTML5 draggable 原生 DnD 取决于引擎支持。"
+    )]
+    pub async fn browser_v2_drag(
+        &self,
+        Parameters(p): Parameters<BrowserV2DragParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2, INPUT_TIMEOUT_MS};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let from_locator = input_locator(
+            p.from_css,
+            p.from_element,
+            p.from_role,
+            p.from_name,
+            p.from_label,
+            p.from_locator_text,
+            p.from_exact,
+        )
+        .map_err(|e| McpError::invalid_params(format!("from: {}", e.message), None))?;
+        let to_locator = input_locator(
+            p.to_css,
+            p.to_element,
+            p.to_role,
+            p.to_name,
+            p.to_label,
+            p.to_locator_text,
+            p.to_exact,
+        )
+        .map_err(|e| McpError::invalid_params(format!("to: {}", e.message), None))?;
+        let (target, frame) = input_target(
+            self,
+            project_id,
+            &from_locator,
+            p.frame.clone(),
+            p.target_id,
+            p.generation,
+        )
+        .await?;
+        // Pin the destination to the same target and frame; an element ref on the
+        // other end must agree with them rather than retarget the drag.
+        let (to_target, to_frame) = input_target(
+            self,
+            project_id,
+            &to_locator,
+            p.frame,
+            Some(target.target_id.clone()),
+            Some(target.generation),
+        )
+        .await?;
+        if to_target != target || to_frame != frame {
+            return Err(McpError::invalid_params(
+                "from and to must be in the same target and frame",
+                None,
+            ));
+        }
+        let request = v2_request_with(
+            project_id,
+            ActionV2::Drag {
+                from: ActionTargetV2 {
+                    frame: frame.clone(),
+                    locator: from_locator,
+                },
+                to: ActionTargetV2 {
+                    frame,
+                    locator: to_locator,
+                },
+            },
+            Some(target),
+            INPUT_TIMEOUT_MS,
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page/element；element 需带 css（可加 browser_v2_frames 的 frame，用于同进程跨源 iframe）。截图是只读操作，不会因用户接管被拒。"
+    )]
+    pub async fn browser_v2_screenshot(
+        &self,
+        Parameters(p): Parameters<BrowserV2ScreenshotParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use base64::Engine as _;
+        use dozer_core::browser_use::v2::{
+            ActionV2, CAPTURE_TIMEOUT_MS, CaptureFormatV2, CaptureKindV2, LimitsV2,
+            OperationStateV2, READ_TIMEOUT_MS,
+        };
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // `validate` refuses a Screenshot without a target ref, so this is not
+        // optional: it is what keeps the capture pinned to a known tab.
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+
+        let capture = p.capture.unwrap_or(CaptureKindV2::Viewport);
+        let format = p.format.unwrap_or_default();
+        let action_target = if capture == CaptureKindV2::Element {
+            let Some(css) = p.css.clone() else {
+                return Err(McpError::invalid_params(
+                    "element capture requires a css selector",
+                    None,
+                ));
+            };
+            Some(dozer_core::browser_use::v2::ActionTargetV2 {
+                frame: p.frame.clone().unwrap_or_else(|| "main".into()),
+                locator: dozer_core::browser_use::v2::LocatorV2::Css { selector: css },
+            })
+        } else {
+            if p.css.is_some() || p.frame.is_some() {
+                return Err(McpError::invalid_params(
+                    "css/frame only apply to capture=element",
+                    None,
+                ));
+            }
+            None
+        };
+        if format == CaptureFormatV2::Png && p.quality.is_some() {
+            return Err(McpError::invalid_params(
+                "quality applies to jpeg captures only",
+                None,
+            ));
+        }
+        // A full-page capture resizes the widget and waits on a compositor
+        // readback, which the read timeout is too tight for.
+        let timeout_ms = match capture {
+            CaptureKindV2::FullPage => CAPTURE_TIMEOUT_MS,
+            _ => READ_TIMEOUT_MS,
+        };
+        let limits = p.max_bytes.map(|max_bytes| {
+            LimitsV2 {
+                screenshot_bytes: max_bytes,
+                ..LimitsV2::default()
+            }
+            .clamped()
+        });
+        let request = v2_request_with(
+            project_id,
+            ActionV2::Screenshot {
+                capture,
+                target: action_target,
+                format: p.format,
+                quality: p.quality,
+            },
+            Some(target),
+            timeout_ms,
+            limits,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+
+        let metadata = serde_json::to_value(&result)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // A tool-level browser failure (over budget, page not ready, tab closed)
+        // stays a successful MCP call carrying the typed error, so the agent can
+        // read `error.class` and react. Only transport faults become -32603.
+        let Some(captured) = result.capture.clone() else {
+            let mut out = CallToolResult::structured(metadata);
+            out.is_error = Some(true);
+            return Ok(out);
+        };
+        if result.status != OperationStateV2::Completed {
+            let mut out = CallToolResult::structured(metadata);
+            out.is_error = Some(true);
+            return Ok(out);
+        }
+
+        let root = dozer_core::browser_use::v2::artifacts_root(&dozer_core::paths::state_dir());
+        let bytes = read_capture_artifact(&root, &captured.artifact, captured.bytes)?;
+        let image = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let dimensions = match (captured.width, captured.height) {
+            (Some(width), Some(height)) => format!("{width}x{height} "),
+            _ => String::new(),
+        };
+        let summary = format!(
+            "Captured {:?} {}{} {} bytes (artifact {})",
+            captured.kind,
+            dimensions,
+            captured.mime,
+            bytes.len(),
+            captured.artifact
+        );
+        let mut out = CallToolResult::structured(metadata);
+        // `structured()` seeds content[0] with the metadata JSON as a text block.
+        // Replace it rather than appending: clients render content in order and
+        // some only ever look at content[0], which would show the agent a JSON
+        // blob where it expected the picture.
+        out.content = vec![
+            rmcp::model::ContentBlock::text(summary),
+            rmcp::model::ContentBlock::image(image, captured.mime.clone()),
+        ];
+        Ok(out)
+    }
+
+    #[tool(
+        description = "列出原生 v2 待处理对话框（alert/confirm/prompt/beforeunload）与被拦截的 popup 尝试。对话框会阻塞其 renderer 的后续观察/输入；30 秒内未处理会被自动取消。用 browser_v2_dialog 处理。"
+    )]
+    pub async fn browser_v2_dialogs(&self) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(project_id, ActionV2::DialogList, None)?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "处理原生 v2 待处理对话框：accept=true 确认/确定（prompt 用 prompt_text 作为输入），false 取消；beforeunload 的 false 表示留在当前页，true 表示允许离开。dialog_id 来自 browser_v2_dialogs。"
+    )]
+    pub async fn browser_v2_dialog(
+        &self,
+        Parameters(p): Parameters<BrowserV2DialogParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(
+            project_id,
+            ActionV2::DialogHandle {
+                dialog_id: p.dialog_id,
+                accept: p.accept,
+                prompt_text: p.prompt_text,
+            },
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "读取原生 v2 目标的有界诊断：console、page_error、失败请求（request_failed，含 HTTP >=400）与慢请求（request_slow，成功但 >=1 s）。请求记录带 status/duration_ms/resource_type。新条目在前，每页 50 条；kind 过滤可选（network = 两类请求）；since_ms/until_ms 按记录时间 [since, until) 过滤；URL 的 userinfo 与敏感 query 值已脱敏，不返回请求头/body。"
+    )]
+    pub async fn browser_v2_diagnostics(
+        &self,
+        Parameters(p): Parameters<BrowserV2DiagnosticsParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Diagnostics {
+                filter: p.kind,
+                page: p.page,
+                since_ms: p.since_ms,
+                until_ms: p.until_ms,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "列出原生 v2 的 frame 树（同进程的同源/跨源 frame，含嵌套）：每个 frame 的 url/origin/depth、文本、交互元素（frame 内坐标）、viewport 与 owner iframe 偏移。跨源 frame 用 CDP isolated world 读取，其内元素没有 ref，用各输入工具的 css/role/label 定位加 frame 参数操作。真正的 OOPIF（跨进程的跨站 iframe）不支持：CEF 会立即 detach，读不到其内容。"
+    )]
+    pub async fn browser_v2_frames(
+        &self,
+        Parameters(p): Parameters<BrowserV2TargetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(project_id, ActionV2::FrameList, Some(target))?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "上传项目内文件到页面的 <input type=\"file\">（CSS selector，主 frame）。文件经 canonicalize：必须是项目根内的普通文件，符号链接逃逸/非文件会被拒绝；最多 8 个、单个 ≤64 MiB、总计 ≤128 MiB。上传后请 observe 确认页面收到的文件名。"
+    )]
+    pub async fn browser_v2_upload(
+        &self,
+        Parameters(p): Parameters<BrowserV2UploadParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::{ActionTargetV2, ActionV2, LocatorV2};
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let files = self
+            .validate_upload_files(project_id, &p.files)
+            .await
+            .map_err(|message| McpError::invalid_params(message, None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Upload {
+                target: ActionTargetV2 {
+                    frame: "main".into(),
+                    locator: LocatorV2::Css { selector: p.css },
+                },
+                files,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(
+        description = "列出原生 v2 浏览器下载（有界历史）：state/received/total/percent/path。文件落在产品的 downloads 目录，不会自动打开或执行。"
+    )]
+    pub async fn browser_v2_downloads(&self) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(project_id, ActionV2::DownloadList, None)?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    #[tool(description = "取消一个进行中的 v2 下载；已完成、已取消或不存在时返回 invalid_params。")]
+    pub async fn browser_v2_cancel_download(
+        &self,
+        Parameters(p): Parameters<BrowserV2DownloadCancelParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(
+            project_id,
+            ActionV2::DownloadCancel {
+                download_id: p.download_id,
+            },
+            None,
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        Ok(CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        ))
+    }
+
+    /// Upload paths are agent input that becomes a file read by the renderer.
+    /// Canonicalize first so `..` and symlink escapes cannot leave the project.
+    async fn validate_upload_files(
+        &self,
+        project_id: i64,
+        files: &[String],
+    ) -> Result<Vec<String>, String> {
+        if files.is_empty() {
+            return Err("No files were supplied".into());
+        }
+        if files.len() > 8 {
+            return Err("At most 8 files can be uploaded at once".into());
+        }
+        let projects = self
+            .client
+            .list_projects()
+            .await
+            .map_err(|error| error.to_string())?;
+        let root = projects
+            .iter()
+            .find(|project| project.id == project_id)
+            .map(|project| project.path.clone())
+            .ok_or_else(|| "The project is not available".to_owned())?;
+        let root = std::fs::canonicalize(&root)
+            .map_err(|error| format!("Cannot resolve the project root: {error}"))?;
+        let mut total = 0u64;
+        let mut validated = Vec::with_capacity(files.len());
+        for file in files {
+            if file.is_empty() || file.len() > 4096 {
+                return Err("A file path is empty or too long".into());
+            }
+            let path = std::path::PathBuf::from(file);
+            if !path.is_absolute() {
+                return Err(format!("{file} is not an absolute path"));
+            }
+            let canonical =
+                std::fs::canonicalize(&path).map_err(|error| format!("{file}: {error}"))?;
+            if !canonical.starts_with(&root) {
+                return Err(format!("{file} is outside the project"));
+            }
+            let metadata =
+                std::fs::metadata(&canonical).map_err(|error| format!("{file}: {error}"))?;
+            if !metadata.is_file() {
+                return Err(format!("{file} is not a regular file"));
+            }
+            if metadata.len() > 64 * 1024 * 1024 {
+                return Err(format!("{file} is larger than 64 MiB"));
+            }
+            total += metadata.len();
+            if total > 128 * 1024 * 1024 {
+                return Err("Uploads exceed 128 MiB in total".into());
+            }
+            validated.push(canonical.to_string_lossy().into_owned());
+        }
+        Ok(validated)
+    }
+
+    async fn resolve_v2_target(
+        &self,
+        project_id: i64,
+        target_id: Option<String>,
+        generation: Option<u64>,
+    ) -> Result<dozer_core::browser_use::v2::TargetRef, McpError> {
+        use dozer_core::browser_use::v2::{ActionV2, TargetRef};
+        if target_id.is_some() != generation.is_some() {
+            return Err(McpError::invalid_params(
+                "pass both target_id and generation, or neither",
+                None,
+            ));
+        }
+        if let (Some(target_id), Some(generation)) = (target_id, generation) {
+            return Ok(TargetRef {
+                target_id,
+                generation,
+            });
+        }
+        let list = v2_request(project_id, ActionV2::TabList, None)?;
+        let listed = self
+            .client
+            .run_browser_v2(list)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let mut tabs = listed.tabs.unwrap_or_default();
+        let active = tabs.iter().position(|tab| tab.active).unwrap_or(0);
+        if tabs.is_empty() {
+            return Err(McpError::internal_error(
+                "No browser target exists in this project",
+                None,
+            ));
+        }
+        Ok(tabs.remove(active).target)
     }
 
     fn session_id(&self) -> Result<&str, McpError> {
@@ -737,6 +2448,244 @@ fn require_text(text: &str) -> Result<(), McpError> {
     } else {
         Ok(())
     }
+}
+
+/// Empty strings are not a "missing" locator: the page script treats `""` as a
+/// match-all for text, drops the name check, and can click or fill an element
+/// the caller never named. Reject them before dispatch.
+/// Extra request budget over a wait's own `timeout_ms`, so the GUI reports
+/// `timeout` before the daemon's expiry path does.
+const WAIT_REPLY_SLACK_MS: u64 = 2_000;
+
+fn require_locator_text(field: &str, value: &Option<String>) -> Result<(), McpError> {
+    if value
+        .as_deref()
+        .is_some_and(|value| value.trim().is_empty())
+    {
+        Err(McpError::invalid_params(
+            format!("{field} must not be empty or whitespace"),
+            None,
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// Map the MCP flat locator fields onto the single v2 locator. Exactly one
+/// selector form is allowed; `name` only refines `role`.
+fn input_locator(
+    css: Option<String>,
+    element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    role: Option<String>,
+    name: Option<String>,
+    label: Option<String>,
+    locator_text: Option<String>,
+    exact: bool,
+) -> Result<dozer_core::browser_use::v2::LocatorV2, McpError> {
+    use dozer_core::browser_use::v2::LocatorV2;
+    require_locator_text("css", &css)?;
+    require_locator_text("role", &role)?;
+    require_locator_text("name", &name)?;
+    require_locator_text("label", &label)?;
+    require_locator_text("locator_text", &locator_text)?;
+    if name.is_some() && role.is_none() {
+        return Err(McpError::invalid_params(
+            "name requires role; use label or locator_text for text matching",
+            None,
+        ));
+    }
+    let chosen = [
+        css.is_some(),
+        element.is_some(),
+        role.is_some(),
+        label.is_some(),
+        locator_text.is_some(),
+    ]
+    .into_iter()
+    .filter(|chosen| *chosen)
+    .count();
+    if chosen != 1 {
+        return Err(McpError::invalid_params(
+            "provide exactly one locator: css, element, role, label or locator_text",
+            None,
+        ));
+    }
+    if exact && (css.is_some() || element.is_some()) {
+        return Err(McpError::invalid_params(
+            "exact only applies to name, label or locator_text",
+            None,
+        ));
+    }
+    Ok(match (css, element, role, label, locator_text) {
+        (Some(selector), None, None, None, None) => LocatorV2::Css { selector },
+        (None, Some(element), None, None, None) => LocatorV2::ElementRef { element },
+        (None, None, Some(role), None, None) => LocatorV2::RoleName { role, name, exact },
+        (None, None, None, Some(text), None) => LocatorV2::Label { text, exact },
+        (None, None, None, None, Some(text)) => LocatorV2::Text { text, exact },
+        _ => unreachable!("locator exclusivity was checked above"),
+    })
+}
+
+/// Locator for actions where it is optional (page-level press_key/scroll). No
+/// locator fields at all means "act on the page"; a partial locator (name or
+/// exact without a base field) is still a caller error.
+fn optional_input_locator(
+    css: Option<String>,
+    element: Option<dozer_core::browser_use::v2::ElementRefV2>,
+    role: Option<String>,
+    name: Option<String>,
+    label: Option<String>,
+    locator_text: Option<String>,
+    exact: bool,
+) -> Result<Option<dozer_core::browser_use::v2::LocatorV2>, McpError> {
+    let any = css.is_some()
+        || element.is_some()
+        || role.is_some()
+        || label.is_some()
+        || locator_text.is_some();
+    if !any {
+        if name.is_some() || exact {
+            return Err(McpError::invalid_params(
+                "name requires role and exact requires a text locator",
+                None,
+            ));
+        }
+        return Ok(None);
+    }
+    input_locator(css, element, role, name, label, locator_text, exact).map(Some)
+}
+
+/// Resolve the v2 action target and frame. An element ref is self-describing:
+/// it supplies its own target and its own frame (`main` or the same-origin
+/// frame id observe stamped on it). A caller-supplied target or frame must
+/// match it rather than silently retargeting the ref.
+async fn input_target(
+    server: &DozerMcpServer,
+    project_id: i64,
+    locator: &dozer_core::browser_use::v2::LocatorV2,
+    frame: Option<String>,
+    target_id: Option<String>,
+    generation: Option<u64>,
+) -> Result<(dozer_core::browser_use::v2::TargetRef, String), McpError> {
+    use dozer_core::browser_use::v2::LocatorV2;
+    if let LocatorV2::ElementRef { element } = locator {
+        if frame
+            .as_deref()
+            .is_some_and(|frame| frame != element.frame_id)
+        {
+            return Err(McpError::invalid_params(
+                format!(
+                    "element belongs to frame {}; omit frame or pass that exact id",
+                    element.frame_id
+                ),
+                None,
+            ));
+        }
+        match (target_id, generation) {
+            (None, None) => Ok((element.target.clone(), element.frame_id.clone())),
+            (Some(target_id), Some(generation)) => {
+                if target_id != element.target.target_id || generation != element.target.generation
+                {
+                    return Err(McpError::invalid_params(
+                        format!(
+                            "element belongs to {} generation {}; omit target_id/generation or pass that exact pair",
+                            element.target.target_id, element.target.generation
+                        ),
+                        None,
+                    ));
+                }
+                Ok((element.target.clone(), element.frame_id.clone()))
+            }
+            _ => Err(McpError::invalid_params(
+                "pass both target_id and generation, or neither; element refs carry their own target",
+                None,
+            )),
+        }
+    } else {
+        let target = server
+            .resolve_v2_target(project_id, target_id, generation)
+            .await?;
+        Ok((target, frame.unwrap_or_else(|| "main".into())))
+    }
+}
+
+fn v2_request(
+    project_id: i64,
+    action: dozer_core::browser_use::v2::ActionV2,
+    target: Option<dozer_core::browser_use::v2::TargetRef>,
+) -> Result<dozer_core::browser_use::v2::BrowserRequestV2, McpError> {
+    use dozer_core::browser_use::v2::READ_TIMEOUT_MS;
+    v2_request_with(project_id, action, target, READ_TIMEOUT_MS, None)
+}
+
+/// [`v2_request`] with an explicit deadline and budget. A caller that needs a
+/// longer deadline than a read (a full-page capture) or a tighter byte budget
+/// than the product cap uses this; `limits` is clamped downstream, so it can
+/// only ever lower a cap.
+fn v2_request_with(
+    project_id: i64,
+    action: dozer_core::browser_use::v2::ActionV2,
+    target: Option<dozer_core::browser_use::v2::TargetRef>,
+    timeout_ms: u64,
+    limits: Option<dozer_core::browser_use::v2::LimitsV2>,
+) -> Result<dozer_core::browser_use::v2::BrowserRequestV2, McpError> {
+    use dozer_core::browser_use::v2::{
+        BrowserRequestV2, ProjectKey, RequestId, SCHEMA_VERSION, Scope,
+    };
+    Ok(BrowserRequestV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new(uuid::Uuid::new_v4().to_string())
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        scope: Scope::Project {
+            project: ProjectKey::new(format!("p{project_id}"))
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        },
+        target,
+        action,
+        deadline_ms: dozer_core::browser_use::now_ms() + timeout_ms,
+        expected_document: None,
+        limits,
+    })
+}
+
+/// Read a capture artifact by its wire-relative id (e.g. `screenshots/x.png`).
+///
+/// The root is derived here from the product state dir, never taken from the
+/// wire, and the id is opened through a sandboxed root: absolute paths, `..` and
+/// symlinked components are all refused, and a FIFO cannot block this process.
+/// `max_bytes` is the length the GUI reported, so a file that grew or was
+/// swapped on disk is caught before it is base64-encoded.
+///
+/// `pub` for the same reason as [`DozerMcpServer::fetch_context_for_test`]:
+/// `tests/*.rs` links the lib target without `cfg(test)`, so a private or
+/// test-only item would be invisible to the integration tests that pin the
+/// rejection cases below.
+pub fn read_capture_artifact(
+    root: &std::path::Path,
+    id: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, McpError> {
+    use dozer_file_io::{FileError, ProjectRoot};
+    let over_budget = |error: FileError| match error {
+        FileError::Limit(_) => McpError::internal_error(
+            "Capture artifact exceeds the byte budget; capture again",
+            None,
+        ),
+        other => McpError::internal_error(other.to_string(), None),
+    };
+    let opened = ProjectRoot::open(root)
+        .and_then(|root| root.open_file(id))
+        .map_err(|error| match error {
+            FileError::NotFound => McpError::internal_error(
+                "Capture artifact is no longer available (it may have been swept); capture again",
+                None,
+            ),
+            FileError::PathEscape | FileError::SymlinkRejected | FileError::UnsupportedFile(_) => {
+                McpError::invalid_params("Rejected capture artifact reference", None)
+            }
+            other => over_budget(other),
+        })?;
+    opened.read_limited(max_bytes).map_err(over_budget)
 }
 
 /// 按产品运行 `serve`。`session_id` 缺失且存在别的已知产品的会话变量时

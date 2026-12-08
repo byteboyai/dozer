@@ -84,38 +84,51 @@ function (limits, snapshotId) {
     status: document.readyState === 'complete' ? 'loaded' : 'loading',
   }];
   var sameOriginFrames = [];
-  var iframes = document.querySelectorAll('iframe,frame');
-  for (var i = 0; i < iframes.length; i++) {
-    var frame = iframes[i];
-    var src = String(frame.getAttribute('src') || '').slice(0, 16384);
-    var info = {
-      frame_id: 'frame-' + (i + 1),
-      url: src,
-      is_main: false,
-      cross_origin: false,
-      oopif: false,
-      status: 'unavailable:not_loaded',
-    };
-    try {
-      var doc = frame.contentDocument;
-      if (doc) {
-        info.url = String(doc.location.href || src).slice(0, 16384);
-        info.status = doc.readyState === 'complete' ? 'loaded' : 'loading';
-        sameOriginFrames.push({
-          frame_id: info.frame_id,
-          document: doc,
-          token: String((doc.defaultView && doc.defaultView.performance.timeOrigin) || '') + ':' + info.url,
-        });
-      } else {
+  // Same-origin frames are walked down to MAX_FRAME_DEPTH; a nested frame is
+  // named after its parent (`frame-1`, `frame-1-1`, ...). The ids are this
+  // observation's own: they identify where a ref's element lives, and the page
+  // re-checks the element's document token before any action.
+  var MAX_FRAME_DEPTH = 4;
+  function scanFrames(rootDocument, prefix, depth) {
+    var iframes = rootDocument.querySelectorAll('iframe,frame');
+    for (var i = 0; i < iframes.length; i++) {
+      var frame = iframes[i];
+      var src = String(frame.getAttribute('src') || '').slice(0, 16384);
+      var info = {
+        frame_id: (prefix || 'frame') + '-' + (i + 1),
+        url: src,
+        is_main: false,
+        cross_origin: false,
+        oopif: false,
+        status: 'unavailable:not_loaded',
+      };
+      var childDocument = null;
+      try {
+        var doc = frame.contentDocument;
+        if (doc) {
+          childDocument = doc;
+          info.url = String(doc.location.href || src).slice(0, 16384);
+          info.status = doc.readyState === 'complete' ? 'loaded' : 'loading';
+          sameOriginFrames.push({
+            frame_id: info.frame_id,
+            document: doc,
+            token: String((doc.defaultView && doc.defaultView.performance.timeOrigin) || '') + ':' + info.url,
+          });
+        } else {
+          info.cross_origin = true;
+          info.status = 'unavailable:cross_origin';
+        }
+      } catch (error) {
         info.cross_origin = true;
         info.status = 'unavailable:cross_origin';
       }
-    } catch (error) {
-      info.cross_origin = true;
-      info.status = 'unavailable:cross_origin';
+      frames.push(info);
+      if (childDocument && depth < MAX_FRAME_DEPTH) {
+        scanFrames(childDocument, info.frame_id, depth + 1);
+      }
     }
-    frames.push(info);
   }
+  scanFrames(document, '', 1);
 
   var selector = 'a[href],button,input,textarea,select,[role="button"],[role="link"],' +
     '[role="textbox"],[role="checkbox"],[role="combobox"],[contenteditable="true"]';

@@ -71,10 +71,19 @@ mod activation_tests {
         let rt = runtime();
         let (ctx, rx) = offline_ctx::<Message>(&rt, 7, Some(std::env::temp_dir()));
         on_activate(&WorkspaceState::default(), &ctx);
-        assert!(matches!(
-            rx.recv_timeout(TIMEOUT).unwrap().result_payload(),
-            Message::SessionsRefreshed(7, Err(_))
-        ));
+        // spawn_refresh 先发 BackfillState(离线服务下 backfill 查询必失败,于是合成
+        // 一条 Failed 发出),SessionsRefreshed 在其后 —— 不能只读第一条。
+        let mut refreshed = false;
+        while let Ok(msg) = rx.recv_timeout(TIMEOUT) {
+            if matches!(msg.result_payload(), Message::SessionsRefreshed(7, Err(_))) {
+                refreshed = true;
+                break;
+            }
+        }
+        assert!(
+            refreshed,
+            "on_activate must report SessionsRefreshed(7, Err(_)) for an offline project"
+        );
     }
 
     #[test]

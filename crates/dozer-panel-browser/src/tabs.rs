@@ -23,6 +23,25 @@ pub struct Tabs {
     /// 给标准 iced 管线。
     addr_focused: bool,
     addr_buffer: String,
+    addr_history: AddrHistory,
+}
+
+/// 地址栏草稿的撤销历史(iced `text_input` 自己没有撤销)。只在本次聚焦内有效。
+#[derive(Default)]
+struct AddrHistory {
+    undo: Vec<String>,
+    redo: Vec<String>,
+    /// 上一步编辑的种类,同类的单字符编辑并成一步。
+    last: Option<AddrEdit>,
+    /// 撤销/重做换了内容,宿主需把光标移到末尾。
+    caret_end_pending: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum AddrEdit {
+    Type,
+    Delete,
+    Replace,
 }
 
 impl Tabs {
@@ -165,6 +184,56 @@ impl Tabs {
         self.addr_buffer = s;
     }
 
+    /// 用户在地址栏里的一次编辑:写入草稿并记进撤销历史。
+    pub fn edit_addr_buffer(&mut self, s: String) {
+        if s == self.addr_buffer {
+            return;
+        }
+        let (old, new) = (self.addr_buffer.chars().count(), s.chars().count());
+        let kind = if new == old + 1 {
+            AddrEdit::Type
+        } else if new + 1 == old {
+            AddrEdit::Delete
+        } else {
+            AddrEdit::Replace
+        };
+        let history = &mut self.addr_history;
+        if kind == AddrEdit::Replace || history.last != Some(kind) {
+            history.undo.push(self.addr_buffer.clone());
+        }
+        history.last = Some(kind);
+        history.redo.clear();
+        self.addr_buffer = s;
+    }
+
+    /// 撤销一步;没有可撤销的返回 `false`。
+    pub fn undo_addr(&mut self) -> bool {
+        let Some(previous) = self.addr_history.undo.pop() else {
+            return false;
+        };
+        let current = std::mem::replace(&mut self.addr_buffer, previous);
+        self.addr_history.redo.push(current);
+        self.addr_history.last = None;
+        self.addr_history.caret_end_pending = true;
+        true
+    }
+
+    /// 重做一步;没有可重做的返回 `false`。
+    pub fn redo_addr(&mut self) -> bool {
+        let Some(next) = self.addr_history.redo.pop() else {
+            return false;
+        };
+        let current = std::mem::replace(&mut self.addr_buffer, next);
+        self.addr_history.undo.push(current);
+        self.addr_history.last = None;
+        self.addr_history.caret_end_pending = true;
+        true
+    }
+
+    pub fn take_addr_caret_end_pending(&mut self) -> bool {
+        std::mem::take(&mut self.addr_history.caret_end_pending)
+    }
+
     /// 每帧渲染循环读走 `CaptureAddrFocus` 查到的真实焦点态后写进来。焦点
     /// 从假变真(刚获得焦点)时预填当前激活 tab 的网址——浏览器 tab 恒为
     /// 网页,不像 `PreviewPane::addr_begin` 还要 match `TabKind`。空标签页
@@ -174,6 +243,9 @@ impl Tabs {
     /// 草稿——不聚焦的地址栏由 `view()` 直接回显当前激活 tab 的完整网址
     /// (不再只显示占位符"输入网址")。
     pub fn set_addr_focused(&mut self, focused: bool) {
+        if self.addr_focused != focused {
+            self.addr_history = AddrHistory::default();
+        }
         if !self.addr_focused && focused {
             self.addr_buffer = self
                 .tabs
@@ -519,5 +591,50 @@ mod tests {
             assert_eq!(s.id, ids[i], "id 与页签 id 一致");
             assert_eq!(s.visible, i == 1, "仅激活页签可见");
         }
+    }
+
+    fn typed(t: &mut Tabs, steps: &[&str]) {
+        for step in steps {
+            t.edit_addr_buffer(step.to_string());
+        }
+    }
+
+    #[test]
+    fn addr_undo_takes_a_run_of_typing_in_one_step() {
+        let mut t = Tabs::default();
+        t.set_addr_focused(true);
+        typed(&mut t, &["a", "ab", "abc"]);
+        assert!(t.undo_addr());
+        assert_eq!(t.addr_buffer(), "");
+        assert!(t.redo_addr());
+        assert_eq!(t.addr_buffer(), "abc");
+        assert!(!t.redo_addr());
+    }
+
+    #[test]
+    fn addr_undo_separates_typing_deleting_and_pasting() {
+        let mut t = Tabs::default();
+        t.set_addr_focused(true);
+        typed(&mut t, &["a", "ab", "a", "a.example.com"]);
+        assert!(t.undo_addr());
+        assert_eq!(t.addr_buffer(), "a");
+        assert!(t.undo_addr());
+        assert_eq!(t.addr_buffer(), "ab");
+        assert!(t.undo_addr());
+        assert_eq!(t.addr_buffer(), "");
+        assert!(!t.undo_addr());
+    }
+
+    #[test]
+    fn addr_edit_after_undo_drops_redo_and_blur_drops_history() {
+        let mut t = Tabs::default();
+        t.set_addr_focused(true);
+        typed(&mut t, &["a"]);
+        assert!(t.undo_addr());
+        typed(&mut t, &["z"]);
+        assert!(!t.redo_addr());
+        t.set_addr_focused(false);
+        t.set_addr_focused(true);
+        assert!(!t.undo_addr());
     }
 }

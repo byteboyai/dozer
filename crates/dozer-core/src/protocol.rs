@@ -222,6 +222,29 @@ pub enum Request {
     ReportBrowserCommandOutcome {
         outcome: crate::browser_use::BrowserOutcome,
     },
+    /// Native v2 Browser Use: typed request/result with the same UDS trust level.
+    RunBrowserV2 {
+        request: Box<crate::browser_use::v2::BrowserRequestV2>,
+    },
+    TakePendingBrowserV2 {
+        project_id: i64,
+        /// Per-process GUI instance id (lease). Absent for legacy clients.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui_instance: Option<String>,
+    },
+    ReportBrowserV2Result {
+        result: Box<crate::browser_use::v2::BrowserResultV2>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui_instance: Option<String>,
+    },
+    QueryBrowserV2 {
+        project_id: i64,
+        request_id: String,
+    },
+    CancelBrowserV2 {
+        project_id: i64,
+        request_id: String,
+    },
     /// T13:daemon → app 的下行预览命令(导航 / revision 守卫的写入)。dozerd 只
     /// 转发给在线的 app;app 处理后回 `Reply::PreviewCommandResult`。app 不在线
     /// 或超时由 dozerd 判定并回 `PreviewCommandOutcome::Timeout`。
@@ -708,6 +731,12 @@ pub enum Reply {
     PendingBrowserCommands {
         commands: Vec<crate::browser_use::BrowserCommand>,
     },
+    BrowserV2Result {
+        result: Box<crate::browser_use::v2::BrowserResultV2>,
+    },
+    PendingBrowserV2 {
+        requests: Vec<crate::browser_use::v2::BrowserRequestV2>,
+    },
     /// T13:`RunPreviewCommand` 的应答。无论成功失败都回一条,携带同一
     /// `request_id`,app 不在线/超时由 daemon 判定后回 `Timeout`。
     PreviewCommandResult {
@@ -896,6 +925,32 @@ pub fn decode_line<T: DeserializeOwned>(line: &str) -> anyhow::Result<T> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn browser_v2_lease_field_is_optional_on_the_wire() {
+        let old: Request =
+            serde_json::from_str(r#"{"type":"take_pending_browser_v2","project_id":3}"#).unwrap();
+        assert_eq!(
+            old,
+            Request::TakePendingBrowserV2 {
+                project_id: 3,
+                gui_instance: None
+            }
+        );
+        let new = Request::TakePendingBrowserV2 {
+            project_id: 3,
+            gui_instance: Some("gui-a".into()),
+        };
+        let back: Request = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(back, new);
+        // A request without a lease must not grow a key old daemons do not know.
+        let legacy = serde_json::to_value(Request::TakePendingBrowserV2 {
+            project_id: 3,
+            gui_instance: None,
+        })
+        .unwrap();
+        assert!(legacy.get("gui_instance").is_none());
+    }
+
     use super::*;
 
     #[test]

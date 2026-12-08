@@ -257,11 +257,19 @@ pub enum Message {
     /// 走 `Message::Browser(..)`(那会只落到聚焦工作区)。
     BrowserNavigated(usize, String),
     /// 宿主读取的页面布局宽度，由原生浏览器层消费。
+    #[cfg(not(feature = "cef-browser"))]
     BrowserWidthMeasured(crate::browser_native::WidthMeasured),
     /// CEF `OnScheduleMessagePumpWork` 唤醒：只触发一帧服务/泵，不携带业务语义。
+    #[cfg(feature = "cef-browser")]
     BrowserCefPump,
     #[cfg(feature = "cef-browser")]
     BrowserCefEvent(crate::browser_native::CefPageEvent),
+    /// CEF 引擎可用性变化(初始化失败 / 重试后恢复),驱动浏览器面板的不可用页。
+    #[cfg(feature = "cef-browser")]
+    BrowserEngineStatus(crate::browser_native::CefEngineStatus),
+    /// CEF 页签控制权变化:驱动浏览器面板的 Agent 状态提示/交还入口。
+    #[cfg(feature = "cef-browser")]
+    BrowserTakeover(crate::browser_native::CefTakeoverEvent),
     /// 网页内 `target="_blank"`/`window.open` 请求新窗口。wry 的
     /// `new_window_req` 分支不知道目标归属哪套浏览器,同 `BrowserTitle` 按
     /// `is_home()` 路由,在其内 `open_url`(总开新 tab,不复用激活 tab)。
@@ -482,6 +490,9 @@ pub enum Message {
     PreviewCommandsFetched(i64, Vec<dozer_core::protocol::PreviewCommand>),
     BrowserCommandsFetched(i64, Vec<dozer_core::browser_use::BrowserCommand>),
     BrowserCommandCompleted(dozer_core::browser_use::BrowserOutcome),
+    BrowserV2RequestsFetched(i64, Vec<dozer_core::browser_use::v2::BrowserRequestV2>),
+    #[cfg(feature = "cef-browser")]
+    BrowserV2ResultReady(Box<dozer_core::browser_use::v2::BrowserResultV2>),
     /// 顶栏设置齿轮:打开设置弹窗(独立原生窗口,主题 + Git 账户)。
     SettingsOpen,
     /// 设置弹窗内部消息,转发给 `extensions::settings::update`。

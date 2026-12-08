@@ -13,6 +13,22 @@ pub struct BrowserWebviewSpec {
     pub visible: bool,
 }
 
+/// 浏览器引擎(CEF)是否可用:宿主经 [`BrowserDisplay::availability`] 给出。不可用时面板在内容区
+/// 显示原因与「重试」按钮,不显示空白,也不回退到别的引擎。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum BrowserAvailability {
+    #[default]
+    Ready,
+    Unavailable {
+        /// `dozer.web` 词表里的原因文案键(如 `engine.framework_missing`)。
+        reason_key: String,
+        /// 面向排障的原文细节(路径/底层错误),不本地化。
+        detail: String,
+        /// 一次重试已经受理、结果未出:此时「重试」不可再点。
+        retrying: bool,
+    },
+}
+
 /// 文本框的右键菜单目标:库只发出这个不透明目标,由产品转成自己的菜单请求。
 /// 形状与 Dozer `app::TextInputTarget` 相同。
 #[derive(Debug, Clone)]
@@ -64,6 +80,14 @@ pub trait BrowserDisplay {
         title_hover: impl Fn(bool) -> M + 'a,
         close_hover: impl Fn(bool) -> M + 'a,
     ) -> Element<'a, M, Theme, Renderer>;
+    /// 浏览器引擎当前是否可用。默认 `Ready`:不接 CEF 的宿主(如 Digger)无需实现。
+    fn availability(&self) -> BrowserAvailability {
+        BrowserAvailability::Ready
+    }
+    /// 项目的显示名(scope 徽标用)。取不到返回 `None`,徽标仍显示为项目而不是 Global。
+    fn project_name(&self, _project_id: i64) -> Option<String> {
+        None
+    }
     /// 网页与收藏夹侧栏之间可拖拽的分隔条(Dozer:`app::divider_bar(Divider::BrowserBookmarksSplit, ..)`)。
     /// 只在侧栏展开时才会被调用。
     fn bookmarks_divider<'a, M: Clone + 'a>(&self, on_drag: M) -> Element<'a, M, Theme, Renderer>;

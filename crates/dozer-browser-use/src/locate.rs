@@ -11,9 +11,19 @@ use crate::v2::LocatorV2;
 
 /// Fixed locator expression for `Runtime.evaluate { returnByValue: true }`.
 pub fn locator_script(locator: &LocatorV2, snapshot_id: &str) -> String {
+    locator_script_for(locator, snapshot_id, None)
+}
+
+/// `intent = Some("fill")` also checks writability and focuses/selects the
+/// element so the host's `Input.insertText` replaces the selection.
+pub fn locator_script_for(locator: &LocatorV2, snapshot_id: &str, intent: Option<&str>) -> String {
     let locator = serde_json::to_string(locator).expect("serialize locator");
     let snapshot = serde_json::to_string(snapshot_id).expect("snapshot id");
-    format!("({})({locator}, {snapshot})", include_str!("locator_v2.js"))
+    let intent = serde_json::to_string(&intent).expect("intent");
+    format!(
+        "({})({locator}, {snapshot}, {intent})",
+        include_str!("locator_v2.js")
+    )
 }
 
 /// Validate a ref locator against the snapshot it was observed in.
@@ -50,7 +60,19 @@ pub struct LocatedTarget {
     pub tag: String,
     pub x: f64,
     pub y: f64,
+    pub width: f64,
+    pub height: f64,
     pub editable: bool,
+    /// Current checked state for `input[type=checkbox|radio]` (`check` intent).
+    pub checked: bool,
+    /// Available option values for a `<select>` (`select` intent).
+    pub options: Vec<String>,
+    /// Currently selected option values (`select` intent).
+    pub values: Vec<String>,
+    /// Whether a `<select>` accepts multiple values (`select` intent).
+    pub multiple: bool,
+    /// Unique CSS path used to re-find a `<select>` for the value change.
+    pub selector: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,7 +101,21 @@ struct PageLocator {
     #[serde(default)]
     y: f64,
     #[serde(default)]
+    width: f64,
+    #[serde(default)]
+    height: f64,
+    #[serde(default)]
     editable: bool,
+    #[serde(default)]
+    checked: bool,
+    #[serde(default)]
+    options: Vec<String>,
+    #[serde(default)]
+    values: Vec<String>,
+    #[serde(default)]
+    multiple: bool,
+    #[serde(default)]
+    selector: String,
 }
 
 /// Decode one locator payload. Errors keep the page's bounded error code.
@@ -115,8 +151,29 @@ pub fn decode_locator_result(raw: &str) -> Result<LocatedTarget, LocatorError> {
         tag: page.tag,
         x: page.x,
         y: page.y,
+        width: page.width,
+        height: page.height,
         editable: page.editable,
+        checked: page.checked,
+        options: page.options,
+        values: page.values,
+        multiple: page.multiple,
+        selector: page.selector,
     })
+}
+
+/// Fixed script that applies a `<select>` value change to the element a
+/// `select` locator resolved. `selector` comes from that locator reply; the
+/// script re-finds the element, sets `option.selected` and dispatches the
+/// `input`/`change` events a user selection would produce. This is the
+/// select-control semantics, not a generic synthetic-input fallback.
+pub fn select_option_script(selector: &str, values: &[String]) -> String {
+    let selector = serde_json::to_string(selector).expect("serialize selector");
+    let values = serde_json::to_string(values).expect("serialize values");
+    format!(
+        "({})({selector}, {values})",
+        include_str!("select_option.js")
+    )
 }
 
 #[cfg(test)]
@@ -201,15 +258,47 @@ mod tests {
     }
 
     #[test]
+    fn decodes_check_and_select_state() {
+        let check = decode_locator_result(
+            r#"{"ok":true,"role":"checkbox","tag":"input","x":1,"y":2,"width":10,"height":10,"checked":true}"#,
+        )
+        .unwrap();
+        assert!(check.checked);
+
+        let select = decode_locator_result(
+            r#"{"ok":true,"role":"combobox","tag":"select","x":1,"y":2,"options":["a","b"],"values":["b"],"multiple":false,"selector":"body > select:nth-of-type(1)"}"#,
+        )
+        .unwrap();
+        assert_eq!(select.options, vec!["a".to_string(), "b".to_string()]);
+        assert_eq!(select.values, vec!["b".to_string()]);
+        assert!(!select.multiple);
+        assert_eq!(select.selector, "body > select:nth-of-type(1)");
+    }
+
+    #[test]
+    fn select_script_embeds_revalidated_selector_and_values() {
+        let script = select_option_script("body > select:nth-of-type(1)", &["b".to_string()]);
+        assert!(script.starts_with("(function (selector, values)"));
+        assert!(script.contains("\"body > select:nth-of-type(1)\""));
+        assert!(script.contains("\"b\""));
+        assert!(script.contains("dispatchEvent(new Event('change'"));
+    }
+
+    #[test]
     fn script_embeds_locator_kind_and_snapshot() {
         let locator = LocatorV2::Css {
             selector: "#submit".into(),
         };
         let script = locator_script(&locator, "snap-1");
-        assert!(script.starts_with("(function (locator, snapshotId)"));
+        assert!(script.starts_with("(function (locator, snapshotId, intent)"));
         assert!(script.contains("\"kind\":\"css\""));
         assert!(script.contains("\"snap-1\""));
         assert!(script.contains("stale_snapshot"));
         assert!(script.contains("stale_element"));
+
+        let fill = locator_script_for(&locator, "snap-1", Some("fill"));
+        assert!(fill.contains("\"fill\""));
+        assert!(fill.contains("unsupported_element"));
+        assert!(locator_script_for(&locator, "snap-1", None).contains("null"));
     }
 }

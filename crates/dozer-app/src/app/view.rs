@@ -869,7 +869,7 @@ pub(crate) fn panel_body<'a>(
             app,
             &ws.browser,
             ws.project.as_ref().map(|p| p.id),
-            app.dims.browser_bookmarks_split,
+            app.browser_bookmarks_width(),
             Length::Fill,
             zone_pane_border(zone, ac),
             app.panel_mirrored(PanelKind::Web),

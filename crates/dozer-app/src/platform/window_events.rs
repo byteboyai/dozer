@@ -521,7 +521,9 @@ impl Runner {
             } => {
                 let scale = window.scale_factor();
                 let logical_x = (cursor_phys.x / scale) as f32;
+                let logical_y = (cursor_phys.y / scale) as f32;
                 let logical_w = (window.inner_size().width as f64 / scale) as f32;
+                let logical_h = (window.inner_size().height as f64 / scale) as f32;
                 // 点哪侧面板区,哪侧的 left_zone/right_zone 外边框就亮
                 // 起来(与下面窄一些的 webview 焦点路由是两回事:这个
                 // 覆盖整个面板区,不区分区内具体哪个 pane)。
@@ -529,13 +531,25 @@ impl Runner {
                 let state = app.shell_state();
                 // 文件预览与浏览器分别挂在 `Files`/`Project`/`Web` 面板上,
                 // 可能已拖到任一栏:`is_in_content_column` 返回命中的面板,
-                // 据此区分交给哪个 webview 池(浏览器池 vs 预览池)。
+                // 据此区分交给哪个 webview 池(浏览器池 vs 预览池)。浏览器的
+                // 页签栏/地址栏是 iced chrome,不是 webview——点那里必须把
+                // 键盘焦点留给 iced,否则地址栏拿不到 ⌘V 粘贴/键入(见
+                // `point_in_browser_content` 的纵向判定)。点 chrome 与点空白
+                // 列都表示"焦点留在 iced",只在此命名一次。
+                let iced_focus = || FocusIntent::Terminal;
                 let intent = match crate::webview_geometry::is_in_content_column(
                     logical_x, logical_w, &state,
                 ) {
+                    Some(PanelKind::Web)
+                        if !crate::webview_geometry::point_in_browser_content(
+                            logical_x, logical_y, logical_w, logical_h, &state,
+                        ) =>
+                    {
+                        iced_focus()
+                    }
                     Some(PanelKind::Web) => FocusIntent::Browser,
                     Some(kind) => FocusIntent::Preview(kind),
-                    None => FocusIntent::Terminal,
+                    None => iced_focus(),
                 };
                 // 左键按下统一 blur 输入框。但若落点是"原生可编辑预览"
                 // 列,它的 `text_editor` 自己这一帧会 self-focus 出光标
@@ -921,6 +935,30 @@ impl Runner {
             // 没命中任何应用级快捷键(比如普通打字):照常放行给 iced,
             // 不然连基本输入都会被这里吞掉。
             return false;
+        }
+
+        // 地址栏 ⌘Z / ⌘⇧Z:iced `text_input` 没有撤销,走地址栏自己的历史。
+        if app.browser_addr_focused()
+            && modifiers.super_key()
+            && !modifiers.control_key()
+            && !modifiers.alt_key()
+            && let WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic: false,
+                ..
+            } = event
+            && key.state == ElementState::Pressed
+            && let winit::keyboard::Key::Character(c) = &key.logical_key
+            && c.eq_ignore_ascii_case("z")
+        {
+            let action = if modifiers.shift_key() {
+                extensions::browser::Message::AddrRedo
+            } else {
+                extensions::browser::Message::AddrUndo
+            };
+            app.update(Message::Browser(action));
+            window.request_redraw();
+            return true;
         }
 
         // Keep autocomplete navigation ahead of the native text-input pass-through.
@@ -2433,10 +2471,10 @@ impl Runner {
             return;
         };
         #[cfg(feature = "cef-browser")]
-        if let Message::BrowserCefEvent(event) = &message {
-            if !browser_native.accepts_cef_event(event) {
-                return;
-            }
+        if let Message::BrowserCefEvent(event) = &message
+            && !browser_native.accepts_cef_event(event)
+        {
+            return;
         }
         if let Message::BrowserCommandCompleted(outcome) = &message {
             let io = app.shell_io();
@@ -2477,7 +2515,42 @@ impl Runner {
             window.request_redraw();
             return;
         }
+        if let Message::BrowserV2RequestsFetched(project_id, requests) = &message {
+            let io = app.shell_io();
+            for request in requests {
+                // Background routing: the scope must own a retained target; the
+                // project does not have to be the one currently on screen.
+                let _ = project_id;
+                let result = browser_native.run_v2(request);
+                if let Some(result) = result {
+                    let client = io.client.clone();
+                    io.handle.spawn(async move {
+                        let _ = client
+                            .report_browser_v2_result_as(
+                                result,
+                                Some(crate::workspace::gui_instance_id()),
+                            )
+                            .await;
+                    });
+                }
+            }
+            window.request_redraw();
+            return;
+        }
+        #[cfg(feature = "cef-browser")]
+        if let Message::BrowserV2ResultReady(result) = &message {
+            let io = app.shell_io();
+            let result = (**result).clone();
+            io.handle.spawn(async move {
+                let _ = io
+                    .client
+                    .report_browser_v2_result_as(result, Some(crate::workspace::gui_instance_id()))
+                    .await;
+            });
+            return;
+        }
         // 宽度测量结果只交给原生层，不进入面板状态机。
+        #[cfg(not(feature = "cef-browser"))]
         if let Message::BrowserWidthMeasured(measured) = &message {
             browser_native.apply_width(measured);
             return;
@@ -2695,6 +2768,63 @@ impl Runner {
                 if let Some(id) = app.active_browser_webview_id() {
                     browser_native.nav(id, action);
                 }
+            }
+            // 面板的"交还 Agent":只清接管标记并让适配器回送新状态;写命令
+            // 仍需下一次观察解锁(见 `CefBackend::resume_agent`)。
+            Message::Browser(crate::extensions::browser::Message::ResumeAgent) => {
+                if let Some(id) = app.active_browser_webview_id() {
+                    browser_native.resume_agent(id);
+                }
+            }
+            // scope 菜单里二次确认过的「清除此范围的站点数据」:先让面板消费确认(没先询问过就不会产生请求),
+            // 再由宿主对当前可见浏览器所属的 scope 执行清理。清理是人类动作,只经这条面板 UI 路径,不进 MCP。
+            Message::Browser(crate::extensions::browser::Message::ClearScopeConfirm) => {
+                let project = app.active_browser_scope_project();
+                app.update(Message::Browser(
+                    crate::extensions::browser::Message::ClearScopeConfirm,
+                ));
+                let requested = app
+                    .active_browser_state_mut()
+                    .is_some_and(|state| state.take_clear_scope_request());
+                if requested {
+                    let owner = dozer_panel_browser::WEB_OWNER;
+                    match browser_native.clear_panel_scope(project) {
+                        Ok(()) => app.push_toast(
+                            LOG,
+                            crate::extensions::toast::Level::Success,
+                            dozer_model::LocalizedText::keyed(
+                                owner,
+                                "scope.clear_done",
+                                "Site data cleared for this scope.",
+                            ),
+                        ),
+                        Err(error) => app.push_toast(
+                            LOG,
+                            crate::extensions::toast::Level::Error,
+                            dozer_model::LocalizedText::keyed(
+                                owner,
+                                "scope.clear_failed",
+                                "Could not clear site data: {error}",
+                            )
+                            .with_arg("error", error),
+                        ),
+                    }
+                }
+                window.request_redraw();
+            }
+            // 迁移说明条的「知道了」:面板先隐藏,宿主再持久化已读。
+            Message::Browser(crate::extensions::browser::Message::DismissMigrationNotice) => {
+                app.update(Message::Browser(
+                    crate::extensions::browser::Message::DismissMigrationNotice,
+                ));
+                #[cfg(feature = "cef-browser")]
+                app.dismiss_browser_migration_notice();
+                window.request_redraw();
+            }
+            // 引擎不可用页上的「重试」:至多重建一次,结果经 `BrowserEngineStatus` 回送面板。
+            Message::Browser(crate::extensions::browser::Message::RetryEngine) => {
+                browser_native.retry_engine();
+                window.request_redraw();
             }
             // ⌘F 页内查找:注入 JS 已在页面(含 shadow DOM)里找到并聚焦了
             // 自带搜索框。这里只需把该 webview 设为 first responder——JS 的
@@ -3184,8 +3314,19 @@ impl winit::application::ApplicationHandler<Message> for Runner {
     /// 解耦重构:每个关注点自己的函数各自按自己的 `last_*_at` 限速,
     /// 这里只负责"下次什么时候唤醒",不负责"唤醒后该不该真的做事")。
     fn about_to_wait(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        // ⌘Q 等退出请求在这里落地,见 `install_terminate_guard`。
+        #[cfg(target_os = "macos")]
+        if crate::platform::window::take_quit_requested() {
+            event_loop.exit();
+            return;
+        }
         self.sync_toast_overlay(event_loop);
-        if let Self::Ready { app, .. } = self {
+        if let Self::Ready {
+            app,
+            browser_native,
+            ..
+        } = self
+        {
             // 页签标题 tooltip 的 3s 悬停计时:还没满 3s 的页签需要继续排
             // 唤醒,满 3s 那一刻靠 `next_tooltip_wake` 算出的剩余时间精确
             // 重绘出气泡;满 3s 后 `next_tooltip_wake` 返回 None,不再空转。
@@ -3200,7 +3341,10 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             let next_toast = app.next_toast_wake();
             let store_wake = app.store_removal_wake();
             let next_locale = app.next_locale_wake();
-            let wakes: [(bool, Duration); 11] = [
+            // Browser Use 的条件等待/拖拽：事件环只在输入和 CEF 自己的调度时醒，
+            // 这类定时操作要自己排下一拍。
+            let next_browser_timed = browser_native.cef_timed_poll_interval();
+            let wakes: [(bool, Duration); 12] = [
                 (
                     app.any_hover_anim_active(),
                     crate::event::HOVER_ANIM_INTERVAL,
@@ -3229,6 +3373,10 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 // An in-flight fetch wakes us through its completion event;
                 // only schedule the next poll when no request is pending.
                 (next_locale.is_some(), next_locale.unwrap_or(Duration::ZERO)),
+                (
+                    next_browser_timed.is_some(),
+                    next_browser_timed.unwrap_or(Duration::ZERO),
+                ),
             ];
             if let Some(interval) = wakes
                 .into_iter()
@@ -3244,8 +3392,8 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         }
     }
 
-    /// AppleScript / Cmd+Q 的退出（winit 的 `applicationWillTerminate`）不会产生
-    /// `WindowEvent::CloseRequested`。这条路径必须补同一条关闭顺序，否则 CEF 的
+    /// AppleScript / Cmd+Q 的退出（经 `install_terminate_guard` 转成 `event_loop.exit()`）
+    /// 不会产生 `WindowEvent::CloseRequested`。CEF 也只在这里关(关闭按钮同样走到这)，否则 CEF 的
     /// profile/cookie 还没 flush 进程就被系统回收：已登录站点重启后全部丢登录态
     /// （2026-11-19 实测 Cookies DB 为 0 行，且没有 `CEF shutdown_complete`）。
     fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
@@ -3301,6 +3449,12 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             // 顶栏原生拖窗守卫：只需装一次方法覆写，见函数文档。
             #[cfg(target_os = "macos")]
             crate::platform::window::install_topbar_drag_guard(&window);
+            // ⌘Q 不能在事件处理器里直接终止进程,见函数文档。
+            #[cfg(target_os = "macos")]
+            crate::platform::window::install_terminate_guard();
+            // CEF 要求 NSApp 实现 CefAppProtocol,须在首次初始化 CEF 之前装好。
+            #[cfg(target_os = "macos")]
+            crate::platform::window::install_cef_app_protocol();
             // macOS 原生全屏会把整个标题栏（含交通灯）移出窗口；守卫在
             // 全屏生命周期内把原生按钮临时留在应用顶栏的原位置。
             #[cfg(target_os = "macos")]
@@ -4064,6 +4218,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         let pending_messages: Vec<Message> = {
             let Self::Ready {
                 window,
+                #[cfg(feature = "cef-browser")]
                 browser_native,
                 device,
                 queue,
@@ -4187,6 +4342,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                             // 当前网址"的一次性位(单击即选中整条,见
                             // `App::take_addr_select_all_pending`)。
                             let addr_select_all_pending = app.take_addr_select_all_pending();
+                            let addr_caret_end_pending = app.take_addr_caret_end_pending();
                             // 同理,消费"⌘F 刚打开浏览器查找条、查找输入框需要拿焦点"的一次性位。
                             let browser_find_focus_pending = app.take_browser_find_focus_pending();
 
@@ -4338,6 +4494,13 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                             if addr_select_all_pending {
                                 let mut op =
                                     iced_widget::core::widget::operation::text_input::select_all::<()>(
+                                        extensions::browser::addr_field_id(),
+                                    );
+                                crate::runtime::run_operate(&mut interface, renderer, &mut op);
+                            }
+                            if addr_caret_end_pending {
+                                let mut op =
+                                    iced_widget::core::widget::operation::text_input::move_cursor_to_end::<()>(
                                         extensions::browser::addr_field_id(),
                                     );
                                 crate::runtime::run_operate(&mut interface, renderer, &mut op);
@@ -5068,8 +5231,9 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     // ——这里有限等待,避免用户关 tab 后立刻退出导致请求
                     // 半路被丢弃、daemon 侧会话仍 alive、重启后还魂。
                     app.wait_for_pending_exit_tasks();
-                    #[cfg(feature = "cef-browser")]
-                    browser_native.shutdown_cef();
+                    // CEF 不在这里关:此刻还在 AppKit 的点击事件分发里,加载过
+                    // 网页的子视图释放不掉,`OnBeforeClose` 不到(2026-12-07 实测)。
+                    // 交给事件循环退出后的 `exiting`,与 Cmd+Q 同一条路。
                     event_loop.exit();
                 }
                 _ => {}

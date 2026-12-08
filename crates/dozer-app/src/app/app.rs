@@ -248,6 +248,8 @@ pub struct App {
     /// GUI 命令轮询任务(预览 + Browser Use)读取的"当前聚焦项目 id"(0 = 无)。聚焦变化时
     /// 在每次 App::update 完成后同步。
     pub(crate) gui_command_project: Arc<std::sync::atomic::AtomicI64>,
+    /// Open project ids polled for native v2 Browser Use requests (background routing).
+    pub(crate) gui_command_projects: Arc<std::sync::Mutex<Vec<i64>>>,
     /// T13:轮询任务一次性启动标记(幂等)。
     pub(crate) gui_command_poll_started: Arc<std::sync::atomic::AtomicBool>,
     /// 当前终端网格尺寸,随 `PaneResized` 更新;新建 tab 时也用这份
@@ -458,6 +460,10 @@ pub struct App {
     /// 首页全局浏览器面板状态,不挂在任何 `Workspace` 上;`view`/`update`
     /// 调用时 `project_id` 恒传 `None`(全局收藏夹作用域)。
     pub(crate) home_browser: browser::State,
+    /// CEF 引擎可用性(初始化失败时面板显示不可用页 + 重试);全局一份,经 `BrowserDisplay` 给视图。
+    pub(crate) browser_engine: browser::BrowserAvailability,
+    /// 一次性「浏览器已升级」说明条是否还要显示(启动时检测旧 WebKit 数据且未读过;「知道了」后清零并持久化)。
+    pub(crate) browser_migration_pending: bool,
     /// Git Log 面板状态——自己的 `Message`/`update`/`view`,见
     /// `extensions::git_log`。`App` 级共享、不按项目分(现状,纯重构不改,
     /// 见 `sync_git_log_to_active_project`)。
@@ -879,6 +885,7 @@ impl App {
             locale: LocaleController::new(),
             pending_exit_tasks: Arc::new(Mutex::new(Vec::new())),
             gui_command_project: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+            gui_command_projects: Arc::new(std::sync::Mutex::new(Vec::new())),
             gui_command_poll_started: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             cols: DEFAULT_COLS,
             rows: DEFAULT_ROWS,
@@ -945,6 +952,8 @@ impl App {
             home_project_search_focused: false,
             home_right_view: homespace::HomeRightView::default(),
             home_browser: browser::State::with_initial_url("https://byteboy.ai"),
+            browser_engine: browser::BrowserAvailability::Ready,
+            browser_migration_pending: Self::detect_browser_migration_pending(),
             git_log: git_log::State::default(),
             usage_surface: crate::extensions::usage::UsageSurface::new(
                 USAGE_CONTENT_ID_OFFSET as u32,
@@ -971,6 +980,7 @@ impl App {
         crate::workspace::spawn_gui_command_poller(
             &io,
             shell.gui_command_project.clone(),
+            shell.gui_command_projects.clone(),
             shell.gui_command_poll_started.clone(),
         );
         shell
@@ -1089,7 +1099,7 @@ impl App {
         let rows = ws.files.visible_tree_rows();
         let scroll = ws.files.tree_scroll();
         let hit = files::tree_drop_target(x, y, bounds, scroll, &rows);
-        dozer_core::log_debug!(
+        dozer_core::log_info!(
             LOG,
             x,
             y,
@@ -1555,6 +1565,9 @@ impl App {
 
     /// Keep GUI command routing in step with navigation, including the home page.
     pub(crate) fn sync_gui_command_project(&self) {
+        if let Ok(mut projects) = self.gui_command_projects.lock() {
+            *projects = self.project_order.clone();
+        }
         self.gui_command_project.store(
             if self.is_home() {
                 0
@@ -2648,7 +2661,7 @@ impl App {
         }
     }
 
-    /// 浏览器查找条和地址提示区占用的额外高度;与共享库视图使用同一几何。
+    /// 浏览器查找条、地址提示区、scope 菜单条与迁移说明条占用的额外高度;与共享库视图使用同一几何。
     pub(crate) fn find_extra_px(state: &browser::State) -> f32 {
         let gap = crate::theme::region::browser_pane().gap;
         let find = if state.find_open() {
@@ -2656,7 +2669,51 @@ impl App {
         } else {
             0.0
         };
-        find + state.addr_suggestions_extra_px(gap)
+        find + state.addr_suggestions_extra_px(gap) + state.scope_strips_extra_px(gap)
+    }
+
+    /// 启动时判断一次性迁移说明条是否要显示;只有 CEF 构建才有「从 WebKit 升级」这回事。
+    fn detect_browser_migration_pending() -> bool {
+        #[cfg(feature = "cef-browser")]
+        {
+            crate::browser_native::migration::notice_pending_now()
+        }
+        #[cfg(not(feature = "cef-browser"))]
+        false
+    }
+
+    /// 把「说明条是否还要显示」同步给当前可见的浏览器状态(每次 `update` 之后,几何据此让出高度)。
+    pub(crate) fn sync_browser_migration_notice(&mut self) {
+        let pending = self.browser_migration_pending;
+        if let Some(state) = self.active_browser_state_mut() {
+            state.set_migration_notice(pending);
+        }
+    }
+
+    /// 迁移说明条的「知道了」:本次运行不再显示,并持久化已读(失败只写日志,下次启动会再提示一次)。
+    #[cfg(feature = "cef-browser")]
+    pub(crate) fn dismiss_browser_migration_notice(&mut self) {
+        self.browser_migration_pending = false;
+        if let Err(error) = crate::browser_native::migration::mark_dismissed_now() {
+            dozer_core::log_warn!(LOG, "迁移说明条已读标记写入失败: {error}");
+        }
+    }
+
+    /// 项目的显示名(浏览器 scope 徽标用):已加载的工作区或启动占位里的名字。
+    pub(crate) fn project_display_name(&self, project_id: i64) -> Option<String> {
+        match self.projects.get(&project_id)? {
+            WorkspaceSlot::Loaded(ws) => ws.project.as_ref().map(|p| p.name.clone()),
+            WorkspaceSlot::Stub { info, .. } => Some(info.name.clone()),
+        }
+    }
+
+    /// 当前可见浏览器所属的 scope:首页 = Global(`None`),项目页 = 该项目 id。
+    pub(crate) fn active_browser_scope_project(&self) -> Option<i64> {
+        if self.is_home() {
+            None
+        } else {
+            self.active_project_id
+        }
     }
 
     /// 首页全局浏览器的查找条额外高度(`home_browser_bounds` 用)。
@@ -2707,6 +2764,15 @@ impl App {
         }
         self.active_workspace_mut()
             .is_some_and(|ws| ws.browser.take_addr_select_all_pending())
+    }
+
+    /// 同上,撤销/重做后把地址栏光标移到末尾。
+    pub fn take_addr_caret_end_pending(&mut self) -> bool {
+        if self.is_home() {
+            return self.home_browser.take_addr_caret_end_pending();
+        }
+        self.active_workspace_mut()
+            .is_some_and(|ws| ws.browser.take_addr_caret_end_pending())
     }
 
     /// 项目树行内编辑框是否持有 iced 真实焦点(main.rs 键盘路由用)。为真时
@@ -3463,6 +3529,15 @@ impl App {
 
     /// 当前外壳几何状态快照(main.rs 拖拽追踪/离屏几何计算用;`Clone`
     /// 类型,按值返回快照)。
+    /// 收藏夹侧栏当前应画多宽(与原生 webview 摆位同一算法)。
+    pub(crate) fn browser_bookmarks_width(&self) -> f32 {
+        let state = self.shell_state();
+        let side = state.layout.rail_layout.side_of(PanelKind::Web);
+        let (_, pair_w) =
+            crate::webview_geometry::browser_columns_x0_and_width(side, self.window_size.0, &state);
+        crate::webview_geometry::bookmarks_width(pair_w, self.dims.browser_bookmarks_width)
+    }
+
     pub fn shell_state(&self) -> ShellState {
         ShellState {
             layout: self.shell_layout.clone(),
@@ -5888,34 +5963,15 @@ mod tests {
     }
 
     #[test]
-    fn apply_column_drag_updates_browser_bookmarks_split_ratio() {
+    fn dragging_the_bookmarks_divider_sets_a_pixel_width() {
+        // 默认栏里收藏夹在右侧:分隔线越往左拖,收藏夹越宽。
         let state = test_state();
-        let window_width = 1600.0;
-        // 拖拽点在左面板区靠右侧,网页内容(拖拽点左侧)占比应偏大。
-        let result = apply_column_drag(state, Divider::BrowserBookmarksSplit, window_width, 500.0);
-        assert!(result.browser_bookmarks_split >= byteui::theme::geometry::min_split_ratio());
-        assert!(result.browser_bookmarks_split <= byteui::theme::geometry::max_split_ratio());
-    }
-
-    #[test]
-    fn apply_column_drag_browser_bookmarks_split_direction_matches_content_side() {
-        // 方向性回归:拖拽点越靠右,网页内容(左侧)占比应该越大——
-        // browser_bookmarks_split 存的是内容占比,不是收藏夹占比。
-        let state = test_state();
-        let window_width = 1600.0;
-        let near = apply_column_drag(
-            state.clone(),
-            Divider::BrowserBookmarksSplit,
-            window_width,
-            100.0,
-        );
-        let far = apply_column_drag(state, Divider::BrowserBookmarksSplit, window_width, 500.0);
-        assert!(
-            far.browser_bookmarks_split > near.browser_bookmarks_split,
-            "near={} far={}",
-            near.browser_bookmarks_split,
-            far.browser_bookmarks_split
-        );
+        let drag = |x| {
+            apply_column_drag(state.clone(), Divider::BrowserBookmarksSplit, 1600.0, x)
+                .browser_bookmarks_width
+        };
+        assert!(drag(300.0) > drag(450.0));
+        assert!(drag(5000.0) >= crate::webview_geometry::MIN_BOOKMARKS_WIDTH);
     }
 
     #[test]
@@ -6653,54 +6709,6 @@ mod tests {
             let logical_x = x0 + target_ratio * pair_w;
             let result = apply_column_drag(state, Divider::ProjectSplit, window_width, logical_x);
             assert!(!result.project_list_collapsed, "宽于两按钮宽度不应收起面板");
-        }
-
-        #[test]
-        fn browser_bookmarks_split_direction_on_default_side_matches_pre_migration_behavior() {
-            // Web 默认"内容在前"且字段存内容占比:默认栏(左)下拖拽点越靠右,
-            // 内容占比越大(与既有 `browser_bookmarks_split_direction_matches_content_side`
-            // 一致的方向锚)。
-            let state = test_state();
-            let window_width = 1600.0;
-            let near = apply_column_drag(
-                state.clone(),
-                Divider::BrowserBookmarksSplit,
-                window_width,
-                100.0,
-            );
-            let far = apply_column_drag(state, Divider::BrowserBookmarksSplit, window_width, 500.0);
-            assert!(
-                far.browser_bookmarks_split > near.browser_bookmarks_split,
-                "near={} far={}",
-                near.browser_bookmarks_split,
-                far.browser_bookmarks_split
-            );
-        }
-
-        #[test]
-        fn browser_bookmarks_split_direction_flips_when_relocated_to_right_side() {
-            let mut state = test_state();
-            relocate_to_right(&mut state, PanelKind::Web);
-            let window_width = 1600.0;
-            let x0 = right_x0_inside(window_width, &state);
-            let near = apply_column_drag(
-                state.clone(),
-                Divider::BrowserBookmarksSplit,
-                window_width,
-                x0 + 50.0,
-            );
-            let far = apply_column_drag(
-                state,
-                Divider::BrowserBookmarksSplit,
-                window_width,
-                x0 + 250.0,
-            );
-            assert!(
-                far.browser_bookmarks_split < near.browser_bookmarks_split,
-                "镜像态下方向应反转:near={} far={}",
-                near.browser_bookmarks_split,
-                far.browser_bookmarks_split
-            );
         }
     }
 
