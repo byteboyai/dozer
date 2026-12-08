@@ -1078,6 +1078,8 @@ pub struct CefBackend {
     shutting_down: bool,
     detached: HashSet<String>,
     visible: HashSet<TargetKey>,
+    /// The tab each context showed last, for requests that name no target.
+    last_active: HashMap<Context, usize>,
     /// Which tab opened which popup tab (`target=_blank` / `window.open`).
     openers: opener::OpenerTracker,
     /// Tabs whose renderer process died (see `crash.rs`).
@@ -1575,6 +1577,7 @@ impl CefBackend {
             openers: opener::OpenerTracker::default(),
             crashed: crash::CrashTracker::default(),
             visible: HashSet::new(),
+            last_active: HashMap::new(),
         }
     }
 
@@ -1773,6 +1776,7 @@ impl CefBackend {
                 let _ = runtime.set_focus(identity, false);
             } else if visible {
                 self.visible.insert(*key);
+                self.last_active.insert(key.context, key.tab);
             }
             if let Ok(handle) = runtime.view_handle(&identity.target) {
                 set_view_visible(handle, visible);
@@ -3929,11 +3933,11 @@ impl CefBackend {
                     "Invalid project scope",
                 );
             };
-            if self.current != Some(context) {
+            if !scope_available(&self.targets, self.current, context) {
                 return fail(
                     OperationStateV2::Failed,
                     ErrorClassV2::ProjectUnavailable,
-                    "The requested scope is not the active browser context",
+                    "The requested project has no open browser page",
                 );
             }
             let Some(runtime) = self.runtime.as_ref() else {
@@ -3962,7 +3966,12 @@ impl CefBackend {
                     target: target_ref_for(&self.instance, identity),
                     url: info.map(|target| target.url.clone()).unwrap_or_default(),
                     title: info.map(|target| target.title.clone()).unwrap_or_default(),
-                    active: info.map(|target| target.active).unwrap_or(false),
+                    active: default_tab_flag(
+                        *key,
+                        self.current,
+                        &self.last_active,
+                        info.map(|target| target.active).unwrap_or(false),
+                    ),
                     state: takeover_state,
                     opener: self.openers.opener_of(key).cloned(),
                 });
@@ -4013,11 +4022,11 @@ impl CefBackend {
                     "Invalid project scope",
                 );
             };
-            if self.current != Some(context) {
+            if !scope_available(&self.targets, self.current, context) {
                 return fail(
                     OperationStateV2::Failed,
                     ErrorClassV2::ProjectUnavailable,
-                    "The requested scope is not the active browser context",
+                    "The requested project has no open browser page",
                 );
             }
             let Some(runtime) = self.runtime.as_ref() else {
@@ -4144,11 +4153,11 @@ impl CefBackend {
                     "Invalid project scope",
                 );
             };
-            if self.current != Some(context) {
+            if !scope_available(&self.targets, self.current, context) {
                 return fail(
                     OperationStateV2::Failed,
                     ErrorClassV2::ProjectUnavailable,
-                    "The requested scope is not the active browser context",
+                    "The requested project has no open browser page",
                 );
             }
             let Some(runtime) = self.runtime.as_ref() else {
@@ -6654,6 +6663,31 @@ fn chooser_intercept_params(enabled: bool) -> serde_json::Value {
     }
 }
 
+/// Whether requests for `wanted` can be served: it is on screen, or it is a project that
+/// still holds a page from earlier. The global (home) scope must be on screen.
+fn scope_available(
+    targets: &HashMap<TargetKey, TargetIdentity>,
+    current: Option<Context>,
+    wanted: Context,
+) -> bool {
+    current == Some(wanted) || (!wanted.home && targets.keys().any(|key| key.context == wanted))
+}
+
+/// The tab a request without a target lands on. The engine's notion of "active" is only
+/// meaningful on screen; a background project defaults to the tab the person saw last.
+fn default_tab_flag(
+    key: TargetKey,
+    current: Option<Context>,
+    last_active: &HashMap<Context, usize>,
+    engine_active: bool,
+) -> bool {
+    if current == Some(key.context) {
+        engine_active
+    } else {
+        last_active.get(&key.context) == Some(&key.tab)
+    }
+}
+
 /// Why a capture of this tab must be refused, if it must. Only a visible tab has
 /// pixels of its own; see the comment at the call site.
 fn hidden_capture_refusal(visible: bool) -> Option<(browser_use::v2::ErrorClassV2, &'static str)> {
@@ -9118,6 +9152,59 @@ mod tests {
         ] {
             assert!(!urls_equivalent(a, b), "{a} must navigate to {b}");
         }
+    }
+
+    #[test]
+    fn a_background_project_with_a_page_is_available() {
+        let a = TargetKey {
+            context: project(1),
+            tab: 0,
+        };
+        let targets = HashMap::from([(a, identity(a.context, 1))]);
+        assert!(scope_available(&targets, Some(project(2)), project(1)));
+        assert!(scope_available(&targets, None, project(1)));
+        // The project on screen counts even before its first page exists.
+        assert!(scope_available(&targets, Some(project(2)), project(2)));
+    }
+
+    #[test]
+    fn a_project_never_opened_stays_unavailable() {
+        let a = TargetKey {
+            context: project(1),
+            tab: 0,
+        };
+        let targets = HashMap::from([(a, identity(a.context, 1))]);
+        assert!(!scope_available(&targets, Some(project(2)), project(3)));
+    }
+
+    #[test]
+    fn the_global_scope_still_needs_to_be_on_screen() {
+        let home = Context {
+            project_id: None,
+            home: true,
+        };
+        let key = TargetKey {
+            context: home,
+            tab: 0,
+        };
+        let targets = HashMap::from([(key, identity(home, 1))]);
+        assert!(!scope_available(&targets, Some(project(1)), home));
+        assert!(scope_available(&targets, Some(home), home));
+    }
+
+    #[test]
+    fn background_default_tab_is_the_one_last_shown() {
+        let tab = |tab| TargetKey {
+            context: project(1),
+            tab,
+        };
+        let last = HashMap::from([(project(1), 1)]);
+        let background = Some(project(2));
+        // The engine still calls some other tab active; the person last looked at tab 1.
+        assert!(default_tab_flag(tab(1), background, &last, false));
+        assert!(!default_tab_flag(tab(0), background, &last, true));
+        // On screen, the engine's answer stands.
+        assert!(default_tab_flag(tab(0), Some(project(1)), &last, true));
     }
 
     #[test]
