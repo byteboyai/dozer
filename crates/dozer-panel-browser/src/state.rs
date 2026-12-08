@@ -176,6 +176,11 @@ impl State {
         std::mem::take(&mut self.addr_select_all_pending)
     }
 
+    /// 撤销/重做后把地址栏光标移到末尾的一次性标记。
+    pub fn take_addr_caret_end_pending(&mut self) -> bool {
+        self.tabs.take_addr_caret_end_pending()
+    }
+
     /// Browser Use adapter: stable tab ids rather than reorderable UI indices.
     pub fn browser_tabs(&self) -> Vec<(usize, String, String, bool)> {
         self.tabs

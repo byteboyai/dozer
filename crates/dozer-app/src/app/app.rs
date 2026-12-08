@@ -2766,6 +2766,15 @@ impl App {
             .is_some_and(|ws| ws.browser.take_addr_select_all_pending())
     }
 
+    /// 同上,撤销/重做后把地址栏光标移到末尾。
+    pub fn take_addr_caret_end_pending(&mut self) -> bool {
+        if self.is_home() {
+            return self.home_browser.take_addr_caret_end_pending();
+        }
+        self.active_workspace_mut()
+            .is_some_and(|ws| ws.browser.take_addr_caret_end_pending())
+    }
+
     /// 项目树行内编辑框是否持有 iced 真实焦点(main.rs 键盘路由用)。为真时
     /// 按键放行给标准 iced 事件管线,交真正的 text_input 自己处理。
     pub fn tree_edit_focused(&self) -> bool {

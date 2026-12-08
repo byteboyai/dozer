@@ -48,6 +48,9 @@ pub enum Message {
     /// 地址栏草稿变化(iced `text_input::on_input`,每次按键给全量当前
     /// 字符串)。
     AddrInput(String),
+    /// 地址栏 ⌘Z / ⌘⇧Z。
+    AddrUndo,
+    AddrRedo,
     AddrSubmit,
     AddressDataLoaded(
         Option<i64>,
@@ -202,8 +205,18 @@ pub fn update(
             state.dismiss_addr_suggestions();
             state.error = None;
         }
+        Message::AddrUndo => {
+            if state.tabs.undo_addr() {
+                state.suggest_addresses();
+            }
+        }
+        Message::AddrRedo => {
+            if state.tabs.redo_addr() {
+                state.suggest_addresses();
+            }
+        }
         Message::AddrInput(s) => {
-            state.tabs.set_addr_buffer(s);
+            state.tabs.edit_addr_buffer(s);
             state.error = None;
             state.suggest_addresses();
         }

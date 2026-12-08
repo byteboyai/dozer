@@ -937,6 +937,30 @@ impl Runner {
             return false;
         }
 
+        // 地址栏 ⌘Z / ⌘⇧Z:iced `text_input` 没有撤销,走地址栏自己的历史。
+        if app.browser_addr_focused()
+            && modifiers.super_key()
+            && !modifiers.control_key()
+            && !modifiers.alt_key()
+            && let WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic: false,
+                ..
+            } = event
+            && key.state == ElementState::Pressed
+            && let winit::keyboard::Key::Character(c) = &key.logical_key
+            && c.eq_ignore_ascii_case("z")
+        {
+            let action = if modifiers.shift_key() {
+                extensions::browser::Message::AddrRedo
+            } else {
+                extensions::browser::Message::AddrUndo
+            };
+            app.update(Message::Browser(action));
+            window.request_redraw();
+            return true;
+        }
+
         // Keep autocomplete navigation ahead of the native text-input pass-through.
         if app.browser_addr_focused()
             && app
@@ -4318,6 +4342,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                             // 当前网址"的一次性位(单击即选中整条,见
                             // `App::take_addr_select_all_pending`)。
                             let addr_select_all_pending = app.take_addr_select_all_pending();
+                            let addr_caret_end_pending = app.take_addr_caret_end_pending();
                             // 同理,消费"⌘F 刚打开浏览器查找条、查找输入框需要拿焦点"的一次性位。
                             let browser_find_focus_pending = app.take_browser_find_focus_pending();
 
@@ -4469,6 +4494,13 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                             if addr_select_all_pending {
                                 let mut op =
                                     iced_widget::core::widget::operation::text_input::select_all::<()>(
+                                        extensions::browser::addr_field_id(),
+                                    );
+                                crate::runtime::run_operate(&mut interface, renderer, &mut op);
+                            }
+                            if addr_caret_end_pending {
+                                let mut op =
+                                    iced_widget::core::widget::operation::text_input::move_cursor_to_end::<()>(
                                         extensions::browser::addr_field_id(),
                                     );
                                 crate::runtime::run_operate(&mut interface, renderer, &mut op);
