@@ -980,6 +980,8 @@ fn release_cert_hold(
 struct UserInputSignal {
     parent: usize,
     views: Vec<(usize, TargetKey)>,
+    /// Pages the person cannot see; a key must never reach one.
+    unseen: Vec<usize>,
     seq: HashMap<TargetKey, u64>,
 }
 
@@ -1913,10 +1915,8 @@ impl CefBackend {
             return;
         }
         let budget = request.deadline_ms.saturating_sub(browser_use::now_ms());
-        self.background.touch(
-            key,
-            Instant::now() + Duration::from_millis(budget) + BACKGROUND_RENDER_IDLE,
-        );
+        self.background
+            .touch(key, background_render_until(Instant::now(), budget));
         let Some(runtime) = self.runtime.as_ref() else {
             return;
         };
@@ -3122,7 +3122,16 @@ impl CefBackend {
                 (handle != 0).then_some((handle, *key))
             })
             .collect();
-        self.user_input.lock().unwrap().views = views;
+        let unseen: Vec<usize> = self
+            .targets
+            .iter()
+            .filter(|(key, _)| !self.visible.contains(key))
+            .filter_map(|(_, identity)| runtime.view_handle(&identity.target).ok())
+            .filter(|handle| *handle != 0)
+            .collect();
+        let mut signal = self.user_input.lock().unwrap();
+        signal.views = views;
+        signal.unseen = unseen;
     }
 
     fn drain_user_input(&mut self) {
@@ -4033,7 +4042,6 @@ impl CefBackend {
                     title: info.map(|target| target.title.clone()).unwrap_or_default(),
                     active: default_tab_flag(
                         *key,
-                        self.current,
                         &self.last_active,
                         info.map(|target| target.active).unwrap_or(false),
                     ),
@@ -6663,6 +6671,7 @@ impl CefBackend {
                 }
             }
         }
+        self.refresh_user_input_views();
     }
 
     pub fn poll_stalled(&mut self) {
@@ -6737,6 +6746,13 @@ fn chooser_intercept_params(enabled: bool) -> serde_json::Value {
 /// How long a background page keeps rendering after the agent's last request on it.
 const BACKGROUND_RENDER_IDLE: Duration = Duration::from_secs(30);
 
+/// Until when a request keeps its page rendering. The deadline comes from the wire, so it
+/// is capped: an absurd one must not overflow the clock.
+fn background_render_until(now: Instant, budget_ms: u64) -> Instant {
+    let budget = budget_ms.min(browser_use::v2::MAX_COMMAND_TIMEOUT_MS);
+    now + Duration::from_millis(budget) + BACKGROUND_RENDER_IDLE
+}
+
 /// Hidden pages an agent is using. A hidden page runs no animation frames and drops wheel
 /// input, so while one is in use it is kept rendering off screen instead.
 #[derive(Default)]
@@ -6800,19 +6816,17 @@ fn scope_available(
     current == Some(wanted) || (!wanted.home && targets.keys().any(|key| key.context == wanted))
 }
 
-/// The tab a request without a target lands on. The engine's notion of "active" is only
-/// meaningful on screen; a background project defaults to the tab the person saw last.
+/// The tab a request without a target lands on: the one the person saw last, on screen or
+/// not. The engine calls every rendering tab "active", so it only decides before any tab of
+/// the context has been shown.
 fn default_tab_flag(
     key: TargetKey,
-    current: Option<Context>,
     last_active: &HashMap<Context, usize>,
     engine_active: bool,
 ) -> bool {
-    if current == Some(key.context) {
-        engine_active
-    } else {
-        last_active.get(&key.context) == Some(&key.tab)
-    }
+    last_active
+        .get(&key.context)
+        .map_or(engine_active, |tab| *tab == key.tab)
 }
 
 /// Why a capture of this tab must be refused, if it must. Only a visible tab has
@@ -8054,13 +8068,28 @@ fn install_event_monitor(signal: Arc<Mutex<UserInputSignal>>) -> Option<EventMon
                 return raw;
             };
             let window_ptr = Retained::as_ptr(&window) as usize;
-            let views = signal.lock().unwrap().views.clone();
+            let (views, unseen) = {
+                let signal = signal.lock().unwrap();
+                (signal.views.clone(), signal.unseen.clone())
+            };
             // Keys go wherever AppKit's first responder is. Asking for it also covers
             // the person clicking straight into a page, which the host never hears of.
             let responder = is_key
                 .then(|| window.firstResponder())
                 .flatten()
                 .and_then(|responder| responder.downcast::<NSView>().ok());
+            // An off-screen page is a live view and can take focus by itself
+            // (`window.focus()`, a navigation). Take it back before the key is
+            // dispatched, so it lands in the app the person is looking at.
+            if let Some(responder) = responder.as_ref() {
+                for handle in unseen {
+                    let view = &*(handle as *const NSView);
+                    if responder.isDescendantOf(view) {
+                        window.makeFirstResponder(view.superview().as_deref().map(|v| &**v));
+                        return raw;
+                    }
+                }
+            }
             let key = {
                 let point = event.locationInWindow();
                 views.into_iter().find_map(|(handle, key)| {
@@ -9362,12 +9391,26 @@ mod tests {
             tab,
         };
         let last = HashMap::from([(project(1), 1)]);
-        let background = Some(project(2));
-        // The engine still calls some other tab active; the person last looked at tab 1.
-        assert!(default_tab_flag(tab(1), background, &last, false));
-        assert!(!default_tab_flag(tab(0), background, &last, true));
-        // On screen, the engine's answer stands.
-        assert!(default_tab_flag(tab(0), Some(project(1)), &last, true));
+        assert!(default_tab_flag(tab(1), &last, false));
+        // Rendering a sibling off screen makes the engine call it active too; the tab
+        // the person saw stays the only default, on screen or not.
+        assert!(!default_tab_flag(tab(0), &last, true));
+        // Nothing shown yet: the engine's answer is all there is.
+        assert!(default_tab_flag(tab(0), &HashMap::new(), true));
+    }
+
+    #[test]
+    fn an_absurd_deadline_cannot_overflow_the_render_window() {
+        let now = Instant::now();
+        let cap = Duration::from_millis(browser_use::v2::MAX_COMMAND_TIMEOUT_MS);
+        assert_eq!(
+            background_render_until(now, u64::MAX),
+            now + cap + BACKGROUND_RENDER_IDLE
+        );
+        assert_eq!(
+            background_render_until(now, 1_000),
+            now + Duration::from_secs(1) + BACKGROUND_RENDER_IDLE
+        );
     }
 
     #[test]
