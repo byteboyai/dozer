@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**状态（2026-12-08）：已完成**，合入 `main`（`17fec560` 实机通过，见验收记录「后台项目执行实机验收」）。下面的复选框未逐项回勾。
+
 **Goal:** 用户停在别的项目时，agent 仍能观察和操作原项目里**本次启动后已打开过**的浏览器页面。
 
 **Architecture:** 后台页面本来就保留着（只是隐藏），原生 v2 的 observe/输入已按请求的 scope 找 target

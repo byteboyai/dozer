@@ -1110,6 +1110,27 @@ GUI 与 dozer-mcp 来自该包；dozerd 是此前已在运行的进程（本次�
 未覆盖：空闲 30s 恢复隐藏未实机计时；后台下载未实机验；CPU/内存代价未测。「按键不进入屏外页面」依据是
 用户在另一项目打字期间，本项目仍持有页面内焦点的输入框内容未变；没有专门构造页面抢焦点的场景。
 
+## 2026-12-08：公开站点免登录冒烟（44/44）
+
+被测包：`963963dd` 干净构建（bytehost `v0.4.34`，ad-hoc），复制到 `/private/tmp` 后运行。脚本
+`scripts/cef/run-public-sites-smoke.py`（运行时尚未提交，因此 `results.json` 记 `git_dirty=true`；脚本不参与构建）。
+隔离 state/HOME、mock password store、单一页签、联网。
+
+站点：example.com、维基百科、GitHub 仓库页、MDN、Hacker News、httpbin 表单、the-internet（下拉框、动态加载）、
+react.dev、百度、哔哩哔哩。每站导航、observe、视口截图；部分站点做 click / fill / check / select / press_key。
+目视抽查了 react.dev 与哔哩哔哩两张截图，渲染正常。
+
+观察到的行为（不是失败，但使用方要知道）：
+
+- 导航过程中 observe 会返回 `page_not_ready`，按提示重试即可；脚本在 15 秒内自动重试。GitHub 有一次在页面已报
+  加载完成后仍返回 `page_not_ready`（未重试时三步失败，同脚本此前两次通过）。
+- 大页面元素被截断到 200 个（维基百科 693、GitHub 338、MDN 1361），响应带 `truncated`。
+- CSS 匹配到零个元素时错误类别是 `target_unavailable`，文案却是 `CSS selector must match exactly one element`
+  （随后在 `de4a795b` 改为区分「没有匹配」与「匹配到 N 个」，冒烟没有在新包上重跑）。
+- `select` 与 httpbin 的 `check` 只断言了工具状态或表单提交后的 `custname`，没有读回选中值。
+
+不覆盖：登录、验证码、上传下载、权限、真实 Keychain。**不能**代替 H4。
+
 ## 2026-12-06：A01–A10 终表与迁移裁决（P6 Task 5）
 
 > **裁决：迁移未完成。**（2026-12-08 更新：G1、G2 已通过，见下面的 Gate 表）撰写时 G1–G4 全部未通过；缺口主要是人工验收项，不是脚本项。脚本侧的门禁
