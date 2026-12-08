@@ -763,6 +763,21 @@ state 目录下运行。
 缺陷 1 的归属逻辑依赖真实 AppKit 视图，没有单测，只有本次真机证据；缺陷 2 有单测。缺陷 3（后台项目不可执行）
 与定位/通知无提示仍未解决。浏览器会记住对某张证书的「继续访问」，复测需换新证书。
 
+## 2026-12-08：隐藏页面能否接收输入（后台项目执行计划任务 1，10/12）
+
+脚本 `scripts/cef/run-hidden-input-acceptance.py`：同一项目内非当前页签即隐藏页面，用显式 target 操作，副作用以
+页面自己的回报为准。隔离 state/HOME + mock keychain。脚本 commit `81a48b91`、`git_dirty=false`；被测包由
+`3c85cb8c` 构建（浏览器代码与 `main` 一致）。
+
+| 项 | 结果 |
+|---|---|
+| observe（`visibilityState=hidden`）、click、fill、type、press_key、select、drag、`setTimeout` 回调 | 通过（0.02–0.55s） |
+| `requestAnimationFrame` 回调 | **失败**：5s 内不执行 |
+| scroll（mouseWheel） | **失败**：返回 `completed`，页面 `scrollY` 仍为 0 |
+
+scroll 这一项在现在的版本里就存在（对同项目非当前页签滚动即触发）：agent 拿到「完成」而实际什么都没发生。
+check 与 hover 未单独测。
+
 ## 2026-12-05：P4 Task 1 — B01 导航历史与 popup 映射（29/29，1 项未测）
 
 **归属判定（计划 Step 1）：能在 dozer 侧完成，不需要改 bytehost。** bytehost v0.4.33 的
