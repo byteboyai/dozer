@@ -4,10 +4,10 @@
 [CEF 总览](2026-11-16-dozer-cef-browser-use.md)，证据见
 [验收记录](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)。
 
-基线：`main` = `a13ce81f`（PR #1）。**G1、G2 已通过（限 ad-hoc 包），G3、G4 未通过。** P2 已完成（仅 OOPIF 被 CEF 阻塞）。
+基线：`main` = `bd9e2569`（0.5.386 + C3 测试）。**G1、G2 已通过（限 ad-hoc 包），G3、G4 未通过。** P2 已完成（仅 OOPIF 被 CEF 阻塞）。
 
 证据纪律不变：验收结果要带 commit 与 `git_dirty`；用本地 `[patch]` 或脏依赖打的包不能作为勾选依据。
-`../bytehost` 目前有未提交改动（`bytehost-browser-cef`），打验收包要用无 patch 的干净 worktree。
+本地 bytehost `[patch]` 与 `../bytehost` 的诊断改动已于 2026-12-08 清除；打验收包前仍要确认没有新的 patch。
 
 ## 一、裁决（2026-12-08）
 
@@ -23,13 +23,13 @@
 | # | 工作 | 依赖 | 验收 |
 |---|---|---|---|
 | C1 | ~~后台项目执行~~ **已完成**（2026-12-08，`17fec560`，实机通过） | D1 | 见验收记录「后台项目执行实机验收」 |
-| C3 | 补测试：`cancel_pending` 结束原生 observe（今天的行为修复，无单测）；键盘按 first responder 归属只有真机证据 | 无 | 前者有单测；后者能否抽出可测逻辑，不能就保持记录 |
+| C3 | ~~补测试~~ **已完成**（2026-12-08，`963963dd`）：原生 observe 取消有单测；键盘按 first responder 归属全靠 AppKit 视图层级，抽不出有意义的逻辑，维持只有真机证据 | 无 | — |
 | C4 | scope 清理缺口：本次运行未打开且无 cookie 的站点，localStorage/IndexedDB 清不到 | bytehost 提供销毁 scope context 的接口 | 清理后重访该站点为空 |
 | C5 | 启动时 CEF 初始化重入崩溃（观察到一次，用户曾决定暂不处理） | 无 | 再现一次再排查 |
 
 ## 三、人工验收（需要你在桌面前，用一个干净包一次做完，约 60 分钟）
 
-先从 `main` 打干净包（我做）。
+干净包已打（2026-12-08，代码到 `de4a795b`，bytehost `v0.4.34`，ad-hoc）。H4–H7 照[真实站点与接管清单](../reviews/2026-12-05-cef-real-site-checklist.md)做；公开站点的免登录冒烟已先跑过（44/44，见验收记录）。
 
 | # | 内容 | 对应 | 说明 |
 |---|---|---|---|
@@ -60,4 +60,3 @@
 ## 建议顺序
 
 H4–H9 → 收口。
-C3 可随时做。

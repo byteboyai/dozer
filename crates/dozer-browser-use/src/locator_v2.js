@@ -3,6 +3,11 @@ function (locator, snapshotId, intent) {
   // and return its viewport center. Ref locators are bound to the snapshot that
   // produced them; no input is synthesized here.
   var fail = function (code, message) { return {ok: false, code: code, message: message}; };
+  var unresolved = function (what, count) {
+    return count === 0
+      ? fail('not_found', what + ' matched no element; observe again')
+      : fail('ambiguous_target', what + ' matched ' + count + ' elements; it must match exactly one');
+  };
   var nameOf = function (el) {
     var labelledby = el.getAttribute('aria-labelledby');
     if (labelledby) {
@@ -133,8 +138,7 @@ function (locator, snapshotId, intent) {
     } else if (locator.kind === 'css') {
       var found = document.querySelectorAll(locator.selector);
       if (found.length !== 1) {
-        return fail(found.length === 0 ? 'not_found' : 'ambiguous_target',
-          'CSS selector must match exactly one element');
+        return unresolved('CSS selector', found.length);
       }
       el = found[0];
     } else {
@@ -157,8 +161,7 @@ function (locator, snapshotId, intent) {
         if (ok) matched.push(candidate);
       }
       if (matched.length !== 1) {
-        return fail(matched.length === 0 ? 'not_found' : 'ambiguous_target',
-          'Locator must resolve exactly one element; observe again');
+        return unresolved('Locator', matched.length);
       }
       el = matched[0];
     }
