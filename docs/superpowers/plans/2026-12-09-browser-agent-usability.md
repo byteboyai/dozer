@@ -49,11 +49,11 @@
 **Interfaces:**
 - Produces: `ErrorClassV2::ElementNotFound`，`code() == "element_not_found"`，`retry_policy() == RetryPolicyV2::ObserveFirst`；未命中 message 形如 `No element matched role=link name="模型指标"; closest: link "财务分析", link "项目总览"`（至多 5 个，按名称包含/相似度排序）。
 
-- [ ] **Step 1: 写失败测试** — `v2_contract.rs`：`element_not_found_is_a_distinct_class`（`ErrorClassV2::ElementNotFound.code() == "element_not_found"`，且 `ErrorClassV2::TargetUnavailable.code()` 仍是 `"target_unavailable"`，序列化往返不变）。`locator-smoke.cjs`：新增用例"未命中时 message 含 `closest:` 且最多 5 个候选"。
-- [ ] **Step 2: 运行确认失败** — `cargo test -p dozer-browser-use --test v2_contract element_not_found` 应因变体不存在而编译失败；`node crates/dozer-browser-use/tests/locator-smoke.cjs` 应在新用例失败。
-- [ ] **Step 3: 实现** — 在 `ErrorClassV2` 末尾追加 `ElementNotFound`（追加在末尾，不改序）；两处 `cef.rs` 把 `"not_found"` 改映射到它；`locator_v2.js` 未命中分支收集可交互候选并拼进 message。
-- [ ] **Step 4: 运行确认通过** — 上述两条命令 + `cargo test -p dozer-app browser_native` 全绿。
-- [ ] **Step 5: 提交** — `fix(browser-use): report a missed locator as element_not_found with candidates`
+- [x] **Step 1: 写失败测试** — `v2_contract.rs`：`element_not_found_is_a_distinct_class`（`ErrorClassV2::ElementNotFound.code() == "element_not_found"`，且 `ErrorClassV2::TargetUnavailable.code()` 仍是 `"target_unavailable"`，序列化往返不变）。`locator-smoke.cjs`：新增用例"未命中时 message 含 `closest:` 且最多 5 个候选"。
+- [x] **Step 2: 运行确认失败** — `cargo test -p dozer-browser-use --test v2_contract element_not_found` 应因变体不存在而编译失败；`node crates/dozer-browser-use/tests/locator-smoke.cjs` 应在新用例失败。
+- [x] **Step 3: 实现** — 在 `ErrorClassV2` 末尾追加 `ElementNotFound`（追加在末尾，不改序）；两处 `cef.rs` 把 `"not_found"` 改映射到它；`locator_v2.js` 未命中分支收集可交互候选并拼进 message。
+- [x] **Step 4: 运行确认通过** — 上述两条命令 + `cargo test -p dozer-app browser_native` 全绿。
+- [x] **Step 5: 提交** — `fix(browser-use): report a missed locator as element_not_found with candidates`
 
 ### Task 2: 定位器认得出评级系统这类页签
 
@@ -66,11 +66,11 @@
 - Consumes: Task 1 的 `element_not_found` 与候选 message。
 - Produces: 名称比较前对元素文本 `trim` 并把连续空白（含全角空格）折叠成单个空格；`exact=true` 仍区分大小写但在规整后比较；无 `href` 的 `<a>` 的 `role` 回退为 `link`。
 
-- [ ] **Step 1: 先复现** — 在 `locator-smoke.cjs` 加上述夹具与用例：`locator_text:"模型指标"`、`locator_text:"模型指标", exact:true`、`role:"link", name:"模型指标"` 三种都应命中；`name:"财务分析"` 在夹具里有两处，应得 `ambiguous_target`。**先确认哪几条当前失败**（会话里 `locator_text` 非精确那条未验证）并把结果写进提交信息。
-- [ ] **Step 2: 运行确认失败** — `node crates/dozer-browser-use/tests/locator-smoke.cjs`。
-- [ ] **Step 3: 实现** — 在 `locator_v2.js` 抽出一个 `normalizeName(s)` 供 `name`/`label`/`locator_text` 共用；`observe_v2.js` 与 locator 共用同一个 `roleOf(el)`，避免"observe 说是 link、locator 却不认"。
-- [ ] **Step 4: 运行确认通过** — 同上命令全绿；`cargo test -p dozer-browser-use` 全绿。
-- [ ] **Step 5: 提交** — `fix(browser-use): normalize names and treat href-less anchors as links in locators`
+- [x] **Step 1: 先复现** — 在 `locator-smoke.cjs` 加上述夹具与用例：`locator_text:"模型指标"`、`locator_text:"模型指标", exact:true`、`role:"link", name:"模型指标"` 三种都应命中；`name:"财务分析"` 在夹具里有两处，应得 `ambiguous_target`。**先确认哪几条当前失败**（会话里 `locator_text` 非精确那条未验证）并把结果写进提交信息。
+- [x] **Step 2: 运行确认失败** — `node crates/dozer-browser-use/tests/locator-smoke.cjs`。
+- [x] **Step 3: 实现** — 在 `locator_v2.js` 抽出一个 `normalizeName(s)` 供 `name`/`label`/`locator_text` 共用；`observe_v2.js` 与 locator 共用同一个 `roleOf(el)`，避免"observe 说是 link、locator 却不认"。
+- [x] **Step 4: 运行确认通过** — 同上命令全绿；`cargo test -p dozer-browser-use` 全绿。
+- [x] **Step 5: 提交** — `fix(browser-use): normalize names and treat href-less anchors as links in locators`
 
 ### Task 3: observe 瘦身
 
@@ -86,12 +86,12 @@
 - 默认值（**决定**：只改 MCP 入口的默认，不改协议层默认，老客户端不受影响）：MCP 入口 `visible_only=true`、`max_elements=120`、`include_accessibility=false`；协议层不传即沿用旧行为。
 - `truncated` 在被 `max_elements`/`visible_only` 裁掉时追加一项：`{kind:"elements", total, returned, reason}`。
 
-- [ ] **Step 1: 写失败测试** — `v2_contract.rs`：旧请求 JSON（`tests/fixtures/browser-use-v2-request.json`）不含新字段时仍能解析，且解析出的新字段均为 `None`。`observe.rs` 单元测试：给 200 个元素（其中 80 个 `visible:false`、30 个无名），`visible_only=true, max_elements=50` → 返回 ≤50 个且全部 `visible`，`truncated` 含 `total` 与 `returned`。
-- [ ] **Step 2: 运行确认失败** — `cargo test -p dozer-browser-use observe`。
-- [ ] **Step 3: 实现** — 过滤顺序：先 `visible_only`（并丢弃"无名且无 role 的不可见按钮"），再按文档顺序截到 `max_elements`；MCP 入口把默认值填进请求。
-- [ ] **Step 4: MCP 层测试** — `browser_v2_observe.rs`：用夹具观察结果（≥150 元素）走 MCP 参数默认值，断言序列化后 `< 20 KB` 且含 `truncated`。
-- [ ] **Step 5: 运行确认通过** — `cargo test -p dozer-browser-use -p dozer-mcp`。
-- [ ] **Step 6: 提交** — `feat(browser-use): bound observe output for agents`
+- [x] **Step 1: 写失败测试** — `v2_contract.rs`：旧请求 JSON（`tests/fixtures/browser-use-v2-request.json`）不含新字段时仍能解析，且解析出的新字段均为 `None`。`observe.rs` 单元测试：给 200 个元素（其中 80 个 `visible:false`、30 个无名），`visible_only=true, max_elements=50` → 返回 ≤50 个且全部 `visible`，`truncated` 含 `total` 与 `returned`。
+- [x] **Step 2: 运行确认失败** — `cargo test -p dozer-browser-use observe`。
+- [x] **Step 3: 实现** — 过滤顺序：先 `visible_only`（并丢弃"无名且无 role 的不可见按钮"），再按文档顺序截到 `max_elements`；MCP 入口把默认值填进请求。
+- [x] **Step 4: MCP 层测试** — `browser_v2_observe.rs`：用夹具观察结果（≥150 元素）走 MCP 参数默认值，断言序列化后 `< 20 KB` 且含 `truncated`。
+- [x] **Step 5: 运行确认通过** — `cargo test -p dozer-browser-use -p dozer-mcp`。
+- [x] **Step 6: 提交** — `feat(browser-use): bound observe output for agents`
 
 ### Task 4: 导航在面板不可见时不再静默失败，并暴露 v2 `navigate`
 
@@ -104,12 +104,12 @@
 **Interfaces:**
 - Produces: MCP 工具 `browser_v2_navigate { url: String, wait: Option<String>, target_id: Option<String>, generation: Option<u64> }`；面板不可见时返回 `ProjectUnavailable`/`TargetUnavailable` 之外的**明确消息**：`The browser panel is not on screen; ask the person to show it, then navigate again`。
 
-- [ ] **Step 1: 先诊断（不写代码）** — 在 `cef.rs` 的 `sync` 里确认：面板折叠（`browser_page_shown` 为假）与"Web 面板不在左右栏"（`browser_desired` 返回空列表）两种情况下，状态里改了 URL 后**哪一步**没有调用 `runtime.navigate`。把结论写进本任务的提交信息；这决定下面两个实现分支里选哪个。
-- [ ] **Step 2: 写失败测试** — `automation.rs`：对"面板不可见"的状态调用 `Navigate`，断言**不返回** `status:"dispatched"`，而是 `error.code` 为 `panel_not_visible`（v1 沿用字符串错误码）。对可见状态断言行为不变。
-- [ ] **Step 3: 实现** — 若 Step 1 结论是"引擎同步被跳过"：在同步里对"有待导航的 URL 变化"的标签，即使不可见也执行 `runtime.navigate`（引擎已有后台渲染机制 `background.is_active`），不再报错；否则让 v1 返回上面的明确错误。两种选择在提交信息里写明依据。
-- [ ] **Step 4: 暴露 v2 `navigate`** — `server.rs` 增加 `browser_v2_navigate`，直接发 `ActionV2::Navigate`（协议里已有，见 `v2.rs`），描述里写明"必须先 `browser_v2_targets` 确认标签"。更新 `browser_use`（v1）工具描述，指向 v2 的导航。
-- [ ] **Step 5: 运行确认通过** — `cargo test -p dozer-app browser_native -p dozer-mcp`；`tools_list_golden.json` 因新增工具变化，**有意**更新并在提交信息说明。
-- [ ] **Step 6: 提交** — `fix(browser): navigation either reaches the engine or says why not`
+- [x] **Step 1: 先诊断（不写代码）** — 在 `cef.rs` 的 `sync` 里确认：面板折叠（`browser_page_shown` 为假）与"Web 面板不在左右栏"（`browser_desired` 返回空列表）两种情况下，状态里改了 URL 后**哪一步**没有调用 `runtime.navigate`。把结论写进本任务的提交信息；这决定下面两个实现分支里选哪个。
+- [x] **Step 2: 写失败测试** — `automation.rs`：对"面板不可见"的状态调用 `Navigate`，断言**不返回** `status:"dispatched"`，而是 `error.code` 为 `panel_not_visible`（v1 沿用字符串错误码）。对可见状态断言行为不变。
+- [x] **Step 3: 实现** — 若 Step 1 结论是"引擎同步被跳过"：在同步里对"有待导航的 URL 变化"的标签，即使不可见也执行 `runtime.navigate`（引擎已有后台渲染机制 `background.is_active`），不再报错；否则让 v1 返回上面的明确错误。两种选择在提交信息里写明依据。
+- [x] **Step 4: 暴露 v2 `navigate`** — `server.rs` 增加 `browser_v2_navigate`，直接发 `ActionV2::Navigate`（协议里已有，见 `v2.rs`），描述里写明"必须先 `browser_v2_targets` 确认标签"。更新 `browser_use`（v1）工具描述，指向 v2 的导航。
+- [x] **Step 5: 运行确认通过** — `cargo test -p dozer-app browser_native -p dozer-mcp`；`tools_list_golden.json` 因新增工具变化，**有意**更新并在提交信息说明。
+- [x] **Step 6: 提交** — `fix(browser): navigation either reaches the engine or says why not`
 
 ### Task 5: MCP 使用指引（`instructions`）
 
@@ -123,21 +123,24 @@
 - Consumes: Task 1–4 的错误类别与新工具名（指引里直接引用）。
 - Produces: `instructions` 文本，要点（≤ 40 行）：①页面操作要求项目与浏览器面板在屏幕上，否则先请用户展开；②顺序是 `browser_v2_targets` → `browser_v2_observe`（用 `max_elements`）→ 操作 → `browser_v2_wait` → 再 observe 或截图验证；③`element_not_found` 后看 message 里的候选，不要盲重试；④`user_interrupted` 表示用户正在用页面，先观察再写；⑤登录页/验证码/会写数据的按钮（提交、删除、提取、发布）先问用户；⑥截图只在需要看布局时用，且标签必须在屏幕上。
 
-- [ ] **Step 1: 写失败测试** — `default_product_golden.rs`：`initialize` 应答新增 `instructions` 且其余字段与旧 golden 逐字一致；`features_gating.rs`：浏览器工具被裁掉的特性组合下 `instructions` 不含 `browser_v2_`。
-- [ ] **Step 2: 运行确认失败** — `cargo test -p dozer-mcp --test default_product_golden --test features_gating`。
-- [ ] **Step 3: 实现** — `get_info` 里按 `features` 是否含浏览器工具决定是否设置；文本用中文，与现有工具描述一致。
-- [ ] **Step 4: 运行确认通过** — `cargo test -p dozer-mcp`。
-- [ ] **Step 5: 提交** — `feat(mcp): ship a browser usage playbook as server instructions`
+- [x] **Step 1: 写失败测试** — `default_product_golden.rs`：`initialize` 应答新增 `instructions` 且其余字段与旧 golden 逐字一致；`features_gating.rs`：浏览器工具被裁掉的特性组合下 `instructions` 不含 `browser_v2_`。
+- [x] **Step 2: 运行确认失败** — `cargo test -p dozer-mcp --test default_product_golden --test features_gating`。
+- [x] **Step 3: 实现** — `get_info` 里按 `features` 是否含浏览器工具决定是否设置；文本用中文，与现有工具描述一致。
+- [x] **Step 4: 运行确认通过** — `cargo test -p dozer-mcp`。
+- [x] **Step 5: 提交** — `feat(mcp): ship a browser usage playbook as server instructions`
 
 ### Task 6: 实机验收
+
+> 已完成（2026-12-09）：20/20 通过，脚本 `scripts/cef/run-browser-agent-usability-acceptance.py`，
+> 结果与已知限制见 `docs/superpowers/reviews/2026-12-09-browser-agent-usability-acceptance.md`。
 
 **Files:**
 - Create: `docs/superpowers/reviews/2026-12-09-browser-agent-usability-acceptance.md`
 
-- [ ] **Step 1: 打包安装本分支的 Dozer**（用独立数据目录，不动正式数据）。
-- [ ] **Step 2: 复刻本次会话的场景**：展开/折叠浏览器面板各一次；打开带无 `href` 页签的页面，用 `locator_text`、`role=link` 点击；故意写错名称看候选；对大页面 observe 看体量；折叠面板后 `navigate` 看提示或生效。
-- [ ] **Step 3: 用 opencode 在**另一个项目目录**里重复上面几步**（连同归属修复一起验证）。
-- [ ] **Step 4: 把结果、体量对比（observe 前后字节数）写进验收文档并提交。**
+- [x] **Step 1: 打包安装本分支的 Dozer**（用独立数据目录，不动正式数据）。
+- [x] **Step 2: 复刻本次会话的场景**：展开/折叠浏览器面板各一次；打开带无 `href` 页签的页面，用 `locator_text`、`role=link` 点击；故意写错名称看候选；对大页面 observe 看体量；折叠面板后 `navigate` 看提示或生效。
+- [x] **Step 3: 用 opencode 在**另一个项目目录**里重复上面几步**（连同归属修复一起验证）。
+- [x] **Step 4: 把结果、体量对比（observe 前后字节数）写进验收文档并提交。**
 
 ---
 
