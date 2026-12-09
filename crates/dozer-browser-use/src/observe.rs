@@ -65,7 +65,11 @@ pub fn observation_script(limits: LimitsV2, snapshot_id: &str) -> String {
         "observation_elements": limits.observation_elements,
     });
     let snapshot = serde_json::to_string(snapshot_id).expect("snapshot id");
-    format!("({})({args}, {snapshot})", include_str!("observe_v2.js"))
+    format!(
+        "(function () {{\n{}\nreturn ({}) ({args}, {snapshot});\n}})()",
+        include_str!("element_v2.js"),
+        include_str!("observe_v2.js")
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -440,7 +444,9 @@ mod tests {
             },
             "snapshot-7",
         );
-        assert!(script.starts_with("(function (limits, snapshotId)"));
+        assert!(script.starts_with("(function () {"), "{script}");
+        assert!(script.contains("function (limits, snapshotId)"));
+        assert!(script.contains("function roleOf(el)"));
         assert!(script.contains("\"observation_chars\":10"));
         assert!(script.contains("\"observation_elements\":5"));
         assert!(script.contains("shadowRoot"));

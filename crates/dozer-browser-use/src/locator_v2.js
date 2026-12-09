@@ -35,56 +35,14 @@ function (locator, snapshotId, intent) {
     for (var other in right) { if (!left[other]) total += 1; }
     return total ? shared / total : 0;
   };
-  // What a field holds is the person's data, never its name; only button inputs
-  // are labelled by their value.
-  var contentName = function (el) {
-    if (el.tagName === 'TEXTAREA') return '';
-    if (el.tagName !== 'INPUT') return el.innerText || '';
-    return /^(button|submit|reset)$/i.test(el.type) ? el.value : '';
-  };
-  var nameOf = function (el) {
-    var labelledby = el.getAttribute('aria-labelledby');
-    if (labelledby) {
-      var joined = labelledby.split(/\s+/).map(function (id) {
-        var target = document.getElementById(id);
-        return target ? (target.innerText || target.textContent || '') : '';
-      }).join(' ').trim();
-      if (joined) return joined;
-    }
-    var aria = el.getAttribute('aria-label');
-    if (aria && aria.trim()) return aria.trim();
-    if (el.labels && el.labels.length) {
-      var text = Array.prototype.map.call(el.labels, function (l) {
-        return (l.innerText || l.textContent || '');
-      }).join(' ').trim();
-      if (text) return text;
-    }
-    return String(el.getAttribute('placeholder') || el.getAttribute('alt') ||
-      el.getAttribute('title') || contentName(el)).trim();
-  };
-  var roleOf = function (el) {
-    var explicit = el.getAttribute('role');
-    if (explicit) return explicit;
-    var tag = el.tagName;
-    if (tag === 'A') return 'link';
-    if (tag === 'BUTTON') return 'button';
-    if (tag === 'SELECT') return 'combobox';
-    if (tag === 'TEXTAREA') return 'textbox';
-    if (tag === 'INPUT') {
-      var type = (el.getAttribute('type') || 'text').toLowerCase();
-      if (type === 'checkbox') return 'checkbox';
-      if (type === 'radio') return 'radio';
-      if (type === 'submit' || type === 'button' || type === 'reset') return 'button';
-      return 'textbox';
-    }
-    return '';
-  };
+  // nameOf/roleOf/normalizeName come from `element_v2.js`, shared with the
+  // observation script.
   var visible = function (el) {
     var r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
   };
   var candidates = function () {
-    var selector = 'a[href],button,input,textarea,select,[role],[contenteditable="true"]';
+    var selector = 'a,button,input,textarea,select,[role],[contenteditable="true"]';
     var out = [];
     var walk = function (root) {
       var found = root.querySelectorAll(selector);
@@ -168,8 +126,12 @@ function (locator, snapshotId, intent) {
     }
     return {x: Math.round(x), y: Math.round(y)};
   };
+  // Names are compared after normalization (trim + fold whitespace), so a tab
+  // written as `<a> 模型指标</a>` matches `模型指标`; `exact` keeps its
+  // case-sensitivity, it only applies to the normalized text.
   var matchesText = function (actual, wanted, exact) {
-    return exact ? actual === wanted : actual.indexOf(wanted) >= 0;
+    var have = normalizeName(actual), want = normalizeName(wanted);
+    return exact ? have === want : have.indexOf(want) >= 0;
   };
 
   try {

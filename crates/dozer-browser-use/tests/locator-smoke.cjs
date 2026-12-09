@@ -6,7 +6,12 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const helpers = readFileSync(join(__dirname, '../src/element_v2.js'), 'utf8');
 const source = readFileSync(join(__dirname, '../src/locator_v2.js'), 'utf8');
+
+// Mirrors `locate::locator_script_for`: the shared element taxonomy is declared
+// in the same scope as the entry function.
+const wrapped = `(function () {\n${helpers}\nreturn (${source})(arguments[0], '', null);\n})`;
 
 function locate(locator, html = '<button>Go</button><button>Go</button>') {
   const {window} = new JSDOM(html, {runScripts: 'outside-only'});
@@ -14,7 +19,7 @@ function locate(locator, html = '<button>Go</button><button>Go</button>') {
   window.HTMLElement.prototype.getBoundingClientRect = () => ({width: 100, height: 20});
   window.HTMLElement.prototype.scrollIntoView = () => {};
   try {
-    return window.eval(`(${source})`)(locator, '', null);
+    return window.eval(wrapped)(locator);
   } finally { window.close(); }
 }
 
@@ -50,4 +55,42 @@ test('a missed name locator reports the locator and at most five candidates', ()
   for (const item of closest) assert.match(item, /^link "/);
   // Ranked: the name sharing the most with the request comes first.
   assert.match(result.message, /财务/);
+});
+
+// The rating-system menu that motivated this: `<a>` without href, labels with a
+// leading space, and the same label twice.
+const tabs = `<ul class="tabs">
+  <li><a> 模型指标</a></li>
+  <li><a> 财务分析</a></li>
+  <li><a> 财务分析</a></li>
+  <li><a> 项目总览</a></li>
+</ul><button>Save</button>`;
+
+test('href-less anchors are links and leading whitespace is not part of the name', () => {
+  for (const locator of [
+    {kind: 'text', text: '模型指标'},
+    {kind: 'text', text: '模型指标', exact: true},
+    {kind: 'role_name', role: 'link', name: '模型指标'},
+  ]) {
+    const result = locate(locator, tabs);
+    assert.equal(result.ok, true, JSON.stringify(locator) + ' -> ' + result.message);
+    assert.equal(result.role, 'link');
+    assert.equal(result.name, '模型指标');
+  }
+});
+
+test('a name that appears twice is ambiguous, not a silent first-match click', () => {
+  const result = locate({kind: 'role_name', role: 'link', name: '财务分析'}, tabs);
+  assert.equal(result.code, 'ambiguous_target');
+  assert.match(result.message, /matched 2 elements/);
+});
+
+test('exact is case-sensitive equality on the normalized name', () => {
+  // Non-exact stays a case-sensitive substring, as before: normalization only
+  // removes whitespace noise, it does not fold case.
+  assert.equal(locate({kind: 'role_name', role: 'button', name: 'Sav'}, tabs).ok, true);
+  assert.equal(locate({kind: 'role_name', role: 'button', name: 'save'}, tabs).code, 'not_found');
+  const exact = locate({kind: 'role_name', role: 'button', name: 'Sav', exact: true}, tabs);
+  assert.equal(exact.code, 'not_found');
+  assert.match(exact.message, /closest: button "Save"/);
 });
