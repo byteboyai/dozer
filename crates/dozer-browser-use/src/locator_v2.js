@@ -8,6 +8,13 @@ function (locator, snapshotId, intent) {
       ? fail('not_found', what + ' matched no element; observe again')
       : fail('ambiguous_target', what + ' matched ' + count + ' elements; it must match exactly one');
   };
+  // What a field holds is the person's data, never its name; only button inputs
+  // are labelled by their value.
+  var contentName = function (el) {
+    if (el.tagName === 'TEXTAREA') return '';
+    if (el.tagName !== 'INPUT') return el.innerText || '';
+    return /^(button|submit|reset)$/i.test(el.type) ? el.value : '';
+  };
   var nameOf = function (el) {
     var labelledby = el.getAttribute('aria-labelledby');
     if (labelledby) {
@@ -26,7 +33,7 @@ function (locator, snapshotId, intent) {
       if (text) return text;
     }
     return String(el.getAttribute('placeholder') || el.getAttribute('alt') ||
-      el.getAttribute('title') || el.innerText || el.value || '').trim();
+      el.getAttribute('title') || contentName(el)).trim();
   };
   var roleOf = function (el) {
     var explicit = el.getAttribute('role');
