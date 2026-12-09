@@ -300,7 +300,7 @@ async fn update_star_click_toggles_bookmark() {
     let handle = tokio::runtime::Handle::current();
     let service = service_for_test();
 
-    // 未收藏 → 点击星标直接加入全局收藏(并清掉旧错误)。
+    // 未收藏 → 点击星标直接加入**本项目**收藏(并清掉旧错误)。
     let emitted = Arc::new(Mutex::new(Vec::new()));
     let sink = emitted.clone();
     update(
@@ -317,10 +317,66 @@ async fn update_star_click_toggles_bookmark() {
         update(&mut state, m, Some(1), &service, &handle, |_| {});
     }
     assert_eq!(state.bookmarks.len(), 1);
-    assert_eq!(state.bookmarks[0].scope, BookmarkScope::Global);
-    assert_eq!(state.bookmarks[0].project_id, None);
+    assert_eq!(state.bookmarks[0].scope, BookmarkScope::Project);
+    assert_eq!(state.bookmarks[0].project_id, Some(1));
 
     // 已收藏 → 再点星标取消收藏。
+    let emitted = Arc::new(Mutex::new(Vec::new()));
+    let sink = emitted.clone();
+    update(
+        &mut state,
+        Message::StarClick,
+        Some(1),
+        &service,
+        &handle,
+        move |m| sink.lock().unwrap().push(m),
+    );
+    for m in emitted.lock().unwrap().drain(..) {
+        update(&mut state, m, Some(1), &service, &handle, |_| {});
+    }
+    assert!(state.bookmarks.is_empty());
+}
+
+/// 首页的全局浏览器没有项目:星标仍然加入全局收藏。
+#[tokio::test]
+async fn update_star_click_without_a_project_bookmarks_globally() {
+    let mut state = State::default();
+    state.tabs.open_url("http://a.com".into());
+    let handle = tokio::runtime::Handle::current();
+    let service = service_for_test();
+    let emitted = Arc::new(Mutex::new(Vec::new()));
+    let sink = emitted.clone();
+    update(
+        &mut state,
+        Message::StarClick,
+        None,
+        &service,
+        &handle,
+        move |m| sink.lock().unwrap().push(m),
+    );
+    for m in emitted.lock().unwrap().drain(..) {
+        update(&mut state, m, None, &service, &handle, |_| {});
+    }
+    assert_eq!(state.bookmarks.len(), 1);
+    assert_eq!(state.bookmarks[0].scope, BookmarkScope::Global);
+    assert_eq!(state.bookmarks[0].project_id, None);
+}
+
+/// 一条只存在于全局的旧收藏也让星标显示为已收藏,再点移除它(不会再额外加一条项目收藏)。
+#[tokio::test]
+async fn update_star_click_removes_a_legacy_global_bookmark() {
+    let mut state = State::default();
+    state.tabs.open_url("http://a.com".into());
+    let handle = tokio::runtime::Handle::current();
+    let service = service_for_test();
+    state.bookmarks = vec![dozer_model::BookmarkInfo {
+        id: 7,
+        scope: BookmarkScope::Global,
+        project_id: None,
+        url: "http://a.com".into(),
+        title: "a".into(),
+        created_ms: 0,
+    }];
     let emitted = Arc::new(Mutex::new(Vec::new()));
     let sink = emitted.clone();
     update(
