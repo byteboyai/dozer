@@ -4701,7 +4701,7 @@ impl App {
             .into_iter()
             .map(crate::preview::WebviewSpec::from)
             .map(|mut s| {
-                if app_modal_open {
+                if app_modal_open || !browser_page_shown(bounds) {
                     s.visible = false;
                 }
                 (s, bounds)
@@ -4786,11 +4786,26 @@ pub(crate) fn browser_pages_hidden(text_input_menu_open: bool, tab_drag_active: 
     text_input_menu_open || tab_drag_active
 }
 
+/// Whether the panel gives the page any room. A page without it must be hidden from the
+/// engine, not just shrunk, or it keeps rendering where nobody can see it.
+fn browser_page_shown((_, _, width, height): (f32, f32, f32, f32)) -> bool {
+    width > 0.0 && height > 0.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     use crate::open_projects;
+
+    #[test]
+    fn a_page_with_no_area_is_not_shown() {
+        // A collapsed panel keeps the page but gives it a zero rectangle.
+        assert!(!browser_page_shown((0.0, 0.0, 0.0, 0.0)));
+        assert!(!browser_page_shown((10.0, 10.0, 0.0, 600.0)));
+        assert!(!browser_page_shown((10.0, 10.0, 600.0, 0.0)));
+        assert!(browser_page_shown((10.0, 10.0, 600.0, 400.0)));
+    }
     use crate::workspace::{Workspace, split_portions};
     use dozer_core::protocol::ProjectInfo;
     use std::collections::HashMap;
