@@ -4,7 +4,7 @@
 [CEF 总览](2026-11-16-dozer-cef-browser-use.md)，证据见
 [验收记录](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)。
 
-基线：`main` = `bd9e2569`（0.5.386 + C3 测试）。**G1、G2 已通过（限 ad-hoc 包），G3、G4 未通过。** P2 已完成（仅 OOPIF 被 CEF 阻塞）。
+基线：`main` = `bd9e2569`（0.5.386 + C3 测试）。**G1、G2、G3 已通过（限 ad-hoc 包，G3 带豁免，2026-12-09），G4 未通过。** P2 已完成（仅 OOPIF 被 CEF 阻塞）。
 
 证据纪律不变：验收结果要带 commit 与 `git_dirty`；用本地 `[patch]` 或脏依赖打的包不能作为勾选依据。
 本地 bytehost `[patch]` 与 `../bytehost` 的诊断改动已于 2026-12-08 清除；打验收包前仍要确认没有新的 patch。
@@ -43,7 +43,7 @@
 | H8 | Digger 行为基线 | A02 | [记录](../reviews/2026-12-05-cef-digger-cef-free.md) Step 5 |
 | H9 | 隐藏面板/切项目后的 CPU 与内存 | A10 | 自动化做不了 |
 
-**2026-12-09 结果：** H4、H5、H6 通过，H7 未测（手工无法在 `type` 中途打断；未触发权限提示），见[清单](../reviews/2026-12-05-cef-real-site-checklist.md)。H8、H9 未做。
+**2026-12-09 结果：** H4、H5、H6 通过，H7 未测（手工无法在 `type` 中途打断；未触发权限提示），见[清单](../reviews/2026-12-05-cef-real-site-checklist.md)。H8、H9 未做。**G3 带豁免通过**（用户裁决，见验收记录 Gate 表）。
 
 ## 四、收口（二、三完成后）
 
