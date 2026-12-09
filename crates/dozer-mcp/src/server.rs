@@ -499,6 +499,36 @@ pub struct BrowserV2TargetParams {
     pub generation: Option<u64>,
 }
 
+/// The observation is the tool an agent reads, so its MCP defaults are the
+/// cheap ones: only what a person can see, at most 120 elements, no AX tree.
+/// The wire keeps its historical defaults for older clients.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2ObserveParams {
+    /// Target from browser_v2_targets; omit to use the active tab.
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+    /// Only elements a person can see. Defaults to true.
+    #[serde(default)]
+    pub visible_only: Option<bool>,
+    /// Cap on returned elements, in document order. Defaults to 120; the result
+    /// reports `truncated` with the page total when the cap bites.
+    #[serde(default)]
+    pub max_elements: Option<u32>,
+    /// Also return the engine accessibility tree. Defaults to false; set true
+    /// only when the role/name list is not enough.
+    #[serde(default)]
+    pub include_accessibility: Option<bool>,
+}
+
+/// MCP-side observation defaults; kept in one place so the description and the
+/// request cannot drift.
+pub const OBSERVE_VISIBLE_ONLY: bool = true;
+pub const OBSERVE_MAX_ELEMENTS: u32 = 120;
+pub const OBSERVE_INCLUDE_ACCESSIBILITY: bool = false;
+
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserV2ScreenshotParams {
@@ -695,11 +725,11 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。"
+        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。默认只看可见元素、最多 120 个、不取 AX 树（visible_only=true / max_elements=120 / include_accessibility=false），被裁掉时 observation.truncated 会给出 total 与 returned；老客户端不传这些字段时行为不变。需要角色树时才设 include_accessibility=true，元素太多时调小 max_elements。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。"
     )]
     pub async fn browser_v2_observe(
         &self,
-        Parameters(p): Parameters<BrowserV2TargetParams>,
+        Parameters(p): Parameters<BrowserV2ObserveParams>,
     ) -> Result<CallToolResult, McpError> {
         use dozer_core::browser_use::v2::ActionV2;
         let (project_id, _) = self
@@ -715,6 +745,12 @@ impl DozerMcpServer {
                 all_frames: true,
                 include_shadow_dom: true,
                 page: None,
+                visible_only: Some(p.visible_only.unwrap_or(OBSERVE_VISIBLE_ONLY)),
+                max_elements: Some(p.max_elements.unwrap_or(OBSERVE_MAX_ELEMENTS)),
+                include_accessibility: Some(
+                    p.include_accessibility
+                        .unwrap_or(OBSERVE_INCLUDE_ACCESSIBILITY),
+                ),
             },
             Some(target),
         )?;

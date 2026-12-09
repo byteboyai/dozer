@@ -1013,12 +1013,13 @@
   },
   {
     "name": "browser_v2_observe",
-    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。",
+    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。默认只看可见元素、最多 120 个、不取 AX 树（visible_only=true / max_elements=120 / include_accessibility=false），被裁掉时 observation.truncated 会给出 total 与 returned；老客户端不传这些字段时行为不变。需要角色树时才设 include_accessibility=true，元素太多时调小 max_elements。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "generation": {
+          "default": null,
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1026,10 +1027,37 @@
             "null"
           ]
         },
+        "include_accessibility": {
+          "default": null,
+          "description": "Also return the engine accessibility tree. Defaults to false; set true\nonly when the role/name list is not enough.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "max_elements": {
+          "default": null,
+          "description": "Cap on returned elements, in document order. Defaults to 120; the result\nreports `truncated` with the page total when the cap bites.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "target_id": {
+          "default": null,
           "description": "Target from browser_v2_targets; omit to use the active tab.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "visible_only": {
+          "default": null,
+          "description": "Only elements a person can see. Defaults to true.",
+          "type": [
+            "boolean",
             "null"
           ]
         }

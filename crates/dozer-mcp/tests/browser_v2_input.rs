@@ -15,9 +15,9 @@ use dozer_core::browser_use::v2::{
 };
 use dozer_mcp::server::{
     BrowserV2CheckParams, BrowserV2ClickParams, BrowserV2DiagnosticsParams, BrowserV2DragParams,
-    BrowserV2FillParams, BrowserV2HoverParams, BrowserV2PressKeyParams, BrowserV2ScreenshotParams,
-    BrowserV2ScrollParams, BrowserV2SelectParams, BrowserV2TargetParams, BrowserV2TypeParams,
-    BrowserV2UploadParams, BrowserV2WaitParams, DozerMcpServer,
+    BrowserV2FillParams, BrowserV2HoverParams, BrowserV2ObserveParams, BrowserV2PressKeyParams,
+    BrowserV2ScreenshotParams, BrowserV2ScrollParams, BrowserV2SelectParams, BrowserV2TargetParams,
+    BrowserV2TypeParams, BrowserV2UploadParams, BrowserV2WaitParams, DozerMcpServer,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -636,9 +636,12 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     const EXPECTED: &str = "pass both target_id and generation, or neither";
 
     let error = server
-        .browser_v2_observe(Parameters(BrowserV2TargetParams {
+        .browser_v2_observe(Parameters(BrowserV2ObserveParams {
             target_id: Some("target-1".into()),
             generation: None,
+            visible_only: None,
+            max_elements: None,
+            include_accessibility: None,
         }))
         .await
         .expect_err("observe must reject a half target pair");

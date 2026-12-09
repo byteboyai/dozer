@@ -392,6 +392,18 @@ pub enum ActionV2 {
         include_shadow_dom: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page: Option<u32>,
+        /// Return only elements a person can see. Absent keeps the historical
+        /// behaviour (every matching element); the MCP entry point sends true.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible_only: Option<bool>,
+        /// Cap on returned elements, in document order. Dropped elements are
+        /// reported through `truncated`, never silently.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_elements: Option<u32>,
+        /// Also fetch the engine's accessibility tree. Absent means yes, which
+        /// keeps older clients byte-identical.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        include_accessibility: Option<bool>,
     },
     FrameList,
     Click {

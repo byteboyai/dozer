@@ -54,6 +54,24 @@ impl ObservationSeed {
 
 pub const MAIN_FRAME_ID: &str = "main";
 
+/// How much of the page an observation should list. The wire default keeps the
+/// historical behaviour (everything the page script returned); the MCP entry
+/// point asks for visible, capped elements because an agent reads this text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObservePolicy {
+    pub visible_only: bool,
+    pub max_elements: Option<u32>,
+}
+
+impl Default for ObservePolicy {
+    fn default() -> Self {
+        Self {
+            visible_only: false,
+            max_elements: None,
+        }
+    }
+}
+
 /// Fixed observation expression for `Runtime.evaluate { returnByValue: true }`.
 ///
 /// `snapshot_id` is stored with the page-realm ref map so a later locator can
@@ -160,6 +178,16 @@ pub fn decode_observation(
     seed: &ObservationSeed,
     limits: LimitsV2,
 ) -> Result<ObservationV2, SchemaError> {
+    decode_observation_with(page_json, seed, limits, ObservePolicy::default())
+}
+
+/// [`decode_observation`] with the caller's choice of how much to list.
+pub fn decode_observation_with(
+    page_json: &str,
+    seed: &ObservationSeed,
+    limits: LimitsV2,
+    policy: ObservePolicy,
+) -> Result<ObservationV2, SchemaError> {
     let limits = limits.clamped();
     let page: PageObservation = serde_json::from_str(page_json)
         .map_err(|error| invalid(format!("observation payload is not valid JSON: {error}")))?;
@@ -223,9 +251,16 @@ pub fn decode_observation(
     let elements_total = page.elements_total.max(page.elements.len());
     let frame_ids: std::collections::HashSet<&str> =
         frames.iter().map(|frame| frame.frame_id.as_str()).collect();
+    // `max_elements` can only lower the wire cap; both are reported as a
+    // truncation so a short list is never mistaken for a small page.
+    let cap = policy
+        .max_elements
+        .map(|value| value as usize)
+        .unwrap_or(usize::MAX)
+        .min(limits.observation_elements);
     let mut node_ids = std::collections::HashSet::new();
-    let mut elements = Vec::with_capacity(page.elements.len().min(limits.observation_elements));
-    for element in page.elements.into_iter().take(limits.observation_elements) {
+    let mut elements = Vec::with_capacity(page.elements.len().min(cap));
+    for element in page.elements {
         if element.node_id.is_empty() {
             return Err(invalid("observation element has an empty node_id"));
         }
@@ -274,12 +309,35 @@ pub fn decode_observation(
             editable: element.editable,
         });
     }
+    // `visible_only` first (in document order), then the element cap. The
+    // reported reason is whichever step actually dropped elements.
+    let mut dropped_reason: Option<&'static str> = None;
+    if policy.visible_only {
+        let before = elements.len();
+        elements.retain(|element| element.visible);
+        if elements.len() != before {
+            dropped_reason = Some("visible_only");
+        }
+    }
+    if elements.len() > cap {
+        elements.truncate(cap);
+        dropped_reason = Some(
+            if policy
+                .max_elements
+                .is_some_and(|value| (value as usize) <= limits.observation_elements)
+            {
+                "max_elements"
+            } else {
+                "observation_elements"
+            },
+        );
+    }
     if elements_total > elements.len() {
         truncated.push(TruncationV2 {
             kind: "elements".into(),
             total: elements_total,
             returned: elements.len(),
-            reason: "observation_elements".into(),
+            reason: dropped_reason.unwrap_or("observation_elements").into(),
         });
     }
 
@@ -432,6 +490,79 @@ mod tests {
         let mut page = payload();
         page["frames"] = serde_json::json!([]);
         assert!(decode_observation(&page.to_string(), &seed(), LimitsV2::default()).is_err());
+    }
+
+    #[test]
+    fn visible_only_and_max_elements_bound_the_listing() {
+        let mut page = payload();
+        let elements: Vec<serde_json::Value> = (0..200)
+            .map(|n| {
+                serde_json::json!({
+                    "node_id": format!("n{n}"),
+                    "frame_id": "main",
+                    "role": if n % 20 < 3 { "" } else { "button" },
+                    "name": if n % 20 < 3 { String::new() } else { format!("按钮 {n}") },
+                    "tag": "button",
+                    // 80 of the 200 are invisible, spread through the page.
+                    "visible": n % 5 >= 2,
+                    "enabled": true,
+                    "editable": false,
+                })
+            })
+            .collect();
+        page["elements"] = serde_json::json!(elements);
+        page["elements_total"] = serde_json::json!(200);
+
+        let policy = ObservePolicy {
+            visible_only: true,
+            max_elements: Some(50),
+        };
+        let observation =
+            decode_observation_with(&page.to_string(), &seed(), LimitsV2::default(), policy)
+                .unwrap();
+        assert_eq!(observation.elements.len(), 50);
+        assert!(observation.elements.iter().all(|element| element.visible));
+        let truncated = observation
+            .truncated
+            .iter()
+            .find(|record| record.kind == "elements")
+            .expect("elements truncation");
+        assert_eq!(truncated.total, 200);
+        assert_eq!(truncated.returned, 50);
+        assert_eq!(truncated.reason, "max_elements");
+
+        // Visibility dropped 80, but the cap is what stopped the list at 50.
+        let policy = ObservePolicy {
+            visible_only: true,
+            max_elements: None,
+        };
+        let observation =
+            decode_observation_with(&page.to_string(), &seed(), LimitsV2::default(), policy)
+                .unwrap();
+        assert_eq!(observation.elements.len(), 120);
+        let truncated = observation
+            .truncated
+            .iter()
+            .find(|record| record.kind == "elements")
+            .unwrap();
+        assert_eq!(truncated.returned, 120);
+        assert_eq!(truncated.reason, "visible_only");
+
+        // The default policy keeps the historical list.
+        let observation = decode_observation_with(
+            &page.to_string(),
+            &seed(),
+            LimitsV2::default(),
+            ObservePolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(observation.elements.len(), 200);
+        assert!(
+            observation
+                .truncated
+                .iter()
+                .all(|record| record.kind != "elements")
+        );
     }
 
     #[test]

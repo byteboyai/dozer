@@ -4685,8 +4685,26 @@ impl CefBackend {
             }
         };
         let limits = request.limits.unwrap_or_default().clamped();
-        let observation = match browser_use::observe::decode_observation(&page_json, &seed, limits)
-        {
+        let (visible_only, max_elements, include_accessibility) = match &request.action {
+            browser_use::v2::ActionV2::Observe {
+                visible_only,
+                max_elements,
+                include_accessibility,
+                ..
+            } => (
+                visible_only.unwrap_or(false),
+                *max_elements,
+                include_accessibility.unwrap_or(true),
+            ),
+            _ => (false, None, true),
+        };
+        let policy = browser_use::observe::ObservePolicy {
+            visible_only,
+            max_elements,
+        };
+        let observation = match browser_use::observe::decode_observation_with(
+            &page_json, &seed, limits, policy,
+        ) {
             Ok(observation) => observation,
             Err(error) => {
                 dozer_core::log_debug!(super::LOG, "CEF v2 observe decode failed: {error}");
@@ -4704,6 +4722,27 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
+        if !include_accessibility {
+            // A person-visible page needs the element list, not a second tree;
+            // skipping the AX round trip is most of the saved output.
+            if !self.auth_challenges.contains_key(&pending.key) {
+                apply_takeover(&mut self.takeover, &self.proxy, pending.key, |tracker| {
+                    tracker.observed()
+                });
+            }
+            let result = complete_native_observation(
+                &mut self.last_snapshot,
+                &pending.request,
+                pending.target,
+                &pending.document_id,
+                pending.key,
+                observation,
+            );
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserV2ResultReady(Box::new(result)));
+            return;
+        }
         let deadline = Instant::now()
             + Duration::from_millis(
                 1000.min(request.deadline_ms.saturating_sub(browser_use::now_ms())),
@@ -8992,6 +9031,9 @@ mod tests {
                         all_frames: false,
                         include_shadow_dom: false,
                         page: None,
+                        visible_only: None,
+                        max_elements: None,
+                        include_accessibility: None,
                     },
                     deadline_ms: browser_use::now_ms() + 1_000,
                     expected_document: None,
@@ -9827,6 +9869,9 @@ mod tests {
                 all_frames: false,
                 include_shadow_dom: false,
                 page: None,
+                visible_only: None,
+                max_elements: None,
+                include_accessibility: None,
             },
             deadline_ms: browser_use::now_ms() + 1_000,
             expected_document: None,
