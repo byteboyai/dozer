@@ -31,6 +31,13 @@ function (limits, snapshotId) {
     return '';
   }
 
+  // What a field holds is the person's data, never its name; only button inputs
+  // are labelled by their value.
+  var contentName = function (el) {
+    if (el.tagName === 'TEXTAREA') return '';
+    if (el.tagName !== 'INPUT') return el.innerText || '';
+    return /^(button|submit|reset)$/i.test(el.type) ? el.value : '';
+  };
   function nameOf(el) {
     var doc = el.ownerDocument || document;
     var labelledby = el.getAttribute('aria-labelledby');
@@ -52,7 +59,7 @@ function (limits, snapshotId) {
       if (text) return text.slice(0, 300);
     }
     var fallback = el.getAttribute('placeholder') || el.getAttribute('alt') ||
-      el.getAttribute('title') || el.innerText || el.value || '';
+      el.getAttribute('title') || contentName(el);
     return String(fallback).trim().slice(0, 300);
   }
 
