@@ -43,6 +43,8 @@
 | H8 | Digger 行为基线 | A02 | [记录](../reviews/2026-12-05-cef-digger-cef-free.md) Step 5 |
 | H9 | 隐藏面板/切项目后的 CPU 与内存 | A10 | 自动化做不了 |
 
+**2026-12-09 结果：** H4、H5、H6 通过，H7 未测（手工无法在 `type` 中途打断；未触发权限提示），见[清单](../reviews/2026-12-05-cef-real-site-checklist.md)。H8、H9 未做。
+
 ## 四、收口（二、三完成后）
 
 1. 回填 A01–A10 与 G1–G4（G3 在 H4–H7 后裁决；G4 按 A18 口径，只能是 ad-hoc 候选包）。
