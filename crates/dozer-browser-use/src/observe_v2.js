@@ -4,6 +4,9 @@ function (limits, snapshotId) {
   // document and snapshot identity are stamped by the host, never the page.
   var maxChars = Math.max(1, Number(limits && limits.observation_chars) || 1);
   var maxElements = Math.max(1, Number(limits && limits.observation_elements) || 1);
+  // Applied before the cap and before counting: with the filter on, `elements_total`
+  // is the number of visible elements, so a hidden prefix cannot eat the budget.
+  var visibleOnly = !!(limits && limits.visible_only);
 
   function isVisible(el) {
     var r = el.getBoundingClientRect();
@@ -97,6 +100,7 @@ function (limits, snapshotId) {
   function collect(root, frameId, frameDocument) {
     var matches = root.querySelectorAll(selector);
     for (var j = 0; j < matches.length; j++) {
+      if (visibleOnly && !isVisible(matches[j])) continue;
       total += 1;
       if (elements.length < maxElements) {
         var nodeId = 'n' + (elements.length + 1);

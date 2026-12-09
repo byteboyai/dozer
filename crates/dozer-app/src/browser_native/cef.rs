@@ -4637,7 +4637,11 @@ impl CefBackend {
         self.next_snapshot += 1;
         let snapshot_id = format!("snap-{}-{}", identity.target, self.next_snapshot);
         let limits = request.limits.unwrap_or_default().clamped();
-        let script = browser_use::observe::observation_script(limits, &snapshot_id);
+        let script = browser_use::observe::observation_script_with(
+            limits,
+            &snapshot_id,
+            browser_use::observe::ObservePolicy::from_action(&request.action),
+        );
         let params = serde_json::json!({
             "expression": script,
             "returnByValue": true,
@@ -4795,23 +4799,8 @@ impl CefBackend {
             }
         };
         let limits = request.limits.unwrap_or_default().clamped();
-        let (visible_only, max_elements, include_accessibility) = match &request.action {
-            browser_use::v2::ActionV2::Observe {
-                visible_only,
-                max_elements,
-                include_accessibility,
-                ..
-            } => (
-                visible_only.unwrap_or(false),
-                *max_elements,
-                include_accessibility.unwrap_or(true),
-            ),
-            _ => (false, None, true),
-        };
-        let policy = browser_use::observe::ObservePolicy {
-            visible_only,
-            max_elements,
-        };
+        let policy = browser_use::observe::ObservePolicy::from_action(&request.action);
+        let include_accessibility = browser_use::observe::include_accessibility(&request.action);
         let observation = match browser_use::observe::decode_observation_with(
             &page_json, &seed, limits, policy,
         ) {

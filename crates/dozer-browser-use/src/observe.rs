@@ -11,8 +11,8 @@
 use serde::Deserialize;
 
 use crate::v2::{
-    ElementInfoV2, ElementRefV2, FrameInfoV2, LimitsV2, ObservationV2, SchemaError, TargetRef,
-    TextExcerptV2, TruncationV2, ViewportV2,
+    ActionV2, ElementInfoV2, ElementRefV2, FrameInfoV2, LimitsV2, ObservationV2, SchemaError,
+    TargetRef, TextExcerptV2, TruncationV2, ViewportV2,
 };
 
 /// Host-owned identity for one observation.
@@ -72,15 +72,59 @@ impl Default for ObservePolicy {
     }
 }
 
+impl ObservePolicy {
+    /// The policy an `Observe` request asks for. Absent fields (and every other
+    /// action) keep the historical behaviour, so the page script and the decoder
+    /// are always built from the same request.
+    pub fn from_action(action: &ActionV2) -> Self {
+        match action {
+            ActionV2::Observe {
+                visible_only,
+                max_elements,
+                ..
+            } => Self {
+                visible_only: visible_only.unwrap_or(false),
+                max_elements: *max_elements,
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+/// Whether the accessibility tree should be fetched with this request. Absent
+/// means yes, which keeps older clients byte-identical.
+pub fn include_accessibility(action: &ActionV2) -> bool {
+    match action {
+        ActionV2::Observe {
+            include_accessibility,
+            ..
+        } => include_accessibility.unwrap_or(true),
+        _ => true,
+    }
+}
+
 /// Fixed observation expression for `Runtime.evaluate { returnByValue: true }`.
 ///
 /// `snapshot_id` is stored with the page-realm ref map so a later locator can
 /// reject refs from an older snapshot.
 pub fn observation_script(limits: LimitsV2, snapshot_id: &str) -> String {
+    observation_script_with(limits, snapshot_id, ObservePolicy::default())
+}
+
+/// [`observation_script`] for a caller that asked for less than the whole page.
+/// `visible_only` goes into the page script so hidden elements are skipped
+/// *before* its element cap: filtering afterwards would let hidden elements at
+/// the top of the page use up the budget and hide visible ones below.
+pub fn observation_script_with(
+    limits: LimitsV2,
+    snapshot_id: &str,
+    policy: ObservePolicy,
+) -> String {
     let limits = limits.clamped();
     let args = serde_json::json!({
         "observation_chars": limits.observation_chars,
         "observation_elements": limits.observation_elements,
+        "visible_only": policy.visible_only,
     });
     let snapshot = serde_json::to_string(snapshot_id).expect("snapshot id");
     format!(
@@ -582,5 +626,57 @@ mod tests {
         assert!(script.contains("\"observation_elements\":5"));
         assert!(script.contains("shadowRoot"));
         assert!(script.contains("\"snapshot-7\""));
+        // The historical script does not filter: older callers keep their output.
+        assert!(script.contains("\"visible_only\":false"));
+    }
+
+    /// The page script must hear `visible_only` so it filters before its own cap.
+    #[test]
+    fn script_carries_the_visibility_policy() {
+        let policy = ObservePolicy {
+            visible_only: true,
+            max_elements: Some(10),
+        };
+        let script = observation_script_with(LimitsV2::default(), "snapshot-8", policy);
+        assert!(script.contains("\"visible_only\":true"), "{script}");
+    }
+
+    /// One place turns a request into the policy, so the script and the decoder
+    /// cannot disagree about what was asked for.
+    #[test]
+    fn policy_and_accessibility_come_from_the_observe_action() {
+        use crate::v2::ActionV2;
+        let action = ActionV2::Observe {
+            all_frames: true,
+            include_shadow_dom: true,
+            page: None,
+            visible_only: Some(true),
+            max_elements: Some(40),
+            include_accessibility: Some(false),
+        };
+        let policy = ObservePolicy::from_action(&action);
+        assert!(policy.visible_only);
+        assert_eq!(policy.max_elements, Some(40));
+        assert!(!include_accessibility(&action));
+
+        // Absent fields keep the historical behaviour; other actions too.
+        let legacy = ActionV2::Observe {
+            all_frames: false,
+            include_shadow_dom: false,
+            page: None,
+            visible_only: None,
+            max_elements: None,
+            include_accessibility: None,
+        };
+        assert_eq!(
+            ObservePolicy::from_action(&legacy),
+            ObservePolicy::default()
+        );
+        assert!(include_accessibility(&legacy));
+        assert_eq!(
+            ObservePolicy::from_action(&ActionV2::Reload),
+            ObservePolicy::default()
+        );
+        assert!(include_accessibility(&ActionV2::Reload));
     }
 }

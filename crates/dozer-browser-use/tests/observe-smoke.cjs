@@ -30,3 +30,21 @@ test('href-less tab anchors are observed as links with folded names', () => {
   assert.deepEqual(links.map(el => el.name), ['模型指标', '财务分析']);
   assert.equal(page.elements_total, 2);
 });
+
+// `visible_only` has to act before the cap: otherwise 100 hidden buttons at the
+// top of the page use up the budget and visible ones further down are never
+// returned, with no way to ask for them.
+test('visible_only filters before the element cap', () => {
+  const hidden = Array.from({length: 100}, (_, i) => `<button style="display:none">h${i}</button>`);
+  const shown = Array.from({length: 150}, (_, i) => `<button>v${i}</button>`);
+  const limits = {observation_chars: 4000, observation_elements: 200, visible_only: true};
+  const page = observe(`<body>${hidden.join('')}${shown.join('')}</body>`, limits);
+  assert.equal(page.elements.length, 150, `returned ${page.elements.length}`);
+  assert.ok(page.elements.every(el => el.visible));
+  assert.equal(page.elements_total, 150, 'total counts what was asked for');
+  // Without the flag the old behaviour stays: first 200 in document order.
+  const all = observe(`<body>${hidden.join('')}${shown.join('')}</body>`,
+    {observation_chars: 4000, observation_elements: 200});
+  assert.equal(all.elements.length, 200);
+  assert.equal(all.elements_total, 250);
+});
