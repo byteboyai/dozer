@@ -22,6 +22,9 @@ pub struct DozerMcpServer {
     features: McpFeatures,
     tool_router: ToolRouter<Self>,
     server_name: String,
+    /// 本进程的工作目录(已规整)。agent 常驻服务替各窗口拉起 MCP 时环境变量会过期,
+    /// 项目归属以它为准,见 [`crate::scope`]。
+    cwd: Option<std::path::PathBuf>,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -609,7 +612,16 @@ impl DozerMcpServer {
             features,
             tool_router,
             server_name,
+            cwd: std::env::current_dir()
+                .ok()
+                .map(|cwd| crate::scope::normalize(&cwd)),
         }
+    }
+
+    /// 覆盖用于判定项目归属的工作目录(测试用;生产取进程工作目录)。
+    pub fn with_cwd(mut self, cwd: Option<std::path::PathBuf>) -> Self {
+        self.cwd = cwd.map(|cwd| crate::scope::normalize(&cwd));
+        self
     }
 
     /// 测试/进程内查询:给定特性下是否注册了某个工具。
@@ -2024,9 +2036,20 @@ impl DozerMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let title = truncate_chars(title, SUMMARY_TITLE_MAX_CHARS);
         let summary = truncate_chars(summary, SUMMARY_TEXT_MAX_CHARS);
-        let session_id = self.session_id()?;
+        self.session_id()?;
+        let scope = self
+            .resolve_scope()
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        // 工作目录改判了项目又找不到该目录下的会话时,宁可不记,也不记到别的会话头上。
+        let session_id = scope.session_id.ok_or_else(|| {
+            McpError::internal_error(
+                "找不到本 agent 所在的 Dozer 会话(它的工作目录属于另一个项目);请在该项目的 Dozer 终端里重新启动 agent",
+                None,
+            )
+        })?;
         self.client
-            .record_session_summary(session_id, &title, &summary)
+            .record_session_summary(&session_id, &title, &summary)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         Ok(CallToolResult::structured(json!({ "recorded": true })))
@@ -2293,10 +2316,12 @@ impl DozerMcpServer {
             summary,
         }): Parameters<ApplyPreciseEditParams>,
     ) -> Result<CallToolResult, McpError> {
-        let (project_id, agent) = self
-            .resolve_project_and_agent()
+        self.session_id()?;
+        let scope = self
+            .resolve_scope()
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        let (project_id, agent) = (scope.project_id, scope.agent);
         let outcome = self
             .client
             .apply_precise_edit(
@@ -2310,7 +2335,7 @@ impl DozerMcpServer {
                 &new_text,
                 &summary,
                 agent.label(),
-                self.session_id()?,
+                scope.session_id.as_deref().unwrap_or(""),
             )
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
@@ -2363,24 +2388,9 @@ impl DozerMcpServer {
     /// 会话/项目解析 + 查询预览上下文的裸逻辑,不依赖任何 MCP 类型,供
     /// `#[tool]` 方法体和测试共用,避免同一段逻辑写两份。
     async fn fetch_context(&self) -> anyhow::Result<Option<PreviewContext>> {
-        let session_id = self
-            .session_id
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("当前会话没有 session id"))?;
-        let sessions = self
-            .client
-            .list()
-            .await
-            .map_err(|e| anyhow::anyhow!("连接 dozerd 失败: {e}"))?;
-        let session = sessions
-            .iter()
-            .find(|s| s.id == session_id)
-            .ok_or_else(|| anyhow::anyhow!("会话不存在于 dozerd"))?;
-        let project_id = session
-            .project_id
-            .ok_or_else(|| anyhow::anyhow!("会话尚未归属任何项目"))?;
+        let scope = self.resolve_scope().await?;
         self.client
-            .get_preview_context(project_id)
+            .get_preview_context(scope.project_id)
             .await
             .map_err(|e| anyhow::anyhow!("查询预览上下文失败: {e}"))
     }
@@ -2413,6 +2423,12 @@ impl DozerMcpServer {
     async fn resolve_project_and_agent(
         &self,
     ) -> anyhow::Result<(i64, dozer_core::protocol::AgentKind)> {
+        let scope = self.resolve_scope().await?;
+        Ok((scope.project_id, scope.agent))
+    }
+
+    /// 环境变量会话 + 工作目录 → 本次调用的归属(规则见 [`crate::scope`])。
+    async fn resolve_scope(&self) -> anyhow::Result<crate::scope::Scope> {
         let session_id = self
             .session_id
             .as_deref()
@@ -2422,14 +2438,9 @@ impl DozerMcpServer {
             .list()
             .await
             .map_err(|e| anyhow::anyhow!("连接 dozerd 失败: {e}"))?;
-        let session = sessions
-            .iter()
-            .find(|s| s.id == session_id)
-            .ok_or_else(|| anyhow::anyhow!("会话不存在于 dozerd"))?;
-        let project_id = session
-            .project_id
-            .ok_or_else(|| anyhow::anyhow!("会话尚未归属任何项目"))?;
-        Ok((project_id, session.agent))
+        let projects = self.client.list_projects().await.unwrap_or_default();
+        let env_session = sessions.iter().find(|s| s.id == session_id);
+        crate::scope::resolve(env_session, &sessions, &projects, self.cwd.as_deref())
     }
 
     /// 测试专用入口：绕开 MCP `Parameters`/`CallToolResult` 包装，直接跑
