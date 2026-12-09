@@ -95,6 +95,24 @@ impl BrowserNative {
         ))
     }
 
+    /// Panel tab id for a v2 target ref, so a v2 navigation can be mirrored into
+    /// the tab list. `None` when the engine does not know the target.
+    #[cfg(feature = "cef-browser")]
+    pub(crate) fn tab_for_v2_target(
+        &self,
+        target: &dozer_core::browser_use::v2::TargetRef,
+    ) -> Option<usize> {
+        self.cef.tab_for_target(&target.target_id)
+    }
+
+    #[cfg(not(feature = "cef-browser"))]
+    pub(crate) fn tab_for_v2_target(
+        &self,
+        _target: &dozer_core::browser_use::v2::TargetRef,
+    ) -> Option<usize> {
+        None
+    }
+
     /// `None` means an async DOM callback will complete the command.
     pub(crate) fn automate(
         &mut self,

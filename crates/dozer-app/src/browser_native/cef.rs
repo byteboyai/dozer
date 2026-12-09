@@ -3055,6 +3055,12 @@ impl CefBackend {
         }
     }
 
+    pub fn tab_for_target(&self, target_ref: &str) -> Option<usize> {
+        self.tab_by_target
+            .get(target_suffix(target_ref))
+            .map(|(_, tab)| *tab)
+    }
+
     pub fn focus(&mut self, tab: usize) -> bool {
         let Some(runtime) = self.runtime.as_ref() else {
             return false;
@@ -7723,6 +7729,15 @@ fn store_capture(
 }
 
 /// Host-side ref validation before any side effect.
+/// The engine-side target name inside a v2 target ref (`<instance>:target-2`
+/// -> `target-2`), which is what `tab_by_target` is keyed by.
+fn target_suffix(target_ref: &str) -> &str {
+    target_ref
+        .split_once(':')
+        .map(|(_, rest)| rest)
+        .unwrap_or(target_ref)
+}
+
 fn target_ref_for(instance: &str, identity: &TargetIdentity) -> browser_use::v2::TargetRef {
     browser_use::v2::TargetRef {
         target_id: format!("{instance}:{}", identity.target.as_str()),
@@ -8461,6 +8476,13 @@ mod tests {
     use bytehost_browser_cef::core::{
         BrowserSessionId, ProviderVersion, TargetGeneration, TargetId,
     };
+
+    #[test]
+    fn strips_the_instance_from_a_v2_target_ref() {
+        assert_eq!(target_suffix("4f2a:target-2"), "target-2");
+        assert_eq!(target_suffix("target-2"), "target-2");
+        assert_eq!(target_suffix(""), "");
+    }
 
     fn fake_exe(root: &std::path::Path) -> PathBuf {
         let macos = root.join("Contents/MacOS");

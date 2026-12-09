@@ -2524,6 +2524,23 @@ impl Runner {
                 let _ = project_id;
                 let result = browser_native.run_v2(request);
                 if let Some(result) = result {
+                    // A v2 navigation moved a page the panel still lists under its
+                    // old URL; `sync` would take that stale spec as a URL change
+                    // and navigate straight back. Keep the tab list in step for the
+                    // project whose state is in reach (background projects have no
+                    // specs in `sync`, so they cannot be reverted there anyway).
+                    if result.status == dozer_core::browser_use::v2::OperationStateV2::Completed
+                        && let dozer_core::browser_use::v2::ActionV2::Navigate { url, .. } =
+                            &request.action
+                        && v2_scope_is_active_project(app, &request.scope)
+                        && let Some(tab) = request
+                            .target
+                            .as_ref()
+                            .and_then(|target| browser_native.tab_for_v2_target(target))
+                        && let Some(state) = app.active_browser_state_mut()
+                    {
+                        state.navigate_tab_id(tab, url.clone());
+                    }
                     let client = io.client.clone();
                     io.handle.spawn(async move {
                         let _ = client
@@ -5457,3 +5474,19 @@ fn show_native_find(view: &wry::WebView) {
 
 #[cfg(not(target_os = "macos"))]
 fn show_native_find(_view: &wry::WebView) {}
+
+/// Whether a v2 scope is the project (or home browser) whose state this window
+/// is showing; only then can the tab list be updated from here.
+fn v2_scope_is_active_project(
+    app: &crate::app::App,
+    scope: &dozer_core::browser_use::v2::Scope,
+) -> bool {
+    match scope {
+        dozer_core::browser_use::v2::Scope::Project { project } => project
+            .as_str()
+            .strip_prefix('p')
+            .and_then(|id| id.parse::<i64>().ok())
+            .is_some_and(|id| !app.is_home() && app.active_project_id() == Some(id)),
+        dozer_core::browser_use::v2::Scope::Global => app.is_home(),
+    }
+}
