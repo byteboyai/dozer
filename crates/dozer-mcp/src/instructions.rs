@@ -1,0 +1,18 @@
+//! 浏览器工具的服务器级使用指引（MCP `instructions`）。
+//!
+//! 每个工具的 description 只够说清自己；agent 真正踩的坑在工具之间：面板不在
+//! 屏幕上就导航、name 没命中就盲重试、一次 observe 读回整页。这些规则只在
+//! 浏览器工具启用时下发，见 `server.rs` 的 `get_info`。
+
+/// 浏览器工具启用时的 playbook（≤ 40 行，agent 每次会话读一次）。
+pub const BROWSER_PLAYBOOK: &str = "\
+浏览器操作指引（Dozer 内嵌浏览器，browser_v2_* 是首选；browser_use 仅兼容旧调用）：
+1. 浏览器是用户屏幕上的面板。当前项目与浏览器面板不在屏幕上时，先请用户打开，不要反复调用。
+2. 顺序：browser_v2_targets（拿 target）→ browser_v2_observe（默认只看可见元素、最多 120 个；元素多时调小 max_elements）→ 操作 → browser_v2_wait（等 document_ready / element_visible 等）→ 再 observe 或截图确认。导航用 browser_v2_navigate，它会真的下发到引擎；面板不在屏幕上时页面在后台渲染。
+3. 定位元素优先用 element（上一两次 observe 返回的 ref，重新 observe 后旧 ref 失效），其次 role+name、label、locator_text。名称匹配会忽略首尾空白与连续空白，但区分大小写；exact=true 要求整名相等。
+4. element_not_found 表示页面里没有这个元素，不是标签坏了：看 message 里 closest 列出的候选名，改定位方式；不要原样重试。ambiguous_target 表示命中多个，先 observe 拿到具体元素 ref 再点。
+5. user_interrupted 表示用户正在操作这个页面：先 observe 看当前状态，不要抢输入。
+6. 登录页、验证码、以及会写数据或产生外部影响的按钮（提交、删除、提取、发布、付款）先问用户确认。
+7. 截图只在需要看布局或视觉细节时用，且标签必须在屏幕上；读文字与结构用 observe。
+8. 面板真的不可用时错误类别是 project_unavailable / target_unavailable（旧版 navigate 报 panel_not_visible），按提示让用户处理，不要假设操作已生效。
+";

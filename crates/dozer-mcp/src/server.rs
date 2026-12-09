@@ -18,7 +18,6 @@ use serde_json::json;
 pub struct DozerMcpServer {
     client: Client,
     session_id: Option<String>,
-    #[allow(dead_code)]
     features: McpFeatures,
     tool_router: ToolRouter<Self>,
     server_name: String,
@@ -2475,6 +2474,11 @@ impl ServerHandler for DozerMcpServer {
                 .build(),
         );
         info.server_info.name = self.server_name.clone();
+        if self.features.browser {
+            // The per-tool descriptions cannot explain the workflow between the
+            // tools; the playbook is only shipped when the browser tools are.
+            info.instructions = Some(crate::instructions::BROWSER_PLAYBOOK.into());
+        }
         info
     }
 }

@@ -140,3 +140,42 @@ fn get_info_uses_the_given_server_name() {
     assert_eq!(info.server_info.name, "digger-mcp");
     assert!(info.capabilities.tools.is_some());
 }
+
+#[test]
+fn browser_playbook_is_shipped_only_when_browser_tools_are() {
+    let client = || Client::new(PathBuf::from("/nonexistent/dozerd.sock"));
+
+    let default = DozerMcpServer::new(client(), "x".into());
+    let instructions = default
+        .get_info()
+        .instructions
+        .expect("the default product has the browser tools, so it ships the playbook");
+    for tool in [
+        "browser_v2_targets",
+        "browser_v2_observe",
+        "browser_v2_navigate",
+    ] {
+        assert!(
+            instructions.contains(tool),
+            "playbook does not mention {tool}"
+        );
+    }
+    assert!(instructions.contains("element_not_found"));
+    assert!(instructions.contains("user_interrupted"));
+
+    let without_browser = DozerMcpServer::with_options(
+        client(),
+        None,
+        McpFeatures {
+            browser: false,
+            ..McpFeatures::all()
+        },
+        "no-browser".into(),
+    );
+    let info = without_browser.get_info();
+    assert!(
+        info.instructions.is_none(),
+        "a server without browser tools must not advertise browser_v2_: {:?}",
+        info.instructions
+    );
+}

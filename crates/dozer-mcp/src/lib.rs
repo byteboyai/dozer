@@ -1,5 +1,6 @@
 pub mod features;
 pub mod install;
+pub mod instructions;
 pub mod scope;
 pub mod server;
 
