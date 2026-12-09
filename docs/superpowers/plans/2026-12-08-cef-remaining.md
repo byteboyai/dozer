@@ -4,7 +4,7 @@
 [CEF 总览](2026-11-16-dozer-cef-browser-use.md)，证据见
 [验收记录](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)。
 
-基线：`main` = `bd9e2569`（0.5.386 + C3 测试）。**G1、G2、G3 已通过（限 ad-hoc 包，G3 带豁免，2026-12-09），G4 未通过。** P2 已完成（仅 OOPIF 被 CEF 阻塞）。
+基线：`main` = `bd9e2569`（0.5.386 + C3 测试）。**G1–G4 已通过（限 ad-hoc 包，2026-12-09），已收口。** P2 已完成（仅 OOPIF 被 CEF 阻塞）。
 
 证据纪律不变：验收结果要带 commit 与 `git_dirty`；用本地 `[patch]` 或脏依赖打的包不能作为勾选依据。
 本地 bytehost `[patch]` 与 `../bytehost` 的诊断改动已于 2026-12-08 清除；打验收包前仍要确认没有新的 patch。
@@ -45,7 +45,7 @@
 
 **2026-12-09 结果：** H4、H5、H6 通过，H7 未测（手工无法在 `type` 中途打断；未触发权限提示），见[清单](../reviews/2026-12-05-cef-real-site-checklist.md)。H9 已测（收起面板不停渲染的缺陷已修，`39dc1b68`），H8 未做。**G3 带豁免通过**（用户裁决，见验收记录 Gate 表）。
 
-## 四、收口（二、三完成后）
+## 四、收口（2026-12-09 已做，发版与否除外）
 
 1. 回填 A01–A10 与 G1–G4（G3 在 H4–H7 后裁决；G4 按 A18 口径，只能是 ad-hoc 候选包）。
 2. A08 的「离线启动」目前是 lsof 采样，不是强制断网（`sandbox-exec` 与 CEF helper 冲突，根因未查）：接受现状或手工断网验一次。
@@ -59,6 +59,6 @@
 - 单独排期：CEF 补丁升级（156.0.34 需先有 bytehost 绑定与 `fetch-cef.sh` 支持 xz）；release strip（约省 17.6 MB）；
   WebKit 对照构建空闲 CPU 偏高的原因；Digger 已提交的 `Cargo.lock` 过期（交 Digger 处理）。
 
-## 建议顺序
+## 收口后仍开着的
 
-H4–H9 → 收口。
+H8（A02）；C4（A09，需 bytehost 接口）；C5（等崩溃再现）；发版由用户决定。
