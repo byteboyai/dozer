@@ -4,9 +4,15 @@ use dozer_core::browser_use::{self, BrowserAction, BrowserCommand, BrowserOutcom
 use serde_json::json;
 
 // Pure tab-state adapter; native operations return None and continue through WebPool.
+//
+// `navigate` is the engine half of a `Navigate`: on CEF the page lives in the
+// engine, and a URL only changed here would leave the tab list and the engine
+// disagreeing whenever the panel is off screen. A failed navigation is reported
+// instead of a `dispatched` that never happened.
 fn apply_tab_action(
     command: &BrowserCommand,
     state: &mut browser::State,
+    navigate: &mut dyn FnMut(usize, &str) -> Result<(), (&'static str, String)>,
 ) -> Option<BrowserOutcome> {
     let error = |code, message| Some(BrowserOutcome::error(command, code, message));
     let tabs = state.browser_tabs();
@@ -50,6 +56,9 @@ fn apply_tab_action(
                     "navigation_denied",
                     "URL is not allowed by the browser navigation policy",
                 );
+            }
+            if let Err((code, message)) = navigate(tab, url) {
+                return error(code, &message);
             }
             state.navigate_tab_id(tab, url.clone());
         }
@@ -100,7 +109,25 @@ impl BrowserNative {
         if let Err(message) = browser_use::validate(command.tab_id, &command.action) {
             return error("invalid_params", message);
         }
-        if let Some(outcome) = apply_tab_action(command, state) {
+        #[cfg(feature = "cef-browser")]
+        let tab_outcome = {
+            let mut navigate = |tab: usize, url: &str| {
+                self.cef.navigate_now(tab, url).map_err(|error| match error {
+                    cef::NavigateNowError::NotOnScreen => (
+                        "panel_not_visible",
+                        "The browser panel is not on screen; ask the person to show it, then navigate again"
+                            .to_owned(),
+                    ),
+                    cef::NavigateNowError::Failed(message) => ("navigation_failed", message),
+                })
+            };
+            apply_tab_action(command, state, &mut navigate)
+        };
+        // Without CEF the page is created when the panel is shown, so a hidden
+        // panel needs no engine call: the URL takes effect with the new view.
+        #[cfg(not(feature = "cef-browser"))]
+        let tab_outcome = apply_tab_action(command, state, &mut |_, _| Ok(()));
+        if let Some(outcome) = tab_outcome {
             return Some(outcome);
         }
         #[cfg(feature = "cef-browser")]
@@ -227,7 +254,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            apply_tab_action(&denied, &mut state)
+            apply_tab_action(&denied, &mut state, &mut |_, _| Ok(()))
                 .unwrap()
                 .result
                 .unwrap_err()
@@ -240,7 +267,10 @@ mod tests {
             },
             None,
         );
-        let id = apply_tab_action(&open, &mut state).unwrap().result.unwrap()["tab_id"]
+        let id = apply_tab_action(&open, &mut state, &mut |_, _| Ok(()))
+            .unwrap()
+            .result
+            .unwrap()["tab_id"]
             .as_u64()
             .unwrap() as usize;
         state.reorder_tab(1, 0);
@@ -251,7 +281,7 @@ mod tests {
             Some(id),
         );
         assert!(
-            apply_tab_action(&navigate, &mut state)
+            apply_tab_action(&navigate, &mut state, &mut |_, _| Ok(()))
                 .unwrap()
                 .result
                 .is_ok()
@@ -262,7 +292,7 @@ mod tests {
         );
         let missing = command(BrowserAction::Observe, Some(999));
         assert_eq!(
-            apply_tab_action(&missing, &mut state)
+            apply_tab_action(&missing, &mut state, &mut |_, _| Ok(()))
                 .unwrap()
                 .result
                 .unwrap_err()
@@ -270,16 +300,85 @@ mod tests {
             "tab_not_found"
         );
         let observe = command(BrowserAction::Observe, Some(id));
-        assert!(apply_tab_action(&observe, &mut state).is_none());
+        assert!(apply_tab_action(&observe, &mut state, &mut |_, _| Ok(())).is_none());
         for (id, _, _, _) in state.browser_tabs() {
             assert!(
-                apply_tab_action(&command(BrowserAction::CloseTab, Some(id)), &mut state)
-                    .unwrap()
-                    .result
-                    .is_ok()
+                apply_tab_action(
+                    &command(BrowserAction::CloseTab, Some(id)),
+                    &mut state,
+                    &mut |_, _| Ok(())
+                )
+                .unwrap()
+                .result
+                .is_ok()
             );
         }
         assert_eq!(state.tab_count(), 1);
         assert_eq!(state.browser_tabs()[0].1, "about:blank");
+    }
+
+    /// A navigation the engine never received must not report `dispatched`:
+    /// the panel would show the new URL while the page stayed on the old one.
+    #[test]
+    fn a_navigation_that_cannot_reach_the_engine_is_reported_not_dispatched() {
+        let mut state = browser::State::default();
+        let id = apply_tab_action(
+            &command(
+                BrowserAction::OpenTab {
+                    url: "https://example.com/".into(),
+                },
+                None,
+            ),
+            &mut state,
+            &mut |_, _| Ok(()),
+        )
+        .unwrap()
+        .result
+        .unwrap()["tab_id"]
+            .as_u64()
+            .unwrap() as usize;
+
+        let navigate = command(
+            BrowserAction::Navigate {
+                url: "https://example.com/next".into(),
+            },
+            Some(id),
+        );
+        let outcome = apply_tab_action(&navigate, &mut state, &mut |_, _| {
+            Err((
+                "panel_not_visible",
+                "The browser panel is not on screen; ask the person to show it, then navigate again"
+                    .into(),
+            ))
+        })
+        .unwrap();
+        let error = outcome.result.unwrap_err();
+        assert_eq!(error.code, "panel_not_visible");
+        assert!(error.message.contains("not on screen"));
+        // The tab keeps the old URL, so the panel and the engine still agree.
+        assert_eq!(
+            state
+                .browser_tabs()
+                .iter()
+                .find(|tab| tab.0 == id)
+                .unwrap()
+                .1,
+            "https://example.com/"
+        );
+
+        let denied = command(
+            BrowserAction::Navigate {
+                url: "dozer://private".into(),
+            },
+            Some(id),
+        );
+        assert_eq!(
+            apply_tab_action(&denied, &mut state, &mut |_, _| Ok(()))
+                .unwrap()
+                .result
+                .unwrap_err()
+                .code,
+            "navigation_denied"
+        );
     }
 }

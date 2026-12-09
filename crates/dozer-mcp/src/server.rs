@@ -523,6 +523,24 @@ pub struct BrowserV2ObserveParams {
     pub include_accessibility: Option<bool>,
 }
 
+/// Navigate a v2 tab. The result means the engine accepted the navigation; the
+/// page itself is verified with `browser_v2_wait` / `browser_v2_observe`.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2NavigateParams {
+    /// Absolute URL (http/https) the browser may open.
+    pub url: String,
+    /// When the engine should consider the navigation done. Recorded on the
+    /// request; this tool still returns once the navigation is dispatched.
+    #[serde(default)]
+    pub wait: Option<dozer_core::browser_use::v2::NavigationWait>,
+    /// Target from browser_v2_targets; omit to use the active tab.
+    #[serde(default)]
+    pub target_id: Option<String>,
+    #[serde(default)]
+    pub generation: Option<u64>,
+}
+
 /// MCP-side observation defaults; kept in one place so the description and the
 /// request cannot drift.
 pub const OBSERVE_VISIBLE_ONLY: bool = true;
@@ -666,7 +684,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "旧版（schema v1）兼容工具：操作当前会话所属项目的 Dozer 浏览器面板，只为兼容旧调用保留，新工作请用 browser_v2_*（v2 目前没有导航与开关 tab 的工具，这部分仍由本工具提供）。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；observe_v2 额外返回 snapshot refs、frame 树、AX 与 viewport；其元素 refs 可用 click_ref/fill_ref（换页或重新 observe_v2 后旧 ref 失效）。click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。页面操作要求当前项目与浏览器面板可见；返回 dispatched 只表示操作已下发，导航后请重新 observe。本工具的 click/fill 在 WebKit 构建里是合成 DOM 事件（不是系统真实键鼠事件），在 CEF 构建里经引擎输入；它不支持 iframe、shadow DOM、截图或任意 JS，这些需求用 browser_v2_*。"
+        description = "旧版（schema v1）兼容工具：操作当前会话所属项目的 Dozer 浏览器面板，只为兼容旧调用保留，新工作请用 browser_v2_*。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；observe_v2 额外返回 snapshot refs、frame 树、AX 与 viewport；其元素 refs 可用 click_ref/fill_ref（换页或重新 observe_v2 后旧 ref 失效）。click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。导航在新版请用 browser_v2_navigate（v2 才有目标与等待的完整语义）；本工具的 navigate 在面板不在屏幕上时会把页面切到后台渲染并真的导航，若标签没有引擎目标则返回 panel_not_visible 而不是假装 dispatched。返回 dispatched 只表示操作已下发，导航后请重新 observe。本工具的 click/fill 在 WebKit 构建里是合成 DOM 事件（不是系统真实键鼠事件），在 CEF 构建里经引擎输入；它不支持 iframe、shadow DOM、截图或任意 JS，这些需求用 browser_v2_*。"
     )]
     pub async fn browser_use(
         &self,
@@ -763,6 +781,47 @@ impl DozerMcpServer {
             serde_json::to_value(result)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?,
         ))
+    }
+
+    #[tool(
+        description = "原生 v2 导航：把指定标签导航到 url，返回 BrowserResultV2（status/target；document_id 为空，因为文档变了）。先 browser_v2_targets 确认标签，导航后 browser_v2_wait（如 document_ready / url_matches）或 browser_v2_observe 验证，不要假设立即可用。浏览器面板不在屏幕上时引擎仍会导航（后台渲染），只有标签根本没有引擎目标时才明确报错。"
+    )]
+    pub async fn browser_v2_navigate(
+        &self,
+        Parameters(p): Parameters<BrowserV2NavigateParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::Navigate {
+                url: p.url,
+                wait: p.wait,
+            },
+            Some(target),
+        )?;
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // A typed browser failure stays a structured result, but it must read as
+        // a failed call: a navigation that did not happen is not a success.
+        let failed = result.error.is_some();
+        let mut out = CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        );
+        if failed {
+            out.is_error = Some(true);
+        }
+        Ok(out)
     }
 
     #[tool(
