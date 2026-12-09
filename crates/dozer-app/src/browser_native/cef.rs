@@ -3055,10 +3055,10 @@ impl CefBackend {
         }
     }
 
-    pub fn tab_for_target(&self, target_ref: &str) -> Option<usize> {
-        self.tab_by_target
-            .get(target_suffix(target_ref))
-            .map(|(_, tab)| *tab)
+    /// The context and panel tab id an engine target belongs to, wherever that
+    /// context is on screen or not.
+    pub fn tab_for_target(&self, target_ref: &str) -> Option<(Context, usize)> {
+        self.tab_by_target.get(target_suffix(target_ref)).copied()
     }
 
     pub fn focus(&mut self, tab: usize) -> bool {

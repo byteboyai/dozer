@@ -47,6 +47,49 @@ pub struct Context {
     pub home: bool,
 }
 
+/// Whose tab list holds a page: the home browser's, or one project's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabOwner {
+    Home,
+    Project(i64),
+}
+
+impl Context {
+    /// The tab list this context's pages are listed in; `None` for a context
+    /// that names neither the home browser nor a project.
+    pub fn tab_owner(self) -> Option<TabOwner> {
+        if self.home {
+            Some(TabOwner::Home)
+        } else {
+            self.project_id.map(TabOwner::Project)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tab_owner_tests {
+    use super::*;
+
+    #[test]
+    fn a_context_names_the_tab_list_that_holds_its_pages() {
+        let home = Context {
+            project_id: None,
+            home: true,
+        };
+        let project = Context {
+            project_id: Some(7),
+            home: false,
+        };
+        let nowhere = Context {
+            project_id: None,
+            home: false,
+        };
+        assert_eq!(home.tab_owner(), Some(TabOwner::Home));
+        assert_eq!(project.tab_owner(), Some(TabOwner::Project(7)));
+        assert_eq!(nowhere.tab_owner(), None);
+    }
+}
+
 pub struct BrowserNative {
     #[cfg(feature = "cef-browser")]
     cef: cef::CefBackend,
