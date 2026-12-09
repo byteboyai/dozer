@@ -525,16 +525,14 @@ pub struct BrowserV2ObserveParams {
 }
 
 /// Navigate a v2 tab. The result means the engine accepted the navigation; the
-/// page itself is verified with `browser_v2_wait` / `browser_v2_observe`.
+/// page itself is verified with `browser_v2_wait` / `browser_v2_observe`. There
+/// is deliberately no `wait` here: the call returns at dispatch, and a parameter
+/// that is accepted but not honoured would read as "blocks until loaded".
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BrowserV2NavigateParams {
     /// Absolute URL (http/https) the browser may open.
     pub url: String,
-    /// When the engine should consider the navigation done. Recorded on the
-    /// request; this tool still returns once the navigation is dispatched.
-    #[serde(default)]
-    pub wait: Option<dozer_core::browser_use::v2::NavigationWait>,
     /// Target from browser_v2_targets; omit to use the active tab.
     #[serde(default)]
     pub target_id: Option<String>,
@@ -803,7 +801,7 @@ impl DozerMcpServer {
             project_id,
             ActionV2::Navigate {
                 url: p.url,
-                wait: p.wait,
+                wait: None,
             },
             Some(target),
         )?;

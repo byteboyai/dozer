@@ -6,8 +6,8 @@
 
 use dozer_client::Client;
 use dozer_core::browser_use::v2::{
-    ActionV2, BrowserErrorV2, BrowserResultV2, ErrorClassV2, NavigationWait, OperationStateV2,
-    SCHEMA_VERSION, TargetRef,
+    ActionV2, BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2, SCHEMA_VERSION,
+    TargetRef,
 };
 use dozer_mcp::server::{BrowserV2NavigateParams, DozerMcpServer};
 use rmcp::handler::server::wrapper::Parameters;
@@ -120,8 +120,18 @@ async fn next_request(
     .expect("the GUI never received a v2 request")
 }
 
+/// A parameter the tool would accept and ignore is worse than none: an agent
+/// that passes `wait` believes the call blocked until the page loaded.
+#[test]
+fn navigate_rejects_a_wait_it_would_not_honour() {
+    let with_wait = serde_json::json!({"url": "https://example.test/", "wait": "load"});
+    assert!(serde_json::from_value::<BrowserV2NavigateParams>(with_wait).is_err());
+    let plain = serde_json::json!({"url": "https://example.test/"});
+    assert!(serde_json::from_value::<BrowserV2NavigateParams>(plain).is_ok());
+}
+
 #[tokio::test]
-async fn navigate_sends_the_url_wait_and_target() {
+async fn navigate_sends_the_url_and_target() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
     let (project_id, server) = session_for(&client).await;
@@ -130,7 +140,6 @@ async fn navigate_sends_the_url_wait_and_target() {
         server
             .browser_v2_navigate(Parameters(BrowserV2NavigateParams {
                 url: "https://example.test/ratings".into(),
-                wait: Some(NavigationWait::Load),
                 target_id: Some("target-1".into()),
                 generation: Some(4),
             }))
@@ -151,7 +160,9 @@ async fn navigate_sends_the_url_wait_and_target() {
         panic!("expected a navigate action");
     };
     assert_eq!(url, "https://example.test/ratings");
-    assert_eq!(*wait, Some(NavigationWait::Load));
+    // The tool returns once the navigation is dispatched, so it asks the engine
+    // for no wait it would not honour; the agent waits with browser_v2_wait.
+    assert_eq!(*wait, None);
 
     // A dispatched navigation reports the target and no document: the old
     // document_id would be a lie once the page changes.
@@ -196,7 +207,6 @@ async fn a_denied_url_is_a_typed_tool_error_not_a_silent_success() {
         server
             .browser_v2_navigate(Parameters(BrowserV2NavigateParams {
                 url: "dozer://private".into(),
-                wait: None,
                 target_id: Some("target-1".into()),
                 generation: Some(4),
             }))
@@ -227,22 +237,16 @@ async fn a_denied_url_is_a_typed_tool_error_not_a_silent_success() {
 }
 
 #[test]
-fn navigate_params_require_a_url_and_known_wait() {
+fn navigate_params_require_a_url() {
     assert!(
         serde_json::from_value::<BrowserV2NavigateParams>(serde_json::json!({})).is_err(),
         "url is required"
     );
     let ok: BrowserV2NavigateParams = serde_json::from_value(serde_json::json!({
         "url": "https://example.test/",
-        "wait": "dom_content_loaded"
+        "target_id": "target-1",
+        "generation": 2
     }))
     .unwrap();
-    assert_eq!(ok.wait, Some(NavigationWait::DomContentLoaded));
-    assert!(
-        serde_json::from_value::<BrowserV2NavigateParams>(serde_json::json!({
-            "url": "https://example.test/",
-            "wait": "whenever"
-        }))
-        .is_err()
-    );
+    assert_eq!(ok.url, "https://example.test/");
 }
