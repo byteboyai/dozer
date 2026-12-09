@@ -254,9 +254,15 @@ pub fn update(
             };
             let status = bookmark_status(&state.bookmarks, &url, project_id);
             if !status.is_bookmarked() {
-                // 未收藏 → 点击星标直接加入**全局**收藏(Chrome/Safari 同款
-                // 单点切换语义),委托 `BookmarkAdd` 处理(乐观插入 + dozerd RPC)。
-                emit(Message::BookmarkAdd(BookmarkScope::Global));
+                // 未收藏 → 点击星标直接加入收藏(Chrome/Safari 同款单点切换语义),委托
+                // `BookmarkAdd` 处理(乐观插入 + dozerd RPC)。在项目里加到**本项目**收藏;
+                // 没有项目(首页的全局浏览器)才加到全局。已有的全局收藏照旧显示为已收藏。
+                let scope = if project_id.is_some() {
+                    BookmarkScope::Project
+                } else {
+                    BookmarkScope::Global
+                };
+                emit(Message::BookmarkAdd(scope));
                 return;
             }
             // 已收藏(选中态)→ 再点即全部移出收藏。复用 `BookmarkRemove`
