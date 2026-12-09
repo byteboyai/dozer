@@ -1,5 +1,7 @@
 # CEF P2：Browser Use 自动化补齐 Implementation Plan
 
+> **状态：已被 [`2026-12-08-cef-remaining.md`](2026-12-08-cef-remaining.md) 取代，保留作历史记录。** 本文件里的复选框没有随进度勾选，**不代表进度**；现行状态和证据看 `remaining.md` 与验收记录。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 补齐 B02–B06 剩余的自动化能力（条件等待、drag、iframe 内 ref、depth>1 frame 输入、click 修饰键、多选 `<select>`），让 B02–B06 每一行都有真实引擎证据。
