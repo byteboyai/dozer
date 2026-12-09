@@ -333,7 +333,7 @@
         },
         "exact": {
           "default": false,
-          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.\nRejected with `css`/`element`, which do not use text matching.",
+          "description": "Exact (case-sensitive) match for `name`/`label`/`locator_text`; both\nsides are trimmed and whitespace runs (including full-width spaces) fold to one space first.\nRejected with `css`/`element`, which do not use text matching.",
           "type": "boolean"
         },
         "frame": {
@@ -778,7 +778,7 @@
         },
         "exact": {
           "default": false,
-          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.\nRejected with `css`/`element`, which do not use text matching.",
+          "description": "Exact (case-sensitive) match for `name`/`label`/`locator_text`; both\nsides are trimmed and whitespace runs (including full-width spaces) fold to one space first.\nRejected with `css`/`element`, which do not use text matching.",
           "type": "boolean"
         },
         "frame": {

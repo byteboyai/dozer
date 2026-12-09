@@ -142,7 +142,8 @@ pub struct BrowserV2ClickParams {
     /// text in `<p>`/`<td>`/a bare `<div>` returns not_found.
     #[serde(default)]
     pub locator_text: Option<String>,
-    /// Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.
+    /// Exact (case-sensitive) match for `name`/`label`/`locator_text`; both
+    /// sides are trimmed and whitespace runs (including full-width spaces) fold to one space first.
     /// Rejected with `css`/`element`, which do not use text matching.
     #[serde(default)]
     pub exact: bool,
@@ -191,7 +192,8 @@ pub struct BrowserV2FillParams {
     /// plain text in `<p>`/`<td>`/a bare `<div>` returns not_found.
     #[serde(default)]
     pub locator_text: Option<String>,
-    /// Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.
+    /// Exact (case-sensitive) match for `name`/`label`/`locator_text`; both
+    /// sides are trimmed and whitespace runs (including full-width spaces) fold to one space first.
     /// Rejected with `css`/`element`, which do not use text matching.
     #[serde(default)]
     pub exact: bool,
