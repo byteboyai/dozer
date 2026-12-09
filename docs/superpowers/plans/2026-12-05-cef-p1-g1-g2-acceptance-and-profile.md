@@ -1,5 +1,7 @@
 # CEF P1：G1/G2 人工验收与 Profile 收口 Implementation Plan
 
+> **状态：已被 [`2026-12-08-cef-remaining.md`](2026-12-08-cef-remaining.md) 取代，保留作历史记录。** 本文件里的复选框没有随进度勾选，**不代表进度**；现行状态和证据看 `remaining.md` 与验收记录。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. **标注「人工」的步骤必须由用户在桌面前操作，agent 只准备脚本/清单并记录结果；不得用 CDP 改表单冒充真实键盘/IME。**
 
 **Goal:** 关闭 G1 与 G2：查清并解决真实 Keychain 下 Cookie 跨重启，收口人类浏览的 GUI 回归（IME/Edit/焦点/wry 同窗/保活/退出/故障重试），并补齐 T3 缺的 scope 清理、scope 显示与 WebKit 迁移提示。

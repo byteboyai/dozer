@@ -1,5 +1,7 @@
 # CEF P4：B07–B10 尾项与 T8 端到端闭环 Implementation Plan
 
+> **状态：已被 [`2026-12-08-cef-remaining.md`](2026-12-08-cef-remaining.md) 取代，保留作历史记录。** 本文件里的复选框没有随进度勾选，**不代表进度**；现行状态和证据看 `remaining.md` 与验收记录。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 把 B01、B07、B08、B09、B10 的剩余缺口补到有真实引擎证据，并把 T8 的端到端闭环（登录后同 tab agent 操作、故障流程、真实站点）做完，使规格 A05 与 Gate G3 可以按证据裁决。

@@ -1,5 +1,7 @@
 # CEF P3：broker 收尾与用户接管 Implementation Plan
 
+> **状态：已被 [`2026-12-08-cef-remaining.md`](2026-12-08-cef-remaining.md) 取代，保留作历史记录。** 本文件里的复选框没有随进度勾选，**不代表进度**；现行状态和证据看 `remaining.md` 与验收记录。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 闭合 T7 还没做的部分：已派发请求的回收、GUI 实例 lease、首次轮询窗口、接管取消 wait/drag 的真机证据、系统 UI 进入 `AwaitingUser`，让规格 A06（页面跳转/接管/超时/取消/重复请求/崩溃不误写）与 A07（后台项目可执行、离线明确失败、Global 不被项目 MCP 操作）有可重复的真机证据。

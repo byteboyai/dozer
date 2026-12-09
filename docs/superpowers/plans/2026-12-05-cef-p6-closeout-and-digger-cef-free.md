@@ -1,5 +1,7 @@
 # CEF P6：收口、Digger CEF-free 与资源对照 Implementation Plan
 
+> **状态：已被 [`2026-12-08-cef-remaining.md`](2026-12-08-cef-remaining.md) 取代，保留作历史记录。** 本文件里的复选框没有随进度勾选，**不代表进度**；现行状态和证据看 `remaining.md` 与验收记录。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 证明迁移对两个产品都成立且没有污染：Dozer 随包 CEF 与 Browser Use 按规格可用；Digger 仍是纯 WebKit（依赖图、产物、行为都无 CEF）；A01–A10 逐项按证据填表；资源对照数据可信；用户文档与代码一致。最后给出「迁移是否完成」的裁决（可以是「未完成」并列出缺口）。

@@ -1,5 +1,7 @@
 # CEF P5：随包 Release、升级回滚与资源基线 Implementation Plan
 
+> **状态：已被 [`2026-12-08-cef-remaining.md`](2026-12-08-cef-remaining.md) 取代，保留作历史记录。** 本文件里的复选框没有随进度勾选，**不代表进度**；现行状态和证据看 `remaining.md` 与验收记录。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让 CEF 随包 Release 可验证地「离线可启动、可重定位、资源齐全、升级不丢登录」，并产出 A10 所需的资源对照数据（T0 基线）与 CEF 更新流程；Developer ID 公证按 A18 裁决保持「永久阻塞，只交付 ad-hoc 候选」。
