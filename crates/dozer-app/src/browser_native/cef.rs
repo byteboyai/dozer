@@ -5925,7 +5925,7 @@ impl CefBackend {
                 let class = match error.code.as_str() {
                     "not_interactable" => ErrorClassV2::NotInteractable,
                     "ambiguous_target" => ErrorClassV2::AmbiguousTarget,
-                    "not_found" => ErrorClassV2::TargetUnavailable,
+                    "not_found" => ErrorClassV2::ElementNotFound,
                     "stale_snapshot" => ErrorClassV2::StaleDocument,
                     "stale_element" => ErrorClassV2::StaleElement,
                     "unsupported_element" => ErrorClassV2::UnsupportedCapability,
@@ -6120,7 +6120,7 @@ impl CefBackend {
                 let class = match error.code.as_str() {
                     "not_interactable" => ErrorClassV2::NotInteractable,
                     "ambiguous_target" => ErrorClassV2::AmbiguousTarget,
-                    "not_found" => ErrorClassV2::TargetUnavailable,
+                    "not_found" => ErrorClassV2::ElementNotFound,
                     "stale_snapshot" => ErrorClassV2::StaleDocument,
                     "stale_element" => ErrorClassV2::StaleElement,
                     "unsupported_element" => ErrorClassV2::UnsupportedCapability,

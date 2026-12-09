@@ -672,6 +672,10 @@ pub enum ErrorClassV2 {
     RequestExpired,
     NavigationDenied,
     Internal,
+    /// A locator resolved to nothing: the page is fine, the selector is not.
+    /// Kept apart from [`Self::TargetUnavailable`] so an agent does not retry a
+    /// missing element as if the panel or tab were broken.
+    ElementNotFound,
 }
 
 impl ErrorClassV2 {
@@ -694,6 +698,7 @@ impl ErrorClassV2 {
             Self::RequestExpired => "request_expired",
             Self::NavigationDenied => "navigation_denied",
             Self::Internal => "internal",
+            Self::ElementNotFound => "element_not_found",
         }
     }
 
@@ -703,6 +708,7 @@ impl ErrorClassV2 {
             Self::StaleDocument
             | Self::StaleElement
             | Self::AmbiguousTarget
+            | Self::ElementNotFound
             | Self::UnknownAfterDispatch
             | Self::UserInterrupted => RetryPolicyV2::ObserveFirst,
             _ => RetryPolicyV2::Never,

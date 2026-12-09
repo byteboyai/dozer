@@ -3,10 +3,37 @@ function (locator, snapshotId, intent) {
   // and return its viewport center. Ref locators are bound to the snapshot that
   // produced them; no input is synthesized here.
   var fail = function (code, message) { return {ok: false, code: code, message: message}; };
-  var unresolved = function (what, count) {
-    return count === 0
-      ? fail('not_found', what + ' matched no element; observe again')
-      : fail('ambiguous_target', what + ' matched ' + count + ' elements; it must match exactly one');
+  var text = function (value) { return String(value == null ? '' : value); };
+  var quoted = function (value) {
+    return '"' + text(value).slice(0, 60) + '"';
+  };
+  // A miss has to say which locator missed and what the page does have: an
+  // agent that only hears "not found" retries the same guess.
+  var describe = function (locator) {
+    if (locator.kind === 'role_name') {
+      return 'role=' + locator.role + (locator.name ? ' name=' + quoted(locator.name) : '');
+    }
+    if (locator.kind === 'text') return 'text ' + quoted(locator.text);
+    if (locator.kind === 'label') return 'label ' + quoted(locator.text);
+    if (locator.kind === 'css') return 'CSS selector ' + quoted(locator.selector);
+    return text(locator.kind);
+  };
+  var wantedName = function (locator) {
+    return text(locator.name || locator.text || locator.selector || '');
+  };
+  var bigrams = function (value) {
+    var set = {}, source = text(value).toLowerCase();
+    for (var i = 0; i + 1 < source.length; i++) set[source.slice(i, i + 2)] = true;
+    return set;
+  };
+  var similarity = function (wanted, name) {
+    var want = text(wanted).toLowerCase(), have = text(name).toLowerCase();
+    if (!want || !have) return 0;
+    if (have.indexOf(want) >= 0 || want.indexOf(have) >= 0) return 2;
+    var left = bigrams(want), right = bigrams(have), shared = 0, total = 0;
+    for (var key in left) { total += 1; if (right[key]) shared += 1; }
+    for (var other in right) { if (!left[other]) total += 1; }
+    return total ? shared / total : 0;
   };
   // What a field holds is the person's data, never its name; only button inputs
   // are labelled by their value.
@@ -79,6 +106,41 @@ function (locator, snapshotId, intent) {
     walk(document);
     return out;
   };
+  // At most five visible, named interactive elements, ranked by how close their
+  // name is to what was asked for; ties break on the name so a rerun of the
+  // same miss is deterministic.
+  var nearest = function (wanted, limit) {
+    var listed = candidates();
+    var seen = {};
+    var ranked = [];
+    for (var i = 0; i < listed.length; i++) {
+      if (!visible(listed[i])) continue;
+      var name = nameOf(listed[i]);
+      if (!name) continue;
+      var role = roleOf(listed[i]);
+      var label = (role ? role + ' ' : '') + quoted(name);
+      if (seen[label]) continue;
+      seen[label] = true;
+      ranked.push({label: label, score: similarity(wanted, name), name: name});
+    }
+    ranked.sort(function (left, right) {
+      if (right.score !== left.score) return right.score - left.score;
+      return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+    });
+    return ranked.slice(0, limit).map(function (item) { return item.label; });
+  };
+  var unresolved = function (locator, count) {
+    var what = describe(locator);
+    if (count > 0) {
+      return fail('ambiguous_target', what + ' matched ' + count +
+        ' elements; it must match exactly one');
+    }
+    var closest = locator.kind === 'css' ? [] : nearest(wantedName(locator), 5);
+    return fail('not_found', 'No element matched ' + what +
+      (closest.length
+        ? '; closest: ' + closest.join(', ')
+        : '; nothing interactable matched; observe again'));
+  };
   var bringIntoView = function (el) {
     el.scrollIntoView({block: 'center', inline: 'center'});
     var win = el.ownerDocument && el.ownerDocument.defaultView;
@@ -145,7 +207,7 @@ function (locator, snapshotId, intent) {
     } else if (locator.kind === 'css') {
       var found = document.querySelectorAll(locator.selector);
       if (found.length !== 1) {
-        return unresolved('CSS selector', found.length);
+        return unresolved(locator, found.length);
       }
       el = found[0];
     } else {
@@ -168,7 +230,7 @@ function (locator, snapshotId, intent) {
         if (ok) matched.push(candidate);
       }
       if (matched.length !== 1) {
-        return unresolved('Locator', matched.length);
+        return unresolved(locator, matched.length);
       }
       el = matched[0];
     }

@@ -763,3 +763,23 @@ fn diagnostics_window_must_be_a_forward_interval() {
         assert_eq!(error.class, ErrorClassV2::InvalidParams, "{since}..{until}");
     }
 }
+
+#[test]
+fn element_not_found_is_a_distinct_class() {
+    // A missed locator is not a broken panel: it keeps its own class so an
+    // agent reads the candidates instead of retrying the target.
+    assert_eq!(ErrorClassV2::ElementNotFound.code(), "element_not_found");
+    assert_eq!(
+        ErrorClassV2::ElementNotFound.retry_policy(),
+        RetryPolicyV2::ObserveFirst
+    );
+    // Adding a class must not renumber the existing wire codes.
+    assert_eq!(ErrorClassV2::TargetUnavailable.code(), "target_unavailable");
+
+    let encoded = serde_json::to_value(ErrorClassV2::ElementNotFound).unwrap();
+    assert_eq!(encoded, serde_json::json!("element_not_found"));
+    assert_eq!(
+        serde_json::from_value::<ErrorClassV2>(encoded).unwrap(),
+        ErrorClassV2::ElementNotFound
+    );
+}
