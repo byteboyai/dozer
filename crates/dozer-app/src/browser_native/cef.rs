@@ -6848,8 +6848,9 @@ fn default_tab_flag(
 fn hidden_capture_refusal(visible: bool) -> Option<(browser_use::v2::ErrorClassV2, &'static str)> {
     (!visible).then_some((
         browser_use::v2::ErrorClassV2::TargetUnavailable,
-        "This tab is in the background, so a screenshot would not show its page; \
-         bring it to the front (select_tab) and capture again",
+        "This tab is not on screen (it is behind another tab, another project is in front, \
+         or its panel is collapsed), so a screenshot would not show its page; for a background \
+         tab of this project use select_tab, otherwise ask the person to show it, then capture again",
     ))
 }
 
@@ -9084,7 +9085,15 @@ mod tests {
         let (class, message) = hidden_capture_refusal(false).expect("a parked tab is refused");
         assert_eq!(class, ErrorClassV2::TargetUnavailable);
         assert_eq!(class.retry_policy(), RetryPolicyV2::Safe);
-        assert!(message.contains("select_tab"), "{message}");
+        // The tab can be hidden for three reasons and the person decides two of them.
+        for hint in [
+            "another tab",
+            "another project",
+            "panel is collapsed",
+            "select_tab",
+        ] {
+            assert!(message.contains(hint), "{hint}: {message}");
+        }
     }
 
     fn console_api(text: &str) -> serde_json::Value {

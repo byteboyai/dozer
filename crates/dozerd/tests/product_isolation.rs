@@ -17,8 +17,15 @@ fn example_bin() -> PathBuf {
     if let Ok(p) = std::env::var("CARGO_BIN_EXE_product_daemon") {
         return PathBuf::from(p);
     }
-    // cargo 会把示例二进制放进 target/<triple>/debug/examples(本仓库的
-    // 默认布局);triple 从 cargo metadata 拿不到时逐个常见位置兜底。
+    // 测试可执行文件在 <target>/<triple>/debug/deps/,示例在同级 examples/:
+    // 不管构建目录被 CARGO_TARGET_DIR 或上级 cargo 配置挪到哪里,都跟着测试自己走。
+    if let Some(p) = std::env::current_exe().ok().and_then(|exe| {
+        let sibling = exe.parent()?.parent()?.join("examples/product_daemon");
+        sibling.exists().then_some(sibling)
+    }) {
+        return p;
+    }
+    // 兜底:仓库内 target/(默认布局)。
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let target_root = manifest
         .parent()

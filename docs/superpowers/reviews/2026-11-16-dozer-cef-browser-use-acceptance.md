@@ -1187,8 +1187,9 @@ A 表的判定由本次收口按已记录的证据与豁免填写。
 `CARGO_BIN_EXE_product_daemon` 指定示例程序，否则 5 个用例找不到它）；`dozer-app --features cef-browser` 1222 过；
 jsdom 9 过；clippy 有存量告警，没有一条落在 `127726ee` 之后改的行上。
 
-三仓库（只读）：dozer `main` 领先 `origin/main`，未推送未打 tag；bytehost `3916e54`（`v0.4.34`）干净；
-digger `583cae3`，有一个未跟踪文件。
+三仓库（收口当时只读）：dozer `main` 领先 `origin/main`；bytehost `3916e54`（`v0.4.34`）干净；digger `583cae3`。
+**后续（同日）：** dozer `main` 已推送（`0dcb7e31`），打了 `libs-2026-12-09a`；Digger 已升级并推送（`d3c3a74`，
+bytehost `v0.4.34`、Dozer `libs-2026-12-09a`，CI 通过，`Cargo.lock` 无 cef 包）。Digger 界面未启动验证，A02 因此仍为 ◐。
 
 ## 2026-12-06：A01–A10 终表与迁移裁决（历史，已被上节取代）（P6 Task 5）
 

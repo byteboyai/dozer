@@ -1,8 +1,8 @@
 # 后台项目浏览器执行 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
-**状态（2026-12-08）：已完成**，合入 `main`（`17fec560` 实机通过，见验收记录「后台项目执行实机验收」）。下面的复选框未逐项回勾。
+**状态（2026-12-08）：已完成**，合入 `main`（`17fec560` 实机通过，见验收记录「后台项目执行实机验收」）。复选框已于 2026-12-09 按提交回填：任务 1 `711f9eb0`…`ad8310ab`，任务 2 `4c257b99`，任务 3 `8cde5188`，任务 3b `c5c7ba2d`，任务 4 `09dfe4c8`。
 
 **Goal:** 用户停在别的项目时，agent 仍能观察和操作原项目里**本次启动后已打开过**的浏览器页面。
 
@@ -42,14 +42,14 @@
 
 **Files:** Create `scripts/cef/run-hidden-input-acceptance.py`（沿用 `_gui_harness.py`，写法同 `run-takeover-acceptance.py`）
 
-- [ ] **Step 1:** 开两个页签，对**非当前**页签依次做 `observe`、`click`、`fill`、`type`、`press_key`、`select`、
+- [x] **Step 1:** 开两个页签，对**非当前**页签依次做 `observe`、`click`、`fill`、`type`、`press_key`、`select`、
   `scroll`、`wait`（text_contains）、`drag`；每项用页面回报值断言副作用确实发生（点击计数 +1、字段值等），
   并记录耗时。另加一项：页面用 `requestAnimationFrame` 与 `setTimeout` 各延后改一段文字，`wait` 能否等到。
-- [ ] **Step 2:** 运行，结果写入 `docs/superpowers/reviews/2026-11-16-dozer-cef-browser-use-acceptance.md`
+- [x] **Step 2:** 运行，结果写入 `docs/superpowers/reviews/2026-11-16-dozer-cef-browser-use-acceptance.md`
   新节（通过/超时/无副作用逐项列出，带 commit 与 `git_dirty`）。
-- [ ] **Step 3: 判定。** 全部通过 → 继续任务 2。有失败 → **停下，把失败项报给用户**，不要自行加变通
+- [x] **Step 3: 判定。** 全部通过 → 继续任务 2。有失败 → **停下，把失败项报给用户**，不要自行加变通
   （例如临时取消隐藏会破坏截图拒绝与接管判断）。
-- [ ] **Step 4: Commit** `test(cef): probe Browser Use input on hidden pages`
+- [x] **Step 4: Commit** `test(cef): probe Browser Use input on hidden pages`
 
 ### Task 2: 页签列表、对话框、下载按 scope 提供
 
@@ -62,18 +62,18 @@
   `fn default_tab_flag(key: TargetKey, current: Option<Context>, last_active: &HashMap<Context, usize>, engine_active: bool) -> bool`
   —— 前台项目沿用引擎的 `active`；后台项目为 `last_active[context] == key.tab`。
 
-- [ ] **Step 1: 失败测试**
+- [x] **Step 1: 失败测试**
   - `a_background_project_with_a_page_is_available`：current=p2，targets 有 p1 → `scope_available(p1)` 为 true。
   - `a_project_never_opened_stays_unavailable`：targets 无 p3 → false。
   - `background_default_tab_is_the_one_last_shown`：current=p2，`last_active[p1]=1` → p1 的 tab 1 为 true、tab 0 为 false。
-- [ ] **Step 2:** `cargo test -p dozer-app --features cef-browser background` → 编译失败（函数不存在）。
-- [ ] **Step 3:** 实现两个函数；`sync` 里遇到 `visible` 的 spec 时写 `last_active`；页签移除时清掉对应项。
+- [x] **Step 2:** `cargo test -p dozer-app --features cef-browser background` → 编译失败（函数不存在）。
+- [x] **Step 3:** 实现两个函数；`sync` 里遇到 `visible` 的 spec 时写 `last_active`；页签移除时清掉对应项。
   三处判断改为 `!scope_available(..)`，错误类别仍是 `ProjectUnavailable`，文案
   `"The requested project has no open browser page"`。对话框与下载的归属过滤（`target_ref_of` 按 context）不动，
   并补测试断言别的项目的 id 查不到。
-- [ ] **Step 4:** `cargo test -p dozer-app --features cef-browser` 与 `cargo test -p dozer-app` 全过；
+- [x] **Step 4:** `cargo test -p dozer-app --features cef-browser` 与 `cargo test -p dozer-app` 全过；
   `cargo clippy --all-targets -p dozer-app --features cef-browser` 无新告警。
-- [ ] **Step 5: Commit** `feat(browser): serve tabs, dialogs and downloads of background projects`
+- [x] **Step 5: Commit** `feat(browser): serve tabs, dialogs and downloads of background projects`
 
 ### Task 3: 页面弹出的新页签进所属项目
 
@@ -83,15 +83,15 @@
 - Produces: `#[cfg(feature = "cef-browser")] Message::BrowserCefNewWindow { context: crate::browser_native::Context, url: String }`。
   wry 路径继续用 `Message::BrowserNewWindow(url)`，行为不变。
 
-- [ ] **Step 1: 失败测试** `popup_from_a_background_project_opens_there`：两个项目、焦点在 B，处理
+- [x] **Step 1: 失败测试** `popup_from_a_background_project_opens_there`：两个项目、焦点在 B，处理
   context=A 的消息后，A 的页签数 +1、B 不变、焦点仍在 B。`context.home` 时进 `home_browser`。
   （若 `App` 没有可用的测试构造，抽纯函数 `fn popup_destination(context: Context) -> PopupDestination { Home, Project(i64) }`
   测路由，并在任务 4 实机验证落点。）
-- [ ] **Step 2:** 运行确认失败。
-- [ ] **Step 3:** `cef.rs` 改发新消息；`update.rs` 按 context 的 `project_id` 路由（用 `with_project`，不是
+- [x] **Step 2:** 运行确认失败。
+- [x] **Step 3:** `cef.rs` 改发新消息；`update.rs` 按 context 的 `project_id` 路由（用 `with_project`，不是
   `with_focused_project`）；项目已关闭则丢弃并记一条 `log_info!`。opener 记录逻辑不变。
-- [ ] **Step 4:** 两套 feature 测试与 clippy 通过。
-- [ ] **Step 5: Commit** `fix(browser): open a page's popup in its own project`
+- [x] **Step 4:** 两套 feature 测试与 clippy 通过。
+- [x] **Step 5: Commit** `fix(browser): open a page's popup in its own project`
 
 ### Task 3b: 按需让后台页面保持渲染（用户 2026-12-08 选定）
 
@@ -103,20 +103,20 @@
 - 空闲时长常量 `BACKGROUND_RENDER_IDLE = 30s`；`until = 请求截止时间 + BACKGROUND_RENDER_IDLE`。
 - 页面呈现三态：可见 / 后台渲染（原生视图不隐藏、移到窗口外、`set_hidden(false)`）/ 隐藏。
 
-- [ ] **Step 1: 失败测试** `background_render_lasts_until_idle_and_is_never_shortened`、`expired_pages_are_returned_once`。
-- [ ] **Step 2:** 实现；移到窗口外前，若窗口的 first responder 在该视图内，交还给父视图（按键不得进看不见的页面）。
-- [ ] **Step 3:** 探针脚本改为期望 12 项全过（`observe` 前页面为 hidden，操作后为 visible），打包运行。
-- [ ] **Step 4: Commit** `feat(browser): render a background page while an agent is using it`
+- [x] **Step 1: 失败测试** `background_render_lasts_until_idle_and_is_never_shortened`、`expired_pages_are_returned_once`。
+- [x] **Step 2:** 实现；移到窗口外前，若窗口的 first responder 在该视图内，交还给父视图（按键不得进看不见的页面）。
+- [x] **Step 3:** 探针脚本改为期望 12 项全过（`observe` 前页面为 hidden，操作后为 visible），打包运行。
+- [x] **Step 4: Commit** `feat(browser): render a background page while an agent is using it`
 
 ### Task 4: 实机验收与收口
 
 **Files:** Modify 验收记录、`docs/user_guide/browser-use.md`、`2026-12-08-cef-remaining.md`
 
-- [ ] **Step 1:** 干净 worktree 打包。用户停在项目 B，agent 对项目 A 做：页签列表、observe、click、fill、
+- [x] **Step 1:** 干净 worktree 打包。用户停在项目 B，agent 对项目 A 做：页签列表、observe、click、fill、
   wait、`target=_blank` 点击、`confirm` 对话框处理、截图（应拒绝）。
-- [ ] **Step 2:** 用户确认：界面没跳转、B 里的输入没被打断、没有原生窗口弹出；切回 A 后副作用可见、
+- [x] **Step 2:** 用户确认：界面没跳转、B 里的输入没被打断、没有原生窗口弹出；切回 A 后副作用可见、
   新页签在 A。再验：A 里手动输入后切走，agent 直接写被拒、observe 后可写。
-- [ ] **Step 3:** 记录结果；用户指南写明「可在后台观察和操作本次启动后打开过的页面；不能截图、不能导航；
+- [x] **Step 3:** 记录结果；用户指南写明「可在后台观察和操作本次启动后打开过的页面；不能截图、不能导航；
   需要你处理时 agent 会收到错误，界面不会跨项目提醒」。全部通过才把 A07 记为通过。
-- [ ] **Step 4:** `cargo fmt --check`、`bash scripts/check-log-scope.sh`、`python3 scripts/audit/check_panel_boundary.py` 通过。
-- [ ] **Step 5: Commit** `docs(cef): record background project execution`
+- [x] **Step 4:** `cargo fmt --check`、`bash scripts/check-log-scope.sh`、`python3 scripts/audit/check_panel_boundary.py` 通过。
+- [x] **Step 5: Commit** `docs(cef): record background project execution`
