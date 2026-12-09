@@ -50,6 +50,7 @@ impl McpFeatures {
             names.extend([
                 "browser_use",
                 "browser_v2_observe",
+                "browser_v2_navigate",
                 "browser_v2_targets",
                 "browser_v2_operation",
                 "browser_v2_cancel",

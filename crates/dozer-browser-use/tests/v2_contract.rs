@@ -763,3 +763,82 @@ fn diagnostics_window_must_be_a_forward_interval() {
         assert_eq!(error.class, ErrorClassV2::InvalidParams, "{since}..{until}");
     }
 }
+
+#[test]
+fn element_not_found_is_a_distinct_class() {
+    // A missed locator is not a broken panel: it keeps its own class so an
+    // agent reads the candidates instead of retrying the target.
+    assert_eq!(ErrorClassV2::ElementNotFound.code(), "element_not_found");
+    assert_eq!(
+        ErrorClassV2::ElementNotFound.retry_policy(),
+        RetryPolicyV2::ObserveFirst
+    );
+    // Adding a class must not renumber the existing wire codes.
+    assert_eq!(ErrorClassV2::TargetUnavailable.code(), "target_unavailable");
+
+    let encoded = serde_json::to_value(ErrorClassV2::ElementNotFound).unwrap();
+    assert_eq!(encoded, serde_json::json!("element_not_found"));
+    assert_eq!(
+        serde_json::from_value::<ErrorClassV2>(encoded).unwrap(),
+        ErrorClassV2::ElementNotFound
+    );
+}
+
+#[test]
+fn observe_filters_are_additive_and_absent_by_default() {
+    // An older client sends `{"kind":"observe"}` only; the new fields must
+    // deserialize to None and must not appear on the way back out.
+    let legacy = serde_json::json!({
+        "schema_version": SCHEMA_VERSION,
+        "request_id": "observe-legacy",
+        "scope": { "kind": "project", "project": "p7" },
+        "target": { "target_id": "target-1", "generation": 3 },
+        "action": { "kind": "observe" },
+        "deadline_ms": 1_795_000_000_000u64
+    });
+    let request: BrowserRequestV2 = serde_json::from_value(legacy.clone()).unwrap();
+    let ActionV2::Observe {
+        visible_only,
+        max_elements,
+        include_accessibility,
+        ..
+    } = &request.action
+    else {
+        panic!("expected observe");
+    };
+    assert_eq!(
+        (*visible_only, *max_elements, *include_accessibility),
+        (None, None, None)
+    );
+    // The historical shape is unchanged: the new fields are skipped when unset.
+    let encoded = serde_json::to_value(&request).unwrap();
+    assert_eq!(
+        encoded["action"],
+        serde_json::json!({
+            "kind": "observe",
+            "all_frames": false,
+            "include_shadow_dom": false
+        })
+    );
+
+    let mut with_filters = legacy;
+    with_filters["action"] = serde_json::json!({
+        "kind": "observe",
+        "visible_only": true,
+        "max_elements": 120,
+        "include_accessibility": false
+    });
+    let request: BrowserRequestV2 = serde_json::from_value(with_filters).unwrap();
+    let encoded = serde_json::to_value(&request).unwrap();
+    assert_eq!(
+        encoded["action"],
+        serde_json::json!({
+            "kind": "observe",
+            "all_frames": false,
+            "include_shadow_dom": false,
+            "visible_only": true,
+            "max_elements": 120,
+            "include_accessibility": false
+        })
+    );
+}

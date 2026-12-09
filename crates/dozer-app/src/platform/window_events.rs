@@ -2524,6 +2524,22 @@ impl Runner {
                 let _ = project_id;
                 let result = browser_native.run_v2(request);
                 if let Some(result) = result {
+                    // A v2 navigation moved a page the panel still lists under its
+                    // old URL; `sync` would take that stale spec as a URL change
+                    // and navigate straight back (for a background project: the
+                    // moment it comes to the front). Write the new URL into the
+                    // tab list the target belongs to, whichever project that is.
+                    if result.status == dozer_core::browser_use::v2::OperationStateV2::Completed
+                        && let dozer_core::browser_use::v2::ActionV2::Navigate { url, .. } =
+                            &request.action
+                        && let Some((context, tab)) = result
+                            .target
+                            .as_ref()
+                            .and_then(|target| browser_native.tab_for_v2_target(target))
+                        && let Some(owner) = context.tab_owner()
+                    {
+                        app.mirror_browser_navigation(owner, tab, url);
+                    }
                     let client = io.client.clone();
                     io.handle.spawn(async move {
                         let _ = client

@@ -157,6 +157,7 @@ class Mcp:
         self.next_id = 0
         reply = self.request("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
                                             "clientInfo": {"name": "cef-release", "version": "1.0"}}, 30)
+        self.initialize_reply = reply
         if "error" in reply:
             raise RuntimeError(f"initialize failed: {reply}")
         self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -336,7 +337,7 @@ class Run:
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return self.gui
 
-    def open_mcp(self, timeout=75):
+    def open_mcp(self, timeout=75, ready=None):
         deadline = time.time() + timeout
         last = None
         while time.time() < deadline:
@@ -349,7 +350,7 @@ class Run:
                     time.sleep(0.3)
                     continue
                 mcp = Mcp(self.app, self.state, self.home, session)
-                if self.legacy_ready(mcp):
+                if (ready or self.legacy_ready)(mcp):
                     self.mcp = mcp
                     return mcp
                 mcp.close()

@@ -289,6 +289,7 @@ pub struct ActionTargetV2 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum NavigationWait {
     Commit,
@@ -392,6 +393,18 @@ pub enum ActionV2 {
         include_shadow_dom: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page: Option<u32>,
+        /// Return only elements a person can see. Absent keeps the historical
+        /// behaviour (every matching element); the MCP entry point sends true.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visible_only: Option<bool>,
+        /// Cap on returned elements, in document order. Dropped elements are
+        /// reported through `truncated`, never silently.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_elements: Option<u32>,
+        /// Also fetch the engine's accessibility tree. Absent means yes, which
+        /// keeps older clients byte-identical.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        include_accessibility: Option<bool>,
     },
     FrameList,
     Click {
@@ -672,6 +685,10 @@ pub enum ErrorClassV2 {
     RequestExpired,
     NavigationDenied,
     Internal,
+    /// A locator resolved to nothing: the page is fine, the selector is not.
+    /// Kept apart from [`Self::TargetUnavailable`] so an agent does not retry a
+    /// missing element as if the panel or tab were broken.
+    ElementNotFound,
 }
 
 impl ErrorClassV2 {
@@ -694,6 +711,7 @@ impl ErrorClassV2 {
             Self::RequestExpired => "request_expired",
             Self::NavigationDenied => "navigation_denied",
             Self::Internal => "internal",
+            Self::ElementNotFound => "element_not_found",
         }
     }
 
@@ -703,6 +721,7 @@ impl ErrorClassV2 {
             Self::StaleDocument
             | Self::StaleElement
             | Self::AmbiguousTarget
+            | Self::ElementNotFound
             | Self::UnknownAfterDispatch
             | Self::UserInterrupted => RetryPolicyV2::ObserveFirst,
             _ => RetryPolicyV2::Never,

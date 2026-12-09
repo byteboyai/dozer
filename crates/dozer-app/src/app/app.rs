@@ -2729,6 +2729,28 @@ impl App {
         self.active_workspace().map(|ws| &ws.browser)
     }
 
+    /// v2 导航已经把某个页签的引擎页面换了地址:把新 URL 写回**该页签所属**的
+    /// 页签列表(首页 / 某个项目,前台后台都行)。否则面板里还是旧 URL,
+    /// 之后该项目回到前台时 `sync` 会把它当成一次地址变化、又导航回旧页面。
+    pub(crate) fn mirror_browser_navigation(
+        &mut self,
+        owner: crate::browser_native::TabOwner,
+        tab: usize,
+        url: &str,
+    ) {
+        use crate::browser_native::TabOwner;
+        match owner {
+            TabOwner::Home => {
+                self.home_browser.navigate_tab_id(tab, url.to_owned());
+            }
+            TabOwner::Project(project_id) => {
+                self.with_project(project_id, |ws, _| {
+                    ws.browser.navigate_tab_id(tab, url.to_owned());
+                });
+            }
+        }
+    }
+
     /// 当前显示的浏览器状态(首页全局浏览器 / 当前工作区浏览器)。
     pub(crate) fn active_browser_state_mut(&mut self) -> Option<&mut browser::State> {
         if self.is_home() {

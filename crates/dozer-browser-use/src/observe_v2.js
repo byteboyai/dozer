@@ -4,6 +4,9 @@ function (limits, snapshotId) {
   // document and snapshot identity are stamped by the host, never the page.
   var maxChars = Math.max(1, Number(limits && limits.observation_chars) || 1);
   var maxElements = Math.max(1, Number(limits && limits.observation_elements) || 1);
+  // Applied before the cap and before counting: with the filter on, `elements_total`
+  // is the number of visible elements, so a hidden prefix cannot eat the budget.
+  var visibleOnly = !!(limits && limits.visible_only);
 
   function isVisible(el) {
     var r = el.getBoundingClientRect();
@@ -13,56 +16,8 @@ function (limits, snapshotId) {
       Number(s.opacity || '1') > 0;
   }
 
-  function roleOf(el) {
-    var explicit = el.getAttribute('role');
-    if (explicit) return explicit;
-    var tag = el.tagName;
-    if (tag === 'A') return 'link';
-    if (tag === 'BUTTON') return 'button';
-    if (tag === 'SELECT') return 'combobox';
-    if (tag === 'TEXTAREA') return 'textbox';
-    if (tag === 'INPUT') {
-      var type = (el.getAttribute('type') || 'text').toLowerCase();
-      if (type === 'checkbox') return 'checkbox';
-      if (type === 'radio') return 'radio';
-      if (type === 'submit' || type === 'button' || type === 'reset') return 'button';
-      return 'textbox';
-    }
-    return '';
-  }
-
-  // What a field holds is the person's data, never its name; only button inputs
-  // are labelled by their value.
-  var contentName = function (el) {
-    if (el.tagName === 'TEXTAREA') return '';
-    if (el.tagName !== 'INPUT') return el.innerText || '';
-    return /^(button|submit|reset)$/i.test(el.type) ? el.value : '';
-  };
-  function nameOf(el) {
-    var doc = el.ownerDocument || document;
-    var labelledby = el.getAttribute('aria-labelledby');
-    if (labelledby) {
-      var parts = labelledby.split(/\s+/).map(function (id) {
-        var target = doc.getElementById(id);
-        return target ? (target.innerText || target.textContent || '') : '';
-      });
-      var joined = parts.join(' ').trim();
-      if (joined) return joined.slice(0, 300);
-    }
-    var aria = el.getAttribute('aria-label');
-    if (aria && aria.trim()) return aria.trim().slice(0, 300);
-    var labels = el.labels;
-    if (labels && labels.length) {
-      var text = Array.prototype.map.call(labels, function (l) {
-        return (l.innerText || l.textContent || '');
-      }).join(' ').trim();
-      if (text) return text.slice(0, 300);
-    }
-    var fallback = el.getAttribute('placeholder') || el.getAttribute('alt') ||
-      el.getAttribute('title') || contentName(el);
-    return String(fallback).trim().slice(0, 300);
-  }
-
+  // nameOf/roleOf/normalizeName come from `element_v2.js`, shared with the
+  // locator script.
   function elementInfo(el, nodeId, frameId, frameDocument) {
     var tag = el.tagName.toLowerCase();
     var disabled = !!el.disabled || el.getAttribute('aria-disabled') === 'true';
@@ -137,14 +92,15 @@ function (limits, snapshotId) {
   }
   scanFrames(document, '', 1);
 
-  var selector = 'a[href],button,input,textarea,select,[role="button"],[role="link"],' +
-    '[role="textbox"],[role="checkbox"],[role="combobox"],[contenteditable="true"]';
+  var selector = 'a,button,input,textarea,select,[role="button"],[role="link"],[role="textbox"],' +
+    '[role="checkbox"],[role="combobox"],[contenteditable="true"]';
   var elements = [];
   var refs = {};
   var total = 0;
   function collect(root, frameId, frameDocument) {
     var matches = root.querySelectorAll(selector);
     for (var j = 0; j < matches.length; j++) {
+      if (visibleOnly && !isVisible(matches[j])) continue;
       total += 1;
       if (elements.length < maxElements) {
         var nodeId = 'n' + (elements.length + 1);

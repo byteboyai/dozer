@@ -21,7 +21,8 @@ pub fn locator_script_for(locator: &LocatorV2, snapshot_id: &str, intent: Option
     let snapshot = serde_json::to_string(snapshot_id).expect("snapshot id");
     let intent = serde_json::to_string(&intent).expect("intent");
     format!(
-        "({})({locator}, {snapshot}, {intent})",
+        "(function () {{\n{}\nreturn ({}) ({locator}, {snapshot}, {intent});\n}})()",
+        include_str!("element_v2.js"),
         include_str!("locator_v2.js")
     )
 }
@@ -290,7 +291,9 @@ mod tests {
             selector: "#submit".into(),
         };
         let script = locator_script(&locator, "snap-1");
-        assert!(script.starts_with("(function (locator, snapshotId, intent)"));
+        assert!(script.starts_with("(function () {"), "{script}");
+        assert!(script.contains("function (locator, snapshotId, intent)"));
+        assert!(script.contains("function roleOf(el)"));
         assert!(script.contains("\"kind\":\"css\""));
         assert!(script.contains("\"snap-1\""));
         assert!(script.contains("stale_snapshot"));

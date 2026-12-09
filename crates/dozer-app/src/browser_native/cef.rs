@@ -1017,6 +1017,15 @@ type EventMonitor = objc2::rc::Retained<objc2::runtime::AnyObject>;
 #[cfg(not(target_os = "macos"))]
 type EventMonitor = std::convert::Infallible;
 
+/// Why a navigation could not reach the engine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NavigateNowError {
+    /// The panel is not on screen, so the tab has no live target.
+    NotOnScreen,
+    /// The engine refused (or lost) the target.
+    Failed(String),
+}
+
 pub struct CefBackend {
     runtime: Option<CefRuntime>,
     proxy: EventLoopProxy<Message>,
@@ -1910,6 +1919,40 @@ impl CefBackend {
         })
         .map_err(|error| InitError::StartFailed(error.to_string()))?;
         self.runtime = Some(runtime);
+        Ok(())
+    }
+
+    /// Navigate this tab's engine target right now, even when the panel is off
+    /// screen. `sync` learns URLs from the visible webview specs only, so without
+    /// this a `navigate` on a hidden panel updates the tab list while the engine
+    /// stays on its old page.
+    pub fn navigate_now(&mut self, tab: usize, url: &str) -> Result<(), NavigateNowError> {
+        let Some(runtime) = self.runtime.as_ref() else {
+            return Err(NavigateNowError::NotOnScreen);
+        };
+        let Some(context) = self.current else {
+            return Err(NavigateNowError::NotOnScreen);
+        };
+        let key = TargetKey { context, tab };
+        let Some(identity) = self.targets.get(&key).cloned() else {
+            return Err(NavigateNowError::NotOnScreen);
+        };
+        runtime
+            .navigate(&identity, url)
+            .map_err(|error| NavigateNowError::Failed(error.to_string()))?;
+        self.create_failures.remove(&key);
+        // The next `sync` must not treat this as a fresh URL change.
+        self.last_url.insert(key, url.to_owned());
+        if !self.visible.contains(&key) {
+            // A hidden page still has to load and run scripts for the observe
+            // that follows; the engine renders it off screen until it goes idle.
+            self.background
+                .touch(key, background_render_until(Instant::now(), 0));
+            let _ = runtime.set_hidden(&identity, false);
+            if let Ok(handle) = runtime.view_handle(&identity.target) {
+                set_view_offscreen(handle, self.last_rect, self.window_height);
+            }
+        }
         Ok(())
     }
 
@@ -3010,6 +3053,12 @@ impl CefBackend {
         if let Err(error) = result {
             dozer_core::log_error!(super::LOG, "CEF 导航失败: {error}");
         }
+    }
+
+    /// The context and panel tab id an engine target belongs to, wherever that
+    /// context is on screen or not.
+    pub fn tab_for_target(&self, target_ref: &str) -> Option<(Context, usize)> {
+        self.tab_by_target.get(target_suffix(target_ref)).copied()
     }
 
     pub fn focus(&mut self, tab: usize) -> bool {
@@ -4331,6 +4380,9 @@ impl CefBackend {
         }
         self.render_in_background(request);
         match &request.action {
+            ActionV2::Navigate { url, .. } => {
+                return self.navigate_v2(request, url);
+            }
             ActionV2::Upload { target, files } => {
                 return self.start_native_upload(request, target, files);
             }
@@ -4585,7 +4637,11 @@ impl CefBackend {
         self.next_snapshot += 1;
         let snapshot_id = format!("snap-{}-{}", identity.target, self.next_snapshot);
         let limits = request.limits.unwrap_or_default().clamped();
-        let script = browser_use::observe::observation_script(limits, &snapshot_id);
+        let script = browser_use::observe::observation_script_with(
+            limits,
+            &snapshot_id,
+            browser_use::observe::ObservePolicy::from_action(&request.action),
+        );
         let params = serde_json::json!({
             "expression": script,
             "returnByValue": true,
@@ -4622,6 +4678,64 @@ impl CefBackend {
                 )
             }
         }
+    }
+
+    /// v2 navigation: dispatch to the engine now and report completion of the
+    /// dispatch. The document changes, so no `document_id` is reported; the
+    /// caller waits or observes next.
+    fn navigate_v2(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        url: &str,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2};
+        let fail = |class: ErrorClassV2, message: String| {
+            Some(BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                BrowserErrorV2::new(class, message),
+            ))
+        };
+        if !bytehost_webview::browse::allows_browse_navigation(url) {
+            return fail(
+                ErrorClassV2::NavigationDenied,
+                "URL is not allowed by the browser navigation policy".into(),
+            );
+        }
+        let (key, identity, _) = match self.resolve_native_target(request, "navigating") {
+            Ok(resolved) => resolved,
+            Err((class, message)) => return fail(class, message),
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return fail(
+                ErrorClassV2::ProviderUnavailable,
+                "CEF runtime is not initialized".into(),
+            );
+        };
+        if let Err(error) = runtime.navigate(&identity, url) {
+            return fail(map_cef_error_class(error.class), error.message);
+        }
+        self.create_failures.remove(&key);
+        // Pin the new URL so the next `sync` does not navigate it a second time.
+        self.last_url.insert(key, url.to_owned());
+        Some(browser_use::v2::BrowserResultV2 {
+            schema_version: browser_use::v2::SCHEMA_VERSION,
+            request_id: request.request_id.clone(),
+            operation_id: Some(request.request_id.clone().into()),
+            status: OperationStateV2::Completed,
+            target: Some(target_ref_for(&self.instance, &identity)),
+            document_id: None,
+            observation: None,
+            capture: None,
+            tabs: None,
+            dialogs: None,
+            popups: None,
+            diagnostics: None,
+            downloads: None,
+            frames: None,
+            error: None,
+            finished_at_ms: Some(browser_use::now_ms()),
+        })
     }
 
     fn continue_native(&mut self, pending: PendingNativeObserve, body: &str) {
@@ -4685,8 +4799,11 @@ impl CefBackend {
             }
         };
         let limits = request.limits.unwrap_or_default().clamped();
-        let observation = match browser_use::observe::decode_observation(&page_json, &seed, limits)
-        {
+        let policy = browser_use::observe::ObservePolicy::from_action(&request.action);
+        let include_accessibility = browser_use::observe::include_accessibility(&request.action);
+        let observation = match browser_use::observe::decode_observation_with(
+            &page_json, &seed, limits, policy,
+        ) {
             Ok(observation) => observation,
             Err(error) => {
                 dozer_core::log_debug!(super::LOG, "CEF v2 observe decode failed: {error}");
@@ -4704,6 +4821,27 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
+        if !include_accessibility {
+            // A person-visible page needs the element list, not a second tree;
+            // skipping the AX round trip is most of the saved output.
+            if !self.auth_challenges.contains_key(&pending.key) {
+                apply_takeover(&mut self.takeover, &self.proxy, pending.key, |tracker| {
+                    tracker.observed()
+                });
+            }
+            let result = complete_native_observation(
+                &mut self.last_snapshot,
+                &pending.request,
+                pending.target,
+                &pending.document_id,
+                pending.key,
+                observation,
+            );
+            let _ = self
+                .proxy
+                .send_event(Message::BrowserV2ResultReady(Box::new(result)));
+            return;
+        }
         let deadline = Instant::now()
             + Duration::from_millis(
                 1000.min(request.deadline_ms.saturating_sub(browser_use::now_ms())),
@@ -5925,7 +6063,7 @@ impl CefBackend {
                 let class = match error.code.as_str() {
                     "not_interactable" => ErrorClassV2::NotInteractable,
                     "ambiguous_target" => ErrorClassV2::AmbiguousTarget,
-                    "not_found" => ErrorClassV2::TargetUnavailable,
+                    "not_found" => ErrorClassV2::ElementNotFound,
                     "stale_snapshot" => ErrorClassV2::StaleDocument,
                     "stale_element" => ErrorClassV2::StaleElement,
                     "unsupported_element" => ErrorClassV2::UnsupportedCapability,
@@ -6120,7 +6258,7 @@ impl CefBackend {
                 let class = match error.code.as_str() {
                     "not_interactable" => ErrorClassV2::NotInteractable,
                     "ambiguous_target" => ErrorClassV2::AmbiguousTarget,
-                    "not_found" => ErrorClassV2::TargetUnavailable,
+                    "not_found" => ErrorClassV2::ElementNotFound,
                     "stale_snapshot" => ErrorClassV2::StaleDocument,
                     "stale_element" => ErrorClassV2::StaleElement,
                     "unsupported_element" => ErrorClassV2::UnsupportedCapability,
@@ -7580,6 +7718,15 @@ fn store_capture(
 }
 
 /// Host-side ref validation before any side effect.
+/// The engine-side target name inside a v2 target ref (`<instance>:target-2`
+/// -> `target-2`), which is what `tab_by_target` is keyed by.
+fn target_suffix(target_ref: &str) -> &str {
+    target_ref
+        .split_once(':')
+        .map(|(_, rest)| rest)
+        .unwrap_or(target_ref)
+}
+
 fn target_ref_for(instance: &str, identity: &TargetIdentity) -> browser_use::v2::TargetRef {
     browser_use::v2::TargetRef {
         target_id: format!("{instance}:{}", identity.target.as_str()),
@@ -8319,6 +8466,13 @@ mod tests {
         BrowserSessionId, ProviderVersion, TargetGeneration, TargetId,
     };
 
+    #[test]
+    fn strips_the_instance_from_a_v2_target_ref() {
+        assert_eq!(target_suffix("4f2a:target-2"), "target-2");
+        assert_eq!(target_suffix("target-2"), "target-2");
+        assert_eq!(target_suffix(""), "");
+    }
+
     fn fake_exe(root: &std::path::Path) -> PathBuf {
         let macos = root.join("Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
@@ -8992,6 +9146,9 @@ mod tests {
                         all_frames: false,
                         include_shadow_dom: false,
                         page: None,
+                        visible_only: None,
+                        max_elements: None,
+                        include_accessibility: None,
                     },
                     deadline_ms: browser_use::now_ms() + 1_000,
                     expected_document: None,
@@ -9827,6 +9984,9 @@ mod tests {
                 all_frames: false,
                 include_shadow_dom: false,
                 page: None,
+                visible_only: None,
+                max_elements: None,
+                include_accessibility: None,
             },
             deadline_ms: browser_use::now_ms() + 1_000,
             expected_document: None,

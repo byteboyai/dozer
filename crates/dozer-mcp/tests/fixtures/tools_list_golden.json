@@ -333,7 +333,7 @@
         },
         "exact": {
           "default": false,
-          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.\nRejected with `css`/`element`, which do not use text matching.",
+          "description": "Exact (case-sensitive) match for `name`/`label`/`locator_text`; both\nsides are trimmed and whitespace runs (including full-width spaces) fold to one space first.\nRejected with `css`/`element`, which do not use text matching.",
           "type": "boolean"
         },
         "frame": {
@@ -778,7 +778,7 @@
         },
         "exact": {
           "default": false,
-          "description": "Exact (case-sensitive, untrimmed) match for `name`/`label`/`locator_text`.\nRejected with `css`/`element`, which do not use text matching.",
+          "description": "Exact (case-sensitive) match for `name`/`label`/`locator_text`; both\nsides are trimmed and whitespace runs (including full-width spaces) fold to one space first.\nRejected with `css`/`element`, which do not use text matching.",
           "type": "boolean"
         },
         "frame": {
@@ -1012,13 +1012,14 @@
     }
   },
   {
-    "name": "browser_v2_observe",
-    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。",
+    "name": "browser_v2_navigate",
+    "description": "原生 v2 导航：把指定标签导航到 url，返回 BrowserResultV2（status/target；document_id 为空，因为文档变了）。先 browser_v2_targets 确认标签，导航后 browser_v2_wait（如 document_ready / url_matches）或 browser_v2_observe 验证，不要假设立即可用。浏览器面板不在屏幕上时引擎仍会导航（后台渲染），只有标签根本没有引擎目标时才明确报错。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "generation": {
+          "default": null,
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -1027,9 +1028,71 @@
           ]
         },
         "target_id": {
+          "default": null,
           "description": "Target from browser_v2_targets; omit to use the active tab.",
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "url": {
+          "description": "Absolute URL (http/https) the browser may open.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_observe",
+    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。默认只看可见元素、最多 120 个、不取 AX 树（visible_only=true / max_elements=120 / include_accessibility=false），被裁掉时 observation.truncated 会给出 total 与 returned；老客户端不传这些字段时行为不变。需要角色树时才设 include_accessibility=true，元素太多时调小 max_elements。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "default": null,
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "include_accessibility": {
+          "default": null,
+          "description": "Also return the engine accessibility tree. Defaults to false; set true\nonly when the role/name list is not enough.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "max_elements": {
+          "default": null,
+          "description": "Cap on returned elements, in document order. Defaults to 120; the result\nreports `truncated` with the page total when the cap bites.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "default": null,
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "visible_only": {
+          "default": null,
+          "description": "Only elements a person can see. Defaults to true.",
+          "type": [
+            "boolean",
             "null"
           ]
         }

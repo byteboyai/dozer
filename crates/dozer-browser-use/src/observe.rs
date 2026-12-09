@@ -11,8 +11,8 @@
 use serde::Deserialize;
 
 use crate::v2::{
-    ElementInfoV2, ElementRefV2, FrameInfoV2, LimitsV2, ObservationV2, SchemaError, TargetRef,
-    TextExcerptV2, TruncationV2, ViewportV2,
+    ActionV2, ElementInfoV2, ElementRefV2, FrameInfoV2, LimitsV2, ObservationV2, SchemaError,
+    TargetRef, TextExcerptV2, TruncationV2, ViewportV2,
 };
 
 /// Host-owned identity for one observation.
@@ -54,18 +54,84 @@ impl ObservationSeed {
 
 pub const MAIN_FRAME_ID: &str = "main";
 
+/// How much of the page an observation should list. The wire default keeps the
+/// historical behaviour (everything the page script returned); the MCP entry
+/// point asks for visible, capped elements because an agent reads this text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObservePolicy {
+    pub visible_only: bool,
+    pub max_elements: Option<u32>,
+}
+
+impl Default for ObservePolicy {
+    fn default() -> Self {
+        Self {
+            visible_only: false,
+            max_elements: None,
+        }
+    }
+}
+
+impl ObservePolicy {
+    /// The policy an `Observe` request asks for. Absent fields (and every other
+    /// action) keep the historical behaviour, so the page script and the decoder
+    /// are always built from the same request.
+    pub fn from_action(action: &ActionV2) -> Self {
+        match action {
+            ActionV2::Observe {
+                visible_only,
+                max_elements,
+                ..
+            } => Self {
+                visible_only: visible_only.unwrap_or(false),
+                max_elements: *max_elements,
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+/// Whether the accessibility tree should be fetched with this request. Absent
+/// means yes, which keeps older clients byte-identical.
+pub fn include_accessibility(action: &ActionV2) -> bool {
+    match action {
+        ActionV2::Observe {
+            include_accessibility,
+            ..
+        } => include_accessibility.unwrap_or(true),
+        _ => true,
+    }
+}
+
 /// Fixed observation expression for `Runtime.evaluate { returnByValue: true }`.
 ///
 /// `snapshot_id` is stored with the page-realm ref map so a later locator can
 /// reject refs from an older snapshot.
 pub fn observation_script(limits: LimitsV2, snapshot_id: &str) -> String {
+    observation_script_with(limits, snapshot_id, ObservePolicy::default())
+}
+
+/// [`observation_script`] for a caller that asked for less than the whole page.
+/// `visible_only` goes into the page script so hidden elements are skipped
+/// *before* its element cap: filtering afterwards would let hidden elements at
+/// the top of the page use up the budget and hide visible ones below.
+pub fn observation_script_with(
+    limits: LimitsV2,
+    snapshot_id: &str,
+    policy: ObservePolicy,
+) -> String {
     let limits = limits.clamped();
     let args = serde_json::json!({
         "observation_chars": limits.observation_chars,
         "observation_elements": limits.observation_elements,
+        "visible_only": policy.visible_only,
     });
     let snapshot = serde_json::to_string(snapshot_id).expect("snapshot id");
-    format!("({})({args}, {snapshot})", include_str!("observe_v2.js"))
+    format!(
+        "(function () {{\n{}\nreturn ({}) ({args}, {snapshot});\n}})()",
+        include_str!("element_v2.js"),
+        include_str!("observe_v2.js")
+    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -156,6 +222,16 @@ pub fn decode_observation(
     seed: &ObservationSeed,
     limits: LimitsV2,
 ) -> Result<ObservationV2, SchemaError> {
+    decode_observation_with(page_json, seed, limits, ObservePolicy::default())
+}
+
+/// [`decode_observation`] with the caller's choice of how much to list.
+pub fn decode_observation_with(
+    page_json: &str,
+    seed: &ObservationSeed,
+    limits: LimitsV2,
+    policy: ObservePolicy,
+) -> Result<ObservationV2, SchemaError> {
     let limits = limits.clamped();
     let page: PageObservation = serde_json::from_str(page_json)
         .map_err(|error| invalid(format!("observation payload is not valid JSON: {error}")))?;
@@ -219,9 +295,16 @@ pub fn decode_observation(
     let elements_total = page.elements_total.max(page.elements.len());
     let frame_ids: std::collections::HashSet<&str> =
         frames.iter().map(|frame| frame.frame_id.as_str()).collect();
+    // `max_elements` can only lower the wire cap; both are reported as a
+    // truncation so a short list is never mistaken for a small page.
+    let cap = policy
+        .max_elements
+        .map(|value| value as usize)
+        .unwrap_or(usize::MAX)
+        .min(limits.observation_elements);
     let mut node_ids = std::collections::HashSet::new();
-    let mut elements = Vec::with_capacity(page.elements.len().min(limits.observation_elements));
-    for element in page.elements.into_iter().take(limits.observation_elements) {
+    let mut elements = Vec::with_capacity(page.elements.len().min(cap));
+    for element in page.elements {
         if element.node_id.is_empty() {
             return Err(invalid("observation element has an empty node_id"));
         }
@@ -270,12 +353,35 @@ pub fn decode_observation(
             editable: element.editable,
         });
     }
+    // `visible_only` first (in document order), then the element cap. The
+    // reported reason is whichever step actually dropped elements.
+    let mut dropped_reason: Option<&'static str> = None;
+    if policy.visible_only {
+        let before = elements.len();
+        elements.retain(|element| element.visible);
+        if elements.len() != before {
+            dropped_reason = Some("visible_only");
+        }
+    }
+    if elements.len() > cap {
+        elements.truncate(cap);
+        dropped_reason = Some(
+            if policy
+                .max_elements
+                .is_some_and(|value| (value as usize) <= limits.observation_elements)
+            {
+                "max_elements"
+            } else {
+                "observation_elements"
+            },
+        );
+    }
     if elements_total > elements.len() {
         truncated.push(TruncationV2 {
             kind: "elements".into(),
             total: elements_total,
             returned: elements.len(),
-            reason: "observation_elements".into(),
+            reason: dropped_reason.unwrap_or("observation_elements").into(),
         });
     }
 
@@ -431,6 +537,79 @@ mod tests {
     }
 
     #[test]
+    fn visible_only_and_max_elements_bound_the_listing() {
+        let mut page = payload();
+        let elements: Vec<serde_json::Value> = (0..200)
+            .map(|n| {
+                serde_json::json!({
+                    "node_id": format!("n{n}"),
+                    "frame_id": "main",
+                    "role": if n % 20 < 3 { "" } else { "button" },
+                    "name": if n % 20 < 3 { String::new() } else { format!("按钮 {n}") },
+                    "tag": "button",
+                    // 80 of the 200 are invisible, spread through the page.
+                    "visible": n % 5 >= 2,
+                    "enabled": true,
+                    "editable": false,
+                })
+            })
+            .collect();
+        page["elements"] = serde_json::json!(elements);
+        page["elements_total"] = serde_json::json!(200);
+
+        let policy = ObservePolicy {
+            visible_only: true,
+            max_elements: Some(50),
+        };
+        let observation =
+            decode_observation_with(&page.to_string(), &seed(), LimitsV2::default(), policy)
+                .unwrap();
+        assert_eq!(observation.elements.len(), 50);
+        assert!(observation.elements.iter().all(|element| element.visible));
+        let truncated = observation
+            .truncated
+            .iter()
+            .find(|record| record.kind == "elements")
+            .expect("elements truncation");
+        assert_eq!(truncated.total, 200);
+        assert_eq!(truncated.returned, 50);
+        assert_eq!(truncated.reason, "max_elements");
+
+        // Visibility dropped 80, but the cap is what stopped the list at 50.
+        let policy = ObservePolicy {
+            visible_only: true,
+            max_elements: None,
+        };
+        let observation =
+            decode_observation_with(&page.to_string(), &seed(), LimitsV2::default(), policy)
+                .unwrap();
+        assert_eq!(observation.elements.len(), 120);
+        let truncated = observation
+            .truncated
+            .iter()
+            .find(|record| record.kind == "elements")
+            .unwrap();
+        assert_eq!(truncated.returned, 120);
+        assert_eq!(truncated.reason, "visible_only");
+
+        // The default policy keeps the historical list.
+        let observation = decode_observation_with(
+            &page.to_string(),
+            &seed(),
+            LimitsV2::default(),
+            ObservePolicy::default(),
+        )
+        .unwrap();
+        assert_eq!(observation.elements.len(), 200);
+        assert!(
+            observation
+                .truncated
+                .iter()
+                .all(|record| record.kind != "elements")
+        );
+    }
+
+    #[test]
     fn script_embeds_clamped_limits() {
         let script = observation_script(
             LimitsV2 {
@@ -440,10 +619,64 @@ mod tests {
             },
             "snapshot-7",
         );
-        assert!(script.starts_with("(function (limits, snapshotId)"));
+        assert!(script.starts_with("(function () {"), "{script}");
+        assert!(script.contains("function (limits, snapshotId)"));
+        assert!(script.contains("function roleOf(el)"));
         assert!(script.contains("\"observation_chars\":10"));
         assert!(script.contains("\"observation_elements\":5"));
         assert!(script.contains("shadowRoot"));
         assert!(script.contains("\"snapshot-7\""));
+        // The historical script does not filter: older callers keep their output.
+        assert!(script.contains("\"visible_only\":false"));
+    }
+
+    /// The page script must hear `visible_only` so it filters before its own cap.
+    #[test]
+    fn script_carries_the_visibility_policy() {
+        let policy = ObservePolicy {
+            visible_only: true,
+            max_elements: Some(10),
+        };
+        let script = observation_script_with(LimitsV2::default(), "snapshot-8", policy);
+        assert!(script.contains("\"visible_only\":true"), "{script}");
+    }
+
+    /// One place turns a request into the policy, so the script and the decoder
+    /// cannot disagree about what was asked for.
+    #[test]
+    fn policy_and_accessibility_come_from_the_observe_action() {
+        use crate::v2::ActionV2;
+        let action = ActionV2::Observe {
+            all_frames: true,
+            include_shadow_dom: true,
+            page: None,
+            visible_only: Some(true),
+            max_elements: Some(40),
+            include_accessibility: Some(false),
+        };
+        let policy = ObservePolicy::from_action(&action);
+        assert!(policy.visible_only);
+        assert_eq!(policy.max_elements, Some(40));
+        assert!(!include_accessibility(&action));
+
+        // Absent fields keep the historical behaviour; other actions too.
+        let legacy = ActionV2::Observe {
+            all_frames: false,
+            include_shadow_dom: false,
+            page: None,
+            visible_only: None,
+            max_elements: None,
+            include_accessibility: None,
+        };
+        assert_eq!(
+            ObservePolicy::from_action(&legacy),
+            ObservePolicy::default()
+        );
+        assert!(include_accessibility(&legacy));
+        assert_eq!(
+            ObservePolicy::from_action(&ActionV2::Reload),
+            ObservePolicy::default()
+        );
+        assert!(include_accessibility(&ActionV2::Reload));
     }
 }

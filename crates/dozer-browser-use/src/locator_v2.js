@@ -3,61 +3,46 @@ function (locator, snapshotId, intent) {
   // and return its viewport center. Ref locators are bound to the snapshot that
   // produced them; no input is synthesized here.
   var fail = function (code, message) { return {ok: false, code: code, message: message}; };
-  var unresolved = function (what, count) {
-    return count === 0
-      ? fail('not_found', what + ' matched no element; observe again')
-      : fail('ambiguous_target', what + ' matched ' + count + ' elements; it must match exactly one');
+  var text = function (value) { return String(value == null ? '' : value); };
+  var quoted = function (value) {
+    return '"' + text(value).slice(0, 60) + '"';
   };
-  // What a field holds is the person's data, never its name; only button inputs
-  // are labelled by their value.
-  var contentName = function (el) {
-    if (el.tagName === 'TEXTAREA') return '';
-    if (el.tagName !== 'INPUT') return el.innerText || '';
-    return /^(button|submit|reset)$/i.test(el.type) ? el.value : '';
-  };
-  var nameOf = function (el) {
-    var labelledby = el.getAttribute('aria-labelledby');
-    if (labelledby) {
-      var joined = labelledby.split(/\s+/).map(function (id) {
-        var target = document.getElementById(id);
-        return target ? (target.innerText || target.textContent || '') : '';
-      }).join(' ').trim();
-      if (joined) return joined;
+  // A miss has to say which locator missed and what the page does have: an
+  // agent that only hears "not found" retries the same guess.
+  var describe = function (locator) {
+    if (locator.kind === 'role_name') {
+      return 'role=' + locator.role + (locator.name ? ' name=' + quoted(locator.name) : '');
     }
-    var aria = el.getAttribute('aria-label');
-    if (aria && aria.trim()) return aria.trim();
-    if (el.labels && el.labels.length) {
-      var text = Array.prototype.map.call(el.labels, function (l) {
-        return (l.innerText || l.textContent || '');
-      }).join(' ').trim();
-      if (text) return text;
-    }
-    return String(el.getAttribute('placeholder') || el.getAttribute('alt') ||
-      el.getAttribute('title') || contentName(el)).trim();
+    if (locator.kind === 'text') return 'text ' + quoted(locator.text);
+    if (locator.kind === 'label') return 'label ' + quoted(locator.text);
+    if (locator.kind === 'css') return 'CSS selector ' + quoted(locator.selector);
+    return text(locator.kind);
   };
-  var roleOf = function (el) {
-    var explicit = el.getAttribute('role');
-    if (explicit) return explicit;
-    var tag = el.tagName;
-    if (tag === 'A') return 'link';
-    if (tag === 'BUTTON') return 'button';
-    if (tag === 'SELECT') return 'combobox';
-    if (tag === 'TEXTAREA') return 'textbox';
-    if (tag === 'INPUT') {
-      var type = (el.getAttribute('type') || 'text').toLowerCase();
-      if (type === 'checkbox') return 'checkbox';
-      if (type === 'radio') return 'radio';
-      if (type === 'submit' || type === 'button' || type === 'reset') return 'button';
-      return 'textbox';
-    }
-    return '';
+  var wantedName = function (locator) {
+    return text(locator.name || locator.text || locator.selector || '');
   };
+  var bigrams = function (value) {
+    var set = {}, source = text(value).toLowerCase();
+    for (var i = 0; i + 1 < source.length; i++) set[source.slice(i, i + 2)] = true;
+    return set;
+  };
+  var similarity = function (wanted, name) {
+    var want = text(wanted).toLowerCase(), have = text(name).toLowerCase();
+    if (!want || !have) return 0;
+    if (have.indexOf(want) >= 0 || want.indexOf(have) >= 0) return 2;
+    var left = bigrams(want), right = bigrams(have), shared = 0, total = 0;
+    for (var key in left) { total += 1; if (right[key]) shared += 1; }
+    for (var other in right) { if (!left[other]) total += 1; }
+    return total ? shared / total : 0;
+  };
+  // nameOf/roleOf/normalizeName come from `element_v2.js`, shared with the
+  // observation script.
   var visible = function (el) {
     var r = el.getBoundingClientRect(), s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none';
   };
   var candidates = function () {
-    var selector = 'a[href],button,input,textarea,select,[role],[contenteditable="true"]';
+    var selector = 'a,button,input,textarea,select,[role],[contenteditable="true"]';
     var out = [];
     var walk = function (root) {
       var found = root.querySelectorAll(selector);
@@ -78,6 +63,41 @@ function (locator, snapshotId, intent) {
     };
     walk(document);
     return out;
+  };
+  // At most five visible, named interactive elements, ranked by how close their
+  // name is to what was asked for; ties break on the name so a rerun of the
+  // same miss is deterministic.
+  var nearest = function (wanted, limit) {
+    var listed = candidates();
+    var seen = {};
+    var ranked = [];
+    for (var i = 0; i < listed.length; i++) {
+      if (!visible(listed[i])) continue;
+      var name = nameOf(listed[i]);
+      if (!name) continue;
+      var role = roleOf(listed[i]);
+      var label = (role ? role + ' ' : '') + quoted(name);
+      if (seen[label]) continue;
+      seen[label] = true;
+      ranked.push({label: label, score: similarity(wanted, name), name: name});
+    }
+    ranked.sort(function (left, right) {
+      if (right.score !== left.score) return right.score - left.score;
+      return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+    });
+    return ranked.slice(0, limit).map(function (item) { return item.label; });
+  };
+  var unresolved = function (locator, count) {
+    var what = describe(locator);
+    if (count > 0) {
+      return fail('ambiguous_target', what + ' matched ' + count +
+        ' elements; it must match exactly one');
+    }
+    var closest = locator.kind === 'css' ? [] : nearest(wantedName(locator), 5);
+    return fail('not_found', 'No element matched ' + what +
+      (closest.length
+        ? '; closest: ' + closest.join(', ')
+        : '; nothing interactable matched; observe again'));
   };
   var bringIntoView = function (el) {
     el.scrollIntoView({block: 'center', inline: 'center'});
@@ -106,8 +126,12 @@ function (locator, snapshotId, intent) {
     }
     return {x: Math.round(x), y: Math.round(y)};
   };
+  // Names are compared after normalization (trim + fold whitespace), so a tab
+  // written as `<a> 模型指标</a>` matches `模型指标`; `exact` keeps its
+  // case-sensitivity, it only applies to the normalized text.
   var matchesText = function (actual, wanted, exact) {
-    return exact ? actual === wanted : actual.indexOf(wanted) >= 0;
+    var have = normalizeName(actual), want = normalizeName(wanted);
+    return exact ? have === want : have.indexOf(want) >= 0;
   };
 
   try {
@@ -145,7 +169,7 @@ function (locator, snapshotId, intent) {
     } else if (locator.kind === 'css') {
       var found = document.querySelectorAll(locator.selector);
       if (found.length !== 1) {
-        return unresolved('CSS selector', found.length);
+        return unresolved(locator, found.length);
       }
       el = found[0];
     } else {
@@ -168,7 +192,7 @@ function (locator, snapshotId, intent) {
         if (ok) matched.push(candidate);
       }
       if (matched.length !== 1) {
-        return unresolved('Locator', matched.length);
+        return unresolved(locator, matched.length);
       }
       el = matched[0];
     }
