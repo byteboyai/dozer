@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>Dozer AI Coder</string>
+  <key>CFBundleDisplayName</key>
+  <string>Dozer AI Coder</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.byteboy.dozer</string>
+	<key>CFBundleVersion</key>
+<string>417</string>
+	<key>CFBundleShortVersionString</key>
+<string>0.5.387</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleExecutable</key>
+  <string>dozer</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <!-- 浏览器(wry/WKWebView 子视图)需要能打开任意网页,含不加密的
+       http:// 与 http://localhost 开发服务器。macOS 默认 ATS 会拦截
+       非 TLS 连接,导致"输入网址后页面空白打不开"。作为甲方自用的内嵌
+       浏览器直接放开任意加载(非 App Store 分发,无上架合规约束)。 -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+  </dict>
+</dict>
+</plist>
