@@ -292,6 +292,7 @@ mod app_subscribe_tests {
         let hello = Reply::Hello {
             protocol: dozer_core::protocol::PROTOCOL_VERSION,
             product: dozer_core::paths::product().name.to_string(),
+            release: None,
         };
         w.write_all(encode_line(&hello).as_bytes()).await.unwrap();
 
@@ -356,6 +357,7 @@ mod app_subscribe_tests {
                 let hello = Reply::Hello {
                     protocol: dozer_core::protocol::PROTOCOL_VERSION,
                     product: dozer_core::paths::product().name.to_string(),
+                    release: None,
                 };
                 w.write_all(encode_line(&hello).as_bytes()).await.unwrap();
             }
@@ -400,6 +402,7 @@ mod app_subscribe_tests {
                 let hello = Reply::Hello {
                     protocol: dozer_core::protocol::PROTOCOL_VERSION,
                     product: dozer_core::paths::product().name.to_string(),
+                    release: None,
                 };
                 w.write_all(encode_line(&hello).as_bytes()).await.unwrap();
             }
@@ -1248,6 +1251,7 @@ mod todo_service_tests {
                             Reply::Hello {
                                 protocol: dozer_core::protocol::PROTOCOL_VERSION,
                                 product: dozer_core::paths::product().name.to_string(),
+                                release: None,
                             }
                         } else {
                             match reply.clone() {
@@ -1876,6 +1880,7 @@ mod edit_history_service_tests {
                 let hello = Reply::Hello {
                     protocol: dozer_core::protocol::PROTOCOL_VERSION,
                     product: dozer_core::paths::product().name.to_string(),
+                    release: None,
                 };
                 let _ = w.write_all(encode_line(&hello).as_bytes()).await;
             }
@@ -2277,6 +2282,7 @@ mod session_service_tests {
                                     encode_line(&Reply::Hello {
                                         protocol: dozer_core::protocol::PROTOCOL_VERSION,
                                         product: dozer_core::paths::product().name.to_string(),
+                                        release: None,
                                     })
                                     .as_bytes(),
                                 )
@@ -2492,6 +2498,7 @@ mod conversation_detail_service_tests {
                     Reply::Hello {
                         protocol: dozer_core::protocol::PROTOCOL_VERSION,
                         product: dozer_core::paths::product().name.to_string(),
+                        release: None,
                     }
                 } else {
                     tx.send(request).unwrap();

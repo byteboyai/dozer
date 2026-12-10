@@ -78,6 +78,8 @@ pub struct Client {
     /// 握手结果缓存:check_version 只在首个业务请求前真正跑一次。
     /// `VERSION_UNCHECKED`/`VERSION_COMPATIBLE`/`VERSION_OLD_DAEMON`。
     version_checked: std::sync::Arc<std::sync::atomic::AtomicU8>,
+    /// 最近一次握手里守护进程报的发布版本(见 `Reply::Hello::release`);未握手或它没报为 `None`。
+    daemon_release: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 const VERSION_UNCHECKED: u8 = 0;
@@ -121,7 +123,9 @@ pub enum HelloCheck {
 /// 落点,改动它必须连测试一起改。
 pub fn classify_hello_reply(reply: &Reply) -> Result<HelloCheck, ClientErrorKind> {
     match reply {
-        Reply::Hello { protocol, product } => {
+        Reply::Hello {
+            protocol, product, ..
+        } => {
             if *protocol != dozer_core::protocol::PROTOCOL_VERSION {
                 return Err(ClientErrorKind::ProtocolMismatch {
                     client: dozer_core::protocol::PROTOCOL_VERSION,
@@ -175,6 +179,7 @@ impl Client {
             version_checked: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(
                 VERSION_UNCHECKED,
             )),
+            daemon_release: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -216,8 +221,15 @@ impl Client {
             == VERSION_OLD_DAEMON
     }
 
+    /// 守护进程在最近一次握手里报的发布版本(它启动时所在 `.app` 的版本)。尚未握手、旧守护进程或开发构建
+    /// 都是 `None`,GUI 用它跟自己的版本比,提示"dozerd 落后,需要重启"。
+    pub fn daemon_release(&self) -> Option<String> {
+        self.daemon_release.lock().expect("daemon_release").clone()
+    }
+
     /// 守护进程被重新拉起后调用:丢掉握手缓存,下个业务请求重新握手。
     pub fn forget_version_check(&self) {
+        *self.daemon_release.lock().expect("daemon_release") = None;
         *self.runtime_capabilities.lock().expect("capabilities") = None;
         self.version_checked
             .store(VERSION_UNCHECKED, std::sync::atomic::Ordering::Relaxed);
@@ -243,7 +255,12 @@ impl Client {
                 kind: ClientErrorKind::Unreachable(e.to_string()),
             })?;
         match classify_hello_reply(&reply) {
-            Ok(HelloCheck::Compatible) => Ok(false),
+            Ok(HelloCheck::Compatible) => {
+                if let Reply::Hello { release, .. } = &reply {
+                    *self.daemon_release.lock().expect("daemon_release") = release.clone();
+                }
+                Ok(false)
+            }
             Ok(HelloCheck::OldDaemonAllowed) => {
                 tracing::warn!(
                     socket = %self.socket.display(),

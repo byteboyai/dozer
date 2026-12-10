@@ -62,6 +62,7 @@ fn hello_reply(protocol: u32, product: &str) -> Reply {
     Reply::Hello {
         protocol,
         product: product.to_string(),
+        release: None,
     }
 }
 
@@ -86,6 +87,54 @@ async fn matching_versions_pass_and_the_check_is_cached() {
     // 缓存:第二次调用不再碰 socket
     assert!(client.check_version().await.is_ok());
     assert!(!client.daemon_is_outdated(), "版本一致的守护进程不算旧");
+}
+
+/// 守护进程在握手里报的发布版本,客户端要记下来,GUI 才能拿它跟自己比。
+#[tokio::test]
+async fn the_release_the_daemon_reports_is_remembered_until_it_is_forgotten() {
+    let sock = temp_sock("release");
+    let received = Arc::new(Mutex::new(Vec::new()));
+    fake_daemon(
+        sock.clone(),
+        Reply::Hello {
+            protocol: dozer_core::protocol::PROTOCOL_VERSION,
+            product: "dozer".into(),
+            release: Some("0.5.394".into()),
+        },
+        Reply::Error {
+            message: "unexpected".into(),
+        },
+        received,
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    let client = Client::new(sock);
+    assert_eq!(client.daemon_release(), None, "握手前不知道");
+    client.check_version().await.unwrap();
+    assert_eq!(client.daemon_release().as_deref(), Some("0.5.394"));
+    // 守护进程被重新拉起后要重新握手,旧的版本不能留着。
+    client.forget_version_check();
+    assert_eq!(client.daemon_release(), None);
+}
+
+#[tokio::test]
+async fn a_daemon_that_reports_no_release_leaves_it_unknown() {
+    let sock = temp_sock("norelease");
+    let received = Arc::new(Mutex::new(Vec::new()));
+    fake_daemon(
+        sock.clone(),
+        hello_reply(dozer_core::protocol::PROTOCOL_VERSION, "dozer"),
+        Reply::Error {
+            message: "unexpected".into(),
+        },
+        received,
+    )
+    .await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let client = Client::new(sock);
+    client.check_version().await.unwrap();
+    assert_eq!(client.daemon_release(), None);
 }
 
 #[tokio::test]

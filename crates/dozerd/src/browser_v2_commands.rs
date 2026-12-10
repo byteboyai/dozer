@@ -439,6 +439,7 @@ mod tests {
                 visible_only: None,
                 max_elements: None,
                 include_accessibility: None,
+                max_text_chars: None,
             },
             deadline_ms,
             expected_document: None,

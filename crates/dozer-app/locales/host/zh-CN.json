@@ -295,6 +295,8 @@
   "topbar.create_project": "创建项目",
   "topbar.daemon_outdated": "需重启 dozerd",
   "topbar.daemon_outdated_detail": "dozerd 版本比当前应用旧,Agent 状态、模型与当前工作不会更新。请打开设置重启 dozerd(运行中的会话会结束)。",
+  "topbar.daemon_release_skew_detail": "dozerd 运行的是 {daemon} 版,而当前应用是 {app} 版,新功能可能要重启 dozerd 后才完整可用。请打开设置重启 dozerd(运行中的会话会结束)。",
+  "topbar.daemon_release_unknown": "未知",
   "topbar.daemon_stopped_detail": "dozerd 已停止,部分功能不可用",
   "topbar.daemon_unavailable": "dozerd 不可用",
   "topbar.daemon_unreachable_detail": "无法连接到 dozerd",
