@@ -39,6 +39,7 @@
   "scope.clear_cancel": "Cancel",
   "scope.share_note": "Signing in on the home page is not shared with projects automatically.",
   "scope.clear_done": "Site data cleared for this scope.",
+  "scope.clear_done_restart": "Site data cleared for this scope. Leftovers of sites you have not visited since launch are removed the next time Dozer starts.",
   "scope.clear_failed": "Could not clear site data: {error}",
   "migration.notice": "The browser has been upgraded: you need to sign in to websites again. Your old data was not deleted.",
   "migration.dismiss": "Got it"

@@ -18,7 +18,7 @@ use winit::event_loop::EventLoopProxy;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
-use super::Context;
+use super::{ClearReceipt, Context, pending_wipe};
 use crate::app::Message;
 use crate::extensions::browser;
 use crate::preview::WebviewSpec;
@@ -1881,6 +1881,39 @@ impl CefBackend {
         let data_root = dozer_core::paths::state_dir();
         // Before CEF touches the profile root: refuse a profile a newer Dozer owns.
         let profiles_root = data_root.join("browser/cef/profiles");
+        // 上次「清除站点数据」登记的整目录删除,必须赶在 CEF 打开 profile 之前做。
+        let (queue_file, _) = pending_wipe::paths(&data_root);
+        let wipe = pending_wipe::apply(&queue_file, &profiles_root, pending_wipe::process_alive);
+        if !wipe.wiped.is_empty() {
+            dozer_core::log_info!(
+                super::LOG,
+                "已按上次的清除请求删除浏览器数据目录: {:?}",
+                wipe.wiped
+            );
+        }
+        if !wipe.dropped.is_empty() {
+            dozer_core::log_warn!(
+                super::LOG,
+                "忽略不安全的清除登记项(没有删除任何东西): {:?}",
+                wipe.dropped
+            );
+        }
+        if !wipe.kept.is_empty() {
+            dozer_core::log_warn!(
+                super::LOG,
+                "浏览器数据目录删除失败,下次启动重试: {:?}",
+                wipe.kept
+            );
+        }
+        if wipe.skipped_in_use {
+            dozer_core::log_warn!(
+                super::LOG,
+                "另一个 Dozer 正在使用浏览器 profile,本次跳过登记的清除"
+            );
+        }
+        if wipe.corrupt {
+            dozer_core::log_warn!(super::LOG, "清除登记文件损坏,原样保留,没有删除任何东西");
+        }
         match check_profile_root(&profiles_root, RUNNING_CEF_VERSION) {
             ProfileCheck::IncompatibleNewer { found_format } => {
                 return Err(InitError::ProfileNewer { found_format });
@@ -3019,7 +3052,7 @@ impl CefBackend {
 
     /// The scope badge menu's confirmed "clear site data" (the panel's active scope: `None` =
     /// the home page's Global scope, `Some(id)` = project `p<id>`). Panel UI is the only caller.
-    pub fn clear_panel_scope(&mut self, project_id: Option<i64>) -> Result<(), String> {
+    pub fn clear_panel_scope(&mut self, project_id: Option<i64>) -> Result<ClearReceipt, String> {
         let scope = match project_id {
             None => browser_use::v2::Scope::Global,
             Some(id) => browser_use::v2::Scope::Project {
@@ -3027,7 +3060,20 @@ impl CefBackend {
                     .map_err(|error| format!("{error:?}"))?,
             },
         };
+        // 先登记「下次启动删整目录」:当场清理只清得到有 cookie 的站点。登记失败不挡当场清理。
+        let (queue_file, _) = pending_wipe::paths(&dozer_core::paths::state_dir());
+        let receipt = match pending_wipe::queue(
+            &queue_file,
+            &pending_wipe::segment_for_panel_scope(project_id),
+        ) {
+            Ok(()) => ClearReceipt::RestartCleanupQueued,
+            Err(error) => {
+                dozer_core::log_warn!(super::LOG, "无法登记重启后的站点数据清理: {error}");
+                ClearReceipt::RestartCleanupUnavailable
+            }
+        };
         self.clear_scope_storage(&scope)
+            .map(|()| receipt)
             .map_err(|(class, message)| format!("{}: {message}", class.code()))
     }
 

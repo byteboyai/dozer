@@ -39,6 +39,7 @@
   "scope.clear_cancel": "取消",
   "scope.share_note": "首页登录不会自动共享给项目。",
   "scope.clear_done": "已清除此范围的站点数据。",
+  "scope.clear_done_restart": "已清除此范围的站点数据;本次启动后没访问过的站点的残留数据,会在下次启动 Dozer 时清除。",
   "scope.clear_failed": "无法清除站点数据:{error}",
   "migration.notice": "浏览器已升级,需要重新登录网站;旧数据未被删除。",
   "migration.dismiss": "知道了"

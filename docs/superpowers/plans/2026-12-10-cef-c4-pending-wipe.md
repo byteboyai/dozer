@@ -1,6 +1,8 @@
 # C4：清除站点数据的缺口——下次启动时删 scope 目录
 
-状态：**待审阅**（2026-12-10）。分支 `docs/c4-pending-wipe-plan`，审阅后再动代码。
+状态：**已实现，待真实窗口验收**（2026-12-10）。用户接受「整目录删除」的取舍后按此实现，分支 `feat/c4-pending-wipe`。
+
+实现时更正：scope 目录名实际是 `global` 与 `project-p<数字>`（`ProfileScope::storage_segment()`），不是下文写的 `p<数字>`；校验与测试按真实形状。实例锁没有 flock 语义，改为检查 Chromium 的 `profiles/SingletonLock` 符号链接指向的 pid 是否还活着。
 
 ## 问题
 
@@ -30,14 +32,14 @@ bytehost `main` 仍等于 `v0.4.34`，没有这个接口，也没有排期。
 
 ## 登记文件
 
-`<state_dir>/browser/cef/pending-wipe.json`：`{"scopes": ["global", "p7"]}`（存 `storage_segment`，去重）。
+`<state_dir>/browser/cef/pending-wipe.json`：`{"scopes": ["global", "project-p7"]}`（存 `storage_segment`，去重）。
 - 写入：临时文件 + rename，原子。
 - 读取失败（损坏）：**不删任何东西**，保留文件、记日志（同 `check_profile_root` 对损坏标记的做法：损坏是证据，不是许可）。
 
 ## 安全校验（删除是不可逆的）
 
 `apply` 对每个登记的 segment：
-- 只接受 `global` 或 `p<数字>`（用 `ProfileScope` 重新推一遍，结果必须等于登记值）；
+- 只接受 `global` 或 `project-p<数字>`（用 `ProfileScope` 重新推一遍，结果必须等于登记值）；
   `system`、含路径分隔符、`..`、空串、未知形状一律**丢弃并记日志，不删**。
 - 目标必须是 `profiles/` 的**直接子目录**，且不是符号链接（`symlink_metadata`）；否则不删。
 - 删除失败：该条留在登记文件里下次重试，记日志，不阻止浏览器启动。

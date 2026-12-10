@@ -9,11 +9,20 @@
 //! 都在事件循环所在的主线程调用。池的事件(页面加载 / 标题 / 新窗口 / 无响应)由一个小桥线程翻译成既有的
 //! `Message::Browser*` 经事件环代理送回,过期代号(切项目、切首页之后迟到的)在桥线程里就丢掉。
 
+/// 「清除站点数据」当场清理成功后的回执:下次启动的整目录清理有没有登记上。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClearReceipt {
+    RestartCleanupQueued,
+    RestartCleanupUnavailable,
+}
+
 mod automation;
 #[cfg(feature = "cef-browser")]
 mod cef;
 #[cfg(feature = "cef-browser")]
 pub(crate) mod migration;
+#[cfg(feature = "cef-browser")]
+pub(crate) mod pending_wipe;
 #[cfg(feature = "cef-browser")]
 pub use cef::{CefEngineStatus, CefPageEvent, CefPageUpdate, CefTakeoverEvent};
 #[cfg(feature = "cef-browser")]
@@ -415,7 +424,7 @@ impl BrowserNative {
 
     /// 面板 scope 菜单里二次确认过的「清除此范围的站点数据」。只经面板 UI 调用(不进 MCP)。
     /// `project_id` 为 `None` = 首页的 Global 范围。非 CEF 构建没有这个能力。
-    pub fn clear_panel_scope(&mut self, project_id: Option<i64>) -> Result<(), String> {
+    pub fn clear_panel_scope(&mut self, project_id: Option<i64>) -> Result<ClearReceipt, String> {
         #[cfg(feature = "cef-browser")]
         {
             self.cef.clear_panel_scope(project_id)
