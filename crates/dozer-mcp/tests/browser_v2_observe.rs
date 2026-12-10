@@ -10,7 +10,7 @@ use dozer_core::browser_use::v2::{
 };
 use dozer_mcp::server::{
     BrowserV2ObserveParams, DozerMcpServer, OBSERVE_INCLUDE_ACCESSIBILITY, OBSERVE_MAX_ELEMENTS,
-    OBSERVE_VISIBLE_ONLY,
+    OBSERVE_MAX_TEXT_CHARS, OBSERVE_VISIBLE_ONLY,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -159,14 +159,8 @@ fn observation_for(request: &dozer_core::browser_use::v2::BrowserRequestV2) -> B
         ObservationSeed, ObservePolicy, decode_observation_with,
     };
     use dozer_core::browser_use::v2::{LimitsV2, TargetRef};
-    let ActionV2::Observe {
-        visible_only,
-        max_elements,
-        ..
-    } = &request.action
-    else {
-        panic!("expected an observe action");
-    };
+    // The host builds the policy from the request the same way.
+    let policy = ObservePolicy::from_action(&request.action);
     let seed = ObservationSeed::new(
         TargetRef {
             target_id: "target-1".into(),
@@ -177,16 +171,8 @@ fn observation_for(request: &dozer_core::browser_use::v2::BrowserRequestV2) -> B
         false,
     )
     .unwrap();
-    let observation = decode_observation_with(
-        &page_payload(),
-        &seed,
-        LimitsV2::default(),
-        ObservePolicy {
-            visible_only: visible_only.unwrap_or(false),
-            max_elements: *max_elements,
-        },
-    )
-    .unwrap();
+    let observation =
+        decode_observation_with(&page_payload(), &seed, LimitsV2::default(), policy).unwrap();
     BrowserResultV2 {
         schema_version: SCHEMA_VERSION,
         request_id: request.request_id.clone(),
@@ -221,6 +207,7 @@ async fn observe_defaults_visible_capped_and_without_ax_tree() {
                 visible_only: None,
                 max_elements: None,
                 include_accessibility: None,
+                max_text_chars: None,
             }))
             .await
             .unwrap()
@@ -231,12 +218,15 @@ async fn observe_defaults_visible_capped_and_without_ax_tree() {
         visible_only,
         max_elements,
         include_accessibility,
+        max_text_chars,
         ..
     } = &request.action
     else {
         panic!("expected an observe action");
     };
     assert_eq!(*visible_only, Some(OBSERVE_VISIBLE_ONLY));
+    assert_eq!(*max_text_chars, Some(OBSERVE_MAX_TEXT_CHARS));
+    assert_eq!(OBSERVE_MAX_TEXT_CHARS, 8_000);
     assert_eq!(*max_elements, Some(OBSERVE_MAX_ELEMENTS));
     assert_eq!(*include_accessibility, Some(OBSERVE_INCLUDE_ACCESSIBILITY));
 
@@ -276,6 +266,7 @@ async fn observe_defaults_visible_capped_and_without_ax_tree() {
         dozer_core::browser_use::observe::ObservePolicy {
             visible_only: true,
             max_elements: Some(50),
+            max_text_chars: Some(OBSERVE_MAX_TEXT_CHARS),
         },
     )
     .unwrap();
@@ -309,6 +300,7 @@ async fn explicit_observe_filters_reach_the_wire() {
                 visible_only: Some(false),
                 max_elements: Some(40),
                 include_accessibility: Some(true),
+                max_text_chars: Some(500),
             }))
             .await
             .unwrap()
@@ -319,11 +311,13 @@ async fn explicit_observe_filters_reach_the_wire() {
         visible_only,
         max_elements,
         include_accessibility,
+        max_text_chars,
         ..
     } = &request.action
     else {
         panic!("expected an observe action");
     };
+    assert_eq!(*max_text_chars, Some(500));
     assert_eq!(*visible_only, Some(false));
     assert_eq!(*max_elements, Some(40));
     assert_eq!(*include_accessibility, Some(true));
@@ -350,7 +344,12 @@ fn observe_schema_exposes_the_filters() {
         .find(|tool| tool.name == "browser_v2_observe")
         .unwrap();
     let schema = serde_json::to_string(&tool.input_schema).unwrap();
-    for field in ["visible_only", "max_elements", "include_accessibility"] {
+    for field in [
+        "visible_only",
+        "max_elements",
+        "include_accessibility",
+        "max_text_chars",
+    ] {
         assert!(schema.contains(field), "schema is missing {field}");
     }
     // The old bare params struct must not sneak back in.

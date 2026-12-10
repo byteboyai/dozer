@@ -522,6 +522,11 @@ pub struct BrowserV2ObserveParams {
     /// only when the role/name list is not enough.
     #[serde(default)]
     pub include_accessibility: Option<bool>,
+    /// Cap on the page-text excerpt, in characters. Defaults to 8000; when the
+    /// page has more, `truncated` reports the page total so a larger value can
+    /// be asked for. 0 returns no text (structure only).
+    #[serde(default)]
+    pub max_text_chars: Option<u32>,
 }
 
 /// Navigate a v2 tab. The result means the engine accepted the navigation; the
@@ -545,6 +550,9 @@ pub struct BrowserV2NavigateParams {
 pub const OBSERVE_VISIBLE_ONLY: bool = true;
 pub const OBSERVE_MAX_ELEMENTS: u32 = 120;
 pub const OBSERVE_INCLUDE_ACCESSIBILITY: bool = false;
+/// Page-text excerpt an agent gets by default; the wire cap is 32 KB. The result
+/// says how much more there is (`truncated`), and `max_text_chars` asks for it.
+pub const OBSERVE_MAX_TEXT_CHARS: u32 = 8_000;
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -754,7 +762,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。默认只看可见元素、最多 120 个、不取 AX 树（visible_only=true / max_elements=120 / include_accessibility=false），被裁掉时 observation.truncated 会给出 total 与 returned；老客户端不传这些字段时行为不变。需要角色树时才设 include_accessibility=true，元素太多时调小 max_elements。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。"
+        description = "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。默认只看可见元素、最多 120 个、正文最多 8000 字、不取 AX 树（visible_only=true / max_elements=120 / max_text_chars=8000 / include_accessibility=false），被裁掉时 observation.truncated 会给出 total 与 returned（kind=text 时是正文，需要更多就调大 max_text_chars，只要结构就设 0）；老客户端不传这些字段时行为不变。需要角色树时才设 include_accessibility=true，元素太多时调小 max_elements。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。"
     )]
     pub async fn browser_v2_observe(
         &self,
@@ -780,6 +788,7 @@ impl DozerMcpServer {
                     p.include_accessibility
                         .unwrap_or(OBSERVE_INCLUDE_ACCESSIBILITY),
                 ),
+                max_text_chars: Some(p.max_text_chars.unwrap_or(OBSERVE_MAX_TEXT_CHARS)),
             },
             Some(target),
         )?;
