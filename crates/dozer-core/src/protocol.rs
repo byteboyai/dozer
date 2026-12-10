@@ -621,6 +621,11 @@ pub enum Reply {
     Hello {
         protocol: u32,
         product: String,
+        /// 守护进程**启动时**所在 `.app` 的发布版本(`Info.plist` 的 `CFBundleShortVersionString`)。
+        /// 换了 `.app` 后常驻的旧守护进程还在旧版本上跑,GUI 据此提示重启。不在 `.app` 里(开发构建)
+        /// 或旧守护进程没有这个字段时为 `None`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        release: Option<String>,
     },
     /// 应用宿主请求的应答。失败走通用的 `Error`。
     App {
@@ -969,11 +974,38 @@ mod tests {
         let reply = Reply::Hello {
             protocol: PROTOCOL_VERSION,
             product: "dozer".into(),
+            release: None,
         };
         let line = encode_line(&reply);
         assert!(line.contains("\"type\":\"hello\""), "{line}");
         assert!(line.contains("\"product\":\"dozer\""), "{line}");
         assert_eq!(decode_line::<Reply>(&line).unwrap(), reply);
+    }
+
+    /// 旧守护进程的 Hello 应答没有 `release`;新字段缺省时不上线,旧客户端照常解码。
+    #[test]
+    fn hello_release_is_additive_on_the_wire() {
+        let old = r#"{"type":"hello","protocol":2,"product":"dozer"}"#;
+        let Reply::Hello { release, .. } = decode_line::<Reply>(old).unwrap() else {
+            panic!("expected hello");
+        };
+        assert_eq!(release, None);
+
+        let without = Reply::Hello {
+            protocol: PROTOCOL_VERSION,
+            product: "dozer".into(),
+            release: None,
+        };
+        assert!(!encode_line(&without).contains("release"));
+
+        let with = Reply::Hello {
+            protocol: PROTOCOL_VERSION,
+            product: "dozer".into(),
+            release: Some("0.5.394".into()),
+        };
+        let line = encode_line(&with);
+        assert!(line.contains("\"release\":\"0.5.394\""), "{line}");
+        assert_eq!(decode_line::<Reply>(&line).unwrap(), with);
     }
 
     /// 新增变体不得改变既有变体的字节编码:每个既有变体各取一个

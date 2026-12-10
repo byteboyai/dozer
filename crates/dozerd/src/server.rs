@@ -522,6 +522,8 @@ pub async fn serve_with_startup(
     ide_bridge_enabled: bool,
     startup: Option<tokio::sync::watch::Sender<bool>>,
 ) -> Result<()> {
+    // 启动时就读并缓存所在 `.app` 的版本:之后包被替换了,握手仍要报"我是哪一版"。
+    let _ = crate::release::start_release();
     let Stores {
         registry,
         projects,
@@ -1114,10 +1116,9 @@ async fn handle_conn(
                         }
                         // 协议版本握手:回自己的版本与产品名。旧客户端不发
                         // Hello 也不影响——这只是一个普通请求分支。
-                        Request::Hello { protocol: _ } => Reply::Hello {
-                            protocol: dozer_core::protocol::PROTOCOL_VERSION,
-                            product: dozer_core::paths::product().name.to_string(),
-                        },
+                        Request::Hello { protocol: _ } => {
+                            crate::release::hello_reply(crate::release::start_release())
+                        }
                         Request::App { request } => match request {
                             // 订阅要接管本连接后续的推送，不能塞进 `apps.handle`(它是一问一答)。
                             // 在这里拦截：拿到接收者就登记，之后由下方 select! 分支持续写出。

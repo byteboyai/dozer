@@ -25,6 +25,7 @@ pub mod process_lock;
 pub mod process_runner;
 pub mod projects;
 pub mod registry;
+pub mod release;
 pub mod ring;
 pub mod server;
 mod server_handlers;

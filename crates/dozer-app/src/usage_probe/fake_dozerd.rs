@@ -56,6 +56,7 @@ impl FakeDozerd {
                     let hello = Reply::Hello {
                         protocol: dozer_core::protocol::PROTOCOL_VERSION,
                         product: dozer_core::paths::product().name.to_string(),
+                        release: None,
                     };
                     let _ = w.write_all(encode_line(&hello).as_bytes()).await;
                     continue;

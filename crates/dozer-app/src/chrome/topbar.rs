@@ -167,6 +167,31 @@ fn dozer_home_tab<'a>(
         .into()
 }
 
+/// GUI 与它连着的 `dozerd` 不是同一次发布。`daemon` 为 `None` = 它没报版本(比这个检查还旧)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReleaseSkew {
+    pub(crate) daemon: Option<String>,
+    pub(crate) app: String,
+}
+
+/// 比较 GUI 与 `dozerd` 的发布版本。`app` 为 `None`(GUI 不在 `.app` 里,即开发构建)时没有可比的
+/// 发布版本,一律不提示,免得 `cargo run` 时天天报警。
+pub(crate) fn release_skew(app: Option<&str>, daemon: Option<&str>) -> Option<ReleaseSkew> {
+    let app = app?;
+    (daemon != Some(app)).then(|| ReleaseSkew {
+        daemon: daemon.map(str::to_owned),
+        app: app.to_owned(),
+    })
+}
+
+/// 本进程启动时所在 `.app` 的发布版本,只读一次(包会在进程运行中被替换,之后再读就读到新包了)。
+fn app_release() -> Option<&'static str> {
+    static RELEASE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    RELEASE
+        .get_or_init(dozer_core::bundle::current_bundle_release)
+        .as_deref()
+}
+
 /// 顶栏 daemon 状态徽标的内容:`App.daemon_unavailable` 有值(dozerd 不可用这个**持久
 /// 状态**)才显示,返回 `(标签, 悬停详情)`。另有一种"在跑但过旧"(`outdated`,来自
 /// `Client::daemon_is_outdated`):旧 dozerd 下 `dozer-hook` 放弃上报,agent 状态/模型
@@ -175,10 +200,27 @@ fn dozer_home_tab<'a>(
 pub(crate) fn daemon_badge(
     unavailable: Option<&crate::app::DaemonUnavailable>,
     outdated: bool,
+    skew: Option<&ReleaseSkew>,
     locale: &str,
 ) -> Option<(String, String)> {
     use crate::app::DaemonUnavailable;
-    use crate::i18n::host_text;
+    use crate::i18n::{host_text, host_text_args};
+    if unavailable.is_none()
+        && !outdated
+        && let Some(skew) = skew
+    {
+        let unknown = host_text("topbar.daemon_release_unknown", "unknown", locale);
+        let daemon = skew.daemon.clone().unwrap_or(unknown);
+        return Some((
+            host_text("topbar.daemon_outdated", "Restart dozerd", locale),
+            host_text_args(
+                "topbar.daemon_release_skew_detail",
+                "dozerd is running release {daemon}, but this app is {app}. Newer features may not work until dozerd is restarted. Open Settings and restart dozerd (running sessions will end).",
+                locale,
+                &[("daemon", &daemon), ("app", &skew.app)],
+            ),
+        ));
+    }
     if unavailable.is_none() && outdated {
         return Some((
             host_text("topbar.daemon_outdated", "Restart dozerd", locale),
@@ -217,9 +259,11 @@ pub(crate) fn daemon_badge(
 fn daemon_badge_view(
     app: &App,
 ) -> Option<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>> {
+    let skew = release_skew(app_release(), app.client.daemon_release().as_deref());
     let (label, detail) = daemon_badge(
         app.daemon_unavailable.as_ref(),
         app.client.daemon_is_outdated(),
+        skew.as_ref(),
         app.locale.active_locale(),
     )?;
     let colors = byteui::theme::color::current();
@@ -919,21 +963,21 @@ fn project_tab_dot(ws: &Workspace) -> Option<Color> {
 mod tests {
     #[test]
     fn daemon_badge_hidden_when_daemon_is_available() {
-        assert_eq!(daemon_badge(None, false, "en"), None);
+        assert_eq!(daemon_badge(None, false, None, "en"), None);
     }
 
     #[test]
     fn daemon_badge_shows_label_and_detail_when_unavailable() {
         use crate::app::DaemonUnavailable;
         assert_eq!(
-            daemon_badge(Some(&DaemonUnavailable::Stopped), false, "zh-CN"),
+            daemon_badge(Some(&DaemonUnavailable::Stopped), false, None, "zh-CN"),
             Some((
                 "dozerd 不可用".to_string(),
                 "dozerd 已停止,部分功能不可用".to_string()
             ))
         );
         assert_eq!(
-            daemon_badge(Some(&DaemonUnavailable::Stopped), false, "en"),
+            daemon_badge(Some(&DaemonUnavailable::Stopped), false, None, "en"),
             Some((
                 "dozerd unavailable".to_string(),
                 "dozerd is stopped; some features are unavailable".to_string()
@@ -944,18 +988,91 @@ mod tests {
     #[test]
     fn daemon_badge_prompts_a_restart_when_the_daemon_is_outdated() {
         use crate::app::DaemonUnavailable;
-        let (label, detail) = daemon_badge(None, true, "zh-CN").expect("过旧要显示徽标");
+        let (label, detail) = daemon_badge(None, true, None, "zh-CN").expect("过旧要显示徽标");
         assert_eq!(label, "需重启 dozerd");
         assert!(detail.contains("重启"), "{detail}");
-        let (label, _) = daemon_badge(None, true, "en").unwrap();
+        let (label, _) = daemon_badge(None, true, None, "en").unwrap();
         assert_eq!(label, "Restart dozerd");
         // 不可用优先:同时过旧时仍说"不可用"。
         assert_eq!(
-            daemon_badge(Some(&DaemonUnavailable::Stopped), true, "en")
+            daemon_badge(Some(&DaemonUnavailable::Stopped), true, None, "en")
                 .unwrap()
                 .0,
             "dozerd unavailable"
         );
+    }
+
+    #[test]
+    fn a_daemon_from_another_release_is_flagged_only_when_both_releases_are_known_to_matter() {
+        let skew = |app: Option<&str>, daemon: Option<&str>| release_skew(app, daemon);
+        // 同一版:没问题。
+        assert_eq!(skew(Some("0.5.394"), Some("0.5.394")), None);
+        // 守护进程落后(或超前):提示。
+        assert_eq!(
+            skew(Some("0.5.394"), Some("0.5.391")),
+            Some(ReleaseSkew {
+                daemon: Some("0.5.391".into()),
+                app: "0.5.394".into()
+            })
+        );
+        // 守护进程没报版本(比这个功能还旧):提示,版本写"未知"。
+        assert_eq!(
+            skew(Some("0.5.394"), None),
+            Some(ReleaseSkew {
+                daemon: None,
+                app: "0.5.394".into()
+            })
+        );
+        // GUI 自己不在 .app 里(开发构建):没有可比的发布版本,不提示。
+        assert_eq!(skew(None, Some("0.5.391")), None);
+        assert_eq!(skew(None, None), None);
+    }
+
+    #[test]
+    fn daemon_badge_names_both_releases_when_the_daemon_is_behind() {
+        let skew = ReleaseSkew {
+            daemon: Some("0.5.391".into()),
+            app: "0.5.394".into(),
+        };
+        let (label, detail) = daemon_badge(None, false, Some(&skew), "en").expect("徽标");
+        assert_eq!(label, "Restart dozerd");
+        assert!(
+            detail.contains("0.5.391") && detail.contains("0.5.394"),
+            "{detail}"
+        );
+        let (label, detail) = daemon_badge(None, false, Some(&skew), "zh-CN").unwrap();
+        assert_eq!(label, "需重启 dozerd");
+        assert!(
+            detail.contains("0.5.391") && detail.contains("0.5.394"),
+            "{detail}"
+        );
+
+        // 没报版本时写"未知",不留空。
+        let unknown = ReleaseSkew {
+            daemon: None,
+            app: "0.5.394".into(),
+        };
+        let (_, detail) = daemon_badge(None, false, Some(&unknown), "en").unwrap();
+        assert!(
+            detail.contains("unknown") && detail.contains("0.5.394"),
+            "{detail}"
+        );
+        let (_, detail) = daemon_badge(None, false, Some(&unknown), "zh-CN").unwrap();
+        assert!(
+            detail.contains("未知") && detail.contains("0.5.394"),
+            "{detail}"
+        );
+
+        // 不可用优先于落后;"完全不认识 Hello 的旧守护进程"的老文案也优先于落后。
+        use crate::app::DaemonUnavailable;
+        assert_eq!(
+            daemon_badge(Some(&DaemonUnavailable::Stopped), false, Some(&skew), "en")
+                .unwrap()
+                .0,
+            "dozerd unavailable"
+        );
+        let (_, old_detail) = daemon_badge(None, true, Some(&skew), "en").unwrap();
+        assert!(old_detail.contains("older than this app"), "{old_detail}");
     }
 
     #[test]
@@ -966,6 +1083,7 @@ mod tests {
             daemon_badge(
                 Some(&DaemonUnavailable::StartupError("  ".into())),
                 false,
+                None,
                 "zh-CN"
             ),
             Some(("dozerd 不可用".to_string(), "无法连接到 dozerd".to_string()))
@@ -975,6 +1093,7 @@ mod tests {
             daemon_badge(
                 Some(&DaemonUnavailable::StartupError("io error".into())),
                 false,
+                None,
                 "zh-CN"
             ),
             Some(("dozerd 不可用".to_string(), "io error".to_string()))

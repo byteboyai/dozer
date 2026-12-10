@@ -295,6 +295,8 @@
   "topbar.create_project": "Create Project",
   "topbar.daemon_outdated": "Restart dozerd",
   "topbar.daemon_outdated_detail": "dozerd is older than this app, so agent status, model and activity are not updating. Open Settings and restart dozerd (running sessions will end).",
+  "topbar.daemon_release_skew_detail": "dozerd is running release {daemon}, but this app is {app}. Newer features may not work until dozerd is restarted. Open Settings and restart dozerd (running sessions will end).",
+  "topbar.daemon_release_unknown": "unknown",
   "topbar.daemon_stopped_detail": "dozerd is stopped; some features are unavailable",
   "topbar.daemon_unavailable": "dozerd unavailable",
   "topbar.daemon_unreachable_detail": "Cannot connect to dozerd",
