@@ -1,6 +1,6 @@
 # C4：清除站点数据的缺口——下次启动时删 scope 目录
 
-状态：**已实现，待真实窗口验收**（2026-12-10）。用户接受「整目录删除」的取舍后按此实现，分支 `feat/c4-pending-wipe`。
+状态：**已实现并通过真实窗口验收**（2026-12-10，0.5.393）。用户接受「整目录删除」的取舍后按此实现，分支 `feat/c4-pending-wipe`。
 
 实现时更正：scope 目录名实际是 `global` 与 `project-p<数字>`（`ProfileScope::storage_segment()`），不是下文写的 `p<数字>`；校验与测试按真实形状。实例锁没有 flock 语义，改为检查 Chromium 的 `profiles/SingletonLock` 符号链接指向的 pid 是否还活着。
 

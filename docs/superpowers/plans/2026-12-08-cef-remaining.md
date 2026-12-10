@@ -61,13 +61,10 @@ H4–H7 的逐项结果见[真实站点与接管清单](../reviews/2026-12-05-ce
 
 ## 收口后仍开着的
 
-- C4（A09）：bytehost 仍没有销毁 scope context 的接口（最新 tag `v0.4.34`），改用「登记 + 下次启动前删 scope 目录」，
-  方案与取舍见 [2026-12-10-cef-c4-pending-wipe.md](2026-12-10-cef-c4-pending-wipe.md)。**已实现并通过单测，待真实窗口验收**
-  （无 cookie 站点写 localStorage → 清除 → 重启 → 应为空；另一个项目的同站数据必须还在）。
 - C5（等崩溃再现；2026-12-09 查过系统崩溃报告目录，没有 Dozer 的新报告）。
 - Digger 的浏览历史三个方法目前是空实现，要不要做真实功能由 Digger 决定。
 
-已不再开着（2026-12-10）：后台项目里的 v2 导航写回该项目自己的页签状态（`9f2fdc1a`）已在双项目真实窗口验证通过（Dozer 项目在后台，另一会话把它的浏览器从 example.com 导航到 example.org，切回后页面停在 example.org）。
+已不再开着（2026-12-10）：C4（A09）改用「登记 + 下次启动前删 scope 目录」（0.5.393，方案与取舍见 [2026-12-10-cef-c4-pending-wipe.md](2026-12-10-cef-c4-pending-wipe.md)），已在真实窗口验收通过（`http://127.0.0.1:8765/` 写 localStorage，项目 A 清除并重启后为 `null`，项目 B 同站数据仍在；bytehost 仍没有销毁 context 的接口，有了就换掉这个办法）。另外 后台项目里的 v2 导航写回该项目自己的页签状态（`9f2fdc1a`）已在双项目真实窗口验证通过（Dozer 项目在后台，另一会话把它的浏览器从 example.com 导航到 example.org，切回后页面停在 example.org）。
 
 已不再开着（2026-12-09 晚）：运行中的 `dozerd` 已重启，带上了 0.5.391 的改动；Dozer 里星标加到本项目已由用户在真实界面验证通过；
 Digger 行为验收见[验收记录](../reviews/2026-11-16-dozer-cef-browser-use-acceptance.md)收口节末的「后续（2026-12-09 晚）」。
