@@ -2806,14 +2806,25 @@ impl Runner {
                 if requested {
                     let owner = dozer_panel_browser::WEB_OWNER;
                     match browser_native.clear_panel_scope(project) {
-                        Ok(()) => app.push_toast(
+                        Ok(receipt) => app.push_toast(
                             LOG,
                             crate::extensions::toast::Level::Success,
-                            dozer_model::LocalizedText::keyed(
-                                owner,
-                                "scope.clear_done",
-                                "Site data cleared for this scope.",
-                            ),
+                            match receipt {
+                                crate::browser_native::ClearReceipt::RestartCleanupQueued => {
+                                    dozer_model::LocalizedText::keyed(
+                                        owner,
+                                        "scope.clear_done_restart",
+                                        "Site data cleared for this scope. Leftovers of sites you have not visited since launch are removed the next time Dozer starts.",
+                                    )
+                                }
+                                crate::browser_native::ClearReceipt::RestartCleanupUnavailable => {
+                                    dozer_model::LocalizedText::keyed(
+                                        owner,
+                                        "scope.clear_done",
+                                        "Site data cleared for this scope.",
+                                    )
+                                }
+                            },
                         ),
                         Err(error) => app.push_toast(
                             LOG,

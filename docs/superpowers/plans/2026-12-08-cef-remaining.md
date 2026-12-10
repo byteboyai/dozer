@@ -61,7 +61,9 @@ H4–H7 的逐项结果见[真实站点与接管清单](../reviews/2026-12-05-ce
 
 ## 收口后仍开着的
 
-- C4（A09，需 bytehost 接口；bytehost 最新 tag 仍是 `v0.4.34`）。
+- C4（A09）：bytehost 仍没有销毁 scope context 的接口（最新 tag `v0.4.34`），改用「登记 + 下次启动前删 scope 目录」，
+  方案与取舍见 [2026-12-10-cef-c4-pending-wipe.md](2026-12-10-cef-c4-pending-wipe.md)。**已实现并通过单测，待真实窗口验收**
+  （无 cookie 站点写 localStorage → 清除 → 重启 → 应为空；另一个项目的同站数据必须还在）。
 - C5（等崩溃再现；2026-12-09 查过系统崩溃报告目录，没有 Dozer 的新报告）。
 - Digger 的浏览历史三个方法目前是空实现，要不要做真实功能由 Digger 决定。
 
