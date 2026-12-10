@@ -718,7 +718,7 @@ impl DozerMcpServer {
     }
 
     #[tool(
-        description = "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active。"
+        description = "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active；另有 project（id/name/path）说明这些 target 属于哪个项目，可用来核对自己操作的是不是预期的项目。"
     )]
     pub async fn browser_v2_targets(&self) -> Result<CallToolResult, McpError> {
         let (project_id, _) = self
@@ -735,10 +735,22 @@ impl DozerMcpServer {
             .run_browser_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        Ok(CallToolResult::structured(
-            serde_json::to_value(result)
-                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
-        ))
+        let mut value = serde_json::to_value(result)
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        // The listing says which project these targets belong to, so an agent
+        // can check it is driving the project it thinks it is. A project the
+        // daemon no longer lists is simply left out.
+        let projects = self.client.list_projects().await.unwrap_or_default();
+        if let (Some(p), Some(map)) = (
+            projects.iter().find(|p| p.id == project_id),
+            value.as_object_mut(),
+        ) {
+            map.insert(
+                "project".into(),
+                json!({"id": p.id, "name": p.name, "path": p.path}),
+            );
+        }
+        Ok(CallToolResult::structured(value))
     }
 
     #[tool(
