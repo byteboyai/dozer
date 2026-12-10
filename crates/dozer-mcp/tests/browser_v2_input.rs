@@ -642,6 +642,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
             visible_only: None,
             max_elements: None,
             include_accessibility: None,
+            max_text_chars: None,
         }))
         .await
         .expect_err("observe must reject a half target pair");

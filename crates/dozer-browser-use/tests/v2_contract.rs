@@ -801,14 +801,20 @@ fn observe_filters_are_additive_and_absent_by_default() {
         visible_only,
         max_elements,
         include_accessibility,
+        max_text_chars,
         ..
     } = &request.action
     else {
         panic!("expected observe");
     };
     assert_eq!(
-        (*visible_only, *max_elements, *include_accessibility),
-        (None, None, None)
+        (
+            *visible_only,
+            *max_elements,
+            *include_accessibility,
+            *max_text_chars
+        ),
+        (None, None, None, None)
     );
     // The historical shape is unchanged: the new fields are skipped when unset.
     let encoded = serde_json::to_value(&request).unwrap();

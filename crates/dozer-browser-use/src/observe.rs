@@ -61,6 +61,7 @@ pub const MAIN_FRAME_ID: &str = "main";
 pub struct ObservePolicy {
     pub visible_only: bool,
     pub max_elements: Option<u32>,
+    pub max_text_chars: Option<u32>,
 }
 
 impl Default for ObservePolicy {
@@ -68,6 +69,7 @@ impl Default for ObservePolicy {
         Self {
             visible_only: false,
             max_elements: None,
+            max_text_chars: None,
         }
     }
 }
@@ -81,10 +83,12 @@ impl ObservePolicy {
             ActionV2::Observe {
                 visible_only,
                 max_elements,
+                max_text_chars,
                 ..
             } => Self {
                 visible_only: visible_only.unwrap_or(false),
                 max_elements: *max_elements,
+                max_text_chars: *max_text_chars,
             },
             _ => Self::default(),
         }
@@ -121,8 +125,15 @@ pub fn observation_script_with(
     policy: ObservePolicy,
 ) -> String {
     let limits = limits.clamped();
+    // The page returns at most what the caller will keep: no point shipping 32 KB
+    // of text across the wire to drop it in the decoder.
+    let chars = policy
+        .max_text_chars
+        .map_or(limits.observation_chars, |cap| {
+            limits.observation_chars.min((cap as usize).max(1))
+        });
     let args = serde_json::json!({
-        "observation_chars": limits.observation_chars,
+        "observation_chars": chars,
         "observation_elements": limits.observation_elements,
         "visible_only": policy.visible_only,
     });
@@ -280,7 +291,21 @@ pub fn decode_observation_with(
 
     let mut truncated = Vec::new();
     let total_chars = page.text_total.max(page.text.chars().count());
-    let text: String = page.text.chars().take(limits.observation_chars).collect();
+    // `max_text_chars` can only lower the wire cap, like `max_elements`.
+    let text_cap = policy
+        .max_text_chars
+        .map_or(limits.observation_chars, |cap| {
+            limits.observation_chars.min(cap as usize)
+        });
+    let text_reason = if policy
+        .max_text_chars
+        .is_some_and(|cap| (cap as usize) < limits.observation_chars)
+    {
+        "max_text_chars"
+    } else {
+        "observation_chars"
+    };
+    let text: String = page.text.chars().take(text_cap).collect();
     let returned_chars = text.chars().count();
     let text_truncated = total_chars > returned_chars;
     if text_truncated {
@@ -288,7 +313,7 @@ pub fn decode_observation_with(
             kind: "text".into(),
             total: total_chars,
             returned: returned_chars,
-            reason: "observation_chars".into(),
+            reason: text_reason.into(),
         });
     }
 
@@ -537,6 +562,86 @@ mod tests {
     }
 
     #[test]
+    fn max_text_chars_lowers_the_excerpt_and_says_why() {
+        let mut page = payload();
+        page["text"] = serde_json::json!("abcdefghijklmnopqrstuvwxyz");
+        page["text_total"] = serde_json::json!(26);
+        let policy = ObservePolicy {
+            max_text_chars: Some(10),
+            ..ObservePolicy::default()
+        };
+        let observation =
+            decode_observation_with(&page.to_string(), &seed(), LimitsV2::default(), policy)
+                .unwrap();
+        let text = observation.text.expect("text excerpt");
+        assert_eq!(text.text, "abcdefghij");
+        assert_eq!((text.returned_chars, text.total_chars), (10, 26));
+        assert!(text.truncated);
+        let record = observation
+            .truncated
+            .iter()
+            .find(|record| record.kind == "text")
+            .expect("text truncation");
+        assert_eq!((record.total, record.returned), (26, 10));
+        assert_eq!(record.reason, "max_text_chars");
+
+        // Without the option the wire cap still applies, with its old reason.
+        let limits = LimitsV2 {
+            observation_chars: 5,
+            ..LimitsV2::default()
+        };
+        let observation =
+            decode_observation_with(&page.to_string(), &seed(), limits, ObservePolicy::default())
+                .unwrap();
+        let record = observation
+            .truncated
+            .iter()
+            .find(|record| record.kind == "text")
+            .unwrap();
+        assert_eq!(record.reason, "observation_chars");
+    }
+
+    #[test]
+    fn max_text_chars_cannot_raise_the_wire_cap() {
+        let mut page = payload();
+        page["text"] = serde_json::json!("abcdefghij");
+        page["text_total"] = serde_json::json!(10);
+        let limits = LimitsV2 {
+            observation_chars: 4,
+            ..LimitsV2::default()
+        };
+        let policy = ObservePolicy {
+            max_text_chars: Some(1000),
+            ..ObservePolicy::default()
+        };
+        let observation =
+            decode_observation_with(&page.to_string(), &seed(), limits, policy).unwrap();
+        assert_eq!(observation.text.unwrap().returned_chars, 4);
+        assert_eq!(
+            observation
+                .truncated
+                .iter()
+                .find(|record| record.kind == "text")
+                .unwrap()
+                .reason,
+            "observation_chars"
+        );
+    }
+
+    #[test]
+    fn the_page_script_is_asked_for_no_more_text_than_the_policy_allows() {
+        let policy = ObservePolicy {
+            max_text_chars: Some(300),
+            ..ObservePolicy::default()
+        };
+        let script = observation_script_with(LimitsV2::default(), "snapshot-1", policy);
+        assert!(script.contains("\"observation_chars\":300"), "{script}");
+        let script =
+            observation_script_with(LimitsV2::default(), "snapshot-1", ObservePolicy::default());
+        assert!(script.contains("\"observation_chars\":32768"));
+    }
+
+    #[test]
     fn visible_only_and_max_elements_bound_the_listing() {
         let mut page = payload();
         let elements: Vec<serde_json::Value> = (0..200)
@@ -560,6 +665,7 @@ mod tests {
         let policy = ObservePolicy {
             visible_only: true,
             max_elements: Some(50),
+            max_text_chars: None,
         };
         let observation =
             decode_observation_with(&page.to_string(), &seed(), LimitsV2::default(), policy)
@@ -579,6 +685,7 @@ mod tests {
         let policy = ObservePolicy {
             visible_only: true,
             max_elements: None,
+            max_text_chars: None,
         };
         let observation =
             decode_observation_with(&page.to_string(), &seed(), LimitsV2::default(), policy)
@@ -636,6 +743,7 @@ mod tests {
         let policy = ObservePolicy {
             visible_only: true,
             max_elements: Some(10),
+            max_text_chars: None,
         };
         let script = observation_script_with(LimitsV2::default(), "snapshot-8", policy);
         assert!(script.contains("\"visible_only\":true"), "{script}");
@@ -653,10 +761,12 @@ mod tests {
             visible_only: Some(true),
             max_elements: Some(40),
             include_accessibility: Some(false),
+            max_text_chars: Some(2000),
         };
         let policy = ObservePolicy::from_action(&action);
         assert!(policy.visible_only);
         assert_eq!(policy.max_elements, Some(40));
+        assert_eq!(policy.max_text_chars, Some(2000));
         assert!(!include_accessibility(&action));
 
         // Absent fields keep the historical behaviour; other actions too.
@@ -667,6 +777,7 @@ mod tests {
             visible_only: None,
             max_elements: None,
             include_accessibility: None,
+            max_text_chars: None,
         };
         assert_eq!(
             ObservePolicy::from_action(&legacy),

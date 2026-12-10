@@ -405,6 +405,11 @@ pub enum ActionV2 {
         /// keeps older clients byte-identical.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         include_accessibility: Option<bool>,
+        /// Cap on the page-text excerpt, in characters. It can only lower the
+        /// wire cap (`OBSERVATION_CHARS`); the shortfall is reported through
+        /// `truncated`. Absent keeps the historical full excerpt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_text_chars: Option<u32>,
     },
     FrameList,
     Click {
