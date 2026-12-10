@@ -1648,7 +1648,7 @@
   },
   {
     "name": "browser_v2_targets",
-    "description": "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active。",
+    "description": "原生 v2 tab/target 列表（BrowserResultV2.tabs）：stable tab id、target ref、URL/标题/active；另有 project（id/name/path）说明这些 target 属于哪个项目，可用来核对自己操作的是不是预期的项目。",
     "inputSchema": {
       "properties": {},
       "type": "object"
