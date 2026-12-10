@@ -8,7 +8,7 @@
 pub const BROWSER_PLAYBOOK: &str = "\
 浏览器操作指引（Dozer 内嵌浏览器，browser_v2_* 是首选；browser_use 仅兼容旧调用）：
 1. 浏览器是用户屏幕上的面板。当前项目与浏览器面板不在屏幕上时，先请用户打开，不要反复调用。
-2. 顺序：browser_v2_targets（拿 target，并用返回的 project 核对归属是不是你要操作的项目）→ browser_v2_observe（默认只看可见元素、最多 120 个、正文最多 8000 字；元素多时调小 max_elements，正文被截断时 truncated 会给出总字数，需要再调大 max_text_chars）→ 操作 → browser_v2_wait（等 document_ready / element_visible 等）→ 再 observe 或截图确认。导航用 browser_v2_navigate，它会真的下发到引擎；面板不在屏幕上时页面在后台渲染。
+2. 顺序：browser_v2_targets（拿 target，并用返回的 project 核对归属是不是你要操作的项目）→ browser_v2_observe（默认只看可见元素、最多 120 个、正文最多 8000 字；元素多时调小 max_elements，正文被截断时 truncated 会给出总字数，需要再调大 max_text_chars，最多 32768，更长的内容滚动后再 observe）→ 操作 → browser_v2_wait（等 document_ready / element_visible 等）→ 再 observe 或截图确认。导航用 browser_v2_navigate，它会真的下发到引擎；面板不在屏幕上时页面在后台渲染。
 3. 定位元素优先用 element（上一两次 observe 返回的 ref，重新 observe 后旧 ref 失效），其次 role+name、label、locator_text。名称匹配会忽略首尾空白与连续空白，但区分大小写；exact=true 要求整名相等。
 4. element_not_found 表示页面里没有这个元素，不是标签坏了：看 message 里 closest 列出的候选名，改定位方式；不要原样重试。ambiguous_target 表示命中多个，先 observe 拿到具体元素 ref 再点。
 5. user_interrupted 表示用户正在操作这个页面：先 observe 看当前状态，不要抢输入。

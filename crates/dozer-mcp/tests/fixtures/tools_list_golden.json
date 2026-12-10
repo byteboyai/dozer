@@ -1048,7 +1048,7 @@
   },
   {
     "name": "browser_v2_observe",
-    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。默认只看可见元素、最多 120 个、正文最多 8000 字、不取 AX 树（visible_only=true / max_elements=120 / max_text_chars=8000 / include_accessibility=false），被裁掉时 observation.truncated 会给出 total 与 returned（kind=text 时是正文，需要更多就调大 max_text_chars，只要结构就设 0）；老客户端不传这些字段时行为不变。需要角色树时才设 include_accessibility=true，元素太多时调小 max_elements。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。",
+    "description": "原生 v2 观察（BrowserRequestV2/BrowserResultV2）：返回 status/operation_id/target/document_id/observation/accessibility。可传 browser_v2_targets 的 target；省略时使用当前 active tab。默认只看可见元素、最多 120 个、正文最多 8000 字、不取 AX 树（visible_only=true / max_elements=120 / max_text_chars=8000 / include_accessibility=false），被裁掉时 observation.truncated 会给出 total 与 returned（kind=text 时是正文，需要更多就调大 max_text_chars，最多 32768；超过的部分要滚动页面后再 observe；只要结构就设 0）；老客户端不传这些字段时行为不变。需要角色树时才设 include_accessibility=true，元素太多时调小 max_elements。同源 iframe 内的元素带 frame_id != main 的 ref，可直接用于输入工具的 element 参数（frame 重载后旧 ref 为 stale_element）；跨源 frame 内容见 browser_v2_frames。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1082,7 +1082,7 @@
         },
         "max_text_chars": {
           "default": null,
-          "description": "Cap on the page-text excerpt, in characters. Defaults to 8000; when the\npage has more, `truncated` reports the page total so a larger value can\nbe asked for. 0 returns no text (structure only).",
+          "description": "Cap on the page-text excerpt, in characters. Defaults to 8000; when the\npage has more, `truncated` reports the page total so a larger value can\nbe asked for, up to 32768 (the wire cap; beyond it `truncated` says\n`observation_chars`). 0 returns no text (structure only).",
           "format": "uint32",
           "minimum": 0,
           "type": [
