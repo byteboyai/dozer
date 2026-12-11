@@ -6,7 +6,7 @@
 //! capture itself: producing real pixels needs the `cef-browser` build.
 
 use base64::Engine as _;
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_core::browser_use::v2::{
     BrowserErrorV2, BrowserRequestV2, BrowserResultV2, CAPTURE_TIMEOUT_MS, CaptureFormatV2,
     CaptureKindV2, CaptureV2, ErrorClassV2, OperationStateV2, READ_TIMEOUT_MS, SCHEMA_VERSION,
@@ -204,7 +204,15 @@ async fn session_for(client: &Client) -> (i64, DozerMcpServer) {
     let path = project_dir.path().to_str().unwrap().to_owned();
     let project = client.open_project(&path).await.unwrap().unwrap();
     let session = client
-        .create("capture test", "/bin/cat", &[], &path, 80, 24, project.id)
+        .create(&NewSession {
+            name: "capture test",
+            command: "/bin/cat",
+            args: &[],
+            cwd: &path,
+            cols: 80,
+            rows: 24,
+            project_id: project.id,
+        })
         .await
         .unwrap();
     // The tempdir must outlive the project row it points at.

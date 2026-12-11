@@ -1,4 +1,4 @@
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_core::protocol::PreviewContext;
 use dozer_mcp::server::{DozerMcpServer, NoParams};
 use rmcp::handler::server::wrapper::Parameters;
@@ -86,15 +86,15 @@ async fn get_preview_context_returns_pushed_value_for_resolved_project() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock.clone());
     let session = client
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "cat".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "cat".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
 
@@ -123,15 +123,15 @@ async fn get_preview_context_no_active_preview_returns_none() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock.clone());
     let session = client
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "cat".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "cat".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
 
@@ -147,15 +147,15 @@ async fn tool_json_payload_reports_no_active_preview() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock.clone());
     let session = client
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "cat".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "cat".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
 
@@ -186,15 +186,15 @@ async fn tool_json_payload_carries_context_fields_and_timestamp() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock.clone());
     let session = client
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "cat".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "cat".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
     client

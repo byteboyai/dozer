@@ -8,7 +8,7 @@
 //! agent copies `elements[].element` from `browser_v2_observe` and must not be
 //! silently retargeted to whichever tab happens to be active.
 
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_core::browser_use::v2::{
     ActionV2, BrowserRequestV2, BrowserResultV2, ElementRefV2, LocatorV2, OperationStateV2,
     SCHEMA_VERSION, TargetRef,
@@ -139,7 +139,15 @@ async fn session_for(client: &Client) -> (i64, DozerMcpServer, tempfile::TempDir
     let path = project_dir.path().to_str().unwrap().to_owned();
     let project = client.open_project(&path).await.unwrap().unwrap();
     let session = client
-        .create("locator test", "/bin/cat", &[], &path, 80, 24, project.id)
+        .create(&NewSession {
+            name: "locator test",
+            command: "/bin/cat",
+            args: &[],
+            cwd: &path,
+            cols: 80,
+            rows: 24,
+            project_id: project.id,
+        })
         .await
         .unwrap();
     let server = DozerMcpServer::new(client.clone(), session.id.clone());

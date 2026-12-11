@@ -1,4 +1,4 @@
-use dozer_client::Client;
+use dozer_client::{Client, PreciseEditRequest};
 use dozer_core::protocol::MutationOutcome;
 use std::sync::Arc;
 
@@ -87,19 +87,19 @@ async fn locate_then_apply_then_conflict_on_reapply() {
     let m = &matches[0];
 
     let outcome = client
-        .apply_precise_edit(
-            project.id,
-            "a.txt",
-            m.start_line,
-            m.start_col,
-            m.end_line,
-            m.end_col,
-            "line two",
-            "replaced line",
-            "把第二行替换掉",
-            "claude",
-            "sess-1",
-        )
+        .apply_precise_edit(&PreciseEditRequest {
+            project_id: project.id,
+            path: "a.txt",
+            start_line: m.start_line,
+            start_col: m.start_col,
+            end_line: m.end_line,
+            end_col: m.end_col,
+            expected_text: "line two",
+            new_text: "replaced line",
+            summary: "把第二行替换掉",
+            actor: "claude",
+            session_id: "sess-1",
+        })
         .await
         .unwrap();
     assert!(matches!(outcome, MutationOutcome::Applied { .. }));
@@ -107,19 +107,19 @@ async fn locate_then_apply_then_conflict_on_reapply() {
     // 用刚才(已经过期的)坐标+旧内容再打一次,应该产生 Conflict,并且不会
     // 真的再改一次盘。
     let stale_outcome = client
-        .apply_precise_edit(
-            project.id,
-            "a.txt",
-            m.start_line,
-            m.start_col,
-            m.end_line,
-            m.end_col,
-            "line two",
-            "should not apply",
-            "重复调用",
-            "claude",
-            "sess-1",
-        )
+        .apply_precise_edit(&PreciseEditRequest {
+            project_id: project.id,
+            path: "a.txt",
+            start_line: m.start_line,
+            start_col: m.start_col,
+            end_line: m.end_line,
+            end_col: m.end_col,
+            expected_text: "line two",
+            new_text: "should not apply",
+            summary: "重复调用",
+            actor: "claude",
+            session_id: "sess-1",
+        })
         .await
         .unwrap();
     assert!(matches!(stale_outcome, MutationOutcome::Conflict { .. }));

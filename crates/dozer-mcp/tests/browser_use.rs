@@ -1,4 +1,4 @@
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_core::browser_use::{BrowserAction, BrowserOutcome};
 use dozer_mcp::server::{BrowserUseParams, DozerMcpServer};
 use rmcp::handler::server::wrapper::Parameters;
@@ -92,15 +92,15 @@ async fn browser_tool_routes_to_own_project_and_waits_for_gui_completion() {
         .unwrap()
         .unwrap();
     let session = client
-        .create(
-            "browser test",
-            "/bin/cat",
-            &[],
-            project_dir.path().to_str().unwrap(),
-            80,
-            24,
-            project.id,
-        )
+        .create(&NewSession {
+            name: "browser test",
+            command: "/bin/cat",
+            args: &[],
+            cwd: project_dir.path().to_str().unwrap(),
+            cols: 80,
+            rows: 24,
+            project_id: project.id,
+        })
         .await
         .unwrap();
     let server = DozerMcpServer::new(client.clone(), session.id.clone());

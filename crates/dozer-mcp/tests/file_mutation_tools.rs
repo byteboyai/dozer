@@ -1,4 +1,4 @@
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_mcp::server::{ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams};
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -72,15 +72,15 @@ async fn start_daemon() -> (
 async fn session_for_project(sock: &std::path::Path, project_id: i64) -> String {
     let client = Client::new(sock.to_path_buf());
     let session = client
-        .create(
-            "fm-test",
-            "/bin/sh",
-            &["-c".into(), "cat".into()],
-            "/tmp",
-            80,
-            24,
+        .create(&NewSession {
+            name: "fm-test",
+            command: "/bin/sh",
+            args: &["-c".into(), "cat".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
             project_id,
-        )
+        })
         .await
         .expect("建会话");
     session.id

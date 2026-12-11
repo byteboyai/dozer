@@ -28,9 +28,20 @@ impl SessionService for Client {
             agent,
         } = spec;
         Box::pin(async move {
-            self.create_for_agent(&name, &command, &args, &cwd, cols, rows, project_id, agent)
-                .await
-                .map_err(into_service_error)
+            self.create_for_agent(
+                &NewSession {
+                    name: &name,
+                    command: &command,
+                    args: &args,
+                    cwd: &cwd,
+                    cols,
+                    rows,
+                    project_id,
+                },
+                agent,
+            )
+            .await
+            .map_err(into_service_error)
         })
     }
 
@@ -1062,17 +1073,19 @@ impl EditHistoryService for Client {
             } = edit;
             Client::apply_precise_edit(
                 self,
-                project_id,
-                &path,
-                start_line,
-                start_col,
-                end_line,
-                end_col,
-                &expected_text,
-                &new_text,
-                &summary,
-                &actor,
-                &session_id,
+                &PreciseEditRequest {
+                    project_id,
+                    path: &path,
+                    start_line,
+                    start_col,
+                    end_line,
+                    end_col,
+                    expected_text: &expected_text,
+                    new_text: &new_text,
+                    summary: &summary,
+                    actor: &actor,
+                    session_id: &session_id,
+                },
             )
             .await
             .map_err(into_service_error)

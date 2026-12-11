@@ -1,4 +1,4 @@
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_core::protocol::SummaryStatus;
 use dozer_mcp::server::{DozerMcpServer, SubmitSessionSummaryParams};
 use rmcp::handler::server::wrapper::Parameters;
@@ -86,15 +86,15 @@ async fn submit_session_summary_records_to_dozerd() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock.clone());
     let session = client
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "sleep 5".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "sleep 5".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
 
@@ -122,15 +122,15 @@ async fn submit_session_summary_truncates_oversized_fields() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock.clone());
     let session = client
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "sleep 5".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "sleep 5".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
 
