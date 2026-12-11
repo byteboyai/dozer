@@ -485,8 +485,6 @@ pub enum Message {
     /// T13:后台轮询取回的待处理预览命令(project_id, 命令列表)。处理后逐条
     /// 回报终态给 dozerd。
     PreviewCommandsFetched(i64, Vec<dozer_core::protocol::PreviewCommand>),
-    BrowserCommandsFetched(i64, Vec<dozer_core::browser_use::BrowserCommand>),
-    BrowserCommandCompleted(dozer_core::browser_use::BrowserOutcome),
     BrowserV2RequestsFetched(i64, Vec<dozer_core::browser_use::v2::BrowserRequestV2>),
     #[cfg(feature = "cef-browser")]
     BrowserV2ResultReady(Box<dozer_core::browser_use::v2::BrowserResultV2>),

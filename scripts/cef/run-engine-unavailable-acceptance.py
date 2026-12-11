@@ -4,11 +4,11 @@
 Copies a DOZER_CEF=1 bundle, deletes its CEF Framework, launches it with an isolated
 DOZER_STATE_DIR / HOME and --use-mock-keychain, and asserts:
   1. no crash, a readable "CEF 初始化失败 ... framework is missing" log line (unavailable state);
-  2. MCP browser_v2_targets answers (no target) while unavailable instead of hanging;
+  2. MCP browser_targets answers (no target) while unavailable instead of hanging;
   3. a retry while the framework is STILL missing fails again, once (no runtime built);
   4. after restoring the framework, one retry recovers: "CEF 初始化成功" + "CEF target created";
   5. a second retry request after recovery is a no-op (exactly the retries we asked for);
-  6. browser_v2_targets lists a target after recovery; graceful quit leaves no residue.
+  6. browser_targets lists a target after recovery; graceful quit leaves no residue.
 
 The retry is triggered through DOZER_CEF_AUTOTEST_RETRY_FILE (the panel's Retry button
 sends the same `retry_engine` call; synthetic clicks cannot reach iced widgets). What the
@@ -98,13 +98,13 @@ def main():
             if session:
                 run.mcp = h.Mcp(copy, run.state, run.home, session)
         if run.mcp is not None:
-            out = run.mcp.tool("browser_v2_targets", {}, 30)
+            out = run.mcp.tool("browser_targets", {}, 30)
             body = json.dumps(out.get("structured") or out, ensure_ascii=False)
             mcp_ok = "_rpc_error" not in out
-            check("browser_v2_targets answers while unavailable", mcp_ok, body[:300])
+            check("browser_targets answers while unavailable", mcp_ok, body[:300])
             check("no target is listed while unavailable", "target-" not in body and '"target_id"' not in body, body[:300])
         else:
-            check("browser_v2_targets answers while unavailable", False, "could not open an MCP session")
+            check("browser_targets answers while unavailable", False, "could not open an MCP session")
 
         # Retry while the framework is still missing: fails again, exactly one more attempt.
         retry_file.write_text("1")
@@ -131,9 +131,9 @@ def main():
               f"retry={count(text, 'CEF 引擎重试')} requested={count(text, 'CEF autotest: retry requested')}")
 
         if run.mcp is not None:
-            out = run.mcp.tool("browser_v2_targets", {}, 30)
+            out = run.mcp.tool("browser_targets", {}, 30)
             body = json.dumps(out.get("structured") or out, ensure_ascii=False)
-            check("browser_v2_targets lists a target after recovery", '"target' in body and not out.get("is_error"), body[:400])
+            check("browser_targets lists a target after recovery", '"target' in body and not out.get("is_error"), body[:400])
         exit_ms = run.quit_graceful(quit_tool)
         check("graceful quit", exit_ms is not None, str(exit_ms))
         time.sleep(2)

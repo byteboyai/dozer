@@ -10,6 +10,19 @@ fn strips_the_instance_from_a_v2_target_ref() {
     assert_eq!(target_suffix(""), "");
 }
 
+/// The v2 tab actions take `tab-<n>`, and nothing else may index a live panel
+/// tab: a forged or stale id must not close a neighbour.
+#[test]
+fn a_v2_tab_id_is_only_tab_dash_a_number() {
+    assert_eq!(panel_tab_id("tab-1"), Some(1));
+    assert_eq!(panel_tab_id("tab-42"), Some(42));
+    assert_eq!(panel_tab_id("tab-"), None);
+    assert_eq!(panel_tab_id("tab-x"), None);
+    assert_eq!(panel_tab_id("42"), None);
+    assert_eq!(panel_tab_id("tab-1 "), None);
+    assert_eq!(panel_tab_id(""), None);
+}
+
 fn fake_exe(root: &std::path::Path) -> PathBuf {
     let macos = root.join("Contents/MacOS");
     std::fs::create_dir_all(&macos).unwrap();
@@ -744,7 +757,7 @@ fn commands_during_a_pending_dialog_fail_within_budget() {
         message.contains("dialog-1") && message.contains("alert"),
         "{message}"
     );
-    assert!(message.contains("browser_v2_dialog"), "{message}");
+    assert!(message.contains("browser_dialog"), "{message}");
     assert!(
         !message.contains("page text that must not be echoed"),
         "the dialog's own text is page content"

@@ -1,4 +1,4 @@
-//! Conditional wait (`browser_v2_wait`): the pure half.
+//! Conditional wait (`browser_wait`): the pure half.
 //!
 //! A wait is a read. The host polls the page on a timer; every tick re-queries
 //! the locator from scratch (never a remembered node), so a DOM that was

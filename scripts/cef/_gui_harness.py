@@ -23,6 +23,8 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import _legacy_browser as legacy_browser
+
 REPO = Path(__file__).resolve().parents[2]
 
 _libc = ctypes.CDLL(None)
@@ -364,7 +366,7 @@ class Run:
     def legacy_ready(mcp, timeout=60):
         deadline = time.time() + timeout
         while time.time() < deadline:
-            out = mcp.tool("browser_use", {"action": {"kind": "list_tabs"}}, 8).get("structured") or {}
+            out = legacy_browser.browser_use(mcp, {"action": {"kind": "list_tabs"}}, 8).get("structured") or {}
             if out.get("tabs"):
                 return True
             time.sleep(0.5)
@@ -385,14 +387,22 @@ class Run:
         return json.loads(buf.split(b"\n")[0])
 
     def tool(self, name, args=None, timeout=60):
+        # `browser_use` is gone from the product; the harness keeps its call shape
+        # and runs it on the v2 tools (see `_legacy_browser`).
+        if name == "browser_use":
+            return legacy_browser.browser_use(self.mcp, args, timeout).get("structured") or {}
         return (self.mcp.tool(name, args, timeout).get("structured") or {})
 
     def navigate_and_wait(self, tab_id, url, marker, timeout=45):
         """Navigate and poll observe until the page text carries ``marker``."""
-        self.mcp.tool("browser_use", {"tab_id": tab_id, "action": {"kind": "navigate", "url": url}}, 60)
+        legacy_browser.browser_use(
+            self.mcp, {"tab_id": tab_id, "action": {"kind": "navigate", "url": url}}, 60
+        )
         deadline = time.time() + timeout
         while time.time() < deadline:
-            out = self.mcp.tool("browser_use", {"tab_id": tab_id, "action": {"kind": "observe"}}, 15)
+            out = legacy_browser.browser_use(
+                self.mcp, {"tab_id": tab_id, "action": {"kind": "observe"}}, 15
+            )
             if marker in json.dumps(out.get("structured") or {}, ensure_ascii=False):
                 return True
             time.sleep(0.15)
@@ -405,10 +415,14 @@ class Run:
         tab_id = out.get("tab_id")
         if tab_id is None:
             return None
-        self.mcp.tool("browser_use", {"tab_id": tab_id, "action": {"kind": "select_tab"}}, 15)
+        legacy_browser.browser_use(
+            self.mcp, {"tab_id": tab_id, "action": {"kind": "select_tab"}}, 15
+        )
         deadline = time.time() + timeout
         while time.time() < deadline:
-            seen = self.mcp.tool("browser_use", {"tab_id": tab_id, "action": {"kind": "observe"}}, 15)
+            seen = legacy_browser.browser_use(
+                self.mcp, {"tab_id": tab_id, "action": {"kind": "observe"}}, 15
+            )
             if marker in json.dumps(seen.get("structured") or {}, ensure_ascii=False):
                 return tab_id
             time.sleep(0.15)

@@ -1172,67 +1172,8 @@ impl BrowserResultV2 {
             downloads: None,
             frames: None,
             error: Some(error),
-            finished_at_ms: Some(crate::legacy::now_ms()),
+            finished_at_ms: Some(crate::now_ms()),
         }
-    }
-}
-
-/// Why a legacy request cannot be safely converted to v2.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MigrationError {
-    /// The legacy action has no explicit target/document; it must be re-issued
-    /// with a v2 target and snapshot ref.
-    MissingTarget,
-    /// Synthetic DOM `click()`/value writes are not engine input. Converting
-    /// them silently would change semantics and could double-submit.
-    SyntheticDomNotConvertible,
-    /// The legacy action has no v2 equivalent at all.
-    NoEquivalent,
-}
-
-impl std::fmt::Display for MigrationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::MissingTarget => {
-                "legacy request has no explicit v2 target; re-observe and re-issue"
-            }
-            Self::SyntheticDomNotConvertible => {
-                "legacy synthetic DOM action cannot be converted to engine input"
-            }
-            Self::NoEquivalent => "legacy action has no v2 equivalent",
-        })
-    }
-}
-
-/// Convert only the parts of the legacy wire that are semantically identical.
-/// Anything touching page input or implicit targets returns a migration error.
-pub fn migrate_legacy(
-    action: &crate::legacy::BrowserAction,
-    tab_id: Option<usize>,
-) -> Result<ActionV2, MigrationError> {
-    use crate::legacy::BrowserAction as L;
-    let tab = || {
-        tab_id
-            .map(|id| format!("tab-{id}"))
-            .ok_or(MigrationError::MissingTarget)
-    };
-    match action {
-        L::ListTabs => Ok(ActionV2::TabList),
-        L::OpenTab { url } => Ok(ActionV2::TabNew { url: url.clone() }),
-        L::SelectTab => Ok(ActionV2::TabActivate { tab_id: tab()? }),
-        L::CloseTab => Ok(ActionV2::TabClose { tab_id: tab()? }),
-        L::Navigate { url } => Ok(ActionV2::Navigate {
-            url: url.clone(),
-            wait: None,
-        }),
-        L::Back => Ok(ActionV2::Back),
-        L::Forward => Ok(ActionV2::Forward),
-        L::Reload => Ok(ActionV2::Reload),
-        L::Observe | L::ObserveV2 => Err(MigrationError::MissingTarget),
-        L::Click { .. } | L::Fill { .. } | L::Scroll { .. } => {
-            Err(MigrationError::SyntheticDomNotConvertible)
-        }
-        L::ClickRef { .. } | L::FillRef { .. } => Err(MigrationError::MissingTarget),
     }
 }
 

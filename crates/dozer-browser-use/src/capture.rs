@@ -428,7 +428,7 @@ pub struct ArtifactRetention {
     pub max_files: usize,
     pub max_bytes: u64,
     /// Floor rather than a tight bound: the daemon caches terminal results and
-    /// `browser_v2_operation` can re-serve a capture long after it was produced,
+    /// `browser_operation` can re-serve a capture long after it was produced,
     /// so the artifact must still be readable then.
     pub max_age: std::time::Duration,
 }

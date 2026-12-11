@@ -13,7 +13,6 @@ fn golden_names() -> Vec<String> {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
-    names.push("browser_use".into());
     names.sort();
     names
 }
@@ -54,30 +53,35 @@ fn each_feature_group_removes_exactly_its_tools() {
         (
             "browser",
             &[
-                "browser_use",
-                "browser_v2_observe",
-                "browser_v2_navigate",
-                "browser_v2_targets",
-                "browser_v2_operation",
-                "browser_v2_cancel",
-                "browser_v2_click",
-                "browser_v2_fill",
-                "browser_v2_hover",
-                "browser_v2_type",
-                "browser_v2_press_key",
-                "browser_v2_check",
-                "browser_v2_select",
-                "browser_v2_scroll",
-                "browser_v2_wait",
-                "browser_v2_drag",
-                "browser_v2_screenshot",
-                "browser_v2_dialogs",
-                "browser_v2_dialog",
-                "browser_v2_diagnostics",
-                "browser_v2_frames",
-                "browser_v2_upload",
-                "browser_v2_downloads",
-                "browser_v2_cancel_download",
+                "browser_targets",
+                "browser_tab_new",
+                "browser_tab_activate",
+                "browser_tab_close",
+                "browser_back",
+                "browser_forward",
+                "browser_reload",
+                "browser_observe",
+                "browser_navigate",
+                "browser_operation",
+                "browser_cancel",
+                "browser_click",
+                "browser_fill",
+                "browser_hover",
+                "browser_type",
+                "browser_press_key",
+                "browser_check",
+                "browser_select",
+                "browser_scroll",
+                "browser_wait",
+                "browser_drag",
+                "browser_screenshot",
+                "browser_dialogs",
+                "browser_dialog",
+                "browser_diagnostics",
+                "browser_frames",
+                "browser_upload",
+                "browser_downloads",
+                "browser_cancel_download",
             ],
         ),
     ];
@@ -150,11 +154,7 @@ fn browser_playbook_is_shipped_only_when_browser_tools_are() {
         .get_info()
         .instructions
         .expect("the default product has the browser tools, so it ships the playbook");
-    for tool in [
-        "browser_v2_targets",
-        "browser_v2_observe",
-        "browser_v2_navigate",
-    ] {
+    for tool in ["browser_targets", "browser_observe", "browser_navigate"] {
         assert!(
             instructions.contains(tool),
             "playbook does not mention {tool}"
@@ -175,7 +175,7 @@ fn browser_playbook_is_shipped_only_when_browser_tools_are() {
     let info = without_browser.get_info();
     assert!(
         info.instructions.is_none(),
-        "a server without browser tools must not advertise browser_v2_: {:?}",
+        "a server without browser tools must not advertise browser_: {:?}",
         info.instructions
     );
 }

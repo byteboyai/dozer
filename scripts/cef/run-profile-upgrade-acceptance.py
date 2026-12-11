@@ -36,6 +36,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 RESULTS = []
 MARKER_NAME = ".dozer-profile.json"
@@ -126,7 +127,7 @@ def main():
         tab = run.open_tab_and_wait(base + "/protected", "STATE-")
         seen = None
         if tab is not None:
-            out = run.mcp.tool("browser_use", {"tab_id": tab, "action": {"kind": "observe"}}, 15)
+            out = legacy_browser.browser_use(run.mcp, {"tab_id": tab, "action": {"kind": "observe"}}, 15)
             body = json.dumps(out.get("structured") or {}, ensure_ascii=False)
             seen = "STATE-LOGGED-IN" if "STATE-LOGGED-IN" in body else "STATE-LOGGED-OUT" if "STATE-LOGGED-OUT" in body else None
         check(f"{tag}: protected page shows {expect}", seen == expect, f"saw {seen}")
@@ -172,7 +173,7 @@ def main():
         h.wait_for(lambda: "CEF target created" in run.log_text() or gui.poll() is not None, 120)
         run.open_mcp()
         tab = run.open_tab_and_wait(base + "/protected", "STATE-")
-        out = run.mcp.tool("browser_use", {"tab_id": tab, "action": {"kind": "observe"}}, 15) if tab is not None else {}
+        out = legacy_browser.browser_use(run.mcp, {"tab_id": tab, "action": {"kind": "observe"}}, 15) if tab is not None else {}
         body = json.dumps(out.get("structured") or {}, ensure_ascii=False)
         print("  new->old observation (not asserted):", "STATE-LOGGED-IN" if "STATE-LOGGED-IN" in body else "other")
         check("old on upgraded state: marker untouched (old build is blind to it - KNOWN LIMITATION)", marker.read_text() == marker_before)

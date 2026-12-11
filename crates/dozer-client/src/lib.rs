@@ -40,9 +40,6 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 fn operation_timeout(request: &Request) -> Duration {
     match request {
         Request::ProcessTodoNow { .. } => LONG_OPERATION_TIMEOUT,
-        Request::RunBrowserCommand { command } => Duration::from_millis(
-            dozer_core::browser_use::command_timeout_ms(&command.action) + 1_000,
-        ),
         Request::RunBrowserV2 { request } => {
             let now = dozer_core::browser_use::now_ms();
             Duration::from_millis(request.deadline_ms.saturating_sub(now) + 1_000)
@@ -1577,32 +1574,6 @@ impl Client {
         }
     }
 
-    pub async fn run_browser_command(
-        &self,
-        command: dozer_core::browser_use::BrowserCommand,
-    ) -> Result<dozer_core::browser_use::BrowserOutcome> {
-        match self
-            .roundtrip(&Request::RunBrowserCommand { command })
-            .await?
-        {
-            Reply::BrowserCommandResult { outcome } => Ok(outcome),
-            other => bail!("Unexpected browser reply: {other:?}"),
-        }
-    }
-
-    pub async fn take_pending_browser_commands(
-        &self,
-        project_id: i64,
-    ) -> Result<Vec<dozer_core::browser_use::BrowserCommand>> {
-        match self
-            .roundtrip(&Request::TakePendingBrowserCommands { project_id })
-            .await?
-        {
-            Reply::PendingBrowserCommands { commands } => Ok(commands),
-            other => bail!("Unexpected browser reply: {other:?}"),
-        }
-    }
-
     pub async fn run_browser_v2(
         &self,
         request: dozer_core::browser_use::v2::BrowserRequestV2,
@@ -1699,19 +1670,6 @@ impl Client {
         {
             Reply::BrowserV2Result { result } => Ok(*result),
             other => bail!("Unexpected browser v2 reply: {other:?}"),
-        }
-    }
-
-    pub async fn report_browser_command_outcome(
-        &self,
-        outcome: dozer_core::browser_use::BrowserOutcome,
-    ) -> Result<()> {
-        match self
-            .roundtrip(&Request::ReportBrowserCommandOutcome { outcome })
-            .await?
-        {
-            Reply::Ok => Ok(()),
-            other => bail!("Unexpected browser reply: {other:?}"),
         }
     }
 

@@ -45,8 +45,6 @@ fn canonical_json(value: &Value) -> Value {
 #[test]
 fn tools_list_matches_the_golden() {
     let mut tools = DozerMcpServer::tool_router().list_all();
-    // Keep the historic tools byte-for-byte; Browser Use has separate schema/transport coverage.
-    tools.retain(|tool| tool.name != "browser_use");
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     let text = serde_json::to_string_pretty(&tools).expect("serialize tools") + "\n";
     if std::env::var_os("UPDATE_GOLDEN").is_some() {
@@ -121,7 +119,6 @@ fn initialize_matches_the_golden() {
         .as_array()
         .cloned()
         .unwrap_or_default();
-    tools.retain(|tool| tool["name"] != "browser_use");
     tools.sort_by(|a, b| {
         a["name"]
             .as_str()

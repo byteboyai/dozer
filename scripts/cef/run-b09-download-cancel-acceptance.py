@@ -4,7 +4,7 @@
 This drives a real Dozer bundle end to end: isolated daemon + GUI + HOME/state,
 a local HTTP fixture, and the bundle's ``dozer-mcp serve`` over stdio. It starts
 a deliberately slow attachment download, waits for ``in_progress``, cancels it
-through ``browser_v2_cancel_download``, and then proves the page and the
+through ``browser_cancel_download``, and then proves the page and the
 download handler are still usable.
 
 Prerequisites
@@ -48,6 +48,8 @@ import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+import _legacy_browser as legacy_browser  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_APP = (
@@ -494,18 +496,14 @@ def main():
             return mcp.tool(tool, args, timeout).get("structured") or {}
 
         def navigate(tab_id, target_url):
-            out = mcp.tool(
-                "browser_use",
-                {
-                    "tab_id": tab_id,
-                    "action": {"kind": "navigate", "url": target_url},
-                },
-                60,
-            )
+            out = legacy_browser.browser_use(mcp, {
+                "tab_id": tab_id,
+                "action": {"kind": "navigate", "url": target_url},
+            }, 60)
             print("NAV", tab_id, target_url, str(out)[:200], flush=True)
 
         def observe():
-            return structured("browser_v2_observe")
+            return structured("browser_observe")
 
         def observe_ready(timeout=40):
             deadline = time.time() + timeout
@@ -521,7 +519,7 @@ def main():
             return last
 
         def downloads():
-            return structured("browser_v2_downloads").get("downloads") or []
+            return structured("browser_downloads").get("downloads") or []
 
         def find_download(predicate):
             return next((item for item in downloads() if predicate(item)), None)
@@ -534,7 +532,7 @@ def main():
         check("download fixture observed", base.get("status") == "completed", str(base)[:300])
 
         result = structured(
-            "browser_v2_click", {"role": "button", "name": "Download slow"}
+            "browser_click", {"role": "button", "name": "Download slow"}
         )
         check("slow download click completes", result.get("status") == "completed",
               str(result)[:300])
@@ -566,7 +564,7 @@ def main():
         )
 
         canceled = structured(
-            "browser_v2_cancel_download", {"download_id": download_id}
+            "browser_cancel_download", {"download_id": download_id}
         )
         check("cancel download request completes", canceled.get("status") == "completed",
               str(canceled)[:300])
@@ -610,7 +608,7 @@ def main():
               str(after)[:300])
 
         unknown = structured(
-            "browser_v2_cancel_download", {"download_id": "does-not-exist"}
+            "browser_cancel_download", {"download_id": "does-not-exist"}
         )
         check(
             "unknown download id fails without touching the handler",
@@ -620,7 +618,7 @@ def main():
         )
 
         result = structured(
-            "browser_v2_click", {"role": "button", "name": "Download small"}
+            "browser_click", {"role": "button", "name": "Download small"}
         )
         check("small download click completes", result.get("status") == "completed",
               str(result)[:300])
@@ -636,7 +634,7 @@ def main():
               str(small))
         if small:
             completed_cancel = structured(
-                "browser_v2_cancel_download",
+                "browser_cancel_download",
                 {"download_id": small["download_id"]},
             )
             check(

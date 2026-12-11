@@ -9,7 +9,7 @@ Steps (each prints PASS/FAIL; any FAIL makes the exit status non-zero):
      loopback (sandbox-exec). If sandbox-exec cannot host the app (CEF's own helper
      sandbox may conflict) the run is repeated unwrapped and degraded to connection
      sampling with lsof; the report says which mode was used.
-  4. Navigate a loopback fixture and read it back; call ``browser_v2_targets`` through
+  4. Navigate a loopback fixture and read it back; call ``browser_targets`` through
      the bundle's dozer-mcp.
   5. Quit gracefully; assert no residue (same pgrep-style check as check-exit-residue.sh;
      that script comes from the P1 branch, so the check is inlined here).
@@ -217,9 +217,9 @@ def main():
                 run.open_mcp()
                 ok = run.navigate_and_wait(0, run.fixtures.base + "/index.html", "marker-home")
                 check("loopback fixture navigated and read back", ok)
-                targets = run.mcp.tool("browser_v2_targets", {}, 30)
+                targets = run.mcp.tool("browser_targets", {}, 30)
                 text = json.dumps(targets.get("structured") or targets, ensure_ascii=False)
-                check("browser_v2_targets returns a target", '"target' in text and not targets.get("is_error"), text[:700])
+                check("browser_targets returns a target", '"target' in text and not targets.get("is_error"), text[:700])
                 procs = h.owned_by(gui.pid, h.ps_table())
                 gui_group, _ = h.split_groups(procs, relocated)
                 helpers = [p for p in gui_group if "Dozer CEF Helper" in p["command"]]

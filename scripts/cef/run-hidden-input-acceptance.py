@@ -79,7 +79,7 @@ def scenario(env, base):
         return body, round(time.time() - started, 2)
 
     def page_text():
-        body, _ = call("browser_v2_observe", {})
+        body, _ = call("browser_observe", {})
         return ((body.get("observation") or {}).get("text") or {}).get("text", "")
 
     def act(label, name, args, expect):
@@ -95,19 +95,19 @@ def scenario(env, base):
 
     check("observe_hidden_page", "marker-hidden" in page_text(), page_text()[:200])
     # The first request starts rendering the page off screen, so it reports itself visible.
-    act("click", "browser_v2_click", {"css": "#b"}, "vis=visible")
-    act("click_counted", "browser_v2_hover", {"css": "#b"}, "clicks=1")
-    act("fill", "browser_v2_fill", {"css": "#f", "text": "filled"}, "f=filled")
-    act("type", "browser_v2_type", {"css": "#t", "text": "typed"}, "t=typed")
-    act("press_key", "browser_v2_press_key", {"css": "#k", "keys": "x"}, "keys=x")
-    act("select", "browser_v2_select", {"css": "#s", "values": ["b"]}, "s=b")
-    act("drag", "browser_v2_drag", {"from_css": "#src", "to_css": "#dst"}, "drag=dst")
-    act("timers", "browser_v2_click", {"css": "#later"}, "timer-done")
-    body, took = call("browser_v2_wait", {"condition": "text_contains", "css": "#raf", "text": "raf-done",
+    act("click", "browser_click", {"css": "#b"}, "vis=visible")
+    act("click_counted", "browser_hover", {"css": "#b"}, "clicks=1")
+    act("fill", "browser_fill", {"css": "#f", "text": "filled"}, "f=filled")
+    act("type", "browser_type", {"css": "#t", "text": "typed"}, "t=typed")
+    act("press_key", "browser_press_key", {"css": "#k", "keys": "x"}, "keys=x")
+    act("select", "browser_select", {"css": "#s", "values": ["b"]}, "s=b")
+    act("drag", "browser_drag", {"from_css": "#src", "to_css": "#dst"}, "drag=dst")
+    act("timers", "browser_click", {"css": "#later"}, "timer-done")
+    body, took = call("browser_wait", {"condition": "text_contains", "css": "#raf", "text": "raf-done",
                                           "timeout_ms": 5000})
     check("animation_frame_runs", body.get("status") == "completed", f"status={body.get('status')} {took}s")
-    act("scroll", "browser_v2_scroll", {"y": 400}, "y=400")
-    body, _ = call("browser_v2_screenshot", {})
+    act("scroll", "browser_scroll", {"y": 400}, "y=400")
+    body, _ = call("browser_screenshot", {})
     refused = "target_unavailable" in json.dumps(body)
     check("hidden_capture_still_refused", refused, json.dumps(body)[:200])
 

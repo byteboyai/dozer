@@ -2497,52 +2497,22 @@ impl Runner {
         {
             return;
         }
-        if let Message::BrowserCommandCompleted(outcome) = &message {
-            let io = app.shell_io();
-            let outcome = outcome.clone();
-            io.handle.spawn(async move {
-                let _ = io.client.report_browser_command_outcome(outcome).await;
-            });
-            return;
-        }
-        if let Message::BrowserCommandsFetched(project_id, commands) = &message {
-            let io = app.shell_io();
-            for command in commands {
-                let outcome = if command.project_id != *project_id
-                    || app.is_home()
-                    || app.active_project_id() != Some(*project_id)
-                {
-                    Some(dozer_core::browser_use::BrowserOutcome::error(
-                        command,
-                        "context_changed",
-                        "The requesting project is no longer active",
-                    ))
-                } else if let Some(state) = app.active_browser_state_mut() {
-                    browser_native.automate(command, state, io.proxy.clone())
-                } else {
-                    Some(dozer_core::browser_use::BrowserOutcome::error(
-                        command,
-                        "browser_unavailable",
-                        "No browser state exists for this project",
-                    ))
-                };
-                if let Some(outcome) = outcome {
-                    let client = io.client.clone();
-                    io.handle.spawn(async move {
-                        let _ = client.report_browser_command_outcome(outcome).await;
-                    });
-                }
-            }
-            window.request_redraw();
-            return;
-        }
         if let Message::BrowserV2RequestsFetched(project_id, requests) = &message {
             let io = app.shell_io();
             for request in requests {
-                // Background routing: the scope must own a retained target; the
-                // project does not have to be the one currently on screen.
+                // The v2 tab actions change the panel tab list, so the request's
+                // scope picks the state they apply to; background projects are
+                // fine (the engine target appears when that project is shown).
                 let _ = project_id;
-                let result = browser_native.run_v2(request);
+                let scope_project = match &request.scope {
+                    dozer_core::browser_use::v2::Scope::Project { project } => project
+                        .as_str()
+                        .strip_prefix('p')
+                        .and_then(|id| id.parse::<i64>().ok()),
+                    dozer_core::browser_use::v2::Scope::Global => None,
+                };
+                let state = app.browser_state_mut_for(scope_project);
+                let result = browser_native.run_v2(request, state);
                 if let Some(result) = result {
                     // A v2 navigation moved a page the panel still lists under its
                     // old URL; `sync` would take that stale spec as a URL change

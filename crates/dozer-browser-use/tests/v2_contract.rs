@@ -1,4 +1,3 @@
-use dozer_browser_use::legacy::BrowserAction as LegacyAction;
 use dozer_browser_use::v2::*;
 
 fn target() -> TargetRef {
@@ -58,45 +57,6 @@ fn unknown_fields_and_actions_are_rejected() {
 
     value["unexpected"] = serde_json::json!(true);
     assert!(serde_json::from_value::<BrowserRequestV2>(value).is_err());
-}
-
-#[test]
-fn legacy_actions_only_convert_when_semantics_are_identical() {
-    assert_eq!(
-        migrate_legacy(&LegacyAction::ListTabs, None).unwrap(),
-        ActionV2::TabList
-    );
-    assert_eq!(
-        migrate_legacy(
-            &LegacyAction::Navigate {
-                url: "https://example.test/".into()
-            },
-            Some(1)
-        )
-        .unwrap()
-        .kind(),
-        "navigate"
-    );
-    assert_eq!(
-        migrate_legacy(&LegacyAction::SelectTab, Some(4)).unwrap(),
-        ActionV2::TabActivate {
-            tab_id: "tab-4".into()
-        }
-    );
-    assert_eq!(
-        migrate_legacy(
-            &LegacyAction::Click {
-                document_id: "doc".into(),
-                selector: "#a".into()
-            },
-            Some(1)
-        ),
-        Err(MigrationError::SyntheticDomNotConvertible)
-    );
-    assert_eq!(
-        migrate_legacy(&LegacyAction::Observe, Some(1)),
-        Err(MigrationError::MissingTarget)
-    );
 }
 
 #[test]

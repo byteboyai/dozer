@@ -9,7 +9,7 @@ B08 (a JS dialog blocks the renderer; nothing the page does can answer a CDP com
   * observe / click / fill / screenshot (viewport and full-page) sent while an ``alert`` is
     pending: each must return a failed result within its budget, the message must say a dialog
     is blocking the page, and no page side effect may happen;
-  * ``browser_v2_dialogs`` stays answerable;
+  * ``browser_dialogs`` stays answerable;
   * after the dialog is answered, the same target serves observe/click/capture again;
   * the same after the runtime's 30 s auto-cancel (nobody answers).
 B07:
@@ -141,11 +141,11 @@ def mentions_dialog(result):
 
 def open_dialog(env, timings, label):
     """Click Show alert and wait until the dialog is pending."""
-    click = env.structured("browser_v2_click", {"role": "button", "name": "Show alert"})
+    click = env.structured("browser_click", {"role": "button", "name": "Show alert"})
     deadline = time.time() + 15
     pending = []
     while time.time() < deadline:
-        pending = env.structured("browser_v2_dialogs").get("dialogs") or []
+        pending = env.structured("browser_dialogs").get("dialogs") or []
         if pending:
             break
         time.sleep(0.15)
@@ -171,7 +171,7 @@ def scenario(env, base, counter, timings, skip_auto):
 
     mark("dialog_pending")
     mark("observe")
-    observe, t = timed(lambda: env.structured("browser_v2_observe", ids, 60))
+    observe, t = timed(lambda: env.structured("browser_observe", ids, 60))
     timings["observe_during_dialog_s"] = t
     timings["observe_during_dialog"] = brief(observe)
     check("observe_during_dialog_fails_within_budget", observe.get("status") != "completed" and t < BUDGET_S,
@@ -179,7 +179,7 @@ def scenario(env, base, counter, timings, skip_auto):
     check("observe_during_dialog_names_the_dialog", mentions_dialog(observe), brief(observe))
 
     mark("click_during")
-    click2, t = timed(lambda: env.structured("browser_v2_click", {"role": "button", "name": "Hit", **ids}, 60))
+    click2, t = timed(lambda: env.structured("browser_click", {"role": "button", "name": "Hit", **ids}, 60))
     timings["click_during_dialog_s"] = t
     timings["click_during_dialog"] = brief(click2)
     check("click_during_dialog_fails_within_budget", click2.get("status") != "completed" and t < BUDGET_S,
@@ -187,14 +187,14 @@ def scenario(env, base, counter, timings, skip_auto):
     check("click_during_dialog_names_the_dialog", mentions_dialog(click2), brief(click2))
 
     mark("fill")
-    fill, t = timed(lambda: env.structured("browser_v2_fill", {"role": "textbox", "name": "Name", "text": "x", **ids}, 60))
+    fill, t = timed(lambda: env.structured("browser_fill", {"role": "textbox", "name": "Name", "text": "x", **ids}, 60))
     timings["fill_during_dialog_s"] = t
     timings["fill_during_dialog"] = brief(fill)
     check("fill_during_dialog_fails_within_budget", fill.get("status") != "completed" and t < BUDGET_S,
           f"{t}s {brief(fill)}")
 
     mark("viewport_capture")
-    shot, t = timed(lambda: env.structured("browser_v2_screenshot", {"capture": "viewport", **ids}, 60))
+    shot, t = timed(lambda: env.structured("browser_screenshot", {"capture": "viewport", **ids}, 60))
     timings["viewport_capture_during_dialog_s"] = t
     timings["viewport_capture_during_dialog"] = brief(shot)
     check("viewport_capture_during_dialog_returns_within_budget", t < BUDGET_S, f"{t}s {brief(shot)}")
@@ -202,30 +202,30 @@ def scenario(env, base, counter, timings, skip_auto):
           shot.get("status") == "completed" or mentions_dialog(shot), brief(shot))
 
     mark("full_capture")
-    full, t = timed(lambda: env.structured("browser_v2_screenshot", {"capture": "full_page", **ids}, 60))
+    full, t = timed(lambda: env.structured("browser_screenshot", {"capture": "full_page", **ids}, 60))
     timings["full_page_capture_during_dialog_s"] = t
     timings["full_page_capture_during_dialog"] = brief(full)
     check("full_page_capture_during_dialog_returns_within_budget", t < BUDGET_S, f"{t}s {brief(full)}")
 
-    lst, t = timed(lambda: env.structured("browser_v2_dialogs"))
+    lst, t = timed(lambda: env.structured("browser_dialogs"))
     check("dialog_list_stays_answerable", len(lst.get("dialogs") or []) == 1 and t < 3, f"{t}s")
     check("no_page_side_effect_while_blocked", counter.get("/hit/click") == hits0,
           f"hit requests {hits0}->{counter.get('/hit/click')}")
 
-    answered = env.structured("browser_v2_dialog", {"dialog_id": dialog_id, "accept": True})
+    answered = env.structured("browser_dialog", {"dialog_id": dialog_id, "accept": True})
     check("dialog_answer_completes", answered.get("status") == "completed", brief(answered))
     seen, t = timed(lambda: env.wait_marker("marker-after-alert", timeout=20))
     timings["observe_after_answer_s"] = t
     check("queue_recovers_after_dialog_is_handled", seen is not None, f"{t}s")
     mark("click_after_recovery")
-    ok_click = env.structured("browser_v2_click", {"role": "button", "name": "Hit", **ids}, 60)
+    ok_click = env.structured("browser_click", {"role": "button", "name": "Hit", **ids}, 60)
     check("click_works_after_dialog_handled", ok_click.get("status") == "completed", brief(ok_click))
     deadline = time.time() + 10
     while time.time() < deadline and counter.get("/hit/click") <= hits0:
         time.sleep(0.2)
     check("click_after_recovery_lands_exactly_once", counter.get("/hit/click") == hits0 + 1,
           f"hit requests {hits0}->{counter.get('/hit/click')}")
-    ok_shot = env.structured("browser_v2_screenshot", {"capture": "viewport", **ids}, 60)
+    ok_shot = env.structured("browser_screenshot", {"capture": "viewport", **ids}, 60)
     check("capture_works_after_dialog_handled", ok_shot.get("status") == "completed", brief(ok_shot))
 
     # ---------------- B08: auto-cancel recovery -----------------------------------------
@@ -239,7 +239,7 @@ def scenario(env, base, counter, timings, skip_auto):
         t0 = time.time()
         gone = None
         while time.time() - t0 < 60:
-            now = env.structured("browser_v2_dialogs").get("dialogs") or []
+            now = env.structured("browser_dialogs").get("dialogs") or []
             if not now:
                 gone = time.time() - t0
                 break
@@ -248,7 +248,7 @@ def scenario(env, base, counter, timings, skip_auto):
         check("unanswered_dialog_is_auto_cancelled", gone is not None and 25 <= gone <= 45, f"{gone}")
         seen = env.wait_marker("marker-after-alert", timeout=20)
         check("queue_recovers_after_dialog_auto_cancel", seen is not None)
-        post = env.structured("browser_v2_click", {"role": "button", "name": "Hit", **ids}, 60)
+        post = env.structured("browser_click", {"role": "button", "name": "Hit", **ids}, 60)
         check("click_works_after_auto_cancel", post.get("status") == "completed", brief(post))
 
     # ---------------- B07: capture after park ---------------------------------------------
@@ -268,7 +268,7 @@ def scenario(env, base, counter, timings, skip_auto):
 
     def centre_of(tab_entry):
         bt = tab_entry["target"]
-        shot = env.structured("browser_v2_screenshot", {"capture": "viewport", "target_id": bt["target_id"],
+        shot = env.structured("browser_screenshot", {"capture": "viewport", "target_id": bt["target_id"],
                                                         "generation": bt["generation"]}, 60)
         if shot.get("status") != "completed":
             return shot, None
@@ -316,7 +316,7 @@ def scenario(env, base, counter, timings, skip_auto):
         check(f"tall_{height}_page_loaded", env.wait_marker("marker-tall", timeout=30) is not None)
         time.sleep(0.5)
         before = {p.name for p in env.state.glob("**/screenshots/*")}
-        shot, t = timed(lambda: env.structured("browser_v2_screenshot", {"capture": "full_page"}, 120))
+        shot, t = timed(lambda: env.structured("browser_screenshot", {"capture": "full_page"}, 120))
         timings[f"tall_{height}_s"] = t
         timings[f"tall_{height}"] = brief(shot)
         new_files = [p for p in env.state.glob("**/screenshots/*") if p.name not in before]
@@ -334,7 +334,7 @@ def scenario(env, base, counter, timings, skip_auto):
                   f"{t}s {brief(shot)} files={[p.name for p in new_files]}")
         check(f"no_partial_artifact_after_the_{height}_capture",
               not any(p.suffix == ".part" for p in env.state.glob("**/screenshots/*")))
-        after = env.structured("browser_v2_observe", {}, 30)
+        after = env.structured("browser_observe", {}, 30)
         check(f"target_still_usable_after_the_{height}_capture", after.get("status") == "completed", brief(after))
 
 

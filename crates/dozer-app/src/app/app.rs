@@ -2752,6 +2752,21 @@ impl App {
         self.active_workspace_mut().map(|ws| &mut ws.browser)
     }
 
+    /// 某个作用域的浏览器面板状态:首页全局浏览器(没有项目)/ 指定项目的
+    /// 工作区浏览器。项目没打开时为 `None`。
+    ///
+    /// MCP 的 v2 页签动作(`TabNew`/`TabActivate`/`TabClose`)改的是面板页签
+    /// 清单,不在引擎里;它们按请求 scope 落到这里,后台项目也能操作。
+    pub(crate) fn browser_state_mut_for(
+        &mut self,
+        project_id: Option<ProjectId>,
+    ) -> Option<&mut browser::State> {
+        match project_id {
+            None => Some(&mut self.home_browser),
+            Some(id) => loaded_workspace_mut(&mut self.projects, id).map(|ws| &mut ws.browser),
+        }
+    }
+
     /// 取走"查找输入框需要拿焦点"的一次性标记(⌘F 刚打开查找条)。
     pub fn take_browser_find_focus_pending(&mut self) -> bool {
         self.active_browser_state_mut()

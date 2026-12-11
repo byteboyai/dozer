@@ -4,11 +4,12 @@
 Drives an isolated Dozer bundle (temp HOME + DOZER_STATE_DIR, ``--use-mock-keychain``) with a
 loopback fixture that counts requests:
 
-* history: back / forward / reload through the exposed MCP surface (legacy ``browser_use``);
-  the native v2 wire has no wired Back/Forward/Reload/Stop yet, and ``stop`` is exposed
-  nowhere, so ``stop`` is reported as not covered (see the SKIP line);
+* history: back / forward / reload through the exposed MCP surface (``browser_back`` /
+  ``browser_forward`` / ``browser_reload``, driven by ``_legacy_browser`` in the same
+  v1-shaped call the script was written against); ``stop`` is exposed nowhere, so it is
+  reported as not covered (see the SKIP line);
 * ``target=_blank`` link and ``window.open`` from a *real CDP click* (user gesture) each open a
-  new tab in the same scope profile (same cookie jar), listed by ``browser_v2_targets`` with an
+  new tab in the same scope profile (same cookie jar), listed by ``browser_targets`` with an
   ``opener`` pointing at the source target; the popup is observable and its identity is not
   mixed with the opener's;
 * closing the opener leaves the popup (and its recorded opener) intact;
@@ -137,7 +138,7 @@ def scenario(env, base, counter):
     opener_cookie_seen = env.wait_marker("cookie:b01=1", timeout=10) is not None
     check("opener_has_the_scope_cookie", opener_cookie_seen)
 
-    click = env.structured("browser_v2_click", {"role": "link", "name": "Open blank",
+    click = env.structured("browser_click", {"role": "link", "name": "Open blank",
                                                 "target_id": opener_target["target_id"],
                                                 "generation": opener_target["generation"]})
     check("target_blank_click_completes", click.get("status") == "completed", f"{click.get('status')}/{a.err_class(click)}")
@@ -164,7 +165,7 @@ def scenario(env, base, counter):
                      "opener_is_still_the_opener_page"):
             check(name, False, "no popup tab")
 
-    click = env.structured("browser_v2_click", {"role": "button", "name": "Open script",
+    click = env.structured("browser_click", {"role": "button", "name": "Open script",
                                                 "target_id": opener_target["target_id"],
                                                 "generation": opener_target["generation"]})
     check("window_open_click_completes", click.get("status") == "completed", f"{click.get('status')}/{a.err_class(click)}")
@@ -177,7 +178,7 @@ def scenario(env, base, counter):
         seen = env.wait_marker("marker-popup-script", popup2["target"], timeout=30)
         check("window_open_popup_is_observable", seen is not None)
 
-    dialogs = env.structured("browser_v2_dialogs")
+    dialogs = env.structured("browser_dialogs")
     recorded = {p.get("url", "").rsplit("/", 1)[-1]: p for p in (dialogs.get("popups") or [])}
     check("gesture_popups_are_recorded_with_their_opener",
           all((recorded.get(n) or {}).get("opener", {}).get("target_id") == opener_target["target_id"]

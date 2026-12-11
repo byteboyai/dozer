@@ -32,6 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("broker_acceptance", HERE / "run-broker-acceptance.py")
 broker = importlib.util.module_from_spec(_spec)
@@ -196,7 +197,7 @@ def scenario(env, state, base, secure, args_attempts=30):
 
     def long_wait():
         t0 = time.time()
-        holder["r"] = mcp.tool("browser_v2_wait", {"condition": "url_matches", "pattern": "zzz-never-matches",
+        holder["r"] = mcp.tool("browser_wait", {"condition": "url_matches", "pattern": "zzz-never-matches",
                                                     "timeout_ms": 45000}, 90)
         holder["t"] = time.time() - t0
 
@@ -267,21 +268,21 @@ def scenario(env, state, base, secure, args_attempts=30):
     check("observing_the_certificate_page_does_not_unlock_writes",
           still == "awaiting_user" and err_class(blocked) == "user_interrupted",
           f"observe={seen.get('status')} state={still} write={err_class(blocked)}")
-    mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 60)
+    legacy_browser.browser_use(mcp, {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 60)
     cleared = wait_state(state, "idle", 10)
     check("awaiting_user_clears_when_the_page_navigates_away", cleared == "idle", f"state={cleared}")
 
     # ---- beforeunload: agent-handleable, NOT awaiting_user (recorded) ----------------------
     env.navigate(mcp, 0, f"{base}/unload.html", "marker-unload")
-    mcp.tool("browser_v2_click", {"css": "#b"}, 20)
-    mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 30)
+    mcp.tool("browser_click", {"css": "#b"}, 20)
+    legacy_browser.browser_use(mcp, {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 30)
     time.sleep(2.5)
-    dialogs = (mcp.tool("browser_v2_dialogs", {}, 20).get("structured") or {}).get("dialogs") or []
+    dialogs = (mcp.tool("browser_dialogs", {}, 20).get("structured") or {}).get("dialogs") or []
     unload = next((d for d in dialogs if d.get("kind") == "before_unload"), None)
     state_now = tab_state(state)
     handled = None
     if unload:
-        handled = mcp.tool("browser_v2_dialog", {"dialog_id": unload["dialog_id"], "accept": True}, 20).get("structured") or {}
+        handled = mcp.tool("browser_dialog", {"dialog_id": unload["dialog_id"], "accept": True}, 20).get("structured") or {}
     check("beforeunload_is_listed_and_agent_handleable_not_awaiting_user",
           unload is not None and state_now != "awaiting_user" and (handled or {}).get("status") == "completed",
           f"dialog={'before_unload' if unload else None} tab_state={state_now} handled={(handled or {}).get('status')}")
@@ -298,7 +299,7 @@ def drag_under_input(state, target, mcp, attempts):
         out = {}
 
         def do_drag():
-            out["r"] = mcp.tool("browser_v2_drag", {"from_css": "#item-a", "to_css": "#item-c"}, 60).get("structured") or {}
+            out["r"] = mcp.tool("browser_drag", {"from_css": "#item-a", "to_css": "#item-c"}, 60).get("structured") or {}
 
         th = threading.Thread(target=do_drag)
         th.start()
