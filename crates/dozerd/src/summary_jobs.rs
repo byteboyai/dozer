@@ -156,6 +156,21 @@ pub struct BatchCounts {
     pub skipped: u32,
 }
 
+/// `SummaryJobStore::create_job` 的入参。`source_revision` 与 `pipeline_version`
+/// 都是 `&str` 且相邻,位置传参传反了编译器发现不了,所以具名。
+#[derive(Debug, Clone, Copy)]
+pub struct NewSummaryJob<'a> {
+    pub conversation_id: &'a str,
+    pub source_session_id: Option<&'a str>,
+    pub trigger: SummaryTrigger,
+    pub provider: AgentKind,
+    pub requested_model: Option<&'a str>,
+    pub source_revision: &'a str,
+    pub pipeline_version: &'a str,
+    pub generation: i64,
+    pub status: SummaryJobStatus,
+}
+
 impl SummaryJobStore {
     pub(crate) fn finalization_gate(&self, id: &str) -> Arc<Mutex<()>> {
         let mut locks = self.finalization_locks.lock_recover("finalization gates");
@@ -460,19 +475,18 @@ impl SummaryJobStore {
 
     /// 创建一条 summary job,返回 job_id。`generation` 由调用方用
     /// `next_generation` 预分配(单条提交需要原子拿号,避免竞态)。
-    #[allow(clippy::too_many_arguments)] // 一个 job 的全部列,类型各异(3 个相邻 `&str` 已按语义命名)。
-    pub fn create_job(
-        &self,
-        conversation_id: &str,
-        source_session_id: Option<&str>,
-        trigger: SummaryTrigger,
-        provider: AgentKind,
-        requested_model: Option<&str>,
-        source_revision: &str,
-        pipeline_version: &str,
-        generation: i64,
-        status: SummaryJobStatus,
-    ) -> Result<i64> {
+    pub fn create_job(&self, job: &NewSummaryJob<'_>) -> Result<i64> {
+        let NewSummaryJob {
+            conversation_id,
+            source_session_id,
+            trigger,
+            provider,
+            requested_model,
+            source_revision,
+            pipeline_version,
+            generation,
+            status,
+        } = *job;
         let now = now_ms();
         let conn = self.conn.lock_recover("summary_jobs.db");
         conn.execute(
@@ -858,17 +872,17 @@ mod tests {
         let store = SummaryJobStore::open(&dir.path().join("t.db")).unwrap();
         assert_eq!(store.next_generation("c1").unwrap(), 1);
         store
-            .create_job(
-                "c1",
-                None,
-                SummaryTrigger::Manual,
-                AgentKind::Claude,
-                None,
-                "r",
-                "v1",
-                1,
-                SummaryJobStatus::Queued,
-            )
+            .create_job(&NewSummaryJob {
+                conversation_id: "c1",
+                source_session_id: None,
+                trigger: SummaryTrigger::Manual,
+                provider: AgentKind::Claude,
+                requested_model: None,
+                source_revision: "r",
+                pipeline_version: "v1",
+                generation: 1,
+                status: SummaryJobStatus::Queued,
+            })
             .unwrap();
         assert_eq!(store.next_generation("c1").unwrap(), 2);
         // 不同 conversation 独立计数。
@@ -880,17 +894,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SummaryJobStore::open(&dir.path().join("t.db")).unwrap();
         let id = store
-            .create_job(
-                "c1",
-                Some("sess-1"),
-                SummaryTrigger::Backfill,
-                AgentKind::Codex,
-                Some("gpt-5"),
-                "rev-1",
-                "v1",
-                1,
-                SummaryJobStatus::Queued,
-            )
+            .create_job(&NewSummaryJob {
+                conversation_id: "c1",
+                source_session_id: Some("sess-1"),
+                trigger: SummaryTrigger::Backfill,
+                provider: AgentKind::Codex,
+                requested_model: Some("gpt-5"),
+                source_revision: "rev-1",
+                pipeline_version: "v1",
+                generation: 1,
+                status: SummaryJobStatus::Queued,
+            })
             .unwrap();
         let job = store.get_job(id).unwrap().unwrap();
         assert_eq!(job.conversation_id, "c1");
@@ -906,17 +920,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SummaryJobStore::open(&dir.path().join("t.db")).unwrap();
         let id = store
-            .create_job(
-                "c1",
-                None,
-                SummaryTrigger::Manual,
-                AgentKind::Claude,
-                None,
-                "r",
-                "v1",
-                1,
-                SummaryJobStatus::Running,
-            )
+            .create_job(&NewSummaryJob {
+                conversation_id: "c1",
+                source_session_id: None,
+                trigger: SummaryTrigger::Manual,
+                provider: AgentKind::Claude,
+                requested_model: None,
+                source_revision: "r",
+                pipeline_version: "v1",
+                generation: 1,
+                status: SummaryJobStatus::Running,
+            })
             .unwrap();
         store
             .update_job_status(
@@ -940,17 +954,17 @@ mod tests {
         let store = SummaryJobStore::open(&dir.path().join("t.db")).unwrap();
         let bid = store.create_batch("/p", "missing_or_stale").unwrap();
         let job_id = store
-            .create_job(
-                "c1",
-                None,
-                SummaryTrigger::Backfill,
-                AgentKind::Claude,
-                None,
-                "r",
-                "v1",
-                1,
-                SummaryJobStatus::Queued,
-            )
+            .create_job(&NewSummaryJob {
+                conversation_id: "c1",
+                source_session_id: None,
+                trigger: SummaryTrigger::Backfill,
+                provider: AgentKind::Claude,
+                requested_model: None,
+                source_revision: "r",
+                pipeline_version: "v1",
+                generation: 1,
+                status: SummaryJobStatus::Queued,
+            })
             .unwrap();
         store.add_batch_job(bid, job_id).unwrap();
         store
@@ -995,17 +1009,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SummaryJobStore::open(&dir.path().join("t.db")).unwrap();
         let job = store
-            .create_job(
-                "c",
-                None,
-                SummaryTrigger::Backfill,
-                AgentKind::Claude,
-                None,
-                "rev",
-                "v2",
-                1,
-                SummaryJobStatus::Running,
-            )
+            .create_job(&NewSummaryJob {
+                conversation_id: "c",
+                source_session_id: None,
+                trigger: SummaryTrigger::Backfill,
+                provider: AgentKind::Claude,
+                requested_model: None,
+                source_revision: "rev",
+                pipeline_version: "v2",
+                generation: 1,
+                status: SummaryJobStatus::Running,
+            })
             .unwrap();
         let a = store.create_batch("/p", "repair").unwrap();
         let b = store.create_batch("/p", "repair").unwrap();
@@ -1030,17 +1044,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = SummaryJobStore::open(&dir.path().join("t.db")).unwrap();
         let job = store
-            .create_job(
-                "c",
-                None,
-                SummaryTrigger::Backfill,
-                AgentKind::Claude,
-                None,
-                "rev",
-                "v2",
-                1,
-                SummaryJobStatus::Running,
-            )
+            .create_job(&NewSummaryJob {
+                conversation_id: "c",
+                source_session_id: None,
+                trigger: SummaryTrigger::Backfill,
+                provider: AgentKind::Claude,
+                requested_model: None,
+                source_revision: "rev",
+                pipeline_version: "v2",
+                generation: 1,
+                status: SummaryJobStatus::Running,
+            })
             .unwrap();
         let batch = store.create_batch("/p", "repair").unwrap();
         store.add_batch_job(batch, job).unwrap();

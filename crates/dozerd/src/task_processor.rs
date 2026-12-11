@@ -64,17 +64,45 @@ fn input_fingerprint(todo_text: &str, human_reply: Option<&str>) -> String {
     format!("{hash:016x}")
 }
 
+/// 一次任务执行请求里随任务带来的两个可选输入。两者同为 `Option<&str>` 且
+/// 相邻,位置传参传反了编译器发现不了,所以成对具名。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TaskInput<'a> {
+    /// 人类对任务的补充回复。
+    pub human_reply: Option<&'a str>,
+    /// 同一请求重放时用来去重的幂等键。
+    pub idempotency_key: Option<&'a str>,
+}
+
+/// [`TaskInput`] 的拥有所有权版本,给要把输入移进后台任务(`'static`)的调用方。
+#[derive(Debug, Clone, Default)]
+pub struct OwnedTaskInput {
+    pub human_reply: Option<String>,
+    pub idempotency_key: Option<String>,
+}
+
+impl OwnedTaskInput {
+    pub fn as_input(&self) -> TaskInput<'_> {
+        TaskInput {
+            human_reply: self.human_reply.as_deref(),
+            idempotency_key: self.idempotency_key.as_deref(),
+        }
+    }
+}
+
 /// 解析项目/agent/会话并准入一次执行。异步启动路径先调用它,拿到 attempt
 /// 后立即返回,再由后台任务调用 `run_attempt`。
-#[allow(clippy::too_many_arguments)] // 互不相同的存储句柄(注入面)+ 任务与可选的人类输入/幂等键。
 pub fn start_task(
     executions: &Arc<TaskExecutionStore>,
     todos: &TodoStore,
     projects: &ProjectStore,
     todo: &TodoInfo,
-    human_reply: Option<&str>,
-    idempotency_key: Option<&str>,
+    input: TaskInput<'_>,
 ) -> Result<Admission, AdmissionError> {
+    let TaskInput {
+        human_reply,
+        idempotency_key,
+    } = input;
     let agent = todo
         .assigned_agent
         .ok_or_else(|| AdmissionError::Other(anyhow::anyhow!("任务未指派 agent")))?;
@@ -192,7 +220,7 @@ pub async fn run_attempt(
 }
 
 /// 同步处理入口(旧 `ProcessTodoNow`):准入后立刻执行,返回最新 attempt。
-#[allow(clippy::too_many_arguments)] // 同 `start_task`:互不相同的存储句柄。
+#[allow(clippy::too_many_arguments)] // 互不相同的存储句柄(注入面,类型挡住传错顺序)+ 任务 + 输入对。
 pub async fn process_task(
     executions: &Arc<TaskExecutionStore>,
     todos: &TodoStore,
@@ -200,23 +228,20 @@ pub async fn process_task(
     transcripts: &TranscriptStore,
     projects: &ProjectStore,
     todo: &TodoInfo,
-    human_reply: Option<&str>,
-    idempotency_key: Option<&str>,
+    input: TaskInput<'_>,
     summary_service: Option<&crate::summary_service::SummaryService>,
 ) -> Result<TaskExecutionInfo, String> {
-    match start_task(
-        executions,
-        todos,
-        projects,
-        todo,
-        human_reply,
-        idempotency_key,
-    )
-    .map_err(|e| e.to_string())?
-    {
+    match start_task(executions, todos, projects, todo, input).map_err(|e| e.to_string())? {
         Admission::Existing(info) => Ok(info),
         Admission::Started(attempt) => {
-            run_attempt(transcripts, todo, human_reply, attempt, summary_service).await
+            run_attempt(
+                transcripts,
+                todo,
+                input.human_reply,
+                attempt,
+                summary_service,
+            )
+            .await
         }
     }
 }
@@ -300,8 +325,7 @@ mod tests {
             &transcripts,
             &projects,
             &todo,
-            None,
-            None,
+            TaskInput::default(),
             None,
         )
         .await
@@ -329,8 +353,7 @@ mod tests {
             &transcripts,
             &projects,
             &assigned,
-            None,
-            None,
+            TaskInput::default(),
             None,
         )
         .await

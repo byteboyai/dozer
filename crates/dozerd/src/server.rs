@@ -304,8 +304,10 @@ async fn process_todo_now(
         transcripts,
         projects,
         &todo,
-        human_reply.as_deref(),
-        None,
+        crate::task_processor::TaskInput {
+            human_reply: human_reply.as_deref(),
+            idempotency_key: None,
+        },
         Some(summary_service),
     )
     .await;
@@ -324,7 +326,7 @@ async fn process_todo_now(
 
 /// 异步启动一次 attempt:准入成功立刻回 attempt,后台执行;重复
 /// idempotency_key 返回原 attempt,不重复跑。
-#[allow(clippy::too_many_arguments)] // 同 `process_todo_now`,再加幂等键。
+#[allow(clippy::too_many_arguments)] // 互不相同的存储句柄 + 任务 id + 输入对 + 总结服务,类型挡住传错顺序。
 async fn start_todo_execution(
     in_flight: &crate::task_poller::InFlight,
     executions: &Arc<crate::task_execution::TaskExecutionStore>,
@@ -333,8 +335,7 @@ async fn start_todo_execution(
     transcripts: &Arc<crate::transcripts::TranscriptStore>,
     projects: &Arc<crate::projects::ProjectStore>,
     id: i64,
-    human_reply: Option<String>,
-    idempotency_key: Option<String>,
+    input: crate::task_processor::OwnedTaskInput,
     summary_service: &Arc<crate::summary_service::SummaryService>,
 ) -> Reply {
     let _ = session_summaries;
@@ -347,14 +348,8 @@ async fn start_todo_execution(
         }
     };
     let guard = crate::task_poller::try_enter(in_flight, id);
-    let admission = crate::task_processor::start_task(
-        executions,
-        todos,
-        projects,
-        &todo,
-        human_reply.as_deref(),
-        idempotency_key.as_deref(),
-    );
+    let admission =
+        crate::task_processor::start_task(executions, todos, projects, &todo, input.as_input());
     match admission {
         Ok(crate::task_execution::Admission::Existing(execution)) => Reply::TodoExecution {
             execution: Some(execution),
@@ -381,7 +376,7 @@ async fn start_todo_execution(
                             let _ = crate::task_processor::run_attempt(
                                 &transcripts,
                                 &todo,
-                                human_reply.as_deref(),
+                                input.human_reply.as_deref(),
                                 attempt,
                                 Some(&summary_service),
                             )
@@ -1282,7 +1277,7 @@ async fn handle_conn(
                         }
                         Request::StartTodoExecution{id,human_reply,idempotency_key}=>{
                             let stores=request_stores.clone();let flight=in_flight.clone();let service=summary_service.clone();let runtime=tokio::runtime::Handle::current();
-                            await_rpc(operation_deadline,dozer_services::blocking::run(move||Ok(runtime.block_on(start_todo_execution(&flight,&stores.executions,&stores.todos,&stores.session_summaries,&stores.transcripts,&stores.projects,id,human_reply,idempotency_key,&service))))).await.unwrap_or_else(|error|Reply::Error{message:error.to_string()})
+                            await_rpc(operation_deadline,dozer_services::blocking::run(move||Ok(runtime.block_on(start_todo_execution(&flight,&stores.executions,&stores.todos,&stores.session_summaries,&stores.transcripts,&stores.projects,id,crate::task_processor::OwnedTaskInput{human_reply,idempotency_key},&service))))).await.unwrap_or_else(|error|Reply::Error{message:error.to_string()})
                         }
                         Request::TakePendingBrowserCommands { project_id } => Reply::PendingBrowserCommands {
                             commands: browser_commands.take(project_id),

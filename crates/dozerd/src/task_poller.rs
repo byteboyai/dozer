@@ -178,8 +178,7 @@ pub async fn tick_once(
                     transcripts,
                     projects,
                     &todo,
-                    None,
-                    None,
+                    crate::task_processor::TaskInput::default(),
                     summary_service,
                 )
                 .await;
