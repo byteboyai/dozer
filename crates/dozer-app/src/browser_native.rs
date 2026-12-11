@@ -926,8 +926,13 @@ mod tests {
     /// Clear 清选区;焦点请求与几何(首页和工作区两条)都读库的 `find_bar_extra_px`。
     #[test]
     fn find_is_wired_to_the_shortcut_the_pool_and_the_geometry() {
+        // `RedrawRequested` 的绘制帧已拆到 `window_events/redraw.rs`,两处合起来才是完整的接线。
         let events = include_str!("platform/window_events.rs");
-        let prod = &events[..events.find("#[cfg(test)]").unwrap_or(events.len())];
+        let redraw = include_str!("platform/window_events/redraw.rs");
+        let prod = format!(
+            "{}\n{redraw}",
+            &events[..events.find("#[cfg(test)]").unwrap_or(events.len())]
+        );
         assert_eq!(prod.matches("install_find_shortcut(").count(), 1);
         for required in [
             "take_browser_find_requests()",
