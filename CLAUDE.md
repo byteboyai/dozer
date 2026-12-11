@@ -31,9 +31,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```bash
 cargo build                    # 全 workspace
 cargo test -p dozerd           # 单 crate 测试
-cargo run -p dozer-app         # 跑 GUI
+cargo run -p dozer-app --bin dozer                        # 跑 GUI(dozer-app 有两个二进制,必须指定 --bin)
+cargo run -p dozer-app --bin dozer --features cef-browser # 跑 GUI,浏览器面板用 CEF
 cargo clippy --all-targets && cargo fmt
 ```
+
+**`cef-browser` feature(浏览器面板的引擎)**:默认构建**不开**它,浏览器面板走 wry/WebKit;发布的 `.app` 开了它,走 CEF。两者是不同的实现,别混用结论:
+
+- **开发时要正常用浏览器面板,必须带 `--features cef-browser`。** 默认的 WebKit 路径是已知有问题的:2026-12-11 实测,同一个 sina.com.cn 页面在 WebKit 路径下持续抖动、链接点不了,而已安装的 CEF 版正常;并且在今天所有改动之前的提交(`50b0b96e`)上同样复现,是该路径本来就有的问题,不是某次改动引入的回归。原因没查,不要凭印象归因。
+- **默认的 `cargo build`/`test`/`clippy` 不编译 `browser_native/cef.rs` 及其测试**(`#[cfg(feature = "cef-browser")]`)。改动涉及 CEF 代码(或可能影响它,如重构 `window_events.rs`)时,验证必须再带一遍 feature:`cargo test -p dozer-app --features cef-browser`、`cargo clippy -p dozer-app --features cef-browser --all-targets`。只跑默认配置会漏掉这部分(默认约 1155 个 dozer-app 测试,带 feature 为 1242 个)。
 
 ## 关键裁决（违反即错）
 
