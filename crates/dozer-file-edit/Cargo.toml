@@ -1,0 +1,16 @@
+[package]
+name = "dozer-file-edit"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+# 精确修改的核心逻辑(路径约束、UTF-8 校验、locate、冲突检测、原子写盘)。
+# 刻意不依赖 dozerd / tokio / iced:这样 L1 helper profile 能在一个没有
+# dozerd、没有 GUI 的进程里直接跑它(spec 2026-12-11 §8 阶段 1)。
+[dependencies]
+dozer-file-io = { path = "../dozer-file-io" }
+dozer-model = { path = "../dozer-model" }
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

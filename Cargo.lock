@@ -2370,6 +2370,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dozer-file-edit"
+version = "0.1.0"
+dependencies = [
+ "dozer-file-io",
+ "dozer-model",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "dozer-file-io"
 version = "0.1.0"
 dependencies = [
@@ -2673,6 +2683,7 @@ dependencies = [
  "bytehost-client",
  "dozer-client",
  "dozer-core",
+ "dozer-file-edit",
  "dozer-file-io",
  "dozer-i18n",
  "dozer-services",
