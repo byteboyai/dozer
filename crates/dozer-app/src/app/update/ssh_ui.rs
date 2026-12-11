@@ -74,9 +74,12 @@ impl App {
                 });
             }
             ssh::Message::SelectSshTab(host_id, kind) => {
+                // 占位 tab 的宽度必须与视图里实际渲染的本地化标题一致。
+                let blank =
+                    crate::i18n::host_text("ssh.blank_tab", "Blank", self.locale.active_locale());
                 self.with_focused_project(|ws, _io| {
                     ws.select_ssh_tab(host_id, kind);
-                    let mut widths: Vec<f32> = vec![tab_display_width("空白")];
+                    let mut widths: Vec<f32> = vec![tab_display_width(&blank)];
                     widths.extend(ws.ssh_tabs.iter().map(|t| {
                         tab_display_width(&tab_title(t.agent, t.cwd.as_deref(), &t.info.name))
                     }));
@@ -120,9 +123,12 @@ impl App {
             // 点固定的"空白"占位 tab:它不对应 `ssh_tabs`/`sftp_tabs` 里
             // 任何一条记录,选中态就是 `ssh_active == None`。
             ssh::Message::SelectBlankTab => {
+                // 占位 tab 的宽度必须与视图里实际渲染的本地化标题一致。
+                let blank =
+                    crate::i18n::host_text("ssh.blank_tab", "Blank", self.locale.active_locale());
                 self.with_focused_project(|ws, _io| {
                     ws.ssh_active = None;
-                    let mut widths: Vec<f32> = vec![tab_display_width("空白")];
+                    let mut widths: Vec<f32> = vec![tab_display_width(&blank)];
                     widths.extend(ws.ssh_tabs.iter().map(|t| {
                         tab_display_width(&tab_title(t.agent, t.cwd.as_deref(), &t.info.name))
                     }));
