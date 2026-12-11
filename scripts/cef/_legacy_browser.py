@@ -230,3 +230,8 @@ def _active_target(mcp, timeout=30):
         return None
     target = active["target"]
     return {"target_id": target["target_id"], "generation": target["generation"]}
+
+
+def structured(mcp, args=None, timeout=120):
+    """`browser_use(...)`'s structured body (or `{}`), for call sites that only read the body."""
+    return browser_use(mcp, args, timeout).get("structured") or {}

@@ -3306,31 +3306,7 @@ impl CefBackend {
             .filter(|(key, _)| key.context == context && !self.closing.contains(key))
             .map(|(key, identity)| (*key, identity.clone()))
             .collect();
-        let Some(target) = &request.target else {
-            return fail(
-                ErrorClassV2::InvalidParams,
-                "action requires an explicit target",
-            );
-        };
-        match candidates
-            .into_iter()
-            .find(|(_, identity)| target_matches(&self.instance, identity, target))
-        {
-            Some(found) => {
-                if self.crashed.is_crashed(&found.0) {
-                    fail(
-                        ErrorClassV2::TargetUnavailable,
-                        "The page's renderer crashed; reload the tab to recover",
-                    )
-                } else {
-                    Ok(found)
-                }
-            }
-            None => fail(
-                ErrorClassV2::TargetUnavailable,
-                "The requested target is no longer available",
-            ),
-        }
+        pick_nav_target(candidates, &self.instance, request.target.as_ref())
     }
 
     /// Native v2 Browser Use: execute a request end to end.
@@ -7044,6 +7020,35 @@ fn target_suffix(target_ref: &str) -> &str {
 /// anything else, so a forged or stale id can never index a live tab.
 fn panel_tab_id(tab_id: &str) -> Option<usize> {
     tab_id.strip_prefix("tab-")?.parse().ok()
+}
+
+/// The engine page a history action (`back`/`forward`/`reload`) applies to.
+///
+/// A crashed page is still a valid target: reload is how it recovers, and the
+/// crash mark is only cleared by the navigation it triggers. Refusing it here
+/// would leave the tab with no way back.
+fn pick_nav_target(
+    candidates: Vec<(TargetKey, TargetIdentity)>,
+    instance: &str,
+    target: Option<&browser_use::v2::TargetRef>,
+) -> Result<(TargetKey, TargetIdentity), (browser_use::v2::ErrorClassV2, String)> {
+    use browser_use::v2::ErrorClassV2;
+    let fail = |class: ErrorClassV2, message: &str| Err((class, message.to_owned()));
+    let Some(target) = target else {
+        return fail(
+            ErrorClassV2::InvalidParams,
+            "action requires an explicit target",
+        );
+    };
+    candidates
+        .into_iter()
+        .find(|(_, identity)| target_matches(instance, identity, target))
+        .ok_or_else(|| {
+            (
+                ErrorClassV2::TargetUnavailable,
+                "The requested target is no longer available".to_owned(),
+            )
+        })
 }
 
 fn target_ref_for(instance: &str, identity: &TargetIdentity) -> browser_use::v2::TargetRef {
