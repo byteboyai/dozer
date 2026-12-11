@@ -2309,6 +2309,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dozer-capability"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dozer-client"
 version = "0.1.0"
 dependencies = [
