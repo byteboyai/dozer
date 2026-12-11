@@ -70,7 +70,7 @@ pub struct CapabilityDecl {
     pub name: &'static str,          // MCP tool 名
     pub panel: &'static str,         // 与 PanelKind 面板名一致（file、git_log、todo…）
     pub description: &'static str,
-    pub params_schema: fn() -> serde_json::Value,
+    pub params_schema: fn() -> serde_json::Value,   // P1 暂不含：现有工具的 schema 仍由宏提供，阶段 4（git_log）起加入
     pub policy: CapabilityPolicy,    // ReadOnly | Write | NeedsApproval
     pub exec: ExecLocation,          // Local | Daemon | Cached | Gui
     pub group: &'static str,         // 对应 McpFeatures 的开关组
@@ -132,7 +132,7 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 
 - `tools/list` 从注册表生成；`tools/call` 按名查表，A 类走现有 dozerd 接口，C 类走总线。
 - `McpFeatures` 的六个开关保留，改为按声明里的 `group` 过滤；`features.rs` 的 `tool_names()` 与服务器注册一一对应的测试改为"注册表与开关一致"。
-- **待核实**：当前用 rmcp 的 `#[tool_router]` 宏静态注册。动态 `tools/list` 需要手写 `ServerHandler` 的 `list_tools` / `call_tool`，是否与现有宏共存、参数校验与结构化输出能否保持不变，实现前要先做一个小验证。
+- **已核实（O2）**：不需要手写 `ServerHandler`。`#[tool_router]` 生成的 `ToolRouter` 支持运行时 `add_route` / `remove_route`，现有 `with_options` 已用它按开关裁剪；动态能力用 `ToolRoute::new_dyn` 加入即可，`tools/list` 与 `tools/call` 仍走原有 `#[tool_handler]`。
 
 ## 7.5 MCP 三层（用户 2026-12-11 提出，取代此前的 helper / 完整 MCP 两分法）
 
@@ -200,7 +200,7 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 | # | 问题 | 倾向 |
 |---|---|---|
 | O1 | GUI 没开时是否仍列出 C 类工具 | **已决（2026-12-11）：仍列出，调用时报 `provider_unavailable`，保持兼容** |
-| O2 | rmcp 动态 `tools/list` 与宏共存方式 | 实现前做小验证 |
+| O2 | rmcp 动态 `tools/list` 与宏共存方式 | **已消解（2026-12-11）**：锁文件里 rmcp 为 3.8.0，`ToolRouter` 自带 `add_route` / `remove_route` / `ToolRoute::new_dyn`，`with_options` 现在就是用 `remove_route` 按开关裁剪的；**不需要手写 `ServerHandler`**，宏路由与动态路由共存即可 |
 | O3 | B 类（缓存读）的新鲜度语义怎么声明 | 声明里带 `max_age_ms`，回包统一带 `updated_at_ms` |
 | O4 | Browser v2 协议的专有语义（含两道清扫的触发条件与错误类别）能否完全由 `GuiExec` 参数表达 | 阶段 3 带一致性测试验证 |
 | O5 | 能力注册的租约与多 GUI 实例（`gui_instance`）的关系 | 沿用 `BrowserV2Bus` 现有 `gui_instance` 机制 |
