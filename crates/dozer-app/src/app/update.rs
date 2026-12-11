@@ -3936,20 +3936,23 @@ impl App {
     /// 显隐。语义完全对齐文件预览的 `HoverId::list_collapse(PanelKind::Files)` 按钮(见 `preview_pane_for`),
     /// 只是图标按该面板当前所在栏(左/右)与收起态四选一、tooltip 由调用方
     /// 给静态文案。泛型 `M` 兼容顶层 `Message` 与各扩展模块的本地 `Message`。
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn list_collapse_button<'a, M: Clone + 'a>(
+    pub(crate) fn list_collapse_button<'a, M: Clone + 'a, H>(
         &self,
-        kind: PanelKind,
-        collapsed: bool,
-        hover_id: HoverId,
-        tooltip_collapse: impl Into<std::borrow::Cow<'a, str>>,
-        tooltip_expand: impl Into<std::borrow::Cow<'a, str>>,
-        on_select: M,
-        on_hover: impl Fn(bool) -> M + 'a,
-    ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
+        button: crate::panel_host::CollapseButton<'a, M, H>,
+    ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer>
+    where
+        H: Fn(bool) -> M + 'a,
+    {
+        let crate::panel_host::CollapseButton {
+            kind,
+            collapsed,
+            hover_id,
+            tooltip_collapse,
+            tooltip_expand,
+            on_select,
+            on_hover,
+        } = button;
         let side = self.shell_layout.rail_layout.side_of(kind);
-        let tooltip_collapse = tooltip_collapse.into();
-        let tooltip_expand = tooltip_expand.into();
         let (icon, tooltip) = match (side, collapsed) {
             (Side::Left, false) => (icons::IconKind::PanelLeftClose, tooltip_collapse),
             (Side::Left, true) => (icons::IconKind::PanelLeftOpen, tooltip_expand),

@@ -16,24 +16,37 @@ fn t(app: &impl PanelDisplay, key: &str, fallback: &str) -> String {
     crate::i18n::t(key, fallback, app.locale())
 }
 
+/// 两栏的几何:每栏一个 `Length` 宽 + 一个 `Border`。四个值的类型两两相同,
+/// 位置参数传反了编译器看不出来,故具名。
+#[derive(Debug, Clone, Copy)]
+pub struct TodoPaneGeometry {
+    pub sidebar_width: Length,
+    pub sidebar_outer: Border,
+    pub content_width: Length,
+    pub content_outer: Border,
+}
+
 /// `row![sidebar, body]`)——调用方(`app.rs` 的 `PanelKind::Todo` 分支)负责
 /// 拼 `row![sidebar_pane, divider_bar(Divider::TodoSplit, ..), content_pane]`。
 /// 左栏：面板头 + 分类导航。右栏：列表视图主体 + 底部新增输入。
-#[allow(clippy::too_many_arguments)]
 pub fn view<'a>(
     app: &impl PanelDisplay,
     ws_state: &'a WorkspaceState,
     // 内容区 webview 宿主的失败原因(`App.todo_webview.failed()`,由调用方取了传进来:
     // 面板 view 不再读宿主的 `App` 字段)。
     webview_failed: Option<String>,
-    sidebar_width: Length,
-    sidebar_outer: Border,
-    content_width: Length,
-    content_outer: Border,
+    geometry: TodoPaneGeometry,
 ) -> (
     Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
     Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
 ) {
+    let TodoPaneGeometry {
+        sidebar_width,
+        sidebar_outer,
+        content_width,
+        content_outer,
+    } = geometry;
+
     // ---- header（挂在左栏，同 Project/Files 面板"头在列表侧"的既有惯例） ----
     // 横向沿用面板内边距；顶部与右侧 tab 行的居中留白一致。
     // panel_head 自带的 4px 线前间距对应 tab 行下半部的 4px 留白，

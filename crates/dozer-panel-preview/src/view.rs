@@ -732,7 +732,7 @@ pub fn overflow_menu<'b: 'a, 'a, M: Clone + 'static>(
 ///
 /// **空白页 tab(`TabKind::Blank`)的标题显示项目根目录 basename**(见 `preview_tab_label`);
 /// 宽度估计和实际渲染共用同一份 helper,避免选错宽度导致标题裁切。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 面板/滚动窗口/错误/locale 宿主 + 视图上下文 + 两栏几何,异质参数。
 pub fn pane<'b: 'a, 'p: 'a, 'a, M: Clone + 'static>(
     preview: &'p PreviewPane,
     tab_first: usize,

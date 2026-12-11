@@ -489,15 +489,15 @@ fn project_tabs_row(
             let active = active_project_id == Some(entry.id);
             let close_hover_t = app.hover_progress(HoverId::ProjectTabClose(entry.id));
             let title_hover_t = app.hover_progress(HoverId::ProjectTabItem(entry.id));
-            let item = project_tab_item(
-                entry.id,
-                entry.name.clone(),
-                entry.dot,
+            let item = project_tab_item(ProjectTabItem {
+                id: entry.id,
+                name: entry.name.clone(),
+                dot: entry.dot,
                 active,
                 close_hover_t,
                 title_hover_t,
-                app.hover_tooltip_ready(HoverId::ProjectTabItem(entry.id)),
-            );
+                show_tooltip: app.hover_tooltip_ready(HoverId::ProjectTabItem(entry.id)),
+            });
             // 固定宽:少页签时为默认宽,挤时为均分窄宽(Chrome 式收窄)。
             let cell = container(item).width(Length::Fixed(per_tab));
             // 拖拽换位:按住页签(选中处理已把 `tab_drag` 置位)后光标扫过哪个
@@ -717,18 +717,34 @@ pub(crate) fn project_add_menu_popup(
         .into()
 }
 
+/// 单个项目页签的渲染素材。两个悬停进度(`f32`)与两个悬停 id 相邻的
+/// `i64`,位置参数容易串位,故具名。
+pub(crate) struct ProjectTabItem {
+    pub id: i64,
+    pub name: String,
+    pub dot: Option<Color>,
+    pub active: bool,
+    /// 关闭按钮的悬停进度(0..=1)。
+    pub close_hover_t: f32,
+    /// 项目名按钮的悬停进度(0..=1)。
+    pub title_hover_t: f32,
+    pub show_tooltip: bool,
+}
+
 /// 单个项目页签:状态点(可选)+ 项目名的切换按钮 + 关闭按钮。结构与终端
 /// `tab_item` 一致(两个平级按钮包在一个 container 里,不做按钮套按钮)。
-#[allow(clippy::too_many_arguments)]
 fn project_tab_item<'a>(
-    id: i64,
-    name: String,
-    dot: Option<Color>,
-    active: bool,
-    close_hover_t: f32,
-    title_hover_t: f32,
-    show_tooltip: bool,
+    item: ProjectTabItem,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let ProjectTabItem {
+        id,
+        name,
+        dot,
+        active,
+        close_hover_t,
+        title_hover_t,
+        show_tooltip,
+    } = item;
     // 页签背景圆角半径参考 Dozer 按钮(圆角正方形)的边长 `sq`,但实际背景高
     // 用更高的 `tab_h`——页签贴底(见 `project_tabs_row` 的 `align_y(End)`)、
     // 底部留白必须是 0,可 Dozer 按钮在顶栏里是居中的,顶部留白

@@ -1,7 +1,7 @@
 //! `PanelHost` 的最小假实现(从 `panel_host.rs` 测试里的 `FakeHost` 演化而来,那份是私有的)。
 
 use crate::app::{HoverId, PanelKind};
-use crate::panel_host::PanelHost;
+use crate::panel_host::{CollapseButton, PanelHost};
 use iced_widget::core::Element;
 use std::cell::Cell;
 
@@ -26,16 +26,13 @@ impl PanelHost for FakePanelHost {
     fn list_collapsed(&self, _kind: PanelKind) -> bool {
         false
     }
-    fn list_collapse_button<'a, M: Clone + 'a>(
+    fn list_collapse_button<'a, M: Clone + 'a, H>(
         &self,
-        _kind: PanelKind,
-        _collapsed: bool,
-        _hover_id: HoverId,
-        _tooltip_collapse: impl Into<std::borrow::Cow<'a, str>>,
-        _tooltip_expand: impl Into<std::borrow::Cow<'a, str>>,
-        _on_select: M,
-        _on_hover: impl Fn(bool) -> M + 'a,
-    ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
+        _button: CollapseButton<'a, M, H>,
+    ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer>
+    where
+        H: Fn(bool) -> M + 'a,
+    {
         self.collapse_buttons_asked
             .set(self.collapse_buttons_asked.get() + 1);
         iced_widget::Space::new().into()

@@ -585,7 +585,7 @@ pub fn update(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 面板状态 + 消息 + 运行时 + emit + 结果回传,异质参数。
 pub(crate) fn dispatch_browse_run(
     ws_state: &mut WorkspaceState,
     _app_state: &AppState,

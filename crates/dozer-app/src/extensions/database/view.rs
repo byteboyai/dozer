@@ -883,20 +883,20 @@ pub fn content_pane<'a>(
     );
     // 内容侧"收起/展开列表列"按钮(收起左列 schema 树后仍在此可见以便恢复)。
     // 消息为本地 `Message::ToggleListCollapse`,由内核 `App::update` 拦截。
-    let collapse = app.list_collapse_button(
-        crate::app::PanelKind::Database,
-        app.list_collapsed(crate::app::PanelKind::Database),
-        crate::app::HoverId::list_collapse(crate::app::PanelKind::Database),
-        t("list.collapse", "Collapse list", locale),
-        t("list.expand", "Expand list", locale),
-        Message::ToggleListCollapse,
-        move |hovered| {
+    let collapse = app.list_collapse_button(crate::panel_host::CollapseButton {
+        kind: crate::app::PanelKind::Database,
+        collapsed: app.list_collapsed(crate::app::PanelKind::Database),
+        hover_id: crate::app::HoverId::list_collapse(crate::app::PanelKind::Database),
+        tooltip_collapse: t("list.collapse", "Collapse list", locale).into(),
+        tooltip_expand: t("list.expand", "Expand list", locale).into(),
+        on_select: Message::ToggleListCollapse,
+        on_hover: move |hovered| {
             Message::Hover(
                 crate::app::HoverId::list_collapse(crate::app::PanelKind::Database),
                 hovered,
             )
         },
-    );
+    });
     let mut tab_bar_row = row![]
         .spacing(4)
         .align_y(iced_widget::core::Alignment::Center);

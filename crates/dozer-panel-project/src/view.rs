@@ -1157,7 +1157,7 @@ fn memory_detail_view<'a>(
     col.into()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 标题/目标/工具条目标/悬停进度 + 三个只读状态 + locale,异质参数。
 fn links_section<'a>(
     title: String,
     target: links::LinkTarget,

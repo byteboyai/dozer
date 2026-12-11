@@ -4,7 +4,7 @@
 
 dozer_core::scope!(pub(crate) LOG, panel, "files");
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 同 `dozer-panel-files` 的 `update`:面板/宿主两份状态 + 消息 + 运行时 + emit + 配置 + 能力 + locale。
 pub(crate) fn update(
     ws_state: &mut dozer_panel_files::state::WorkspaceState,
     app_state: &mut dozer_panel_files::state::AppState,
