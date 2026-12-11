@@ -74,19 +74,23 @@ fn apply_tab_action(
 }
 
 impl BrowserNative {
-    /// Native v2 Browser Use request from the daemon (observe slice).
+    /// Native v2 Browser Use request from the daemon. `state` is the browser
+    /// panel of the project the request scoped to: the v2 tab actions change the
+    /// tab list, which lives there rather than in the engine.
     #[cfg(feature = "cef-browser")]
     pub(crate) fn run_v2(
         &mut self,
         request: &dozer_core::browser_use::v2::BrowserRequestV2,
+        state: Option<&mut browser::State>,
     ) -> Option<dozer_core::browser_use::v2::BrowserResultV2> {
-        self.cef.run_v2(request)
+        self.cef.run_v2(request, state)
     }
 
     #[cfg(not(feature = "cef-browser"))]
     pub(crate) fn run_v2(
         &mut self,
         request: &dozer_core::browser_use::v2::BrowserRequestV2,
+        _state: Option<&mut browser::State>,
     ) -> Option<dozer_core::browser_use::v2::BrowserResultV2> {
         Some(dozer_core::browser_use::v2::BrowserResultV2::failure(
             request,

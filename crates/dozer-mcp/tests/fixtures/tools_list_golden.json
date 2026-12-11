@@ -68,6 +68,32 @@
     }
   },
   {
+    "name": "browser_v2_back",
+    "description": "原生 v2 后退：让指定标签在浏览历史里后退一步，返回 BrowserResultV2（target）。可传 browser_targets 的 target；省略时用当前激活页签。只表示引擎已接受，落地地址由页面自己决定，之后用 browser_v2_wait / browser_v2_observe 确认。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "browser_v2_cancel",
     "description": "取消原生 v2 operation：在飞请求返回 cancelled；已完成请求返回缓存的终态结果。",
     "inputSchema": {
@@ -849,6 +875,32 @@
     }
   },
   {
+    "name": "browser_v2_forward",
+    "description": "原生 v2 前进：与 browser_v2_back 相对，在浏览历史里向前一步，返回 BrowserResultV2（target）。省略 target 时用当前激活页签。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "browser_v2_frames",
     "description": "列出原生 v2 的 frame 树（同进程的同源/跨源 frame，含嵌套）：每个 frame 的 url/origin/depth、文本、交互元素（frame 内坐标）、viewport 与 owner iframe 偏移。跨源 frame 用 CDP isolated world 读取，其内元素没有 ref，用各输入工具的 css/role/label 定位加 frame 参数操作。真正的 OOPIF（跨进程的跨站 iframe）不支持：CEF 会立即 detach，读不到其内容。",
     "inputSchema": {
@@ -1266,6 +1318,32 @@
     }
   },
   {
+    "name": "browser_v2_reload",
+    "description": "原生 v2 重新加载：重新加载指定标签的当前地址，返回 BrowserResultV2（target）；页面卡住时用它，不必先 navigate。省略 target 时用当前激活页签。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "target_id": {
+          "description": "Target from browser_v2_targets; omit to use the active tab.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "browser_v2_screenshot",
     "description": "原生 v2 截图：返回标准 MCP image content（PNG 默认，适合读页面文字；JPEG 可选带 quality）加 structured metadata（kind/format/mime/bytes/width/height/target/document_id/artifact）。图片以 artifact 文件传递、不进 UDS 文本帧；超过 screenshot_bytes 预算时明确拒绝（不裁剪、不降采样），改用 capture=viewport 或 format=jpeg，必要时用 max_bytes 下调预算。capture 支持 viewport/full_page/element；element 需带 css（可加 browser_v2_frames 的 frame，用于同进程跨源 iframe）。截图是只读操作，不会因用户接管被拒。",
     "inputSchema": {
@@ -1652,6 +1730,60 @@
       },
       "required": [
         "values"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_tab_activate",
+    "description": "原生 v2 切换页签：把 tab_id（browser_targets 的 tab-<n>）设为激活页签，返回 BrowserResultV2。页签必须已在本项目里有引擎 target；刚建的后台页签要等项目显示出来才能切。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "description": "Stable tab id from `browser_targets`, e.g. `tab-3`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_tab_close",
+    "description": "原生 v2 关闭页签：关掉 tab_id（browser_targets 的 tab-<n>）指定的页签，返回 BrowserResultV2。关闭后该页签的 target 立即失效，不要再拿它发请求；页签清单用 browser_targets 重新取。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "tab_id": {
+          "description": "Stable tab id from `browser_targets`, e.g. `tab-3`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab_id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "browser_v2_tab_new",
+    "description": "原生 v2 新建页签：在面板里开一个新页签并导航到 url（受浏览器导航策略约束），返回 BrowserResultV2（target 为空：新页签的引擎 target 要等面板同步后才有，本调用返回时可能还没有）。拿到 target 用 browser_targets；页签打开后通常直接就是激活页签。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "description": "Absolute URL (http/https) the browser may open in the new tab.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url"
       ],
       "type": "object"
     }

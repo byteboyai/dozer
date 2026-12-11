@@ -4079,14 +4079,209 @@ impl CefBackend {
         }
     }
 
-    /// Native v2 Browser Use: execute an observe request end to end.
+    /// Tab-list and history actions for the v2 wire.
     ///
-    /// Only `Observe` is wired in this slice; other actions return a typed
-    /// unsupported_capability result. The target comes from the request or, when
-    /// unambiguous, from the active scope's only live target.
+    /// `TabNew`/`TabActivate`/`TabClose` change the panel tab list, not the
+    /// engine: the target for a new tab appears on the next `sync`, so these
+    /// answer at dispatch (the same contract v1 `open_tab` had). `Back`/
+    /// `Forward`/`Reload` drive the engine of the tab the request targets; the
+    /// URL they land on comes back through `BrowserEvent::UrlChanged`, so the
+    /// panel list follows on its own.
+    ///
+    /// `None` means "not a tab action" and the caller carries on with the engine
+    /// actions.
+    fn run_v2_tab_action(
+        &mut self,
+        request: &browser_use::v2::BrowserRequestV2,
+        state: Option<&mut browser::State>,
+    ) -> Option<browser_use::v2::BrowserResultV2> {
+        use browser_use::v2::{
+            ActionV2, BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2, TargetRef,
+        };
+        let fail = |class: ErrorClassV2, message: &str| {
+            Some(BrowserResultV2::failure(
+                request,
+                OperationStateV2::Failed,
+                BrowserErrorV2::new(class, message),
+            ))
+        };
+        let complete = |target: Option<TargetRef>| {
+            Some(BrowserResultV2 {
+                schema_version: browser_use::v2::SCHEMA_VERSION,
+                request_id: request.request_id.clone(),
+                operation_id: Some(request.request_id.clone().into()),
+                status: OperationStateV2::Completed,
+                target,
+                document_id: None,
+                observation: None,
+                capture: None,
+                tabs: None,
+                dialogs: None,
+                popups: None,
+                diagnostics: None,
+                downloads: None,
+                frames: None,
+                error: None,
+                finished_at_ms: Some(browser_use::now_ms()),
+            })
+        };
+        match &request.action {
+            ActionV2::TabNew { url } => {
+                if !bytehost_webview::browse::allows_browse_navigation(url) {
+                    return fail(
+                        ErrorClassV2::NavigationDenied,
+                        "URL is not allowed by the browser navigation policy",
+                    );
+                }
+                let Some(state) = state else {
+                    return fail(
+                        ErrorClassV2::ProjectUnavailable,
+                        "The requested project has no browser panel state",
+                    );
+                };
+                state.open_browser_tab(url.clone());
+                complete(None)
+            }
+            ActionV2::TabActivate { tab_id } | ActionV2::TabClose { tab_id } => {
+                let Some(tab) = panel_tab_id(tab_id) else {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        "tab_id must be a tab-<number> id from browser_targets",
+                    );
+                };
+                // The wire requires a target on these actions, and it has to be
+                // the very tab named, so a stale pair cannot close a neighbour.
+                if let Some(target) = &request.target
+                    && let Some((_, owner_tab)) = self.tab_for_target(&target.target_id)
+                    && owner_tab != tab
+                {
+                    return fail(
+                        ErrorClassV2::InvalidParams,
+                        "target does not belong to tab_id",
+                    );
+                }
+                let Some(state) = state else {
+                    return fail(
+                        ErrorClassV2::ProjectUnavailable,
+                        "The requested project has no browser panel state",
+                    );
+                };
+                let done = if matches!(request.action, ActionV2::TabActivate { .. }) {
+                    state.select_tab_id(tab)
+                } else {
+                    state.close_tab_id(tab)
+                };
+                if !done {
+                    return fail(
+                        ErrorClassV2::TargetUnavailable,
+                        "No tab with that id belongs to this project",
+                    );
+                }
+                complete(request.target.clone())
+            }
+            ActionV2::Back | ActionV2::Forward | ActionV2::Reload => {
+                let (key, identity) = match self.resolve_nav_target(request) {
+                    Ok(resolved) => resolved,
+                    Err((class, message)) => return fail(class, &message),
+                };
+                let Some(runtime) = self.runtime.as_ref() else {
+                    return fail(
+                        ErrorClassV2::ProviderUnavailable,
+                        "CEF runtime is not initialized",
+                    );
+                };
+                // A reload discards the document, so the cached document id must
+                // not outlive it; back/forward land on a new document too.
+                self.documents.remove(&key);
+                let result = match &request.action {
+                    ActionV2::Back => runtime.go_back(&identity),
+                    ActionV2::Forward => runtime.go_forward(&identity),
+                    _ => runtime.reload(&identity),
+                };
+                if let Err(error) = result {
+                    return fail(map_cef_error_class(error.class), &error.message);
+                }
+                // Pin the tab's desired URL out of the way of the next `sync`:
+                // the engine decides where history lands, and `UrlChanged` will
+                // write the real address back into the panel list.
+                self.last_url.remove(&key);
+                complete(Some(target_ref_for(&self.instance, &identity)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Resolve the engine page a history action applies to. Unlike
+    /// [`Self::resolve_native_target`] this does not need a settled document:
+    /// reload is exactly what a stuck page needs.
+    fn resolve_nav_target(
+        &self,
+        request: &browser_use::v2::BrowserRequestV2,
+    ) -> Result<(TargetKey, TargetIdentity), (browser_use::v2::ErrorClassV2, String)> {
+        use browser_use::v2::ErrorClassV2;
+        let fail = |class: ErrorClassV2, message: &str| Err((class, message.to_owned()));
+        let context = match &request.scope {
+            browser_use::v2::Scope::Project { project } => project
+                .as_str()
+                .strip_prefix('p')
+                .and_then(|id| id.parse::<i64>().ok())
+                .map(|project_id| Context {
+                    project_id: Some(project_id),
+                    home: false,
+                }),
+            browser_use::v2::Scope::Global => Some(Context {
+                project_id: None,
+                home: true,
+            }),
+        };
+        let Some(context) = context else {
+            return fail(ErrorClassV2::InvalidParams, "Invalid project scope");
+        };
+        let candidates: Vec<(TargetKey, TargetIdentity)> = self
+            .targets
+            .iter()
+            .filter(|(key, _)| key.context == context && !self.closing.contains(key))
+            .map(|(key, identity)| (*key, identity.clone()))
+            .collect();
+        let Some(target) = &request.target else {
+            return fail(
+                ErrorClassV2::InvalidParams,
+                "action requires an explicit target",
+            );
+        };
+        match candidates
+            .into_iter()
+            .find(|(_, identity)| target_matches(&self.instance, identity, target))
+        {
+            Some(found) => {
+                if self.crashed.is_crashed(&found.0) {
+                    fail(
+                        ErrorClassV2::TargetUnavailable,
+                        "The page's renderer crashed; reload the tab to recover",
+                    )
+                } else {
+                    Ok(found)
+                }
+            }
+            None => fail(
+                ErrorClassV2::TargetUnavailable,
+                "The requested target is no longer available",
+            ),
+        }
+    }
+
+    /// Native v2 Browser Use: execute a request end to end.
+    ///
+    /// The tab-list actions (`TabNew`/`TabActivate`/`TabClose`) change the panel
+    /// tab list, which lives outside the engine, so they are handled in
+    /// [`Self::run_v2_tab_action`] with the owning `browser::State`. Everything
+    /// else is engine work; actions this backend does not implement return a
+    /// typed unsupported_capability result. The target comes from the request or,
+    /// when unambiguous, from the active scope's only live target.
     pub fn run_v2(
         &mut self,
         request: &browser_use::v2::BrowserRequestV2,
+        mut state: Option<&mut browser::State>,
     ) -> Option<browser_use::v2::BrowserResultV2> {
         use browser_use::v2::{ActionV2, ErrorClassV2, OperationStateV2};
         let fail = |status: OperationStateV2, class: ErrorClassV2, message: &str| {
@@ -4096,6 +4291,9 @@ impl CefBackend {
                 browser_use::v2::BrowserErrorV2::new(class, message),
             ))
         };
+        if let Some(result) = self.run_v2_tab_action(request, state.as_deref_mut()) {
+            return Some(result);
+        }
         if matches!(request.action, ActionV2::TabList) {
             let context = match &request.scope {
                 browser_use::v2::Scope::Project { project } => project
@@ -7777,6 +7975,12 @@ fn target_suffix(target_ref: &str) -> &str {
         .split_once(':')
         .map(|(_, rest)| rest)
         .unwrap_or(target_ref)
+}
+
+/// The panel tab number behind a `tab-<n>` id from `TabListV2`. `None` for
+/// anything else, so a forged or stale id can never index a live tab.
+fn panel_tab_id(tab_id: &str) -> Option<usize> {
+    tab_id.strip_prefix("tab-")?.parse().ok()
 }
 
 fn target_ref_for(instance: &str, identity: &TargetIdentity) -> browser_use::v2::TargetRef {

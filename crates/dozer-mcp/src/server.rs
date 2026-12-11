@@ -640,6 +640,24 @@ pub struct BrowserV2DownloadCancelParams {
     pub download_id: String,
 }
 
+/// A new tab needs only its URL: the engine target does not exist until the
+/// panel syncs the page, so the wire forbids one here.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2TabNewParams {
+    /// Absolute URL (http/https) the browser may open in the new tab.
+    pub url: String,
+}
+
+/// `TabActivate`/`TabClose` name the tab by its stable id (`tab-3`); the target
+/// the wire requires is resolved from the live listing, never guessed.
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserV2TabIdParams {
+    /// Stable tab id from `browser_targets`, e.g. `tab-3`.
+    pub tab_id: String,
+}
+
 #[tool_router(vis = "pub")]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
@@ -760,6 +778,121 @@ impl DozerMcpServer {
             );
         }
         Ok(CallToolResult::structured(value))
+    }
+
+    #[tool(
+        description = "原生 v2 新建页签：在面板里开一个新页签并导航到 url（受浏览器导航策略约束），返回 BrowserResultV2（target 为空：新页签的引擎 target 要等面板同步后才有，本调用返回时可能还没有）。拿到 target 用 browser_targets；页签打开后通常直接就是激活页签。"
+    )]
+    pub async fn browser_v2_tab_new(
+        &self,
+        Parameters(p): Parameters<BrowserV2TabNewParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let request = v2_request(project_id, ActionV2::TabNew { url: p.url }, None)?;
+        self.run_v2_result(request).await
+    }
+
+    #[tool(
+        description = "原生 v2 切换页签：把 tab_id（browser_targets 的 tab-<n>）设为激活页签，返回 BrowserResultV2。页签必须已在本项目里有引擎 target；刚建的后台页签要等项目显示出来才能切。"
+    )]
+    pub async fn browser_v2_tab_activate(
+        &self,
+        Parameters(p): Parameters<BrowserV2TabIdParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self.resolve_v2_tab_target(project_id, &p.tab_id).await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::TabActivate { tab_id: p.tab_id },
+            Some(target),
+        )?;
+        self.run_v2_result(request).await
+    }
+
+    #[tool(
+        description = "原生 v2 关闭页签：关掉 tab_id（browser_targets 的 tab-<n>）指定的页签，返回 BrowserResultV2。关闭后该页签的 target 立即失效，不要再拿它发请求；页签清单用 browser_targets 重新取。"
+    )]
+    pub async fn browser_v2_tab_close(
+        &self,
+        Parameters(p): Parameters<BrowserV2TabIdParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self.resolve_v2_tab_target(project_id, &p.tab_id).await?;
+        let request = v2_request(
+            project_id,
+            ActionV2::TabClose { tab_id: p.tab_id },
+            Some(target),
+        )?;
+        self.run_v2_result(request).await
+    }
+
+    #[tool(
+        description = "原生 v2 后退：让指定标签在浏览历史里后退一步，返回 BrowserResultV2（target）。可传 browser_targets 的 target；省略时用当前激活页签。只表示引擎已接受，落地地址由页面自己决定，之后用 browser_v2_wait / browser_v2_observe 确认。"
+    )]
+    pub async fn browser_v2_back(
+        &self,
+        Parameters(p): Parameters<BrowserV2TargetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(project_id, ActionV2::Back, Some(target))?;
+        self.run_v2_result(request).await
+    }
+
+    #[tool(
+        description = "原生 v2 前进：与 browser_v2_back 相对，在浏览历史里向前一步，返回 BrowserResultV2（target）。省略 target 时用当前激活页签。"
+    )]
+    pub async fn browser_v2_forward(
+        &self,
+        Parameters(p): Parameters<BrowserV2TargetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(project_id, ActionV2::Forward, Some(target))?;
+        self.run_v2_result(request).await
+    }
+
+    #[tool(
+        description = "原生 v2 重新加载：重新加载指定标签的当前地址，返回 BrowserResultV2（target）；页面卡住时用它，不必先 navigate。省略 target 时用当前激活页签。"
+    )]
+    pub async fn browser_v2_reload(
+        &self,
+        Parameters(p): Parameters<BrowserV2TargetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let (project_id, _) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let target = self
+            .resolve_v2_target(project_id, p.target_id, p.generation)
+            .await?;
+        let request = v2_request(project_id, ActionV2::Reload, Some(target))?;
+        self.run_v2_result(request).await
     }
 
     #[tool(
@@ -2027,6 +2160,66 @@ impl DozerMcpServer {
             ));
         }
         Ok(tabs.remove(active).target)
+    }
+
+    /// The engine target behind a `tab-<n>` id, taken from the live listing.
+    ///
+    /// `TabActivate`/`TabClose` require a target on the wire, so resolving it
+    /// from the same listing the agent read means a stale id fails here instead
+    /// of the GUI acting on whichever tab happens to sit at that index.
+    async fn resolve_v2_tab_target(
+        &self,
+        project_id: i64,
+        tab_id: &str,
+    ) -> Result<dozer_core::browser_use::v2::TargetRef, McpError> {
+        use dozer_core::browser_use::v2::ActionV2;
+        let list = v2_request(project_id, ActionV2::TabList, None)?;
+        let listed = self
+            .client
+            .run_browser_v2(list)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let tabs = listed.tabs.unwrap_or_default();
+        match tabs.iter().find(|tab| tab.tab_id == tab_id) {
+            Some(tab) => Ok(tab.target.clone()),
+            None => {
+                let known = tabs
+                    .iter()
+                    .map(|tab| tab.tab_id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Err(McpError::invalid_params(
+                    format!(
+                        "unknown tab_id {tab_id}; live tabs in this project: [{}]",
+                        if known.is_empty() { "none" } else { &known }
+                    ),
+                    None,
+                ))
+            }
+        }
+    }
+
+    /// Fire one v2 request and report the engine's answer as this tool call's
+    /// result. A typed browser failure still carries the structured result but
+    /// reads as a failed call: a tab that was not switched is not a success.
+    async fn run_v2_result(
+        &self,
+        request: dozer_core::browser_use::v2::BrowserRequestV2,
+    ) -> Result<CallToolResult, McpError> {
+        let result = self
+            .client
+            .run_browser_v2(request)
+            .await
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let failed = result.error.is_some();
+        let mut out = CallToolResult::structured(
+            serde_json::to_value(result)
+                .map_err(|e| McpError::internal_error(e.to_string(), None))?,
+        );
+        if failed {
+            out.is_error = Some(true);
+        }
+        Ok(out)
     }
 
     fn session_id(&self) -> Result<&str, McpError> {

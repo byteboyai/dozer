@@ -49,9 +49,15 @@ impl McpFeatures {
         if self.browser {
             names.extend([
                 "browser_use",
+                "browser_v2_targets",
+                "browser_v2_tab_new",
+                "browser_v2_tab_activate",
+                "browser_v2_tab_close",
+                "browser_v2_back",
+                "browser_v2_forward",
+                "browser_v2_reload",
                 "browser_v2_observe",
                 "browser_v2_navigate",
-                "browser_v2_targets",
                 "browser_v2_operation",
                 "browser_v2_cancel",
                 "browser_v2_click",
