@@ -338,33 +338,14 @@ impl Runner {
         app.clear_drag_hover_expand();
     }
 
-    /// 返回 `true` 表示这次事件已被"应用级快捷键"完整接管
-    /// （已经 `app.update(...)` 落地了对应动作）——调用方
-    /// `window_event` 据此跳过随后把**同一个**原始事件再转换喂给
-    /// iced 标准管线那一步。不加这道闸门的后果就是本函数"拦下"的
-    /// ⌘S/⌘F/⌘R/⌘G 这类组合键会被双重处理:这里已经正确触发了
-    /// `PreviewSaveActive` 等 Message,但原始按键事件转换出的 iced
-    /// 事件依然会喂给下面的 `interface.update`——官方 `text_editor`
-    /// 的默认 `Binding::from_key_press`（`iced_widget` 源码,
-    /// `text_editor.rs`）只把 `c`/`x`/`v`/`a` 四个字母认成
-    /// Copy/Cut/Paste/SelectAll,其余任何字母只要 `KeyPress.text`
-    /// 非空就会落进兜底的 `Some(Self::Insert(c))`,**不检查是否按着
-    /// Command**——于是 ⌘S 在真正落盘的同时,那个裸 "s" 字符也被当成
-    /// 普通输入插进了正文（2026-09-14 用户反馈"⌘S 会在文件里敲出一个
-    /// s"，实测确认）。本函数其它分支(Esc 关各类浮层、Ctrl 缩放、
-    /// ⌘C/⌘V、IME 预组字转发终端、外部拖拽文件……)都不吃"字母被当成
-    /// 普通字符插入"这个坑(要么不是文本编辑控件的场景,要么 iced 自己
-    /// 的 Binding 已经正确特判),继续按原样返回 `false`(不吞、照常
-    /// 双喂),只有这条 Preview 原生编辑器闸门真正命中动作时才返回
-    /// `true`。
-    pub(crate) fn on_window_event(&mut self, event: &WindowEvent) -> bool {
-        // 把 `modifiers` 和 `app`/`window` 放进同一次解构里取，
-        // 避免先借一次 `self` 再调用 `&self` 方法造成的重复借用。
+    /// `on_window_event` 的第一阶段:同步窗口焦点/动画暂停、左键物理按住状态、
+    /// 光标位置与点击焦点路由,以及文件拖拽悬停/落下。原样从 `on_window_event`
+    /// 搬出;`Some(x)` 就是原先在这一段里的提前 `return x`,`None` 表示继续往下走。
+    fn track_pointer_and_drag(&mut self, event: &WindowEvent) -> Option<bool> {
         let Self::Ready {
             app,
             window,
             modifiers,
-            clipboard,
             cursor_phys,
             files_dragging,
             left_mouse_down,
@@ -372,7 +353,7 @@ impl Runner {
             ..
         } = self
         else {
-            return false;
+            return Some(false);
         };
 
         let focused = match event {
@@ -683,7 +664,7 @@ impl Runner {
                 *files_dragging = false;
                 Self::clear_file_drag_hover(app);
                 window.request_redraw();
-                return false;
+                return Some(false);
             }
             // 外部 OS 文件拖拽落下:优先落到文件树目录行 → 触发移动
             // (吸收掉,不再进后面的终端字节分发);否则落给终端现状行为
@@ -712,12 +693,53 @@ impl Runner {
                         },
                     ));
                     window.request_redraw();
-                    return false;
+                    return Some(false);
                 }
                 Self::clear_file_drag_hover(app);
             }
             _ => {}
         }
+
+        None
+    }
+
+    /// 返回 `true` 表示这次事件已被"应用级快捷键"完整接管
+    /// （已经 `app.update(...)` 落地了对应动作）——调用方
+    /// `window_event` 据此跳过随后把**同一个**原始事件再转换喂给
+    /// iced 标准管线那一步。不加这道闸门的后果就是本函数"拦下"的
+    /// ⌘S/⌘F/⌘R/⌘G 这类组合键会被双重处理:这里已经正确触发了
+    /// `PreviewSaveActive` 等 Message,但原始按键事件转换出的 iced
+    /// 事件依然会喂给下面的 `interface.update`——官方 `text_editor`
+    /// 的默认 `Binding::from_key_press`（`iced_widget` 源码,
+    /// `text_editor.rs`）只把 `c`/`x`/`v`/`a` 四个字母认成
+    /// Copy/Cut/Paste/SelectAll,其余任何字母只要 `KeyPress.text`
+    /// 非空就会落进兜底的 `Some(Self::Insert(c))`,**不检查是否按着
+    /// Command**——于是 ⌘S 在真正落盘的同时,那个裸 "s" 字符也被当成
+    /// 普通输入插进了正文（2026-09-14 用户反馈"⌘S 会在文件里敲出一个
+    /// s"，实测确认）。本函数其它分支(Esc 关各类浮层、Ctrl 缩放、
+    /// ⌘C/⌘V、IME 预组字转发终端、外部拖拽文件……)都不吃"字母被当成
+    /// 普通字符插入"这个坑(要么不是文本编辑控件的场景,要么 iced 自己
+    /// 的 Binding 已经正确特判),继续按原样返回 `false`(不吞、照常
+    /// 双喂),只有这条 Preview 原生编辑器闸门真正命中动作时才返回
+    /// `true`。
+    pub(crate) fn on_window_event(&mut self, event: &WindowEvent) -> bool {
+        if let Some(early) = self.track_pointer_and_drag(event) {
+            return early;
+        }
+
+        // 把 `modifiers` 和 `app`/`window` 放进同一次解构里取，
+        // 避免先借一次 `self` 再调用 `&self` 方法造成的重复借用。
+        let Self::Ready {
+            app,
+            window,
+            modifiers,
+            clipboard,
+            focus,
+            ..
+        } = self
+        else {
+            return false;
+        };
 
         // 兜底:search overlay 打开时,主窗口这边收到的 Esc 也关掉它。
         // 正常路径是 overlay 自己的 `SearchOverlay::handle_input`(它有
