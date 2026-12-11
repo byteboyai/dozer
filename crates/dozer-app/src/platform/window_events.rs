@@ -3570,6 +3570,17 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 bytehost_desktop::web_child::install_find_shortcut(move || {
                     let _ = find_proxy.send_event(Message::BrowserFindShortcut);
                 });
+                // Ctrl +/-/1:焦点在浏览器网页(wry 池 / CEF)时按键到不了 winit,也不允许往不可信网页注入脚本回传,
+                // 只能在原生层拦(见 `platform/zoom_shortcut.rs`)。
+                let zoom_proxy = proxy.clone();
+                crate::platform::zoom_shortcut::install(move |action| {
+                    use crate::platform::zoom_shortcut::ZoomAction;
+                    let _ = zoom_proxy.send_event(match action {
+                        ZoomAction::In => Message::ZoomIn,
+                        ZoomAction::Out => Message::ZoomOut,
+                        ZoomAction::Reset => Message::ZoomReset,
+                    });
+                });
             }
             let logical: LogicalSize<f32> = physical_size.to_logical(window.scale_factor());
             app.set_window_size(logical.width, logical.height);

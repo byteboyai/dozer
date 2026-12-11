@@ -27,3 +27,4 @@ pub mod toast_overlay;
 pub mod todo_detail_overlay;
 pub mod window;
 pub mod window_events;
+pub mod zoom_shortcut;
