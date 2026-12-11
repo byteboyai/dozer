@@ -15,6 +15,8 @@ path = "src/main.rs"
 dozer-browser-use = { path = "../dozer-browser-use", features = ["schema"] }
 uuid.workspace = true
 dozer-core = { path = "../dozer-core" }
+# 能力声明类型(纯数据)。注册表在上面的 `registry.rs` 里。
+dozer-capability = { path = "../dozer-capability" }
 dozer-client = { path = "../dozer-client" }
 # 截图 artifact 的沙箱读取:符号链接/`..`/FIFO 一律拒,绝不信线上给的绝对路径。
 dozer-file-io = { path = "../dozer-file-io" }

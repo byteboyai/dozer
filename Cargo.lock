@@ -2423,6 +2423,7 @@ dependencies = [
  "base64 0.22.1",
  "bytehost-apps",
  "dozer-browser-use",
+ "dozer-capability",
  "dozer-client",
  "dozer-core",
  "dozer-file-io",
