@@ -34,6 +34,7 @@ use std::path::PathBuf;
 
 use super::*;
 
+mod browser_events;
 mod codehealth_ui;
 mod database_ui;
 mod files_ui;
@@ -41,6 +42,7 @@ mod git_log_ui;
 mod home_keys;
 mod preview_selection_menu;
 mod preview_webview_events;
+mod project_lifecycle;
 mod project_menu;
 mod project_tabs;
 mod project_ui;
@@ -52,6 +54,7 @@ mod term_selection;
 mod term_tabs;
 mod text_input_menu;
 mod todo_results;
+mod todo_ui;
 mod usage_ui;
 mod zoom_ui;
 
@@ -269,32 +272,7 @@ impl App {
                 });
             }
             Message::Conversations(msg) => self.conversations_message(None, msg),
-            Message::ProjectDeleteDone {
-                project_id,
-                deregistered,
-                errors,
-            } => {
-                if !errors.is_empty() {
-                    self.push_toast(
-                        LOG,
-                        toast::Level::Warning,
-                        dozer_model::LocalizedText::keyed(
-                            crate::i18n::HOST_OWNER,
-                            "toast.delete_projects_incomplete",
-                            "Some projects could not be deleted: {errors}",
-                        )
-                        .with_arg("errors", errors.join("; ")),
-                    );
-                }
-                // 登记一取消就把这个项目从所有 recent 列表里剪掉——
-                // `recent_projects` 只是 `list_projects()` 的快照,删除流程
-                // 只改了 dozerd 的 DB,不刷这里的话,首页项目卡/顶栏"＋"菜单/
-                // 未打开项目占位列表会继续留着一条已删除的死条目(点它会
-                // 报"打开项目失败")。
-                if deregistered {
-                    self.prune_recent_projects(project_id);
-                }
-            }
+            m @ Message::ProjectDeleteDone { .. } => self.update_project_lifecycle(m),
             Message::Usage(msg) => self.update_usage_ui(msg),
             Message::Toast(msg) => {
                 // 单变体枚举,模式不可反驳;先写日志再入队(与 `emit_toast` 同一个
@@ -323,41 +301,7 @@ impl App {
             // 文档"结果经 `emit` 回传"一节)。特化分支必须排在通配
             // `Message::Database(msg)` **之前**,否则永远匹配不到。
             Message::Database(msg) => self.update_database_ui(msg),
-            Message::Todo(msg) => match msg {
-                todo::Message::Hover(slot, h) => self.set_hover(todo::hover_id_of(slot), h),
-                todo::Message::TextInputMenuOpen(target) => {
-                    self.update(Message::TextInputMenuOpen(todo::text_target_of(target)));
-                }
-                todo::Message::ToggleListCollapse => {
-                    self.toggle_panel_list_collapse(PanelKind::Todo);
-                }
-                todo::Message::ContentRetry => self.todo_webview.clear_failed(),
-                todo::Message::CategoryContextMenuOpen(id) => {
-                    self.todo_category_context_menu(id);
-                }
-                // 分类行被按下:内核拦截以取 `last_cursor`(同文件树
-                // `TreeRowPress` 的做法),武装 `Pending`。之后是否确认、松手
-                // 收尾、Esc 取消都交给窗口事件与 `todo::update`。
-                todo::Message::CategoryRowPress(id) => {
-                    let press_pos = self.last_cursor;
-                    self.with_focused_project(|ws, _io| {
-                        ws.todo
-                            .arm_category_drag(id, press_pos, std::time::Instant::now());
-                    });
-                }
-                // 以下几种分类动作都是从右键菜单里点出来的:先关掉菜单本
-                // 身,镜像 `files.rs::RenameStart` 落盘动作时
-                // `app_state.context_menu = None;` 的既有口径。
-                todo::Message::CategoryNewChild(_)
-                | todo::Message::CategoryNewSibling(_)
-                | todo::Message::CategoryDelete(_)
-                | todo::Message::CategoryRenameStart(_)
-                | todo::Message::CategoryMoveSibling(_, _) => {
-                    self.category_context_menu = None;
-                    self.todo_message(msg);
-                }
-                other => self.todo_message(other),
-            },
+            Message::Todo(msg) => self.update_todo_ui(msg),
             Message::GroupChatContentWebviewEvent(event) => self.on_group_chat_webview_event(event),
             Message::GroupChatShell(crate::extensions::group_chat::ShellMessage::Retry) => {
                 self.group_chat_webview.clear_failed();
@@ -442,185 +386,21 @@ impl App {
             | Message::HomeRightIconSelect(..)
             | Message::HomeBrowser(..)) => self.update_home_keys(m),
             #[cfg(feature = "cef-browser")]
-            Message::BrowserTakeover(event) => {
-                use dozer_core::browser_use::takeover::TakeoverState;
-                let state = match event.state {
-                    TakeoverState::Idle => browser::AgentState::Idle,
-                    TakeoverState::AgentOperating => browser::AgentState::Operating,
-                    TakeoverState::AwaitingUser => browser::AgentState::AwaitingUser,
-                    TakeoverState::UserTakingOver => browser::AgentState::UserTakingOver,
-                };
-                if event.context.home {
-                    self.home_browser.set_agent_state(event.tab, state);
-                } else if let Some(project) = event.context.project_id {
-                    self.with_project(project, |ws, _| {
-                        ws.browser.set_agent_state(event.tab, state);
-                    });
-                }
-            }
-            #[cfg(feature = "cef-browser")]
-            Message::BrowserEngineStatus(status) => {
-                use crate::browser_native::CefEngineStatus;
-                self.browser_engine = match status {
-                    CefEngineStatus::Ready => browser::BrowserAvailability::Ready,
-                    CefEngineStatus::Unavailable { reason_key, detail } => {
-                        browser::BrowserAvailability::Unavailable {
-                            reason_key: reason_key.to_owned(),
-                            detail,
-                            retrying: false,
-                        }
-                    }
-                };
-            }
-            #[cfg(feature = "cef-browser")]
-            Message::BrowserCefEvent(event) => {
-                use crate::browser_native::CefPageUpdate;
-                let msg = match event.page {
-                    CefPageUpdate::Title(title) => browser::Message::TitleLoaded(event.tab, title),
-                    CefPageUpdate::Navigated(url) => browser::Message::Loaded(event.tab, url),
-                };
-                if event.context.home {
-                    browser::update(
-                        &mut self.home_browser,
-                        msg,
-                        None,
-                        &crate::host_adapters::services::services_for(&self.client).bookmark,
-                        &self.handle,
-                        |_| {},
-                    );
-                } else if let Some(project) = event.context.project_id {
-                    self.with_project(project, |ws, io| {
-                        browser::update(
-                            &mut ws.browser,
-                            msg,
-                            Some(project),
-                            &crate::host_adapters::services::services_for(&io.client).bookmark,
-                            &io.handle,
-                            |_| {},
-                        );
-                    });
-                }
-            }
-            Message::BrowserTitle(id, title) => {
-                let msg = browser::Message::TitleLoaded(id, title);
-                if self.is_home() {
-                    // 首页全局浏览器:webview 属于 `home_browser`,直接落地。
-                    browser::update(
-                        &mut self.home_browser,
-                        msg,
-                        None,
-                        &crate::host_adapters::services::services_for(&self.client).bookmark,
-                        &self.handle,
-                        |_| {},
-                    );
-                } else {
-                    // 工作区浏览器:webview id 落在当前聚焦工作区的 `ws.browser`。
-                    self.with_focused_project(|ws, io| {
-                        browser::update(
-                            &mut ws.browser,
-                            msg,
-                            ws.project.as_ref().map(|p| p.id),
-                            &crate::host_adapters::services::services_for(&io.client).bookmark,
-                            &io.handle,
-                            |_| {},
-                        );
-                    });
-                }
-            }
-            Message::BrowserCommandsFetched(_, _)
-            | Message::BrowserCommandCompleted(_)
-            | Message::BrowserV2RequestsFetched(_, _) => {} // Native dispatch owns Browser Use.
-            #[cfg(feature = "cef-browser")]
-            Message::BrowserV2ResultReady(_) => {} // Native dispatch owns Browser Use.
+            m @ (Message::BrowserTakeover(..)
+            | Message::BrowserEngineStatus(..)
+            | Message::BrowserCefEvent(..)
+            | Message::BrowserV2ResultReady(..)
+            | Message::BrowserCefPump
+            | Message::BrowserCefNewWindow { .. }) => self.update_browser_events(m),
             #[cfg(not(feature = "cef-browser"))]
-            Message::BrowserWidthMeasured(_) => {} // 原生层在 dispatch 中消费。
-            #[cfg(feature = "cef-browser")]
-            Message::BrowserCefPump => {} // 原生 CEF 层在 sync_previews 中泵送。
-            Message::BrowserNavigated(id, url) => {
-                let msg = browser::Message::Loaded(id, url);
-                if self.is_home() {
-                    browser::update(
-                        &mut self.home_browser,
-                        msg,
-                        None,
-                        &crate::host_adapters::services::services_for(&self.client).bookmark,
-                        &self.handle,
-                        |_| {},
-                    );
-                } else {
-                    self.with_focused_project(|ws, io| {
-                        browser::update(
-                            &mut ws.browser,
-                            msg,
-                            ws.project.as_ref().map(|p| p.id),
-                            &crate::host_adapters::services::services_for(&io.client).bookmark,
-                            &io.handle,
-                            |_| {},
-                        );
-                    });
-                }
-            }
-            Message::BrowserFindShortcut => {
-                // 浏览器没在显示就忽略(菜单项只在浏览器的 webview 有焦点时启用,这里再兜一层)。
-                let visible = self.is_home()
-                    || self.left_view == PanelKind::Web
-                    || self.right_view == PanelKind::Web;
-                if visible && let Some(state) = self.active_browser_state_mut() {
-                    state.open_find_bar();
-                }
-            }
-            Message::BrowserNewWindow(url) => {
-                let msg = browser::Message::OpenUrl(url);
-                if self.is_home() {
-                    browser::update(
-                        &mut self.home_browser,
-                        msg,
-                        None,
-                        &crate::host_adapters::services::services_for(&self.client).bookmark,
-                        &self.handle,
-                        |_| {},
-                    );
-                } else {
-                    self.with_focused_project(|ws, io| {
-                        browser::update(
-                            &mut ws.browser,
-                            msg,
-                            ws.project.as_ref().map(|p| p.id),
-                            &crate::host_adapters::services::services_for(&io.client).bookmark,
-                            &io.handle,
-                            |_| {},
-                        );
-                    });
-                }
-            }
-            #[cfg(feature = "cef-browser")]
-            Message::BrowserCefNewWindow { context, url } => {
-                use crate::browser_native::{PopupDestination, popup_destination};
-                let msg = browser::Message::OpenUrl(url);
-                match popup_destination(context) {
-                    PopupDestination::Home => browser::update(
-                        &mut self.home_browser,
-                        msg,
-                        None,
-                        &crate::host_adapters::services::services_for(&self.client).bookmark,
-                        &self.handle,
-                        |_| {},
-                    ),
-                    // A project closed in the meantime has no browser left: dropped.
-                    PopupDestination::Project(project_id) => {
-                        self.with_project(project_id, |ws, io| {
-                            browser::update(
-                                &mut ws.browser,
-                                msg,
-                                Some(project_id),
-                                &crate::host_adapters::services::services_for(&io.client).bookmark,
-                                &io.handle,
-                                |_| {},
-                            );
-                        })
-                    }
-                }
-            }
+            m @ Message::BrowserWidthMeasured(..) => self.update_browser_events(m),
+            m @ (Message::BrowserTitle(..)
+            | Message::BrowserCommandsFetched(..)
+            | Message::BrowserCommandCompleted(..)
+            | Message::BrowserV2RequestsFetched(..)
+            | Message::BrowserNavigated(..)
+            | Message::BrowserFindShortcut
+            | Message::BrowserNewWindow(..)) => self.update_browser_events(m),
             Message::Noop => {}
             m @ (Message::TermScroll(..)
             | Message::TermTabOverflowDismiss
@@ -679,44 +459,8 @@ impl App {
                 );
             }
             Message::AgentContext(project_id, msg) => self.agent_context_message(project_id, msg),
-            Message::ProjectCreateOpen => {
-                self.project_create = Some(project_create::State::default());
-            }
-            Message::ProjectCreate(project_create::Message::GoToSettings) => {
-                self.project_create = None;
-                self.open_settings();
-            }
-            Message::ProjectCreate(project_create::Message::Done(Ok((
-                project,
-                recent,
-                skip_git_init,
-            )))) => {
-                self.project_create = None;
-                self.project_tab_opened(project, recent, skip_git_init);
-            }
-            // 失败分支故意不在这里拦截:`project_create::update` 自己的
-            // `Done` 处理会把错误填进 `State::error` 并保持对话框打开
-            // (模块文档已经这么承诺),所以让它落进下面的泛化转发分支
-            // 走那条路径,不在内核这里重复处理、更不能整体关掉对话框——
-            // 那样会把用户已经填好的表单内容(根目录/名称/描述)连同错误
-            // 一起丢掉(代码评审 finding:Failed clone/create always
-            // discards the dialog)。
-            Message::ProjectCreate(msg) => {
-                let project = crate::host_adapters::services::services_for(&self.client).project;
-                let handle = self.handle.clone();
-                let proxy = self.proxy.clone();
-                let locale = self.locale.active_locale().to_owned();
-                let emit = move |m| {
-                    let _ = proxy.send_event(Message::ProjectCreate(m));
-                };
-                project_create::update(
-                    &mut self.project_create,
-                    msg,
-                    &locale,
-                    project,
-                    &handle,
-                    emit,
-                );
+            m @ (Message::ProjectCreateOpen | Message::ProjectCreate(..)) => {
+                self.update_project_lifecycle(m)
             }
             Message::Files(msg) => self.update_files_ui(msg),
             Message::Project(msg) => self.update_project_ui(msg),
