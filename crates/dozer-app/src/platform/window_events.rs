@@ -3820,8 +3820,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         let pending_messages: Vec<Message> = {
             let Self::Ready {
                 window,
-                #[cfg(feature = "cef-browser")]
-                browser_native,
                 device,
                 renderer,
                 app,
