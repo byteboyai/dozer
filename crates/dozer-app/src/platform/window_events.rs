@@ -1197,6 +1197,7 @@ impl Runner {
     /// 和浏览器池各自独立同步(`preview_desired`/`browser_desired` 已按
     /// `left_view` 互斥,同一时刻至多一个非空)。
     pub(crate) fn sync_previews(&mut self) {
+        let _timer = super::sync_timing::SyncTimer::start();
         let Self::Ready {
             window,
             app,
