@@ -38,11 +38,22 @@ mod codehealth_ui;
 mod database_ui;
 mod files_ui;
 mod git_log_ui;
+mod home_keys;
+mod preview_selection_menu;
+mod preview_webview_events;
+mod project_menu;
+mod project_tabs;
 mod project_ui;
 mod search_ui;
 mod settings_ui;
+mod shell_drag;
 mod ssh_ui;
+mod term_selection;
+mod term_tabs;
+mod text_input_menu;
+mod todo_results;
 mod usage_ui;
+mod zoom_ui;
 
 dozer_core::scope!(LOG, module, "shell");
 dozer_core::scope!(PREVIEW_LOG, module, "preview");
@@ -226,114 +237,19 @@ impl App {
 
     fn update_inner(&mut self, message: Message) {
         match message {
-            Message::GitLogDiffWebviewEvent(_binding, event) => {
-                if matches!(event.payload, crate::preview::EditorEvent::Ready { .. }) {
-                    // 真正的推送发生在 `App::take_git_log_diff_script`(每帧轮询,
-                    // 见下),这里只翻状态:webview 刚确认 `__dozer.dispatch`
-                    // 已注册,`diff_sent_for` 清空强制下一帧重发一次当前内容
-                    // (覆盖"webview 被销毁重建,新实例第一次 ready"的场景)。
-                    self.git_log.set_diff_webview_ready(true);
-                    self.git_log.clear_diff_sent_for();
-                }
-                // 其余事件(selection_changed/viewport_changed/...):diff 面板
-                // 恒只读、不需要 Agent 跳转/保存,忽略即可。
-            }
-            Message::FileHistoryDiffWebviewEvent(_binding, event) => {
-                if matches!(event.payload, crate::preview::EditorEvent::Ready { .. })
-                    && let Some(s) = self.file_history.as_mut()
-                {
-                    s.set_diff_webview_ready(true);
-                }
-                // 其余事件忽略,同 GitLogDiffWebviewEvent 的处理。
-            }
-            Message::EditHistory(msg) => self.edit_history_message(msg),
-            Message::EditHistoryDiffWebviewEvent(_binding, event) => {
-                if matches!(event.payload, crate::preview::EditorEvent::Ready { .. })
-                    && let Some(s) = self.edit_history.as_mut()
-                {
-                    s.set_diff_webview_ready(true);
-                }
-            }
-            Message::UsageContentWebviewEvent(event, surface) => {
-                // 先经共享宿主路由层校验归属:旧代数/未知来源的事件一律丢弃
-                // (webview 已销毁重建后,旧实例的在途事件不能写进新实例)。
-                if !self.usage_surface.accepts(surface) {
-                    dozer_core::log_warn!(
-                        LOG,
-                        panel = "usage",
-                        "拒绝非当前代数的 usage-content IPC"
-                    );
-                } else if matches!(event, crate::extensions::usage::UsageWebviewEvent::Ready) {
-                    // 内置面板走 Ready 握手:推进到 Ready 后下一帧会重发当前内容
-                    // (覆盖"webview 被销毁重建,新实例第一次 ready"的场景)。
-                    self.usage_surface.apply_ready();
-                }
-            }
-            Message::CodeHealthContentWebviewEvent(event, surface) => {
-                use crate::extensions::codehealth::CodeHealthWebviewEvent as Ev;
-                // 先经共享宿主路由层校验归属:旧代数/未知来源的事件一律丢弃
-                // (webview 已销毁重建后,旧实例的在途事件不能写进新实例)。
-                if !self.codehealth_surface.accepts(surface) {
-                    dozer_core::log_warn!(
-                        LOG,
-                        panel = "code_health",
-                        "拒绝非当前代数的 codehealth-content IPC"
-                    );
-                } else {
-                    match event {
-                        Ev::Ready => self.codehealth_surface.apply_ready(),
-                        Ev::ScanRequested => self.code_health_request_scan(),
-                        Ev::AnalyzeFinding { id } => self.code_health_analyze_finding(id),
-                        Ev::OpenLocation { path, line } => {
-                            // webview 内容不可信:拒绝绝对路径与 `..`。
-                            if codehealth::is_safe_relative_path(&path) {
-                                self.code_health_open_location(path, line);
-                            } else {
-                                dozer_core::log_warn!(
-                                    LOG,
-                                    panel = "code_health",
-                                    path = %path.display(),
-                                    "拒绝 webview 发来的非相对路径跳转"
-                                );
-                            }
-                        }
-                        Ev::Failed { reason } => {
-                            dozer_core::log_warn!(
-                                LOG,
-                                panel = "code_health",
-                                %reason,
-                                "代码健康度内容页渲染失败,回落原生占位"
-                            );
-                            self.codehealth_webview.set_failed(reason);
-                        }
-                    }
-                }
-            }
-            Message::TodoContentWebviewEvent(event) => self.todo_content_event(event),
-            Message::ReviewTraceWebviewEvent(_event) => {
-                self.conversations_message(None, conversations::Message::ReviewTraceLoaded)
-            }
-            Message::Host(host_event) => self.host_event(host_event),
-            Message::Preview(kind, msg) => self.preview_ui(kind, msg),
-            Message::PreviewResult(project_id, kind, msg) => {
-                self.preview_result(project_id, kind, msg)
-            }
-            Message::PreviewCommandsFetched(project_id, commands) => {
-                self.with_project(project_id, move |ws, io| {
-                    for cmd in commands {
-                        let outcome = ws.apply_preview_command(&cmd, io);
-                        let client = io.client.clone();
-                        io.handle.spawn(async move {
-                            if let Err(e) = client.report_preview_command_outcome(outcome).await {
-                                dozer_core::log_warn!(PREVIEW_LOG, %e, "回报预览命令结果失败");
-                            }
-                        });
-                    }
-                });
-            }
-            Message::Agent(project_id, msg) => {
-                self.agent_panel_message(project_id, msg);
-            }
+            m @ (Message::GitLogDiffWebviewEvent(..)
+            | Message::FileHistoryDiffWebviewEvent(..)
+            | Message::EditHistory(..)
+            | Message::EditHistoryDiffWebviewEvent(..)
+            | Message::UsageContentWebviewEvent(..)
+            | Message::CodeHealthContentWebviewEvent(..)
+            | Message::TodoContentWebviewEvent(..)
+            | Message::ReviewTraceWebviewEvent(..)
+            | Message::Host(..)
+            | Message::Preview(..)
+            | Message::PreviewResult(..)
+            | Message::PreviewCommandsFetched(..)
+            | Message::Agent(..)) => self.update_preview_webview_events(m),
             Message::TermInput(target, bytes) => self.term_input(target, bytes),
             Message::TermImePreedit(target, text) => {
                 if target == self.keyboard_term_target() {
@@ -393,85 +309,12 @@ impl App {
                 toast::update(&mut self.toast, msg, std::time::Instant::now());
             }
             Message::CodeHealth(msg) => self.update_codehealth_ui(msg),
-            Message::TermTabCloseConfirm => {
-                let mut closed = None;
-                self.with_focused_project(|ws, io| {
-                    // 按 id 现查当前下标,不信打开确认框那一刻存的下标——
-                    // 弹窗展示期间主窗口仍可交互,tab 列表可能已经变了
-                    // (见 `pending_close_tab` 字段文档)。查不到说明这个
-                    // 会话已经通过别的路径被关掉,安全地什么都不做,好过
-                    // 用陈旧下标关掉列表里当前占着那个位置的另一个会话。
-                    if let Some(id) = ws.pending_close_tab.take()
-                        && let Some(idx) = ws.tabs.iter().position(|t| t.info.id == id)
-                    {
-                        closed = Some((idx, ws.tabs.len()));
-                        ws.close_tab(io, idx);
-                        ws.ensure_project_terminal(io);
-                    }
-                });
-                if let Some((idx, old_len)) = closed {
-                    self.dehover_after_tab_close(
-                        HoverId::TermTabItem,
-                        HoverId::TermTabClose,
-                        idx,
-                        old_len,
-                    );
-                }
-            }
-            Message::TermTabCloseCancel => {
-                self.with_focused_project(|ws, _io| {
-                    ws.pending_close_tab = None;
-                });
-            }
-            Message::AgentPickerClose => {
-                self.with_focused_project(|ws, _io| {
-                    ws.agent_picker_open = false;
-                });
-            }
-            Message::AgentPickerSelect(agent) => {
-                self.with_focused_project(|ws, io| {
-                    ws.agent_picker_open = false;
-                    ws.spawn_new_tab(io, agent, None);
-                });
-            }
-            Message::ProjectAddMenuToggle => {
-                #[cfg(target_os = "macos")]
-                {
-                    let last_cursor = self.last_cursor;
-                    let open_ids: std::collections::HashSet<i64> =
-                        self.projects.keys().copied().collect();
-                    // 激活页签判定与 `project_tabs_row` 同一套互斥口径。
-                    let active_project_id = (self.current_page == AppPage::Workspace)
-                        .then_some(self.active_project_id)
-                        .flatten();
-                    let items = crate::chrome::topbar::project_add_menu_items(
-                        &self.recent_projects,
-                        &open_ids,
-                        active_project_id,
-                        self.locale.active_locale(),
-                    );
-                    if let Some(msg) = self.menu_show(items, last_cursor) {
-                        // 经事件循环代理回送选择结果,使其重新走 `Runner::dispatch`
-                        // ——rfd 文件夹选择器、剪贴板等原生副作用只在 `dispatch`
-                        // 拦截层启动。直接 `self.update(msg)` 会绕过该层,导致
-                        // 「打开项目」(`ProjectTabPickFolder`)静默失效(macOS 原生
-                        // 菜单同步返回、不经 iced 事件管线)。自洽型菜单项
-                        // (如「创建项目」)经 `dispatch` 同样正常。
-                        let _ = self.proxy.send_event(msg);
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    self.project_add_menu_open = !self.project_add_menu_open;
-                    if self.project_add_menu_open {
-                        // 点"＋"时的光标逻辑坐标,作为菜单弹出锚点——同
-                        // `todo::set_calendar_anchor`/`set_dispatch_anchor` 手法。
-                        self.project_add_menu_anchor = self.last_cursor;
-                    }
-                }
-            }
-            Message::ProjectAddMenuClose => {
-                self.project_add_menu_open = false;
+            m @ (Message::TermTabCloseConfirm
+            | Message::TermTabCloseCancel
+            | Message::AgentPickerClose
+            | Message::AgentPickerSelect(..)) => self.update_term_tabs(m),
+            m @ (Message::ProjectAddMenuToggle | Message::ProjectAddMenuClose) => {
+                self.update_project_menu(m)
             }
             Message::Todo(todo::Message::DetailReplySubmit) => self.todo_detail_process(),
             // 数据库连接测试的异步结果带显式 `project_id`——用户可能在等待
@@ -535,48 +378,8 @@ impl App {
                     }
                 });
             }
-            Message::TodoDetailLoaded(project_id, id, nonce, turns) => {
-                self.with_project(project_id, move |ws, _io| {
-                    if ws.todo.detail_nonce == nonce
-                        && ws
-                            .todo
-                            .detail_open_idx()
-                            .and_then(|idx| ws.todo.items().get(idx))
-                            .is_some_and(|t| t.id == id)
-                    {
-                        ws.todo.replace_detail_turns(turns);
-                    }
-                });
-            }
-            Message::TodoExecutionLoaded(project_id, id, nonce, result) => {
-                self.with_project(project_id, move |ws, _io| {
-                    if ws.todo.detail_nonce != nonce
-                        || !ws
-                            .todo
-                            .detail_open_idx()
-                            .and_then(|idx| ws.todo.items().get(idx))
-                            .is_some_and(|t| t.id == id)
-                    {
-                        return;
-                    }
-                    match result {
-                        Ok(info) => {
-                            ws.todo.detail_processing = info.as_ref().is_some_and(|i| {
-                                matches!(
-                                    i.status,
-                                    dozer_model::TaskExecutionStatus::Running
-                                        | dozer_model::TaskExecutionStatus::Queued
-                                )
-                            });
-                            ws.todo.detail_execution = info;
-                            ws.todo.detail_execution_error = None;
-                        }
-                        Err(error) => {
-                            ws.todo.detail_processing = false;
-                            ws.todo.detail_execution_error = Some(error);
-                        }
-                    }
-                });
+            m @ (Message::TodoDetailLoaded(..) | Message::TodoExecutionLoaded(..)) => {
+                self.update_todo_results(m)
             }
             // 文件树右键"搜索"弹窗:`SearchResults` 带 `project_id`,异步结果
             // 按所属项目路由(用户可能已切走);其余交互投当前聚焦项目。
@@ -601,97 +404,25 @@ impl App {
                 ssh_cols,
                 ssh_rows,
             } => self.pane_resized(cols, rows, ssh_cols, ssh_rows),
-            Message::ColumnDragStart(divider) => {
-                self.dragging = Some(divider);
-            }
-            Message::ColumnDrag {
-                window_width,
-                logical_x,
-            } => {
-                if let Some(divider) = self.dragging {
-                    let state = self.shell_state();
-                    self.dims = apply_column_drag(state, divider, window_width, logical_x);
-                }
-            }
-            Message::ColumnDragEnd => {
-                self.dragging = None;
-                self.on_shell_layout_changed();
-            }
-            Message::RowDragStart(divider) => {
-                self.dragging_row = Some(divider);
-            }
-            Message::RowDrag {
-                window_height,
-                logical_y,
-            } => {
-                if let Some(divider) = self.dragging_row {
-                    let state = self.shell_state();
-                    self.dims = apply_row_drag(state, divider, window_height, logical_y);
-                }
-            }
-            Message::RowDragEnd => {
-                self.dragging_row = None;
-                self.on_shell_layout_changed();
-            }
-            Message::TabDragMove { group, index } => {
-                self.tab_drag_move(group, index);
-            }
-            Message::TabDragEnd => {
-                self.end_tab_drag();
-            }
-            Message::RailDragMove { side, index } => {
-                self.rail_drag_move(side, index);
-            }
-            Message::RailDragEnd => {
-                self.end_rail_drag();
-            }
+            m @ (Message::ColumnDragStart(..)
+            | Message::ColumnDrag { .. }
+            | Message::ColumnDragEnd
+            | Message::RowDragStart(..)
+            | Message::RowDrag { .. }
+            | Message::RowDragEnd
+            | Message::TabDragMove { .. }
+            | Message::TabDragEnd
+            | Message::RailDragMove { .. }
+            | Message::RailDragEnd) => self.update_shell_drag(m),
             Message::PanelSelect(v) => self.panel_select(v),
             Message::ToggleFileTreeCollapse => self.toggle_files_tree_collapse(),
             Message::TogglePanelListCollapse(kind) => self.toggle_panel_list_collapse(kind),
-            Message::TextInputMenuOpen(target) => {
-                #[cfg(target_os = "macos")]
-                {
-                    let (x, y) = self.files.last_right_click();
-                    let items = text_input_menu_items(&target, self.locale.active_locale());
-                    if let Some(msg) = self.menu_show(items, (x, y))
-                        && let Some(ch) = crate::platform::window_events::menu_edit_key(&msg)
-                    {
-                        self.pending_native_menu_edit_key = Some((ch, target.id.clone()));
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    // 与其它右键菜单互斥——关掉别的,只留本菜单(同时避免互相顶)。
-                    self.files.close_context_menu();
-                    self.project_link_menu = None;
-                    let (x, y) = self.files.last_right_click();
-                    self.text_input_menu = Some(TextInputMenu {
-                        x,
-                        y,
-                        target: target.clone(),
-                    });
-                    // 右键不聚焦 iced 输入框(只有左键会),菜单的复制/粘贴需要通过
-                    // `interface.operate` 把焦点移到目标输入,否则合成回的 ⌘+c/v
-                    // 事件作用不到它。记录待聚焦 id,本帧后由 `apply_pending_focus`
-                    // 应用(main.rs)。
-                    self.pending_text_input_focus = Some(target.id);
-                }
-            }
-            Message::TextInputMenuClose => {
-                self.text_input_menu = None;
-            }
-            Message::TextInputMenuCut => {
-                self.text_input_menu = None;
-            }
-            Message::TextInputMenuCopy => {
-                self.text_input_menu = None;
-            }
-            Message::TextInputMenuPaste => {
-                self.text_input_menu = None;
-            }
-            Message::TextInputMenuSelectAll => {
-                self.text_input_menu = None;
-            }
+            m @ (Message::TextInputMenuOpen(..)
+            | Message::TextInputMenuClose
+            | Message::TextInputMenuCut
+            | Message::TextInputMenuCopy
+            | Message::TextInputMenuPaste
+            | Message::TextInputMenuSelectAll) => self.update_text_input_menu(m),
             Message::Hover(id, h) => {
                 self.set_hover(id, h);
             }
@@ -703,36 +434,13 @@ impl App {
                 self.pending_zoom_toggle = true;
             }
             Message::TopBarHome => self.top_bar_home(),
-            Message::HomeRecentsLoaded(files, convs) => {
-                self.home_recent_files = files;
-                self.home_recent_conversations = convs;
-                self.home_recents_loaded = true;
-            }
-            Message::HomeLeftIconSelect(v) => {
-                self.home_left_view = v;
-            }
-            Message::HomeMoreProjects => self.home_project_pages += 1,
-            Message::HomeProjectSearchInput(s) => self.home_project_search_draft = s,
-            Message::HomeProjectSearchSubmit => self.commit_home_project_search(),
-            Message::HomeRightIconSelect(v) => {
-                self.home_right_view = v;
-            }
-            Message::HomeBrowser(msg) => {
-                let client = self.client.clone();
-                let handle = self.handle.clone();
-                let proxy = self.proxy.clone();
-                let emit = move |m| {
-                    let _ = proxy.send_event(Message::HomeBrowser(m));
-                };
-                browser::update(
-                    &mut self.home_browser,
-                    msg,
-                    None,
-                    &crate::host_adapters::services::services_for(&client).bookmark,
-                    &handle,
-                    emit,
-                );
-            }
+            m @ (Message::HomeRecentsLoaded(..)
+            | Message::HomeLeftIconSelect(..)
+            | Message::HomeMoreProjects
+            | Message::HomeProjectSearchInput(..)
+            | Message::HomeProjectSearchSubmit
+            | Message::HomeRightIconSelect(..)
+            | Message::HomeBrowser(..)) => self.update_home_keys(m),
             #[cfg(feature = "cef-browser")]
             Message::BrowserTakeover(event) => {
                 use dozer_core::browser_use::takeover::TakeoverState;
@@ -914,72 +622,10 @@ impl App {
                 }
             }
             Message::Noop => {}
-            Message::TermScroll(target, delta) => {
-                if target == terminal::TermTarget::Shared {
-                    if let Some(project_id) = self.active_project_id() {
-                        self.agent_panel_message(
-                            project_id,
-                            dozer_panel_agent::update::Message::Scroll(delta),
-                        );
-                    }
-                    return;
-                }
-                self.with_focused_project(|ws, _io| {
-                    let tab = ws.ssh_active_tab_mut();
-                    if let Some(tab) = tab {
-                        tab.model.scroll_display(delta);
-                    }
-                });
-            }
-            Message::TermTabOverflowDismiss => {
-                self.with_focused_project(|ws, _io| {
-                    ws.term_tab_overflow_anchor = None;
-                });
-            }
-            Message::TermSelStart {
-                target,
-                col,
-                row,
-                right,
-            } => {
-                if target == terminal::TermTarget::Shared {
-                    if let Some(project_id) = self.active_project_id() {
-                        self.agent_panel_message(
-                            project_id,
-                            dozer_panel_agent::update::Message::SelStart { col, row, right },
-                        );
-                    }
-                    return;
-                }
-                self.with_focused_project(|ws, _io| {
-                    let tab = ws.ssh_active_tab_mut();
-                    if let Some(tab) = tab {
-                        tab.model.selection_start(col, row, right);
-                    }
-                });
-            }
-            Message::TermSelUpdate {
-                target,
-                col,
-                row,
-                right,
-            } => {
-                if target == terminal::TermTarget::Shared {
-                    if let Some(project_id) = self.active_project_id() {
-                        self.agent_panel_message(
-                            project_id,
-                            dozer_panel_agent::update::Message::SelUpdate { col, row, right },
-                        );
-                    }
-                    return;
-                }
-                self.with_focused_project(|ws, _io| {
-                    let tab = ws.ssh_active_tab_mut();
-                    if let Some(tab) = tab {
-                        tab.model.selection_update(col, row, right);
-                    }
-                });
-            }
+            m @ (Message::TermScroll(..)
+            | Message::TermTabOverflowDismiss
+            | Message::TermSelStart { .. }
+            | Message::TermSelUpdate { .. }) => self.update_term_selection(m),
             Message::TermPaste(target, text) => self.term_paste(target, text),
             Message::Browser(browser::Message::BookmarksLoaded(pid, bookmarks)) => {
                 self.browser_bookmarks_loaded(pid, bookmarks)
@@ -1001,67 +647,22 @@ impl App {
                 }));
             }
             Message::Browser(msg) => self.browser_message(msg),
-            Message::ProjectSelect(id) => self.project_select(id),
-            Message::ProjectTabPickFolder => {
-                // 副作用在 main.rs(rfd 文件夹选择);从新增项目菜单触发时顺带
-                // 关掉菜单,同 `project_select` 的处理口径。
-                self.project_add_menu_open = false;
-            }
-            // rfd 弹窗在 main.rs 里同步处理,选中后转成 project::Message::LinkAdd
-            // 再回送到这里;这条顶层消息本身不需要 App::update 处理任何东西。
-            Message::ProjectLinkPick(_) => {}
-            Message::ProjectLinkContextMenuClose => {
-                self.project_link_menu = None;
-            }
-            Message::CategoryContextMenuClose => {
-                self.category_context_menu = None;
-            }
-            Message::DatabaseSourceContextMenuClose => {
-                self.database_source_menu = None;
-            }
-            Message::ProjectTabOpen(path) => {
-                let client = self.client.clone();
-                let proxy = self.proxy.clone();
-                let path_s = path.to_string_lossy().into_owned();
-                self.handle.spawn(async move {
-                    let opened = client.open_project(&path_s).await.ok().flatten();
-                    let recent = client.list_projects().await.unwrap_or_default();
-                    let _ = proxy.send_event(Message::ProjectTabOpened(opened, recent, false));
-                });
-            }
-            Message::ProjectTabOpened(project, recent, skip_git_init) => {
-                self.project_tab_opened(project, recent, skip_git_init)
-            }
-            Message::ProjectTabSwitch(id) => self.project_tab_switch(id),
-            Message::ProjectTabClose(id) => self.project_tab_close(id),
-            Message::ProjectSlotLoaded(id, payload) => self.project_slot_loaded(id, payload),
-            Message::GitRuntimeEvent(event) => self.git_runtime_event(event),
-            Message::AgentGitProjection(projection) => {
-                if self.git_token_current(&projection.token)
-                    && let Some(ws) =
-                        loaded_workspace_mut(&mut self.projects, projection.project_id)
-                {
-                    ws.agent_git_projection.apply(
-                        projection.version,
-                        projection.tabs,
-                        projection.info,
-                        &mut ws.agent.tabs,
-                    );
-                }
-            }
-            Message::GitSubscriptionReady(project_id, owner, request, token) => {
-                self.git_subscription_ready(project_id, owner, request, token)
-            }
-            Message::PlainFsChanged(project_id, changes) => {
-                self.plain_fs_changed(project_id, changes)
-            }
-            Message::FilesTreeRefresh(project_id, owner, generation, snapshots) => {
-                let next = loaded_workspace_mut(&mut self.projects, project_id)
-                    .and_then(|ws| ws.files.apply_tree_refresh(owner, generation, snapshots));
-                if let Some(request) = next {
-                    spawn_tree_refresh(project_id, request, &self.shell_io());
-                }
-            }
+            m @ (Message::ProjectSelect(..)
+            | Message::ProjectTabPickFolder
+            | Message::ProjectLinkPick(..)
+            | Message::ProjectLinkContextMenuClose
+            | Message::CategoryContextMenuClose
+            | Message::DatabaseSourceContextMenuClose
+            | Message::ProjectTabOpen(..)
+            | Message::ProjectTabOpened(..)
+            | Message::ProjectTabSwitch(..)
+            | Message::ProjectTabClose(..)
+            | Message::ProjectSlotLoaded(..)
+            | Message::GitRuntimeEvent(..)
+            | Message::AgentGitProjection(..)
+            | Message::GitSubscriptionReady(..)
+            | Message::PlainFsChanged(..)
+            | Message::FilesTreeRefresh(..)) => self.update_project_tabs(m),
             Message::GitLog(msg) => self.update_git_log_ui(msg),
             Message::FileHistory(msg) => {
                 let handle = self.handle.clone();
@@ -1125,107 +726,10 @@ impl App {
                 // `with_project`/`with_focused_project`,直接更新。
                 footbar::update(&mut self.footbar, msg);
             }
-            Message::ZoomIn => {
-                byteui::theme::icon_size::zoom_by(UI_ZOOM_STEP);
-                byteui::theme::icon_size::persist_scale(&crate::theme::ui_scale_path());
-                self.sync_terminal_grid();
-                self.pending_preview_zoom = true;
-            }
-            Message::ZoomOut => {
-                byteui::theme::icon_size::zoom_by(1.0 / UI_ZOOM_STEP);
-                byteui::theme::icon_size::persist_scale(&crate::theme::ui_scale_path());
-                self.sync_terminal_grid();
-                self.pending_preview_zoom = true;
-            }
-            Message::ZoomReset => {
-                byteui::theme::icon_size::reset_scale(&crate::theme::ui_scale_path());
-                self.sync_terminal_grid();
-                self.pending_preview_zoom = true;
-            }
-            Message::PreviewSelectionMenuOpen {
-                project_id,
-                panel,
-                tab_id,
-                path,
-                x,
-                y,
-                range,
-                selected_text,
-            } => {
-                // 闭包外:换算窗口坐标(webview 本地 + webview 原点),判断当前
-                // 是否有可见/激活的 agent 终端(无则菜单项置灰,不报错)。
-                let side = self.shell_state().layout.rail_layout.side_of(panel);
-                let (x0, y0, _, _) = crate::webview_geometry::content_pane_bounds_for(
-                    side,
-                    self.window_size.0,
-                    self.window_size.1,
-                    &self.shell_state(),
-                );
-                let menu = PreviewSelectionContextMenu {
-                    project_id,
-                    x: x0 + x,
-                    y: y0 + y,
-                    panel,
-                    tab_id,
-                    path,
-                    range,
-                    selected_text,
-                    agent_terminal_visible: self.terminal_visible(),
-                };
-                #[cfg(target_os = "macos")]
-                {
-                    // 原生菜单阻塞弹出,mac 不存状态,弹完即取返回值。
-                    let items = files::preview_selection_context_menu_items(
-                        &menu,
-                        self.locale.active_locale(),
-                    );
-                    let pos = (menu.x, menu.y);
-                    if let Some(msg) = self.menu_show_align_no_icon_left(items, pos) {
-                        self.update(msg);
-                    }
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    self.preview_context_menu = Some(menu);
-                }
-            }
-            Message::SendSelectionToAgent {
-                project_id,
-                path,
-                range,
-                selected_text,
-            } => {
-                self.preview_context_menu = None;
-                // 非 mac 的 iced 弹层不阻塞输入,用户可能在菜单开着期间切到
-                // 别的项目标签再点"发送给 Agent"——`project_id` 是建菜单时
-                // 捕获的发起项目,与"当前激活"的项目不再一致就直接放弃,不
-                // 能把内容送错项目(同 `term_input` 里"看不见的地方不能
-                // 敲字"的既有原则)。
-                if self.active_project_id != Some(project_id) {
-                    return;
-                }
-                let Some(ws) = self.active_workspace() else {
-                    return;
-                };
-                let Some(tree) = ws.files.file_tree.as_ref() else {
-                    return;
-                };
-                let relative = crate::project::path_string(
-                    crate::project::PathKind::Relative,
-                    &path,
-                    tree.root(),
-                );
-                let text = files::selection_reference_text(
-                    &relative,
-                    range,
-                    &selected_text,
-                    self.locale.active_locale(),
-                );
-                self.term_paste(terminal::TermTarget::Shared, text);
-            }
-            Message::PreviewSelectionMenuClose => {
-                self.preview_context_menu = None;
-            }
+            m @ (Message::ZoomIn | Message::ZoomOut | Message::ZoomReset) => self.update_zoom_ui(m),
+            m @ (Message::PreviewSelectionMenuOpen { .. }
+            | Message::SendSelectionToAgent { .. }
+            | Message::PreviewSelectionMenuClose) => self.update_preview_selection_menu(m),
             Message::LocaleFetched { seq, outcome } => self.locale_fetched(seq, outcome),
             Message::SettingsOpen => {
                 self.open_settings();

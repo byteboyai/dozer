@@ -38,7 +38,9 @@ impl Duty {
             Duty::FramePush => "app/app.rs:1281 take_usage_content_script",
             Duty::DowngradeReady => "app/app.rs:1291",
             Duty::SkipWhileLoading => "app/app.rs:1298",
-            Duty::ParseIpcAndMarkReady => "runtime.rs:746 + app/update.rs:265",
+            Duty::ParseIpcAndMarkReady => {
+                "runtime.rs:746 + app/update/preview_webview_events.rs:10"
+            }
             Duty::DrainToastOutbox => "app/update.rs:223 (drain_outboxes)",
         }
     }
@@ -254,6 +256,7 @@ mod tests {
     fn host_site_citations_point_at_the_code_they_name() {
         let update = include_str!("../app/update.rs");
         let usage_routing = include_str!("../app/update/usage_ui.rs");
+        let webview_events = include_str!("../app/update/preview_webview_events.rs");
         let app = include_str!("../app/app.rs");
         let runtime = include_str!("../runtime.rs");
         let usage = include_str!("../host_adapters/usage_panel.rs");
@@ -300,6 +303,7 @@ mod tests {
                 let (file, _line) = site.split_once(':').expect("host_site 形如 file:line");
                 let src = match file {
                     "app/update/usage_ui.rs" => usage_routing,
+                    "app/update/preview_webview_events.rs" => webview_events,
                     "app/update.rs" => update,
                     "app/app.rs" => app,
                     "runtime.rs" => runtime,
@@ -330,6 +334,7 @@ mod tests {
             }
         }
         let usage_routing = include_str!("../app/update/usage_ui.rs");
+        let webview_events = include_str!("../app/update/preview_webview_events.rs");
         in_order(
             "update/usage_ui.rs 路由",
             usage_routing,
@@ -353,8 +358,8 @@ mod tests {
             ],
         );
         in_order(
-            "update.rs Ready 处理",
-            include_str!("../app/update.rs"),
+            "update/preview_webview_events.rs Ready 处理",
+            webview_events,
             &[
                 "Message::UsageContentWebviewEvent(event, surface)",
                 "self.usage_surface.accepts(surface)",
