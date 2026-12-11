@@ -1735,3 +1735,53 @@ fn history_actions_still_refuse_an_unknown_target() {
         browser_use::v2::ErrorClassV2::InvalidParams
     );
 }
+
+/// Navigating is the way out of a crashed, loading or document-less page, so the
+/// lookup takes the named target, or the scope's only one, and nothing more.
+#[test]
+fn navigate_finds_the_only_page_when_no_target_is_named() {
+    let context = project(1);
+    let tab = key(context, 0);
+    let only = identity(context, 1);
+    let found = pick_navigate_target(vec![(tab, only)], "inst", None);
+    assert_eq!(found.map(|(found_key, _)| found_key), Ok(tab));
+}
+
+#[test]
+fn navigate_without_a_target_needs_exactly_one_page() {
+    let context = project(1);
+    let none = pick_navigate_target(vec![], "inst", None).map(|(found_key, _)| found_key);
+    assert_eq!(
+        none.unwrap_err().0,
+        browser_use::v2::ErrorClassV2::TargetUnavailable
+    );
+    let two = pick_navigate_target(
+        vec![
+            (key(context, 0), identity(context, 1)),
+            (key(context, 1), identity(context, 2)),
+        ],
+        "inst",
+        None,
+    )
+    .map(|(found_key, _)| found_key);
+    assert_eq!(
+        two.unwrap_err().0,
+        browser_use::v2::ErrorClassV2::AmbiguousTarget
+    );
+}
+
+#[test]
+fn navigate_still_refuses_a_target_that_is_gone() {
+    let context = project(1);
+    let gone = target_ref_for("inst", &identity(context, 9));
+    let refused = pick_navigate_target(
+        vec![(key(context, 0), identity(context, 1))],
+        "inst",
+        Some(&gone),
+    )
+    .map(|(found_key, _)| found_key);
+    assert_eq!(
+        refused.unwrap_err().0,
+        browser_use::v2::ErrorClassV2::TargetUnavailable
+    );
+}

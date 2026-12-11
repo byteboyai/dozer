@@ -3274,15 +3274,12 @@ impl CefBackend {
         }
     }
 
-    /// Resolve the engine page a history action applies to. Unlike
-    /// [`Self::resolve_native_target`] this does not need a settled document:
-    /// reload is exactly what a stuck page needs.
-    fn resolve_nav_target(
+    /// The live, non-closing targets of the scope a request names.
+    fn scope_candidates(
         &self,
         request: &browser_use::v2::BrowserRequestV2,
-    ) -> Result<(TargetKey, TargetIdentity), (browser_use::v2::ErrorClassV2, String)> {
+    ) -> Result<Vec<(TargetKey, TargetIdentity)>, (browser_use::v2::ErrorClassV2, String)> {
         use browser_use::v2::ErrorClassV2;
-        let fail = |class: ErrorClassV2, message: &str| Err((class, message.to_owned()));
         let context = match &request.scope {
             browser_use::v2::Scope::Project { project } => project
                 .as_str()
@@ -3298,15 +3295,39 @@ impl CefBackend {
             }),
         };
         let Some(context) = context else {
-            return fail(ErrorClassV2::InvalidParams, "Invalid project scope");
+            return Err((
+                ErrorClassV2::InvalidParams,
+                "Invalid project scope".to_owned(),
+            ));
         };
-        let candidates: Vec<(TargetKey, TargetIdentity)> = self
+        Ok(self
             .targets
             .iter()
             .filter(|(key, _)| key.context == context && !self.closing.contains(key))
             .map(|(key, identity)| (*key, identity.clone()))
-            .collect();
+            .collect())
+    }
+
+    /// Resolve the engine page a history action applies to. Unlike
+    /// [`Self::resolve_native_target`] this does not need a settled document:
+    /// reload is exactly what a stuck page needs.
+    fn resolve_nav_target(
+        &self,
+        request: &browser_use::v2::BrowserRequestV2,
+    ) -> Result<(TargetKey, TargetIdentity), (browser_use::v2::ErrorClassV2, String)> {
+        let candidates = self.scope_candidates(request)?;
         pick_nav_target(candidates, &self.instance, request.target.as_ref())
+    }
+
+    /// Resolve the page a navigation applies to. Navigating is how a page that
+    /// is crashed, still loading or without a document gets unstuck, so it needs
+    /// only the page, not a settled document.
+    fn resolve_navigate_target(
+        &self,
+        request: &browser_use::v2::BrowserRequestV2,
+    ) -> Result<(TargetKey, TargetIdentity), (browser_use::v2::ErrorClassV2, String)> {
+        let candidates = self.scope_candidates(request)?;
+        pick_navigate_target(candidates, &self.instance, request.target.as_ref())
     }
 
     /// Native v2 Browser Use: execute a request end to end.
@@ -3987,7 +4008,7 @@ impl CefBackend {
                 "URL is not allowed by the browser navigation policy".into(),
             );
         }
-        let (key, identity, _) = match self.resolve_native_target(request, "navigating") {
+        let (key, identity) = match self.resolve_navigate_target(request) {
             Ok(resolved) => resolved,
             Err((class, message)) => return fail(class, message),
         };
@@ -7049,6 +7070,35 @@ fn pick_nav_target(
                 "The requested target is no longer available".to_owned(),
             )
         })
+}
+
+/// The page a `navigate` applies to: the named target, or the scope's only one.
+///
+/// Unlike every other action this accepts a page that is crashed, still
+/// loading or has no document yet, because navigating is the way out of those.
+fn pick_navigate_target(
+    candidates: Vec<(TargetKey, TargetIdentity)>,
+    instance: &str,
+    target: Option<&browser_use::v2::TargetRef>,
+) -> Result<(TargetKey, TargetIdentity), (browser_use::v2::ErrorClassV2, String)> {
+    match target {
+        Some(_) => pick_nav_target(candidates, instance, target),
+        None => {
+            use browser_use::v2::ErrorClassV2;
+            let mut candidates = candidates.into_iter();
+            match (candidates.next(), candidates.next()) {
+                (Some(only), None) => Ok(only),
+                (None, _) => Err((
+                    ErrorClassV2::TargetUnavailable,
+                    "No browser target exists in this scope".to_owned(),
+                )),
+                _ => Err((
+                    ErrorClassV2::AmbiguousTarget,
+                    "Multiple targets exist; pass an explicit target ref".to_owned(),
+                )),
+            }
+        }
+    }
 }
 
 fn target_ref_for(instance: &str, identity: &TargetIdentity) -> browser_use::v2::TargetRef {
