@@ -1699,3 +1699,39 @@ fn awaiting_user_does_not_read_password_values() {
     }
     assert!(AUTH_PROBE_SCRIPT.contains("input[type=\"password\"]"));
 }
+
+/// A renderer crash leaves the tab with a dead page; `reload` is the way back, and
+/// the crash mark only clears once the navigation it starts is ready. So a history
+/// action must still find the crashed target instead of refusing it. (The lookup
+/// takes no crash state at all, so a refusal cannot creep back in unnoticed; the
+/// real-renderer check is `scripts/cef/measure-crash-recovery.py`.)
+#[test]
+fn a_crashed_page_can_still_be_reloaded() {
+    let context = project(1);
+    let tab = key(context, 0);
+    let identity = identity(context, 1);
+    let wanted = target_ref_for("inst", &identity);
+    let found = pick_nav_target(vec![(tab, identity.clone())], "inst", Some(&wanted));
+    assert_eq!(found.map(|(found_key, _)| found_key), Ok(tab));
+}
+
+#[test]
+fn history_actions_still_refuse_an_unknown_target() {
+    let context = project(1);
+    let tab = key(context, 0);
+    let known = identity(context, 1);
+    let other = target_ref_for("inst", &identity(context, 2));
+
+    let refused = pick_nav_target(vec![(tab, known)], "inst", Some(&other));
+    assert_eq!(
+        refused.map(|(found_key, _)| found_key).unwrap_err().0,
+        browser_use::v2::ErrorClassV2::TargetUnavailable
+    );
+    assert_eq!(
+        pick_nav_target(vec![], "inst", None)
+            .map(|(found_key, _)| found_key)
+            .unwrap_err()
+            .0,
+        browser_use::v2::ErrorClassV2::InvalidParams
+    );
+}
