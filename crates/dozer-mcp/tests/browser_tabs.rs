@@ -1,15 +1,15 @@
-//! `browser_v2_navigate` over MCP: the request reaches the GUI with the URL and
-//! the target, and the tool reports what the engine said.
+//! `browser_tab_new` / `browser_tab_activate` / `browser_tab_close`
+//! over MCP: the wire request carries what the GUI needs to change the panel tab
+//! list, and a tab id that does not exist is refused before anything is queued.
 //!
 //! The GUI half of the wire is played here; the engine itself needs the
 //! `cef-browser` build.
 
 use dozer_client::{Client, NewSession};
 use dozer_core::browser_use::v2::{
-    ActionV2, BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2, SCHEMA_VERSION,
-    TargetRef,
+    BrowserResultV2, OperationStateV2, SCHEMA_VERSION, TabInfoV2, TargetRef,
 };
-use dozer_mcp::server::{BrowserV2NavigateParams, DozerMcpServer};
+use dozer_mcp::server::{BrowserV2TabIdParams, BrowserV2TabNewParams, DozerMcpServer};
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 use std::time::Duration;
@@ -96,7 +96,7 @@ async fn session_for(client: &Client) -> (i64, DozerMcpServer) {
     let project = client.open_project(&path).await.unwrap().unwrap();
     let session = client
         .create(&NewSession {
-            name: "navigate test",
+            name: "tabs test",
             command: "/bin/cat",
             args: &[],
             cwd: &path,
@@ -128,53 +128,23 @@ async fn next_request(
     .expect("the GUI never received a v2 request")
 }
 
-/// A parameter the tool would accept and ignore is worse than none: an agent
-/// that passes `wait` believes the call blocked until the page loaded.
-#[test]
-fn navigate_rejects_a_wait_it_would_not_honour() {
-    let with_wait = serde_json::json!({"url": "https://example.test/", "wait": "load"});
-    assert!(serde_json::from_value::<BrowserV2NavigateParams>(with_wait).is_err());
-    let plain = serde_json::json!({"url": "https://example.test/"});
-    assert!(serde_json::from_value::<BrowserV2NavigateParams>(plain).is_ok());
+fn tab(tab_id: &str, target_id: &str, active: bool) -> TabInfoV2 {
+    TabInfoV2 {
+        tab_id: tab_id.into(),
+        target: TargetRef {
+            target_id: target_id.into(),
+            generation: 3,
+        },
+        url: "https://example.test/".into(),
+        title: "example".into(),
+        active,
+        state: "idle".into(),
+        opener: None,
+    }
 }
 
-#[tokio::test]
-async fn navigate_sends_the_url_and_target() {
-    let (sock, _guard) = start_daemon().await;
-    let client = Client::new(sock);
-    let (project_id, server) = session_for(&client).await;
-
-    let tool = tokio::spawn(async move {
-        server
-            .browser_v2_navigate(Parameters(BrowserV2NavigateParams {
-                url: "https://example.test/ratings".into(),
-                target_id: Some("target-1".into()),
-                generation: Some(4),
-            }))
-            .await
-            .unwrap()
-    });
-
-    let request = next_request(&client, project_id).await;
-    assert_eq!(request.action.kind(), "navigate");
-    assert_eq!(
-        request.target,
-        Some(TargetRef {
-            target_id: "target-1".into(),
-            generation: 4,
-        })
-    );
-    let ActionV2::Navigate { url, wait } = &request.action else {
-        panic!("expected a navigate action");
-    };
-    assert_eq!(url, "https://example.test/ratings");
-    // The tool returns once the navigation is dispatched, so it asks the engine
-    // for no wait it would not honour; the agent waits with browser_v2_wait.
-    assert_eq!(*wait, None);
-
-    // A dispatched navigation reports the target and no document: the old
-    // document_id would be a lie once the page changes.
-    let result = BrowserResultV2 {
+fn completed(request: &dozer_core::browser_use::v2::BrowserRequestV2) -> BrowserResultV2 {
+    BrowserResultV2 {
         schema_version: SCHEMA_VERSION,
         request_id: request.request_id.clone(),
         operation_id: Some(request.request_id.clone().into()),
@@ -191,70 +161,164 @@ async fn navigate_sends_the_url_and_target() {
         frames: None,
         error: None,
         finished_at_ms: Some(dozer_core::browser_use::now_ms()),
-    };
-    client.report_browser_v2_result(result).await.unwrap();
+    }
+}
 
-    let out = tool.await.unwrap();
-    assert_ne!(out.is_error, Some(true));
-    let structured = out.structured_content.unwrap();
-    assert_eq!(structured["status"], serde_json::json!("completed"));
-    assert!(structured.get("document_id").is_none());
-    assert_eq!(
-        structured["target"]["target_id"],
-        serde_json::json!("target-1")
-    );
+/// The GUI half of a `TabList`: two live tabs, the second one active.
+async fn answer_tab_list(client: &Client, request: &dozer_core::browser_use::v2::BrowserRequestV2) {
+    let mut result = completed(request);
+    result.tabs = Some(vec![
+        tab("tab-1", "target-1", false),
+        tab("tab-2", "target-2", true),
+    ]);
+    client.report_browser_v2_result(result).await.unwrap();
 }
 
 #[tokio::test]
-async fn a_denied_url_is_a_typed_tool_error_not_a_silent_success() {
+async fn tab_new_sends_the_url_and_no_target() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
     let (project_id, server) = session_for(&client).await;
 
     let tool = tokio::spawn(async move {
         server
-            .browser_v2_navigate(Parameters(BrowserV2NavigateParams {
-                url: "dozer://private".into(),
-                target_id: Some("target-1".into()),
-                generation: Some(4),
+            .browser_tab_new(Parameters(BrowserV2TabNewParams {
+                url: "https://example.test/new".into(),
             }))
             .await
             .unwrap()
     });
 
     let request = next_request(&client, project_id).await;
+    assert_eq!(request.action.kind(), "tab_new");
+    // A new tab has no engine target yet: the wire forbids one, because the
+    // target only exists after the panel syncs the new page.
+    assert_eq!(request.target, None);
+    assert!(
+        serde_json::to_value(&request.action).unwrap()["url"]
+            .as_str()
+            .is_some_and(|url| url == "https://example.test/new")
+    );
+
     client
-        .report_browser_v2_result(BrowserResultV2::failure(
-            &request,
-            OperationStateV2::Failed,
-            BrowserErrorV2::new(
-                ErrorClassV2::NavigationDenied,
-                "URL is not allowed by the browser navigation policy",
-            ),
-        ))
+        .report_browser_v2_result(completed(&request))
         .await
         .unwrap();
-
     let out = tool.await.unwrap();
-    assert_eq!(out.is_error, Some(true));
-    let structured = out.structured_content.unwrap();
+    assert_ne!(out.is_error, Some(true));
     assert_eq!(
-        structured["error"]["class"],
-        serde_json::json!("navigation_denied")
+        out.structured_content.unwrap()["status"],
+        serde_json::json!("completed")
     );
 }
 
-#[test]
-fn navigate_params_require_a_url() {
-    assert!(
-        serde_json::from_value::<BrowserV2NavigateParams>(serde_json::json!({})).is_err(),
-        "url is required"
+#[tokio::test]
+async fn tab_activate_carries_the_target_of_the_named_tab() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server) = session_for(&client).await;
+
+    let tool = tokio::spawn(async move {
+        server
+            .browser_tab_activate(Parameters(BrowserV2TabIdParams {
+                tab_id: "tab-1".into(),
+            }))
+            .await
+            .unwrap()
+    });
+
+    // The tool resolves the tab's own target from the live listing, because the
+    // wire requires a target on TabActivate.
+    let list = next_request(&client, project_id).await;
+    assert_eq!(list.action.kind(), "tab_list");
+    answer_tab_list(&client, &list).await;
+
+    let request = next_request(&client, project_id).await;
+    assert_eq!(request.action.kind(), "tab_activate");
+    assert_eq!(
+        request.target,
+        Some(TargetRef {
+            target_id: "target-1".into(),
+            generation: 3,
+        })
     );
-    let ok: BrowserV2NavigateParams = serde_json::from_value(serde_json::json!({
-        "url": "https://example.test/",
-        "target_id": "target-1",
-        "generation": 2
-    }))
-    .unwrap();
-    assert_eq!(ok.url, "https://example.test/");
+    assert!(
+        serde_json::to_value(&request.action).unwrap()["tab_id"]
+            .as_str()
+            .is_some_and(|id| id == "tab-1")
+    );
+
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    assert_ne!(tool.await.unwrap().is_error, Some(true));
+}
+
+#[tokio::test]
+async fn tab_close_carries_the_target_of_the_named_tab() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server) = session_for(&client).await;
+
+    let tool = tokio::spawn(async move {
+        server
+            .browser_tab_close(Parameters(BrowserV2TabIdParams {
+                tab_id: "tab-2".into(),
+            }))
+            .await
+            .unwrap()
+    });
+
+    let list = next_request(&client, project_id).await;
+    answer_tab_list(&client, &list).await;
+
+    let request = next_request(&client, project_id).await;
+    assert_eq!(request.action.kind(), "tab_close");
+    assert_eq!(
+        request.target,
+        Some(TargetRef {
+            target_id: "target-2".into(),
+            generation: 3,
+        })
+    );
+
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    assert_ne!(tool.await.unwrap().is_error, Some(true));
+}
+
+/// A stale or forged id must not reach the GUI: it would close a neighbour.
+#[tokio::test]
+async fn an_unknown_tab_id_is_refused_before_anything_is_queued() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server) = session_for(&client).await;
+
+    let tool = tokio::spawn(async move {
+        server
+            .browser_tab_close(Parameters(BrowserV2TabIdParams {
+                tab_id: "tab-99".into(),
+            }))
+            .await
+    });
+
+    let list = next_request(&client, project_id).await;
+    answer_tab_list(&client, &list).await;
+
+    let error = tool
+        .await
+        .unwrap()
+        .expect_err("an unknown tab id must fail the call");
+    assert!(error.message.contains("tab-99"), "{:?}", error.message);
+    assert!(
+        client
+            .take_pending_browser_v2(project_id)
+            .await
+            .unwrap()
+            .is_empty(),
+        "nothing may be dispatched for a tab that does not exist"
+    );
 }

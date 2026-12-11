@@ -31,25 +31,25 @@ check, git = broker.check, broker.git
 # (name, url, expected url fragment, steps); a step is (tool, args, (kind, expected)).
 SITES = [
     ("example", "https://example.com/", "example.com",
-     [("browser_v2_click", {"css": "a"}, ("url", "iana.org"))]),
+     [("browser_click", {"css": "a"}, ("url", "iana.org"))]),
     ("wikipedia", "https://en.wikipedia.org/wiki/Main_Page", "wikipedia.org",
      # Narrow viewports collapse the search box behind a toggle.
-     [("browser_v2_click", {"css": "a.search-toggle"}, None),
-      ("browser_v2_fill", {"css": "#searchform input[name=search]", "text": "Rust programming language"}, None),
-      ("browser_v2_press_key", {"css": "#searchform input[name=search]", "keys": "Enter"}, ("url", "Rust"))]),
+     [("browser_click", {"css": "a.search-toggle"}, None),
+      ("browser_fill", {"css": "#searchform input[name=search]", "text": "Rust programming language"}, None),
+      ("browser_press_key", {"css": "#searchform input[name=search]", "keys": "Enter"}, ("url", "Rust"))]),
     ("github", "https://github.com/rust-lang/rust", "github.com/rust-lang/rust",
-     [("browser_v2_click", {"css": "a[data-tab-item=issues]"}, ("url", "/issues"))]),
+     [("browser_click", {"css": "a[data-tab-item=issues]"}, ("url", "/issues"))]),
     ("mdn", "https://developer.mozilla.org/en-US/docs/Web/API", "developer.mozilla.org", []),
     ("hackernews", "https://news.ycombinator.com/", "news.ycombinator.com",
-     [("browser_v2_click", {"css": "a[href=newest]"}, ("url", "newest"))]),
+     [("browser_click", {"css": "a[href=newest]"}, ("url", "newest"))]),
     ("httpbin_form", "https://httpbin.org/forms/post", "httpbin.org",
-     [("browser_v2_fill", {"css": "input[name=custname]", "text": "smoke"}, None),
-      ("browser_v2_check", {"css": "input[value=medium]", "checked": True}, None),
-      ("browser_v2_click", {"css": "form button"}, ("text", '"custname": "smoke"'))]),
+     [("browser_fill", {"css": "input[name=custname]", "text": "smoke"}, None),
+      ("browser_check", {"css": "input[value=medium]", "checked": True}, None),
+      ("browser_click", {"css": "form button"}, ("text", '"custname": "smoke"'))]),
     ("herokuapp_dropdown", "https://the-internet.herokuapp.com/dropdown", "dropdown",
-     [("browser_v2_select", {"css": "#dropdown", "values": ["2"]}, None)]),
+     [("browser_select", {"css": "#dropdown", "values": ["2"]}, None)]),
     ("herokuapp_dynamic", "https://the-internet.herokuapp.com/dynamic_loading/2", "dynamic_loading",
-     [("browser_v2_click", {"css": "#start button"}, ("text", "Hello World!"))]),
+     [("browser_click", {"css": "#start button"}, ("text", "Hello World!"))]),
     ("react", "https://react.dev/learn", "react.dev", []),
     ("baidu", "https://www.baidu.com/", "baidu.com", []),
     ("bilibili", "https://www.bilibili.com/", "bilibili.com", []),
@@ -75,7 +75,7 @@ def scenario(env, evidence, only):
         return body, reply.get("content") or [], round(time.time() - started, 2)
 
     def observe():
-        body, _, took = call("browser_v2_observe", {})
+        body, _, took = call("browser_observe", {})
         return body, body.get("observation") or {}, took
 
     def wait_page(kind, expected, seconds=25):
@@ -112,7 +112,7 @@ def scenario(env, evidence, only):
               f"frames={len(seen.get('frames') or [])} loading={seen.get('loading')} "
               f"truncated={seen.get('truncated')}")
 
-        body, content, took = call("browser_v2_screenshot", {"capture": "viewport"}, 60)
+        body, content, took = call("browser_screenshot", {"capture": "viewport"}, 60)
         image = next((c for c in content if c.get("type") == "image"), None)
         if image:
             (evidence / f"{name}.png").write_bytes(base64.b64decode(image["data"]))
@@ -126,7 +126,7 @@ def scenario(env, evidence, only):
                 met, seen = wait_page(*expect)
                 ok = met
                 detail += f" expected {expect[0]}~{expect[1]!r} met={met} url={seen.get('url')}"
-            check(f"{name}_step{index}_{tool.removeprefix('browser_v2_')}", ok, detail)
+            check(f"{name}_step{index}_{tool.removeprefix('browser_')}", ok, detail)
         if retried:
             print(f"NOTE {name}: page_not_ready retries {retried}", flush=True)
             retried.clear()

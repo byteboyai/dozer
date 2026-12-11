@@ -81,7 +81,7 @@ def observe(run, args=None, target=None):
     payload = dict(args or {})
     if target:
         payload.update({"target_id": target["target_id"], "generation": target["generation"]})
-    return run.mcp.tool("browser_v2_observe", payload, 30).get("structured") or {}
+    return run.mcp.tool("browser_observe", payload, 30).get("structured") or {}
 
 
 def wait_observe(run, marker, target=None, timeout=45):
@@ -129,7 +129,7 @@ def main():
             playbook = ((init.get("result") or {}).get("instructions") or "")
             a.check(
                 "initialize ships the browser playbook",
-                "browser_v2_targets" in playbook and "element_not_found" in playbook,
+                "browser_targets" in playbook and "element_not_found" in playbook,
                 playbook[:160],
             )
 
@@ -145,7 +145,7 @@ def main():
             )
 
             # Task 2: href-less anchor, leading space, via locator_text.
-            clicked = run.mcp.tool("browser_v2_click", {"locator_text": "模型指标"}, 30)
+            clicked = run.mcp.tool("browser_click", {"locator_text": "模型指标"}, 30)
             after = observe(run)
             a.check(
                 "locator_text hits an href-less anchor whose label has a leading space",
@@ -154,7 +154,7 @@ def main():
             )
 
             # Task 2: role=link + name, exact=true, and duplicate names are ambiguous.
-            exact = run.mcp.tool("browser_v2_click", {
+            exact = run.mcp.tool("browser_click", {
                 "role": "link", "name": "模型指标", "exact": True,
             }, 30)
             a.check(
@@ -162,7 +162,7 @@ def main():
                 ((exact.get("structured") or {}).get("status") == "completed"),
                 exact.get("structured"),
             )
-            ambiguous = run.mcp.tool("browser_v2_click", {
+            ambiguous = run.mcp.tool("browser_click", {
                 "role": "link", "name": "财务分析",
             }, 30)
             error, _ = result_error(ambiguous)
@@ -173,7 +173,7 @@ def main():
             )
 
             # Task 1: a wrong name is element_not_found with candidates.
-            missed = run.mcp.tool("browser_v2_click", {
+            missed = run.mcp.tool("browser_click", {
                 "role": "link", "name": "模型指標",
             }, 30)
             error, _ = result_error(missed)
@@ -204,9 +204,9 @@ def main():
             )
 
             # Task 4: v2 navigate exists and moves the page.
-            navigated = run.mcp.tool("browser_v2_navigate", {"url": base + "/big.html"}, 60)
+            navigated = run.mcp.tool("browser_navigate", {"url": base + "/big.html"}, 60)
             a.check(
-                "browser_v2_navigate completes and the page changes",
+                "browser_navigate completes and the page changes",
                 (navigated.get("structured") or {}).get("status") == "completed"
                 and wait_observe(run, "marker-big") is not None,
                 navigated.get("structured"),
@@ -290,7 +290,7 @@ def main():
                 urls.get(tab, "").endswith("/tabs.html"),
                 urls,
             )
-            v2 = run.mcp.tool("browser_v2_navigate", {"url": base + "/big.html"}, 30)
+            v2 = run.mcp.tool("browser_navigate", {"url": base + "/big.html"}, 30)
             v2_error, v2_structured = result_error(v2)
             a.check(
                 "v2 navigate never reports success without an engine target",

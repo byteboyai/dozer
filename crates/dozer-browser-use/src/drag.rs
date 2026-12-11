@@ -1,4 +1,4 @@
-//! Drag (`browser_v2_drag`): the pure half.
+//! Drag (`browser_drag`): the pure half.
 //!
 //! A drag is a held mouse button across several frames, so the dangerous states
 //! are "pressed and never released" and "released at a point the person did not

@@ -143,12 +143,12 @@ def inner_routes():
 
 
 def wait_text(env, text, seconds=20, **extra):
-    return env.structured("browser_v2_wait", {"condition": "text_contains", "text": text,
+    return env.structured("browser_wait", {"condition": "text_contains", "text": text,
                                               "timeout_ms": int(seconds * 1000), **extra}, seconds + 20)
 
 
 def page_text_has(env, needle, seconds=15):
-    return e.poll(lambda: needle in json.dumps(env.structured("browser_v2_observe", {}, 15), ensure_ascii=False), seconds)
+    return e.poll(lambda: needle in json.dumps(env.structured("browser_observe", {}, 15), ensure_ascii=False), seconds)
 
 
 def scenario(env, base, counter, timings, evidence):
@@ -165,18 +165,18 @@ def scenario(env, base, counter, timings, evidence):
     check("B11_authed_page_returns_the_tab_to_idle", e.poll(lambda: env.tab_state() == "idle", 10) is True, f"state={env.tab_state()}")
 
     # ---- same-tab observe -> fill / check / select -> submit -> wait ---------------------------
-    obs = env.structured("browser_v2_observe", {}, 30)
+    obs = env.structured("browser_observe", {}, 30)
     refs = {name: e.element_ref(obs, name) for name in ("Full name", "Email", "I agree to terms", "Plan", "Submit order")}
     check("B02_observe_lists_the_form_controls_with_refs", all(refs.values()), str({k: bool(v) for k, v in refs.items()}))
     orders0 = counter.get("/api/order")
-    r1 = env.structured("browser_v2_fill", {"element": refs["Full name"], "text": "Ada Lovelace"})
-    r2 = env.structured("browser_v2_fill", {"element": refs["Email"], "text": "ada@example.test"})
-    r3 = env.structured("browser_v2_check", {"element": refs["I agree to terms"], "checked": True})
-    r4 = env.structured("browser_v2_select", {"element": refs["Plan"], "values": ["pro"]})
+    r1 = env.structured("browser_fill", {"element": refs["Full name"], "text": "Ada Lovelace"})
+    r2 = env.structured("browser_fill", {"element": refs["Email"], "text": "ada@example.test"})
+    r3 = env.structured("browser_check", {"element": refs["I agree to terms"], "checked": True})
+    r4 = env.structured("browser_select", {"element": refs["Plan"], "values": ["pro"]})
     check("B05_fill_check_select_by_ref_complete", all(r.get("status") == "completed" for r in (r1, r2, r3, r4)),
           " | ".join(brief(r) for r in (r1, r2, r3, r4)))
     check("B05_no_server_request_before_submit", counter.get("/api/order") == orders0)
-    click = env.structured("browser_v2_click", {"element": refs["Submit order"]})
+    click = env.structured("browser_click", {"element": refs["Submit order"]})
     check("B04_submit_click_completes", click.get("status") == "completed", brief(click))
     waited = wait_text(env, "marker-order-success", css="#status")
     check("B06_wait_for_the_success_marker_completes", waited.get("status") == "completed", brief(waited))
@@ -186,13 +186,13 @@ def scenario(env, base, counter, timings, evidence):
     last = BODIES["order"][-1] if BODIES["order"] else {}
     check("B05_server_received_the_filled_values",
           last == {"name": "Ada Lovelace", "email": "ada@example.test", "agree": True, "plan": "pro"}, str(last))
-    shot = env.structured("browser_v2_screenshot", {"capture": "viewport"}, 60)
+    shot = env.structured("browser_screenshot", {"capture": "viewport"}, 60)
     path = e.artifact_path(env, shot.get("capture"))
     check("B07_viewport_screenshot_after_submit_is_a_png", shot.get("status") == "completed" and path is not None
           and path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", brief(shot))
     if path:
         shutil.copy(path, evidence / "after-submit-viewport.png")
-    diag = env.structured("browser_v2_diagnostics", {}, 30).get("diagnostics") or {}
+    diag = env.structured("browser_diagnostics", {}, 30).get("diagnostics") or {}
     entries = diag.get("entries") or []
     summary = [x for x in entries if x.get("kind", "").startswith("request")]
     late = [x for x in summary if "/api/track-late" in (x.get("url") or "")]
@@ -212,7 +212,7 @@ def scenario(env, base, counter, timings, evidence):
     # ---- popup in the same scope (B01) ------------------------------------------------------------
     tabs_before = len(env.tabs()[0])
     opener = env.active_target()
-    click = env.structured("browser_v2_click", {"role": "link", "name": "Open receipt", **env.ids(opener)})
+    click = env.structured("browser_click", {"role": "link", "name": "Open receipt", **env.ids(opener)})
     popup = e.poll(lambda: next((t for t in env.tabs()[0] if "/receipt" in (t.get("url") or "")), None), 25)
     check("B01_target_blank_opens_a_tab_in_the_same_scope",
           popup is not None and len(env.tabs()[0]) == tabs_before + 1, brief(click))
@@ -226,26 +226,26 @@ def scenario(env, base, counter, timings, evidence):
 
     # ---- extras page: frame, shadow, SPA, dialog, upload/download (B03, B04, B06, B08, B09) -------------
     check("B02_extras_page_loaded", env.goto(f"{base}/extras.html", "marker-extras") is not None)
-    frames = env.structured("browser_v2_frames", {}, 30).get("frames") or []
+    frames = env.structured("browser_frames", {}, 30).get("frames") or []
     inner = next((f for f in frames if "inner.html" in (f.get("url") or "")), None)
     check("B03_cross_origin_frame_is_enumerated", inner is not None, str([f.get("url") for f in frames]))
     if inner:
         hits0 = counter.get("/inner/hit")
-        res = env.structured("browser_v2_click", {"css": "#pay", "frame": inner.get("frame_id") or inner.get("id")})
+        res = env.structured("browser_click", {"css": "#pay", "frame": inner.get("frame_id") or inner.get("id")})
         time.sleep(1.0)
         check("B03_click_inside_the_cross_origin_frame_lands_once",
               res.get("status") == "completed" and counter.get("/inner/hit") == hits0 + 1,
               f"{brief(res)} hits={counter.get('/inner/hit') - hits0}")
     hits0 = counter.get("/hit/shadow")
-    res = env.structured("browser_v2_click", {"role": "button", "name": "Shadow go"})
+    res = env.structured("browser_click", {"role": "button", "name": "Shadow go"})
     time.sleep(0.8)
     check("B03_click_inside_an_open_shadow_root_lands_once",
           res.get("status") == "completed" and counter.get("/hit/shadow") == hits0 + 1,
           f"{brief(res)} hits={counter.get('/hit/shadow') - hits0}")
 
-    res = env.structured("browser_v2_click", {"role": "button", "name": "Go to page two"})
+    res = env.structured("browser_click", {"role": "button", "name": "Go to page two"})
     w1 = wait_text(env, "marker-spa-two", css="#spa")
-    w2 = env.structured("browser_v2_wait", {"condition": "url_matches", "pattern": "/spa/two", "timeout_ms": 10000}, 30)
+    w2 = env.structured("browser_wait", {"condition": "url_matches", "pattern": "/spa/two", "timeout_ms": 10000}, 30)
     check("B06_spa_route_change_is_awaited_by_text_and_url",
           res.get("status") == "completed" and w1.get("status") == "completed" and w2.get("status") == "completed",
           f"{brief(res)} {brief(w1)} {brief(w2)}")
@@ -253,11 +253,11 @@ def scenario(env, base, counter, timings, evidence):
           f"server saw /spa/two {counter.get('/spa/two')} times")
 
     hits0 = counter.get("/hit/confirm")
-    res = env.structured("browser_v2_click", {"role": "button", "name": "Confirm delete"})
-    pending = e.poll(lambda: env.structured("browser_v2_dialogs").get("dialogs"), 15)
+    res = env.structured("browser_click", {"role": "button", "name": "Confirm delete"})
+    pending = e.poll(lambda: env.structured("browser_dialogs").get("dialogs"), 15)
     check("B08_confirm_dialog_is_pending_and_listed", res.get("status") == "completed" and bool(pending), brief(res))
     if pending:
-        ans = env.structured("browser_v2_dialog", {"dialog_id": pending[0]["dialog_id"], "accept": True})
+        ans = env.structured("browser_dialog", {"dialog_id": pending[0]["dialog_id"], "accept": True})
         time.sleep(1.0)
         check("B08_accepting_the_dialog_lets_the_page_continue_once",
               ans.get("status") == "completed" and counter.get("/hit/confirm") == hits0 + 1, brief(ans))
@@ -265,14 +265,14 @@ def scenario(env, base, counter, timings, evidence):
     root = env.state / "p1"
     payload = b"hello e2e upload\n"
     (root / "e2e-upload.txt").write_bytes(payload)
-    up = env.structured("browser_v2_upload", {"css": "#file", "files": [str(root / "e2e-upload.txt")]}, 30)
-    sent = env.structured("browser_v2_click", {"role": "button", "name": "Send file"})
+    up = env.structured("browser_upload", {"css": "#file", "files": [str(root / "e2e-upload.txt")]}, 30)
+    sent = env.structured("browser_click", {"role": "button", "name": "Send file"})
     ok = e.poll(lambda: len(BODIES["upload"]) == 1, 10)
     check("B09_upload_inside_the_project_reaches_the_server_once",
           up.get("status") == "completed" and bool(ok) and BODIES["upload"][0] == payload and counter.get("/api/upload") == 1,
           f"{brief(up)} {brief(sent)} uploads={len(BODIES['upload'])}")
-    env.structured("browser_v2_click", {"role": "button", "name": "Download report"})
-    done = e.poll(lambda: next((d for d in env.structured("browser_v2_downloads").get("downloads") or []
+    env.structured("browser_click", {"role": "button", "name": "Download report"})
+    done = e.poll(lambda: next((d for d in env.structured("browser_downloads").get("downloads") or []
                                 if d.get("suggested_name") == "e2e-report.bin" and d.get("state") == "completed"), None), 25)
     dl_path = Path((done or {}).get("path") or "/nonexistent")
     check("B09_download_completes_on_disk_and_is_not_executable",
@@ -280,8 +280,8 @@ def scenario(env, base, counter, timings, evidence):
 
     # ---- long page + element screenshots (B07) ----------------------------------------------------------------
     check("B07_long_page_loaded", env.goto(f"{base}/long.html", "marker-long") is not None)
-    full = env.structured("browser_v2_screenshot", {"capture": "full_page"}, 120)
-    elem = env.structured("browser_v2_screenshot", {"capture": "element", "css": "#card"}, 60)
+    full = env.structured("browser_screenshot", {"capture": "full_page"}, 120)
+    elem = env.structured("browser_screenshot", {"capture": "element", "css": "#card"}, 60)
     fp, ep = e.artifact_path(env, full.get("capture")), e.artifact_path(env, elem.get("capture"))
     fdims = e.png_dims(fp) if fp else (0, 0)
     edims = e.png_dims(ep) if ep else (0, 0)
@@ -327,7 +327,7 @@ def scenario(env, base, counter, timings, evidence):
     env.launch(1)
     check("B12_project_1_still_sees_its_own_login_not_project_2",
           env.goto(protected, "marker-app-authed user:A") is not None and
-          "user:B" not in json.dumps(env.structured("browser_v2_observe", {}, 15)))
+          "user:B" not in json.dumps(env.structured("browser_observe", {}, 15)))
     skip("B12_global_scope_isolation",
          "NOT TESTED: the Global (home) browser is not addressable through MCP/v2 (rejected by design, see the broker "
          "script) and opening it needs real GUI input")

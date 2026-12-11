@@ -209,7 +209,7 @@ async fn observe_defaults_visible_capped_and_without_ax_tree() {
 
     let tool = tokio::spawn(async move {
         server
-            .browser_v2_observe(Parameters(BrowserV2ObserveParams {
+            .browser_observe(Parameters(BrowserV2ObserveParams {
                 target_id: Some("target-1".into()),
                 generation: Some(4),
                 visible_only: None,
@@ -302,7 +302,7 @@ async fn explicit_observe_filters_reach_the_wire() {
 
     let tool = tokio::spawn(async move {
         server
-            .browser_v2_observe(Parameters(BrowserV2ObserveParams {
+            .browser_observe(Parameters(BrowserV2ObserveParams {
                 target_id: Some("target-1".into()),
                 generation: Some(4),
                 visible_only: Some(false),
@@ -349,7 +349,7 @@ fn observe_schema_exposes_the_filters() {
     let tool = DozerMcpServer::tool_router()
         .list_all()
         .into_iter()
-        .find(|tool| tool.name == "browser_v2_observe")
+        .find(|tool| tool.name == "browser_observe")
         .unwrap();
     let schema = serde_json::to_string(&tool.input_schema).unwrap();
     for field in [

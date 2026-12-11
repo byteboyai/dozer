@@ -220,13 +220,13 @@ class Env:
         return legacy_browser.browser_use(self.mcp, args, timeout).get("structured") or {}
 
     def wait_marker(self, marker, target=None, timeout=45):
-        """Poll ``browser_v2_observe`` until the page text carries ``marker``."""
+        """Poll ``browser_observe`` until the page text carries ``marker``."""
         deadline = time.time() + timeout
         args = {}
         if target:
             args = {"target_id": target["target_id"], "generation": target["generation"]}
         while time.time() < deadline:
-            seen = self.structured("browser_v2_observe", args, 15)
+            seen = self.structured("browser_observe", args, 15)
             if marker in json.dumps(seen, ensure_ascii=False):
                 return seen
             time.sleep(0.2)

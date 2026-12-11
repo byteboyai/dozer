@@ -5,7 +5,7 @@ Two projects with separate CEF profiles in one isolated DOZER_STATE_DIR/HOME
 (--use-mock-keychain, loopback fixture):
   session 1 (project 2 active): store cookie + localStorage + IndexedDB = B, quit.
   session 2 (project 1 active): store A; bump a server-side counter through a ref; start a long
-      `browser_v2_wait`; trigger the clear of project 1 through DOZER_CEF_AUTOTEST_CLEAR_FILE
+      `browser_wait`; trigger the clear of project 1 through DOZER_CEF_AUTOTEST_CLEAR_FILE
       (the panel button of P1 Task 5 will call the same function). Asserts:
         - the in-flight wait FAILS promptly (not completed, not a 40 s timeout);
         - a ref from before the clear cannot act (counter unchanged);
@@ -172,7 +172,7 @@ def main():
         deadline = time.time() + timeout
         last = {}
         while time.time() < deadline:
-            last = structured(mcp, "browser_v2_observe", None, 20)
+            last = structured(mcp, "browser_observe", None, 20)
             if needle in text_of(last):
                 return last
             time.sleep(0.25)
@@ -213,7 +213,7 @@ def main():
         button = next((e.get("element") for e in (report.get("observation") or {}).get("elements") or []
                        if e.get("name") == "bump"), None)
         check("p1: found the bump button ref", button is not None)
-        clicked = structured(mcp, "browser_v2_click", {"element": button})
+        clicked = structured(mcp, "browser_click", {"element": button})
         time.sleep(0.6)
         check("p1: a click before the clear reaches the server once", HITS["n"] == 1 and clicked.get("status") == "completed",
               f"hits={HITS['n']} {str(clicked)[:200]}")
@@ -224,7 +224,7 @@ def main():
 
         def long_wait():
             start_at = time.time()
-            wait_out["result"] = structured(waiter, "browser_v2_wait",
+            wait_out["result"] = structured(waiter, "browser_wait",
                                             {"condition": "element_visible", "css": "#never", "timeout_ms": 40000}, 90)
             wait_out["secs"] = time.time() - start_at
 
@@ -246,7 +246,7 @@ def main():
               f"status={res.get('status')} class={(res.get('error') or {}).get('class')} secs={wait_out.get('secs')}")
         waiter.close()
 
-        stale = structured(mcp, "browser_v2_click", {"element": button})
+        stale = structured(mcp, "browser_click", {"element": button})
         time.sleep(0.6)
         check("a ref from before the clear cannot click", stale.get("status") == "failed" and HITS["n"] == 1,
               f"status={stale.get('status')} class={(stale.get('error') or {}).get('class')} hits={HITS['n']}")

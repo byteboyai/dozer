@@ -595,9 +595,6 @@ impl CreationFailure {
     }
 }
 
-
-
-
 /// Drop the native observations waiting on `key`, returning the DevTools id to
 /// cancel and the failure to report for each.
 fn end_native_observations(
@@ -908,7 +905,6 @@ struct PendingNativeElementCapture {
     deadline: Instant,
 }
 
-
 /// Control-ownership change for one browser tab, forwarded to the panel UI.
 #[derive(Debug, Clone)]
 pub struct CefTakeoverEvent {
@@ -989,7 +985,6 @@ struct UserInputSignal {
 type EventMonitor = objc2::rc::Retained<objc2::runtime::AnyObject>;
 #[cfg(not(target_os = "macos"))]
 type EventMonitor = std::convert::Infallible;
-
 
 pub struct CefBackend {
     runtime: Option<CefRuntime>,
@@ -1843,7 +1838,6 @@ impl CefBackend {
         Ok(())
     }
 
-
     /// Keep the hidden page a request is about rendering until it has been idle.
     fn render_in_background(&mut self, request: &browser_use::v2::BrowserRequestV2) {
         // A capture of a hidden page is refused either way.
@@ -2125,7 +2119,7 @@ impl CefBackend {
             self.host_note(
                 key,
                 "[warning] A file chooser opened by the page during an agent action was \
-                 cancelled; attach files with browser_v2_upload",
+                 cancelled; attach files with browser_upload",
             );
             return;
         }
@@ -2773,7 +2767,6 @@ impl CefBackend {
             .map_err(|(class, message)| format!("{}: {message}", class.code()))
     }
 
-
     /// Back / forward / reload on a panel tab (the toolbar buttons). The v2 wire
     /// has its own path (`run_v2_tab_action`), which also clears the cached
     /// document so the next input cannot ride a stale one.
@@ -3152,13 +3145,6 @@ impl CefBackend {
             let _ = runtime.set_zoom(identity, level);
         }
     }
-
-
-
-
-
-
-
 
     /// Tab-list and history actions for the v2 wire.
     ///
@@ -5102,7 +5088,7 @@ impl CefBackend {
                 else {
                     return Err((
                         ErrorClassV2::InvalidParams,
-                        "Unknown or unsupported frame; call browser_v2_frames first and use a same-process frame id"
+                        "Unknown or unsupported frame; call browser_frames first and use a same-process frame id"
                             .to_owned(),
                     ));
                 };
@@ -5114,7 +5100,7 @@ impl CefBackend {
                 else {
                     return Err((
                         ErrorClassV2::InvalidParams,
-                        "The frame offset is unknown; call browser_v2_frames first".to_owned(),
+                        "The frame offset is unknown; call browser_frames first".to_owned(),
                     ));
                 };
                 Ok((Some(context), offset.x as f64, offset.y as f64))
@@ -5721,7 +5707,7 @@ impl CefBackend {
                 else {
                     return fail(
                         ErrorClassV2::InvalidParams,
-                        "Unknown or unsupported frame; call browser_v2_frames first",
+                        "Unknown or unsupported frame; call browser_frames first",
                     );
                 };
                 let Some(offset) = self
@@ -5732,7 +5718,7 @@ impl CefBackend {
                 else {
                     return fail(
                         ErrorClassV2::InvalidParams,
-                        "The frame offset is unknown; call browser_v2_frames first",
+                        "The frame offset is unknown; call browser_frames first",
                     );
                 };
                 let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
@@ -6162,7 +6148,7 @@ impl CefBackend {
 /// JavaScript dialog is blocking the page. The renderer is stopped inside the
 /// dialog, so no DevTools command is answered until it is answered; naming the
 /// dialog lets the agent act on it instead of retrying a command that cannot
-/// succeed. The dialog's own text is page content and stays in `browser_v2_dialogs`.
+/// succeed. The dialog's own text is page content and stays in `browser_dialogs`.
 fn dialog_block_message(
     dialogs: &[PendingDialog],
     target: &bytehost_browser_cef::core::TargetId,
@@ -6170,7 +6156,7 @@ fn dialog_block_message(
     let dialog = dialogs.iter().find(|dialog| &dialog.target == target)?;
     Some(format!(
         "A JavaScript {} dialog (dialog_id {}) is blocking this page; answer it with \
-         browser_v2_dialog, then retry",
+         browser_dialog, then retry",
         dialog.kind, dialog.dialog_id
     ))
 }
@@ -6791,7 +6777,7 @@ impl ClearHost for CefBackend {
             self.closing.insert(*key);
             self.cancel_pending(*key);
             // Waits and drags live in their own tables (`timed.rs`): without this an in-flight
-            // `browser_v2_wait` would run to its own deadline against the dying page.
+            // `browser_wait` would run to its own deadline against the dying page.
             self.cancel_timed(
                 *key,
                 browser_use::v2::ErrorClassV2::Cancelled,
@@ -6960,7 +6946,7 @@ struct EvaluateError {
 ///
 /// Both the AX and AX-dispatch-failure completion paths must go through this
 /// function. The legacy `observe_v2` bridge already wrote `last_snapshot`; when
-/// the native path forgot, every ref returned by `browser_v2_observe` was
+/// the native path forgot, every ref returned by `browser_observe` was
 /// immediately rejected as stale.
 fn complete_native_observation(
     last_snapshot: &mut std::collections::HashMap<TargetKey, String>,
@@ -7179,7 +7165,6 @@ fn ref_mismatch(
     }
     None
 }
-
 
 /// What a click presses: how many times, with which button and held keys.
 struct ClickParams<'a> {

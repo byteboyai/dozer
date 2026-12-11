@@ -74,7 +74,7 @@ def main():
             rec = {"killed_pids": pids}
             first = None
             while time.monotonic() - t0 < 20:
-                out = run.tool("browser_v2_observe", {}, 30)
+                out = run.tool("browser_observe", {}, 30)
                 if out.get("status") != "completed":
                     first = out
                     rec["fail_fast_ms"] = round((time.monotonic() - t0) * 1000)

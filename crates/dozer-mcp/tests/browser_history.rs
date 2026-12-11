@@ -1,17 +1,12 @@
-//! `browser_v2_tab_new` / `browser_v2_tab_activate` / `browser_v2_tab_close`
-//! over MCP: the wire request carries what the GUI needs to change the panel tab
-//! list, and a tab id that does not exist is refused before anything is queued.
+//! `browser_back` / `browser_forward` / `browser_reload` over MCP: the
+//! history action reaches the GUI with the target it applies to.
 //!
 //! The GUI half of the wire is played here; the engine itself needs the
 //! `cef-browser` build.
 
 use dozer_client::{Client, NewSession};
-use dozer_core::browser_use::v2::{
-    BrowserResultV2, OperationStateV2, SCHEMA_VERSION, TabInfoV2, TargetRef,
-};
-use dozer_mcp::server::{
-    BrowserV2TabIdParams, BrowserV2TabNewParams, DozerMcpServer,
-};
+use dozer_core::browser_use::v2::{BrowserResultV2, OperationStateV2, SCHEMA_VERSION, TargetRef};
+use dozer_mcp::server::{BrowserV2TargetParams, DozerMcpServer};
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 use std::time::Duration;
@@ -98,7 +93,7 @@ async fn session_for(client: &Client) -> (i64, DozerMcpServer) {
     let project = client.open_project(&path).await.unwrap().unwrap();
     let session = client
         .create(&NewSession {
-            name: "tabs test",
+            name: "history test",
             command: "/bin/cat",
             args: &[],
             cwd: &path,
@@ -130,21 +125,6 @@ async fn next_request(
     .expect("the GUI never received a v2 request")
 }
 
-fn tab(tab_id: &str, target_id: &str, active: bool) -> TabInfoV2 {
-    TabInfoV2 {
-        tab_id: tab_id.into(),
-        target: TargetRef {
-            target_id: target_id.into(),
-            generation: 3,
-        },
-        url: "https://example.test/".into(),
-        title: "example".into(),
-        active,
-        state: "idle".into(),
-        opener: None,
-    }
-}
-
 fn completed(request: &dozer_core::browser_use::v2::BrowserRequestV2) -> BrowserResultV2 {
     BrowserResultV2 {
         schema_version: SCHEMA_VERSION,
@@ -166,152 +146,124 @@ fn completed(request: &dozer_core::browser_use::v2::BrowserRequestV2) -> Browser
     }
 }
 
-/// The GUI half of a `TabList`: two live tabs, the second one active.
-async fn answer_tab_list(
-    client: &Client,
-    request: &dozer_core::browser_use::v2::BrowserRequestV2,
-) {
-    let mut result = completed(request);
-    result.tabs = Some(vec![
-        tab("tab-1", "target-1", false),
-        tab("tab-2", "target-2", true),
-    ]);
-    client.report_browser_v2_result(result).await.unwrap();
-}
-
-#[tokio::test]
-async fn tab_new_sends_the_url_and_no_target() {
+/// One history action end to end: the request carries the target it applies to
+/// and the kind the engine expects.
+async fn expect_history_action(kind: &str, dispatch: impl FnOnce(DozerMcpServer) -> ToolCall) {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
     let (project_id, server) = session_for(&client).await;
 
-    let tool = tokio::spawn(async move {
-        server
-            .browser_v2_tab_new(Parameters(BrowserV2TabNewParams {
-                url: "https://example.test/new".into(),
-            }))
-            .await
-            .unwrap()
-    });
-
+    let tool = tokio::spawn(dispatch(server));
     let request = next_request(&client, project_id).await;
-    assert_eq!(request.action.kind(), "tab_new");
-    // A new tab has no engine target yet: the wire forbids one, because the
-    // target only exists after the panel syncs the new page.
-    assert_eq!(request.target, None);
-    assert!(
-        serde_json::to_value(&request.action).unwrap()["url"]
-            .as_str()
-            .is_some_and(|url| url == "https://example.test/new")
+    assert_eq!(request.action.kind(), kind);
+    assert_eq!(
+        request.target,
+        Some(TargetRef {
+            target_id: "target-9".into(),
+            generation: 2,
+        }),
+        "{kind} must apply to the tab it was given"
     );
 
-    client.report_browser_v2_result(completed(&request)).await.unwrap();
-    let out = tool.await.unwrap();
-    assert_ne!(out.is_error, Some(true));
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
+    let out = tool.await.unwrap().unwrap();
+    assert_ne!(out.is_error, Some(true), "{kind}");
     assert_eq!(
         out.structured_content.unwrap()["status"],
-        serde_json::json!("completed")
+        serde_json::json!("completed"),
+        "{kind}"
     );
 }
 
+type ToolCall = std::pin::Pin<
+    Box<
+        dyn std::future::Future<
+                Output = Result<rmcp::model::CallToolResult, rmcp::model::ErrorData>,
+            > + Send,
+    >,
+>;
+
+fn target_params() -> Parameters<BrowserV2TargetParams> {
+    Parameters(BrowserV2TargetParams {
+        target_id: Some("target-9".into()),
+        generation: Some(2),
+    })
+}
+
 #[tokio::test]
-async fn tab_activate_carries_the_target_of_the_named_tab() {
+async fn back_carries_the_target_and_the_kind() {
+    expect_history_action("back", |server| {
+        Box::pin(async move { server.browser_back(target_params()).await })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn forward_carries_the_target_and_the_kind() {
+    expect_history_action("forward", |server| {
+        Box::pin(async move { server.browser_forward(target_params()).await })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn reload_carries_the_target_and_the_kind() {
+    expect_history_action("reload", |server| {
+        Box::pin(async move { server.browser_reload(target_params()).await })
+    })
+    .await;
+}
+
+/// Without a target the daemon would have to guess between tabs; the tool asks
+/// the listing instead, so a project with no live page fails loudly.
+#[tokio::test]
+async fn reload_without_a_target_resolves_the_active_tab() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
     let (project_id, server) = session_for(&client).await;
 
     let tool = tokio::spawn(async move {
         server
-            .browser_v2_tab_activate(Parameters(BrowserV2TabIdParams {
-                tab_id: "tab-1".into(),
+            .browser_reload(Parameters(BrowserV2TargetParams {
+                target_id: None,
+                generation: None,
             }))
             .await
             .unwrap()
     });
 
-    // The tool resolves the tab's own target from the live listing, because the
-    // wire requires a target on TabActivate.
     let list = next_request(&client, project_id).await;
     assert_eq!(list.action.kind(), "tab_list");
-    answer_tab_list(&client, &list).await;
+    let mut result = completed(&list);
+    result.tabs = Some(vec![dozer_core::browser_use::v2::TabInfoV2 {
+        tab_id: "tab-1".into(),
+        target: TargetRef {
+            target_id: "target-1".into(),
+            generation: 7,
+        },
+        url: "https://example.test/".into(),
+        title: "example".into(),
+        active: true,
+        state: "idle".into(),
+        opener: None,
+    }]);
+    client.report_browser_v2_result(result).await.unwrap();
 
     let request = next_request(&client, project_id).await;
-    assert_eq!(request.action.kind(), "tab_activate");
+    assert_eq!(request.action.kind(), "reload");
     assert_eq!(
         request.target,
         Some(TargetRef {
             target_id: "target-1".into(),
-            generation: 3,
+            generation: 7,
         })
     );
-    assert!(
-        serde_json::to_value(&request.action).unwrap()["tab_id"]
-            .as_str()
-            .is_some_and(|id| id == "tab-1")
-    );
-
-    client.report_browser_v2_result(completed(&request)).await.unwrap();
+    client
+        .report_browser_v2_result(completed(&request))
+        .await
+        .unwrap();
     assert_ne!(tool.await.unwrap().is_error, Some(true));
-}
-
-#[tokio::test]
-async fn tab_close_carries_the_target_of_the_named_tab() {
-    let (sock, _guard) = start_daemon().await;
-    let client = Client::new(sock);
-    let (project_id, server) = session_for(&client).await;
-
-    let tool = tokio::spawn(async move {
-        server
-            .browser_v2_tab_close(Parameters(BrowserV2TabIdParams {
-                tab_id: "tab-2".into(),
-            }))
-            .await
-            .unwrap()
-    });
-
-    let list = next_request(&client, project_id).await;
-    answer_tab_list(&client, &list).await;
-
-    let request = next_request(&client, project_id).await;
-    assert_eq!(request.action.kind(), "tab_close");
-    assert_eq!(
-        request.target,
-        Some(TargetRef {
-            target_id: "target-2".into(),
-            generation: 3,
-        })
-    );
-
-    client.report_browser_v2_result(completed(&request)).await.unwrap();
-    assert_ne!(tool.await.unwrap().is_error, Some(true));
-}
-
-/// A stale or forged id must not reach the GUI: it would close a neighbour.
-#[tokio::test]
-async fn an_unknown_tab_id_is_refused_before_anything_is_queued() {
-    let (sock, _guard) = start_daemon().await;
-    let client = Client::new(sock);
-    let (project_id, server) = session_for(&client).await;
-
-    let tool = tokio::spawn(async move {
-        server
-            .browser_v2_tab_close(Parameters(BrowserV2TabIdParams {
-                tab_id: "tab-99".into(),
-            }))
-            .await
-    });
-
-    let list = next_request(&client, project_id).await;
-    answer_tab_list(&client, &list).await;
-
-    let error = tool.await.unwrap().err().expect("unknown tab must fail");
-    assert!(error.message.contains("tab-99"), "{:?}", error.message);
-    assert!(
-        client
-            .take_pending_browser_v2(project_id)
-            .await
-            .unwrap()
-            .is_empty(),
-        "nothing may be dispatched for a tab that does not exist"
-    );
 }

@@ -757,7 +757,7 @@ fn commands_during_a_pending_dialog_fail_within_budget() {
         message.contains("dialog-1") && message.contains("alert"),
         "{message}"
     );
-    assert!(message.contains("browser_v2_dialog"), "{message}");
+    assert!(message.contains("browser_dialog"), "{message}");
     assert!(
         !message.contains("page text that must not be echoed"),
         "the dialog's own text is page content"

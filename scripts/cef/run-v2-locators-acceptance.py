@@ -704,7 +704,7 @@ def main():
             return False
 
         def observe():
-            return structured("browser_v2_observe")
+            return structured("browser_observe")
 
         def observe_ready(timeout=40):
             deadline = time.time() + timeout
@@ -767,7 +767,7 @@ def main():
             "Ref button" in names and "Email" in names and "Editable text" in names,
             str(names),
         )
-        frames = structured("browser_v2_frames")
+        frames = structured("browser_frames")
         check(
             "cross-origin data: frame is enumerated, not silently dropped",
             any(
@@ -793,14 +793,14 @@ def main():
         )
 
         # Element refs: no target_id/generation; the ref is self-describing.
-        result = structured("browser_v2_click", {"element": ref_button})
+        result = structured("browser_click", {"element": ref_button})
         check("element-ref click completes", result.get("status") == "completed", str(result)[:300])
         result = structured(
-            "browser_v2_fill", {"element": email_ref, "text": "ref@example.com"}
+            "browser_fill", {"element": email_ref, "text": "ref@example.com"}
         )
         check("element-ref fill completes", result.get("status") == "completed", str(result)[:300])
         result = structured(
-            "browser_v2_fill", {"element": ce_ref, "text": "ref contenteditable"}
+            "browser_fill", {"element": ce_ref, "text": "ref contenteditable"}
         )
         check(
             "element-ref fill works on contenteditable",
@@ -817,17 +817,17 @@ def main():
         )
 
         # Role/name, label and text locators.
-        result = structured("browser_v2_click", {"role": "button", "name": "Role button"})
+        result = structured("browser_click", {"role": "button", "name": "Role button"})
         check("role/name click completes", result.get("status") == "completed", str(result)[:300])
         result = structured(
-            "browser_v2_fill",
+            "browser_fill",
             {"role": "textbox", "name": "Email", "text": "role@example.com"},
         )
         check("role/name fill completes", result.get("status") == "completed", str(result)[:300])
-        result = structured("browser_v2_fill", {"label": "Message", "text": "label message"})
+        result = structured("browser_fill", {"label": "Message", "text": "label message"})
         check("label fill completes", result.get("status") == "completed", str(result)[:300])
         result = structured(
-            "browser_v2_fill", {"locator_text": "Editable text", "text": "text locator"}
+            "browser_fill", {"locator_text": "Editable text", "text": "text locator"}
         )
         check(
             "text locator fill completes", result.get("status") == "completed", str(result)[:300]
@@ -843,7 +843,7 @@ def main():
         )
 
         # Old refs must be rejected after a new observation.
-        stale = structured("browser_v2_click", {"element": ref_button})
+        stale = structured("browser_click", {"element": ref_button})
         check(
             "a ref from an older observation is stale_document",
             stale.get("status") == "failed"
@@ -863,7 +863,7 @@ def main():
             check("mismatched target pair is invalid_params before dispatch", False, "no Email ref")
         else:
             bad = mcp.tool(
-                "browser_v2_click",
+                "browser_click",
                 {
                     "element": current_email,
                     "target_id": current_email["target"]["target_id"],
@@ -886,7 +886,7 @@ def main():
         else:
             frame_ref = dict(current_email)
             frame_ref["frame_id"] = "frame-1"
-            forged = structured("browser_v2_click", {"element": frame_ref})
+            forged = structured("browser_click", {"element": frame_ref})
             check(
                 "a forged iframe ref is stale_element and clicks nothing",
                 forged.get("status") == "failed"
@@ -894,7 +894,7 @@ def main():
                 str(forged)[:300],
             )
             conflicting = mcp.tool(
-                "browser_v2_click", {"element": current_email, "frame": "frame-1"}
+                "browser_click", {"element": current_email, "frame": "frame-1"}
             )
             check(
                 "a ref with a conflicting frame is rejected before dispatch",
@@ -904,7 +904,7 @@ def main():
             )
 
         # Ambiguous role/name must fail, not pick one.
-        ambiguous = structured("browser_v2_click", {"role": "button", "name": "Dup"})
+        ambiguous = structured("browser_click", {"role": "button", "name": "Dup"})
         check(
             "ambiguous role/name fails as ambiguous_target",
             ambiguous.get("status") == "failed"
@@ -918,24 +918,24 @@ def main():
 
         # --- v2 hover / type / press_key / check / select / scroll --------
         double = structured(
-            "browser_v2_click", {"css": "#dblbtn", "click_count": 2}
+            "browser_click", {"css": "#dblbtn", "click_count": 2}
         )
         text = await_text("dbl:1")
         check("click_count=2 completes", double.get("status") == "completed", str(double)[:300])
         check("click_count=2 fires a double click", "dbl:1" in text, text[:300])
 
-        right = structured("browser_v2_click", {"css": "#ctxbtn", "button": "right"})
+        right = structured("browser_click", {"css": "#ctxbtn", "button": "right"})
         text = await_text("ctx:1")
         check("right click completes", right.get("status") == "completed", str(right)[:300])
         check("right click fires contextmenu", "ctx:1" in text, text[:300])
 
-        hover = structured("browser_v2_hover", {"css": "#hover"})
+        hover = structured("browser_hover", {"css": "#hover"})
         text = await_text("hover:1")
         check("hover completes", hover.get("status") == "completed", str(hover)[:300])
         check("hover fires mouseenter exactly once", "hover:1" in text, text[:300])
 
-        typed = structured("browser_v2_type", {"label": "Typed", "text": "ab"})
-        typed_again = structured("browser_v2_type", {"label": "Typed", "text": "cd"})
+        typed = structured("browser_type", {"label": "Typed", "text": "ab"})
+        typed_again = structured("browser_type", {"label": "Typed", "text": "cd"})
         text = await_text("typed:abcd")
         check(
             "type completes twice",
@@ -945,29 +945,29 @@ def main():
         )
         check("type appends at the caret instead of clearing", "typed:abcd" in text, text[:300])
 
-        pressed = structured("browser_v2_press_key", {"css": "#keyin", "keys": "a"})
+        pressed = structured("browser_press_key", {"css": "#keyin", "keys": "a"})
         text = await_text("key:a")
         check("located press_key completes", pressed.get("status") == "completed", str(pressed)[:300])
         check("located press_key reaches keydown", "key:a" in text, text[:300])
-        enter = structured("browser_v2_press_key", {"css": "#keyin", "keys": "Enter"})
+        enter = structured("browser_press_key", {"css": "#keyin", "keys": "Enter"})
         text = await_text("key:Enter")
         check(
             "named key Enter reaches keydown",
             enter.get("status") == "completed" and "key:Enter" in text,
             f"{enter} | {text[:200]}",
         )
-        page_key = structured("browser_v2_press_key", {"keys": "Escape"})
+        page_key = structured("browser_press_key", {"keys": "Escape"})
         check(
             "page-level press_key completes without a locator",
             page_key.get("status") == "completed",
             str(page_key)[:300],
         )
 
-        checked = structured("browser_v2_check", {"label": "Agree", "checked": True})
+        checked = structured("browser_check", {"label": "Agree", "checked": True})
         text = await_text("agree:true:1")
         check("check completes", checked.get("status") == "completed", str(checked)[:300])
         check("check sets the checkbox once", "agree:true:1" in text, text[:300])
-        again = structured("browser_v2_check", {"label": "Agree", "checked": True})
+        again = structured("browser_check", {"label": "Agree", "checked": True})
         time.sleep(0.5)
         text = text_of(observe())
         check(
@@ -977,14 +977,14 @@ def main():
             and "agree:true:2" not in text,
             text[:300],
         )
-        unchecked = structured("browser_v2_check", {"label": "Agree", "checked": False})
+        unchecked = structured("browser_check", {"label": "Agree", "checked": False})
         text = await_text("agree:false:2")
         check(
             "unchecking a checkbox fires one more change",
             unchecked.get("status") == "completed" and "agree:false:2" in text,
             f"{unchecked} | {text[:200]}",
         )
-        not_checkbox = structured("browser_v2_check", {"css": "#hover", "checked": True})
+        not_checkbox = structured("browser_check", {"css": "#hover", "checked": True})
         check(
             "check rejects a non-checkbox element",
             not_checkbox.get("status") == "failed"
@@ -992,12 +992,12 @@ def main():
             str(not_checkbox)[:300],
         )
 
-        selected = structured("browser_v2_select", {"label": "Color", "values": ["green"]})
+        selected = structured("browser_select", {"label": "Color", "values": ["green"]})
         text = await_text("color:green")
         check("select completes", selected.get("status") == "completed", str(selected)[:300])
         check("select applies the option", "color:green" in text, text[:300])
         multi = structured(
-            "browser_v2_select", {"label": "Color", "values": ["red", "blue"]}
+            "browser_select", {"label": "Color", "values": ["red", "blue"]}
         )
         check(
             "two values on a single-select fail",
@@ -1006,7 +1006,7 @@ def main():
             str(multi)[:300],
         )
         missing = structured(
-            "browser_v2_select", {"label": "Color", "values": ["orange"]}
+            "browser_select", {"label": "Color", "values": ["orange"]}
         )
         check(
             "an unknown option value fails",
@@ -1016,7 +1016,7 @@ def main():
         )
 
         before = scroll_y(observe())
-        scrolled = structured("browser_v2_scroll", {"y": 700})
+        scrolled = structured("browser_scroll", {"y": 700})
         deadline = time.time() + 10
         after = before
         while time.time() < deadline:
@@ -1035,7 +1035,7 @@ def main():
             f"before={before} after={after}",
         )
 
-        container = structured("browser_v2_scroll", {"css": "#scroller", "y": 300})
+        container = structured("browser_scroll", {"css": "#scroller", "y": 300})
         deadline = time.time() + 10
         text = ""
         while time.time() < deadline:
@@ -1069,10 +1069,10 @@ def main():
             return report, time.time() - started
 
         def arm(button_id):
-            return structured("browser_v2_click", {"css": f"#{button_id}"})
+            return structured("browser_click", {"css": f"#{button_id}"})
 
         ready, took = timed_tool(
-            "browser_v2_wait", {"condition": "document_ready", "state": "complete"}
+            "browser_wait", {"condition": "document_ready", "state": "complete"}
         )
         check(
             "wait document_ready=complete is met at once on a loaded page",
@@ -1080,7 +1080,7 @@ def main():
             f"{took:.2f}s {str(ready)[:200]}",
         )
         interactive, took = timed_tool(
-            "browser_v2_wait", {"condition": "document_ready", "state": "interactive"}
+            "browser_wait", {"condition": "document_ready", "state": "interactive"}
         )
         check(
             "wait document_ready=interactive is met by a complete page",
@@ -1090,7 +1090,7 @@ def main():
 
         armed = arm("arm-show")
         shown, took = timed_tool(
-            "browser_v2_wait",
+            "browser_wait",
             {"condition": "element_visible", "css": "#shown", "timeout_ms": 8000},
         )
         check("wait arm-show click completes", armed.get("status") == "completed", str(armed)[:200])
@@ -1102,7 +1102,7 @@ def main():
 
         armed = arm("arm-hide")
         hidden, took = timed_tool(
-            "browser_v2_wait",
+            "browser_wait",
             {"condition": "element_hidden", "css": "#victim", "timeout_ms": 8000},
         )
         check(
@@ -1113,7 +1113,7 @@ def main():
 
         armed = arm("arm-text")
         contains, took = timed_tool(
-            "browser_v2_wait",
+            "browser_wait",
             {
                 "condition": "text_contains",
                 "css": "#status",
@@ -1129,7 +1129,7 @@ def main():
 
         armed = arm("arm-url")
         url_met, took = timed_tool(
-            "browser_v2_wait",
+            "browser_wait",
             {"condition": "url_matches", "pattern": "*step=done", "timeout_ms": 8000},
         )
         check(
@@ -1140,7 +1140,7 @@ def main():
 
         armed = arm("arm-replace")
         replaced, took = timed_tool(
-            "browser_v2_wait",
+            "browser_wait",
             {
                 "condition": "text_contains",
                 "css": "#slot",
@@ -1155,7 +1155,7 @@ def main():
         )
 
         never, took = timed_tool(
-            "browser_v2_wait",
+            "browser_wait",
             {"condition": "element_visible", "css": "#never-there", "timeout_ms": 1500},
         )
         check(
@@ -1170,7 +1170,7 @@ def main():
             f"{took:.2f}s",
         )
         ambiguous = structured(
-            "browser_v2_wait",
+            "browser_wait",
             {"condition": "element_visible", "css": "button", "timeout_ms": 3000},
         )
         check(
@@ -1180,7 +1180,7 @@ def main():
             str(ambiguous)[:200],
         )
         bad_wait = mcp.tool(
-            "browser_v2_wait", {"condition": "text_contains", "css": "#status"}
+            "browser_wait", {"condition": "text_contains", "css": "#status"}
         )
         check(
             "wait rejects a missing text field before dispatch",
@@ -1208,7 +1208,7 @@ def main():
 
         started = time.time()
         dragged = structured(
-            "browser_v2_drag", {"from_css": "#item-a", "to_css": "#item-c"}
+            "browser_drag", {"from_css": "#item-a", "to_css": "#item-c"}
         )
         text = await_text("order:B,C,A")
         after = counts()
@@ -1247,7 +1247,7 @@ def main():
                 "target_unavailable",
             ),
         ):
-            failed_drag = structured("browser_v2_drag", args)
+            failed_drag = structured("browser_drag", args)
             check(
                 f"drag with {label} fails as {expected}",
                 failed_drag.get("status") == "failed"
@@ -1259,7 +1259,7 @@ def main():
             counts() == settled and "order:B,C,A" in text_of(observe()),
             f"{settled} -> {counts()}",
         )
-        bad_drag = mcp.tool("browser_v2_drag", {"from_css": "#item-a"})
+        bad_drag = mcp.tool("browser_drag", {"from_css": "#item-a"})
         check(
             "drag without a destination is rejected before dispatch",
             bool(bad_drag.get("_rpc_error"))
@@ -1268,7 +1268,7 @@ def main():
         )
 
         h5 = structured(
-            "browser_v2_drag", {"from_css": "#h5card", "to_css": "#h5zone"}
+            "browser_drag", {"from_css": "#h5card", "to_css": "#h5zone"}
         )
         h5_text = await_text("h5:dropped", timeout=6)
         check("HTML5 drag completes", h5.get("status") == "completed", str(h5)[:300])
@@ -1277,7 +1277,7 @@ def main():
             "h5:dropped:h5card" in h5_text,
             h5_text[:300],
         )
-        after_h5 = structured("browser_v2_hover", {"css": "#item-a"})
+        after_h5 = structured("browser_hover", {"css": "#item-a"})
         check(
             "page still accepts input after the HTML5 drag (no stuck drag state)",
             after_h5.get("status") == "completed",
@@ -1293,7 +1293,7 @@ def main():
         )
         observe_ready()
 
-        plain = structured("browser_v2_click", {"css": "#modbtn"})
+        plain = structured("browser_click", {"css": "#modbtn"})
         text = await_text("mod:shift=false")
         check("plain click completes", plain.get("status") == "completed", str(plain)[:200])
         check(
@@ -1302,7 +1302,7 @@ def main():
             text[:200],
         )
         shifted = structured(
-            "browser_v2_click", {"css": "#modbtn", "modifiers": ["shift"]}
+            "browser_click", {"css": "#modbtn", "modifiers": ["shift"]}
         )
         text = await_text("mod:shift=true")
         check("shift click completes", shifted.get("status") == "completed", str(shifted)[:200])
@@ -1313,7 +1313,7 @@ def main():
         )
         # Not ctrl: on macOS ctrl+click is a right click (context menu), not a click.
         combo = structured(
-            "browser_v2_click", {"css": "#modbtn", "modifiers": ["meta", "alt"]}
+            "browser_click", {"css": "#modbtn", "modifiers": ["meta", "alt"]}
         )
         text = await_text("alt=true")
         check(
@@ -1324,7 +1324,7 @@ def main():
             text[:200],
         )
         bad_mod = mcp.tool(
-            "browser_v2_click", {"css": "#modbtn", "modifiers": ["hyper"]}
+            "browser_click", {"css": "#modbtn", "modifiers": ["hyper"]}
         )
         check(
             "an unknown modifier is rejected before dispatch",
@@ -1338,12 +1338,12 @@ def main():
             return await_text(needle, timeout)
 
         first = structured(
-            "browser_v2_select", {"css": "#multi", "values": ["a", "b"]}
+            "browser_select", {"css": "#multi", "values": ["a", "b"]}
         )
         text = multi_text("multi:a,b")
         check("multi-select of two values completes", first.get("status") == "completed", str(first)[:200])
         check("multi-select selects exactly those two", "multi:a,b" in text, text[:200])
-        second = structured("browser_v2_select", {"css": "#multi", "values": ["c"]})
+        second = structured("browser_select", {"css": "#multi", "values": ["c"]})
         text = multi_text("multi:c")
         check(
             "selecting another value replaces the whole selection",
@@ -1353,7 +1353,7 @@ def main():
         )
         changes_before = re.search(r"changes:(\d+)", text)
         unknown = structured(
-            "browser_v2_select", {"css": "#multi", "values": ["a", "zzz"]}
+            "browser_select", {"css": "#multi", "values": ["a", "zzz"]}
         )
         text_after = text_of(observe())
         changes_after = re.search(r"changes:(\d+)", text_after)
@@ -1379,7 +1379,7 @@ def main():
             observation_url(observe()),
         )
         loaded = structured(
-            "browser_v2_wait",
+            "browser_wait",
             {
                 "condition": "text_contains",
                 "css": "#f1loaded",
@@ -1402,10 +1402,10 @@ def main():
             f"{(f1_button or {}).get('frame_id')} | {(f2_button or {}).get('frame_id')}",
         )
         if refs_ok:
-            r1 = structured("browser_v2_click", {"element": f1_button})
-            r2 = structured("browser_v2_click", {"element": f2_button})
-            w1 = structured("browser_v2_fill", {"element": f1_input, "text": "one"})
-            w2 = structured("browser_v2_fill", {"element": f2_input, "text": "two"})
+            r1 = structured("browser_click", {"element": f1_button})
+            r2 = structured("browser_click", {"element": f2_button})
+            w1 = structured("browser_fill", {"element": f1_input, "text": "one"})
+            w2 = structured("browser_fill", {"element": f2_input, "text": "two"})
             text = await_text("f2in:two")
             check(
                 "depth-1 and depth-2 ref clicks complete",
@@ -1431,7 +1431,7 @@ def main():
         # Cross-origin data: frames take CSS locators with a frame id. The
         # depth-2 one sits inside a same-origin frame that itself is offset in
         # the page, so it only lands if the owner offset is used correctly.
-        listing = structured("browser_v2_frames")
+        listing = structured("browser_frames")
         (EVIDENCE / "frames-listing.json").write_text(
             json.dumps(
                 [
@@ -1461,7 +1461,7 @@ def main():
         )
         if d1:
             clicked = structured(
-                "browser_v2_click", {"css": "#d1btn", "frame": d1["frame_id"]}
+                "browser_click", {"css": "#d1btn", "frame": d1["frame_id"]}
             )
             check(
                 "depth-1 cross-origin frame click completes",
@@ -1470,7 +1470,7 @@ def main():
             )
         if d2:
             clicked = structured(
-                "browser_v2_click", {"css": "#d2btn", "frame": d2["frame_id"]}
+                "browser_click", {"css": "#d2btn", "frame": d2["frame_id"]}
             )
             check(
                 "depth-2 cross-origin frame click completes",
@@ -1480,7 +1480,7 @@ def main():
         deadline = time.time() + 8
         seen = ""
         while time.time() < deadline:
-            relisted = structured("browser_v2_frames")
+            relisted = structured("browser_frames")
             seen = " ".join((f.get("text") or "") for f in relisted.get("frames") or [])
             if "D1 clicked" in seen and "D2 clicked" in seen:
                 break
@@ -1497,9 +1497,9 @@ def main():
         s1 = element_named(fresh_obs, "F1 button")
         s2 = element_named(fresh_obs, "F2 button")
         if s1 and s2:
-            structured("browser_v2_click", {"css": "#reload1"})
+            structured("browser_click", {"css": "#reload1"})
             reloaded = structured(
-                "browser_v2_wait",
+                "browser_wait",
                 {
                     "condition": "text_contains",
                     "css": "#f1loaded",
@@ -1508,8 +1508,8 @@ def main():
                 },
             )
             time.sleep(0.5)
-            stale1 = structured("browser_v2_click", {"element": s1})
-            stale2 = structured("browser_v2_click", {"element": s2})
+            stale1 = structured("browser_click", {"element": s1})
+            stale2 = structured("browser_click", {"element": s2})
             check("frame 1 reloaded", reloaded.get("status") == "completed", str(reloaded)[:200])
             check(
                 "a ref into a frame that navigated is stale_element",
@@ -1531,7 +1531,7 @@ def main():
                 text[:300],
             )
             fresh2 = element_named(observe_ready(), "F1 button")
-            again = structured("browser_v2_click", {"element": fresh2}) if fresh2 else {}
+            again = structured("browser_click", {"element": fresh2}) if fresh2 else {}
             check(
                 "a fresh observation gives working refs again",
                 again.get("status") == "completed",

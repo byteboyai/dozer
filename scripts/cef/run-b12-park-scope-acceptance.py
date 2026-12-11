@@ -791,7 +791,7 @@ def main():
         return mcp.tool(tool, args, timeout).get("structured") or {}
 
     def observe(mcp):
-        return structured(mcp, "browser_v2_observe")
+        return structured(mcp, "browser_observe")
 
     def observe_ready(mcp, timeout=40):
         deadline = time.time() + timeout
@@ -852,7 +852,7 @@ def main():
         check("form fixture observed", first.get("status") == "completed",
               str(first)[:300])
         filled = structured(
-            mcp1, "browser_v2_fill", {"css": "#name", "text": "parked value"}
+            mcp1, "browser_fill", {"css": "#name", "text": "parked value"}
         )
         check("form fill completes", filled.get("status") == "completed",
               str(filled)[:300])

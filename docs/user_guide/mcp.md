@@ -81,41 +81,29 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 
 ## Web 浏览器面板：Browser Use
 
-浏览器面板的 Browser Use 有两套工具，完整说明、限制与故障处理见 **[Browser Use 指南](browser-use.md)**：
+浏览器面板的 Browser Use 工具全部是 `browser_*`（29 个），完整说明、限制与故障处理见
+**[Browser Use 指南](browser-use.md)**。
 
-- **`browser_v2_*`（共 22 个工具）**：发布包里随包 CEF（Chromium）上的正式能力——观察、基于 ref/css/role/label 的点击/填充/键入/拖拽/等待、截图、对话框、诊断、上传下载。不带 CEF 的构建里它们返回 `unsupported_capability`。
-- **`browser_use`**：旧版（schema v1）兼容工具，下面的表格只描述它。它仍提供 v2 暂时没有的导航与 tab 开关；新工作优先用 `browser_v2_*`。
+- 发布包里随包 CEF（Chromium）上它们真实可用：观察、基于 ref/css/role/label 的点击/填充/键入/拖拽/等待、截图、对话框、诊断、上传下载，以及页签管理与前进/后退/刷新。
+- 不带 CEF 的构建（默认 `cargo build`）里它们返回 `unsupported_capability`。
 
-`browser_use` 操作**当前 agent 会话所属项目**的浏览器，复用面板里的页面和登录状态。先切到该项目；读取/操作页面时需要显示浏览器面板。首页全局浏览器不属于项目，不开放给这个工具。
+工具操作**当前 agent 会话所属项目**的浏览器，复用面板里的页面和登录状态。读取/操作页面时最好把浏览器面板放在屏幕上；导航与历史动作在面板不在屏幕上时由后台渲染执行。
 
-参数是 `action` 对象和可选 `tab_id`。`tab_id` 是 `list_tabs` 返回的稳定标识，不是标签页位置；除 `list_tabs` / `open_tab` 外必须提供。支持的动作：
+起点永远是 `browser_targets`：它返回稳定 `tab_id`（`tab-3`）、target（`target_id` + `generation`）、URL/标题，以及这些 target 属于哪个项目。之后：
 
-| `action.kind` | 其他参数 | 作用 |
-| --- | --- | --- |
-| `list_tabs` | 无 | 列出标签页的 ID、URL、标题和激活状态 |
-| `open_tab` | `url` | 新建并激活标签页，返回 `tab_id` |
-| `select_tab` / `close_tab` | 无 | 按 ID 切换或关闭标签页 |
-| `navigate` | `url` | 导航指定标签页 |
-| `back` / `forward` / `reload` | 无 | 后退、前进、刷新 |
-| `observe` | 无 | 获取顶层页面文本、交互元素的 CSS selector 和 `document_id` |
-| `click` | `document_id`, `selector` | 点击唯一匹配的 DOM 元素 |
-| `fill` | `document_id`, `selector`, `text` | 替换文本输入框/textarea 的内容并触发 input/change |
-| `scroll` | `document_id`, `x`, `y` | 按 CSS 像素滚动顶层页面 |
+| 工具 | 作用 |
+| --- | --- |
+| `browser_observe` | 读页面文本、可交互元素与 `elements[].element` ref（默认只看可见元素、最多 120 个、正文 8000 字） |
+| `browser_tab_new` / `browser_tab_activate` / `browser_tab_close` | 打开、切换、关闭页签 |
+| `browser_navigate` / `browser_back` / `browser_forward` / `browser_reload` | 导航与历史 |
+| `browser_click` / `browser_fill` / `browser_type` / `browser_press_key` / `browser_hover` / `browser_check` / `browser_select` / `browser_scroll` / `browser_drag` | 输入 |
+| `browser_wait` | 条件等待（element_visible / text_contains / url_matches / document_ready…） |
+| `browser_screenshot` / `browser_frames` / `browser_dialogs` / `browser_dialog` / `browser_diagnostics` / `browser_upload` / `browser_downloads` / `browser_cancel_download` / `browser_operation` / `browser_cancel` | 截图、frame、对话框、诊断、上传下载、operation 查询与取消 |
 
-典型调用：
+典型顺序：`browser_targets` → `browser_observe` → 用 `elements[].element`（重新 observe 后旧 ref 失效）、css、role+name 或 label 定位 → 输入工具 → `browser_wait` 等业务结果 → 再 observe 验证。
+操作「完成」不等于页面副作用已经发生：导航与提交之后要重新观察。
 
-```json
-{"action":{"kind":"list_tabs"}}
-{"tab_id":1,"action":{"kind":"observe"}}
-{"tab_id":1,"action":{"kind":"fill","document_id":"从 observe 复制","selector":"input[name=email]","text":"me@example.com"}}
-{"tab_id":1,"action":{"kind":"click","document_id":"从 observe 复制","selector":"button[type=submit]"}}
-```
-
-`observe` 返回最多 16,000 字符页面文本和 100 个可交互元素，以及截断提示、viewport、ready_state 和 iframe 数量；不返回输入框 value。页面跳转后旧的 `document_id` 会得到 `stale_document`，需要重新观察。同一页面动态更新时 selector 也可能失效，操作前应重新观察需要确认的目标。
-
-操作返回 `status: dispatched` 表示已经下发，不承诺页面加载或业务流程完成；导航、提交后请再次 `observe` 确认实际页面状态。在不带 CEF 的构建里，点击/填写通过合成 DOM 事件完成，不能替代要求真实用户手势的系统功能；CEF 构建里经引擎输入。这个旧工具不覆盖 iframe、Shadow DOM、截图、下载、文件上传或任意 JavaScript 执行（需要这些请用 `browser_v2_*`；任意 JavaScript 执行两套工具都不提供）。
-
-命令按项目串行执行，5 秒超时；未执行且过期的命令会被丢弃。已下发操作超时可能已经生效，不会自动重试，应先观察。工具错误通过 MCP `isError: true` 和结构化 `error.code/message` 返回。重建后需要重启 Dozer/daemon 和 agent 的 MCP 连接。
+错误通过 MCP `isError: true` 加结构化 `error.class/message` 返回；`element_not_found`、`ambiguous_target`、`stale_element`、`page_not_ready`、`user_interrupted` 各自对应不同的下一步，见 Browser Use 指南。旧版 schema-v1 的 `browser_use` 工具已于 2026-12-11 删除。
 
 ## 没有对应 MCP 工具的面板
 

@@ -222,7 +222,7 @@ class Env:
         legacy_browser.browser_use(mcp, {"tab_id": tab, "action": {"kind": "navigate", "url": url}}, 60)
         deadline = time.time() + timeout
         while time.time() < deadline:
-            seen = mcp.tool("browser_v2_observe", {}, 15).get("structured") or {}
+            seen = mcp.tool("browser_observe", {}, 15).get("structured") or {}
             if marker in json.dumps(seen, ensure_ascii=False):
                 return seen
             time.sleep(0.2)
@@ -405,7 +405,7 @@ def scenario(env, base, timings):
     forged = dict(first_run)
     forged.update({"request_id": long_id, "operation_id": long_id, "status": "completed"})
     forged.pop("error", None)
-    rejected = uds_raw(state, {"type": "report_browser_v2_result", "result": forged,
+    rejected = uds_raw(state, {"type": "report_browser_result", "result": forged,
                                "gui_instance": "gui-stale-instance"}, 10)
     mid = uds_raw(state, {"type": "query_browser_v2", "project_id": 1, "request_id": long_id}, 10)["result"]
     th.join(timeout=40)
@@ -518,7 +518,7 @@ def gui_loss(env, mcp, base, target, timings):
 
     def via_mcp():
         t0 = time.time()
-        mcp_out["r"] = mcp.tool("browser_v2_wait", {"condition": "url_matches", "pattern": "zzz-never-matches",
+        mcp_out["r"] = mcp.tool("browser_wait", {"condition": "url_matches", "pattern": "zzz-never-matches",
                                                      "timeout_ms": 60000}, 120)
         mcp_out["t"] = time.time() - t0
 

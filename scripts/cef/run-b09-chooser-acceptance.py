@@ -5,7 +5,7 @@ Isolated state, loopback fixture. Drives the MCP tools an agent uses.
 
 * File chooser: an agent click that makes the page open ``<input type=file>`` must not leave a
   native chooser behind and must not hang the target; the page gets a ``cancel`` event, later
-  commands work, and the sanctioned route (``browser_v2_upload``, project-rooted) still fills
+  commands work, and the sanctioned route (``browser_upload``, project-rooted) still fills
   the input. A human click outside an agent action is not touched (not automatable: marked
   skipped, covered by the manual step in the acceptance doc).
 * Permission prompts (geolocation / notifications / camera): recorded as observed. Camera is
@@ -89,7 +89,7 @@ def page_log(env, target=None, wait_for=None, timeout=6.0):
         args = {"target_id": target["target_id"], "generation": target["generation"]}
     text = ""
     while time.time() < deadline:
-        seen = env.structured("browser_v2_observe", args, 15)
+        seen = env.structured("browser_observe", args, 15)
         blob = json.dumps(seen, ensure_ascii=False)
         match = re.search(r'log:[^"\\]*', blob)
         text = match.group(0) if match else ""
@@ -166,7 +166,7 @@ def scenario(env, base):
 
     # ---------------- native file chooser ------------------------------------------------
     windows_before = native_windows(env.gui.pid)
-    click = env.structured("browser_v2_click", {"role": "button", "name": "Open picker", **ids}, 30)
+    click = env.structured("browser_click", {"role": "button", "name": "Open picker", **ids}, 30)
     check("picker_click_completes", click.get("status") == "completed", brief(click))
     log = page_log(env, target, wait_for="cancel", timeout=6)
     timings["picker_log"] = log
@@ -178,30 +178,30 @@ def scenario(env, base):
     timings["windows_after"] = windows_after
     check("no_native_chooser_window_is_left_behind", len(windows_after) <= len(windows_before),
           f"onscreen windows {len(windows_before)} -> {len(windows_after)}: {windows_after}")
-    obs, t = timed(lambda: env.structured("browser_v2_observe", ids, 30))
+    obs, t = timed(lambda: env.structured("browser_observe", ids, 30))
     timings["observe_after_chooser_s"] = t
     check("target_queue_is_not_blocked_by_the_chooser", obs.get("status") == "completed" and t < 5, f"{t}s {brief(obs)}")
-    plain = env.structured("browser_v2_click", {"role": "button", "name": "Plain", **ids}, 30)
+    plain = env.structured("browser_click", {"role": "button", "name": "Plain", **ids}, 30)
     check("click_works_after_the_chooser", plain.get("status") == "completed", brief(plain))
     check("page_still_runs_after_the_chooser", "plain-click;" in page_log(env, target, wait_for="plain-click"))
 
     # the same through the input element itself, twice in a row
     for i in (1, 2):
-        click = env.structured("browser_v2_click", {"css": "#f", **ids}, 30)
+        click = env.structured("browser_click", {"css": "#f", **ids}, 30)
         check(f"direct_input_click_{i}_completes", click.get("status") == "completed", brief(click))
     log = page_log(env, target, wait_for=None)
     check("repeated_choosers_each_cancel", log.count("cancel;") >= 3, log)
 
     # the sanctioned route still works
-    up = env.structured("browser_v2_upload", {"css": "#f", "files": [str(root / "up.txt")], **ids}, 30)
+    up = env.structured("browser_upload", {"css": "#f", "files": [str(root / "up.txt")], **ids}, 30)
     check("upload_inside_the_project_completes", up.get("status") == "completed", brief(up))
     check("upload_fires_change_with_one_file", "change:1;" in page_log(env, target, wait_for="change:1"))
 
     # showOpenFilePicker: informational (does it hang the target?)
-    env.structured("browser_v2_click", {"role": "button", "name": "Open FSA picker", **ids}, 30)
+    env.structured("browser_click", {"role": "button", "name": "Open FSA picker", **ids}, 30)
     log = page_log(env, target, wait_for="fsa", timeout=5)
     timings["fsa_log"] = log[-120:]
-    obs, t = timed(lambda: env.structured("browser_v2_observe", ids, 30))
+    obs, t = timed(lambda: env.structured("browser_observe", ids, 30))
     check("show_open_file_picker_never_blocks_the_target", obs.get("status") == "completed" and t < 5, f"{t}s page_log_tail={log[-60:]}")
 
     a.skip("human_click_still_opens_the_native_chooser",
@@ -209,7 +209,7 @@ def scenario(env, base):
 
     # ---------------- permission prompts ----------------------------------------------------
     for name, button, ok_marker in (("geolocation", "Geo", "geo:"), ("notifications", "Notify", "notif:"), ("camera", "Camera", "cam:")):
-        env.structured("browser_v2_click", {"role": "button", "name": button, **ids}, 30)
+        env.structured("browser_click", {"role": "button", "name": button, **ids}, 30)
         log = page_log(env, target, wait_for=ok_marker, timeout=5)
         answered = ok_marker in log.split("cancel;")[-1] or (ok_marker in log)
         verdict = [part for part in log.split(";") if part.startswith(ok_marker)]
@@ -227,7 +227,7 @@ def scenario(env, base):
 
     # ---------------- transfer failure paths (regression) -------------------------------------
     def refused(name, files, css="#f"):
-        raw = env.mcp.tool("browser_v2_upload", {"css": css, "files": files, **ids}, 30)
+        raw = env.mcp.tool("browser_upload", {"css": css, "files": files, **ids}, 30)
         out = raw.get("structured") or {}
         rejected = bool(raw.get("is_error")) or raw.get("_rpc_error") is not None or out.get("status") == "failed"
         text = brief(out) if out else str(raw.get("content") or raw)[:200]
@@ -243,11 +243,11 @@ def scenario(env, base):
     log = page_log(env, target, wait_for=None)
     check("refused_uploads_changed_nothing", log.count("change:") == 1, log)
 
-    env.structured("browser_v2_click", {"role": "button", "name": "Download", **ids}, 30)
+    env.structured("browser_click", {"role": "button", "name": "Download", **ids}, 30)
     deadline = time.time() + 20
     done = None
     while time.time() < deadline and not done:
-        for d in env.structured("browser_v2_downloads").get("downloads") or []:
+        for d in env.structured("browser_downloads").get("downloads") or []:
             if d.get("suggested_name") == "small-b09.bin" and d.get("state") == "completed":
                 done = d
         time.sleep(0.3)
@@ -257,22 +257,22 @@ def scenario(env, base):
         check("completed_download_is_on_disk_and_not_executable",
               path.exists() and path.stat().st_size == 100 * 1024 and not os.access(path, os.X_OK), str(path))
 
-    env.structured("browser_v2_click", {"role": "button", "name": "Slow", **ids}, 30)
+    env.structured("browser_click", {"role": "button", "name": "Slow", **ids}, 30)
     deadline = time.time() + 20
     started = None
     while time.time() < deadline and not started:
-        for d in env.structured("browser_v2_downloads").get("downloads") or []:
+        for d in env.structured("browser_downloads").get("downloads") or []:
             if d.get("suggested_name") == "slow-b09.bin" and d.get("state") == "in_progress" and d.get("received_bytes", 0) > 0:
                 started = d
         time.sleep(0.3)
     check("slow_download_is_in_progress", started is not None, str(started))
     if started:
-        out = env.structured("browser_v2_cancel_download", {"download_id": started["download_id"]}, 30)
+        out = env.structured("browser_cancel_download", {"download_id": started["download_id"]}, 30)
         check("cancel_download_completes", out.get("status") == "completed", brief(out))
         deadline = time.time() + 15
         final = None
         while time.time() < deadline and not final:
-            for d in env.structured("browser_v2_downloads").get("downloads") or []:
+            for d in env.structured("browser_downloads").get("downloads") or []:
                 if d.get("download_id") == started["download_id"] and d.get("state") == "canceled":
                     final = d
             time.sleep(0.3)

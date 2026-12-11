@@ -1,12 +1,16 @@
-//! `browser_v2_targets` over MCP: the listing names the project it belongs to,
-//! so an agent can check it is driving the project it thinks it is.
+//! `browser_navigate` over MCP: the request reaches the GUI with the URL and
+//! the target, and the tool reports what the engine said.
 //!
 //! The GUI half of the wire is played here; the engine itself needs the
 //! `cef-browser` build.
 
 use dozer_client::{Client, NewSession};
-use dozer_core::browser_use::v2::{BrowserResultV2, OperationStateV2, SCHEMA_VERSION};
-use dozer_mcp::server::DozerMcpServer;
+use dozer_core::browser_use::v2::{
+    ActionV2, BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2, SCHEMA_VERSION,
+    TargetRef,
+};
+use dozer_mcp::server::{BrowserV2NavigateParams, DozerMcpServer};
+use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -86,7 +90,7 @@ async fn start_daemon() -> (std::path::PathBuf, CleanupGuard) {
     (sock, guard)
 }
 
-async fn session_for(client: &Client) -> (dozer_core::protocol::ProjectInfo, DozerMcpServer) {
+async fn session_for(client: &Client) -> (i64, DozerMcpServer) {
     let project_dir = tempfile::tempdir().unwrap();
     let path = project_dir.path().to_str().unwrap().to_owned();
     let project = client.open_project(&path).await.unwrap().unwrap();
@@ -104,7 +108,7 @@ async fn session_for(client: &Client) -> (dozer_core::protocol::ProjectInfo, Doz
         .unwrap();
     project_dir.close().unwrap();
     let server = DozerMcpServer::new(client.clone(), session.id.clone());
-    (project.clone(), server)
+    (project.id, server)
 }
 
 async fn next_request(
@@ -124,22 +128,58 @@ async fn next_request(
     .expect("the GUI never received a v2 request")
 }
 
+/// A parameter the tool would accept and ignore is worse than none: an agent
+/// that passes `wait` believes the call blocked until the page loaded.
+#[test]
+fn navigate_rejects_a_wait_it_would_not_honour() {
+    let with_wait = serde_json::json!({"url": "https://example.test/", "wait": "load"});
+    assert!(serde_json::from_value::<BrowserV2NavigateParams>(with_wait).is_err());
+    let plain = serde_json::json!({"url": "https://example.test/"});
+    assert!(serde_json::from_value::<BrowserV2NavigateParams>(plain).is_ok());
+}
+
 #[tokio::test]
-async fn targets_name_the_project_they_belong_to() {
+async fn navigate_sends_the_url_and_target() {
     let (sock, _guard) = start_daemon().await;
     let client = Client::new(sock);
-    let (project, server) = session_for(&client).await;
+    let (project_id, server) = session_for(&client).await;
 
-    let tool = tokio::spawn(async move { server.browser_v2_targets().await.unwrap() });
+    let tool = tokio::spawn(async move {
+        server
+            .browser_navigate(Parameters(BrowserV2NavigateParams {
+                url: "https://example.test/ratings".into(),
+                target_id: Some("target-1".into()),
+                generation: Some(4),
+            }))
+            .await
+            .unwrap()
+    });
 
-    let request = next_request(&client, project.id).await;
-    assert_eq!(request.action.kind(), "tab_list");
+    let request = next_request(&client, project_id).await;
+    assert_eq!(request.action.kind(), "navigate");
+    assert_eq!(
+        request.target,
+        Some(TargetRef {
+            target_id: "target-1".into(),
+            generation: 4,
+        })
+    );
+    let ActionV2::Navigate { url, wait } = &request.action else {
+        panic!("expected a navigate action");
+    };
+    assert_eq!(url, "https://example.test/ratings");
+    // The tool returns once the navigation is dispatched, so it asks the engine
+    // for no wait it would not honour; the agent waits with browser_wait.
+    assert_eq!(*wait, None);
+
+    // A dispatched navigation reports the target and no document: the old
+    // document_id would be a lie once the page changes.
     let result = BrowserResultV2 {
         schema_version: SCHEMA_VERSION,
         request_id: request.request_id.clone(),
         operation_id: Some(request.request_id.clone().into()),
         status: OperationStateV2::Completed,
-        target: None,
+        target: request.target.clone(),
         document_id: None,
         observation: None,
         capture: None,
@@ -155,14 +195,66 @@ async fn targets_name_the_project_they_belong_to() {
     client.report_browser_v2_result(result).await.unwrap();
 
     let out = tool.await.unwrap();
+    assert_ne!(out.is_error, Some(true));
     let structured = out.structured_content.unwrap();
-    assert_eq!(structured["project"]["id"], serde_json::json!(project.id));
+    assert_eq!(structured["status"], serde_json::json!("completed"));
+    assert!(structured.get("document_id").is_none());
     assert_eq!(
-        structured["project"]["name"],
-        serde_json::json!(project.name)
+        structured["target"]["target_id"],
+        serde_json::json!("target-1")
     );
+}
+
+#[tokio::test]
+async fn a_denied_url_is_a_typed_tool_error_not_a_silent_success() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock);
+    let (project_id, server) = session_for(&client).await;
+
+    let tool = tokio::spawn(async move {
+        server
+            .browser_navigate(Parameters(BrowserV2NavigateParams {
+                url: "dozer://private".into(),
+                target_id: Some("target-1".into()),
+                generation: Some(4),
+            }))
+            .await
+            .unwrap()
+    });
+
+    let request = next_request(&client, project_id).await;
+    client
+        .report_browser_v2_result(BrowserResultV2::failure(
+            &request,
+            OperationStateV2::Failed,
+            BrowserErrorV2::new(
+                ErrorClassV2::NavigationDenied,
+                "URL is not allowed by the browser navigation policy",
+            ),
+        ))
+        .await
+        .unwrap();
+
+    let out = tool.await.unwrap();
+    assert_eq!(out.is_error, Some(true));
+    let structured = out.structured_content.unwrap();
     assert_eq!(
-        structured["project"]["path"],
-        serde_json::json!(project.path)
+        structured["error"]["class"],
+        serde_json::json!("navigation_denied")
     );
+}
+
+#[test]
+fn navigate_params_require_a_url() {
+    assert!(
+        serde_json::from_value::<BrowserV2NavigateParams>(serde_json::json!({})).is_err(),
+        "url is required"
+    );
+    let ok: BrowserV2NavigateParams = serde_json::from_value(serde_json::json!({
+        "url": "https://example.test/",
+        "target_id": "target-1",
+        "generation": 2
+    }))
+    .unwrap();
+    assert_eq!(ok.url, "https://example.test/");
 }

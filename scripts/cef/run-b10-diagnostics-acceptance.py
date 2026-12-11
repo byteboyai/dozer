@@ -4,7 +4,7 @@
 Real CEF GUI, isolated state, loopback fixture. The page emits console messages (one of
 them twice in the same tick on purpose), a thrown error, a 200, a 404, a slow 200 and a
 request that carries secrets in its URL, headers, cookie and body. Everything is read back
-through the MCP tool ``browser_v2_diagnostics`` (what an agent calls).
+through the MCP tool ``browser_diagnostics`` (what an agent calls).
 
 Asserted:
   * request records carry ``status`` / ``duration_ms`` / ``resource_type``;
@@ -96,7 +96,7 @@ def all_entries(env, target, kind=None, **extra):
         args = {"target_id": target["target_id"], "generation": target["generation"], "page": page, **extra}
         if kind:
             args["kind"] = kind
-        out = env.structured("browser_v2_diagnostics", args, 30)
+        out = env.structured("browser_diagnostics", args, 30)
         diag = out.get("diagnostics") or {}
         if first is None:
             first = out
@@ -155,7 +155,7 @@ def scenario(env, base):
     # ---- time filter ----------------------------------------------------------------------
     t_mid = int(time.time() * 1000)
     time.sleep(1.2)
-    env.structured("browser_v2_click", {"role": "button", "name": "Late"}, 30)
+    env.structured("browser_click", {"role": "button", "name": "Late"}, 30)
     time.sleep(1.5)
     t_end = int(time.time() * 1000) + 1
     ids = {"target_id": target["target_id"], "generation": target["generation"]}
@@ -171,7 +171,7 @@ def scenario(env, base):
     check("since_and_until_form_a_closed_open_window", all(t_mid <= e["at_ms"] < t_end for e in window) and bool(window))
     empty, _ = all_entries(env, target, since_ms=t_end + 10_000)
     check("a_window_after_everything_is_empty", empty == [])
-    bad = env.mcp.tool("browser_v2_diagnostics", {**ids, "since_ms": 20, "until_ms": 10}, 30)
+    bad = env.mcp.tool("browser_diagnostics", {**ids, "since_ms": 20, "until_ms": 10}, 30)
     check("inverted_window_is_invalid_params",
           bool(bad.get("is_error")) or bad.get("_rpc_error") is not None or
           a.err_class(bad.get("structured")) == "invalid_params", str(bad)[:200])
@@ -182,10 +182,10 @@ def scenario(env, base):
     net, _ = all_entries(env, target, kind="request_failed")
     check("request_failed_filter_keeps_only_failures", net and all(e["kind"] == "request_failed" for e in net),
           f"kinds={sorted({e['kind'] for e in net})}")
-    env.structured("browser_v2_click", {"role": "button", "name": "Burst"}, 30)
+    env.structured("browser_click", {"role": "button", "name": "Burst"}, 30)
     time.sleep(2.5)
-    page0 = env.structured("browser_v2_diagnostics", {**ids, "page": 0}, 30).get("diagnostics") or {}
-    page1 = env.structured("browser_v2_diagnostics", {**ids, "page": 1}, 30).get("diagnostics") or {}
+    page0 = env.structured("browser_diagnostics", {**ids, "page": 0}, 30).get("diagnostics") or {}
+    page1 = env.structured("browser_diagnostics", {**ids, "page": 1}, 30).get("diagnostics") or {}
     check("page_is_fifty_entries_newest_first",
           len(page0.get("entries") or []) == 50 and page0.get("truncated") is True and
           all((page0["entries"][i]["at_ms"] >= page0["entries"][i + 1]["at_ms"]) for i in range(49)),

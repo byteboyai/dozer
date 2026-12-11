@@ -5,7 +5,7 @@
 //! input itself: that needs a real CEF fixture.
 //!
 //! The important contract here is that an element ref is self-describing. An
-//! agent copies `elements[].element` from `browser_v2_observe` and must not be
+//! agent copies `elements[].element` from `browser_observe` and must not be
 //! silently retargeted to whichever tab happens to be active.
 
 use dozer_client::{Client, NewSession};
@@ -313,8 +313,7 @@ async fn element_ref_supplies_its_own_target_and_is_main_frame_only() {
     let expected_target = element.target.clone();
     let mut params = click_params();
     params.element = Some(element.clone());
-    let tool =
-        tokio::spawn(async move { server.browser_v2_click(Parameters(params)).await.unwrap() });
+    let tool = tokio::spawn(async move { server.browser_click(Parameters(params)).await.unwrap() });
 
     let request = next_request(&client, project_id).await;
     assert_eq!(request.target, Some(expected_target));
@@ -353,7 +352,7 @@ async fn role_name_label_and_text_map_to_v2_locators() {
     click.target_id = target_id.clone();
     click.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(click)).await });
+    let tool = tokio::spawn(async move { handle.browser_click(Parameters(click)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Click { target, .. } = &request.action else {
         panic!("expected a click request, got {:?}", request.action);
@@ -379,7 +378,7 @@ async fn role_name_label_and_text_map_to_v2_locators() {
     fill.target_id = target_id.clone();
     fill.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_fill(Parameters(fill)).await });
+    let tool = tokio::spawn(async move { handle.browser_fill(Parameters(fill)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Fill { target, text, .. } = &request.action else {
         panic!("expected a fill request, got {:?}", request.action);
@@ -404,7 +403,7 @@ async fn role_name_label_and_text_map_to_v2_locators() {
     fill.target_id = target_id;
     fill.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_fill(Parameters(fill)).await });
+    let tool = tokio::spawn(async move { handle.browser_fill(Parameters(fill)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Fill { target, text, .. } = &request.action else {
         panic!("expected a fill request, got {:?}", request.action);
@@ -434,13 +433,13 @@ async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
     both.css = Some("#a".into());
     both.role = Some("button".into());
     let error = server
-        .browser_v2_click(Parameters(both))
+        .browser_click(Parameters(both))
         .await
         .expect_err("css + role must be rejected");
     assert!(error.message.contains("exactly one locator"), "{error:?}");
 
     let error = server
-        .browser_v2_fill(Parameters(fill_params("x")))
+        .browser_fill(Parameters(fill_params("x")))
         .await
         .expect_err("a fill without a locator must be rejected");
     assert!(error.message.contains("exactly one locator"), "{error:?}");
@@ -448,7 +447,7 @@ async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
     let mut name_only = click_params();
     name_only.name = Some("Save".into());
     let error = server
-        .browser_v2_click(Parameters(name_only))
+        .browser_click(Parameters(name_only))
         .await
         .expect_err("name without role must be rejected");
     assert!(error.message.contains("name requires role"), "{error:?}");
@@ -458,7 +457,7 @@ async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
     partial.element = Some(element_ref());
     partial.target_id = Some("target-1".into());
     let error = server
-        .browser_v2_click(Parameters(partial))
+        .browser_click(Parameters(partial))
         .await
         .expect_err("a ref with only target_id must be rejected");
     assert!(
@@ -472,7 +471,7 @@ async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
     partial_target.role = Some("button".into());
     partial_target.target_id = Some("target-1".into());
     let error = server
-        .browser_v2_click(Parameters(partial_target))
+        .browser_click(Parameters(partial_target))
         .await
         .expect_err("a non-ref locator with only target_id must be rejected");
     assert!(
@@ -486,7 +485,7 @@ async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
     mismatched.target_id = Some("target-1".into());
     mismatched.generation = Some(4);
     let error = server
-        .browser_v2_click(Parameters(mismatched))
+        .browser_click(Parameters(mismatched))
         .await
         .expect_err("a ref must not be silently retargeted");
     assert!(error.message.contains("element belongs to"), "{error:?}");
@@ -499,7 +498,7 @@ async fn mixed_or_incomplete_locators_are_rejected_before_dispatch() {
     });
     iframe.frame = Some("main".into());
     let error = server
-        .browser_v2_click(Parameters(iframe))
+        .browser_click(Parameters(iframe))
         .await
         .expect_err("a ref in one frame must not be redirected to another");
     assert!(
@@ -522,7 +521,7 @@ async fn blank_locator_fields_are_rejected_before_dispatch() {
     let mut css = click_params();
     css.css = Some("   ".into());
     let error = server
-        .browser_v2_click(Parameters(css))
+        .browser_click(Parameters(css))
         .await
         .expect_err("blank css must be rejected");
     assert!(error.message.contains("css must not be empty"), "{error:?}");
@@ -530,7 +529,7 @@ async fn blank_locator_fields_are_rejected_before_dispatch() {
     let mut role = click_params();
     role.role = Some("\t".into());
     let error = server
-        .browser_v2_click(Parameters(role))
+        .browser_click(Parameters(role))
         .await
         .expect_err("blank role must be rejected");
     assert!(
@@ -541,7 +540,7 @@ async fn blank_locator_fields_are_rejected_before_dispatch() {
     let mut label = click_params();
     label.label = Some("".into());
     let error = server
-        .browser_v2_click(Parameters(label))
+        .browser_click(Parameters(label))
         .await
         .expect_err("blank label must be rejected");
     assert!(
@@ -552,7 +551,7 @@ async fn blank_locator_fields_are_rejected_before_dispatch() {
     let mut text = click_params();
     text.locator_text = Some(" \n".into());
     let error = server
-        .browser_v2_click(Parameters(text))
+        .browser_click(Parameters(text))
         .await
         .expect_err("blank locator_text must be rejected");
     assert!(
@@ -564,7 +563,7 @@ async fn blank_locator_fields_are_rejected_before_dispatch() {
     name.role = Some("button".into());
     name.name = Some("".into());
     let error = server
-        .browser_v2_click(Parameters(name))
+        .browser_click(Parameters(name))
         .await
         .expect_err("blank name must be rejected");
     assert!(
@@ -589,7 +588,7 @@ async fn css_maps_alone_and_exact_is_rejected_for_css_and_element() {
     css.target_id = target_id;
     css.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(css)).await });
+    let tool = tokio::spawn(async move { handle.browser_click(Parameters(css)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Click { target, .. } = &request.action else {
         panic!("expected a click request, got {:?}", request.action);
@@ -611,7 +610,7 @@ async fn css_maps_alone_and_exact_is_rejected_for_css_and_element() {
     exact_css.css = Some("#save".into());
     exact_css.exact = true;
     let error = server
-        .browser_v2_click(Parameters(exact_css))
+        .browser_click(Parameters(exact_css))
         .await
         .expect_err("exact with css must be rejected, not ignored");
     assert!(error.message.contains("exact only applies"), "{error:?}");
@@ -620,7 +619,7 @@ async fn css_maps_alone_and_exact_is_rejected_for_css_and_element() {
     exact_element.element = Some(element_ref());
     exact_element.exact = true;
     let error = server
-        .browser_v2_click(Parameters(exact_element))
+        .browser_click(Parameters(exact_element))
         .await
         .expect_err("exact with element must be rejected, not ignored");
     assert!(error.message.contains("exact only applies"), "{error:?}");
@@ -644,7 +643,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     const EXPECTED: &str = "pass both target_id and generation, or neither";
 
     let error = server
-        .browser_v2_observe(Parameters(BrowserV2ObserveParams {
+        .browser_observe(Parameters(BrowserV2ObserveParams {
             target_id: Some("target-1".into()),
             generation: None,
             visible_only: None,
@@ -657,7 +656,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     assert_eq!(error.message.as_ref(), EXPECTED);
 
     let error = server
-        .browser_v2_screenshot(Parameters(BrowserV2ScreenshotParams {
+        .browser_screenshot(Parameters(BrowserV2ScreenshotParams {
             target_id: None,
             generation: Some(4),
             capture: None,
@@ -672,7 +671,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     assert_eq!(error.message.as_ref(), EXPECTED);
 
     let error = server
-        .browser_v2_diagnostics(Parameters(BrowserV2DiagnosticsParams {
+        .browser_diagnostics(Parameters(BrowserV2DiagnosticsParams {
             target_id: Some("target-1".into()),
             generation: None,
             kind: None,
@@ -685,7 +684,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     assert_eq!(error.message.as_ref(), EXPECTED);
 
     let error = server
-        .browser_v2_frames(Parameters(BrowserV2TargetParams {
+        .browser_frames(Parameters(BrowserV2TargetParams {
             target_id: None,
             generation: Some(4),
         }))
@@ -694,7 +693,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     assert_eq!(error.message.as_ref(), EXPECTED);
 
     let error = server
-        .browser_v2_upload(Parameters(BrowserV2UploadParams {
+        .browser_upload(Parameters(BrowserV2UploadParams {
             css: "#file".into(),
             files: vec![upload],
             target_id: Some("target-1".into()),
@@ -708,7 +707,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     click.role = Some("button".into());
     click.target_id = Some("target-1".into());
     let error = server
-        .browser_v2_click(Parameters(click))
+        .browser_click(Parameters(click))
         .await
         .expect_err("click must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
@@ -717,7 +716,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     fill.role = Some("textbox".into());
     fill.generation = Some(4);
     let error = server
-        .browser_v2_fill(Parameters(fill))
+        .browser_fill(Parameters(fill))
         .await
         .expect_err("fill must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
@@ -726,7 +725,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     hover.role = Some("button".into());
     hover.target_id = Some("target-1".into());
     let error = server
-        .browser_v2_hover(Parameters(hover))
+        .browser_hover(Parameters(hover))
         .await
         .expect_err("hover must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
@@ -735,7 +734,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     type_.role = Some("textbox".into());
     type_.generation = Some(4);
     let error = server
-        .browser_v2_type(Parameters(type_))
+        .browser_type(Parameters(type_))
         .await
         .expect_err("type must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
@@ -743,7 +742,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     let mut press = press_key_params("Enter");
     press.target_id = Some("target-1".into());
     let error = server
-        .browser_v2_press_key(Parameters(press))
+        .browser_press_key(Parameters(press))
         .await
         .expect_err("press_key must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
@@ -752,7 +751,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     check.role = Some("checkbox".into());
     check.generation = Some(4);
     let error = server
-        .browser_v2_check(Parameters(check))
+        .browser_check(Parameters(check))
         .await
         .expect_err("check must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
@@ -761,7 +760,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     select.role = Some("combobox".into());
     select.target_id = Some("target-1".into());
     let error = server
-        .browser_v2_select(Parameters(select))
+        .browser_select(Parameters(select))
         .await
         .expect_err("select must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
@@ -769,7 +768,7 @@ async fn every_v2_tool_rejects_half_a_target_pair() {
     let mut scroll = scroll_params(0, 600);
     scroll.target_id = Some("target-1".into());
     let error = server
-        .browser_v2_scroll(Parameters(scroll))
+        .browser_scroll(Parameters(scroll))
         .await
         .expect_err("scroll must reject a half target pair");
     assert_eq!(error.message.as_ref(), EXPECTED);
@@ -796,7 +795,7 @@ async fn click_count_and_button_reach_the_wire() {
     click.click_count = Some(2);
     click.button = Some("right".into());
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(click)).await });
+    let tool = tokio::spawn(async move { handle.browser_click(Parameters(click)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Click {
         click_count,
@@ -819,7 +818,7 @@ async fn click_count_and_button_reach_the_wire() {
     too_many.css = Some("#save".into());
     too_many.click_count = Some(4);
     let error = server
-        .browser_v2_click(Parameters(too_many))
+        .browser_click(Parameters(too_many))
         .await
         .expect_err("click_count 4 must be rejected before dispatch");
     assert!(error.message.contains("click_count"), "{error:?}");
@@ -828,7 +827,7 @@ async fn click_count_and_button_reach_the_wire() {
     bad_button.css = Some("#save".into());
     bad_button.button = Some("wheel".into());
     let error = server
-        .browser_v2_click(Parameters(bad_button))
+        .browser_click(Parameters(bad_button))
         .await
         .expect_err("an unknown button must be rejected before dispatch");
     assert!(error.message.contains("button must be"), "{error:?}");
@@ -854,7 +853,7 @@ async fn hover_type_check_select_and_located_scroll_reach_the_wire() {
     hover.target_id = target_id.clone();
     hover.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_hover(Parameters(hover)).await });
+    let tool = tokio::spawn(async move { handle.browser_hover(Parameters(hover)).await });
     let request = next_request(&client, project_id).await;
     assert_eq!(request.target, Some(expected_target.clone()));
     let ActionV2::Hover { target } = &request.action else {
@@ -878,7 +877,7 @@ async fn hover_type_check_select_and_located_scroll_reach_the_wire() {
     type_.target_id = target_id.clone();
     type_.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_type(Parameters(type_)).await });
+    let tool = tokio::spawn(async move { handle.browser_type(Parameters(type_)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Type {
         text,
@@ -907,7 +906,7 @@ async fn hover_type_check_select_and_located_scroll_reach_the_wire() {
     check.target_id = target_id.clone();
     check.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_check(Parameters(check)).await });
+    let tool = tokio::spawn(async move { handle.browser_check(Parameters(check)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Check { checked, target } = &request.action else {
         panic!("expected a check request, got {:?}", request.action);
@@ -930,7 +929,7 @@ async fn hover_type_check_select_and_located_scroll_reach_the_wire() {
     select.target_id = target_id.clone();
     select.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_select(Parameters(select)).await });
+    let tool = tokio::spawn(async move { handle.browser_select(Parameters(select)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::SelectOption { values, target } = &request.action else {
         panic!("expected a select request, got {:?}", request.action);
@@ -953,7 +952,7 @@ async fn hover_type_check_select_and_located_scroll_reach_the_wire() {
     scroll.target_id = target_id;
     scroll.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_scroll(Parameters(scroll)).await });
+    let tool = tokio::spawn(async move { handle.browser_scroll(Parameters(scroll)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Scroll { x, y, target } = &request.action else {
         panic!("expected a scroll request, got {:?}", request.action);
@@ -988,7 +987,7 @@ async fn press_key_and_page_scroll_can_omit_the_locator() {
     press.target_id = target_id.clone();
     press.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_press_key(Parameters(press)).await });
+    let tool = tokio::spawn(async move { handle.browser_press_key(Parameters(press)).await });
     let request = next_request(&client, project_id).await;
     assert_eq!(request.target, Some(expected_target.clone()));
     let ActionV2::PressKey { keys, target } = &request.action else {
@@ -1006,7 +1005,7 @@ async fn press_key_and_page_scroll_can_omit_the_locator() {
     scroll.target_id = target_id;
     scroll.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_scroll(Parameters(scroll)).await });
+    let tool = tokio::spawn(async move { handle.browser_scroll(Parameters(scroll)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Scroll { x, y, target } = &request.action else {
         panic!("expected a scroll request, got {:?}", request.action);
@@ -1031,7 +1030,7 @@ async fn optional_inputs_reject_incomplete_shapes_before_dispatch() {
     let (project_id, server, _project_dir) = session_for(&client).await;
 
     let error = server
-        .browser_v2_press_key(Parameters(press_key_params("   ")))
+        .browser_press_key(Parameters(press_key_params("   ")))
         .await
         .expect_err("blank keys must be rejected");
     assert!(
@@ -1042,7 +1041,7 @@ async fn optional_inputs_reject_incomplete_shapes_before_dispatch() {
     let mut framed = scroll_params(0, 600);
     framed.frame = Some("frame-2".into());
     let error = server
-        .browser_v2_scroll(Parameters(framed))
+        .browser_scroll(Parameters(framed))
         .await
         .expect_err("frame without a locator must be rejected");
     assert!(
@@ -1051,13 +1050,13 @@ async fn optional_inputs_reject_incomplete_shapes_before_dispatch() {
     );
 
     let error = server
-        .browser_v2_scroll(Parameters(scroll_params(0, 0)))
+        .browser_scroll(Parameters(scroll_params(0, 0)))
         .await
         .expect_err("a zero scroll must be rejected");
     assert!(error.message.contains("non-zero"), "{error:?}");
 
     let error = server
-        .browser_v2_select(Parameters(select_params(&[])))
+        .browser_select(Parameters(select_params(&[])))
         .await
         .expect_err("an empty select must be rejected");
     assert!(error.message.contains("values must contain"), "{error:?}");
@@ -1065,7 +1064,7 @@ async fn optional_inputs_reject_incomplete_shapes_before_dispatch() {
     let mut name_only = press_key_params("Enter");
     name_only.name = Some("Save".into());
     let error = server
-        .browser_v2_press_key(Parameters(name_only))
+        .browser_press_key(Parameters(name_only))
         .await
         .expect_err("name alone must be rejected");
     assert!(error.message.contains("name requires role"), "{error:?}");
@@ -1148,7 +1147,7 @@ async fn wait_maps_each_condition_to_actionv2() {
     let cases = vec![visible, hidden, contains, url, ready];
     for params in cases {
         let handle = server.clone();
-        let tool = tokio::spawn(async move { handle.browser_v2_wait(Parameters(params)).await });
+        let tool = tokio::spawn(async move { handle.browser_wait(Parameters(params)).await });
         let request = next_request(&client, project_id).await;
         assert_eq!(
             request.target,
@@ -1252,7 +1251,7 @@ async fn wait_rejects_missing_condition_fields() {
     for (params, expected) in cases {
         let condition = params.condition.clone();
         let error = server
-            .browser_v2_wait(Parameters(params))
+            .browser_wait(Parameters(params))
             .await
             .expect_err("an incomplete wait must be rejected before dispatch");
         assert!(
@@ -1272,7 +1271,7 @@ async fn wait_rejects_half_target_pair() {
     p.pattern = Some("x".into());
     p.generation = None;
     let error = server
-        .browser_v2_wait(Parameters(p))
+        .browser_wait(Parameters(p))
         .await
         .expect_err("half pair");
     assert_eq!(
@@ -1283,7 +1282,7 @@ async fn wait_rejects_half_target_pair() {
     p.css = Some("#x".into());
     p.target_id = None;
     let error = server
-        .browser_v2_wait(Parameters(p))
+        .browser_wait(Parameters(p))
         .await
         .expect_err("half pair");
     assert_eq!(
@@ -1305,7 +1304,7 @@ async fn drag_maps_from_and_to_locators() {
     p.to_name = Some("Done".into());
     p.frame = Some("frame-3".into());
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_drag(Parameters(p)).await });
+    let tool = tokio::spawn(async move { handle.browser_drag(Parameters(p)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Drag { from, to } = &request.action else {
         panic!("expected a drag request, got {:?}", request.action);
@@ -1342,7 +1341,7 @@ async fn drag_rejects_missing_from_or_to() {
     let mut p = drag_params();
     p.to_css = Some("#to".into());
     let error = server
-        .browser_v2_drag(Parameters(p))
+        .browser_drag(Parameters(p))
         .await
         .expect_err("a drag without a source");
     assert!(error.message.starts_with("from:"), "{error:?}");
@@ -1350,7 +1349,7 @@ async fn drag_rejects_missing_from_or_to() {
     let mut p = drag_params();
     p.from_css = Some("#from".into());
     let error = server
-        .browser_v2_drag(Parameters(p))
+        .browser_drag(Parameters(p))
         .await
         .expect_err("a drag without a destination");
     assert!(error.message.starts_with("to:"), "{error:?}");
@@ -1360,7 +1359,7 @@ async fn drag_rejects_missing_from_or_to() {
     p.from_label = Some("also".into());
     p.to_css = Some("#to".into());
     let error = server
-        .browser_v2_drag(Parameters(p))
+        .browser_drag(Parameters(p))
         .await
         .expect_err("two source locators");
     assert!(error.message.starts_with("from:"), "{error:?}");
@@ -1382,7 +1381,7 @@ async fn drag_rejects_mixed_frames() {
     p.to_css = Some("#to".into());
     p.frame = Some("frame-1".into());
     let error = server
-        .browser_v2_drag(Parameters(p))
+        .browser_drag(Parameters(p))
         .await
         .expect_err("a main-frame ref with a frame-scoped end");
     assert!(error.message.contains("frame"), "{error:?}");
@@ -1396,7 +1395,7 @@ async fn drag_rejects_mixed_frames() {
     p.from_element = Some(element_ref());
     p.to_element = Some(other);
     let error = server
-        .browser_v2_drag(Parameters(p))
+        .browser_drag(Parameters(p))
         .await
         .expect_err("refs from two targets");
     assert!(error.message.contains("element belongs to"), "{error:?}");
@@ -1416,7 +1415,7 @@ async fn click_modifiers_reach_the_wire_and_unknown_ones_are_rejected() {
     click.generation = generation;
     click.modifiers = Some(vec!["shift".into(), "meta".into()]);
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(click)).await });
+    let tool = tokio::spawn(async move { handle.browser_click(Parameters(click)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Click { modifiers, .. } = &request.action else {
         panic!("expected a click request, got {:?}", request.action);
@@ -1434,7 +1433,7 @@ async fn click_modifiers_reach_the_wire_and_unknown_ones_are_rejected() {
     plain.target_id = target_id.clone();
     plain.generation = generation;
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(plain)).await });
+    let tool = tokio::spawn(async move { handle.browser_click(Parameters(plain)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Click { modifiers, .. } = &request.action else {
         panic!("expected a click request, got {:?}", request.action);
@@ -1460,7 +1459,7 @@ async fn click_rejects_unknown_modifier() {
     click.generation = generation;
     click.modifiers = Some(vec!["shift".into(), "hyper".into()]);
     let error = server
-        .browser_v2_click(Parameters(click))
+        .browser_click(Parameters(click))
         .await
         .expect_err("an unknown modifier must be rejected before dispatch");
     assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
@@ -1487,7 +1486,7 @@ async fn a_frame_ref_carries_its_own_frame_and_target_to_the_wire() {
         params.element = Some(element.clone());
         params.frame = explicit_frame;
         let handle = server.clone();
-        let tool = tokio::spawn(async move { handle.browser_v2_click(Parameters(params)).await });
+        let tool = tokio::spawn(async move { handle.browser_click(Parameters(params)).await });
         let request = next_request(&client, project_id).await;
         assert_eq!(request.target, Some(expected_target.clone()));
         let ActionV2::Click { target, .. } = &request.action else {
@@ -1511,7 +1510,7 @@ async fn a_frame_ref_carries_its_own_frame_and_target_to_the_wire() {
     let mut fill = fill_params("hello");
     fill.element = Some(element.clone());
     let handle = server.clone();
-    let tool = tokio::spawn(async move { handle.browser_v2_fill(Parameters(fill)).await });
+    let tool = tokio::spawn(async move { handle.browser_fill(Parameters(fill)).await });
     let request = next_request(&client, project_id).await;
     let ActionV2::Fill { target, .. } = &request.action else {
         panic!("expected a fill request, got {:?}", request.action);

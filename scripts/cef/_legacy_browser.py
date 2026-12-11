@@ -1,10 +1,10 @@
 """The v1 ``browser_use`` call shapes, translated onto the surviving ``browser_*`` tools.
 
 Dozer's MCP surface no longer has ``browser_use``: tab management and history are
-``browser_v2_tab_new`` / ``browser_v2_tab_activate`` / ``browser_v2_tab_close`` /
-``browser_v2_back`` / ``browser_v2_forward`` / ``browser_v2_reload``, navigation is
-``browser_v2_navigate``, reading is ``browser_v2_observe`` and input is
-``browser_v2_click`` / ``fill`` / ``scroll``.
+``browser_tab_new`` / ``browser_tab_activate`` / ``browser_tab_close`` /
+``browser_back`` / ``browser_forward`` / ``browser_reload``, navigation is
+``browser_navigate``, reading is ``browser_observe`` and input is
+``browser_click`` / ``fill`` / ``scroll``.
 
 The CEF acceptance scripts were written against ``browser_use``, and their checks are
 about the page (a tab kept its scroll position, a popup opened a tab, history moved),
@@ -33,7 +33,7 @@ def _structured(mcp, tool, args=None, timeout=120):
 
 
 def _tabs(mcp, timeout=30):
-    return _structured(mcp, "browser_v2_targets", {}, timeout).get("tabs") or []
+    return _structured(mcp, "browser_targets", {}, timeout).get("tabs") or []
 
 
 def _tab_number(tab):
@@ -105,7 +105,7 @@ def browser_use(mcp, args=None, timeout=120):
 
     if kind == "open_tab":
         before = {_tab_number(tab) for tab in _tabs(mcp, timeout)}
-        out = _structured(mcp, "browser_v2_tab_new", {"url": action.get("url", "")}, timeout)
+        out = _structured(mcp, "browser_tab_new", {"url": action.get("url", "")}, timeout)
         failure = _failure(out)
         if failure:
             return _v1_error(failure)
@@ -123,7 +123,7 @@ def browser_use(mcp, args=None, timeout=120):
     if kind in ("select_tab", "close_tab"):
         if tab_id is None:
             return _v1_error({"code": "invalid_params", "message": "tab_id is required"})
-        tool = "browser_v2_tab_activate" if kind == "select_tab" else "browser_v2_tab_close"
+        tool = "browser_tab_activate" if kind == "select_tab" else "browser_tab_close"
         # The v2 wire requires the tab's own target on both actions.
         target = _target_for(mcp, tab_id)
         if target is None:
@@ -145,7 +145,7 @@ def browser_use(mcp, args=None, timeout=120):
             )
         out = _structured(
             mcp,
-            "browser_v2_navigate",
+            "browser_navigate",
             {"url": action.get("url", ""), **target},
             timeout,
         )
@@ -158,7 +158,7 @@ def browser_use(mcp, args=None, timeout=120):
             return _v1_error(
                 {"code": "tab_not_found", "message": f"tab {tab_id} has no live page"}
             )
-        out = _structured(mcp, f"browser_v2_{kind}", dict(target), timeout)
+        out = _structured(mcp, f"browser_{kind}", dict(target), timeout)
         failure = _failure(out)
         return _v1_error(failure) if failure else _dispatched(tab_id)
 
@@ -168,7 +168,7 @@ def browser_use(mcp, args=None, timeout=120):
             return _v1_error(
                 {"code": "browser_unavailable", "message": "No live page for this tab"}
             )
-        out = _structured(mcp, "browser_v2_observe", dict(target), timeout)
+        out = _structured(mcp, "browser_observe", dict(target), timeout)
         failure = _failure(out)
         if failure:
             return _v1_error(failure)
@@ -209,13 +209,13 @@ def browser_use(mcp, args=None, timeout=120):
             )
         if kind == "click":
             payload = {"css": action.get("selector", ""), **target}
-            tool = "browser_v2_click"
+            tool = "browser_click"
         elif kind == "fill":
             payload = {"css": action.get("selector", ""), "text": action.get("text", ""), **target}
-            tool = "browser_v2_fill"
+            tool = "browser_fill"
         else:
             payload = {"x": action.get("x", 0), "y": action.get("y", 0), **target}
-            tool = "browser_v2_scroll"
+            tool = "browser_scroll"
         out = _structured(mcp, tool, payload, timeout)
         failure = _failure(out)
         return _v1_error(failure) if failure else _dispatched(tab_id)
