@@ -1,6 +1,11 @@
 # 浏览器 MCP 工具：删除 v1 `browser_use`，`browser_v2_*` 改名为 `browser_*`
 
-状态：**草案，待审阅**（2026-12-11）。分支 `docs/browser-tools-plan`，实现用另一个独立 worktree，审阅后再动代码。
+状态：**已实现**（2026-12-11，分支 `refactor/browser-tools`，5 个提交 + 发版 0.5.396）。执行结果见文末。
+
+> 实现时发现的计划缺口：本稿 T1 假设"v2 协议有 TabNew/TabActivate/TabClose/Back/Forward/Reload"就等于能用，
+> 实测 `crates/dozer-app/src/browser_native/cef.rs` 只接了 `TabList`，其余 6 个动作全部落到
+> `unsupported_capability: not wired in the native v2 path`。直接删 v1 会丢页签管理与历史，所以 T1 的
+> 实际范围是"先补 GUI 执行端（复用面板 tab 状态与引擎 nav），再接 6 个 MCP 工具"。
 
 ## 决定（用户 2026-12-11）
 
@@ -99,3 +104,18 @@ v2 **协议**有这些动作，但 **MCP 没有对应工具**（目前只有 `br
 - 不加 `browser_stop`（除非审阅时要求）。
 - 不动 `preview_navigate` 及其总线（另一份设计稿在管）。
 - 不做运行时可切换的工具别名：没有外部用户，不需要新旧并存。
+
+## 执行结果（2026-12-11）
+
+- 提交：`feat(browser)` 补 6 个 v2 动作的 GUI 执行与 MCP 工具 → `test(cef)` 验收脚本迁移（`_legacy_browser`
+  适配层，脚本调用形状不变）→ `refactor(browser)!` 删除 v1 → `refactor(browser)!` 改名 `browser_*` →
+  `fix(ssh)` 修掉阻塞发版的 i18n 门禁（与浏览器无关的既有问题），随后发版 0.5.396。
+- 代码验证：`cargo test --workspace`、`cargo test -p dozer-app --features cef-browser`、
+  `cargo clippy --all-targets`、`cargo fmt --check`、`check-log-scope.sh`、`check-shared-deps.sh` 全绿；
+  `check-i18n.sh` 在修掉 ssh 占位宽度后同样通过。
+- 真机验证（CEF 0.5.396 包）：`run-browser-agent-usability-acceptance.py` 17/17；
+  `run-b01-popup-nav-acceptance.py` 29/29（1 skipped：`stop` 无工具暴露），其中
+  `history_back/forward/reload` 走的是新工具，reload 恰好重取一次（没有 sync 二次导航）。
+- 未执行：其余 13 个 `run-*.py` 只做了语法与调用形状迁移，没有逐个真机复跑（它们需要 CEF 包与独占 GUI）。
+- 已知限制：面板不在屏幕上时新建的页签没有引擎 target，要等面板显示后才可驱动（v1 是直接拒绝）；
+  `browser_back/forward` 落地后靠 `UrlChanged` 回写面板地址，与工具栏按钮走同一条路径。
