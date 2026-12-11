@@ -3268,10 +3268,6 @@ impl CefBackend {
                 if let Err(error) = result {
                     return fail(map_cef_error_class(error.class), &error.message);
                 }
-                // Pin the tab's desired URL out of the way of the next `sync`:
-                // the engine decides where history lands, and `UrlChanged` will
-                // write the real address back into the panel list.
-                self.last_url.remove(&key);
                 complete(Some(target_ref_for(&self.instance, &identity)))
             }
             _ => None,

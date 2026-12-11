@@ -10,8 +10,8 @@ Checks map to the plan:
   Task 2  href-less anchors are links; locator_text and role=link both hit; duplicates
           are ambiguous_target
   Task 3  the MCP observe defaults are visible-only, capped, and report truncated
-  Task 4  v1 navigate reaches the engine with the panel visible, and says
-          panel_not_visible (not dispatched) when the panel is not on screen
+  Task 4  browser_navigate reaches the engine with the panel visible; with the
+          panel off screen there is no target, and nothing pretends otherwise
   Task 5  initialize ships the browser playbook
 
 Usage
@@ -101,7 +101,7 @@ def main():
     if not fresh and os.environ.get("ALLOW_STALE_BINARY") != "1":
         raise SystemExit(f"bundle is older than its sources: {age}")
     a.check("bundle is fresh for this checkout", fresh, age)
-    strings = a.must_contain(APP, ["The browser panel is not on screen"])
+    strings = a.must_contain(APP, ["The requested project has no browser panel state"])
     a.check(
         "bundle carries this branch's navigation message",
         all(strings.values()),
@@ -217,9 +217,11 @@ def main():
             truncated = [t for t in big_obs.get("truncated") or [] if t.get("kind") == "elements"]
             a.check(
                 "a 200-element page is capped at the MCP default and says so",
+                # visible_only=true is the MCP default and the fixture hides every
+                # fifth button, so the page total is 160 of the 200 in the DOM.
                 bool(truncated)
                 and truncated[0].get("returned") == 120
-                and truncated[0].get("total") == 200,
+                and truncated[0].get("total") == 160,
                 truncated,
             )
             big_bytes = structured_size(big)
@@ -231,17 +233,6 @@ def main():
                 len(tighter_obs.get("elements") or []) <= 50 and tighter_bytes < big_bytes,
                 {"default_bytes": big_bytes, "default_elements": len(big_obs.get("elements") or []),
                  "tight_bytes": tighter_bytes, "tight_elements": len(tighter_obs.get("elements") or [])},
-            )
-
-            # Task 4 baseline: v1 navigate with the panel visible still dispatches.
-            back = legacy_browser.browser_use(run.mcp, {
-                "tab_id": tab,
-                "action": {"kind": "navigate", "url": base + "/tabs.html"},
-            }, 60).get("structured") or {}
-            a.check(
-                "v1 navigate with the panel on screen dispatches and reaches the page",
-                back.get("status") == "dispatched" and wait_observe(run, "模型指标") is not None,
-                back,
             )
 
             # ---------------- phase B: panel not on screen --------------------------
@@ -264,36 +255,19 @@ def main():
 
             run.open_mcp(ready=tabs_ready)
 
-            opened = legacy_browser.browser_use(run.mcp, {
-                "action": {"kind": "open_tab", "url": base + "/tabs.html"},
-            }, 30).get("structured") or {}
-            tab = opened.get("tab_id")
-            moved = legacy_browser.browser_use(run.mcp, {
-                "tab_id": tab,
-                "action": {"kind": "navigate", "url": base + "/big.html"},
-            }, 30).get("structured") or {}
-            code = (moved.get("error") or {}).get("code")
+            # A tab the panel never showed has no engine target, so the listing is
+            # empty; `browser_tab_new` still records the tab for when the panel is
+            # shown again, but nothing can be driven until then.
+            listed = run.mcp.tool("browser_targets", {}, 20).get("structured") or {}
             a.check(
-                "v1 navigate with the panel off screen never reports dispatched",
-                moved.get("status") != "dispatched",
-                moved,
-            )
-            a.check(
-                "the failure is panel_not_visible with the ask-the-person message",
-                code == "panel_not_visible" and "not on screen" in json.dumps(moved, ensure_ascii=False),
-                moved,
-            )
-            listed = legacy_browser.browser_use(run.mcp, {"action": {"kind": "list_tabs"}}, 20).get("structured") or {}
-            urls = {t.get("tab_id"): t.get("url") for t in listed.get("tabs") or []}
-            a.check(
-                "the tab keeps its old URL, so the panel and the engine still agree",
-                urls.get(tab, "").endswith("/tabs.html"),
-                urls,
+                "no engine target exists while the panel is off screen",
+                not (listed.get("tabs") or []),
+                listed,
             )
             v2 = run.mcp.tool("browser_navigate", {"url": base + "/big.html"}, 30)
             v2_error, v2_structured = result_error(v2)
             a.check(
-                "v2 navigate never reports success without an engine target",
+                "navigate never reports success without an engine target",
                 bool(v2.get("_rpc_error")) or v2_structured.get("status") != "completed",
                 {"rpc_error": v2.get("_rpc_error"), "structured": v2_structured},
             )
