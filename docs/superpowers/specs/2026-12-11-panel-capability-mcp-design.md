@@ -1,0 +1,204 @@
+# 面板能力声明与通用调用总线设计
+
+**状态：草案，待审阅（2026-12-11）**
+
+取代 `2026-09-18-panel-capability-tools-for-agents-design.md`（该稿停在"待审阅"，其中的机制从未落地，
+且前提已变：当时 dozer-mcp 只有 5 个 tool，面板库尚未拆出）。本稿保留它已由用户定案的语义，重画架构。
+
+## 1. 背景
+
+现状（2026-12-11 核实）：
+
+- `dozer-mcp` 的工具在 `server.rs` 里逐个手写 `#[tool]`，`features.rs` 把名字分成六组开关
+  （memory / summary / todos / preview / file_edit / browser），共 36 个：12 个非浏览器工具 + `browser_use` + 23 个 `browser_v2_*`。
+- 整个仓库没有 `CapabilityRegistry` / `CapabilityDecl` / `CapabilityPolicy`；没有面板声明能力的机制。
+- 面板库（`dozer-panel-*`）已拆成 10 个，Digger 引用其中 9 个；`dozer-panel-host` 依赖闭包不含 dozer-app / dozer-client / dozer-core。
+- Usage、Conversations、Git Log、File History、Search、Database、SSH、Code Health 没有任何 MCP 接口。
+
+`dozer-mcp` 自己不持有数据，每次调用现连 dozerd。按"谁来答"，现有工具分三条路径：
+
+| 路径 | 工具 | 答的一方 | 机制 |
+|---|---|---|---|
+| A 守护进程直答 | todo 4 个、memory 3 个、`submit_session_summary`、`locate_in_file`、`apply_precise_edit` | dozerd | 数据与逻辑在 dozerd（`todo.rs`/`memory.rs`/`file_mutation.rs`…），GUI 没开也能用 |
+| B 缓存读 | `get_preview_context` | dozerd 内存缓存 | GUI 推、dozerd 缓存（`preview_context.rs`），回包带 `updated_at_ms` |
+| C 转 GUI 执行 | `preview_navigate`、`browser_use`、`browser_v2_*` | GUI 进程 | dozerd 只做中转：入队 → GUI 轮询 `TakePending…` → 执行 → `Report…Outcome` → oneshot 回给 dozer-mcp |
+
+C 类现在是三套各写各的总线：`PreviewCommandBus`、`BrowserCommandBus`（browser_use v1）、`BrowserV2Bus`。
+
+## 2. 目标与非目标
+
+**目标**
+
+1. 能力以面板为归属：面板声明自己愿意给 agent 用的能力（名称、参数 schema、策略、执行位置）。
+2. 共享库面板在**库里**声明，Digger 引同一个库即得同一份清单；内置面板（见 §3）在 `dozer-app` 里声明。
+3. 声明只是数据，不带实现、不引入 dozerd / dozer-core / GUI 依赖。
+4. C 类（必须在 GUI 里执行）统一到**一条通用调用总线**，新增面板能力不再复制一套队列/waiter/超时逻辑。
+5. `tools/list` 由注册表生成，不再逐个手写 `#[tool]`。
+6. 现有 36 个工具的名字、参数、回包形状不变（agent 侧零感知）。
+7. 保留 `apply_precise_edit`（用户 2026-12-11 裁决）。
+
+**非目标**
+
+- 不把 Git Log / File History / Search / Database / SSH / Code Health 抽成共享库——它们是 Dozer 作为 AI IDE 的内置功能（用户裁决）。
+- 面板之间互访不走 MCP（`dozer-v2-面板独立性与服务化要求.md` Q1 已决）；MCP 只是 agent 通道。
+- 不改 dozer-mcp 的 stdio 形态，不改会话→项目的归属解析（`scope.rs`，以工作目录为准）。
+- 本期不要求所有面板都有能力；先建机制，迁现有工具，再选一两个新面板作首个新增消费者。
+- 不做能力间依赖/编排。
+
+## 3. 面板归属
+
+| 类别 | 面板 | 能力声明放在 |
+|---|---|---|
+| 共享库面板 | todo、files、project、browser、conversations、usage、group-chat、preview、agent | 各自 `dozer-panel-*` 库 |
+| 内置面板 | git_log、file_history、search、database、ssh、code_health | `dozer-app/src/extensions/<面板>` 旁 |
+
+## 4. 能力声明
+
+### 4.1 新 crate `dozer-capability`
+
+依赖只有 `serde`、`serde_json`（同 `dozer-model` 的纪律），被面板库、dozer-app、dozerd、dozer-mcp 共用。
+
+```rust
+pub struct CapabilityDecl {
+    pub name: &'static str,          // MCP tool 名
+    pub panel: &'static str,         // 与 PanelKind 面板名一致（file、git_log、todo…）
+    pub description: &'static str,
+    pub params_schema: fn() -> serde_json::Value,
+    pub policy: CapabilityPolicy,    // ReadOnly | Write | NeedsApproval
+    pub exec: ExecLocation,          // Daemon | Cached | Gui
+    pub group: &'static str,         // 对应 McpFeatures 的开关组
+}
+
+pub enum ExecLocation {
+    Local,                           // 在 MCP 进程内执行，只需项目路径，不依赖 dozerd / GUI（§7.5）
+    Daemon,                          // 路径 A
+    Cached,                          // 路径 B，需声明新鲜度语义
+    Gui(GuiExec),                    // 路径 C
+}
+
+pub struct GuiExec {
+    pub concurrency: Concurrency,    // SerialPerProject | Parallel
+    pub timeout_ms: u64,
+    pub mutating: bool,              // 决定超时后是 timeout 还是 unknown_after_dispatch
+    pub cancellable: bool,
+}
+```
+
+命名：现有 36 个名字**永久不改**（agent 配置与提示词里已写死）；新增能力带面板前缀（`git_log_list`、`search_code`）。
+
+### 4.2 声明由谁链接——关键取舍
+
+dozerd 不能依赖面板库（它们带 iced）。而 A 类能力必须在 GUI 没开时也可用，所以不能靠"GUI 启动后把清单推给 dozerd"。因此按执行位置分流：
+
+- **A / B 类**：声明与实现一起放在 dozerd 一侧（各领域的 headless 模块，如 `todo.rs`），启动即注册，不依赖 GUI。
+- **C 类**：声明放在面板库 / dozer-app 里，**GUI 启动时向 dozerd 注册**（带 `gui_instance` 租约；GUI 退出或租约过期即注销）。`tools/list` = 静态 A/B + 当前存活 GUI 注册的 C。
+
+为保持兼容（O1 已决）：C 类工具**始终列出**，GUI 未注册时调用返回 `provider_unavailable`。因此 `tools/list` 里 C 类部分来自「已知声明」（dozer-mcp 随发行版带一份 C 类声明快照，或由 dozerd 缓存最近一次 GUI 注册的清单），而不是仅看当前存活的注册；快照与 GUI 实际注册不一致时以 GUI 注册为准，快照只用于列出。快照如何生成与防漂移，见 §9 的一致性测试。
+
+## 5. 通用 C 类调用总线（`CapabilityBus`）
+
+在 dozerd 里取代三套现有总线，抽象出共同骨架：
+
+| 操作 | 说明 |
+|---|---|
+| `enqueue(project_id, capability, args) -> (request_id, rx)` | 重复 request id 拒绝（沿用 `PreviewCommandBus` 的约束） |
+| `take(project_id, gui_instance) -> Vec<Pending>` | GUI 轮询取走；按 `concurrency` 决定每项目同时下发几条 |
+| `report(result, gui_instance) -> bool` | 校验归属项目与租约；过期则拒绝 |
+| `query(request_id)` / `cancel(request_id)` | 仅 `cancellable` 能力；沿用 browser v2 的 operation 语义 |
+| 超时 | `mutating=false` → `timeout`；已下发且 `mutating=true` → `unknown_after_dispatch`（"先观察再重试"） |
+| 启动宽限 | 沿用 `STARTUP_GRACE`：GUI 首次轮询前不立即判 `provider_unavailable` |
+
+线上协议只追加不修改：旧的 `RunPreviewCommand` / `RunBrowserCommand` / `RunBrowserV2` 保留并在内部转发到总线；新增通用 `RunCapability` / `TakePendingCapabilities` / `ReportCapabilityResult`。
+
+browser v2 的专有语义（每项目同时只有一条在执行、有界待处理队列、operation_id 查询/取消）用 `GuiExec` 的参数表达；表达不了的部分在迁移阶段 3 再评估，**不为迁移而削弱 v2 的语义**。
+
+## 6. 策略与审批
+
+- 面板有默认策略，单个能力可覆盖（如 database：`db_query` 只读，`db_execute` 需审批）。
+- `NeedsApproval`：GUI 弹**原生确认框**（独立窗口机制，见 CLAUDE.md "新增浮层"），批准才执行，拒绝回明确的"被拒绝"结果，不静默失败。
+- `apply_precise_edit` 归 `Write`：保持现有约束（`expected_text` 冲突检测、必填 `summary`、写入记入 edit_history）。
+- 审批流程放第二期；一期所有迁入的现有工具维持现有行为（不新增确认框）。
+
+## 7. dozer-mcp 动态化
+
+- `tools/list` 从注册表生成；`tools/call` 按名查表，A 类走现有 dozerd 接口，C 类走总线。
+- `McpFeatures` 的六个开关保留，改为按声明里的 `group` 过滤；`features.rs` 的 `tool_names()` 与服务器注册一一对应的测试改为"注册表与开关一致"。
+- **待核实**：当前用 rmcp 的 `#[tool_router]` 宏静态注册。动态 `tools/list` 需要手写 `ServerHandler` 的 `list_tools` / `call_tool`，是否与现有宏共存、参数校验与结构化输出能否保持不变，实现前要先做一个小验证。
+
+## 7.5 MCP 三层（用户 2026-12-11 提出，取代此前的 helper / 完整 MCP 两分法）
+
+按"运行依赖"分三层，**每一层对应一种用途**。分层依据就是 §4.1 的 `ExecLocation`，不需要给工具另行手标：
+
+| 层 | `exec` | 依赖 | 目的 | 典型工具 |
+|---|---|---|---|---|
+| L1 通用层 | `Local` | 只需项目路径；不依赖 dozerd / GUI | 给用户一批与 Dozer 无关的通用工具 | `locate_in_file`、`apply_precise_edit`、`git_log` 读历史部分；将来的 browser use、computer use |
+| L2 dozerd 层 | `Daemon` | 需要 dozerd | 让**外部 agent** 操作 Dozer | Todo 4 个、Memory 3 个、`submit_session_summary` |
+| L3 GUI 层 | `Cached` / `Gui` | 需要 GUI（经 dozerd 中转） | 让**内部 agent**（Dozer 内拉起的）操作 Dozer | `get_preview_context`、`preview_navigate`、`browser_use`、`browser_v2_*`、`git_log` 的"当前选中提交" |
+
+三层是**逐层叠加**的：L2 = L1 + 本层，L3 = L1 + L2 + 本层。这样 agent 只配一个 server，不会出现同名工具重复。对外是三个 profile：
+
+| profile | 包含 | 谁用 | 配置方式 |
+|---|---|---|---|
+| `helper` | L1 | 任何 agent，包括完全不用 Dozer 的场景 | 用户手动配置 |
+| `daemon` | L1 + L2 | 外部 agent 操作 Dozer | 用户手动配置 |
+| `full` | L1 + L2 + L3 | Dozer 内集成的 agent | Dozer 自动注册（现 `ensure_mcp` 的行为） |
+
+形态：同一个 crate，`--profile helper|daemon|full`，是否拆发行物见 O7。命名倾向连字符（`dozer-helper` 等）。
+
+**依赖与受众是两件事，别混。** 分层靠依赖，受众靠配置：L2 对外部 agent 可用，但没有哪条规则禁止内部 agent 用 L2，`full` 本来就包含它；外部 agent 也可以连 `full`，只是 L3 工具会报 `provider_unavailable`（O1）。因此"2 给外部、3 给内部"是**默认配置**，不是访问控制。
+
+**需要特别处理的几处**
+
+- **L1 里的 browser use 与现有浏览器工具不是一回事。** 现有 `browser_v2_*` 驱动的是 Dozer 内嵌的 CEF 浏览器，在 GUI 进程里，属 L3。L1 的 browser use 需要另一个自带引擎的实现（如独立无头浏览器），与"CDP agent 浏览器已推迟"的既有结论相关，**不在本期范围**，只在分层里留位。
+- **computer use 的系统权限归谁。** macOS 辅助功能/屏幕录制权限挂在"责任进程"上；helper 由外部 agent 拉起时，责任进程是那个 agent 或终端，不是 Dozer。这与"PTY 里跑 agent-desktop 被拒因责任进程是 dozerd"的既有结论同类。computer use 进 L1 之前要先验证权限归属，**本期不做**。
+- **`submit_session_summary` 按依赖在 L2，但需要会话。** 外部 agent 没有 Dozer 会话，调用只会失败。声明里加 `requires_session`：没有会话环境时不列出，而不是列出后报错。
+- **L1 的写操作没有 Dozer 的编辑历史。** `apply_precise_edit` 在 L1 独立运行时不连 dozerd，也就不写编辑历史；连着 dozerd 时才可选上报并标"外部 agent"（O8）。
+
+## 7.6 L2 写入归属（O11 查实结果）
+
+| 数据 | 现状 | 外部 agent 写入时 |
+|---|---|---|
+| Memory | 记 `created_by`/`updated_by`（`AgentKind::label()` 或 `"user"`），改动有 `memory_history` 快照 | 项目内没有存活会话时标成 `unknown`；与某存活会话同工作目录时被误归到该会话的 agent |
+| Todo | **不记来源**：`add_todo`/`toggle_todo`/`edit_todo_text` 都不保存是谁改的；`assigned_agent` 只表示指派对象 | 无从区分 |
+| 编辑历史（`apply_precise_edit`） | 记 `actor`（agent 标签）与 `session_id`；`session_id` 缺失时写空串 | 同 Memory 的归属问题；L1 独立运行时本来就不记（O8） |
+
+**建议（待确认）**
+
+1. 在 `Scope` 里区分"来源渠道"：`integrated`（环境变量里的会话 id 与项目一致）与 `external`（仅靠工作目录推出项目）。`session_in_cwd` 那条"同 cwd 取最新存活会话"的推断仅用于填 agent 种类，不再把外部调用算作该会话本身。
+2. Memory：外部写入的 `updated_by` 标为 `external`（或 `external:<已知 agent>`），不动表结构。
+3. Todo：给表加 `created_by`（可空，旧行为 `NULL`）。这是 schema 追加，不改既有字段；`TodoInfo` 里加 `#[serde(default)]` 字段，线上形状只追加。
+4. 这几项都不阻塞 L1 / helper 的落地，放进 §8 阶段 1 之后。
+
+## 8. 迁移顺序
+
+1. **骨架**：`dozer-capability` crate、注册表、`tools/list` 动态化（输出与现状逐字相同），先迁 12 个非浏览器工具；同阶段把 `file_mutation.rs` 的纯逻辑搬进新 crate（O10），使 `locate_in_file` / `apply_precise_edit` 成为 `Local` 能力，helper profile 随之可用。
+2. **总线**：实现 `CapabilityBus`；先迁最简单的 `preview_navigate`，再迁 `browser_use`（v1，已兼容态）。
+3. **browser v2**：迁 23 个工具，带一致性测试（同一批请求在新旧总线上结果相同）；任何语义缺口回到 §5 调整总线而非削弱 v2。
+4. **首个新增消费者：git_log**（O6 已决），验证"面板声明 → agent 可用"端到端。
+5. **审批（二期）**。
+
+每阶段独立分支、审阅后合并；每阶段保持现有 36 个工具可用。
+
+## 9. 门禁与测试
+
+- 每个声明的能力必须有处理器（A 类有 dozerd 实现、C 类有 GUI 实现），缺失时测试失败。
+- `dozer-capability` 的依赖闭包用 `check-host-deps.sh` 同类脚本钉死（不得出现 iced / dozer-core / dozerd）。
+- 兼容测试：迁移前后 `tools/list` 中现有 36 个工具的 schema 逐字相同。
+- 总线测试：重复 id、租约过期、超时分类（只读 vs 变更）、GUI 未启动的宽限期。
+
+## 10. 待决项
+
+| # | 问题 | 倾向 |
+|---|---|---|
+| O1 | GUI 没开时是否仍列出 C 类工具 | **已决（2026-12-11）：仍列出，调用时报 `provider_unavailable`，保持兼容** |
+| O2 | rmcp 动态 `tools/list` 与宏共存方式 | 实现前做小验证 |
+| O3 | B 类（缓存读）的新鲜度语义怎么声明 | 声明里带 `max_age_ms`，回包统一带 `updated_at_ms` |
+| O4 | browser v2 的专有语义能否完全由 `GuiExec` 参数表达 | 阶段 3 带一致性测试验证 |
+| O5 | 能力注册的租约与多 GUI 实例（`gui_instance`）的关系 | 沿用 browser v2 现有 `gui_instance` 机制 |
+| O6 | 新增内置面板能力的首个候选 | **已决（2026-12-11）：git_log** |
+| O7 | 三个 profile 是同一二进制的参数，还是拆成多个发行物 | 倾向同一 crate、`--profile`，先不拆发行物 |
+| O8 | `apply_precise_edit` 在 L1 的编辑历史 | **已决（2026-12-11）**：放进 L1、去掉会话要求；独立运行时不记编辑历史，连着 dozerd 时可选上报并标"外部 agent" |
+| O9 | 外部 agent 用 `daemon` profile 时 dozerd 没在运行 | **已决（2026-12-11）**：不自动拉起，明确报"dozerd 未运行" |
+| O10 | `Local` 能力的逻辑搬到哪个 crate | **已决（2026-12-11）**：不并入 `dozer-file-io`（其 Cargo 注释明确刻意不依赖 `dozer-model`，而 `LocateMatch` 来自 `dozer-model`）；新建依赖 `dozer-file-io` + `dozer-model` 的小 crate 承接 `file_mutation.rs` 纯逻辑，线上形状不变 |
+| O11 | L2 工具的写入归属：外部与内部 agent 写同一项目 Todo/Memory 时怎么标来源 | **已查（2026-12-11）**，现状：Memory 已记 `created_by`/`updated_by`（`AgentKind` 标签或 `"user"`）并有 `memory_history` 表；Todo **完全不记来源**（`add_todo` 把解析出的 agent 丢弃，`assigned_agent` 是"指派给谁"，不是"谁创建"）；外部 agent 在项目里没有存活会话时标签是 `Unknown`；若恰好与某个存活会话同工作目录，会被归到那个会话（`session_in_cwd` 取同 cwd 最新的存活会话）。结论与建议见 §7.6 |
+| O12 | L1 的 browser use / computer use 何时做、怎么做 | 本期不做；computer use 先验证权限归属（见 §7.5） |
