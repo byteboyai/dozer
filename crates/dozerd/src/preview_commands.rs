@@ -6,6 +6,7 @@
 //! 用 `ReportPreviewCommandOutcome` 回报终态。app 不在线/超时由调用方(server)
 //! 判定并回 `Timeout`。
 
+use dozer_core::sync::LockRecover;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
@@ -31,7 +32,7 @@ impl PreviewCommandBus {
     ) -> Result<oneshot::Receiver<PreviewCommandOutcome>, String> {
         let (tx, rx) = oneshot::channel();
         {
-            let mut waiters = self.waiters.lock().expect("preview waiters");
+            let mut waiters = self.waiters.lock_recover("preview waiters");
             if waiters.contains_key(&command.request_id) {
                 return Err(format!("重复的 request_id: {}", command.request_id));
             }
@@ -76,7 +77,7 @@ impl PreviewCommandBus {
             .lock()
             .expect("preview waiters")
             .remove(request_id);
-        for q in self.queues.lock().expect("preview queues").values_mut() {
+        for q in self.queues.lock_recover("preview queues").values_mut() {
             q.retain(|c| c.request_id != request_id);
         }
     }

@@ -13,6 +13,7 @@ use dozer_core::protocol::{
     AgentKind, ConversationSummaryResult, SessionSummaryPayload, SummaryErrorKind,
     SummaryJobStatus, SummaryTrigger,
 };
+use dozer_core::sync::LockRecover;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -109,7 +110,7 @@ impl SummaryService {
         spec: &crate::summary_jobs::SessionFinalization,
     ) -> anyhow::Result<Option<i64>> {
         let gate = self.jobs.finalization_gate(&spec.session_id);
-        let _lease = gate.lock().expect("finalization lease");
+        let _lease = gate.lock_recover("finalization lease");
         self.jobs.record_finalization(spec)?;
         if *self.jobs.cancellation().borrow() {
             return Ok(None);
@@ -185,7 +186,7 @@ impl SummaryService {
     /// 提交单条总结任务。返回 job_id(新建或复用活动任务)。
     pub fn submit_single(&self, spec: &SubmitSpec) -> anyhow::Result<i64> {
         static SUBMIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _lock = SUBMIT_LOCK.lock().expect("summary submit lock");
+        let _lock = SUBMIT_LOCK.lock_recover("summary submit lock");
         self.transcripts
             .refresh_conversation(&spec.conversation_id)?;
         // 输入 revision:读当前 transcript 快照的 revision(缺失时为固定值)。

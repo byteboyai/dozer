@@ -6,6 +6,7 @@
 
 use anyhow::Result;
 use dozer_core::protocol::{ContextItemInfo, FileEditHistoryInfo};
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, params};
 use std::path::{Component, Path};
 
@@ -109,7 +110,7 @@ impl FileEditHistoryStore {
         entity_ref: &str,
     ) -> Result<ContextItemInfo> {
         let entity_ref = entity_ref.trim_end_matches('/');
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("agent_context.db");
         conn.execute(
             "INSERT OR IGNORE INTO agent_context_items
                 (project_id, entity_kind, entity_ref, created_ms)
@@ -128,7 +129,7 @@ impl FileEditHistoryStore {
 
     /// 按项目移除一项;目标不存在或属于别的项目都视为成功(不报错)。
     pub fn remove_context_item(&self, project_id: i64, id: i64) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("agent_context.db");
         conn.execute(
             "DELETE FROM agent_context_items WHERE project_id = ?1 AND id = ?2",
             params![project_id, id],
@@ -137,7 +138,7 @@ impl FileEditHistoryStore {
     }
 
     pub fn list_context_items(&self, project_id: i64) -> Result<Vec<ContextItemInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("agent_context.db");
         let mut stmt = conn.prepare(
             "SELECT id, project_id, entity_kind, entity_ref, created_ms
              FROM agent_context_items
@@ -161,7 +162,7 @@ impl FileEditHistoryStore {
     ) -> Result<Vec<FileEditHistoryInfo>> {
         let filter = path_filter.map(|f| f.trim_end_matches('/'));
         let like = filter.map(|f| format!("{}/%", escape_like(f)));
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("agent_context.db");
         let mut stmt = conn.prepare(
             "SELECT id, project_id, target_path, actor, session_id,
                     start_line, start_col, end_line, end_col,

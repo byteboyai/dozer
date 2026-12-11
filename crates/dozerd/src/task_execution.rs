@@ -11,6 +11,7 @@
 use crate::transcripts::{TaskTurn, TranscriptStore, append_task_turn_tx};
 use anyhow::{Context, Result};
 use dozer_core::protocol::{TaskExecutionInfo, TaskExecutionStatus};
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use std::sync::{Arc, Mutex, Weak};
@@ -192,7 +193,7 @@ impl TaskExecutionStore {
         *self.stopping.borrow()
     }
     pub fn recover_running(&self) -> Result<usize> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("task_execution.db");
         let now = now_ms() as i64;
         Ok(conn.execute(
             "UPDATE task_execution_attempts
@@ -205,7 +206,7 @@ impl TaskExecutionStore {
     }
 
     pub fn latest(&self, todo_id: i64) -> Result<Option<TaskExecutionInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("task_execution.db");
         let sql = format!(
             "SELECT {ATTEMPT_COLUMNS} FROM task_execution_attempts
              WHERE todo_id = ?1 ORDER BY created_ms DESC, rowid DESC LIMIT 1"
@@ -214,7 +215,7 @@ impl TaskExecutionStore {
     }
 
     pub fn get(&self, attempt_id: &str) -> Result<Option<TaskExecutionInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("task_execution.db");
         let sql =
             format!("SELECT {ATTEMPT_COLUMNS} FROM task_execution_attempts WHERE attempt_id = ?1");
         Ok(conn
@@ -230,7 +231,7 @@ impl TaskExecutionStore {
         idempotency_key: Option<&str>,
         context: AttemptContext,
     ) -> std::result::Result<Admission, AdmissionError> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("task_execution.db");
         if self.is_stopping() {
             return Err(AdmissionError::Other(anyhow::anyhow!(
                 "Unavailable: task runtime draining"
@@ -295,7 +296,7 @@ impl TaskExecutionStore {
     }
 
     fn set_input_generation(&self, attempt_id: &str, generation: i64) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("task_execution.db");
         conn.execute(
             "UPDATE task_execution_attempts SET input_generation = ?1 WHERE attempt_id = ?2",
             params![generation, attempt_id],
@@ -304,7 +305,7 @@ impl TaskExecutionStore {
     }
 
     fn interrupt(&self, attempt_id: &str, kind: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("task_execution.db");
         let now = now_ms() as i64;
         conn.execute(
             "UPDATE task_execution_attempts
@@ -321,7 +322,7 @@ impl TaskExecutionStore {
         context: &AttemptContext,
         ai_content: &str,
     ) -> Result<TaskExecutionInfo> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("task_execution.db");
         let tx = conn.transaction()?;
         append_task_turn_tx(
             &tx,
@@ -362,7 +363,7 @@ impl TaskExecutionStore {
             "任务执行失败: {}",
             crate::task_processor::truncate_for_turn(error_message)
         );
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("task_execution.db");
         let tx = conn.transaction()?;
         append_task_turn_tx(
             &tx,

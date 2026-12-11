@@ -1,6 +1,7 @@
 use crate::session::{Session, SessionSpec};
 use anyhow::{Result, anyhow};
 use dozer_core::protocol::SessionInfo;
+use dozer_core::sync::LockRecover;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -36,7 +37,7 @@ struct CreationGate {
 struct PendingCreate<'a>(&'a Mutex<CreationGate>);
 impl Drop for PendingCreate<'_> {
     fn drop(&mut self) {
-        self.0.lock().expect("creation gate").pending -= 1;
+        self.0.lock_recover("creation gate").pending -= 1;
     }
 }
 
@@ -88,11 +89,11 @@ impl SessionRegistry {
     }
     fn create_with(&self, spawn: impl FnOnce() -> Result<Session>) -> Result<Arc<Session>> {
         {
-            let mut gate = self.creation_gate.lock().expect("creation gate");
+            let mut gate = self.creation_gate.lock_recover("creation gate");
             if gate.draining {
                 anyhow::bail!("Unavailable: daemon is draining");
             }
-            let mut map = self.map.lock().expect("registry lock");
+            let mut map = self.map.lock_recover("registry lock");
             let mut admission_limits = self.limits;
             if self.limits.total_bytes >= crate::ring::SCROLLBACK_CAP {
                 admission_limits.total_bytes = self
@@ -116,18 +117,18 @@ impl SessionRegistry {
         }
         let _pending = PendingCreate(&self.creation_gate);
         let session = Arc::new(spawn()?);
-        let gate = self.creation_gate.lock().expect("creation gate");
+        let gate = self.creation_gate.lock_recover("creation gate");
         if gate.draining {
             let _ = session.kill();
             anyhow::bail!("Unavailable: creation cancelled during shutdown");
         }
-        let mut map = self.map.lock().expect("registry lock");
+        let mut map = self.map.lock_recover("registry lock");
         map.insert(session.id().into(), session.clone());
         enforce_limits(&mut map, self.limits);
         Ok(session)
     }
     pub fn pending_creates(&self) -> usize {
-        self.creation_gate.lock().expect("creation gate").pending
+        self.creation_gate.lock_recover("creation gate").pending
     }
 
     pub fn shutdown_deadline(&self) -> std::time::Instant {
@@ -137,18 +138,18 @@ impl SessionRegistry {
     }
     pub fn begin_draining(&self) {
         self.shutdown_deadline();
-        self.creation_gate.lock().expect("creation gate").draining = true;
+        self.creation_gate.lock_recover("creation gate").draining = true;
     }
     pub fn is_draining(&self) -> bool {
-        self.creation_gate.lock().expect("creation gate").draining
+        self.creation_gate.lock_recover("creation gate").draining
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Session>> {
-        self.map.lock().expect("registry lock").get(id).cloned()
+        self.map.lock_recover("registry lock").get(id).cloned()
     }
 
     pub fn list(&self) -> Vec<SessionInfo> {
-        let mut map = self.map.lock().expect("registry lock");
+        let mut map = self.map.lock_recover("registry lock");
         enforce_limits(&mut map, self.limits);
         let mut v: Vec<SessionInfo> = map.values().map(|s| s.info()).collect();
         v.sort_by_key(|i| i.created_ms);

@@ -5,6 +5,7 @@
 
 use crate::preview_context::PreviewContextStore;
 use dozer_core::protocol::PreviewContext;
+use dozer_core::sync::LockRecover;
 use futures_util::{SinkExt, StreamExt};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -626,7 +627,7 @@ impl IdeBridgeRegistry {
     /// bridge 时是无害 no-op(调用方不需要先查再调)。
     pub(crate) async fn session_ended(&self, project_id: i64) {
         let project_lock = {
-            let map = self.projects.lock().expect("ide_bridge projects 索引锁");
+            let map = self.projects.lock_recover("ide_bridge.projects");
             match map.get(&project_id) {
                 Some(lock) => lock.clone(),
                 None => return,
@@ -653,7 +654,7 @@ impl IdeBridgeRegistry {
     #[cfg(test)]
     pub(crate) async fn active_projects(&self) -> Vec<i64> {
         let entries: Vec<(i64, Arc<AsyncMutex<Option<ProjectBridgeHandle>>>)> = {
-            let map = self.projects.lock().expect("ide_bridge projects 索引锁");
+            let map = self.projects.lock_recover("ide_bridge.projects");
             map.iter().map(|(id, lock)| (*id, lock.clone())).collect()
         };
         let mut active = Vec::new();

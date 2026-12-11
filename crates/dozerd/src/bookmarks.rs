@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result};
 use dozer_core::protocol::{BookmarkInfo, BookmarkScope};
+use dozer_core::sync::LockRecover;
 use rusqlite::Connection;
 use std::path::Path;
 use std::sync::Mutex;
@@ -83,7 +84,7 @@ impl BookmarkStore {
         url: &str,
         title: &str,
     ) -> Result<BookmarkInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("bookmarks.db");
         let ts = now_ms() as i64;
         conn.execute(
             "INSERT OR IGNORE INTO bookmarks (scope, project_id, url, title, created_ms)
@@ -100,7 +101,7 @@ impl BookmarkStore {
     }
 
     pub fn remove(&self, id: i64) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("bookmarks.db");
         conn.execute("DELETE FROM bookmarks WHERE id = ?1", [id])?;
         Ok(())
     }
@@ -109,7 +110,7 @@ impl BookmarkStore {
     /// `project_id = None` 时 `project_id IS ?1` 恒假,天然只剩全局收藏,
     /// 不需要额外分支。
     pub fn list(&self, project_id: Option<i64>) -> Result<Vec<BookmarkInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("bookmarks.db");
         let mut stmt = conn.prepare(
             "SELECT id, scope, project_id, url, title, created_ms FROM bookmarks
              WHERE scope = 'global' OR (scope = 'project' AND project_id IS ?1)

@@ -3,6 +3,7 @@
 //! 哲学:这个用例时间尺度是秒级到十几秒,不值得为它做持久化任务队列。
 
 use dozer_core::protocol::{ConversationSummary, SessionSummaryPayload, SummaryStatus};
+use dozer_core::sync::LockRecover;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -30,7 +31,7 @@ impl BackfillRegistry {
     /// 调用,保证调用方随后立即轮询也能看到正确的 `total`,不会撞见"任务
     /// 还没算出 total"的空窗期。
     pub fn start(&self, cwd: &str, total: u32) {
-        self.by_cwd.lock().expect("lock").insert(
+        self.by_cwd.lock_recover("backfill.offsets").insert(
             cwd.to_string(),
             BackfillProgress {
                 total,
@@ -41,13 +42,16 @@ impl BackfillRegistry {
 
     /// 处理完一条(无论成功还是降级到启发式兜底,都算"已处理")后 +1。
     pub fn increment(&self, cwd: &str) {
-        if let Some(p) = self.by_cwd.lock().expect("lock").get_mut(cwd) {
+        if let Some(p) = self.by_cwd.lock_recover("backfill.offsets").get_mut(cwd) {
             p.completed = p.completed.saturating_add(1);
         }
     }
 
     pub fn get(&self, cwd: &str) -> Option<BackfillProgress> {
-        self.by_cwd.lock().expect("lock").get(cwd).copied()
+        self.by_cwd
+            .lock_recover("backfill.offsets")
+            .get(cwd)
+            .copied()
     }
 }
 

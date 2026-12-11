@@ -10,6 +10,7 @@ use crate::task_execution::TaskExecutionStore;
 use crate::todo::TodoStore;
 use crate::todo_category::CategoryStore;
 use crate::transcripts::TranscriptStore;
+use dozer_core::sync::LockRecover;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,7 +42,7 @@ impl Drop for InFlightGuard {
 }
 
 pub fn try_enter(in_flight: &InFlight, id: i64) -> Option<InFlightGuard> {
-    let mut guard = in_flight.lock().expect("in_flight lock");
+    let mut guard = in_flight.lock_recover("in_flight lock");
     if !guard.insert(id) {
         return None;
     }

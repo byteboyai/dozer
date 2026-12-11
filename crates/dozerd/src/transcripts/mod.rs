@@ -7,6 +7,7 @@ pub mod scan;
 
 use anyhow::{Context, Result};
 use dozer_core::protocol::AgentKind;
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Seek, SeekFrom};
@@ -396,7 +397,7 @@ impl TranscriptStore {
                 // 子代理线程的 rollout 双生行也要打上 is_subagent(state 库是
                 // 权威来源,兜住标记还没落到首批里的窗口)。
                 if subagent && let Some(twin) = conversation_id_for_path(rollout_file) {
-                    let conn = self.conn.lock().expect("db lock");
+                    let conn = self.conn.lock_recover("transcripts.db");
                     conn.execute(
                         "UPDATE conversations SET is_subagent = 1 WHERE conversation_id = ?1",
                         [&twin],
@@ -408,7 +409,7 @@ impl TranscriptStore {
                 // (rollout 无 usage 行但 threads 有总量)保留兜底,不丢总量口径。
                 let twin_id = conversation_id_for_path(rollout_file);
                 let twin_has_usage = twin_id.is_some_and(|stem| {
-                    let conn = self.conn.lock().expect("db lock");
+                    let conn = self.conn.lock_recover("transcripts.db");
                     conn.query_row(
                         "SELECT 1 FROM conversation_turns
                          WHERE conversation_id = ?1 AND role = 'token_usage' LIMIT 1",
@@ -420,7 +421,7 @@ impl TranscriptStore {
                     .is_some()
                 });
                 if twin_has_usage || tokens_used == 0 {
-                    let mut conn = self.conn.lock().expect("db lock");
+                    let mut conn = self.conn.lock_recover("transcripts.db");
                     let tx = conn.transaction()?;
                     tx.execute(
                         "DELETE FROM conversation_turns WHERE conversation_id = ?1",
@@ -524,7 +525,7 @@ impl TranscriptStore {
                 ..Default::default()
             });
 
-            let mut conn = self.conn.lock().expect("db lock");
+            let mut conn = self.conn.lock_recover("transcripts.db");
             let tx = conn.transaction()?;
             tx.execute(
                 "DELETE FROM conversation_turns WHERE conversation_id = ?1",
@@ -731,7 +732,7 @@ impl TranscriptStore {
         let source_key = format!("{}:{}", agent_to_str(agent), canonical.display());
         let journal_key = dozer_core::agent_paths::journal_project_key_in(&canonical);
         let file_path_str = file_path.to_string_lossy().into_owned();
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("transcripts.db");
         resolve_conversation_id(
             &conn,
             &stem,
@@ -772,7 +773,7 @@ impl TranscriptStore {
         let journal_key = dozer_core::agent_paths::journal_project_key_in(&canonical);
         // 同一来源(同一文件)串行化，弱引用表不永久保留所有历史路径。
         let gate = {
-            let mut locks = self.ingest_locks.lock().expect("source locks");
+            let mut locks = self.ingest_locks.lock_recover("source locks");
             locks.retain(|_, entry| entry.strong_count() > 0);
             match locks.get(&source_key).and_then(Weak::upgrade) {
                 Some(gate) => gate,
@@ -783,7 +784,7 @@ impl TranscriptStore {
                 }
             }
         };
-        let _source = gate.lock().expect("source lock");
+        let _source = gate.lock_recover("source lock");
         let dir = file_path
             .parent()
             .map(|p| p.to_string_lossy().into_owned())
@@ -812,7 +813,7 @@ impl TranscriptStore {
             #[cfg(not(unix))]
             let identity = format!("{:?}", meta.created().ok());
             let (conversation_id, existing, captured_source, starting_turn_index) = {
-                let conn = self.conn.lock().expect("db lock");
+                let conn = self.conn.lock_recover("transcripts.db");
                 let conversation_id = resolve_conversation_id(
                     &conn,
                     &stem,
@@ -872,7 +873,11 @@ impl TranscriptStore {
                     .unwrap_or(starting_turn_index)
             };
             #[cfg(test)]
-            if let Some(observe) = self.parse_observer.lock().unwrap().clone() {
+            if let Some(observe) = self
+                .parse_observer
+                .lock_recover("transcripts.parse_observer")
+                .clone()
+            {
                 observe();
             }
             let turns = parse::parse_chunk(agent, &chunk, &conversation_id, parse_index);
@@ -887,7 +892,7 @@ impl TranscriptStore {
                     continue;
                 }
             }
-            let mut conn = self.conn.lock().expect("db lock");
+            let mut conn = self.conn.lock_recover("transcripts.db");
             let lock_started = std::time::Instant::now();
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let current_offset: Option<u64> = tx
@@ -1042,7 +1047,7 @@ impl TranscriptStore {
         human_content: &str,
         ai_content: &str,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("transcripts.db");
         let tx = conn.transaction()?;
         append_task_turn_tx(
             &tx,
@@ -1081,7 +1086,7 @@ impl TranscriptStore {
         task_title: &str,
         human_content: &str,
     ) -> Result<()> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("transcripts.db");
         let tx = conn.transaction()?;
         append_task_turn_tx(
             &tx,
@@ -1102,7 +1107,7 @@ impl TranscriptStore {
     /// 最新人类回合索引;没有会话/回合时返回 `-1`。用于 attempt 的
     /// `input_generation` 与“失败后是否有新输入”的判断。
     pub fn latest_human_turn_index(&self, conversation_id: &str) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("transcripts.db");
         Ok(conn.query_row(
             "SELECT COALESCE(MAX(turn_index), -1) FROM conversation_turns
              WHERE conversation_id = ?1 AND role = 'human'",
@@ -1113,7 +1118,7 @@ impl TranscriptStore {
 
     /// 只查最新一条回合的 role,供轮询器做待处理判定,避免拉取完整轨迹。
     pub fn latest_turn_role(&self, conversation_id: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("transcripts.db");
         Ok(conn
             .query_row(
                 "SELECT role FROM conversation_turns
@@ -1140,7 +1145,7 @@ impl TranscriptStore {
         limit: u32,
     ) -> Result<Vec<dozer_core::protocol::TurnRecord>> {
         let raw = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn.lock_recover("transcripts.db");
             let mut stmt = conn.prepare(
                 "SELECT t.turn_index, t.role, t.content, t.thinking, t.ts, t.is_error,
                     t.raw_json, c.agent_kind, t.tokens_in, t.tokens_out,
@@ -1197,7 +1202,7 @@ impl TranscriptStore {
 
     /// 任务 prompt 只取最近完整回合，不加载 raw_json/轨迹；超预算明确标注省略。
     pub fn task_context(&self, conversation_id: &str, budget: usize) -> Result<String> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("transcripts.db");
         let mut stmt = conn.prepare(
             "SELECT role,content FROM conversation_turns
             WHERE conversation_id=?1 ORDER BY turn_index DESC LIMIT 513",
@@ -1237,7 +1242,7 @@ impl TranscriptStore {
     /// 预算切成更小的块,报错而不是静默返回半截。
     pub fn refresh_conversation(&self, conversation_id: &str) -> Result<()> {
         let source: Option<(String, String)> = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn.lock_recover("transcripts.db");
             conn.query_row(
                 "SELECT agent_kind,file_path FROM conversations WHERE conversation_id=?1",
                 [conversation_id],
@@ -1344,7 +1349,7 @@ impl TranscriptStore {
             .filter_map(|a| dozer_core::agent_paths::project_session_dir_in(a, home, cwd_path))
             .collect();
 
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("transcripts.db");
         let tx = conn.transaction()?;
         let mut deleted = 0u32;
         for dir in &dirs {
@@ -1448,7 +1453,7 @@ impl TranscriptStore {
         reviewable_only: bool,
     ) -> Result<Vec<dozer_core::protocol::ConversationSummary>> {
         let cwd_path = Path::new(cwd);
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("transcripts.db");
         let mut out = Vec::new();
         // 会话面板的过滤条件:非子代理,且至少有一条非 token_usage 的回合。
         let visible = if reviewable_only {
@@ -1598,7 +1603,7 @@ impl TranscriptStore {
         let placeholders = std::iter::repeat_n("?", ids.len())
             .collect::<Vec<_>>()
             .join(",");
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("transcripts.db");
         let sql = format!(
             "WITH owners AS (
                 SELECT t.message_key,
