@@ -1,6 +1,6 @@
 # 面板能力声明与通用调用总线设计
 
-**状态：草案，待审阅（2026-12-11）**
+**状态：草案，待审阅（2026-12-11；代码口径对齐到 `main` 0.5.399，浏览器工具改名与 v1 删除之后）**
 
 取代 `2026-09-18-panel-capability-tools-for-agents-design.md`（该稿停在"待审阅"，其中的机制从未落地，
 且前提已变：当时 dozer-mcp 只有 5 个 tool，面板库尚未拆出）。本稿保留它已由用户定案的语义，重画架构。
@@ -10,8 +10,13 @@
 现状（2026-12-11 核实）：
 
 - `dozer-mcp` 的工具在 `server.rs` 里逐个手写 `#[tool]`，`features.rs` 把名字分成六组开关
-  （memory / summary / todos / preview / file_edit / browser）。v1 `browser_use` 已于 2026-12-11 删除、`browser_v2_*`
-  正在改名为 `browser_*`（见 `2026-12-11-browser-tools-drop-v1-and-rename.md`），本稿按改名后的口径写。
+  （memory / summary / todos / preview / file_edit / browser），共 **41 个**：12 个非浏览器工具 + 29 个 `browser_*`。
+  v1 `browser_use` 已删除、`browser_v2_*` 已改名为 `browser_*` 并新增 6 个页签/历史工具（`browser_tab_new/activate/close`、
+  `back/forward/reload`），均已发布（0.5.396–0.5.398，见 `2026-12-11-browser-tools-drop-v1-and-rename.md`）。
+  **只改了工具名，协议名没改**：`RunBrowserV2`、`BrowserRequestV2`、`schema_version: 2`、dozerd 的 `BrowserV2Bus` /
+  `browser_v2_commands.rs` 都还叫 v2（它们是协议版本，不是工具名）。
+  **分组开关 ≠ 分层**：`locate_in_file` 在 `preview` 组、`apply_precise_edit` 在 `file_edit` 组，而 §7.5 里它们同属 L1；
+  开关组继续按"功能"，层次按"依赖"，两者是正交的两个维度。
 - 整个仓库没有 `CapabilityRegistry` / `CapabilityDecl` / `CapabilityPolicy`；没有面板声明能力的机制。
 - 面板库（`dozer-panel-*`）已拆成 10 个，Digger 引用其中 9 个；`dozer-panel-host` 依赖闭包不含 dozer-app / dozer-client / dozer-core。
 - Usage、Conversations、Git Log、File History、Search、Database、SSH、Code Health 没有任何 MCP 接口。
@@ -24,7 +29,7 @@
 | B 缓存读 | `get_preview_context` | dozerd 内存缓存 | GUI 推、dozerd 缓存（`preview_context.rs`），回包带 `updated_at_ms` |
 | C 转 GUI 执行 | `preview_navigate`、`browser_*` | GUI 进程 | dozerd 只做中转：入队 → GUI 轮询 `TakePending…` → 执行 → `Report…Outcome` → oneshot 回给 dozer-mcp |
 
-C 类现在是两套各写各的总线：`PreviewCommandBus` 与 `BrowserV2Bus`（v1 的 `BrowserCommandBus` 已随 `browser_use` 一起删除，见 `2026-12-11-browser-tools-drop-v1-and-rename.md`）。
+C 类现在是两套各写各的总线：`PreviewCommandBus`（`preview_commands.rs`）与 `BrowserV2Bus`（`browser_v2_commands.rs`）。v1 的 `BrowserCommandBus` 已随 `browser_use` 一起删除。
 
 ## 2. 目标与非目标
 
@@ -35,8 +40,8 @@ C 类现在是两套各写各的总线：`PreviewCommandBus` 与 `BrowserV2Bus`�
 3. 声明只是数据，不带实现、不引入 dozerd / dozer-core / GUI 依赖。
 4. C 类（必须在 GUI 里执行）统一到**一条通用调用总线**，新增面板能力不再复制一套队列/waiter/超时逻辑。
 5. `tools/list` 由注册表生成，不再逐个手写 `#[tool]`。
-6. 一期不引入改名：改名由 `2026-12-11-browser-tools-drop-v1-and-rename.md` 单独做（未发布、没有外部用户，
-   名字可以改）；本稿落地后名字固定。
+6. 本稿**不改任何现有工具名**：浏览器工具改名已由 `2026-12-11-browser-tools-drop-v1-and-rename.md` 做完并发布，
+   迁入注册表的 41 个名字此后固定。
 7. 保留 `apply_precise_edit`（用户 2026-12-11 裁决）。
 
 **非目标**
@@ -67,7 +72,7 @@ pub struct CapabilityDecl {
     pub description: &'static str,
     pub params_schema: fn() -> serde_json::Value,
     pub policy: CapabilityPolicy,    // ReadOnly | Write | NeedsApproval
-    pub exec: ExecLocation,          // Daemon | Cached | Gui
+    pub exec: ExecLocation,          // Local | Daemon | Cached | Gui
     pub group: &'static str,         // 对应 McpFeatures 的开关组
 }
 
@@ -86,7 +91,7 @@ pub struct GuiExec {
 }
 ```
 
-命名：进入本注册表的那一批名字此后固定（Dozer 未发布，改名只能在这一批定型前做，见上面那份 plan）；新增能力带面板前缀（`git_log_list`、`search_code`）。
+命名：现有 41 个名字此后固定（改名窗口已随上述 plan 关闭）；新增能力带面板前缀（`git_log_list`、`search_code`）。
 
 ### 4.2 声明由谁链接——关键取舍
 
@@ -99,20 +104,22 @@ dozerd 不能依赖面板库（它们带 iced）。而 A 类能力必须在 GUI 
 
 ## 5. 通用 C 类调用总线（`CapabilityBus`）
 
-在 dozerd 里取代三套现有总线，抽象出共同骨架：
+在 dozerd 里取代两套现有总线（`PreviewCommandBus`、`BrowserV2Bus`），抽象出共同骨架：
 
 | 操作 | 说明 |
 |---|---|
 | `enqueue(project_id, capability, args) -> (request_id, rx)` | 重复 request id 拒绝（沿用 `PreviewCommandBus` 的约束） |
 | `take(project_id, gui_instance) -> Vec<Pending>` | GUI 轮询取走；按 `concurrency` 决定每项目同时下发几条 |
 | `report(result, gui_instance) -> bool` | 校验归属项目与租约；过期则拒绝 |
-| `query(request_id)` / `cancel(request_id)` | 仅 `cancellable` 能力；沿用 browser v2 的 operation 语义 |
+| `query(request_id)` / `cancel(request_id)` | 仅 `cancellable` 能力；沿用 `BrowserV2Bus` 的 operation 语义 |
 | 超时 | `mutating=false` → `timeout`；已下发且 `mutating=true` → `unknown_after_dispatch`（"先观察再重试"） |
-| 启动宽限 | 沿用 `STARTUP_GRACE`：GUI 首次轮询前不立即判 `provider_unavailable` |
+| 清扫（`reap`） | 沿用现有两道：①`reap(2s, 1.5s)`——**未下发**的请求，若该项目超过 2 秒没被 GUI 轮询且已排队满 1.5 秒，快速失败；GUI 整体不再轮询判 `ProviderUnavailable`，GUI 活着但该项目没开判 `ProjectUnavailable`。②`reap_active(2s)`——**已下发**的请求，GUI 停止轮询则判 `unknown_after_dispatch`，**绝不重放**。dozerd 每 500ms 清扫一次（`server.rs` 启动时起的后台任务） |
+| 启动宽限 | 沿用 `STARTUP_GRACE`（3 秒）：GUI 首次轮询前不立即判 `provider_unavailable` |
 
 线上协议只追加不修改：旧的 `RunPreviewCommand` / `RunBrowserV2` 保留并在内部转发到总线；新增通用 `RunCapability` / `TakePendingCapabilities` / `ReportCapabilityResult`。
+**给 Digger 的提醒**：v1 删除时已经从 `dozer-core` 的 `Request`/`Reply` 里删了变体，plan 记录"Digger 重钉新 libs tag 时若对这两个枚举写了穷尽 `match` 需要补分支"。本稿再往这两个枚举**追加**变体，同样有这个风险，打 libs tag 前要核对 Digger 的 `match` 并写进发布说明。
 
-browser v2 的专有语义（每项目同时只有一条在执行、有界待处理队列、operation_id 查询/取消）用 `GuiExec` 的参数表达；表达不了的部分在迁移阶段 3 再评估，**不为迁移而削弱 v2 的语义**。
+Browser v2 协议的专有语义（每项目同时只有一条在执行、有界待处理队列、operation_id 查询/取消、两道清扫）用 `GuiExec` 的参数表达；表达不了的部分在迁移阶段 3 再评估，**不为迁移而削弱 v2 的语义**。
 
 ## 6. 策略与审批
 
@@ -151,7 +158,7 @@ browser v2 的专有语义（每项目同时只有一条在执行、有界待处
 
 **需要特别处理的几处**
 
-- **L1 里的 browser use 与现有浏览器工具不是一回事。** 现有 `browser_v2_*` 驱动的是 Dozer 内嵌的 CEF 浏览器，在 GUI 进程里，属 L3。L1 的 browser use 需要另一个自带引擎的实现（如独立无头浏览器），与"CDP agent 浏览器已推迟"的既有结论相关，**不在本期范围**，只在分层里留位。
+- **L1 里的 browser use 与现有浏览器工具不是一回事。** 现有 `browser_*`（29 个）驱动的是 Dozer 内嵌的 CEF 浏览器，在 GUI 进程里，属 L3。L1 的 browser use 需要另一个自带引擎的实现（如独立无头浏览器），与"CDP agent 浏览器已推迟"的既有结论相关，**不在本期范围**，只在分层里留位。
 - **computer use 的系统权限归谁。** macOS 辅助功能/屏幕录制权限挂在"责任进程"上；helper 由外部 agent 拉起时，责任进程是那个 agent 或终端，不是 Dozer。这与"PTY 里跑 agent-desktop 被拒因责任进程是 dozerd"的既有结论同类。computer use 进 L1 之前要先验证权限归属，**本期不做**。
 - **`submit_session_summary` 按依赖在 L2，但需要会话。** 外部 agent 没有 Dozer 会话，调用只会失败。声明里加 `requires_session`：没有会话环境时不列出，而不是列出后报错。
 - **L1 的写操作没有 Dozer 的编辑历史。** `apply_precise_edit` 在 L1 独立运行时不连 dozerd，也就不写编辑历史；连着 dozerd 时才可选上报并标"外部 agent"（O8）。
@@ -175,7 +182,7 @@ browser v2 的专有语义（每项目同时只有一条在执行、有界待处
 
 1. **骨架**：`dozer-capability` crate、注册表、`tools/list` 动态化（输出与现状逐字相同），先迁 12 个非浏览器工具；同阶段把 `file_mutation.rs` 的纯逻辑搬进新 crate（O10），使 `locate_in_file` / `apply_precise_edit` 成为 `Local` 能力，helper profile 随之可用。
 2. **总线**：实现 `CapabilityBus`；先迁最简单的 `preview_navigate`，再迁改名后的 `browser_*`（29 个：原 23 个 + 6 个页签/历史工具）。`browser_use` 已删除，不在迁移范围内。
-3. **browser 一致性**：迁完带一致性测试（同一批请求在新旧总线上结果相同）；任何语义缺口回到 §5 调整总线而非削弱 v2。
+3. **browser 一致性**：迁完带一致性测试（同一批请求在新旧总线上结果相同，含 `reap` / `reap_active` 的触发与错误类别）；任何语义缺口回到 §5 调整总线而非削弱 v2。
 4. **首个新增消费者：git_log**（O6 已决），验证"面板声明 → agent 可用"端到端。
 5. **审批（二期）**。
 
@@ -185,7 +192,7 @@ browser v2 的专有语义（每项目同时只有一条在执行、有界待处
 
 - 每个声明的能力必须有处理器（A 类有 dozerd 实现、C 类有 GUI 实现），缺失时测试失败。
 - `dozer-capability` 的依赖闭包用 `check-host-deps.sh` 同类脚本钉死（不得出现 iced / dozer-core / dozerd）。
-- 兼容测试：迁移前后 `tools/list` 中当期工具集合的 schema 逐字相同。
+- 兼容测试：迁移前后 `tools/list` 中当期工具集合（现为 41 个）的 schema 逐字相同。`features.rs` 的 `all_tool_names()` 是现成的比对基准。
 - 总线测试：重复 id、租约过期、超时分类（只读 vs 变更）、GUI 未启动的宽限期。
 
 ## 10. 待决项
@@ -195,8 +202,8 @@ browser v2 的专有语义（每项目同时只有一条在执行、有界待处
 | O1 | GUI 没开时是否仍列出 C 类工具 | **已决（2026-12-11）：仍列出，调用时报 `provider_unavailable`，保持兼容** |
 | O2 | rmcp 动态 `tools/list` 与宏共存方式 | 实现前做小验证 |
 | O3 | B 类（缓存读）的新鲜度语义怎么声明 | 声明里带 `max_age_ms`，回包统一带 `updated_at_ms` |
-| O4 | browser v2 的专有语义能否完全由 `GuiExec` 参数表达 | 阶段 3 带一致性测试验证 |
-| O5 | 能力注册的租约与多 GUI 实例（`gui_instance`）的关系 | 沿用 browser v2 现有 `gui_instance` 机制 |
+| O4 | Browser v2 协议的专有语义（含两道清扫的触发条件与错误类别）能否完全由 `GuiExec` 参数表达 | 阶段 3 带一致性测试验证 |
+| O5 | 能力注册的租约与多 GUI 实例（`gui_instance`）的关系 | 沿用 `BrowserV2Bus` 现有 `gui_instance` 机制 |
 | O6 | 新增内置面板能力的首个候选 | **已决（2026-12-11）：git_log** |
 | O7 | 三个 profile 是同一二进制的参数，还是拆成多个发行物 | 倾向同一 crate、`--profile`，先不拆发行物 |
 | O8 | `apply_precise_edit` 在 L1 的编辑历史 | **已决（2026-12-11）**：放进 L1、去掉会话要求；独立运行时不记编辑历史，连着 dozerd 时可选上报并标"外部 agent" |
