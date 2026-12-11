@@ -1,6 +1,7 @@
 # 浏览器 MCP 工具：删除 v1 `browser_use`，`browser_v2_*` 改名为 `browser_*`
 
-状态：**已实现**（2026-12-11，分支 `refactor/browser-tools`，5 个提交 + 发版 0.5.396）。执行结果见文末。
+状态：**已完成**（2026-12-11；主体 5 个提交 + 发版 0.5.396，其后两个回归修复，发版 0.5.397、0.5.398，0.5.398 已安装）。执行结果见文末。
+未了结两项：`run-profile-upgrade-acceptance.py` 未测（需要不含 profile 标记代码的老 CEF 包）；Digger 下次重钉共享库 tag 时，发布说明要写明 `Request`/`Reply` 删除的变体（见上文"Digger"一节）。
 
 > 实现时发现的计划缺口：本稿 T1 假设"v2 协议有 TabNew/TabActivate/TabClose/Back/Forward/Reload"就等于能用，
 > 实测 `crates/dozer-app/src/browser_native/cef.rs` 只接了 `TabList`，其余 6 个动作全部落到
