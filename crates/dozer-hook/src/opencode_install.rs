@@ -103,7 +103,7 @@ pub fn run_at_with_exe_for(
         let escaped_exe = escape_ts_string_literal(exe);
         let dozer_ts = DOZER_TS_TEMPLATE
             .replace(HOOK_BIN_PLACEHOLDER, &escaped_exe)
-            .replace(PLUGIN_ID_PLACEHOLDER, &product.name)
+            .replace(PLUGIN_ID_PLACEHOLDER, product.name)
             .replace(TRANSLATE_IMPORT_SRC, &translate_import_installed);
         if let Err(e) = std::fs::write(dir.join(&plugin_ts), dozer_ts) {
             eprintln!("写 {plugin_ts} 失败: {e}");

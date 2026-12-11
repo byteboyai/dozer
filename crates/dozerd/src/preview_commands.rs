@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn duplicate_request_id_is_rejected() {
         let bus = PreviewCommandBus::new();
-        let _ = bus.enqueue(cmd("dup", 1)).unwrap();
+        let _rx = bus.enqueue(cmd("dup", 1)).unwrap();
         assert!(bus.enqueue(cmd("dup", 1)).is_err(), "重复 id 必须拒绝");
     }
 }

@@ -604,7 +604,7 @@ fn home_project_list_view(
 /// 「创建项目」打开创建项目弹窗(`Message::ProjectCreateOpen`,与 topbar
 /// 「+」菜单的「创建项目」一致)。样式对齐全局统一按钮规范(2026-09-15 起,
 /// 见 `dialog::action_button_border_color` 文档):面板底色实底(`card_bg`)
-/// + 描边静止态 `border`、悬浮/按下态变 `gold`+ 灰字 `dim`。字号用 `label`
+/// 加描边(静止态 `border`、悬浮/按下态变 `gold`)、灰字 `dim`。字号用 `label`
 /// (13px,同 `project_footer_bar` 的 `byteui::theme::font::label()`)。两个
 /// 按钮各占 footbar 行宽的一半、并排(`spacing(8)`),左「打开项目」右
 /// 「创建项目」(2026-09-26:拆成两个独立按钮,拆前「＋新建项目」其实是打开

@@ -14,8 +14,6 @@ use std::sync::Arc;
 
 use iced_wgpu::wgpu;
 use iced_widget::core::mouse;
-use iced_widget::core::{Element, Length};
-use iced_widget::{button, column, container, row};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
@@ -23,11 +21,9 @@ use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowId};
 
 use crate::app::{App, Message};
-use crate::extensions::group_chat::{self, Message as GroupChatMessage};
+use crate::extensions::group_chat::Message as GroupChatMessage;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, reposition_overlay};
-use crate::ui_text::text;
-use crate::workspace::{agent_dot_color, agent_icon};
 
 /// 卡片固定宽度(高度随内容/agent 行数自适应,用 `backdrop_card_shrink`)。
 const CARD_WIDTH: f32 = 420.0;

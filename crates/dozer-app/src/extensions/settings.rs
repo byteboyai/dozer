@@ -66,10 +66,9 @@ pub(crate) fn escape_message(state: &State) -> Option<Message> {
         .core
         .current()
         .is_some_and(|page| page.as_str() == bytehost_settings::APPS_ID)
+        && let Some(message) = state.apps.escape_message()
     {
-        if let Some(message) = state.apps.escape_message() {
-            return Some(Message::Apps(message));
-        }
+        return Some(Message::Apps(message));
     }
     if state
         .core
@@ -477,30 +476,25 @@ pub fn update<A>(
         || matches!(&msg, Message::PageSelected(id) if id.as_str() == bytehost_settings::GIT_ID);
     // Git 回包要按请求身份应用,并可能在取消后重新查询;在纯状态分流前处理。
     match msg {
-        Message::GitQueryLoaded(ticket, result) => {
-            match result {
-                Ok(snapshot) => {
-                    s.git.apply_query(ticket, snapshot);
-                }
-                Err(error) => {
-                    s.git.query_failed(ticket, error);
-                }
+        Message::GitQueryLoaded(ticket, result) => match result {
+            Ok(snapshot) => {
+                s.git.apply_query(ticket, snapshot);
             }
-            return;
-        }
+            Err(error) => {
+                s.git.query_failed(ticket, error);
+            }
+        },
         Message::GitConnectLoaded(provider, ticket, result) => {
             s.git_tasks.remove(&provider);
             if apply_git_connect_result(s, ticket, result) {
                 spawn_git_query(s, handle, emit.clone());
             }
-            return;
         }
         Message::GitDisconnectLoaded(provider, ticket, result) => {
             s.git_tasks.remove(&provider);
             if apply_git_disconnect_result(s, ticket, result) {
                 spawn_git_query(s, handle, emit.clone());
             }
-            return;
         }
         msg => {
             if apply_sync_message(s, &msg) {
@@ -520,7 +514,6 @@ pub fn update<A>(
             match msg {
                 Message::Git(intent) => {
                     run_git_intent(s, intent, admission, handle, emit.clone());
-                    return;
                 }
                 Message::AdvancedStopClicked => {
                     if !matches!(s.advanced, AdvancedState::Idle { .. }) {
@@ -535,7 +528,6 @@ pub fn update<A>(
                             .map_err(|e| e.message);
                         emit(Message::AdvancedSessionCountReady(result));
                     });
-                    return;
                 }
                 Message::AdvancedStopConfirm => {
                     if !matches!(s.advanced, AdvancedState::ConfirmingStop { .. }) {
@@ -546,7 +538,6 @@ pub fn update<A>(
                         let result = daemon.shutdown_daemon().await.map_err(|e| e.message);
                         emit(Message::AdvancedStopResult(result));
                     });
-                    return;
                 }
                 Message::AdvancedRestartClicked => {
                     if !matches!(s.advanced, AdvancedState::Stopped { .. }) {
@@ -557,7 +548,6 @@ pub fn update<A>(
                         let result = daemon.ensure_running().await.map_err(|e| e.message);
                         emit(Message::AdvancedRestartResult(result));
                     });
-                    return;
                 }
                 _ => unreachable!("已在 apply_sync_message 或上面处理"),
             }

@@ -193,7 +193,7 @@ mod frame_tests {
 
     #[tokio::test]
     async fn read_frame_rejects_oversized_input_without_newline() {
-        let bytes = vec![b'x'; 64];
+        let bytes = [b'x'; 64];
         let mut reader = FrameReader::new(BufReader::new(&bytes[..]));
         let err = reader.next_frame(16).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);

@@ -26,7 +26,7 @@ const ATTEMPT_COLUMNS: &str = "attempt_id, todo_id, input_generation, idempotenc
     status, error_kind, error_message, started_ms, finished_ms, conversation_id, created_ms";
 
 fn status_from_str(value: &str) -> TaskExecutionStatus {
-    TaskExecutionStatus::from_str(value).unwrap_or(TaskExecutionStatus::Interrupted)
+    TaskExecutionStatus::from_wire(value).unwrap_or(TaskExecutionStatus::Interrupted)
 }
 
 fn row_to_attempt(row: &rusqlite::Row<'_>) -> rusqlite::Result<TaskExecutionInfo> {

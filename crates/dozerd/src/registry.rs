@@ -320,7 +320,7 @@ mod tests {
         assert!(old.history_evicted(), "超预算的已退出会话正文应被逐出");
         assert_eq!(old.history_len(), 0);
         assert!(active.info().alive, "活动会话不能因历史预算被杀");
-        reg.kill(&active.id()).unwrap();
+        reg.kill(active.id()).unwrap();
     }
 
     #[tokio::test]

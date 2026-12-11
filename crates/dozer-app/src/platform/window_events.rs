@@ -2897,11 +2897,10 @@ impl Runner {
                         app.locale.active_locale(),
                         app.locale.display_generation(),
                     )
+                    && view.evaluate_script(&script).is_ok()
                 {
-                    if view.evaluate_script(&script).is_ok() {
-                        app.app_views
-                            .mark_locale_pushed(slot, app.locale.display_generation());
-                    }
+                    app.app_views
+                        .mark_locale_pushed(slot, app.locale.display_generation());
                 }
             }
             // 新增任务框已迁 iced 原生 `text_editor`(Stage 4),点击命中

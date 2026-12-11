@@ -329,6 +329,12 @@ pub fn right_zone() -> RegionStyle {
 
 #[cfg(test)]
 mod tests {
+    /// 一组对照:本仓访问器 ↔ ByteUI 同名访问器(返回值必须逐项相等)。
+    type RegionAccessorPair = (
+        fn() -> RegionStyle,
+        fn() -> byteui::theme::region::RegionStyle,
+    );
+
     use super::*;
 
     /// `byteui::theme::color` 的当前配色方案是进程级共享 static，cargo
@@ -498,10 +504,7 @@ mod tests {
         use byteui::theme::color::{ColorScheme, set_scheme};
 
         let _guard = lock_scheme();
-        let cases: [(
-            fn() -> RegionStyle,
-            fn() -> byteui::theme::region::RegionStyle,
-        ); 7] = [
+        let cases: [RegionAccessorPair; 7] = [
             (top_bar, byteui::theme::region::top_bar),
             (left_icon_rail, byteui::theme::region::left_icon_rail),
             (right_icon_rail, byteui::theme::region::right_icon_rail),

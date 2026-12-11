@@ -74,7 +74,9 @@ impl TaskExecutionStatus {
         }
     }
 
-    pub fn from_str(value: &str) -> Option<Self> {
+    /// 线上字符串(DB 列的既有取值)转状态;未知值返回 `None`,由调用方决定兜底。
+    /// 不用 `FromStr`:线上格式只读不写,返回值是 `Option` 而非 `Err`。
+    pub fn from_wire(value: &str) -> Option<Self> {
         match value {
             "queued" => Some(Self::Queued),
             "running" => Some(Self::Running),

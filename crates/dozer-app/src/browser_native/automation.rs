@@ -3,6 +3,9 @@ use super::*;
 use dozer_core::browser_use::{self, BrowserAction, BrowserCommand, BrowserOutcome};
 use serde_json::json;
 
+/// 导航回调的失败形态:(错误码, 给用户看的说明)。
+type NavigateOutcome = Result<(), (&'static str, String)>;
+
 // Pure tab-state adapter; native operations return None and continue through WebPool.
 //
 // `navigate` is the engine half of a `Navigate`: on CEF the page lives in the
@@ -12,7 +15,7 @@ use serde_json::json;
 fn apply_tab_action(
     command: &BrowserCommand,
     state: &mut browser::State,
-    navigate: &mut dyn FnMut(usize, &str) -> Result<(), (&'static str, String)>,
+    navigate: &mut dyn FnMut(usize, &str) -> NavigateOutcome,
 ) -> Option<BrowserOutcome> {
     let error = |code, message| Some(BrowserOutcome::error(command, code, message));
     let tabs = state.browser_tabs();

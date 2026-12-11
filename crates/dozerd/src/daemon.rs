@@ -333,38 +333,35 @@ pub async fn run(config: DaemonConfig) -> Result<()> {
     }
     shutdown_stores_after_serve(&shutdown_stores).await;
     let deadline = tokio::time::Instant::from_std(shutdown_stores.registry.shutdown_deadline());
-    if let Some(mut worker) = poller {
-        if tokio::time::timeout_at(deadline, &mut worker)
+    if let Some(mut worker) = poller
+        && tokio::time::timeout_at(deadline, &mut worker)
             .await
             .is_err()
-        {
-            worker.abort();
-            dozer_core::log_warn!(LOG, "task poller shutdown exceeded total budget");
-        }
+    {
+        worker.abort();
+        dozer_core::log_warn!(LOG, "task poller shutdown exceeded total budget");
     }
-    if let Some(mut worker) = backfill_worker {
-        if tokio::time::timeout_at(deadline, &mut worker)
+    if let Some(mut worker) = backfill_worker
+        && tokio::time::timeout_at(deadline, &mut worker)
             .await
             .is_err()
-        {
-            dozer_core::log_warn!(
-                LOG,
-                "backfill shutdown timed out; committed offsets retained"
-            );
-            worker.abort();
-        }
+    {
+        dozer_core::log_warn!(
+            LOG,
+            "backfill shutdown timed out; committed offsets retained"
+        );
+        worker.abort();
     }
-    if let Some(mut worker) = summary_worker {
-        if tokio::time::timeout_at(deadline, &mut worker)
+    if let Some(mut worker) = summary_worker
+        && tokio::time::timeout_at(deadline, &mut worker)
             .await
             .is_err()
-        {
-            dozer_core::log_warn!(
-                LOG,
-                "summary shutdown timed out; unfinished jobs recover on restart"
-            );
-            worker.abort();
-        }
+    {
+        dozer_core::log_warn!(
+            LOG,
+            "summary shutdown timed out; unfinished jobs recover on restart"
+        );
+        worker.abort();
     }
     serve_result
 }
@@ -389,6 +386,26 @@ async fn shutdown_signal() {
     #[cfg(not(unix))]
     {
         let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
+async fn shutdown_stores_after_serve(stores: &server::Stores) {
+    stores.registry.begin_draining();
+    stores.executions.stop();
+    stores.summary_jobs.stop();
+    if let Some(worker) = stores.transcripts.ingestion.get() {
+        worker.stop();
+    }
+}
+
+pub(crate) async fn wait_for_startup(ready: &mut tokio::sync::watch::Receiver<bool>) -> bool {
+    loop {
+        if *ready.borrow() {
+            return true;
+        }
+        if ready.changed().await.is_err() {
+            return false;
+        }
     }
 }
 
@@ -451,25 +468,5 @@ mod tests {
             root.path().join("state").join("digger.db")
         );
         assert_eq!(cfg.features, DaemonFeatures::default());
-    }
-}
-
-async fn shutdown_stores_after_serve(stores: &server::Stores) {
-    stores.registry.begin_draining();
-    stores.executions.stop();
-    stores.summary_jobs.stop();
-    if let Some(worker) = stores.transcripts.ingestion.get() {
-        worker.stop();
-    }
-}
-
-pub(crate) async fn wait_for_startup(ready: &mut tokio::sync::watch::Receiver<bool>) -> bool {
-    loop {
-        if *ready.borrow() {
-            return true;
-        }
-        if ready.changed().await.is_err() {
-            return false;
-        }
     }
 }

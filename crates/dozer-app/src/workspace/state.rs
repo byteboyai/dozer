@@ -102,7 +102,9 @@ use iced_winit::winit::event_loop::EventLoopProxy;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;

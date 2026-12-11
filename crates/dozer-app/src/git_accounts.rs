@@ -17,9 +17,7 @@ use bytehost_git_accounts::{
     ReqwestTransport, SecretToken,
 };
 
-pub use bytehost_git_accounts::{
-    ConnectedAccount, GitAccountError, GitAccountsState, GitProvider, RemoteRepo,
-};
+pub use bytehost_git_accounts::{GitAccountError, GitAccountsState, GitProvider, RemoteRepo};
 
 /// Dozer 的 Keychain service(保持历史命名,不迁移)。
 pub const KEYCHAIN_SERVICE: &str = "dozer-git";
@@ -205,6 +203,7 @@ impl LocalizedGitError for GitAccountError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytehost_git_accounts::ConnectedAccount;
 
     fn dir() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()

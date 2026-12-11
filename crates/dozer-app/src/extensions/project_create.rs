@@ -968,7 +968,7 @@ fn remote_repo_field<'a>(form: &'a CloneForm, locale: &str) -> Element<'a> {
             .color(colors.dim)
             .into(),
             Some(RepoListState::Error(e)) => {
-                let detail = crate::i18n::host_render(&e, locale);
+                let detail = crate::i18n::host_render(e, locale);
                 let msg = text(crate::i18n::host_text_args(
                     "project_create.repo_list_failed",
                     "Failed to load repositories: {e}",

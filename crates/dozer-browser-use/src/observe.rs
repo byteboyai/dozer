@@ -57,21 +57,11 @@ pub const MAIN_FRAME_ID: &str = "main";
 /// How much of the page an observation should list. The wire default keeps the
 /// historical behaviour (everything the page script returned); the MCP entry
 /// point asks for visible, capped elements because an agent reads this text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ObservePolicy {
     pub visible_only: bool,
     pub max_elements: Option<u32>,
     pub max_text_chars: Option<u32>,
-}
-
-impl Default for ObservePolicy {
-    fn default() -> Self {
-        Self {
-            visible_only: false,
-            max_elements: None,
-            max_text_chars: None,
-        }
-    }
 }
 
 impl ObservePolicy {

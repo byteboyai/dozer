@@ -643,7 +643,7 @@ impl App {
                     let pio = io.panel_io(Message::GroupChat);
                     for effect in crate::extensions::group_chat::update(&mut ws.group_chat, msg) {
                         crate::extensions::group_chat::run_effect(
-                            &ws.group_chat.requests(),
+                            ws.group_chat.requests(),
                             effect,
                             project_id,
                             &pio,
@@ -2909,7 +2909,7 @@ impl App {
                 remotes.push(remote.url.clone());
             }
         }
-        let _ = self.update(Message::Project(project::Message::SnapshotApplied(
+        self.update(Message::Project(project::Message::SnapshotApplied(
             project_id,
             project::GitSnapshot {
                 branch: head.and_then(|head| head.branch.clone()),
@@ -3468,7 +3468,7 @@ impl App {
             // 命令结果绑定发起时的工作区实例;已关闭的项目不再发起命令。
             other => self.with_project(project_id, |ws, io| {
                 gc::spawn_command(
-                    &ws.group_chat.requests(),
+                    ws.group_chat.requests(),
                     project_id,
                     other,
                     &io.panel_io(Message::GroupChat),

@@ -34,24 +34,20 @@ impl ProjectService for LocalProjectService {
         dozer_services::blocking::run(move || {
             let trimmed = name.trim();
             // 与 dozerd 的 RenameProject 同规则:空名字不是合法名字。
-            let r = if trimmed.is_empty() {
+            if trimmed.is_empty() {
                 Err(ServiceError::new(
                     ServiceErrorKind::Rejected,
                     "名称不能为空",
                 ))
             } else {
                 store.rename(id, trimmed).map(Some).map_err(rejected)
-            };
-            r
+            }
         })
     }
 
     fn remove_project(&self, id: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
         let store = self.store.clone();
-        dozer_services::blocking::run(move || {
-            let r = store.remove(id).map_err(rejected);
-            r
-        })
+        dozer_services::blocking::run(move || store.remove(id).map_err(rejected))
     }
 
     fn open_project(
@@ -63,24 +59,20 @@ impl ProjectService for LocalProjectService {
             // 契约允许"路径不存在"返回 `Ok(None)`:不是目录就不登记。
             // 末尾分隔符与 `.` 段不应造出第二个项目:`projects.path` 是 UNIQUE 的原样文本,先规整成同一种写法。
             let normalized: PathBuf = Path::new(&path).components().collect();
-            let r = if normalized.is_dir() {
+            if normalized.is_dir() {
                 store
                     .open(&normalized.to_string_lossy())
                     .map(Some)
                     .map_err(rejected)
             } else {
                 Ok(None)
-            };
-            r
+            }
         })
     }
 
     fn list_projects(&self) -> BoxFuture<'_, Result<Vec<ProjectInfo>, ServiceError>> {
         let store = self.store.clone();
-        dozer_services::blocking::run(move || {
-            let r = store.list().map_err(rejected);
-            r
-        })
+        dozer_services::blocking::run(move || store.list().map_err(rejected))
     }
 }
 
@@ -102,10 +94,7 @@ impl MemoryService for LocalMemoryService {
         project_id: i64,
     ) -> BoxFuture<'_, Result<Vec<MemoryInfo>, ServiceError>> {
         let store = self.store.clone();
-        dozer_services::blocking::run(move || {
-            let r = store.list(project_id).map_err(rejected);
-            r
-        })
+        dozer_services::blocking::run(move || store.list(project_id).map_err(rejected))
     }
 
     fn get_memory(
@@ -114,10 +103,7 @@ impl MemoryService for LocalMemoryService {
         id: i64,
     ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
         let store = self.store.clone();
-        dozer_services::blocking::run(move || {
-            let r = store.get(project_id, id).map_err(rejected);
-            r
-        })
+        dozer_services::blocking::run(move || store.get(project_id, id).map_err(rejected))
     }
 
     fn write_memory(
@@ -131,10 +117,9 @@ impl MemoryService for LocalMemoryService {
     ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
         let store = self.store.clone();
         dozer_services::blocking::run(move || {
-            let r = store
+            store
                 .write(project_id, &title, &kind, &description, &body, &actor)
-                .map_err(rejected);
-            r
+                .map_err(rejected)
         })
     }
 
@@ -146,8 +131,7 @@ impl MemoryService for LocalMemoryService {
     ) -> BoxFuture<'_, Result<(), ServiceError>> {
         let store = self.store.clone();
         dozer_services::blocking::run(move || {
-            let r = store.delete(project_id, id, &actor).map_err(rejected);
-            r
+            store.delete(project_id, id, &actor).map_err(rejected)
         })
     }
 }

@@ -90,10 +90,10 @@ pub fn spawn_after_ready(
     startup: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        if let Some(mut ready) = startup {
-            if !crate::daemon::wait_for_startup(&mut ready).await {
-                return;
-            }
+        if let Some(mut ready) = startup
+            && !crate::daemon::wait_for_startup(&mut ready).await
+        {
+            return;
         }
         let mut stop = executions.cancellation();
         let mut ticker = tokio::time::interval(POLL_INTERVAL);
