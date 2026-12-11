@@ -17,6 +17,8 @@ uuid.workspace = true
 dozer-core = { path = "../dozer-core" }
 # 能力声明类型(纯数据)。注册表在上面的 `registry.rs` 里。
 dozer-capability = { path = "../dozer-capability" }
+# L1 helper profile 的进程内文件工具复用 daemon 的同一份实现。
+dozer-file-edit = { path = "../dozer-file-edit" }
 dozer-client = { path = "../dozer-client" }
 # 截图 artifact 的沙箱读取:符号链接/`..`/FIFO 一律拒,绝不信线上给的绝对路径。
 dozer-file-io = { path = "../dozer-file-io" }

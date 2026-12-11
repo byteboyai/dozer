@@ -1,6 +1,8 @@
 pub mod features;
 pub mod install;
 pub mod instructions;
+pub mod local_tools;
+pub mod profile;
 pub mod registry;
 pub mod scope;
 pub mod server;

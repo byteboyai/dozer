@@ -2426,6 +2426,7 @@ dependencies = [
  "dozer-capability",
  "dozer-client",
  "dozer-core",
+ "dozer-file-edit",
  "dozer-file-io",
  "dozerd",
  "rmcp",

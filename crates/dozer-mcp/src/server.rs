@@ -659,17 +659,49 @@ impl DozerMcpServer {
     }
 
     /// 按特性裁剪路由;`server_name` 只影响 `initialize` 的 serverInfo.name。
+    /// 等价于 full profile(保持既有调用点与 Digger 的签名不变)。
     pub fn with_options(
         client: Client,
         session_id: Option<String>,
         features: McpFeatures,
         server_name: String,
     ) -> Self {
+        Self::with_profile(
+            client,
+            session_id,
+            features,
+            server_name,
+            crate::profile::McpProfile::Full,
+        )
+    }
+
+    /// 按 profile 构造:工具集合 = `features` ∩ `profile.allows`。helper 下
+    /// `locate_in_file` / `apply_precise_edit` 的路由换成进程内实现(见
+    /// [`crate::local_tools`]),其余工具不存在。
+    pub fn with_profile(
+        client: Client,
+        session_id: Option<String>,
+        features: McpFeatures,
+        server_name: String,
+        profile: crate::profile::McpProfile,
+    ) -> Self {
+        let enabled: std::collections::HashSet<&str> = features
+            .tool_names()
+            .into_iter()
+            .filter(|name| profile.allows(name))
+            .collect();
         let mut tool_router = Self::tool_router();
-        let enabled: std::collections::HashSet<&str> = features.tool_names().into_iter().collect();
         for tool in Self::tool_router().list_all() {
             if !enabled.contains(tool.name.as_ref()) {
                 tool_router.remove_route(tool.name.as_ref());
+            }
+        }
+        if profile == crate::profile::McpProfile::Helper {
+            // 同名 add_route 覆盖宏路由;开关关掉的组不补。
+            for route in crate::local_tools::local_routes() {
+                if enabled.contains(route.name()) {
+                    tool_router.add_route(route);
+                }
             }
         }
         Self {
@@ -688,6 +720,16 @@ impl DozerMcpServer {
     pub fn with_cwd(mut self, cwd: Option<std::path::PathBuf>) -> Self {
         self.cwd = cwd.map(|cwd| crate::scope::normalize(&cwd));
         self
+    }
+
+    /// 本进程的工作目录(helper 的项目根从它推)。
+    pub(crate) fn cwd(&self) -> Option<&std::path::Path> {
+        self.cwd.as_deref()
+    }
+
+    /// 当前实例注册的工具(按名字排序),测试与 profile 断言用。
+    pub fn registered_tools(&self) -> Vec<rmcp::model::Tool> {
+        self.tool_router.list_all()
     }
 
     /// 测试/进程内查询:给定特性下是否注册了某个工具。
