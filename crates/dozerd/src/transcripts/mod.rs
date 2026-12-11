@@ -153,19 +153,34 @@ fn agent_from_str(s: &str) -> AgentKind {
     AgentKind::from_label(s).unwrap_or(AgentKind::Unknown)
 }
 
+/// 一条要落库的任务回合。`conversation_id`/`project_dir`/`task_title`/`role`/
+/// `content` 五个 `&str` 相邻,位置参数极易串位,故具名。
+pub(crate) struct TaskTurn<'a> {
+    pub conversation_id: &'a str,
+    pub agent: AgentKind,
+    pub project_dir: &'a str,
+    pub task_title: &'a str,
+    pub role: &'a str,
+    pub content: &'a str,
+    pub is_error: bool,
+}
+
 /// 在调用方的事务里追加一条任务回合(conversations upsert + turn + 计数)。
 /// `record_task_turns` 与 attempt 成功/失败落库共用,保证“回合 + attempt
 /// 状态”可以在同一个 SQLite 事务里提交。
 pub(crate) fn append_task_turn_tx(
     tx: &rusqlite::Transaction<'_>,
-    conversation_id: &str,
-    agent: AgentKind,
-    project_dir: &str,
-    task_title: &str,
-    role: &str,
-    content: &str,
-    is_error: bool,
+    turn: TaskTurn<'_>,
 ) -> anyhow::Result<()> {
+    let TaskTurn {
+        conversation_id,
+        agent,
+        project_dir,
+        task_title,
+        role,
+        content,
+        is_error,
+    } = turn;
     let now = now_ms() as i64;
     tx.execute(
         "INSERT INTO conversations
@@ -1031,23 +1046,27 @@ impl TranscriptStore {
         let tx = conn.transaction()?;
         append_task_turn_tx(
             &tx,
-            conversation_id,
-            agent,
-            project_dir,
-            task_title,
-            "human",
-            human_content,
-            false,
+            TaskTurn {
+                conversation_id,
+                agent,
+                project_dir,
+                task_title,
+                role: "human",
+                content: human_content,
+                is_error: false,
+            },
         )?;
         append_task_turn_tx(
             &tx,
-            conversation_id,
-            agent,
-            project_dir,
-            task_title,
-            "ai",
-            ai_content,
-            false,
+            TaskTurn {
+                conversation_id,
+                agent,
+                project_dir,
+                task_title,
+                role: "ai",
+                content: ai_content,
+                is_error: false,
+            },
         )?;
         tx.commit()?;
         Ok(())
@@ -1066,13 +1085,15 @@ impl TranscriptStore {
         let tx = conn.transaction()?;
         append_task_turn_tx(
             &tx,
-            conversation_id,
-            agent,
-            project_dir,
-            task_title,
-            "human",
-            human_content,
-            false,
+            TaskTurn {
+                conversation_id,
+                agent,
+                project_dir,
+                task_title,
+                role: "human",
+                content: human_content,
+                is_error: false,
+            },
         )?;
         tx.commit()?;
         Ok(())

@@ -143,6 +143,18 @@ pub struct SummaryJobStore {
     finalization_locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
 }
 
+/// 一个总结批次的分项计数。字段全是 `u32`,位置参数极易互相串位,故具名。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BatchCounts {
+    pub total: u32,
+    pub queued: u32,
+    pub running: u32,
+    pub succeeded: u32,
+    pub failed: u32,
+    pub cancelled: u32,
+    pub skipped: u32,
+}
+
 impl SummaryJobStore {
     pub(crate) fn finalization_gate(&self, id: &str) -> Arc<Mutex<()>> {
         let mut locks = self.finalization_locks.lock().expect("finalization gates");
@@ -447,7 +459,7 @@ impl SummaryJobStore {
 
     /// 创建一条 summary job,返回 job_id。`generation` 由调用方用
     /// `next_generation` 预分配(单条提交需要原子拿号,避免竞态)。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // 一个 job 的全部列,类型各异(3 个相邻 `&str` 已按语义命名)。
     pub fn create_job(
         &self,
         conversation_id: &str,
@@ -733,31 +745,20 @@ impl SummaryJobStore {
     }
 
     /// 更新批次计数(由调度层在 job 状态变迁时调用)。
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_batch_counts(
-        &self,
-        batch_id: i64,
-        total: u32,
-        queued: u32,
-        running: u32,
-        succeeded: u32,
-        failed: u32,
-        cancelled: u32,
-        skipped: u32,
-    ) -> Result<()> {
+    pub fn update_batch_counts(&self, batch_id: i64, counts: BatchCounts) -> Result<()> {
         let conn = self.conn.lock().expect("db lock");
         conn.execute(
             "UPDATE summary_batches SET total=?1, queued=?2, running=?3, succeeded=?4,
                     failed=?5, cancelled=?6, skipped=?7, updated_ts_ms=?8
              WHERE batch_id = ?9",
             rusqlite::params![
-                total,
-                queued,
-                running,
-                succeeded,
-                failed,
-                cancelled,
-                skipped,
+                counts.total,
+                counts.queued,
+                counts.running,
+                counts.succeeded,
+                counts.failed,
+                counts.cancelled,
+                counts.skipped,
                 now_ms(),
                 batch_id
             ],
@@ -951,7 +952,17 @@ mod tests {
             )
             .unwrap();
         store.add_batch_job(bid, job_id).unwrap();
-        store.update_batch_counts(bid, 3, 2, 0, 0, 1, 0, 0).unwrap();
+        store
+            .update_batch_counts(
+                bid,
+                BatchCounts {
+                    total: 3,
+                    queued: 2,
+                    failed: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         let batch = store.get_batch(bid).unwrap().unwrap();
         assert_eq!(batch.cwd, "/p");
         assert_eq!(batch.strategy, "missing_or_stale");

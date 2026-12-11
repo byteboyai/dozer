@@ -272,7 +272,7 @@ fn busy_message() -> String {
 /// 拆成独立 async 函数是为了把"多条可能中途返回不同 Reply 的路径"收敛成
 /// 一个 `Reply`(handle_conn 里那个大的 `match req` 整体求值成 `Reply` 一个值,
 /// 不是逐个分支 `return`)。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 互不相同的存储句柄 + 任务 id + 人类输入 + 总结服务。
 async fn process_todo_now(
     in_flight: &crate::task_poller::InFlight,
     executions: &Arc<crate::task_execution::TaskExecutionStore>,
@@ -324,7 +324,7 @@ async fn process_todo_now(
 
 /// 异步启动一次 attempt:准入成功立刻回 attempt,后台执行;重复
 /// idempotency_key 返回原 attempt,不重复跑。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 同 `process_todo_now`,再加幂等键。
 async fn start_todo_execution(
     in_flight: &crate::task_poller::InFlight,
     executions: &Arc<crate::task_execution::TaskExecutionStore>,
@@ -495,7 +495,6 @@ async fn socket_has_live_listener(socket: &Path) -> bool {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn serve(
     socket: &Path,
     ide_lock_dir: PathBuf,
@@ -895,7 +894,6 @@ pub fn agent_state_for(event: &str) -> Option<dozer_core::protocol::AgentState> 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Whether a v2 action can leave no trace on the page.
 ///
 /// This decides what an expiry means: a read that timed out is simply `Expired`
@@ -1867,7 +1865,7 @@ mod tests {
     #[test]
     fn transcript_store_field_compiles_into_serve_signature() {
         // 编译期检查:确认 `serve` 函数签名接受 `Arc<TranscriptStore>` 与 `Arc<SessionSummaryStore>`。
-        #[allow(clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments)] // 签名钉子:参数表本身就是被测对象。
         fn _assert_signature(
             socket: &std::path::Path,
             ide_lock_dir: std::path::PathBuf,

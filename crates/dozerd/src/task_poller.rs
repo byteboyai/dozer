@@ -55,6 +55,7 @@ pub fn try_enter(in_flight: &InFlight, id: i64) -> Option<InFlightGuard> {
 /// 启动常驻轮询任务。返回的 `JoinHandle` 调用方通常不需要 `.await`
 /// (dozerd 进程存活期间一直跑,随进程退出而结束),但保留返回值供测试
 /// 场景需要时可以 `.abort()`。
+#[allow(clippy::too_many_arguments)] // 全是互不相同的存储句柄(注入面),没有同类型相邻参数可传错。
 pub fn spawn(
     todos: Arc<TodoStore>,
     categories: Arc<CategoryStore>,
@@ -78,6 +79,7 @@ pub fn spawn(
     )
 }
 
+#[allow(clippy::too_many_arguments)] // 同 `spawn`:互不相同的存储句柄 + 一个可选启动信号。
 pub fn spawn_after_ready(
     todos: Arc<TodoStore>,
     categories: Arc<CategoryStore>,
@@ -131,6 +133,7 @@ pub fn spawn_after_ready(
 }
 
 /// 单次扫描,拆成独立函数供测试直接调用(不需要真的等 30 秒)。
+#[allow(clippy::too_many_arguments)] // 同 `spawn`:互不相同的存储句柄,参数顺序写错会被类型挡住。
 pub async fn tick_once(
     todos: &TodoStore,
     categories: &CategoryStore,

@@ -8,7 +8,7 @@
 //! 成功/失败回合与 attempt 状态在**同一个 SQLite 事务**里提交,避免“进程
 //! 成功但状态没落库”被误当成普通 AI 回合。
 
-use crate::transcripts::{TranscriptStore, append_task_turn_tx};
+use crate::transcripts::{TaskTurn, TranscriptStore, append_task_turn_tx};
 use anyhow::{Context, Result};
 use dozer_core::protocol::{TaskExecutionInfo, TaskExecutionStatus};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -325,13 +325,15 @@ impl TaskExecutionStore {
         let tx = conn.transaction()?;
         append_task_turn_tx(
             &tx,
-            &context.conversation_id,
-            context.agent,
-            &context.project_dir,
-            &context.task_title,
-            "ai",
-            ai_content,
-            false,
+            TaskTurn {
+                conversation_id: &context.conversation_id,
+                agent: context.agent,
+                project_dir: &context.project_dir,
+                task_title: &context.task_title,
+                role: "ai",
+                content: ai_content,
+                is_error: false,
+            },
         )?;
         let now = now_ms() as i64;
         tx.execute(
@@ -364,13 +366,15 @@ impl TaskExecutionStore {
         let tx = conn.transaction()?;
         append_task_turn_tx(
             &tx,
-            &context.conversation_id,
-            context.agent,
-            &context.project_dir,
-            &context.task_title,
-            "ai",
-            &content,
-            true,
+            TaskTurn {
+                conversation_id: &context.conversation_id,
+                agent: context.agent,
+                project_dir: &context.project_dir,
+                task_title: &context.task_title,
+                role: "ai",
+                content: &content,
+                is_error: true,
+            },
         )?;
         let now = now_ms() as i64;
         tx.execute(

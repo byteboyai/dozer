@@ -6,7 +6,7 @@
 //! 1、公平队列、活动任务复用、generation/CAS、重启恢复、取消与批次计数。
 
 use crate::summary_config::{SummaryConfig, SummaryProviderResolution};
-use crate::summary_jobs::SummaryJobStore;
+use crate::summary_jobs::{BatchCounts, SummaryJobStore};
 use crate::summary_pipeline::{self, FinalSummary, Summarizer};
 use crate::summary_snapshot::{self, PIPELINE_VERSION};
 use dozer_core::protocol::{
@@ -287,8 +287,14 @@ impl SummaryService {
         let batch_id = self.jobs.create_batch(cwd, "missing_or_stale")?;
         let skipped = conversations.len().saturating_sub(selected.len()) as u32;
         if selected.is_empty() {
-            self.jobs
-                .update_batch_counts(batch_id, skipped, 0, 0, 0, 0, 0, skipped)?;
+            self.jobs.update_batch_counts(
+                batch_id,
+                BatchCounts {
+                    total: skipped,
+                    skipped,
+                    ..Default::default()
+                },
+            )?;
             return Ok((batch_id, skipped));
         }
         let config = match crate::summary_config::resolve_provider(provider, model) {
@@ -313,13 +319,12 @@ impl SummaryService {
         }
         self.jobs.update_batch_counts(
             batch_id,
-            conversations.len() as u32,
-            queued,
-            0,
-            0,
-            0,
-            0,
-            skipped,
+            BatchCounts {
+                total: conversations.len() as u32,
+                queued,
+                skipped,
+                ..Default::default()
+            },
         )?;
         Ok((batch_id, conversations.len() as u32))
     }
@@ -589,7 +594,16 @@ impl SummaryService {
             .unwrap_or(0);
         let total = jobs.len() as u32 + skipped;
         self.jobs.update_batch_counts(
-            batch_id, total, queued, running, succeeded, failed, cancelled, skipped,
+            batch_id,
+            BatchCounts {
+                total,
+                queued,
+                running,
+                succeeded,
+                failed,
+                cancelled,
+                skipped,
+            },
         )?;
         Ok(())
     }
