@@ -1,0 +1,101 @@
+# 浏览器 MCP 工具：删除 v1 `browser_use`，`browser_v2_*` 改名为 `browser_*`
+
+状态：**草案，待审阅**（2026-12-11）。分支 `docs/browser-tools-plan`，实现用另一个独立 worktree，审阅后再动代码。
+
+## 决定（用户 2026-12-11）
+
+Dozer 还没正式发布，没有外部用户：
+
+1. 删除 v1 `browser_use`。
+2. `browser_v2_*`（23 个）改成更合适的名字。
+
+### 名字：`browser_*`（去掉 `_v2`）
+
+`browser_v2_observe` → `browser_observe`，`browser_v2_press_key` → `browser_press_key`，其余同理（完整对照表见下）。
+
+- **不带引擎名**（不用 `browser_cef_*`）：`v2` 是协议版本，`cef` 是实现。面向 agent 的接口不该绑实现；面板、协议类型、`dozer-browser-use` 都是引擎无关的，Digger 也可能用别的引擎实现同一套接口。
+- **不带版本号**：v1 删掉后，`v2` 没有可区分的对象了，留着只会让人问"v1 呢"。
+- 与现有工具不冲突：非浏览器工具是 `preview_navigate`、`get_preview_context`、`list_todos` 等，没有 `browser_*`。
+
+**不改的**：内部类型与线上协议 `BrowserRequestV2`、`ActionV2`、`BrowserResultV2`、`schema_version: 2`、`Request::RunBrowserV2` 等。它们是协议版本，不是工具名；改了要动 Digger 共享库的线上形状，收益很小。工具名是 agent 的接口，协议类型名是实现细节。
+
+## 必须先处理的冲突
+
+1. **另一份设计稿与此矛盾**：`docs/superpowers/specs/2026-12-11-panel-capability-mcp-design.md`（草案，别的会话在写，未提交）写着"现有 36 个名字**永久不改**"，并把 `browser_use` 计划迁到新总线上。它的前提（"agent 配置里已写死"）在没有外部用户时不成立，**开工前要先改那份草案**：名字可改、`browser_use` 直接删、总线只迁 `preview_navigate` 与（改名后的）`browser_*`。
+2. **工作目录被并发会话占用**：主工作目录在 `chore/code-quality-pass` 分支上有 46 个未提交文件，其中有 `dozer-mcp/src/server.rs`、`dozerd/src/server.rs`、`dozer-client/src/lib.rs` 与多个 `browser_v2_*` 测试。**实现用独立 worktree**，并且在开工前确认那批改动已提交并合并，否则合并时会冲突。
+
+## 先补功能缺口：v1 里有、v2 的 MCP 里没有的
+
+v2 **协议**有这些动作，但 **MCP 没有对应工具**（目前只有 `browser_v2_targets` = `TabList`），而 v1 的 `browser_use` 有。直接删 v1 会让 agent 失去它们，所以**先补，再删**：
+
+| v1 动作 | v2 协议动作 | v2 MCP 现状 | 新工具 |
+|---|---|---|---|
+| `open_tab` | `TabNew` | **无** | `browser_tab_new` |
+| `select_tab` | `TabActivate` | **无** | `browser_tab_activate` |
+| `close_tab` | `TabClose` | **无** | `browser_tab_close` |
+| `back` / `forward` / `reload` | `Back` / `Forward` / `Reload` | **无** | `browser_back` / `browser_forward` / `browser_reload` |
+| （v2 另有）`Stop` | `Stop` | 无 | `browser_stop`（顺手补，可省略，见下） |
+| `list_tabs` | `TabList` | `browser_v2_targets` | `browser_targets` |
+| `navigate` `observe` `click` `fill` `scroll` | 同名 | 有 | 改名即可 |
+| `observe_v2` `click_ref` `fill_ref` | `Observe` 带 ref / `Click` `Fill` 带 element | 有 | 改名即可 |
+
+`browser_stop` 不是 v1 的能力，不属于"补缺口"，是否加由审阅时定（默认**不加**，避免范围蔓延）。
+
+## 工具改名对照（23 个）
+
+`targets`、`observe`、`navigate`、`operation`、`cancel`、`click`、`fill`、`hover`、`type`、`press_key`、`check`、`select`、`scroll`、`wait`、`drag`、`screenshot`、`dialogs`、`dialog`、`diagnostics`、`frames`、`upload`、`downloads`、`cancel_download`：一律把 `browser_v2_` 换成 `browser_`。
+
+新增 6 个（`browser_tab_new/activate/close`、`browser_back/forward/reload`），合计 29 个 `browser_*`。
+
+## v1 要删的东西（实测清单，来自 `main` @ `365240e9`）
+
+| 位置 | 内容 |
+|---|---|
+| `dozer-mcp/src/server.rs`、`features.rs` | `browser_use` 工具、`BrowserUseParams`、功能分组里的名字、`instructions.rs` 里"`browser_use` 仅兼容旧调用" |
+| `dozer-core/src/protocol.rs` | `Request::RunBrowserCommand`、`TakePendingBrowserCommands`、`ReportBrowserCommandOutcome`；`Reply::BrowserCommandResult`、`PendingBrowserCommands`；`BrowserCommand` 类型 |
+| `dozerd/src/browser_commands.rs`（135 行）、`server.rs` | v1 总线 `BrowserCommandBus` 与三个请求的处理 |
+| `dozer-client/src/lib.rs` | `run_browser_command`、`take_pending_browser_commands`、`report_browser_command_outcome` |
+| `dozer-browser-use/src/legacy.rs`（398 行） | v1 的动作类型与校验 |
+| `dozer-app`：`app/message.rs`、`browser_native/automation.rs`、`browser_native/cef.rs`、`platform/window_events.rs`、`workspace/state.rs` | GUI 轮询并执行 v1 命令的那一半 |
+| 测试 | `dozer-mcp/tests/browser_use.rs`（246 行）及各处断言 |
+| **验收脚本** | `scripts/cef/_gui_harness.py`、`_v2_accept.py` 和 15 个 `run-*.py` / `measure-*.py` 用 `browser_use` 做 list_tabs / open_tab / select_tab / navigate / observe 的底层操作，要改成新的 `browser_*` 工具 |
+
+协议里删掉的请求/应答变体**不递增** `PROTOCOL_VERSION`：未发布、无外部用户；新旧 `dozerd` 混跑由 0.5.395 加的"版本落差徽标"提示；未知变体只会收到 `Reply::Error`。
+
+**Digger**：不引用 v1（已查）。但 `dozer-core` 删了 `Request`/`Reply` 的变体，Digger 重钉到包含此改动的 libs tag 时，如果它对这两个枚举写了穷尽 `match`，会需要补分支；打 tag 时再核对并写进发布说明，不在本计划里处理。
+
+## 任务顺序（每一步结束 `cargo build --workspace --all-targets` 与 `cargo test --workspace` 全绿，单独提交）
+
+**T0 前置**：确认并发会话的改动已合并；改那份草案；建独立 worktree 与分支 `refactor/browser-tools`。
+
+**T1 补缺口（先红后绿）**：给 6 个新工具各写一个 MCP 端到端测试（沿用 `browser_v2_navigate.rs` 的"GUI 一半由测试扮演"的写法），先看它因工具不存在而失败，再实现。此时 v1 与 v2 并存，没有任何破坏。
+
+**T2 迁移验收脚本**：`_gui_harness.py` / `_v2_accept.py` 的底层操作改走 v2 工具（此时旧名字还在）。单独提交，便于出问题时回退。
+
+**T3 删 v1（先红后绿）**：
+- 先改 `tools_list_golden.json` / `initialize_golden.json` / `features_gating.rs`，让它们要求"没有 `browser_use`"，看它们失败（红）；
+- 再删 MCP 工具、协议变体、`dozerd` 总线、客户端方法、`legacy.rs`、GUI 侧处理与测试；
+- 删完后再次 `cargo build --workspace --all-targets`，并人工 `grep` 一遍 v1 的符号名，保证没有遗漏。注意：`main` 上仍有 27 个文件带 `allow(dead_code)`，遗留的未使用代码**不一定**会被编译器报出来（并发会话的"代码质量整理"分支在清理它们，但还没合并）。
+
+**T4 改名（先红后绿）**：
+- 先改黄金文件与 `features_gating.rs` 为新名字（红）；
+- 再改 `server.rs` 的 23 个方法名/工具名、`features.rs`、`instructions.rs` 的 playbook 文字、各 `browser_v2_*.rs` 测试（文件名也改成 `browser_*.rs`）、验收脚本里的工具名；
+- `docs/user_guide/mcp.md`、`docs/user_guide/browser-use.md` 更新为新名字；历史 plan / review 文档**不改**，它们记录的是当时的事实。
+
+**T5 全量验证**：`cargo test --workspace`、`scripts/check-i18n.sh`、`cargo clippy --all-targets`、`cargo fmt --check`；用 `DOZER_CEF=1` 构建并跑 `scripts/cef/run-browser-agent-usability-acceptance.py` 与几个主要验收脚本，确认迁移后的 harness 真的能跑通。
+
+**T6 发版**：发新版；**必须重启 `dozerd`**（GUI 与 MCP 要认同一套请求），重启前告知用户；opencode 等 agent 要重启，工具名变了。
+
+## 风险
+
+- **agent 侧**：所有正在跑的 agent 会话在重启前仍用旧工具名，调用会报"工具不存在"。未发布、无外部用户，可接受；发版说明里写明。
+- **验收脚本迁移**：15 个脚本依赖 v1 的底层行为（例如 `open_tab` 返回的格式）；改成 v2 后要逐个确认它们仍能跑通，所以 T2 单独提交、T5 实跑。
+- **Digger 的 libs tag**：删协议变体与改名都在 tag 之后才会影响它，见上。
+- **并发会话**：这是本计划最大的执行风险，见"必须先处理的冲突"。
+
+## 不做
+
+- 不改协议类型名与 `schema_version`。
+- 不加 `browser_stop`（除非审阅时要求）。
+- 不动 `preview_navigate` 及其总线（另一份设计稿在管）。
+- 不做运行时可切换的工具别名：没有外部用户，不需要新旧并存。
