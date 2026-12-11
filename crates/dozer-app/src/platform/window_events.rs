@@ -2497,45 +2497,6 @@ impl Runner {
         {
             return;
         }
-        if let Message::BrowserCommandCompleted(outcome) = &message {
-            let io = app.shell_io();
-            let outcome = outcome.clone();
-            io.handle.spawn(async move {
-                let _ = io.client.report_browser_command_outcome(outcome).await;
-            });
-            return;
-        }
-        if let Message::BrowserCommandsFetched(project_id, commands) = &message {
-            let io = app.shell_io();
-            for command in commands {
-                let outcome = if command.project_id != *project_id
-                    || app.is_home()
-                    || app.active_project_id() != Some(*project_id)
-                {
-                    Some(dozer_core::browser_use::BrowserOutcome::error(
-                        command,
-                        "context_changed",
-                        "The requesting project is no longer active",
-                    ))
-                } else if let Some(state) = app.active_browser_state_mut() {
-                    browser_native.automate(command, state, io.proxy.clone())
-                } else {
-                    Some(dozer_core::browser_use::BrowserOutcome::error(
-                        command,
-                        "browser_unavailable",
-                        "No browser state exists for this project",
-                    ))
-                };
-                if let Some(outcome) = outcome {
-                    let client = io.client.clone();
-                    io.handle.spawn(async move {
-                        let _ = client.report_browser_command_outcome(outcome).await;
-                    });
-                }
-            }
-            window.request_redraw();
-            return;
-        }
         if let Message::BrowserV2RequestsFetched(project_id, requests) = &message {
             let io = app.shell_io();
             for request in requests {

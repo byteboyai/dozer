@@ -109,14 +109,6 @@ pub struct PreviewNavigateParams {
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct BrowserUseParams {
-    /// Required except for list_tabs/open_tab. Get ids from list_tabs, never use a tab index.
-    pub tab_id: Option<usize>,
-    pub action: dozer_browser_use::BrowserAction,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct BrowserV2ClickParams {
     /// CSS selector. Exactly one of `css`, `element`, `role`, `label` or `locator_text`.
     #[serde(default)]
@@ -707,41 +699,6 @@ impl DozerMcpServer {
             "rmcp".into(),
         );
         server.tool_router.get(name).is_some()
-    }
-
-    #[tool(
-        description = "旧版（schema v1）兼容工具：操作当前会话所属项目的 Dozer 浏览器面板，只为兼容旧调用保留，新工作请用 browser_v2_*。先 list_tabs 获取 tab_id，再 observe 读取顶层页面文本、可交互元素和 document_id；observe_v2 额外返回 snapshot refs、frame 树、AX 与 viewport；其元素 refs 可用 click_ref/fill_ref（换页或重新 observe_v2 后旧 ref 失效）。click/fill/scroll 必须携带该 document_id。支持 open_tab/select_tab/close_tab/navigate/back/forward/reload。导航在新版请用 browser_v2_navigate（v2 才有目标与等待的完整语义）；本工具的 navigate 在面板不在屏幕上时会把页面切到后台渲染并真的导航，若标签没有引擎目标则返回 panel_not_visible 而不是假装 dispatched。返回 dispatched 只表示操作已下发，导航后请重新 observe。本工具的 click/fill 在 WebKit 构建里是合成 DOM 事件（不是系统真实键鼠事件），在 CEF 构建里经引擎输入；它不支持 iframe、shadow DOM、截图或任意 JS，这些需求用 browser_v2_*。"
-    )]
-    pub async fn browser_use(
-        &self,
-        Parameters(p): Parameters<BrowserUseParams>,
-    ) -> Result<CallToolResult, McpError> {
-        dozer_browser_use::validate(p.tab_id, &p.action)
-            .map_err(|message| McpError::invalid_params(message, None))?;
-        let (project_id, _) = self
-            .resolve_project_and_agent()
-            .await
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        let command = dozer_browser_use::BrowserCommand {
-            request_id: uuid::Uuid::new_v4().to_string(),
-            project_id,
-            tab_id: p.tab_id,
-            action: p.action,
-            expires_at_ms: 0,
-        };
-        let outcome = self
-            .client
-            .run_browser_command(command)
-            .await
-            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
-        match outcome.result {
-            Ok(value) => Ok(CallToolResult::structured(value)),
-            Err(error) => {
-                let mut result = CallToolResult::structured(json!({"error": error}));
-                result.is_error = Some(true);
-                Ok(result)
-            }
-        }
     }
 
     #[tool(

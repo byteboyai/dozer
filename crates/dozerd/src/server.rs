@@ -428,7 +428,6 @@ struct ConnectionContext {
     stores: Stores,
     preview_contexts: Arc<PreviewContextStore>,
     preview_commands: Arc<crate::preview_commands::PreviewCommandBus>,
-    browser_commands: Arc<crate::browser_commands::BrowserCommandBus>,
     browser_v2: Arc<crate::browser_v2_commands::BrowserV2Bus>,
     ide_bridge: Arc<IdeBridgeRegistry>,
     in_flight: crate::task_poller::InFlight,
@@ -538,7 +537,6 @@ pub async fn serve_with_startup(
     } = stores;
     let preview_contexts = Arc::new(PreviewContextStore::new());
     let preview_commands = Arc::new(crate::preview_commands::PreviewCommandBus::new());
-    let browser_commands = Arc::new(crate::browser_commands::BrowserCommandBus::default());
     let browser_v2 = Arc::new(crate::browser_v2_commands::BrowserV2Bus::default());
     {
         // A GUI crash or a closed project must not leave MCP requests hanging
@@ -615,7 +613,6 @@ pub async fn serve_with_startup(
         stores: stores.clone(),
         preview_contexts,
         preview_commands,
-        browser_commands,
         browser_v2,
         ide_bridge: ide_bridge.clone(),
         in_flight,
@@ -1007,7 +1004,6 @@ async fn handle_conn(
         stores,
         preview_contexts,
         preview_commands,
-        browser_commands,
         browser_v2,
         ide_bridge,
         in_flight,
@@ -1278,41 +1274,6 @@ async fn handle_conn(
                         Request::StartTodoExecution{id,human_reply,idempotency_key}=>{
                             let stores=request_stores.clone();let flight=in_flight.clone();let service=summary_service.clone();let runtime=tokio::runtime::Handle::current();
                             await_rpc(operation_deadline,dozer_services::blocking::run(move||Ok(runtime.block_on(start_todo_execution(&flight,&stores.executions,&stores.todos,&stores.session_summaries,&stores.transcripts,&stores.projects,id,crate::task_processor::OwnedTaskInput{human_reply,idempotency_key},&service))))).await.unwrap_or_else(|error|Reply::Error{message:error.to_string()})
-                        }
-                        Request::TakePendingBrowserCommands { project_id } => Reply::PendingBrowserCommands {
-                            commands: browser_commands.take(project_id),
-                        },
-                        Request::ReportBrowserCommandOutcome { outcome } => {
-                            if browser_commands.report(outcome) { Reply::Ok }
-                            else { Reply::Error { message: "Browser request expired or does not belong to this project".into() } }
-                        },
-                        Request::RunBrowserCommand { command } => {
-                            // The GUI reply needs its own RPC; do not hold a worker while awaiting it.
-                            drop(_permit);
-                            use dozer_core::browser_use::{BrowserOutcome, command_timeout_ms};
-                            let request_id = command.request_id.clone();
-                            match browser_commands.enqueue(command.clone()) {
-                                Err(message) => Reply::BrowserCommandResult {
-                                    outcome: BrowserOutcome::error(&command, "rejected", &message),
-                                },
-                                Ok(rx) => {
-                                    let outcome = match tokio::time::timeout(
-                                        std::time::Duration::from_millis(command_timeout_ms(&command.action)), rx
-                                    ).await {
-                                        Ok(Ok(outcome)) => outcome,
-                                        _ => {
-                                            let dispatched = browser_commands.forget(&request_id);
-                                            let read_only = matches!(command.action, dozer_core::browser_use::BrowserAction::ListTabs | dozer_core::browser_use::BrowserAction::Observe);
-                                            if dispatched && !read_only {
-                                                BrowserOutcome::error(&command, "unknown_after_dispatch", "Browser action was dispatched but its result is unknown. Observe before retrying.")
-                                            } else {
-                                                BrowserOutcome::error(&command, "timeout", "Browser command expired. Observe again when the page is ready.")
-                                            }
-                                        }
-                                    };
-                                    Reply::BrowserCommandResult { outcome }
-                                }
-                            }
                         }
                         Request::TakePendingBrowserV2 { project_id, gui_instance } => Reply::PendingBrowserV2 {
                             requests: browser_v2.take(project_id, gui_instance.as_deref()),

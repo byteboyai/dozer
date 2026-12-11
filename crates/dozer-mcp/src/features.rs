@@ -48,7 +48,6 @@ impl McpFeatures {
         }
         if self.browser {
             names.extend([
-                "browser_use",
                 "browser_v2_targets",
                 "browser_v2_tab_new",
                 "browser_v2_tab_activate",

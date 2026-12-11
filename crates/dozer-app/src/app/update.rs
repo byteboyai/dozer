@@ -395,8 +395,6 @@ impl App {
             #[cfg(not(feature = "cef-browser"))]
             m @ Message::BrowserWidthMeasured(..) => self.update_browser_events(m),
             m @ (Message::BrowserTitle(..)
-            | Message::BrowserCommandsFetched(..)
-            | Message::BrowserCommandCompleted(..)
             | Message::BrowserV2RequestsFetched(..)
             | Message::BrowserNavigated(..)
             | Message::BrowserFindShortcut

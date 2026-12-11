@@ -212,16 +212,6 @@ pub enum Request {
     GetPreviewContext {
         project_id: i64,
     },
-    /// Project-scoped Browser Use: submit, poll and report via the local GUI.
-    RunBrowserCommand {
-        command: crate::browser_use::BrowserCommand,
-    },
-    TakePendingBrowserCommands {
-        project_id: i64,
-    },
-    ReportBrowserCommandOutcome {
-        outcome: crate::browser_use::BrowserOutcome,
-    },
     /// Native v2 Browser Use: typed request/result with the same UDS trust level.
     RunBrowserV2 {
         request: Box<crate::browser_use::v2::BrowserRequestV2>,
@@ -728,13 +718,6 @@ pub enum Reply {
     /// 或该 `project_id` 从未收到过推送。
     PreviewContext {
         context: Option<PreviewContext>,
-    },
-    /// Browser Use command completion and GUI polling replies.
-    BrowserCommandResult {
-        outcome: crate::browser_use::BrowserOutcome,
-    },
-    PendingBrowserCommands {
-        commands: Vec<crate::browser_use::BrowserCommand>,
     },
     BrowserV2Result {
         result: Box<crate::browser_use::v2::BrowserResultV2>,

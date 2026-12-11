@@ -52,19 +52,9 @@ pub(crate) fn spawn_gui_command_poller(
             tokio::time::sleep(delay).await;
             let mut busy = false;
             let pid = project.load(std::sync::atomic::Ordering::Relaxed);
-            // Legacy browser/preview commands are for the project on screen;
-            // v2 requests below are polled for every open project even when no
-            // project is on screen (Home), otherwise a dispatched background
-            // request would look like a vanished GUI to the daemon.
-            if pid > 0
-                && let Ok(commands) = client.take_pending_browser_commands(pid).await
-                && !commands.is_empty()
-            {
-                busy = true;
-                let _ = proxy.send_event(Message::BrowserCommandsFetched(pid, commands));
-            }
             // Native v2 requests are routed for every open project while the GUI
-            // is alive; the adapter still requires a retained target for the scope.
+            // is alive (even when no project is on screen, i.e. Home), otherwise a
+            // dispatched background request would look like a vanished GUI.
             let mut polled = if pid > 0 { vec![pid] } else { Vec::new() };
             if let Ok(open) = projects.lock() {
                 for id in open.iter() {

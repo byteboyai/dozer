@@ -13,7 +13,6 @@ fn golden_names() -> Vec<String> {
         .iter()
         .map(|t| t["name"].as_str().unwrap().to_string())
         .collect();
-    names.push("browser_use".into());
     names.sort();
     names
 }
@@ -54,7 +53,6 @@ fn each_feature_group_removes_exactly_its_tools() {
         (
             "browser",
             &[
-                "browser_use",
                 "browser_v2_targets",
                 "browser_v2_tab_new",
                 "browser_v2_tab_activate",
