@@ -1,4 +1,4 @@
-use dozer_client::{Client, TermEvent};
+use dozer_client::{Client, NewSession, TermEvent};
 use dozerd::registry::SessionRegistry;
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,15 +90,15 @@ async fn full_client_lifecycle() {
     assert!(c.list().await.unwrap().is_empty());
 
     let info = c
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "echo ready; cat".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "echo ready; cat".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
     assert!(info.alive);
@@ -157,15 +157,15 @@ async fn reader_task_exits_when_receiver_dropped() {
     // 空闲会话：sleep 30 不产生任何输出，确保读循环唯一的退出信号
     // 只能来自 receiver 被 drop（不会被 stop 事件误触发退出）。
     let info = c
-        .create(
-            "idle",
-            "/bin/sh",
-            &["-c".into(), "sleep 30".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "idle",
+            command: "/bin/sh",
+            args: &["-c".into(), "sleep 30".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
     // bridge 与自然退出总结观察持久 lifecycle，不占用输出 broadcast。
@@ -292,15 +292,15 @@ async fn record_and_get_session_summary_via_client() {
     let (sock, _registry, _guard) = start_daemon().await;
     let client = Client::new(sock);
     let session = client
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "sleep 5".into()],
-            "/tmp",
-            80,
-            24,
-            1,
-        )
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "sleep 5".into()],
+            cwd: "/tmp",
+            cols: 80,
+            rows: 24,
+            project_id: 1,
+        })
         .await
         .unwrap();
 

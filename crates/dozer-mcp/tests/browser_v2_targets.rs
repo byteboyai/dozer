@@ -4,7 +4,7 @@
 //! The GUI half of the wire is played here; the engine itself needs the
 //! `cef-browser` build.
 
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_core::browser_use::v2::{BrowserResultV2, OperationStateV2, SCHEMA_VERSION};
 use dozer_mcp::server::DozerMcpServer;
 use std::sync::Arc;
@@ -91,7 +91,15 @@ async fn session_for(client: &Client) -> (dozer_core::protocol::ProjectInfo, Doz
     let path = project_dir.path().to_str().unwrap().to_owned();
     let project = client.open_project(&path).await.unwrap().unwrap();
     let session = client
-        .create("navigate test", "/bin/cat", &[], &path, 80, 24, project.id)
+        .create(&NewSession {
+            name: "navigate test",
+            command: "/bin/cat",
+            args: &[],
+            cwd: &path,
+            cols: 80,
+            rows: 24,
+            project_id: project.id,
+        })
         .await
         .unwrap();
     project_dir.close().unwrap();

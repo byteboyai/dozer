@@ -75,13 +75,15 @@ impl PanelDisplay<AppMessage> for crate::app::App {
     ) -> Element<'a, AppMessage, iced_widget::Theme, iced_renderer::Renderer> {
         crate::app::App::list_collapse_button(
             self,
-            PanelKind::Usage,
-            collapsed,
-            HoverId::list_collapse(PanelKind::Usage),
-            tooltip_collapse,
-            tooltip_expand,
-            on_select,
-            on_hover,
+            crate::panel_host::CollapseButton {
+                kind: PanelKind::Usage,
+                collapsed,
+                hover_id: HoverId::list_collapse(PanelKind::Usage),
+                tooltip_collapse: tooltip_collapse.into(),
+                tooltip_expand: tooltip_expand.into(),
+                on_select,
+                on_hover,
+            },
         )
     }
 

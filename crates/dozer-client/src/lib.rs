@@ -171,6 +171,39 @@ impl std::fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
+/// 新建会话的入参。`cols`/`rows` 与 `name`/`command`/`cwd` 都是相邻同类型,
+/// 位置传反编译器看不出来,故具名(与 `SessionSpec` 同形,差别是借用的)。
+#[derive(Debug, Clone, Copy)]
+pub struct NewSession<'a> {
+    pub name: &'a str,
+    pub command: &'a str,
+    pub args: &'a [String],
+    pub cwd: &'a str,
+    pub cols: u16,
+    pub rows: u16,
+    pub project_id: i64,
+}
+
+/// 一次精确编辑的入参。起/止行列是四个相邻 `u32`,具名后不再靠位置区分。
+#[derive(Debug, Clone, Copy)]
+pub struct PreciseEditRequest<'a> {
+    pub project_id: i64,
+    pub path: &'a str,
+    /// 1-based。
+    pub start_line: u32,
+    /// 1-based。
+    pub start_col: u32,
+    /// 1-based。
+    pub end_line: u32,
+    /// 1-based。
+    pub end_col: u32,
+    pub expected_text: &'a str,
+    pub new_text: &'a str,
+    pub summary: &'a str,
+    pub actor: &'a str,
+    pub session_id: &'a str,
+}
+
 impl Client {
     pub fn new(socket: PathBuf) -> Self {
         Self {
@@ -349,18 +382,16 @@ impl Client {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create(
+    pub async fn create(&self, spec: &NewSession<'_>) -> Result<SessionInfo> {
+        self.create_for_agent(spec, AgentKind::Unknown).await
+    }
+
+    pub async fn create_for_agent(
         &self,
-        name: &str,
-        command: &str,
-        args: &[String],
-        cwd: &str,
-        cols: u16,
-        rows: u16,
-        project_id: i64,
+        spec: &NewSession<'_>,
+        agent: AgentKind,
     ) -> Result<SessionInfo> {
-        self.create_for_agent(
+        let NewSession {
             name,
             command,
             args,
@@ -368,23 +399,7 @@ impl Client {
             cols,
             rows,
             project_id,
-            AgentKind::Unknown,
-        )
-        .await
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub async fn create_for_agent(
-        &self,
-        name: &str,
-        command: &str,
-        args: &[String],
-        cwd: &str,
-        cols: u16,
-        rows: u16,
-        project_id: i64,
-        agent: AgentKind,
-    ) -> Result<SessionInfo> {
+        } = *spec;
         match self
             .roundtrip(&Request::CreateSession {
                 name: name.into(),
@@ -1101,21 +1116,23 @@ impl Client {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub async fn apply_precise_edit(
         &self,
-        project_id: i64,
-        path: &str,
-        start_line: u32,
-        start_col: u32,
-        end_line: u32,
-        end_col: u32,
-        expected_text: &str,
-        new_text: &str,
-        summary: &str,
-        actor: &str,
-        session_id: &str,
+        edit: &PreciseEditRequest<'_>,
     ) -> Result<dozer_core::protocol::MutationOutcome> {
+        let PreciseEditRequest {
+            project_id,
+            path,
+            start_line,
+            start_col,
+            end_line,
+            end_col,
+            expected_text,
+            new_text,
+            summary,
+            actor,
+            session_id,
+        } = *edit;
         match self
             .roundtrip(&Request::ApplyPreciseEdit {
                 project_id,

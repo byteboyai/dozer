@@ -40,8 +40,12 @@ pub enum AdvancedState {
 
 /// 设置弹窗左栏切换 tab:主题 / Git 账户 / 高级 / 应用 / 语言。点击切换右侧
 /// 内容区,样式与「新建项目」弹窗左侧 tab 一致(`dialog_tab_style` + caption 字号)。
+///
+/// 页面顺序与 `PageId` 现已由 `bytehost-settings` 注册表承载,产品侧只在测试
+/// 与 `page_id`/`tab_of` 映射里用到历史 tab 名,故上表保留全部变体。
+#[allow(dead_code)]
+// 保留原因:强类型映射的另一半,注册表换成产品自定义页时仍能按 tab 取名。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // 产品的强类型入口保留全部历史 tab。
 pub enum SettingsTab {
     Theme,
     Git,
@@ -66,10 +70,9 @@ pub(crate) fn escape_message(state: &State) -> Option<Message> {
         .core
         .current()
         .is_some_and(|page| page.as_str() == bytehost_settings::APPS_ID)
+        && let Some(message) = state.apps.escape_message()
     {
-        if let Some(message) = state.apps.escape_message() {
-            return Some(Message::Apps(message));
-        }
+        return Some(Message::Apps(message));
     }
     if state
         .core
@@ -132,7 +135,7 @@ pub fn page_id(tab: SettingsTab) -> PageId {
 }
 
 /// 共享页面 ID → 产品枚举(未知页返回 `None`)。
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn tab_of(page: &PageId) -> Option<SettingsTab> {
     match page.as_str() {
         bytehost_settings::THEME_ID => Some(SettingsTab::Theme),
@@ -234,18 +237,9 @@ impl State {
     /// 可达推导初值——真相源是可达性,不是上次 UI 停在哪。`ensure_daemon`
     /// 幂等(daemon 其实活着时 `list()` 立刻成功返回 `Ok`),即便传进来的是
     /// 过期的 `daemon_unavailable` 也不会误伤。
+    #[cfg(test)]
     pub fn load(daemon_unavailable: bool) -> State {
-        Self::load_with_tab(daemon_unavailable, SettingsTab::Theme)
-    }
-
-    /// 同 [`State::load`],但预选某个左栏 tab(如从应用面板「去设置安装」直接落在「应用」页)。
-    pub fn load_with_tab(daemon_unavailable: bool, tab: SettingsTab) -> State {
-        Self::load_with_page(daemon_unavailable, Some(page_id(tab)))
-    }
-
-    /// 按共享 `PageId` 打开(未知页由注册表回退到主题页)。
-    pub fn load_with_page(daemon_unavailable: bool, page: Option<PageId>) -> State {
-        Self::load_with_page_for_owner(daemon_unavailable, page, 1)
+        Self::load_with_page_for_owner(daemon_unavailable, Some(page_id(SettingsTab::Theme)), 1)
     }
 
     /// 按共享对话框会话号创建请求 owner。同一对话框内的重试保留 owner;
@@ -477,30 +471,25 @@ pub fn update<A>(
         || matches!(&msg, Message::PageSelected(id) if id.as_str() == bytehost_settings::GIT_ID);
     // Git 回包要按请求身份应用,并可能在取消后重新查询;在纯状态分流前处理。
     match msg {
-        Message::GitQueryLoaded(ticket, result) => {
-            match result {
-                Ok(snapshot) => {
-                    s.git.apply_query(ticket, snapshot);
-                }
-                Err(error) => {
-                    s.git.query_failed(ticket, error);
-                }
+        Message::GitQueryLoaded(ticket, result) => match result {
+            Ok(snapshot) => {
+                s.git.apply_query(ticket, snapshot);
             }
-            return;
-        }
+            Err(error) => {
+                s.git.query_failed(ticket, error);
+            }
+        },
         Message::GitConnectLoaded(provider, ticket, result) => {
             s.git_tasks.remove(&provider);
             if apply_git_connect_result(s, ticket, result) {
                 spawn_git_query(s, handle, emit.clone());
             }
-            return;
         }
         Message::GitDisconnectLoaded(provider, ticket, result) => {
             s.git_tasks.remove(&provider);
             if apply_git_disconnect_result(s, ticket, result) {
                 spawn_git_query(s, handle, emit.clone());
             }
-            return;
         }
         msg => {
             if apply_sync_message(s, &msg) {
@@ -520,7 +509,6 @@ pub fn update<A>(
             match msg {
                 Message::Git(intent) => {
                     run_git_intent(s, intent, admission, handle, emit.clone());
-                    return;
                 }
                 Message::AdvancedStopClicked => {
                     if !matches!(s.advanced, AdvancedState::Idle { .. }) {
@@ -535,7 +523,6 @@ pub fn update<A>(
                             .map_err(|e| e.message);
                         emit(Message::AdvancedSessionCountReady(result));
                     });
-                    return;
                 }
                 Message::AdvancedStopConfirm => {
                     if !matches!(s.advanced, AdvancedState::ConfirmingStop { .. }) {
@@ -546,7 +533,6 @@ pub fn update<A>(
                         let result = daemon.shutdown_daemon().await.map_err(|e| e.message);
                         emit(Message::AdvancedStopResult(result));
                     });
-                    return;
                 }
                 Message::AdvancedRestartClicked => {
                     if !matches!(s.advanced, AdvancedState::Stopped { .. }) {
@@ -557,7 +543,6 @@ pub fn update<A>(
                         let result = daemon.ensure_running().await.map_err(|e| e.message);
                         emit(Message::AdvancedRestartResult(result));
                     });
-                    return;
                 }
                 _ => unreachable!("已在 apply_sync_message 或上面处理"),
             }

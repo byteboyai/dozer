@@ -6,7 +6,6 @@
 
 // host 的运行时接线(desired_webviews/runtime IPC 分派)在后续步骤完成前,
 // 本模块的部分 API 暂未被非测试代码调用;显式允许。
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 

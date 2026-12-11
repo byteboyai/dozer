@@ -66,7 +66,7 @@ fn input_fingerprint(todo_text: &str, human_reply: Option<&str>) -> String {
 
 /// 解析项目/agent/会话并准入一次执行。异步启动路径先调用它,拿到 attempt
 /// 后立即返回,再由后台任务调用 `run_attempt`。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 互不相同的存储句柄(注入面)+ 任务与可选的人类输入/幂等键。
 pub fn start_task(
     executions: &Arc<TaskExecutionStore>,
     todos: &TodoStore,
@@ -192,7 +192,7 @@ pub async fn run_attempt(
 }
 
 /// 同步处理入口(旧 `ProcessTodoNow`):准入后立刻执行,返回最新 attempt。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 同 `start_task`:互不相同的存储句柄。
 pub async fn process_task(
     executions: &Arc<TaskExecutionStore>,
     todos: &TodoStore,

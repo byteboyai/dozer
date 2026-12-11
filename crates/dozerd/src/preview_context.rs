@@ -3,6 +3,7 @@
 //! "非目标"一节）。
 
 use dozer_core::protocol::PreviewContext;
+use dozer_core::sync::LockRecover;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -18,7 +19,7 @@ impl PreviewContextStore {
 
     /// `context: None` 表示清除该项目当前记录（当前无活动文本预览）。
     pub fn update(&self, project_id: i64, context: Option<PreviewContext>) {
-        let mut map = self.inner.lock().expect("preview_context 锁");
+        let mut map = self.inner.lock_recover("preview_context 锁");
         match context {
             Some(ctx) => {
                 map.insert(project_id, ctx);

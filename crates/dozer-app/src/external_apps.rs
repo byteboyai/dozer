@@ -1,8 +1,6 @@
 //! "用外部软件打开"配置表:实现已搬到共享库 `dozer-panel-files`(S5b-1),
 //! 这里只保留 `crate::external_apps::*` 的路径转调,并把配置目录定在本产品。
-pub use dozer_panel_files::external_apps::{
-    ExternalAppsConfig, OpenError, open_failure_message, run_open_command,
-};
+pub use dozer_panel_files::external_apps::{ExternalAppsConfig, OpenError, open_failure_message};
 
 use dozer_panel_files::external_apps as lib;
 
@@ -15,7 +13,7 @@ pub fn load() -> ExternalAppsConfig {
     lib::load(&config_dir())
 }
 
-#[allow(dead_code)] // 本期无管理 UI,`save` 暂无调用方;保留给下一期。
+#[allow(dead_code)] // 保留原因:本期无配置管理 UI,`save` 暂无调用方;产品只在这里注入配置目录。
 pub fn save(config: &ExternalAppsConfig) -> std::io::Result<()> {
     lib::save(&config_dir(), config)
 }

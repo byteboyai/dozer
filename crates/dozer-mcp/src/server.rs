@@ -2440,19 +2440,19 @@ impl DozerMcpServer {
         let (project_id, agent) = (scope.project_id, scope.agent);
         let outcome = self
             .client
-            .apply_precise_edit(
+            .apply_precise_edit(&dozer_client::PreciseEditRequest {
                 project_id,
-                &path,
+                path: &path,
                 start_line,
                 start_col,
                 end_line,
                 end_col,
-                &expected_text,
-                &new_text,
-                &summary,
-                agent.label(),
-                scope.session_id.as_deref().unwrap_or(""),
-            )
+                expected_text: &expected_text,
+                new_text: &new_text,
+                summary: &summary,
+                actor: agent.label(),
+                session_id: scope.session_id.as_deref().unwrap_or(""),
+            })
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         let value = match outcome {

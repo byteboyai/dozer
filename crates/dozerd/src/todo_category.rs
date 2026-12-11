@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result};
 use dozer_core::protocol::{CategoryInfo, CategoryMoveDirection};
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use std::sync::Mutex;
@@ -79,7 +80,7 @@ impl CategoryStore {
     /// 某项目全部分类节点,扁平返回(树形结构由调用方按 `parent_id` 自己
     /// 拼)。数据量小,不做懒加载/分页。
     pub fn list(&self, project_id: i64) -> Result<Vec<CategoryInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo_category.db");
         let sql = format!(
             "SELECT {CATEGORY_COLUMNS} FROM todo_categories WHERE project_id = ?1 ORDER BY parent_id ASC, rank ASC"
         );
@@ -106,7 +107,7 @@ impl CategoryStore {
 
     /// 新增分类,追加到 `parent_id` 下兄弟节点末尾。
     pub fn add(&self, project_id: i64, parent_id: Option<i64>, name: &str) -> Result<CategoryInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo_category.db");
         let rank = Self::next_sibling_rank(&conn, project_id, parent_id)?;
         let now = now_ms() as i64;
         let sql = format!(
@@ -122,7 +123,7 @@ impl CategoryStore {
     }
 
     pub fn rename(&self, id: i64, name: &str) -> Result<CategoryInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo_category.db");
         let sql = format!(
             "UPDATE todo_categories SET name = ?1 WHERE id = ?2 RETURNING {CATEGORY_COLUMNS}"
         );
@@ -158,7 +159,7 @@ impl CategoryStore {
     /// 未分类(`category_id = NULL`),任务本身不删除。`id` 不存在返回
     /// `Err`(不是静默 no-op,对齐 `ProjectStore::rename`/`remove` 风格)。
     pub fn delete(&self, id: i64) -> Result<()> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("todo_category.db");
         let exists: bool = conn
             .query_row("SELECT 1 FROM todo_categories WHERE id = ?1", [id], |_| {
                 Ok(())
@@ -217,7 +218,7 @@ impl CategoryStore {
     /// 末尾。目标是自己或自己的子孙时拒绝(防止成环)。`id` 不存在返回
     /// `Err`。
     pub fn reparent(&self, id: i64, new_parent_id: Option<i64>) -> Result<CategoryInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo_category.db");
         let project_id: i64 = conn
             .query_row(
                 "SELECT project_id FROM todo_categories WHERE id = ?1",
@@ -246,7 +247,7 @@ impl CategoryStore {
     /// 已经在最前/最后时对应方向是 no-op(返回当前状态,不报错)。`id`
     /// 不存在返回 `Err`。
     pub fn move_sibling(&self, id: i64, direction: CategoryMoveDirection) -> Result<CategoryInfo> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("todo_category.db");
         let (project_id, parent_id, rank): (i64, Option<i64>, i64) = conn
             .query_row(
                 "SELECT project_id, parent_id, rank FROM todo_categories WHERE id = ?1",
@@ -294,7 +295,7 @@ impl CategoryStore {
 
     /// 打开/关闭某分类下任务的自动轮询处理。
     pub fn set_auto_poll(&self, id: i64, enabled: bool) -> Result<CategoryInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo_category.db");
         let sql = format!(
             "UPDATE todo_categories SET auto_poll_enabled = ?1
              WHERE id = ?2 RETURNING {CATEGORY_COLUMNS}"
@@ -309,7 +310,7 @@ impl CategoryStore {
     /// 跨全部项目扫描开启了自动轮询的分类,供 `task_poller` 用——dozerd
     /// 单进程服务多个项目,轮询不按"当前打开哪个项目"限定范围。
     pub fn list_auto_poll_enabled_all(&self) -> Result<Vec<CategoryInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo_category.db");
         let sql =
             format!("SELECT {CATEGORY_COLUMNS} FROM todo_categories WHERE auto_poll_enabled = 1");
         let mut stmt = conn.prepare(&sql)?;

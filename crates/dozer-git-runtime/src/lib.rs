@@ -464,8 +464,7 @@ impl GitRuntime {
             .fetch_add(1, Ordering::Relaxed)
             .wrapping_add(1);
         let backend = self.handle.backend.clone();
-        let discover_path = path.clone();
-        let identity = tokio::task::spawn_blocking(move || backend.discover(&discover_path))
+        let identity = tokio::task::spawn_blocking(move || backend.discover(&path))
             .await
             .map_err(|e| RuntimeError::new(format!("discover 任务失败: {e}")))??;
 
@@ -475,7 +474,6 @@ impl GitRuntime {
             .send(Command::Subscribe {
                 project_id,
                 intent,
-                path,
                 identity,
                 active,
                 reply,

@@ -89,10 +89,9 @@ impl ConfirmOverlay {
         self.spec.cancel_msg.clone()
     }
 
-    pub(crate) fn window_arc(&self) -> Arc<Window> {
-        self.window.clone()
-    }
-
+    // wgpu 上下文是五个互不相同的句柄(winit 窗口 / Adapter / Device / Queue /
+    // Instance),再加 trigger/spec/事件循环,没有同类型相邻参数可传错。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open(
         main_window: &Arc<Window>,
         adapter: &wgpu::Adapter,

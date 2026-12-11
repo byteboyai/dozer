@@ -4,7 +4,7 @@
 //! The test plays the GUI half of the v2 wire (`take_pending_browser_v2` /
 //! `report_browser_v2_result`), so MCP → daemon → result is covered without CEF.
 
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_core::browser_use::v2::{
     ActionV2, BrowserResultV2, OperationStateV2, SCHEMA_VERSION, TargetRef,
 };
@@ -97,7 +97,15 @@ async fn session_for(client: &Client) -> (i64, DozerMcpServer) {
     let path = project_dir.path().to_str().unwrap().to_owned();
     let project = client.open_project(&path).await.unwrap().unwrap();
     let session = client
-        .create("observe test", "/bin/cat", &[], &path, 80, 24, project.id)
+        .create(&NewSession {
+            name: "observe test",
+            command: "/bin/cat",
+            args: &[],
+            cwd: &path,
+            cols: 80,
+            rows: 24,
+            project_id: project.id,
+        })
         .await
         .unwrap();
     project_dir.close().unwrap();

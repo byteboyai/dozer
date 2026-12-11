@@ -1,6 +1,7 @@
 //! Coalescing transcript owner. At most 256 distinct queued/running sources and two readers.
 use crate::transcripts::TranscriptStore;
 use dozer_core::protocol::{AgentKind, BackfillPhase, BackfillState};
+use dozer_core::sync::LockRecover;
 use std::{
     collections::{HashMap, VecDeque},
     path::PathBuf,
@@ -31,7 +32,7 @@ impl Ingestion {
                     loop {
                         let (lock, wake) = &*state;
                         let (path, agent) = {
-                            let mut s = lock.lock().unwrap();
+                            let mut s = lock.lock_recover("ingestion.state");
                             loop {
                                 if s.stopped {
                                     return;
@@ -53,7 +54,7 @@ impl Ingestion {
                         };
                         let result = store.ingest_batch(agent, &path);
                         let more = matches!(&result, Ok(true));
-                        let mut s = lock.lock().unwrap();
+                        let mut s = lock.lock_recover("ingestion.state");
                         if let Err(error) = result {
                             s.status.failed += 1;
                             s.status.last_error = Some("Transcript source ingestion failed".into());
@@ -96,7 +97,7 @@ impl Ingestion {
                     loop {
                         {
                             let (lock, wake) = &*state;
-                            let mut s = lock.lock().unwrap();
+                            let mut s = lock.lock_recover("ingestion.state");
                             while !s.stopped && !s.status.rescan_needed {
                                 s = wake.wait(s).unwrap();
                             }
@@ -109,16 +110,16 @@ impl Ingestion {
                         }
                         let discovery = crate::transcripts::scan::visit_all_cancellable(
                             &dozer_core::agent_paths::home_dir(),
-                            || !state.0.lock().unwrap().stopped,
+                            || !state.0.lock_recover("ingestion.state").stopped,
                             |agent, path| {
                                 loop {
-                                    if state.0.lock().unwrap().stopped {
+                                    if state.0.lock_recover("ingestion.state").stopped {
                                         return false;
                                     }
                                     if Self::enqueue(&state, agent, path.clone(), false).is_ok() {
                                         return true;
                                     }
-                                    let guard = state.0.lock().unwrap();
+                                    let guard = state.0.lock_recover("ingestion.state");
                                     let _guard = state
                                         .1
                                         .wait_timeout(guard, std::time::Duration::from_millis(100))
@@ -127,7 +128,7 @@ impl Ingestion {
                             },
                         );
                         if discovery.failed > 0 {
-                            let mut s = state.0.lock().unwrap();
+                            let mut s = state.0.lock_recover("ingestion.state");
                             s.status.failed = s.status.failed.saturating_add(discovery.failed);
                             s.status.last_error =
                                 Some("Transcript directory discovery failed".into());
@@ -140,12 +141,12 @@ impl Ingestion {
         this
     }
     pub fn begin_scan(&self) {
-        let mut s = self.state.0.lock().unwrap();
+        let mut s = self.state.0.lock_recover("ingestion.state");
         s.scans += 1;
         s.status.phase = BackfillPhase::Discovering;
     }
     fn finish_scan(state: &Arc<(Mutex<Pending>, Condvar)>) {
-        let mut s = state.0.lock().unwrap();
+        let mut s = state.0.lock_recover("ingestion.state");
         s.scans = s.scans.saturating_sub(1);
         if !s.stopped && s.scans == 0 {
             s.status.phase = if !s.sources.is_empty() {
@@ -174,7 +175,7 @@ impl Ingestion {
     ) -> Result<(), String> {
         let key = path.components().collect::<PathBuf>();
         let (lock, wake) = &**state;
-        let mut s = lock.lock().unwrap();
+        let mut s = lock.lock_recover("ingestion.state");
         if s.stopped {
             return Err("Unavailable: ingestion stopped".into());
         }
@@ -212,10 +213,10 @@ impl Ingestion {
         Ok(())
     }
     pub fn status(&self) -> BackfillState {
-        self.state.0.lock().unwrap().status.clone()
+        self.state.0.lock_recover("ingestion.state").status.clone()
     }
     pub fn update(&self, f: impl FnOnce(&mut BackfillState)) {
-        let mut s = self.state.0.lock().unwrap();
+        let mut s = self.state.0.lock_recover("ingestion.state");
         f(&mut s.status);
         if s.stopped {
             s.status.phase = BackfillPhase::Cancelled;
@@ -223,10 +224,10 @@ impl Ingestion {
         s.status.revision = s.status.revision.wrapping_add(1);
     }
     pub fn stopped(&self) -> bool {
-        self.state.0.lock().unwrap().stopped
+        self.state.0.lock_recover("ingestion.state").stopped
     }
     pub fn stop(&self) {
-        let mut s = self.state.0.lock().unwrap();
+        let mut s = self.state.0.lock_recover("ingestion.state");
         s.stopped = true;
         s.sources.retain(|_, (_, running, _)| *running);
         s.ready.clear();
@@ -237,7 +238,7 @@ impl Ingestion {
     }
     pub fn wait_capacity(&self) {
         let (lock, wake) = &*self.state;
-        let s = lock.lock().unwrap();
+        let s = lock.lock_recover("ingestion.state");
         let _guard = wake
             .wait_timeout_while(s, std::time::Duration::from_millis(100), |s| {
                 s.sources.len() >= 256 && !s.stopped

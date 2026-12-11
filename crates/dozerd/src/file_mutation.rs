@@ -121,12 +121,10 @@ impl LineCursor {
 /// 把 context 裁到预算内;裁剪不改变真实命中坐标,但用显式标记说明不完整。
 fn bounded_context(text: &str, start: usize, end: usize) -> String {
     let context = &text[start..end];
-    let mut count = 0usize;
-    for (byte_index, _) in context.char_indices() {
+    for (count, (byte_index, _)) in context.char_indices().enumerate() {
         if count == MAX_CONTEXT_SCALARS {
             return format!("{}…[context truncated]", &context[..byte_index]);
         }
-        count += 1;
     }
     context.to_string()
 }

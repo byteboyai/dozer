@@ -13,6 +13,7 @@ use crate::group_prompt::{PromptInput, build_prompt};
 use crate::group_store::GroupStore;
 use anyhow::{Result, bail};
 use dozer_core::protocol::{GroupCancelScope, GroupMessageInfo};
+use dozer_core::sync::LockRecover;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -105,7 +106,7 @@ impl GroupService {
     }
 
     pub fn shutdown(&self) {
-        *self.stopping.lock().expect("group admission") = true;
+        *self.stopping.lock_recover("group admission") = true;
         let ids: Vec<_> = self
             .workers
             .lock()
@@ -116,10 +117,10 @@ impl GroupService {
         for id in ids {
             self.cancel(id, GroupCancelScope::Round);
         }
-        self.workers.lock().expect("workers lock").clear();
+        self.workers.lock_recover("workers lock").clear();
     }
     pub fn post(self: &Arc<Self>, group_id: i64, text: &str) -> Result<PostOutcome> {
-        let stopping = self.stopping.lock().expect("group admission");
+        let stopping = self.stopping.lock_recover("group admission");
         if *stopping {
             bail!("Unavailable: group runtime draining");
         }
@@ -157,16 +158,16 @@ impl GroupService {
                 dozer_core::log_warn!(LOG, group_id, error = %e, "取消排队发言失败");
             }
         }
-        let workers = self.workers.lock().expect("workers lock");
+        let workers = self.workers.lock_recover("workers lock");
         if let Some(w) = workers.get(&group_id)
-            && let Some(cur) = w.current.lock().expect("current lock").as_ref()
+            && let Some(cur) = w.current.lock_recover("current lock").as_ref()
         {
             let _ = cur.cancel.send(true);
         }
     }
 
     pub fn retry(self: &Arc<Self>, message_id: i64) -> Result<GroupMessageInfo> {
-        let stopping = self.stopping.lock().expect("group admission");
+        let stopping = self.stopping.lock_recover("group admission");
         if *stopping {
             bail!("Unavailable: group runtime draining");
         }
@@ -179,12 +180,12 @@ impl GroupService {
     pub fn delete_group(&self, group_id: i64) -> Result<()> {
         self.cancel(group_id, GroupCancelScope::Round);
         self.store.delete_group(group_id)?;
-        self.workers.lock().expect("workers lock").remove(&group_id);
+        self.workers.lock_recover("workers lock").remove(&group_id);
         Ok(())
     }
 
     fn wake_worker(self: &Arc<Self>, group_id: i64) {
-        let mut workers = self.workers.lock().expect("workers lock");
+        let mut workers = self.workers.lock_recover("workers lock");
         let worker = workers.entry(group_id).or_insert_with(|| {
             let (tx, mut rx) = mpsc::channel::<()>(1);
             let current: Arc<Mutex<Option<CurrentTurn>>> = Arc::new(Mutex::new(None));
@@ -221,9 +222,9 @@ impl GroupService {
         current: &Arc<Mutex<Option<CurrentTurn>>>,
     ) {
         let (cancel_tx, cancel_rx) = watch::channel(false);
-        *current.lock().expect("current lock") = Some(CurrentTurn { cancel: cancel_tx });
+        *current.lock_recover("current lock") = Some(CurrentTurn { cancel: cancel_tx });
         let result = self.run_turn_inner(group_id, message_id, cancel_rx).await;
-        *current.lock().expect("current lock") = None;
+        *current.lock_recover("current lock") = None;
         if let Err(e) = result {
             dozer_core::log_warn!(LOG, group_id, message_id, error = %e, "群聊发言处理出错");
         }

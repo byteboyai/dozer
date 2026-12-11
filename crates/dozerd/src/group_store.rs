@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use dozer_core::protocol::{
     AgentKind, GroupAuthor, GroupInfo, GroupMemberInfo, GroupMessageInfo, GroupMessageStatus,
 };
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use std::sync::Mutex;
@@ -230,7 +231,7 @@ impl GroupStore {
         if topic.is_empty() {
             bail!("群主题不能为空");
         }
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         conn.execute(
             "INSERT INTO chat_groups (project_id, topic, created_ms) VALUES (?1, ?2, ?3)",
             params![project_id, topic, now_ms() as i64],
@@ -239,7 +240,7 @@ impl GroupStore {
     }
 
     pub fn list_groups(&self, project_id: i64) -> Result<Vec<GroupInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         let ids: Vec<i64> = {
             let mut stmt =
                 conn.prepare("SELECT id FROM chat_groups WHERE project_id = ?1 ORDER BY id DESC")?;
@@ -250,12 +251,12 @@ impl GroupStore {
     }
 
     pub fn get_group(&self, group_id: i64) -> Result<GroupInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         load_group(&conn, group_id)
     }
 
     pub fn delete_group(&self, group_id: i64) -> Result<()> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("group_store.db");
         let tx = conn.transaction()?;
         tx.execute(
             "DELETE FROM chat_group_messages WHERE group_id = ?1",
@@ -282,7 +283,7 @@ impl GroupStore {
     ) -> Result<GroupInfo> {
         let agent_str = agent_to_str(agent)?;
         validate_handle(handle).map_err(anyhow::Error::msg)?;
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         load_group(&conn, group_id)?; // 群必须存在
         conn.execute(
             "INSERT INTO chat_group_members (group_id, agent, handle, handle_key, role_prompt)
@@ -307,7 +308,7 @@ impl GroupStore {
         role_prompt: &str,
     ) -> Result<GroupInfo> {
         validate_handle(handle).map_err(anyhow::Error::msg)?;
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         let group_id: i64 = conn
             .query_row(
                 "SELECT group_id FROM chat_group_members WHERE id = ?1",
@@ -333,7 +334,7 @@ impl GroupStore {
     }
 
     pub fn remove_member(&self, member_id: i64) -> Result<GroupInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         let group_id: i64 = conn
             .query_row(
                 "SELECT group_id FROM chat_group_members WHERE id = ?1",
@@ -347,7 +348,7 @@ impl GroupStore {
     }
 
     pub fn get_member(&self, member_id: i64) -> Result<Option<GroupMemberInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         Ok(conn
             .query_row(
                 "SELECT id, group_id, agent, handle, role_prompt FROM chat_group_members
@@ -366,7 +367,7 @@ impl GroupStore {
         text: &str,
         mentions: &[i64],
     ) -> Result<(GroupMessageInfo, Vec<GroupMessageInfo>)> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("group_store.db");
         let members = load_members(&conn, group_id)?;
         if let Some(bad) = mentions
             .iter()
@@ -412,14 +413,14 @@ impl GroupStore {
     }
 
     pub fn get_message(&self, message_id: i64) -> Result<GroupMessageInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         message_by_id(&conn, message_id)
     }
 
     /// worker 不相信跨连接的 enqueue 先后顺序，始终从数据库按展示顺序取
     /// 本群下一条排队消息。
     pub fn next_queued_id(&self, group_id: i64) -> Result<Option<i64>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         Ok(conn
             .query_row(
                 "SELECT id FROM chat_group_messages
@@ -431,7 +432,7 @@ impl GroupStore {
     }
 
     pub fn is_retry(&self, message_id: i64) -> Result<bool> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         Ok(conn
             .query_row(
                 "SELECT retry_count FROM chat_group_messages WHERE id = ?1",
@@ -451,7 +452,7 @@ impl GroupStore {
         after_rev: i64,
         limit: u32,
     ) -> Result<(Vec<GroupMessageInfo>, i64)> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         let sql = format!(
             "SELECT {MESSAGE_COLUMNS} FROM chat_group_messages
              WHERE group_id = ?1 AND rev > ?2 ORDER BY rev ASC LIMIT ?3"
@@ -473,7 +474,7 @@ impl GroupStore {
         group_id: i64,
         before_seq: i64,
     ) -> Result<(Vec<GroupMessageInfo>, usize)> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         let eligible = "group_id = ?1 AND seq < ?2 AND (author_kind = 'human' OR status = 'done')";
         let total: i64 = conn.query_row(
             &format!("SELECT COUNT(*) FROM chat_group_messages WHERE {eligible}"),
@@ -503,7 +504,7 @@ impl GroupStore {
         group_id: i64,
         before_seq: i64,
     ) -> Result<Option<GroupMessageInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         let sql = format!(
             "SELECT {MESSAGE_COLUMNS} FROM chat_group_messages
              WHERE group_id = ?1 AND seq < ?2 AND author_kind = 'human'
@@ -523,7 +524,7 @@ impl GroupStore {
         text: Option<&str>,
         duration_ms: Option<u64>,
     ) -> Result<bool> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         let group_id: i64 = match conn
             .query_row(
                 "SELECT group_id FROM chat_group_messages WHERE id = ?1",
@@ -609,7 +610,7 @@ impl GroupStore {
     /// 把本群全部 `Queued` 置 `Cancelled`,返回条数。
     pub fn cancel_queued(&self, group_id: i64) -> Result<usize> {
         let ids: Vec<i64> = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn.lock_recover("group_store.db");
             let mut stmt = conn.prepare(
                 "SELECT id FROM chat_group_messages WHERE group_id = ?1 AND status = 'queued'",
             )?;
@@ -628,7 +629,7 @@ impl GroupStore {
     /// `Failed`/`Cancelled → Queued`,清空旧正文/耗时/失败原因。
     pub fn requeue(&self, message_id: i64) -> Result<GroupMessageInfo> {
         {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn.lock_recover("group_store.db");
             let group_id: i64 = conn
                 .query_row(
                     "SELECT group_id FROM chat_group_messages WHERE id = ?1",
@@ -655,7 +656,7 @@ impl GroupStore {
     /// 启动恢复:库里遗留的 `Queued`/`Running` 全部置 `Failed`(进程已经没了)。
     pub fn recover_interrupted(&self) -> Result<usize> {
         let ids: Vec<i64> = {
-            let conn = self.conn.lock().expect("db lock");
+            let conn = self.conn.lock_recover("group_store.db");
             let mut stmt = conn.prepare(
                 "SELECT id FROM chat_group_messages WHERE status IN ('queued', 'running')",
             )?;
@@ -673,7 +674,7 @@ impl GroupStore {
 
     /// 记录"这条消息已转为待办"。已有关联则报错(一条消息只转一次)。
     pub fn set_todo_link(&self, message_id: i64, todo_id: i64) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("group_store.db");
         let affected = conn.execute(
             "UPDATE chat_group_messages SET todo_id = ?1 WHERE id = ?2 AND todo_id IS NULL",
             params![todo_id, message_id],

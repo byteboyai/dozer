@@ -9,6 +9,7 @@ use dozer_core::protocol::{
     AgentKind, ConversationSummaryResult, SessionSummaryPayload, SummaryBatchInfo,
     SummaryErrorKind, SummaryJobInfo, SummaryJobStatus, SummaryTrigger,
 };
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::path::Path;
@@ -143,9 +144,21 @@ pub struct SummaryJobStore {
     finalization_locks: Mutex<HashMap<String, Weak<Mutex<()>>>>,
 }
 
+/// 一个总结批次的分项计数。字段全是 `u32`,位置参数极易互相串位,故具名。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BatchCounts {
+    pub total: u32,
+    pub queued: u32,
+    pub running: u32,
+    pub succeeded: u32,
+    pub failed: u32,
+    pub cancelled: u32,
+    pub skipped: u32,
+}
+
 impl SummaryJobStore {
     pub(crate) fn finalization_gate(&self, id: &str) -> Arc<Mutex<()>> {
-        let mut locks = self.finalization_locks.lock().expect("finalization gates");
+        let mut locks = self.finalization_locks.lock_recover("finalization gates");
         locks.retain(|_, gate| gate.strong_count() > 0);
         if let Some(gate) = locks.get(id).and_then(Weak::upgrade) {
             gate
@@ -156,32 +169,32 @@ impl SummaryJobStore {
         }
     }
     pub fn pending_finalization_count(&self) -> Result<u64> {
-        Ok(self.conn.lock().expect("db lock").query_row(
+        Ok(self.conn.lock_recover("summary_jobs.db").query_row(
             "SELECT COUNT(*) FROM session_finalizations WHERE job_id IS NULL",
             [],
             |r| r.get(0),
         )?)
     }
     pub fn record_finalization(&self, spec: &SessionFinalization) -> Result<()> {
-        self.conn.lock().expect("db lock").execute("INSERT OR IGNORE INTO session_finalizations(session_id,conversation_id,agent,transcript_path,trigger,created_ms) VALUES(?1,?2,?3,?4,?5,?6)",rusqlite::params![spec.session_id,spec.conversation_id,agent_to_str(spec.agent),spec.transcript_path,trigger_to_str(spec.trigger),now_ms()])?;
+        self.conn.lock_recover("summary_jobs.db").execute("INSERT OR IGNORE INTO session_finalizations(session_id,conversation_id,agent,transcript_path,trigger,created_ms) VALUES(?1,?2,?3,?4,?5,?6)",rusqlite::params![spec.session_id,spec.conversation_id,agent_to_str(spec.agent),spec.transcript_path,trigger_to_str(spec.trigger),now_ms()])?;
         Ok(())
     }
     pub fn defer_finalization(&self, session_id: &str) -> Result<()> {
-        self.conn.lock().expect("db lock").execute(
+        self.conn.lock_recover("summary_jobs.db").execute(
             "UPDATE session_finalizations SET retry_after_ms=?2 WHERE session_id=?1",
             rusqlite::params![session_id, now_ms() + 30_000],
         )?;
         Ok(())
     }
     pub fn complete_finalization(&self, session_id: &str, job_id: i64) -> Result<()> {
-        self.conn.lock().expect("db lock").execute(
+        self.conn.lock_recover("summary_jobs.db").execute(
             "UPDATE session_finalizations SET job_id=?2 WHERE session_id=?1",
             rusqlite::params![session_id, job_id],
         )?;
         Ok(())
     }
     pub fn pending_finalizations_after(&self, after: &str) -> Result<Vec<SessionFinalization>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let mut query=conn.prepare("SELECT session_id,conversation_id,agent,transcript_path,trigger FROM session_finalizations WHERE job_id IS NULL AND session_id>?1 AND retry_after_ms<=?2 ORDER BY session_id LIMIT 64")?;
         Ok(query
             .query_map(rusqlite::params![after, now_ms()], |r| {
@@ -304,7 +317,7 @@ impl SummaryJobStore {
         result: &ConversationSummaryResult,
         generation: i64,
     ) -> Result<bool> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("summary_jobs.db");
         let tx = conn.transaction().context("开事务")?;
         let status: Option<String> = tx
             .query_row(
@@ -371,7 +384,7 @@ impl SummaryJobStore {
     }
 
     pub fn get_result(&self, conversation_id: &str) -> Result<Option<ConversationSummaryResult>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let row = conn
             .query_row(
                 "SELECT conversation_id, title, summary, facts_json, source_revision,
@@ -403,7 +416,7 @@ impl SummaryJobStore {
                     coverage, generated_at, source_job_id
              FROM conversation_summary_results WHERE conversation_id IN ({placeholders})"
         );
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(conversation_ids), |r| {
             self.map_result(r)
@@ -436,7 +449,7 @@ impl SummaryJobStore {
 
     /// 为某 conversation 分配下一个单调递增的 generation(现有最大值 + 1)。
     pub fn next_generation(&self, conversation_id: &str) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let next: i64 = conn.query_row(
             "SELECT COALESCE(MAX(generation), 0) + 1 FROM summary_jobs WHERE conversation_id = ?1",
             [conversation_id],
@@ -447,7 +460,7 @@ impl SummaryJobStore {
 
     /// 创建一条 summary job,返回 job_id。`generation` 由调用方用
     /// `next_generation` 预分配(单条提交需要原子拿号,避免竞态)。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // 一个 job 的全部列,类型各异(3 个相邻 `&str` 已按语义命名)。
     pub fn create_job(
         &self,
         conversation_id: &str,
@@ -461,7 +474,7 @@ impl SummaryJobStore {
         status: SummaryJobStatus,
     ) -> Result<i64> {
         let now = now_ms();
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         conn.execute(
             "INSERT INTO summary_jobs
              (conversation_id, source_session_id, trigger, provider, requested_model,
@@ -485,7 +498,7 @@ impl SummaryJobStore {
     }
 
     pub fn get_job(&self, job_id: i64) -> Result<Option<SummaryJobInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let row = conn
             .query_row(
                 "SELECT job_id, conversation_id, source_session_id, trigger, provider,
@@ -501,7 +514,7 @@ impl SummaryJobStore {
     }
 
     pub fn list_jobs_by_conversation(&self, conversation_id: &str) -> Result<Vec<SummaryJobInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let mut stmt = conn.prepare(
             "SELECT job_id, conversation_id, source_session_id, trigger, provider,
                     requested_model, source_revision, pipeline_version, generation,
@@ -547,7 +560,7 @@ impl SummaryJobStore {
         error_detail: Option<&str>,
         phase: Option<&str>,
     ) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         conn.execute(
             "UPDATE summary_jobs
              SET status = ?1, error_kind = ?2, error_detail = ?3, phase = ?4,
@@ -568,7 +581,7 @@ impl SummaryJobStore {
     /// 重启恢复:把所有 running 归位 queued(worker 随进程消失,任务不能停在
     /// running)。
     pub fn requeue_running(&self) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         conn.execute(
             "UPDATE summary_jobs SET status = 'queued', updated_ts_ms = ?1
              WHERE status = 'running'",
@@ -580,7 +593,7 @@ impl SummaryJobStore {
     /// 原子认领下一个 queued 任务(标记 running 并返回 job_id)。同一时刻只
     /// 允许一个 worker 调用(全局并发 1),但事务保证即使多 worker 也不重复。
     pub fn claim_next_queued(&self) -> Result<Option<i64>> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("summary_jobs.db");
         let tx = conn.transaction()?;
         let next: Option<i64> = tx
             .query_row(
@@ -603,7 +616,7 @@ impl SummaryJobStore {
 
     /// 反查 job 所属 batch(可能属于多个,取最早一个)。
     pub fn batch_for_job(&self, job_id: i64) -> Result<Option<i64>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let row = conn
             .query_row(
                 "SELECT batch_id FROM summary_batch_jobs WHERE job_id = ?1
@@ -617,7 +630,7 @@ impl SummaryJobStore {
 
     /// 列出一个 batch 的所有 job。
     pub fn list_jobs_for_batch(&self, batch_id: i64) -> Result<Vec<SummaryJobInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let mut stmt = conn.prepare(
             "SELECT j.job_id, j.conversation_id, j.source_session_id, j.trigger, j.provider,
                     j.requested_model, j.source_revision, j.pipeline_version, j.generation,
@@ -633,7 +646,7 @@ impl SummaryJobStore {
 
     pub fn create_batch(&self, cwd: &str, strategy: &str) -> Result<i64> {
         let now = now_ms();
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         conn.execute(
             "INSERT INTO summary_batches (cwd, strategy, total, queued, running, succeeded,
                                           failed, cancelled, skipped, created_ts_ms, updated_ts_ms)
@@ -644,7 +657,7 @@ impl SummaryJobStore {
     }
 
     pub fn add_batch_job(&self, batch_id: i64, job_id: i64) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         conn.execute(
             "INSERT OR IGNORE INTO summary_batch_jobs (batch_id, job_id) VALUES (?1, ?2)",
             rusqlite::params![batch_id, job_id],
@@ -653,7 +666,7 @@ impl SummaryJobStore {
     }
 
     pub fn get_batch(&self, batch_id: i64) -> Result<Option<SummaryBatchInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let mut row = conn
             .query_row(
                 "SELECT batch_id, cwd, strategy, total, queued, running, succeeded,
@@ -717,7 +730,7 @@ impl SummaryJobStore {
     }
 
     pub fn cancel_batch(&self, batch_id: i64) -> Result<()> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("summary_jobs.db");
         let tx = conn.transaction()?;
         tx.execute(
             "UPDATE summary_batch_jobs SET cancelled=1 WHERE batch_id=?1
@@ -733,31 +746,20 @@ impl SummaryJobStore {
     }
 
     /// 更新批次计数(由调度层在 job 状态变迁时调用)。
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_batch_counts(
-        &self,
-        batch_id: i64,
-        total: u32,
-        queued: u32,
-        running: u32,
-        succeeded: u32,
-        failed: u32,
-        cancelled: u32,
-        skipped: u32,
-    ) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+    pub fn update_batch_counts(&self, batch_id: i64, counts: BatchCounts) -> Result<()> {
+        let conn = self.conn.lock_recover("summary_jobs.db");
         conn.execute(
             "UPDATE summary_batches SET total=?1, queued=?2, running=?3, succeeded=?4,
                     failed=?5, cancelled=?6, skipped=?7, updated_ts_ms=?8
              WHERE batch_id = ?9",
             rusqlite::params![
-                total,
-                queued,
-                running,
-                succeeded,
-                failed,
-                cancelled,
-                skipped,
+                counts.total,
+                counts.queued,
+                counts.running,
+                counts.succeeded,
+                counts.failed,
+                counts.cancelled,
+                counts.skipped,
                 now_ms(),
                 batch_id
             ],
@@ -767,7 +769,7 @@ impl SummaryJobStore {
 
     /// 持久化 job 的中间产物(规范输入 / chunk 输出 / 阶段进度)。
     pub fn save_artifact(&self, job_id: i64, kind: &str, content: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         conn.execute(
             "INSERT INTO summary_artifacts (job_id, kind, content) VALUES (?1, ?2, ?3)
              ON CONFLICT(job_id, kind) DO UPDATE SET content = excluded.content",
@@ -777,7 +779,7 @@ impl SummaryJobStore {
     }
 
     pub fn load_artifact(&self, job_id: i64, kind: &str) -> Result<Option<String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("summary_jobs.db");
         let row = conn
             .query_row(
                 "SELECT content FROM summary_artifacts WHERE job_id = ?1 AND kind = ?2",
@@ -951,7 +953,17 @@ mod tests {
             )
             .unwrap();
         store.add_batch_job(bid, job_id).unwrap();
-        store.update_batch_counts(bid, 3, 2, 0, 0, 1, 0, 0).unwrap();
+        store
+            .update_batch_counts(
+                bid,
+                BatchCounts {
+                    total: 3,
+                    queued: 2,
+                    failed: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
         let batch = store.get_batch(bid).unwrap().unwrap();
         assert_eq!(batch.cwd, "/p");
         assert_eq!(batch.strategy, "missing_or_stale");

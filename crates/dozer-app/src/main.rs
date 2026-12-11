@@ -32,7 +32,6 @@ mod secrets;
 mod service_fakes;
 mod term;
 mod theme;
-mod transcript;
 mod ui_text;
 #[cfg(test)]
 mod usage_probe;

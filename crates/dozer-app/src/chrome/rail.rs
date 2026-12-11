@@ -76,7 +76,6 @@ impl RailLayout {
         }
     }
 
-    #[allow(dead_code)]
     pub fn side_mut(&mut self, side: Side) -> &mut Vec<PanelKind> {
         match side {
             Side::Left => &mut self.left,

@@ -11,10 +11,8 @@ mod webview_spec_golden;
 
 // 已搬进 `dozer-preview-core` 的模块:保留 `crate::preview::<mod>::` 路径。
 
-pub(crate) use dozer_preview_core::backend::*;
 #[allow(unused_imports)]
 pub(crate) use dozer_preview_core::file_policy::*;
-pub(crate) use dozer_preview_core::file_profile::*;
 #[allow(unused_imports)]
 pub(crate) use dozer_preview_core::large_text::*;
 pub(crate) use dozer_preview_core::loading::*;
@@ -23,10 +21,8 @@ pub(crate) use dozer_preview_core::native_editor::*;
 pub(crate) use dozer_preview_core::recovery::*;
 #[allow(unused_imports)]
 pub(crate) use dozer_preview_core::resources::*;
-pub(crate) use dozer_preview_core::router::*;
 #[allow(unused_imports)]
 pub(crate) use dozer_preview_core::startup::*;
-pub(crate) use dozer_preview_core::text_save::*;
 
 // 搬进 `dozer-panel-preview` 的状态机 / URL / 协议契约。核心已有同名项(`SearchHit` 等)时以核心为准。
 pub(crate) use dozer_panel_preview::code_host::*;
@@ -51,10 +47,11 @@ pub(crate) fn editor_font() -> EditorFont {
 
 /// 新建预览窗格:带上 Dozer 进程级的能力快照与终端字体(库的 `Default` 用固定参考值)。
 pub(crate) fn new_preview_pane() -> PreviewPane {
-    let mut pane = PreviewPane::default();
-    pane.capabilities = crate::capabilities::current();
-    pane.editor_font = editor_font();
-    pane
+    PreviewPane {
+        capabilities: crate::capabilities::current(),
+        editor_font: editor_font(),
+        ..Default::default()
+    }
 }
 
 pub(crate) use dozer_panel_conversations::assets::ReviewTraceEvent;

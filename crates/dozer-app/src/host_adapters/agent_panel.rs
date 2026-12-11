@@ -107,15 +107,18 @@ impl<'a> PanelDisplay<'a, Message> for DozerDisplay<'a> {
         crate::chrome::homespace::home_panel_head_with_actions(icon, title, actions)
     }
     fn list_collapse_button(&self, collapse: String, expand: String) -> El<'a, Message> {
-        self.app.list_collapse_button(
-            PanelKind::Agent,
-            self.app.list_collapsed(PanelKind::Agent),
-            HoverId::list_collapse(PanelKind::Agent),
-            collapse,
-            expand,
-            Message::TogglePanelListCollapse(PanelKind::Agent),
-            |hovered| Message::Hover(HoverId::list_collapse(PanelKind::Agent), hovered),
-        )
+        self.app
+            .list_collapse_button(crate::panel_host::CollapseButton {
+                kind: PanelKind::Agent,
+                collapsed: self.app.list_collapsed(PanelKind::Agent),
+                hover_id: HoverId::list_collapse(PanelKind::Agent),
+                tooltip_collapse: collapse.into(),
+                tooltip_expand: expand.into(),
+                on_select: Message::TogglePanelListCollapse(PanelKind::Agent),
+                on_hover: |hovered| {
+                    Message::Hover(HoverId::list_collapse(PanelKind::Agent), hovered)
+                },
+            })
     }
     fn tab_divider(&self) -> El<'a, Message> {
         crate::app::tab_divider()

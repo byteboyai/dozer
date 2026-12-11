@@ -5,6 +5,7 @@
 //! `docs/superpowers/specs/2026-09-28-agent-native-file-editor-design.md`。
 
 use anyhow::{Context, Result};
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, params};
 use std::path::Path;
 use std::sync::Mutex;
@@ -92,7 +93,7 @@ impl FileEditHistoryStore {
     /// 写一条历史记录,返回新行 `id`(供 `MutationOutcome::Applied::history_id`
     /// 使用)。
     pub fn record(&self, entry: NewFileEditHistoryEntry) -> Result<i64> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("file_edit_history.db");
         conn.execute(
             "INSERT INTO file_edit_history
                 (project_id, target_path, actor, session_id, task_ref, source_ref,
@@ -123,7 +124,7 @@ impl FileEditHistoryStore {
         project_id: i64,
         target_path: &str,
     ) -> Result<Vec<FileEditHistoryEntry>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("file_edit_history.db");
         let mut stmt = conn.prepare(
             "SELECT id, project_id, target_path, actor, session_id, task_ref,
                     source_ref, start_line, start_col, end_line, end_col,

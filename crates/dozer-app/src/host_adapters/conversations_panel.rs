@@ -29,15 +29,15 @@ impl PanelDisplay<AppMessage> for App {
         collapse: String,
         expand: String,
     ) -> Element<'a, AppMessage, iced_widget::Theme, iced_renderer::Renderer> {
-        self.list_collapse_button(
-            PanelKind::Conversations,
-            self.list_collapsed(PanelKind::Conversations),
-            HoverId::list_collapse(PanelKind::Conversations),
-            collapse,
-            expand,
-            AppMessage::TogglePanelListCollapse(PanelKind::Conversations),
-            |h| AppMessage::Hover(HoverId::list_collapse(PanelKind::Conversations), h),
-        )
+        self.list_collapse_button(crate::panel_host::CollapseButton {
+            kind: PanelKind::Conversations,
+            collapsed: self.list_collapsed(PanelKind::Conversations),
+            hover_id: HoverId::list_collapse(PanelKind::Conversations),
+            tooltip_collapse: collapse.into(),
+            tooltip_expand: expand.into(),
+            on_select: AppMessage::TogglePanelListCollapse(PanelKind::Conversations),
+            on_hover: |h| AppMessage::Hover(HoverId::list_collapse(PanelKind::Conversations), h),
+        })
     }
     fn tab_divider<'a>(
         &self,

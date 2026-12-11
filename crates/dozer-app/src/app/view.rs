@@ -634,10 +634,12 @@ pub(crate) fn panel_body<'a>(
                     app,
                     &ws.todo,
                     todo_webview_failed(app),
-                    Length::Fixed(0.0),
-                    Border::default(),
-                    Length::Fill,
-                    zone_pane_border(zone, ac),
+                    todo::TodoPaneGeometry {
+                        sidebar_width: Length::Fixed(0.0),
+                        sidebar_outer: Border::default(),
+                        content_width: Length::Fill,
+                        content_outer: zone_pane_border(zone, ac),
+                    },
                 )
                 .1
                 .map(Message::Todo);
@@ -647,10 +649,12 @@ pub(crate) fn panel_body<'a>(
                 app,
                 &ws.todo,
                 todo_webview_failed(app),
-                Length::FillPortion(list_portion),
-                zone_pane_border(zone, lc),
-                Length::FillPortion(content_portion),
-                zone_pane_border(zone, rc),
+                todo::TodoPaneGeometry {
+                    sidebar_width: Length::FillPortion(list_portion),
+                    sidebar_outer: zone_pane_border(zone, lc),
+                    content_width: Length::FillPortion(content_portion),
+                    content_outer: zone_pane_border(zone, rc),
+                },
             );
             let sidebar = sidebar_pane.map(Message::Todo);
             let content = content_pane.map(Message::Todo);
@@ -2023,23 +2027,25 @@ pub(crate) fn ssh_tab_bar<'a>(
         move |hovered| Message::Hover(HoverId::tab_overflow(PanelKind::Ssh), hovered),
     );
     // 内容侧"收起/展开列表列"按钮(收起左列主机列表后仍在此可见以便恢复)。
-    let collapse = app.list_collapse_button(
-        PanelKind::Ssh,
-        app.list_collapsed(PanelKind::Ssh),
-        HoverId::list_collapse(PanelKind::Ssh),
-        crate::i18n::host_text(
+    let collapse = app.list_collapse_button(crate::panel_host::CollapseButton {
+        kind: PanelKind::Ssh,
+        collapsed: app.list_collapsed(PanelKind::Ssh),
+        hover_id: HoverId::list_collapse(PanelKind::Ssh),
+        tooltip_collapse: crate::i18n::host_text(
             "panel.collapse_list",
             "Collapse list",
             app.locale.active_locale(),
-        ),
-        crate::i18n::host_text(
+        )
+        .into(),
+        tooltip_expand: crate::i18n::host_text(
             "panel.expand_list",
             "Expand list",
             app.locale.active_locale(),
-        ),
-        Message::TogglePanelListCollapse(PanelKind::Ssh),
-        move |hovered| Message::Hover(HoverId::list_collapse(PanelKind::Ssh), hovered),
-    );
+        )
+        .into(),
+        on_select: Message::TogglePanelListCollapse(PanelKind::Ssh),
+        on_hover: move |hovered| Message::Hover(HoverId::list_collapse(PanelKind::Ssh), hovered),
+    });
     let mut tab_bar_row = row![]
         .spacing(4)
         .align_y(iced_widget::core::Alignment::Center);

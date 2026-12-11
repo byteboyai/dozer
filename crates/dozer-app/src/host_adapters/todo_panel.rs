@@ -31,13 +31,15 @@ impl dozer_panel_todo::adapter::PanelDisplay for crate::app::App {
     ) -> iced_widget::core::Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
         crate::panel_host::PanelHost::list_collapse_button(
             self,
-            crate::app::PanelKind::Todo,
-            collapsed,
-            crate::app::HoverId::list_collapse(crate::app::PanelKind::Todo),
-            tooltip_collapse,
-            tooltip_expand,
-            on_select,
-            on_hover,
+            crate::panel_host::CollapseButton {
+                kind: crate::app::PanelKind::Todo,
+                collapsed,
+                hover_id: crate::app::HoverId::list_collapse(crate::app::PanelKind::Todo),
+                tooltip_collapse: tooltip_collapse.into(),
+                tooltip_expand: tooltip_expand.into(),
+                on_select,
+                on_hover,
+            },
         )
     }
 

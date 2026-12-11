@@ -117,14 +117,14 @@ fn protocol_frame_error() -> std::io::Error {
     )
 }
 
-fn encode_reply_checked(reply: &Reply) -> Result<String, Reply> {
+fn encode_reply_checked(reply: &Reply) -> Result<String, Box<Reply>> {
     dozer_core::protocol::encode_line_bounded(reply, MAX_SERVER_FRAME_BYTES).map_err(|_| {
-        Reply::Error {
+        Box::new(Reply::Error {
             message: format!(
                 "Limit: 应答超过 {} 字节帧上限，拒绝发送不完整结果",
                 MAX_SERVER_FRAME_BYTES
             ),
-        }
+        })
     })
 }
 
@@ -218,7 +218,7 @@ async fn admit_request(
 
 fn request_limit(request: &Request) -> Option<&'static str> {
     match request {
-        Request::Write { data_b64, .. } if data_b64.len() > ((64 * 1024 + 2) / 3) * 4 => {
+        Request::Write { data_b64, .. } if data_b64.len() > (64 * 1024usize).div_ceil(3) * 4 => {
             Some("PTY input exceeds 64KiB")
         }
         Request::HookEvent { data, event, .. }
@@ -272,7 +272,7 @@ fn busy_message() -> String {
 /// 拆成独立 async 函数是为了把"多条可能中途返回不同 Reply 的路径"收敛成
 /// 一个 `Reply`(handle_conn 里那个大的 `match req` 整体求值成 `Reply` 一个值,
 /// 不是逐个分支 `return`)。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 互不相同的存储句柄 + 任务 id + 人类输入 + 总结服务。
 async fn process_todo_now(
     in_flight: &crate::task_poller::InFlight,
     executions: &Arc<crate::task_execution::TaskExecutionStore>,
@@ -324,7 +324,7 @@ async fn process_todo_now(
 
 /// 异步启动一次 attempt:准入成功立刻回 attempt,后台执行;重复
 /// idempotency_key 返回原 attempt,不重复跑。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 同 `process_todo_now`,再加幂等键。
 async fn start_todo_execution(
     in_flight: &crate::task_poller::InFlight,
     executions: &Arc<crate::task_execution::TaskExecutionStore>,
@@ -495,7 +495,6 @@ async fn socket_has_live_listener(socket: &Path) -> bool {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn serve(
     socket: &Path,
     ide_lock_dir: PathBuf,
@@ -895,7 +894,6 @@ pub fn agent_state_for(event: &str) -> Option<dozer_core::protocol::AgentState> 
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Whether a v2 action can leave no trace on the page.
 ///
 /// This decides what an expiry means: a read that timed out is simply `Expired`
@@ -1606,6 +1604,33 @@ pub(crate) fn schedule_post_edit_reveal(
     });
 }
 
+fn dozer_model_capabilities() -> dozer_core::protocol::RuntimeCapabilities {
+    dozer_core::protocol::RuntimeCapabilities {
+        terminal_stream_v2: true,
+        task_execution_state: true,
+        locate_v2: true,
+        backfill_state: true,
+    }
+}
+fn terminal_output(epoch: Option<u64>, session_id: String, data: Vec<u8>, offset: u64) -> Reply {
+    match epoch {
+        Some(epoch) => Reply::Terminal {
+            event: dozer_core::protocol::TerminalEvent::Output {
+                replay: false,
+                epoch,
+                start_offset: offset - data.len() as u64,
+                end_offset: offset,
+                data,
+            },
+        },
+        None => Reply::Output {
+            session_id,
+            data_b64: B64.encode(data),
+            offset,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1638,7 +1663,7 @@ mod tests {
 
     #[tokio::test]
     async fn read_frame_is_bounded_and_rejects_oversized_input_without_newline() {
-        let bytes = vec![b'x'; 64];
+        let bytes = [b'x'; 64];
         let mut reader = FrameReader::new(BufReader::new(&bytes[..]));
         let err = reader.next_frame(16).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
@@ -1840,7 +1865,7 @@ mod tests {
     #[test]
     fn transcript_store_field_compiles_into_serve_signature() {
         // 编译期检查:确认 `serve` 函数签名接受 `Arc<TranscriptStore>` 与 `Arc<SessionSummaryStore>`。
-        #[allow(clippy::too_many_arguments)]
+        #[allow(clippy::too_many_arguments)] // 签名钉子:参数表本身就是被测对象。
         fn _assert_signature(
             socket: &std::path::Path,
             ide_lock_dir: std::path::PathBuf,
@@ -2182,32 +2207,5 @@ mod tests {
         work.abort();
         let _ = work.await;
         assert_eq!(runtime.waiting.load(Ordering::SeqCst), 0);
-    }
-}
-
-fn dozer_model_capabilities() -> dozer_core::protocol::RuntimeCapabilities {
-    dozer_core::protocol::RuntimeCapabilities {
-        terminal_stream_v2: true,
-        task_execution_state: true,
-        locate_v2: true,
-        backfill_state: true,
-    }
-}
-fn terminal_output(epoch: Option<u64>, session_id: String, data: Vec<u8>, offset: u64) -> Reply {
-    match epoch {
-        Some(epoch) => Reply::Terminal {
-            event: dozer_core::protocol::TerminalEvent::Output {
-                replay: false,
-                epoch,
-                start_offset: offset - data.len() as u64,
-                end_offset: offset,
-                data,
-            },
-        },
-        None => Reply::Output {
-            session_id,
-            data_b64: B64.encode(data),
-            offset,
-        },
     }
 }

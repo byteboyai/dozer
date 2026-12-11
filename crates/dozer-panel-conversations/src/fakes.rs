@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 use dozer_model::{
     AgentKind, ConversationSummary, SessionSummaryPayload, SummaryJobInfo, TurnRecord,
 };

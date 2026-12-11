@@ -7,6 +7,7 @@
 
 use anyhow::{Context, Result};
 use dozer_core::protocol::{TodoInfo, TodoStoredStatus};
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, params};
 use std::path::Path;
 use std::sync::Mutex;
@@ -133,7 +134,7 @@ impl TodoStore {
     /// 搁置(`paused=1`)按 rank 升序其次,已完成(`done=1`)按 rank 升序沉底。
     /// (服务端不区分"进行中/待办",那是派生状态;同在此块内按 rank 排。)
     pub fn list(&self, project_id: i64) -> Result<Vec<TodoInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let sql = format!(
             "SELECT {TODO_COLUMNS} FROM todos WHERE project_id = ?1
              ORDER BY done ASC, paused ASC, rank ASC"
@@ -153,7 +154,7 @@ impl TodoStore {
     /// 查单条任务(`SetTodoCategory` 校验分类归属用)。`id` 不存在返回
     /// `Err`。
     pub fn get(&self, id: i64) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let sql = format!("SELECT {TODO_COLUMNS} FROM todos WHERE id = ?1");
         conn.query_row(&sql, [id], row_to_todo)
             .map_err(|e| match e {
@@ -165,7 +166,7 @@ impl TodoStore {
     /// 新增即置顶:新 rank = 当前待办最小 rank - 1(表内该项目还没有待办
     /// 时从 0 开始)。
     pub fn add(&self, project_id: i64, text: &str) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let min_rank: Option<i64> = conn.query_row(
             "SELECT MIN(rank) FROM todos WHERE project_id = ?1 AND done = 0",
             [project_id],
@@ -187,7 +188,7 @@ impl TodoStore {
     /// "搁置"),假时不动 `paused`(取消勾选只回到待办/进行中,停不停搁置由
     /// 用户用状态下拉决定)。`id` 不存在 → `Err`。
     pub fn toggle(&self, id: i64, done: bool) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let completed_at_ms: Option<i64> = done.then(|| now_ms() as i64);
         let sql = format!(
             "UPDATE todos SET done = ?1,
@@ -212,7 +213,7 @@ impl TodoStore {
     /// - `Done`:置完成、搁置撤销、写 `completed_at_ms`(等价勾选)。
     ///   只下已存储字段;`进行中`(存活派发)派生状态不在本函数管辖。
     pub fn set_status(&self, id: i64, status: TodoStoredStatus) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let now = now_ms() as i64;
         let (done, paused, unset_dispatch, completed): (i64, i64, bool, Option<i64>) = match status
         {
@@ -239,7 +240,7 @@ impl TodoStore {
     }
 
     pub fn edit_text(&self, id: i64, text: &str) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let sql = format!("UPDATE todos SET text = ?1 WHERE id = ?2 RETURNING {TODO_COLUMNS}");
         conn.query_row(&sql, params![text, id], row_to_todo)
             .map_err(|e| match e {
@@ -249,7 +250,7 @@ impl TodoStore {
     }
 
     pub fn set_plan_date(&self, id: i64, plan_date: Option<&str>) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let sql = format!("UPDATE todos SET plan_date = ?1 WHERE id = ?2 RETURNING {TODO_COLUMNS}");
         conn.query_row(&sql, params![plan_date, id], row_to_todo)
             .map_err(|e| match e {
@@ -266,7 +267,7 @@ impl TodoStore {
         id: i64,
         agent: dozer_core::protocol::AgentKind,
     ) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let label = agent.label().to_string();
         let sql =
             format!("UPDATE todos SET assigned_agent = ?1 WHERE id = ?2 RETURNING {TODO_COLUMNS}");
@@ -284,7 +285,7 @@ impl TodoStore {
     /// `assigned_agent = NULL`,会导致任务处理一轮后从轮询扫描里永久消失、
     /// 也会让"处理"按钮后续调用因 `assigned_agent` 为空而直接报错,已修复)。
     pub fn set_dispatch_session(&self, id: i64, session_id: &str) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let now = now_ms() as i64;
         let sql = format!(
             "UPDATE todos SET dispatch_session_id = ?1, dispatch_at_ms = ?2
@@ -299,7 +300,7 @@ impl TodoStore {
 
     /// 某分类下已指派但未完成的任务(供 `task_poller` 扫描用)。
     pub fn list_assigned_incomplete_in_category(&self, category_id: i64) -> Result<Vec<TodoInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let sql = format!(
             "SELECT {TODO_COLUMNS} FROM todos
              WHERE category_id = ?1 AND done = 0 AND assigned_agent IS NOT NULL
@@ -321,7 +322,7 @@ impl TodoStore {
     /// 有存活派发(`dispatch_at_ms NOT NULL`)的那些,从小到大取 `limit` 条
     /// (给 dispatch_at 加索引以保证稳定升序)。
     pub fn dispatchable_pending(&self, project_id: i64, limit: i64) -> Result<Vec<TodoInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let sql = format!(
             "SELECT {TODO_COLUMNS} FROM todos
              WHERE project_id = ?1 AND done = 0 AND paused = 0
@@ -346,7 +347,7 @@ impl TodoStore {
     /// 例行被 processnow 打断,完成后清空,避免再被秒级轮询拾起来反复开进程。
     /// 补充索引(见 `new()`)。返回带 `done`/`paused`(前端进度判定用)。
     pub fn occupying_sessions(&self, project_id: i64) -> Result<Vec<TodoInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let sql = format!(
             "SELECT {TODO_COLUMNS} FROM todos
              WHERE project_id = ?1 AND dispatch_at_ms IS NOT NULL
@@ -370,7 +371,7 @@ impl TodoStore {
     /// `server.rs` 的请求处理器在调用前做(见 Task 4)。`id` 不存在
     /// 返回 `Err`。
     pub fn set_category(&self, id: i64, category_id: Option<i64>) -> Result<TodoInfo> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("todo.db");
         let sql =
             format!("UPDATE todos SET category_id = ?1 WHERE id = ?2 RETURNING {TODO_COLUMNS}");
         conn.query_row(&sql, params![category_id, id], row_to_todo)
@@ -388,7 +389,7 @@ impl TodoStore {
     /// `after_id` 不在当前待办里(比如已经是已完成,或调用方传了脏 id)
     /// 时退化为"挪到待办块末尾",不报错。
     pub fn reorder(&self, id: i64, after_id: Option<i64>) -> Result<TodoInfo> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("todo.db");
         let project_id: i64 = conn
             .query_row(
                 "SELECT project_id FROM todos WHERE id = ?1 AND done = 0",

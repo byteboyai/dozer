@@ -1761,8 +1761,10 @@ mod tests {
     #[test]
     fn persist_hosts_success_leaves_outbox_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let mut ws = WorkspaceState::default();
-        ws.hosts = vec![host("h1")];
+        let mut ws = WorkspaceState {
+            hosts: vec![host("h1")],
+            ..Default::default()
+        };
         persist_hosts(&mut ws, dir.path());
         assert!(ws.take_outbox().is_empty());
     }
@@ -1804,9 +1806,11 @@ mod tests {
 
     #[test]
     fn delete_confirm_spec_uses_host_name_and_targets_id() {
-        let mut ws_state = WorkspaceState::default();
-        ws_state.hosts = vec![host("h1")];
-        ws_state.delete_confirm = Some("h1".into());
+        let ws_state = WorkspaceState {
+            hosts: vec![host("h1")],
+            delete_confirm: Some("h1".into()),
+            ..Default::default()
+        };
         let spec = delete_confirm_spec(&ws_state, "h1", "en").expect("spec present");
         assert_eq!(spec.title, "Delete host \"test-h1\"?");
         assert!(matches!(

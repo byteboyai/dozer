@@ -1,11 +1,10 @@
 //! 进程内服务假实现(只在测试里):不起 UDS,返回固定结果并记录调用。
 use dozer_model::{
     AgentKind, AgentState, BookmarkInfo, BookmarkScope, CategoryInfo, CategoryMoveDirection,
-    CodeHealthReportInfo, ContextItemInfo, ConversationSummary, FileEditHistoryInfo, GroupAuthor,
-    GroupCancelScope, GroupInfo, GroupMessageInfo, LocalePreference, LocaleSnapshot,
-    LocaleWriteOutcome, MemoryDetail, MemoryInfo, MutationOutcome, ProjectInfo, SessionInfo,
-    SessionSummaryPayload, SummaryBatchInfo, SummaryJobInfo, TodoInfo, TodoStoredStatus,
-    TurnRecord,
+    CodeHealthReportInfo, ContextItemInfo, FileEditHistoryInfo, GroupAuthor, GroupCancelScope,
+    GroupInfo, GroupMessageInfo, LocalePreference, LocaleSnapshot, LocaleWriteOutcome,
+    MemoryDetail, MemoryInfo, MutationOutcome, ProjectInfo, SessionInfo, SummaryBatchInfo,
+    SummaryJobInfo, TodoInfo, TodoStoredStatus, TurnRecord,
 };
 use dozer_services::{
     BookmarkService, BoxFuture, CodeHealthService, ContextService, ConversationRows,
@@ -685,25 +684,6 @@ impl GroupChatService for FakeGroupChat {
     }
 }
 
-/// 固定的会话行(Claude、无总结)。
-pub(crate) fn conversation_row(
-    id: &str,
-    title: &str,
-) -> (ConversationSummary, Option<SessionSummaryPayload>) {
-    (
-        ConversationSummary {
-            conversation_id: id.into(),
-            agent: AgentKind::Claude,
-            file_path: format!("/t/{id}.jsonl"),
-            title: title.into(),
-            first_ts: 0,
-            last_ts: 0,
-            turn_count: 1,
-        },
-        None,
-    )
-}
-
 // ---- FakeConversation ----
 
 struct ConversationState {
@@ -748,21 +728,8 @@ impl FakeConversation {
             })),
         }
     }
-    pub(crate) fn with_rows(self, rows: ConversationRows) -> Self {
-        self.state.lock().unwrap().rows = Ok(rows);
-        self
-    }
-    pub(crate) fn failing(kind: ServiceErrorKind, message: &str) -> Self {
-        Self::with(Err(ServiceError::new(kind, message)))
-    }
     pub(crate) fn calls(&self) -> Vec<String> {
         self.state.lock().unwrap().calls.clone()
-    }
-    pub(crate) fn into_services(self) -> Services {
-        Services {
-            conversation: Arc::new(self),
-            ..base_services()
-        }
     }
 }
 
@@ -1173,31 +1140,6 @@ pub(crate) struct FakeBookmark {
     state: Arc<Mutex<BookmarkState>>,
 }
 
-impl FakeBookmark {
-    pub(crate) fn with_items(self, items: Vec<BookmarkInfo>) -> Self {
-        self.state.lock().unwrap().items = items;
-        self
-    }
-    pub(crate) fn with_list_error(self, kind: ServiceErrorKind, message: &str) -> Self {
-        self.state.lock().unwrap().list_error = Some(ServiceError::new(kind, message));
-        self
-    }
-    /// add 与 remove 共用。
-    pub(crate) fn with_write_error(self, kind: ServiceErrorKind, message: &str) -> Self {
-        self.state.lock().unwrap().write_error = Some(ServiceError::new(kind, message));
-        self
-    }
-    pub(crate) fn calls(&self) -> Vec<String> {
-        self.state.lock().unwrap().calls.clone()
-    }
-    pub(crate) fn into_services(self) -> Services {
-        Services {
-            bookmark: Arc::new(self),
-            ..base_services()
-        }
-    }
-}
-
 impl BookmarkService for FakeBookmark {
     fn list_browser_domains(
         &self,
@@ -1475,66 +1417,6 @@ struct FakeSessionState {
     resize_error: Option<ServiceError>,
     kill_error: Option<ServiceError>,
     close_error: Option<ServiceError>,
-}
-
-impl FakeSession {
-    pub(crate) fn calls(&self) -> Vec<String> {
-        self.inner.lock().unwrap().calls.clone()
-    }
-
-    pub(crate) fn with_sessions(self, sessions: Vec<SessionInfo>) -> Self {
-        self.inner.lock().unwrap().sessions = sessions;
-        self
-    }
-
-    pub(crate) fn with_attach(
-        self,
-        snapshot: Vec<u8>,
-        events: Vec<dozer_model::SessionEvent>,
-    ) -> Self {
-        let mut s = self.inner.lock().unwrap();
-        s.attach_snapshot = snapshot;
-        s.attach_events = events;
-        drop(s);
-        self
-    }
-
-    pub(crate) fn with_create_error(self, e: ServiceError) -> Self {
-        self.inner.lock().unwrap().create_error = Some(e);
-        self
-    }
-
-    pub(crate) fn with_attach_error(self, e: ServiceError) -> Self {
-        self.inner.lock().unwrap().attach_error = Some(e);
-        self
-    }
-
-    pub(crate) fn with_write_error(self, e: ServiceError) -> Self {
-        self.inner.lock().unwrap().write_error = Some(e);
-        self
-    }
-
-    pub(crate) fn with_resize_error(self, e: ServiceError) -> Self {
-        self.inner.lock().unwrap().resize_error = Some(e);
-        self
-    }
-
-    pub(crate) fn with_kill_error(self, e: ServiceError) -> Self {
-        self.inner.lock().unwrap().kill_error = Some(e);
-        self
-    }
-
-    pub(crate) fn with_close_error(self, e: ServiceError) -> Self {
-        self.inner.lock().unwrap().close_error = Some(e);
-        self
-    }
-
-    pub(crate) fn into_services(self) -> Services {
-        Services {
-            session: Arc::new(self),
-            ..base_services()
-        }
-    }
 }
 
 fn fake_created(spec: &SessionSpec) -> SessionInfo {

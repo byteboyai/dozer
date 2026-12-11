@@ -10,6 +10,7 @@ use crate::task_execution::TaskExecutionStore;
 use crate::todo::TodoStore;
 use crate::todo_category::CategoryStore;
 use crate::transcripts::TranscriptStore;
+use dozer_core::sync::LockRecover;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,7 +42,7 @@ impl Drop for InFlightGuard {
 }
 
 pub fn try_enter(in_flight: &InFlight, id: i64) -> Option<InFlightGuard> {
-    let mut guard = in_flight.lock().expect("in_flight lock");
+    let mut guard = in_flight.lock_recover("in_flight lock");
     if !guard.insert(id) {
         return None;
     }
@@ -55,6 +56,7 @@ pub fn try_enter(in_flight: &InFlight, id: i64) -> Option<InFlightGuard> {
 /// 启动常驻轮询任务。返回的 `JoinHandle` 调用方通常不需要 `.await`
 /// (dozerd 进程存活期间一直跑,随进程退出而结束),但保留返回值供测试
 /// 场景需要时可以 `.abort()`。
+#[allow(clippy::too_many_arguments)] // 全是互不相同的存储句柄(注入面),没有同类型相邻参数可传错。
 pub fn spawn(
     todos: Arc<TodoStore>,
     categories: Arc<CategoryStore>,
@@ -78,6 +80,7 @@ pub fn spawn(
     )
 }
 
+#[allow(clippy::too_many_arguments)] // 同 `spawn`:互不相同的存储句柄 + 一个可选启动信号。
 pub fn spawn_after_ready(
     todos: Arc<TodoStore>,
     categories: Arc<CategoryStore>,
@@ -90,10 +93,10 @@ pub fn spawn_after_ready(
     startup: Option<tokio::sync::watch::Receiver<bool>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        if let Some(mut ready) = startup {
-            if !crate::daemon::wait_for_startup(&mut ready).await {
-                return;
-            }
+        if let Some(mut ready) = startup
+            && !crate::daemon::wait_for_startup(&mut ready).await
+        {
+            return;
         }
         let mut stop = executions.cancellation();
         let mut ticker = tokio::time::interval(POLL_INTERVAL);
@@ -131,6 +134,7 @@ pub fn spawn_after_ready(
 }
 
 /// 单次扫描,拆成独立函数供测试直接调用(不需要真的等 30 秒)。
+#[allow(clippy::too_many_arguments)] // 同 `spawn`:互不相同的存储句柄,参数顺序写错会被类型挡住。
 pub async fn tick_once(
     todos: &TodoStore,
     categories: &CategoryStore,

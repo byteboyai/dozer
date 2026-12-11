@@ -99,11 +99,9 @@ impl App {
                         break;
                     }
                 }
-                if !running {
-                    if let Ok((_, turns)) = client.get_todo_detail(id).await {
-                        let _ = proxy
-                            .send_event(Message::TodoDetailLoaded(project_id, id, nonce, turns));
-                    }
+                if !running && let Ok((_, turns)) = client.get_todo_detail(id).await {
+                    let _ =
+                        proxy.send_event(Message::TodoDetailLoaded(project_id, id, nonce, turns));
                 }
             }
         });

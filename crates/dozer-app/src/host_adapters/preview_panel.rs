@@ -206,24 +206,44 @@ impl PanelDisplay<Message> for App {
     fn collapse_button<'a>(&self, panel: ViewerPanel) -> Element<'a, Message> {
         let locale = self.locale.active_locale();
         match panel {
-            ViewerPanel::Project => self.list_collapse_button(
-                PanelKind::Project,
-                self.list_collapsed(PanelKind::Project),
-                HoverId::list_collapse(PanelKind::Project),
-                crate::i18n::host_text("panel.collapse_list", "Collapse list", locale),
-                crate::i18n::host_text("panel.expand_list", "Expand list", locale),
-                Message::TogglePanelListCollapse(PanelKind::Project),
-                move |hovered| Message::Hover(HoverId::list_collapse(PanelKind::Project), hovered),
-            ),
-            _ => self.list_collapse_button(
-                PanelKind::Files,
-                self.files_tree_collapsed(),
-                HoverId::list_collapse(PanelKind::Files),
-                crate::i18n::host_text("files.collapse_tree", "Collapse file tree", locale),
-                crate::i18n::host_text("files.expand_tree", "Expand file tree", locale),
-                Message::ToggleFileTreeCollapse,
-                move |hovered| Message::Hover(HoverId::list_collapse(PanelKind::Files), hovered),
-            ),
+            ViewerPanel::Project => self.list_collapse_button(crate::panel_host::CollapseButton {
+                kind: PanelKind::Project,
+                collapsed: self.list_collapsed(PanelKind::Project),
+                hover_id: HoverId::list_collapse(PanelKind::Project),
+                tooltip_collapse: crate::i18n::host_text(
+                    "panel.collapse_list",
+                    "Collapse list",
+                    locale,
+                )
+                .into(),
+                tooltip_expand: crate::i18n::host_text("panel.expand_list", "Expand list", locale)
+                    .into(),
+                on_select: Message::TogglePanelListCollapse(PanelKind::Project),
+                on_hover: move |hovered| {
+                    Message::Hover(HoverId::list_collapse(PanelKind::Project), hovered)
+                },
+            }),
+            _ => self.list_collapse_button(crate::panel_host::CollapseButton {
+                kind: PanelKind::Files,
+                collapsed: self.files_tree_collapsed(),
+                hover_id: HoverId::list_collapse(PanelKind::Files),
+                tooltip_collapse: crate::i18n::host_text(
+                    "files.collapse_tree",
+                    "Collapse file tree",
+                    locale,
+                )
+                .into(),
+                tooltip_expand: crate::i18n::host_text(
+                    "files.expand_tree",
+                    "Expand file tree",
+                    locale,
+                )
+                .into(),
+                on_select: Message::ToggleFileTreeCollapse,
+                on_hover: move |hovered| {
+                    Message::Hover(HoverId::list_collapse(PanelKind::Files), hovered)
+                },
+            }),
         }
     }
 

@@ -1,6 +1,7 @@
 //! Global domain seeds and project-scoped browser history in the application database.
 use crate::bookmarks::BookmarkStore;
 use anyhow::{Result, bail};
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, params};
 
 pub(crate) fn initialize(conn: &Connection) -> Result<()> {
@@ -71,7 +72,7 @@ pub(crate) fn initialize(conn: &Connection) -> Result<()> {
 
 impl BookmarkStore {
     pub fn list_browser_domains(&self) -> Result<Vec<String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("browser_data.db");
         let mut stmt = conn.prepare(
             "SELECT domain FROM browser_common_domains ORDER BY position, domain LIMIT 500",
         )?;
@@ -83,7 +84,7 @@ impl BookmarkStore {
     }
 
     pub fn list_browser_history(&self, project_id: i64) -> Result<Vec<String>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("browser_data.db");
         let mut stmt = conn.prepare("SELECT url FROM browser_history WHERE project_id = ?1 ORDER BY visited_ms DESC, rowid DESC LIMIT 500")?;
         let rows = stmt.query_map([project_id], |r| r.get::<_, String>(0))?;
         Ok(dozer_services::query_budget::collect(
@@ -105,7 +106,7 @@ impl BookmarkStore {
         {
             bail!("Invalid browser history URL");
         }
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("browser_data.db");
         // Explicitly validate because older connections may not enable foreign keys.
         if !conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",

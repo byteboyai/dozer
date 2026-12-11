@@ -9,7 +9,6 @@
 
 // 恢复逻辑已就绪,接入 `PreviewTab` 脏休眠(Phase C 后续步骤)前部分 API
 // 暂未被非测试代码调用;显式允许。
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 

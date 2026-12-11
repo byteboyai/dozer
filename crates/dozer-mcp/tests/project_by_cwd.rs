@@ -1,4 +1,4 @@
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
 use dozer_mcp::server::{AddTodoParams, DozerMcpServer, NoParams};
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -82,15 +82,15 @@ async fn start_daemon() -> (std::path::PathBuf, CleanupGuard) {
 
 async fn session_in_project(sock: &std::path::Path, project_id: i64, cwd: &str) -> String {
     Client::new(sock.to_path_buf())
-        .create(
-            "测试",
-            "/bin/sh",
-            &["-c".into(), "cat".into()],
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "cat".into()],
             cwd,
-            80,
-            24,
+            cols: 80,
+            rows: 24,
             project_id,
-        )
+        })
         .await
         .unwrap()
         .id

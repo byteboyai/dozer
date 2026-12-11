@@ -35,8 +35,6 @@ pub(crate) const CODEHEALTH_SURFACE_SLOT: u32 = crate::app::CODEHEALTH_CONTENT_I
 /// 代码健康度内容侧 webview 的 Surface 管理器。
 pub(crate) struct CodeHealthSurface {
     inner: SingleSlotSurface<CodeHealthStamped>,
-    /// envelope 的单调 `revision`(从 1 起)。由脚本构造闭包读取并自增。
-    revision: Arc<AtomicU64>,
 }
 
 impl Default for CodeHealthSurface {
@@ -59,7 +57,7 @@ impl CodeHealthSurface {
                 crate::preview::dispatch_script(&encode_codehealth_push(rev, Some(locale), payload))
             })
         });
-        Self { inner, revision }
+        Self { inner }
     }
 
     /// 当前代数的稳定身份(IPC / ready 归属校验用)。
@@ -100,12 +98,6 @@ impl CodeHealthSurface {
     /// 当前是否已握手就绪(加载超时判定的起点参考)。
     pub(crate) fn is_ready(&self) -> bool {
         self.inner.is_ready()
-    }
-
-    /// 当前已发出的最大 revision(测试 / 诊断用)。
-    #[cfg(test)]
-    pub(crate) fn revision(&self) -> u64 {
-        self.revision.load(Ordering::Relaxed)
     }
 
     /// 校验指定身份的归属(测试断言旧代数被拒用)。
@@ -218,6 +210,5 @@ mod tests {
             second.contains(r#"revision\":2"#),
             "revision 跨重建继续递增: {second}"
         );
-        assert_eq!(s.revision(), 2);
     }
 }

@@ -13,7 +13,7 @@ use iced_widget::core::Element;
 // (todo 起,Digger 与以后的共享面板库共用);这里重新导出,面板和 `App` 的 `crate::panel_host::…` 路径不变。
 pub(crate) use dozer_panel_host::{
     ActivationCtx, HostOutbox, HostRequest, PanelCommand, PanelIo, RequestTokenWrapExt,
-    RequestTrackers, project_of, scope_of,
+    RequestTrackers, project_of,
 };
 
 /// 面板内一个可悬停元素的**槽位**——词汇通用,不含任何面板名(规格 E2:宿主公开类型里不出现业务类型)。
@@ -23,6 +23,18 @@ pub(crate) use dozer_panel_host::{
 /// 这里只重导出,产品侧不再各留一份。
 pub use bytehost_desktop::HoverSlot;
 
+/// 列表折叠/展开按钮的渲染素材。两个 tooltip 是相邻同类型字符串,位置参数
+/// 传反了编译器看不出来,故具名。
+pub struct CollapseButton<'a, M, H> {
+    pub kind: PanelKind,
+    pub collapsed: bool,
+    pub hover_id: HoverId,
+    pub tooltip_collapse: std::borrow::Cow<'a, str>,
+    pub tooltip_expand: std::borrow::Cow<'a, str>,
+    pub on_select: M,
+    pub on_hover: H,
+}
+
 pub trait PanelHost {
     /// 某个按钮/页签的悬停动画进度 0.0..=1.0。
     fn hover_progress(&self, id: HoverId) -> f32;
@@ -31,17 +43,12 @@ pub trait PanelHost {
     /// 两栏面板的列表列当前是否收起。
     fn list_collapsed(&self, kind: PanelKind) -> bool;
     /// 列表列的折叠/展开按钮(图标随面板所在栏位镜像)。
-    #[allow(clippy::too_many_arguments)]
-    fn list_collapse_button<'a, M: Clone + 'a>(
+    fn list_collapse_button<'a, M: Clone + 'a, H>(
         &self,
-        kind: PanelKind,
-        collapsed: bool,
-        hover_id: HoverId,
-        tooltip_collapse: impl Into<std::borrow::Cow<'a, str>>,
-        tooltip_expand: impl Into<std::borrow::Cow<'a, str>>,
-        on_select: M,
-        on_hover: impl Fn(bool) -> M + 'a,
-    ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer>;
+        button: CollapseButton<'a, M, H>,
+    ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer>
+    where
+        H: Fn(bool) -> M + 'a;
     /// 窗口逻辑尺寸 `(宽, 高)`。
     fn window_size(&self) -> (f32, f32);
     /// 最近一次光标位置 `(x, y)`(窗口坐标)。
@@ -70,26 +77,14 @@ impl PanelHost for App {
         self.locale.active_locale()
     }
 
-    fn list_collapse_button<'a, M: Clone + 'a>(
+    fn list_collapse_button<'a, M: Clone + 'a, H>(
         &self,
-        kind: PanelKind,
-        collapsed: bool,
-        hover_id: HoverId,
-        tooltip_collapse: impl Into<std::borrow::Cow<'a, str>>,
-        tooltip_expand: impl Into<std::borrow::Cow<'a, str>>,
-        on_select: M,
-        on_hover: impl Fn(bool) -> M + 'a,
-    ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
-        App::list_collapse_button(
-            self,
-            kind,
-            collapsed,
-            hover_id,
-            tooltip_collapse,
-            tooltip_expand,
-            on_select,
-            on_hover,
-        )
+        button: CollapseButton<'a, M, H>,
+    ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer>
+    where
+        H: Fn(bool) -> M + 'a,
+    {
+        App::list_collapse_button(self, button)
     }
 
     fn window_size(&self) -> (f32, f32) {
@@ -166,16 +161,13 @@ mod tests {
         fn list_collapsed(&self, _kind: PanelKind) -> bool {
             false
         }
-        fn list_collapse_button<'a, M: Clone + 'a>(
+        fn list_collapse_button<'a, M: Clone + 'a, H>(
             &self,
-            _kind: PanelKind,
-            _collapsed: bool,
-            _hover_id: HoverId,
-            _tooltip_collapse: impl Into<std::borrow::Cow<'a, str>>,
-            _tooltip_expand: impl Into<std::borrow::Cow<'a, str>>,
-            _on_select: M,
-            _on_hover: impl Fn(bool) -> M + 'a,
-        ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
+            _button: CollapseButton<'a, M, H>,
+        ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer>
+        where
+            H: Fn(bool) -> M + 'a,
+        {
             self.collapse_buttons_asked
                 .set(self.collapse_buttons_asked.get() + 1);
             iced_widget::Space::new().into()

@@ -10,7 +10,6 @@
 
 // 安全启动已接入 runtime/restore;失败计数的 UI 降级入口(Task 7 后续)接入
 // 前部分 API 暂未被非测试代码调用,显式允许。
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 

@@ -40,7 +40,6 @@ pub fn load(config_dir: &Path) -> ExternalAppsConfig {
     load_from(&config_dir.join(CONFIG_FILE))
 }
 
-#[allow(dead_code)] // 本期无管理 UI,`save` 暂无调用方;保留给下一期。
 pub fn save(config_dir: &Path, config: &ExternalAppsConfig) -> io::Result<()> {
     save_to(&config_dir.join(CONFIG_FILE), config)
 }

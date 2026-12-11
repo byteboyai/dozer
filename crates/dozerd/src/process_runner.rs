@@ -243,15 +243,16 @@ async fn run_with_limiter(
         (write, out, err)
     };
 
+    /// 三个并发子任务的返回值:(写 stdin 结果, stdout 捕获, stderr 捕获)。
+    type PumpOutput = (
+        Result<(), String>,
+        (Captured, Option<String>),
+        (Captured, Option<String>),
+    );
+
     enum Step {
         Waited(Result<ExitStatus, std::io::Error>),
-        Pumped(
-            (
-                Result<(), String>,
-                (Captured, Option<String>),
-                (Captured, Option<String>),
-            ),
-        ),
+        Pumped(PumpOutput),
         Timeout,
         Cancelled,
     }

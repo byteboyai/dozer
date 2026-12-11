@@ -59,7 +59,6 @@ impl FakeBookmark {
         self
     }
     /// add 与 remove 共用。
-    #[allow(dead_code)]
     pub(crate) fn with_write_error(self, kind: ServiceErrorKind, message: &str) -> Self {
         self.state.lock().unwrap().write_error = Some(ServiceError::new(kind, message));
         self

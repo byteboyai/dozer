@@ -3,6 +3,7 @@
 
 use anyhow::{Context, Result};
 use dozer_core::protocol::{AgentKind, SessionSummaryPayload, SummaryStatus};
+use dozer_core::sync::LockRecover;
 use rusqlite::Connection;
 use std::collections::HashMap;
 use std::path::Path;
@@ -119,7 +120,7 @@ impl SessionSummaryStore {
     }
 
     pub fn record(&self, payload: &SessionSummaryPayload) -> Result<()> {
-        self.conn.lock().expect("db lock").execute(
+        self.conn.lock_recover("session_summary.db").execute(
             "INSERT INTO session_summaries
              (session_id, agent_kind, conversation_id, title, summary, status, created_ts_ms, task_id)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
@@ -146,7 +147,7 @@ impl SessionSummaryStore {
     }
 
     pub fn get(&self, session_id: &str) -> Result<Option<SessionSummaryPayload>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("session_summary.db");
         let mut stmt = conn.prepare(
             "SELECT session_id, agent_kind, conversation_id, title, summary, status, created_ts_ms, task_id
              FROM session_summaries WHERE session_id = ?1",
@@ -191,7 +192,7 @@ impl SessionSummaryStore {
             "SELECT session_id, agent_kind, conversation_id, title, summary, status, created_ts_ms, task_id
              FROM session_summaries WHERE conversation_id IN ({placeholders})"
         );
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("session_summary.db");
         let mut stmt = conn.prepare(&sql)?;
         let mut rows = stmt.query(rusqlite::params_from_iter(conversation_ids))?;
         let mut out = HashMap::new();

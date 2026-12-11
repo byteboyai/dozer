@@ -32,7 +32,7 @@ fn send_payload(root: &Path, target: &Path, is_dir: bool) -> (String, bool) {
 /// 的处理方式)。`project_id` 由内核路由时已经解析出正确值传入。
 /// 参数天然异质(状态/消息/句柄/回调/配置/locale),无相邻同型易错位,
 /// 保持位置参数、不加具名字段结构体(见 `database/update.rs` 同款处理)。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 面板/宿主两份状态 + 消息 + 项目 id + 运行时 + emit + 配置 + 能力 + locale,异质参数。
 pub fn update(
     ws_state: &mut WorkspaceState,
     app_state: &mut AppState,

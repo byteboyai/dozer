@@ -1,6 +1,7 @@
 use crate::ring::{RingBuffer, SCROLLBACK_CAP};
 use anyhow::{Context, Result};
 use dozer_core::protocol::{AgentKind, AgentState, SessionInfo};
+use dozer_core::sync::LockRecover;
 use portable_pty::{Child, CommandBuilder, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -163,6 +164,9 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// 等 reader 把 PTY 尾部输出写进 ring。调用方是独立 waiter 线程(不是 tokio
+/// worker,也不是 UI 线程),而 reader 只置一个 `AtomicBool`,没有可等待的
+/// 通道——所以这里轮询,预算由调用方给(默认 1s),超时后如实标记 `truncated`。
 fn wait_for_output_drain(drained: &AtomicBool, budget: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + budget;
     while !drained.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
@@ -194,7 +198,7 @@ fn finish_output_with_budget(
         dozer_core::log_warn!(LOG, "PTY 输出排空超时，关闭终端流，尾部输出可能不完整");
     }
     // 与 append/attach_snapshot 共用锁，完成状态不会领先于快照水位。
-    let mut output = buffer.lock().expect("ring lock");
+    let mut output = buffer.lock_recover("ring lock");
     output.truncated = truncated;
     output.finish(code, tx);
 }
@@ -342,6 +346,9 @@ impl Session {
                                             };
                                             unsafe { libc::poll(&mut descriptor, 1, 100) };
                                         }
+                                        // unix 上用 `poll` 等可写(见上),这条只在
+                                        // 非 unix 兜底;本线程是专用 PTY 写线程,不是
+                                        // tokio worker,阻塞 10ms 只影响本会话写入。
                                         #[cfg(not(unix))]
                                         std::thread::sleep(std::time::Duration::from_millis(10));
                                     }
@@ -427,7 +434,7 @@ impl Session {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             let data = chunk[..n].to_vec();
-                            buffer.lock().expect("ring lock").append(data, &tx);
+                            buffer.lock_recover("ring lock").append(data, &tx);
                         }
                     }
                 }
@@ -452,7 +459,7 @@ impl Session {
                 let _handle = RuntimeHandle(runtime_handles);
                 loop {
                     let status = {
-                        let mut child = child.lock().expect("child lock");
+                        let mut child = child.lock_recover("child lock");
                         match child.as_mut() {
                             Some(child) => child.try_wait(),
                             None => break,
@@ -462,11 +469,11 @@ impl Session {
                         Ok(Some(status)) => {
                             let code = i32::try_from(status.exit_code()).ok();
                             alive.store(false, Ordering::SeqCst);
-                            child.lock().expect("child lock").take();
-                            input_tx.lock().expect("input lock").take();
-                            *exit_code.lock().expect("exit lock") = Some(code);
+                            child.lock_recover("child lock").take();
+                            input_tx.lock_recover("input lock").take();
+                            *exit_code.lock_recover("exit lock") = Some(code);
                             lifecycle.send_replace(Some(code));
-                            *exited_ms.lock().expect("exit time lock") = Some(now_ms());
+                            *exited_ms.lock_recover("exit time lock") = Some(now_ms());
                             alive.store(false, Ordering::SeqCst);
                             // 先记录退出状态,再给读线程最多 1s 排空 PTY;避免
                             // Exited 早于最后一段 Output 送达订阅者。
@@ -474,15 +481,18 @@ impl Session {
                             stop_reader.store(true, Ordering::SeqCst);
                             break;
                         }
+                        // 专用 waiter 线程(非 tokio worker):`try_wait` 没有阻塞
+                        // 版本能同时观察 `child.take()`(kill 路径),故 20ms 轮询;
+                        // 进程真正退出后立刻 break,不会一直转。
                         Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
                         Err(error) => {
                             dozer_core::log_warn!(LOG, error = %error, "等待子进程退出失败");
                             alive.store(false, Ordering::SeqCst);
-                            child.lock().expect("child lock").take();
-                            input_tx.lock().expect("input lock").take();
-                            *exit_code.lock().expect("exit lock") = Some(None);
+                            child.lock_recover("child lock").take();
+                            input_tx.lock_recover("input lock").take();
+                            *exit_code.lock_recover("exit lock") = Some(None);
                             lifecycle.send_replace(Some(None));
-                            *exited_ms.lock().expect("exit time lock") = Some(now_ms());
+                            *exited_ms.lock_recover("exit time lock") = Some(now_ms());
                             alive.store(false, Ordering::SeqCst);
                             finish_output(&buffer, &output_drained, &tx, None);
                             stop_reader.store(true, Ordering::SeqCst);
@@ -520,7 +530,7 @@ impl Session {
     }
 
     pub fn info(&self) -> SessionInfo {
-        let metadata = self.agent_metadata.lock().expect("agent metadata");
+        let metadata = self.agent_metadata.lock_recover("agent metadata");
         SessionInfo {
             id: self.id.clone(),
             name: self.spec.name.clone(),
@@ -537,7 +547,7 @@ impl Session {
 
     /// 记下会话的 transcript 路径（hook data 携带；覆盖旧值）。
     pub fn set_transcript_path(&self, path: &str) {
-        let mut metadata = self.agent_metadata.lock().expect("agent metadata");
+        let mut metadata = self.agent_metadata.lock_recover("agent metadata");
         if metadata.transcript_path.as_deref() != Some(path) {
             metadata.transcript_path = Some(path.into());
             metadata.revision += 1;
@@ -551,7 +561,7 @@ impl Session {
     /// 当前值本身就是 Unknown（首次坐实），或新值是另一个已知 agent（同一
     /// tab 里先跑 Claude 后来改跑 CodeBuddy 这种真实换 agent），才会覆盖。
     pub fn set_agent(&self, agent: AgentKind) {
-        let mut metadata = self.agent_metadata.lock().expect("agent metadata");
+        let mut metadata = self.agent_metadata.lock_recover("agent metadata");
         if (agent != AgentKind::Unknown || metadata.agent == AgentKind::Unknown)
             && agent != metadata.agent
         {
@@ -563,7 +573,7 @@ impl Session {
     /// hook 事件驱动的状态更新：记最新态 + 广播给本会话订阅者。
     pub fn set_agent_state(&self, state: AgentState, event: &str, ts_ms: u64) {
         let (agent, transcript_path) = {
-            let mut metadata = self.agent_metadata.lock().expect("agent metadata");
+            let mut metadata = self.agent_metadata.lock_recover("agent metadata");
             metadata.state = state;
             metadata.revision += 1;
             (metadata.agent, metadata.transcript_path.clone())
@@ -604,7 +614,7 @@ impl Session {
     }
 
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
-        let queue = self.input_tx.lock().expect("input lock");
+        let queue = self.input_tx.lock_recover("input lock");
         let tx = queue
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("会话已经退出"))?;
@@ -631,7 +641,7 @@ impl Session {
         if self.exit_status().is_some() {
             return Ok(());
         }
-        let mut child = self.child.lock().expect("child lock");
+        let mut child = self.child.lock_recover("child lock");
         let Some(child) = child.as_mut() else {
             return Ok(());
         };
@@ -645,7 +655,7 @@ impl Session {
     /// `Some(code)` 表示进程已退出；`code` 为 `None` 表示拿不到退出码。
     /// 独立于 PTY EOF；不能据此结束终端流，Attach 使用 `attach_snapshot`。
     pub fn exit_status(&self) -> Option<Option<i32>> {
-        *self.exit_code.lock().expect("exit lock")
+        *self.exit_code.lock_recover("exit lock")
     }
 
     pub async fn wait_for_exit(&self) -> Option<i32> {
@@ -661,7 +671,7 @@ impl Session {
     }
 
     pub(crate) fn retention_pinned(&self) -> bool {
-        let output_open = self.buffer.lock().expect("ring lock").exit_status.is_none();
+        let output_open = self.buffer.lock_recover("ring lock").exit_status.is_none();
         output_open
             || (self
                 .agent_metadata
@@ -687,8 +697,8 @@ impl Session {
         output_exit: Option<Option<i32>>,
     ) -> dozer_core::protocol::TerminalState {
         let info = self.info();
-        let output_truncated = self.buffer.lock().expect("ring lock").truncated;
-        let metadata = self.agent_metadata.lock().expect("agent metadata");
+        let output_truncated = self.buffer.lock_recover("ring lock").truncated;
+        let metadata = self.agent_metadata.lock_recover("agent metadata");
         dozer_core::protocol::TerminalState {
             lifecycle_revision: if info.alive { 1 } else { 2 },
             agent_revision: metadata.revision,
@@ -703,11 +713,11 @@ impl Session {
     }
 
     pub fn exited_ms(&self) -> Option<u64> {
-        *self.exited_ms.lock().expect("exit time lock")
+        *self.exited_ms.lock_recover("exit time lock")
     }
 
     pub fn history_len(&self) -> usize {
-        self.buffer.lock().expect("ring lock").ring.buffered_len()
+        self.buffer.lock_recover("ring lock").ring.buffered_len()
     }
 
     pub fn history_evicted(&self) -> bool {
@@ -717,12 +727,12 @@ impl Session {
     /// 只丢正文,保留会话元信息与 `next_offset` 坐标。只对已退出且无活动
     /// 订阅的会话调用(registry 负责判定)。
     pub fn evict_history(&self) {
-        self.buffer.lock().expect("ring lock").ring.clear();
+        self.buffer.lock_recover("ring lock").ring.clear();
         self.history_evicted.store(true, Ordering::SeqCst);
     }
 
     pub fn snapshot(&self) -> (Vec<u8>, u64) {
-        self.buffer.lock().expect("ring lock").ring.snapshot()
+        self.buffer.lock_recover("ring lock").ring.snapshot()
     }
 
     pub(crate) fn attach_snapshot(&self, from_offset: u64) -> AttachSnapshot {
@@ -742,7 +752,7 @@ impl Session {
 
     /// 单次加锁同时取数据与 next_offset，避免双锁间隙丢字节
     pub fn read_from_with_next(&self, offset: u64) -> Option<(Vec<u8>, u64)> {
-        let buf = self.buffer.lock().expect("ring lock");
+        let buf = self.buffer.lock_recover("ring lock");
         buf.ring
             .read_from(offset)
             .map(|d| (d, buf.ring.total_written()))

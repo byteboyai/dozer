@@ -1,4 +1,4 @@
-use dozer_client::Client;
+use dozer_client::{Client, PreciseEditRequest};
 use dozer_core::protocol::MutationOutcome;
 use std::sync::Arc;
 
@@ -139,26 +139,36 @@ async fn history_lists_newest_first_filters_and_reports_new_end() {
     let client = Client::new(sock);
 
     let o1 = client
-        .apply_precise_edit(
-            project.id, "a.txt", 2, 1, 2, 4, "two", "2\n2b", "改 two", "claude", "s1",
-        )
+        .apply_precise_edit(&PreciseEditRequest {
+            project_id: project.id,
+            path: "a.txt",
+            start_line: 2,
+            start_col: 1,
+            end_line: 2,
+            end_col: 4,
+            expected_text: "two",
+            new_text: "2\n2b",
+            summary: "改 two",
+            actor: "claude",
+            session_id: "s1",
+        })
         .await
         .unwrap();
     assert!(matches!(o1, MutationOutcome::Applied { .. }));
     let o2 = client
-        .apply_precise_edit(
-            project.id,
-            "sub/b.txt",
-            1,
-            1,
-            1,
-            6,
-            "alpha",
-            "ALPHA",
-            "大写",
-            "codex",
-            "s2",
-        )
+        .apply_precise_edit(&PreciseEditRequest {
+            project_id: project.id,
+            path: "sub/b.txt",
+            start_line: 1,
+            start_col: 1,
+            end_line: 1,
+            end_col: 6,
+            expected_text: "alpha",
+            new_text: "ALPHA",
+            summary: "大写",
+            actor: "codex",
+            session_id: "s2",
+        })
         .await
         .unwrap();
     assert!(matches!(o2, MutationOutcome::Applied { .. }));

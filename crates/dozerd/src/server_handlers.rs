@@ -11,7 +11,7 @@ pub(crate) fn supports(request: &Request) -> bool {
     matches!(
         request,
         Request::OpenProject { .. }
-            | Request::ListProjects { .. }
+            | Request::ListProjects
             | Request::RenameProject { .. }
             | Request::AddBookmark { .. }
             | Request::RemoveBookmark { .. }
@@ -19,7 +19,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::ListBrowserDomains
             | Request::ListBrowserHistory { .. }
             | Request::RecordBrowserVisit { .. }
-            | Request::GetLocale { .. }
+            | Request::GetLocale
             | Request::SetLocale { .. }
             | Request::SaveCodeHealthReport { .. }
             | Request::GetCodeHealthReport { .. }

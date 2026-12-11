@@ -28,9 +28,20 @@ impl SessionService for Client {
             agent,
         } = spec;
         Box::pin(async move {
-            self.create_for_agent(&name, &command, &args, &cwd, cols, rows, project_id, agent)
-                .await
-                .map_err(into_service_error)
+            self.create_for_agent(
+                &NewSession {
+                    name: &name,
+                    command: &command,
+                    args: &args,
+                    cwd: &cwd,
+                    cols,
+                    rows,
+                    project_id,
+                },
+                agent,
+            )
+            .await
+            .map_err(into_service_error)
         })
     }
 
@@ -193,7 +204,7 @@ mod frame_tests {
 
     #[tokio::test]
     async fn read_frame_rejects_oversized_input_without_newline() {
-        let bytes = vec![b'x'; 64];
+        let bytes = [b'x'; 64];
         let mut reader = FrameReader::new(BufReader::new(&bytes[..]));
         let err = reader.next_frame(16).await.unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
@@ -1062,17 +1073,19 @@ impl EditHistoryService for Client {
             } = edit;
             Client::apply_precise_edit(
                 self,
-                project_id,
-                &path,
-                start_line,
-                start_col,
-                end_line,
-                end_col,
-                &expected_text,
-                &new_text,
-                &summary,
-                &actor,
-                &session_id,
+                &PreciseEditRequest {
+                    project_id,
+                    path: &path,
+                    start_line,
+                    start_col,
+                    end_line,
+                    end_col,
+                    expected_text: &expected_text,
+                    new_text: &new_text,
+                    summary: &summary,
+                    actor: &actor,
+                    session_id: &session_id,
+                },
             )
             .await
             .map_err(into_service_error)

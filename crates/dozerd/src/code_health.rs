@@ -6,6 +6,7 @@
 
 use anyhow::{Context, Result};
 use dozer_core::protocol::CodeHealthReportInfo;
+use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, OptionalExtension};
 use std::path::Path;
 use std::sync::Mutex;
@@ -65,7 +66,7 @@ impl CodeHealthStore {
 
     /// 事务内插入快照、更新最新报告行、删除该项目第 31 份及更旧快照。
     pub fn save(&self, project_id: i64, info: &CodeHealthReportInfo) -> Result<()> {
-        let mut conn = self.conn.lock().expect("db lock");
+        let mut conn = self.conn.lock_recover("code_health.db");
         let tx = conn.transaction().context("开事务")?;
         let ts = now_ms() as i64;
 
@@ -133,7 +134,7 @@ impl CodeHealthStore {
 
     /// 读取最新一份报告（从快照表取，schema/git 元数据齐全）。
     pub fn get(&self, project_id: i64) -> Result<Option<CodeHealthReportInfo>> {
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("code_health.db");
         let snapshot = conn
             .query_row(
                 "SELECT total_loc, total_functions, critical_functions, overall_tier,
@@ -180,7 +181,7 @@ impl CodeHealthStore {
     /// `MAX_SNAPSHOTS`。
     pub fn list(&self, project_id: i64, limit: u32) -> Result<Vec<CodeHealthReportInfo>> {
         let limit = (limit as i64).clamp(1, MAX_SNAPSHOTS);
-        let conn = self.conn.lock().expect("db lock");
+        let conn = self.conn.lock_recover("code_health.db");
         let mut stmt = conn
             .prepare(
                 "SELECT total_loc, total_functions, critical_functions, overall_tier,

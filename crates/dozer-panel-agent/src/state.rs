@@ -154,6 +154,14 @@ impl Default for AgentPanelState {
     }
 }
 
+impl Drop for AgentPanelState {
+    fn drop(&mut self) {
+        for tab in &self.tabs {
+            tab.forwarder.abort();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,13 +245,5 @@ mod tests {
         state.adopt_restored(Vec::new(), &tokio::runtime::Handle::current(), |_| {});
         assert!(state.tabs.is_empty());
         assert_eq!(state.next_tab_id, 0);
-    }
-}
-
-impl Drop for AgentPanelState {
-    fn drop(&mut self) {
-        for tab in &self.tabs {
-            tab.forwarder.abort();
-        }
     }
 }

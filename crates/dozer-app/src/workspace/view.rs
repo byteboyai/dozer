@@ -17,14 +17,6 @@ use super::*;
 
 pub(crate) use dozer_panel_agent::card::CardCtx;
 
-/// 会话详情"加载更多"按钮(2026-08-27):居中的 `<summary>` 样式的图标按钮,
-/// hover 金边提示,点击追加下一页回合。`after_turn_index` 用 `entries.len()`
-/// 当锚点——`ReviewEntry` 不携带原始 turn index,详情页按整段摊平加载,取
-/// 条数近似下一步起点即可(跳过首尾折叠带来的少量误差在可接受范围)。
-/// 对话面板 session 详情的首屏回合页大小(2026-08-27):列表分页
-/// (`extensions::conversations::CONVERSATION_PAGE_SIZE`,20)与详情页分页
-/// (这里,200)含义不同,不要混用。
-
 /// Agent 列表面板(右面板区"Agent"视图的列表侧):按 `AgentKind` 分组展示
 /// 当前项目的会话,组内保留 tab 打开顺序;点击一行 = `Message::SelectTab`
 /// 切焦点(同终端 tab 栏点击效果)。

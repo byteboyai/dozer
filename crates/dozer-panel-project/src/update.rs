@@ -18,7 +18,7 @@ use super::*;
 /// 处理全部消息——本模块不触碰终端会话域,没有需要内核拦截、`update` 里
 /// `unreachable!` 的消息(不像 Files);改名需要 daemon 往返,走
 /// `handle`/`emit`。
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // 面板状态 + 消息 + 项目 id/名字/路径 + 服务 + 运行时 + emit,异质参数。
 pub fn update(
     ws_state: &mut WorkspaceState,
     msg: Message,

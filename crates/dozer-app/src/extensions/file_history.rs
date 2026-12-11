@@ -24,8 +24,8 @@ pub struct FileHistoryEntry {
     /// commit message 首行。
     pub summary: String,
     /// 收集了作者名但当前弹窗列表未渲染(见 spec「架构」数据类型定义),
-    /// 保留在接口里供后续列表项展示作者,故 `#[allow(dead_code)]`。
-    #[allow(dead_code)]
+    /// 保留在接口里供后续列表项展示作者。
+    #[allow(dead_code)] // 保留原因:spec 定义的数据字段,列表项展示作者时启用。
     pub author: Option<String>,
     /// author time,Unix 秒。
     pub time: i64,
@@ -33,14 +33,6 @@ pub struct FileHistoryEntry {
 
 #[derive(Debug, Clone)]
 pub struct FileHistorySnapshot {
-    /// 目标字段:当前 view 只消费 `entries`,这两个字段留作后续"快照是否
-    /// 仍对应当前目标"的核对接口,故 `#[allow(dead_code)]`。
-    #[allow(dead_code)]
-    pub repo_path: PathBuf,
-    /// 仓库相对路径,git 查询与磁盘读写都用它(`repo_path.join(file_path)`
-    /// 拼出实际路径)。
-    #[allow(dead_code)]
-    pub file_path: PathBuf,
     pub entries: Vec<FileHistoryEntry>,
 }
 
@@ -57,9 +49,8 @@ const MAX_PATCH_CHARS: usize = 20_000;
 #[derive(Debug, Clone)]
 pub struct FileHistoryTarget {
     /// 当前 `SnapshotLoaded` 只按 `repo_path`/`file_path` 核对目标(见 spec
-    /// 「错误处理」),`project_id` 留在接口里供后续按项目核对,故
-    /// `#[allow(dead_code)]`。
-    #[allow(dead_code)]
+    /// 「错误处理」),`project_id` 留在接口里供后续按项目核对。
+    #[allow(dead_code)] // 保留原因:目标核对接口的完备字段,按项目核对时启用。
     pub project_id: i64,
     pub repo_path: PathBuf,
     /// 仓库相对路径,`build`/`diff_against_current`/`rollback_to` 都吃它。
@@ -118,8 +109,7 @@ impl State {
     }
 
     /// 目标只读访问器:作为 `State` 的公开接口被 plan 定义,当前 view/update
-    /// 内部直接读私有字段、尚未从外部调用,故 `#[allow(dead_code)]`。
-    #[allow(dead_code)]
+    /// 内部直接读私有字段。
     pub fn target(&self) -> Option<&FileHistoryTarget> {
         self.target.as_ref()
     }
@@ -437,11 +427,7 @@ pub fn build(
             time: unix_secs(c.time),
         })
         .collect();
-    Ok(FileHistorySnapshot {
-        repo_path: repo_path.to_path_buf(),
-        file_path: file_path.to_path_buf(),
-        entries,
-    })
+    Ok(FileHistorySnapshot { entries })
 }
 
 /// `SystemTime` → Unix 秒;早于 1970 的时间戳为负数。
@@ -975,11 +961,7 @@ mod tests {
     }
 
     fn snapshot_with(entries: Vec<FileHistoryEntry>) -> FileHistorySnapshot {
-        FileHistorySnapshot {
-            repo_path: target().repo_path,
-            file_path: target().file_path,
-            entries,
-        }
+        FileHistorySnapshot { entries }
     }
 
     fn fake_entry(oid: CommitId, summary: &str) -> FileHistoryEntry {
@@ -1110,7 +1092,6 @@ mod tests {
         let s = build(&project, Path::new("s.txt"), 10).unwrap();
         let summaries: Vec<_> = s.entries.iter().map(|e| e.summary.as_str()).collect();
         assert_eq!(summaries, vec!["change s", "add s"]);
-        assert_eq!(s.file_path, Path::new("s.txt"), "面板看到的仍是项目内路径");
 
         let root_file = build(&project, Path::new("a.txt"), 10).unwrap();
         assert!(

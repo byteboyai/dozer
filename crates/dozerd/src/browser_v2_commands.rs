@@ -7,6 +7,7 @@ use dozer_core::browser_use::now_ms;
 use dozer_core::browser_use::v2::{
     BrowserErrorV2, BrowserRequestV2, BrowserResultV2, ErrorClassV2, OperationStateV2,
 };
+use dozer_core::sync::LockRecover;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -75,7 +76,7 @@ impl BrowserV2Bus {
     pub fn enqueue(&self, request: BrowserRequestV2, project_id: i64) -> Result<Enqueue, String> {
         let id = request_id(&request);
         {
-            let state = self.state.lock().expect("browser v2 bus");
+            let state = self.state.lock_recover("browser v2 bus");
             if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == &id) {
                 return Ok(Enqueue::Completed(Box::new(result.clone())));
             }
@@ -83,7 +84,7 @@ impl BrowserV2Bus {
         request
             .validate(now_ms())
             .map_err(|error| error.to_string())?;
-        let mut state = self.state.lock().expect("browser v2 bus");
+        let mut state = self.state.lock_recover("browser v2 bus");
         if state.waiters.len() >= 32 {
             return Err("Browser v2 queue is full".into());
         }
@@ -105,7 +106,7 @@ impl BrowserV2Bus {
     /// GUI or a closed project into a prompt `project_unavailable` instead of
     /// waiting for the full request deadline.
     pub fn reap(&self, stale_after: Duration, min_age: Duration) -> usize {
-        let mut state = self.state.lock().expect("browser v2 bus");
+        let mut state = self.state.lock_recover("browser v2 bus");
         let now = Instant::now();
         // No poll from any GUI since the daemon started: the GUI may simply not
         // have reached its first poll yet.
@@ -172,7 +173,7 @@ impl BrowserV2Bus {
     /// away, so its effect is unknown: it is reported as
     /// `unknown_after_dispatch` and never redispatched.
     pub fn reap_active(&self, stale_after: Duration) -> usize {
-        let mut state = self.state.lock().expect("browser v2 bus");
+        let mut state = self.state.lock_recover("browser v2 bus");
         let now = Instant::now();
         let doomed: Vec<i64> = state
             .active
@@ -199,7 +200,7 @@ impl BrowserV2Bus {
     /// longer take or report. Legacy pollers (`None`) neither claim nor
     /// disturb a lease.
     pub fn take(&self, project_id: i64, gui_instance: Option<&str>) -> Vec<BrowserRequestV2> {
-        let mut state = self.state.lock().expect("browser v2 bus");
+        let mut state = self.state.lock_recover("browser v2 bus");
         if let Some(instance) = gui_instance {
             if state.retired.iter().any(|retired| retired == instance) {
                 return Vec::new();
@@ -236,7 +237,7 @@ impl BrowserV2Bus {
 
     pub fn report(&self, result: BrowserResultV2, gui_instance: Option<&str>) -> bool {
         let id: String = result.request_id.clone().into();
-        let mut state = self.state.lock().expect("browser v2 bus");
+        let mut state = self.state.lock_recover("browser v2 bus");
         if let Some(instance) = gui_instance {
             let replaced = state.retired.iter().any(|retired| retired == instance);
             let foreign = state
@@ -270,7 +271,7 @@ impl BrowserV2Bus {
 
     /// Query a terminal result or the running state of an in-flight request.
     pub fn query(&self, project_id: i64, id: &str) -> Option<BrowserResultV2> {
-        let state = self.state.lock().expect("browser v2 bus");
+        let state = self.state.lock_recover("browser v2 bus");
         if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == id) {
             return Some(result.clone());
         }
@@ -288,7 +289,7 @@ impl BrowserV2Bus {
 
     /// Cancel an in-flight request; completed requests return their cached result.
     pub fn cancel(&self, project_id: i64, id: &str) -> Option<BrowserResultV2> {
-        let mut state = self.state.lock().expect("browser v2 bus");
+        let mut state = self.state.lock_recover("browser v2 bus");
         if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == id) {
             return Some(result.clone());
         }
@@ -330,7 +331,7 @@ impl BrowserV2Bus {
 
     /// Drop a timed-out request. Returns whether it had been dispatched.
     pub fn forget(&self, id: &str) -> bool {
-        let mut state = self.state.lock().expect("browser v2 bus");
+        let mut state = self.state.lock_recover("browser v2 bus");
         let dispatched = state.active.values().any(|(active, _)| active == id);
         state.waiters.remove(id);
         state

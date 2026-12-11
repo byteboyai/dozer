@@ -213,9 +213,11 @@ mod tests {
 
     #[test]
     fn delete_confirm_spec_uses_source_name_and_targets_id() {
-        let mut ws_state = WorkspaceState::default();
-        ws_state.sources = vec![ds("abc", DriverKind::Postgres)];
-        ws_state.delete_confirm = Some("abc".into());
+        let ws_state = WorkspaceState {
+            sources: vec![ds("abc", DriverKind::Postgres)],
+            delete_confirm: Some("abc".into()),
+            ..Default::default()
+        };
         let spec = delete_confirm_spec(&ws_state, "abc", "en").expect("spec present");
         assert_eq!(spec.title, "Delete data source “test-abc”?");
         assert!(matches!(

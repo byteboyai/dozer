@@ -29,14 +29,18 @@ impl Duty {
     pub(crate) fn host_site(self) -> &'static str {
         match self {
             Duty::BuildActivationCtx => "app/update.rs:5484",
-            Duty::RouteLoaded => "app/update.rs:1673 (with_project)",
-            Duty::DropOtherProject => "app/update.rs:1673 (with_project 路由到别的 Workspace)",
+            Duty::RouteLoaded => "app/update/usage_ui.rs:11 (with_project)",
+            Duty::DropOtherProject => {
+                "app/update/usage_ui.rs:11 (with_project 路由到别的 Workspace)"
+            }
             Duty::InterceptCollapse => "host_adapters/usage_panel.rs:92",
             Duty::InterceptHover => "host_adapters/usage_panel.rs:88",
             Duty::FramePush => "app/app.rs:1281 take_usage_content_script",
             Duty::DowngradeReady => "app/app.rs:1291",
             Duty::SkipWhileLoading => "app/app.rs:1298",
-            Duty::ParseIpcAndMarkReady => "runtime.rs:746 + app/update.rs:265",
+            Duty::ParseIpcAndMarkReady => {
+                "runtime.rs:746 + app/update/preview_webview_events.rs:10"
+            }
             Duty::DrainToastOutbox => "app/update.rs:223 (drain_outboxes)",
         }
     }
@@ -251,6 +255,8 @@ mod tests {
     #[test]
     fn host_site_citations_point_at_the_code_they_name() {
         let update = include_str!("../app/update.rs");
+        let usage_routing = include_str!("../app/update/usage_ui.rs");
+        let webview_events = include_str!("../app/update/preview_webview_events.rs");
         let app = include_str!("../app/app.rs");
         let runtime = include_str!("../runtime.rs");
         let usage = include_str!("../host_adapters/usage_panel.rs");
@@ -296,6 +302,8 @@ mod tests {
             for (site, needle) in sites.iter().zip(needles.iter()) {
                 let (file, _line) = site.split_once(':').expect("host_site 形如 file:line");
                 let src = match file {
+                    "app/update/usage_ui.rs" => usage_routing,
+                    "app/update/preview_webview_events.rs" => webview_events,
                     "app/update.rs" => update,
                     "app/app.rs" => app,
                     "runtime.rs" => runtime,
@@ -325,15 +333,16 @@ mod tests {
                 at += found;
             }
         }
-        let update = include_str!("../app/update.rs");
+        let usage_routing = include_str!("../app/update/usage_ui.rs");
+        let webview_events = include_str!("../app/update/preview_webview_events.rs");
         in_order(
-            "update.rs 路由",
-            update,
+            "update/usage_ui.rs 路由",
+            usage_routing,
             &[
                 "msg @ (usage::Message::Loaded(project_id, ..)",
                 "| usage::Message::LoadFailed(project_id, ..)",
                 "self.with_project(project_id",
-                "Message::Usage(msg) =>",
+                "msg => {",
                 "self.with_focused_project",
             ],
         );
@@ -349,8 +358,8 @@ mod tests {
             ],
         );
         in_order(
-            "update.rs Ready 处理",
-            update,
+            "update/preview_webview_events.rs Ready 处理",
+            webview_events,
             &[
                 "Message::UsageContentWebviewEvent(event, surface)",
                 "self.usage_surface.accepts(surface)",

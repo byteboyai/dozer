@@ -126,10 +126,10 @@ pub fn visit_all_cancellable(
 ) -> DiscoveryReport {
     let mut report = DiscoveryReport::default();
     for agent in AgentKind::known() {
-        if let Some(root) = projects_root_in(agent, home) {
-            if !visit_tree(&root, agent, 0, &mut keep, &mut visit, &mut report) {
-                return report;
-            }
+        if let Some(root) = projects_root_in(agent, home)
+            && !visit_tree(&root, agent, 0, &mut keep, &mut visit, &mut report)
+        {
+            return report;
         }
     }
     visit_tree(

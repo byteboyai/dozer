@@ -102,7 +102,9 @@ use iced_winit::winit::event_loop::EventLoopProxy;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
@@ -1551,6 +1553,7 @@ impl Workspace {
     }
 
     /// `kind` 对应预览 tab 条的翻页窗口起点(`preview_tab_first` / `project_preview_tab_first`)。
+    #[cfg(test)]
     pub(crate) fn preview_tab_first_mut(&mut self, kind: PanelKind) -> &mut usize {
         match kind {
             PanelKind::Project => &mut self.project_preview_tab_first,

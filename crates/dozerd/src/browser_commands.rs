@@ -2,6 +2,7 @@
 use dozer_core::browser_use::{
     BrowserCommand, BrowserOutcome, command_timeout_ms, now_ms, validate,
 };
+use dozer_core::sync::LockRecover;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use tokio::sync::oneshot;
@@ -22,7 +23,7 @@ impl BrowserCommandBus {
         mut command: BrowserCommand,
     ) -> Result<oneshot::Receiver<BrowserOutcome>, String> {
         validate(command.tab_id, &command.action).map_err(str::to_owned)?;
-        let mut state = self.0.lock().expect("browser bus");
+        let mut state = self.0.lock_recover("browser bus");
         if state.waiters.len() >= 32 {
             return Err("Browser command queue is full".into());
         }
@@ -40,7 +41,7 @@ impl BrowserCommandBus {
 
     /// Serialize operations per project, including asynchronous DOM callbacks.
     pub fn take(&self, project_id: i64) -> Vec<BrowserCommand> {
-        let mut state = self.0.lock().expect("browser bus");
+        let mut state = self.0.lock_recover("browser bus");
         if state.active.contains_key(&project_id) {
             return Vec::new();
         }
@@ -58,7 +59,7 @@ impl BrowserCommandBus {
     }
 
     pub fn report(&self, outcome: BrowserOutcome) -> bool {
-        let mut state = self.0.lock().expect("browser bus");
+        let mut state = self.0.lock_recover("browser bus");
         if state.active.get(&outcome.project_id) != Some(&outcome.request_id) {
             return false;
         }
@@ -76,7 +77,7 @@ impl BrowserCommandBus {
     /// Return whether the request left the queue, so a timed-out write is
     /// reported as unknown_after_dispatch rather than safe-to-retry timeout.
     pub fn forget(&self, request_id: &str) -> bool {
-        let mut state = self.0.lock().expect("browser bus");
+        let mut state = self.0.lock_recover("browser bus");
         let dispatched = state.active.values().any(|id| id == request_id);
         state.waiters.remove(request_id);
         state.pending.retain(|c| c.request_id != request_id);
