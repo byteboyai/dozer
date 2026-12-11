@@ -1490,6 +1490,8 @@ impl CefBackend {
             if Instant::now() >= deadline {
                 break;
             }
+            // CEF 只在宿主主动泵消息循环(`self.poll()`)时推进,异步回调没有
+            // 可等待的通知源;这里是协作让出 10ms,整体受上面的 `deadline` 限住。
             std::thread::sleep(Duration::from_millis(10));
         }
         if let Some(runtime) = self.runtime.take() {
@@ -7461,6 +7463,8 @@ impl CefBackend {
                 return Err("timed out waiting for the browser".into());
             }
             self.poll();
+            // 同上:CEF 的 `clearBrowsingData` 结果只能靠泵消息循环收到,
+            // 5ms 让出 + 外层 `deadline` 兜底。
             std::thread::sleep(Duration::from_millis(5));
         }
     }
@@ -7612,6 +7616,8 @@ impl ClearHost for CefBackend {
                 dozer_core::log_error!(super::LOG, "CEF clear: targets did not close in time");
                 break;
             }
+            // 同上:`on_before_close` 由 CEF 消息循环派发,这里 10ms 让出,
+            // 上限是 `deadline`(超时会记 error,不会静默)。
             std::thread::sleep(Duration::from_millis(10));
         }
     }

@@ -164,6 +164,9 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+/// 等 reader 把 PTY 尾部输出写进 ring。调用方是独立 waiter 线程(不是 tokio
+/// worker,也不是 UI 线程),而 reader 只置一个 `AtomicBool`,没有可等待的
+/// 通道——所以这里轮询,预算由调用方给(默认 1s),超时后如实标记 `truncated`。
 fn wait_for_output_drain(drained: &AtomicBool, budget: std::time::Duration) -> bool {
     let deadline = std::time::Instant::now() + budget;
     while !drained.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
@@ -343,6 +346,9 @@ impl Session {
                                             };
                                             unsafe { libc::poll(&mut descriptor, 1, 100) };
                                         }
+                                        // unix 上用 `poll` 等可写(见上),这条只在
+                                        // 非 unix 兜底;本线程是专用 PTY 写线程,不是
+                                        // tokio worker,阻塞 10ms 只影响本会话写入。
                                         #[cfg(not(unix))]
                                         std::thread::sleep(std::time::Duration::from_millis(10));
                                     }
@@ -475,6 +481,9 @@ impl Session {
                             stop_reader.store(true, Ordering::SeqCst);
                             break;
                         }
+                        // 专用 waiter 线程(非 tokio worker):`try_wait` 没有阻塞
+                        // 版本能同时观察 `child.take()`(kill 路径),故 20ms 轮询;
+                        // 进程真正退出后立刻 break,不会一直转。
                         Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
                         Err(error) => {
                             dozer_core::log_warn!(LOG, error = %error, "等待子进程退出失败");
