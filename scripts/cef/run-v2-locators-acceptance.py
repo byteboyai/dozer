@@ -54,6 +54,8 @@ import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import _legacy_browser as legacy_browser  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_APP = (
     REPO.parent / "target/aarch64-apple-darwin/bundle/macos/Dozer AI Coder.app"
@@ -669,14 +671,10 @@ def main():
             return mcp.tool(tool, args, timeout).get("structured") or {}
 
         def navigate(tab_id, target_url):
-            out = mcp.tool(
-                "browser_use",
-                {
-                    "tab_id": tab_id,
-                    "action": {"kind": "navigate", "url": target_url},
-                },
-                60,
-            )
+            out = legacy_browser.browser_use(mcp, {
+                "tab_id": tab_id,
+                "action": {"kind": "navigate", "url": target_url},
+            }, 60)
             print("NAV", tab_id, target_url, str(out)[:200], flush=True)
 
         def legacy_ready(timeout=60):
@@ -685,9 +683,7 @@ def main():
             published its project id, so an early navigate can sit unread."""
             deadline = time.time() + timeout
             while time.time() < deadline:
-                out = mcp.tool(
-                    "browser_use", {"action": {"kind": "list_tabs"}}, 8
-                ).get("structured") or {}
+                out = legacy_browser.browser_use(mcp, {"action": {"kind": "list_tabs"}}, 8).get("structured") or {}
                 if out.get("tabs"):
                     return True
                 time.sleep(0.5)

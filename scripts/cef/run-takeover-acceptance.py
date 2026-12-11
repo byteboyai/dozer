@@ -32,6 +32,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("broker_acceptance", HERE / "run-broker-acceptance.py")
 broker = importlib.util.module_from_spec(_spec)
@@ -267,14 +268,14 @@ def scenario(env, state, base, secure, args_attempts=30):
     check("observing_the_certificate_page_does_not_unlock_writes",
           still == "awaiting_user" and err_class(blocked) == "user_interrupted",
           f"observe={seen.get('status')} state={still} write={err_class(blocked)}")
-    mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 60)
+    legacy_browser.browser_use(mcp, {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 60)
     cleared = wait_state(state, "idle", 10)
     check("awaiting_user_clears_when_the_page_navigates_away", cleared == "idle", f"state={cleared}")
 
     # ---- beforeunload: agent-handleable, NOT awaiting_user (recorded) ----------------------
     env.navigate(mcp, 0, f"{base}/unload.html", "marker-unload")
     mcp.tool("browser_v2_click", {"css": "#b"}, 20)
-    mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 30)
+    legacy_browser.browser_use(mcp, {"tab_id": 0, "action": {"kind": "navigate", "url": f"{base}/plain.html"}}, 30)
     time.sleep(2.5)
     dialogs = (mcp.tool("browser_v2_dialogs", {}, 20).get("structured") or {}).get("dialogs") or []
     unload = next((d for d in dialogs if d.get("kind") == "before_unload"), None)

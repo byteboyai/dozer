@@ -21,6 +21,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("broker_acceptance", HERE / "run-broker-acceptance.py")
 broker = importlib.util.module_from_spec(_spec)
@@ -94,7 +95,7 @@ def scenario(env, evidence, only):
         if only and name != only:
             continue
         started = time.time()
-        mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "navigate", "url": url}}, 60)
+        legacy_browser.browser_use(mcp, {"tab_id": 0, "action": {"kind": "navigate", "url": url}}, 60)
         loaded, seen = wait_page("url", fragment, 40)
         deadline = time.time() + 20
         while loaded and seen.get("loading") and time.time() < deadline:

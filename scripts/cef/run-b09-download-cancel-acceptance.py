@@ -49,6 +49,8 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import _legacy_browser as legacy_browser  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_APP = (
     REPO.parent / "target/aarch64-apple-darwin/bundle/macos/Dozer AI Coder.app"
@@ -494,14 +496,10 @@ def main():
             return mcp.tool(tool, args, timeout).get("structured") or {}
 
         def navigate(tab_id, target_url):
-            out = mcp.tool(
-                "browser_use",
-                {
-                    "tab_id": tab_id,
-                    "action": {"kind": "navigate", "url": target_url},
-                },
-                60,
-            )
+            out = legacy_browser.browser_use(mcp, {
+                "tab_id": tab_id,
+                "action": {"kind": "navigate", "url": target_url},
+            }, 60)
             print("NAV", tab_id, target_url, str(out)[:200], flush=True)
 
         def observe():

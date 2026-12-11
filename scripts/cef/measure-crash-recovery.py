@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 RESIDUE_SH = h.REPO / "scripts/cef/check-exit-residue.sh"
 
@@ -84,10 +85,10 @@ def main():
             ok = False
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
-                run.mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "reload"}}, 30)
+                legacy_browser.browser_use(run.mcp, {"tab_id": 0, "action": {"kind": "reload"}}, 30)
                 end = time.monotonic() + 4
                 while time.monotonic() < end:
-                    seen = run.mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "observe"}}, 15)
+                    seen = legacy_browser.browser_use(run.mcp, {"tab_id": 0, "action": {"kind": "observe"}}, 15)
                     if "marker-home" in json.dumps(seen.get("structured") or {}, ensure_ascii=False):
                         ok = True
                         break

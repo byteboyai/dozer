@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 REPO = h.REPO
 LOCK = Path("/private/tmp/dozer-cef-gui.lock")
@@ -212,10 +213,11 @@ class Env:
         return active["target"] if active else None
 
     def legacy(self, action, tab_id=None, timeout=60):
+        """A v1-shaped browser call, run through the v2 tools (``_legacy_browser``)."""
         args = {"action": action}
         if tab_id is not None:
             args["tab_id"] = tab_id
-        return self.mcp.tool("browser_use", args, timeout).get("structured") or {}
+        return legacy_browser.browser_use(self.mcp, args, timeout).get("structured") or {}
 
     def wait_marker(self, marker, target=None, timeout=45):
         """Poll ``browser_v2_observe`` until the page text carries ``marker``."""

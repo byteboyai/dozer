@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 REPO = h.REPO
 DEFAULT_APP = Path("/private/tmp/dozer-f-target/aarch64-apple-darwin/bundle/macos/Dozer AI Coder.app")
@@ -218,7 +219,7 @@ class Env:
         return active["target"]
 
     def navigate(self, mcp, tab, url, marker, timeout=45):
-        mcp.tool("browser_use", {"tab_id": tab, "action": {"kind": "navigate", "url": url}}, 60)
+        legacy_browser.browser_use(mcp, {"tab_id": tab, "action": {"kind": "navigate", "url": url}}, 60)
         deadline = time.time() + timeout
         while time.time() < deadline:
             seen = mcp.tool("browser_v2_observe", {}, 15).get("structured") or {}

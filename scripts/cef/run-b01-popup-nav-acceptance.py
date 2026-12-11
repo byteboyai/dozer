@@ -4,9 +4,10 @@
 Drives an isolated Dozer bundle (temp HOME + DOZER_STATE_DIR, ``--use-mock-keychain``) with a
 loopback fixture that counts requests:
 
-* history: back / forward / reload through the exposed MCP surface (legacy ``browser_use``);
-  the native v2 wire has no wired Back/Forward/Reload/Stop yet, and ``stop`` is exposed
-  nowhere, so ``stop`` is reported as not covered (see the SKIP line);
+* history: back / forward / reload through the exposed MCP surface (``browser_v2_back`` /
+  ``browser_v2_forward`` / ``browser_v2_reload``, driven by ``_legacy_browser`` in the same
+  v1-shaped call the script was written against); ``stop`` is exposed nowhere, so it is
+  reported as not covered (see the SKIP line);
 * ``target=_blank`` link and ``window.open`` from a *real CDP click* (user gesture) each open a
   new tab in the same scope profile (same cookie jar), listed by ``browser_v2_targets`` with an
   ``opener`` pointing at the source target; the popup is observable and its identity is not

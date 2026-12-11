@@ -56,6 +56,8 @@ import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import _legacy_browser as legacy_browser  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_APP = (
     REPO.parent / "target/aarch64-apple-darwin/bundle/macos/Dozer AI Coder.app"
@@ -579,9 +581,7 @@ def legacy_ready(mcp, timeout=60):
     """
     deadline = time.time() + timeout
     while time.time() < deadline:
-        out = mcp.tool(
-            "browser_use", {"action": {"kind": "list_tabs"}}, 8
-        ).get("structured") or {}
+        out = legacy_browser.browser_use(mcp, {"action": {"kind": "list_tabs"}}, 8).get("structured") or {}
         if out.get("tabs"):
             return True
         time.sleep(0.5)
@@ -829,10 +829,8 @@ def main():
         )
 
     def navigate(mcp, tab_id, url):
-        return mcp.tool(
-            "browser_use",
-            {"tab_id": tab_id, "action": {"kind": "navigate", "url": url}},
-            60,
+        return legacy_browser.browser_use(
+            mcp, {"tab_id": tab_id, "action": {"kind": "navigate", "url": url}}, 60
         )
 
     def navigate_ready(mcp, tab_id, url, timeout=45):
@@ -840,7 +838,7 @@ def main():
         return observe_ready(mcp, timeout)
 
     def tabs(mcp):
-        out = structured(mcp, "browser_use", {"action": {"kind": "list_tabs"}})
+        out = legacy_browser.structured(mcp, {"action": {"kind": "list_tabs"}})
         return out.get("tabs") or []
 
     mcp1 = None
@@ -862,28 +860,19 @@ def main():
         check("form value reached the page", "mirror:parked value" in mirror,
               mirror[:300])
 
-        legacy = structured(
-            mcp1,
-            "browser_use",
-            {"tab_id": 0, "action": {"kind": "observe"}},
-        )
+        legacy = legacy_browser.structured(mcp1, {"tab_id": 0, "action": {"kind": "observe"}})
         document_id = legacy.get("document_id")
         check("legacy observe returns a document id", bool(document_id),
               str(legacy)[:300])
-        scrolled = structured(
-            mcp1,
-            "browser_use",
-            {
-                "tab_id": 0,
-                "action": {
-                    "kind": "scroll",
-                    "document_id": document_id or "",
-                    "x": 0,
-                    "y": 900,
-                },
+        scrolled = legacy_browser.structured(mcp1, {
+            "tab_id": 0,
+            "action": {
+                "kind": "scroll",
+                "document_id": document_id or "",
+                "x": 0,
+                "y": 900,
             },
-            60,
-        )
+        }, 60)
         check("scroll action dispatches", scrolled.get("status") == "dispatched",
               str(scrolled)[:300])
         wait_for(lambda: scroll_y(mcp1) >= 700, 10, "scroll position")
@@ -895,11 +884,7 @@ def main():
         first_target = baseline_observation.get("target")
         first_document = baseline_observation.get("document_id")
 
-        opened = structured(
-            mcp1,
-            "browser_use",
-            {"action": {"kind": "open_tab", "url": other_url}},
-        )
+        opened = legacy_browser.structured(mcp1, {"action": {"kind": "open_tab", "url": other_url}})
         check("second tab opens", opened.get("status") == "dispatched",
               str(opened)[:300])
         listed = tabs(mcp1)
@@ -909,12 +894,10 @@ def main():
         check("two tabs exist", second_tab is not None, str(listed))
 
         # Switch to the second tab, then back to tab 0.
-        mcp1.tool(
-            "browser_use", {"tab_id": second_tab, "action": {"kind": "select_tab"}}
+        legacy_browser.browser_use(
+            mcp1, {"tab_id": second_tab, "action": {"kind": "select_tab"}}
         )
-        mcp1.tool(
-            "browser_use", {"tab_id": 0, "action": {"kind": "select_tab"}}
-        )
+        legacy_browser.browser_use(mcp1, {"tab_id": 0, "action": {"kind": "select_tab"}})
         after = observe_ready(mcp1)
         after_observation = after.get("observation") or {}
         after_text = text_of(after)
@@ -931,13 +914,11 @@ def main():
               f"{after_observation.get('document_id')} != {first_document}")
 
         # A second round away and back must be just as stable.
-        mcp1.tool(
-            "browser_use", {"tab_id": second_tab, "action": {"kind": "select_tab"}}
+        legacy_browser.browser_use(
+            mcp1, {"tab_id": second_tab, "action": {"kind": "select_tab"}}
         )
         time.sleep(0.5)
-        mcp1.tool(
-            "browser_use", {"tab_id": 0, "action": {"kind": "select_tab"}}
-        )
+        legacy_browser.browser_use(mcp1, {"tab_id": 0, "action": {"kind": "select_tab"}})
         again = observe_ready(mcp1)
         again_text = text_of(again)
         again_scroll = ((again.get("observation") or {}).get("viewport") or {}).get(
@@ -948,8 +929,8 @@ def main():
         check("a second park/unpark keeps the scroll", again_scroll >= 700,
               str(again_scroll))
 
-        mcp1.tool(
-            "browser_use", {"tab_id": second_tab, "action": {"kind": "close_tab"}}
+        legacy_browser.browser_use(
+            mcp1, {"tab_id": second_tab, "action": {"kind": "close_tab"}}
         )
         after_close = observe_ready(mcp1)
         after_close_text = text_of(after_close)

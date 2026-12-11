@@ -33,6 +33,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 import _v2_accept as a  # noqa: E402
 
 DEFAULT_APP = a.REPO.parent / "target/aarch64-apple-darwin/bundle/macos/Dozer AI Coder.app"
@@ -132,11 +133,11 @@ def main():
                 playbook[:160],
             )
 
-            opened = run.mcp.tool("browser_use", {
+            opened = legacy_browser.browser_use(run.mcp, {
                 "action": {"kind": "open_tab", "url": base + "/tabs.html"},
             }, 30).get("structured") or {}
             tab = opened.get("tab_id")
-            run.mcp.tool("browser_use", {"tab_id": tab, "action": {"kind": "select_tab"}}, 15)
+            legacy_browser.browser_use(run.mcp, {"tab_id": tab, "action": {"kind": "select_tab"}}, 15)
             a.check("fixture tab opened", tab is not None, opened)
             a.check(
                 "page loaded with the rating-system menu",
@@ -233,7 +234,7 @@ def main():
             )
 
             # Task 4 baseline: v1 navigate with the panel visible still dispatches.
-            back = run.mcp.tool("browser_use", {
+            back = legacy_browser.browser_use(run.mcp, {
                 "tab_id": tab,
                 "action": {"kind": "navigate", "url": base + "/tabs.html"},
             }, 60).get("structured") or {}
@@ -258,16 +259,16 @@ def main():
             run.launch()
 
             def tabs_ready(mcp):
-                out = mcp.tool("browser_use", {"action": {"kind": "list_tabs"}}, 8).get("structured")
+                out = legacy_browser.browser_use(mcp, {"action": {"kind": "list_tabs"}}, 8).get("structured")
                 return isinstance(out, dict) and "tabs" in out
 
             run.open_mcp(ready=tabs_ready)
 
-            opened = run.mcp.tool("browser_use", {
+            opened = legacy_browser.browser_use(run.mcp, {
                 "action": {"kind": "open_tab", "url": base + "/tabs.html"},
             }, 30).get("structured") or {}
             tab = opened.get("tab_id")
-            moved = run.mcp.tool("browser_use", {
+            moved = legacy_browser.browser_use(run.mcp, {
                 "tab_id": tab,
                 "action": {"kind": "navigate", "url": base + "/big.html"},
             }, 30).get("structured") or {}
@@ -282,7 +283,7 @@ def main():
                 code == "panel_not_visible" and "not on screen" in json.dumps(moved, ensure_ascii=False),
                 moved,
             )
-            listed = run.mcp.tool("browser_use", {"action": {"kind": "list_tabs"}}, 20).get("structured") or {}
+            listed = legacy_browser.browser_use(run.mcp, {"action": {"kind": "list_tabs"}}, 20).get("structured") or {}
             urls = {t.get("tab_id"): t.get("url") for t in listed.get("tabs") or []}
             a.check(
                 "the tab keeps its old URL, so the panel and the engine still agree",

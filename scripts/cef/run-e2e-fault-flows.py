@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _e2e as e  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 a = e.a
 check, skip, brief = e.check, e.skip, e.brief
@@ -178,7 +179,7 @@ def section_nav_timeout(env, base, counter, timings):
     # the legacy `browser_use` tool, which only dispatches (status "dispatched"). What an agent can
     # observe of a navigation that never answers is therefore: the server saw the request once,
     # reads on the loading page fail fast as page_not_ready (not a hang), the tab is not stuck.
-    out = env.mcp.tool("browser_use", {"tab_id": env.first_tab_number(),
+    out = legacy_browser.browser_use(env.mcp, {"tab_id": env.first_tab_number(),
                                        "action": {"kind": "navigate", "url": f"{base}/hang.html"}}, 30)
     timings["navigation_dispatch"] = json.dumps(out.get("structured"))[:200]
     seen = e.poll(lambda: counter.get("/hang.html") >= 1, 15)

@@ -28,6 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _gui_harness as h  # noqa: E402
+import _legacy_browser as legacy_browser  # noqa: E402
 
 RESULTS = []
 HITS = {"n": 0}
@@ -178,7 +179,7 @@ def main():
         return last
 
     def go(mcp, path, needle):
-        mcp.tool("browser_use", {"tab_id": 0, "action": {"kind": "navigate", "url": base + path}}, 60)
+        legacy_browser.browser_use(mcp, {"tab_id": 0, "action": {"kind": "navigate", "url": base + path}}, 60)
         report = observe_until(mcp, needle)
         return text_of(report), report
 
