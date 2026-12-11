@@ -63,6 +63,8 @@ use crate::platform::todo_detail_overlay;
 use crate::preview;
 use crate::theme;
 
+mod overlay_windows;
+
 dozer_core::scope!(LOG, module, "platform");
 
 /// 按 iced 本帧算出的 `mouse_interaction` 刷新窗口光标。
@@ -3697,470 +3699,69 @@ impl winit::application::ApplicationHandler<Message> for Runner {
     ) {
         // search overlay 窗口自己那份 `WindowId` 的事件,整段独立处理,
         // 早退保证不动下面那 ~1000 行主窗口的既有 `match`。
-        if let Self::Ready {
-            app,
-            search_overlay,
-            ..
-        } = self
-            && let Some(overlay) = search_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::Search(extensions::search::Message::SearchClose));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 合成 Focused(false) 不计为失焦(见 SearchOverlay::handle_focus)。
-                if overlay.handle_focus(focused) {
-                    self.dispatch(Message::Search(extensions::search::Message::SearchClose));
-                }
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            // 查询框原生右键菜单(剪切/复制/粘贴)选中一项后的合成按键收尾——
-            // 主窗口那份等价逻辑(window_event 尾部)建的是 `app.view()`,
-            // 查询框已经不在那棵树里,够不着,这扇窗口自己补一遍。上面的
-            // `self.dispatch(...)` 需要整个 `self` 的可变借用,跟这里已经
-            // 借出去的 `app`/`overlay` 冲突不了(NLL 允许 `app`/`overlay`
-            // 在各自分支内"最后一次用"之后释放),但这一步要在 dispatch 循环
-            // *之后* 再用一次 `app`,所以在这里重新单独借一次,而不是复用
-            // 上面那次借用。
-            if let Self::Ready {
-                app,
-                search_overlay,
-                ..
-            } = self
-                && let Some(overlay) = search_overlay
-            {
-                overlay.apply_pending_native_menu_edit_key(app);
-            }
-            // 挑中一条结果(`Message::Search(Pick(hit))`)在 `dispatch` 里
-            // 被内核拦截成 `PreviewOpenPath` + `SearchClose`,会新开/切换
-            // 预览 webview、设置待聚焦意图——这两件事平时都要靠这三个调用
-            // 落地(`user_event`/主窗口 `window_event` 尾部都是这个顺序),
-            // overlay 这条分支之前漏调了,新开的预览要等主窗口凑巧被别的
-            // 事件触发到这段收尾才会真的显示出来/拿到焦点。
-            self.sync_previews();
-            self.apply_pending_focus();
-            self.apply_pending_zoom_toggle();
-            self.apply_pending_preview_find();
-            self.apply_pending_editor_commands();
-            self.sync_search_overlay(event_loop);
+        if self.try_search_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // file_history overlay 窗口自己那份 `WindowId` 的事件,同 search
         // overlay 早退分支的手法,互相独立。
-        if let Self::Ready {
-            app,
-            file_history_overlay,
-            ..
-        } = self
-            && let Some(overlay) = file_history_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::FileHistory(
-                    extensions::file_history::Message::Close,
-                ));
-            } else if let WindowEvent::Focused(focused) = event {
-                if overlay.handle_focus(focused) {
-                    self.dispatch(Message::FileHistory(
-                        extensions::file_history::Message::Close,
-                    ));
-                }
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_file_history_overlay(event_loop);
+        if self.try_file_history_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // Toast 窗口自己那份 `WindowId` 的事件:整窗点击穿透、不聚焦,只需要
         // 响应重绘;其余事件(包括合成的 Focused)一律忽略。
-        if let Self::Ready {
-            app, toast_overlay, ..
-        } = self
-            && let Some(overlay) = toast_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let locale = app.locale.active_locale().to_owned();
-                overlay.redraw(app.toast.items(), &locale);
-            }
+        if self.try_toast_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // edit_history overlay 窗口自己那份 `WindowId` 的事件,同上,
         // 互相独立。
-        if let Self::Ready {
-            app,
-            edit_history_overlay,
-            ..
-        } = self
-            && let Some(overlay) = edit_history_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::EditHistory(
-                    extensions::edit_history::Message::Close,
-                ));
-            } else if let WindowEvent::Focused(focused) = event {
-                if overlay.handle_focus(focused) {
-                    self.dispatch(Message::EditHistory(
-                        extensions::edit_history::Message::Close,
-                    ));
-                }
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_edit_history_overlay(event_loop);
+        if self.try_edit_history_overlay(event_loop, window_id, &event) {
             return;
         }
 
-        if let Self::Ready {
-            app,
-            project_create_overlay,
-            ..
-        } = self
-            && let Some(overlay) = project_create_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::ProjectCreate(
-                    extensions::project_create::Message::Close,
-                ));
-            } else {
-                // 故意不处理 `WindowEvent::Focused`——本窗口不做失焦关闭
-                // (见 `ProjectCreateOverlay` 文档注释),根目录字段要弹
-                // 嵌套的 rfd 选择器,那会让本窗口瞬间失焦,若照搬 search/
-                // file_history 的失焦关闭逻辑会在用户选目录过程中把整个
-                // 表单误关掉。Esc 键的关闭由 `handle_input` 内部拦截,
-                // 走的是普通消息返回路径,不需要这里特殊处理。
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            // `handle_input` 上面这一圈 `dispatch` 里可能出现
-            // `GoToSettings`(向共享控制器排入 `Create`)——那扇窗口的
-            // 生命周期由 `sync_settings_overlay` 单独驱动,这个分支只调
-            // 自己的 `sync_project_create_overlay` 的话,新窗口不保证在
-            // 这一帧就被建出来(代码评审 finding:GoToSettings doesn't
-            // sync new overlay same tick),两个都要跟着 dispatch 后调。
-            self.sync_project_create_overlay(event_loop);
-            self.sync_settings_overlay(event_loop);
+        if self.try_project_create_overlay(event_loop, window_id, &event) {
             return;
         }
 
-        if let Self::Ready {
-            app,
-            settings_overlay,
-            ..
-        } = self
-            && let Some(overlay) = settings_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::Settings(extensions::settings::Message::Close));
-            } else {
-                // 不接入失焦即关闭:2026-09-27 用户要求"点击窗口以外的地方
-                // 不需要关闭窗口",只认 Esc 键 / 显式"关闭"按钮(与"新建
-                // 项目"弹窗一致)。Focused 事件直接交给 `handle_input` 走
-                // 通用分支即可,不再据此关窗。
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_settings_overlay(event_loop);
+        if self.try_settings_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // confirm overlay 窗口自己那份 `WindowId` 的事件,同 search/
         // settings overlay 早退分支的手法。
-        if let Self::Ready {
-            confirm_overlay, ..
-        } = self
-            && let Some(overlay) = confirm_overlay
-            && window_id == overlay.window_id()
-        {
-            if matches!(event, WindowEvent::RedrawRequested) {
-                overlay.redraw();
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                // 关闭窗口本身不代表业务状态清空——若不发 cancel 消息,
-                // 下一帧 `sync_confirm_overlay` 会发现 `desired` 仍是
-                // `Some`(业务状态没变)又把它重新建出来,所以这里必须真
-                // 发一条 cancel 消息,让触发条件本身归位。
-                let cancel = overlay.cancel_message();
-                self.dispatch(cancel);
-            } else if let WindowEvent::Focused(focused) = event {
-                // 合成 Focused(false) 不计为失焦(见 FocusTracker 文档)。
-                let should_close = overlay.handle_focus(focused);
-                if should_close {
-                    let cancel = overlay.cancel_message();
-                    self.dispatch(cancel);
-                }
-            } else {
-                let messages = overlay.handle_input(&event);
-                for message in messages {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_confirm_overlay(event_loop);
+        if self.try_confirm_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // 数据库「管理驱动」窗口自己那份 `WindowId` 的事件。
-        if let Self::Ready {
-            app,
-            database_drivers_overlay,
-            ..
-        } = self
-            && let Some(overlay) = database_drivers_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::Database(
-                    extensions::database::Message::DriversPopupToggle,
-                ));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 无文本输入、无原生选择器,失焦即关闭不需要吞例外。
-                if overlay.handle_focus(focused) {
-                    self.dispatch(Message::Database(
-                        extensions::database::Message::DriversPopupToggle,
-                    ));
-                }
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_database_drivers_overlay(event_loop);
+        if self.try_database_drivers_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // 数据库「新增/编辑数据源」窗口自己那份 `WindowId` 的事件。
-        if let Self::Ready {
-            app,
-            database_source_overlay,
-            ..
-        } = self
-            && let Some(overlay) = database_source_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::Database(
-                    extensions::database::Message::DraftCancel,
-                ));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 表单内无原生选择器,失焦即关闭(同 settings overlay)。
-                if overlay.handle_focus(focused) {
-                    self.dispatch(Message::Database(
-                        extensions::database::Message::DraftCancel,
-                    ));
-                }
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_database_source_overlay(event_loop);
+        if self.try_database_source_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // 文件树"拖拽移动"确认窗口自己那份 `WindowId` 的事件。
-        if let Self::Ready {
-            app,
-            files_move_overlay,
-            ..
-        } = self
-            && let Some(overlay) = files_move_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::Files(files::Message::MoveCancel));
-            } else {
-                // 故意不处理 `WindowEvent::Focused`——本窗口不做失焦关闭:
-                // "到目录"旁的 `...` 浏览按钮会同步弹出原生 rfd 目录选择器,
-                // 那会让本窗口瞬间失焦,若照搬失焦关闭会在用户选目录过程中
-                // 把整个移动表单误关掉(同 `project_create_overlay` 分支的
-                // 既有考量)。Esc 键的关闭由 `handle_input` 内部拦截,走普通
-                // 消息返回路径,不需要这里特殊处理。
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_files_move_overlay(event_loop);
+        if self.try_files_move_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // Project「修复项目」进度窗口自己那份 `WindowId` 的事件。
-        if let Self::Ready {
-            app,
-            project_scaffold_overlay,
-            ..
-        } = self
-            && let Some(overlay) = project_scaffold_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            // `scrim_blocking` 语义:故意不处理 `WindowEvent::Focused` 与
-            // `CloseRequested`——进行中不允许 Esc/失焦/点原生关闭按钮关窗,
-            // 两者都落进 `else` 兜底交给 `handle_input`,而它对这些事件本
-            // 就不产生任何消息(iced 侧没有 widget 响应),效果即"什么都不
-            // 做"。唯一能关闭的路径是内容里 `done` 后才可点的"关闭"按钮,
-            // 经 `handle_input` 返回 `ScaffoldPopupClose` 消息。
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_project_scaffold_overlay(event_loop);
+        if self.try_project_scaffold_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // Project「删除项目」三选一确认窗口自己那份 `WindowId` 的事件。
-        if let Self::Ready {
-            app,
-            project_delete_overlay,
-            ..
-        } = self
-            && let Some(overlay) = project_delete_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::Project(
-                    crate::extensions::project::Message::DeleteProjectCancel,
-                ));
-            } else if let WindowEvent::Focused(focused) = event {
-                if overlay.handle_focus(focused) {
-                    self.dispatch(Message::Project(
-                        crate::extensions::project::Message::DeleteProjectCancel,
-                    ));
-                }
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_project_delete_overlay(event_loop);
+        if self.try_project_delete_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // SSH「添加/编辑主机」窗口自己那份 `WindowId` 的事件。
-        if let Self::Ready {
-            app,
-            ssh_host_overlay,
-            ..
-        } = self
-            && let Some(overlay) = ssh_host_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::Ssh(extensions::ssh::Message::DraftCancel));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 表单内无原生选择器,失焦即关闭(同 settings overlay)。
-                if overlay.handle_focus(focused) {
-                    self.dispatch(Message::Ssh(extensions::ssh::Message::DraftCancel));
-                }
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_ssh_host_overlay(event_loop);
+        if self.try_ssh_host_overlay(event_loop, window_id, &event) {
             return;
         }
 
@@ -4168,64 +3769,12 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         // 已填主题与已选 agent),所以 `Focused` 分支不处理——点主窗口不会
         // 误关弹窗;关闭只走 Esc / 取消 / 创建按钮(均经 `cancel_message`/
         // 各自消息清 `new_group_dialog_open`)。
-        if let Self::Ready {
-            app,
-            group_chat_create_overlay,
-            ..
-        } = self
-            && let Some(overlay) = group_chat_create_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                let msg = overlay.cancel_message();
-                self.dispatch(msg);
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_group_chat_create_overlay(event_loop);
+        if self.try_group_chat_create_overlay(event_loop, window_id, &event) {
             return;
         }
 
         // Todo 任务详情弹窗窗口自己那份 `WindowId` 的事件。
-        if let Self::Ready {
-            app,
-            todo_detail_overlay,
-            ..
-        } = self
-            && let Some(overlay) = todo_detail_overlay
-            && window_id == overlay.window_id()
-        {
-            #[cfg(target_os = "macos")]
-            app.set_menu_window(overlay.window_arc());
-            if matches!(event, WindowEvent::RedrawRequested) {
-                let owner = overlay.window_arc();
-                byteui::feedback::math_curve::with_animation_paused(
-                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
-                );
-            } else if matches!(event, WindowEvent::CloseRequested) {
-                self.dispatch(Message::Todo(crate::extensions::todo::Message::DetailClose));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 弹窗内无原生选择器,失焦即关闭(同 settings overlay)。
-                if overlay.handle_focus(focused) {
-                    self.dispatch(Message::Todo(crate::extensions::todo::Message::DetailClose));
-                }
-            } else {
-                for message in overlay.handle_input(app, &event) {
-                    self.dispatch(message);
-                }
-            }
-            self.sync_todo_detail_overlay(event_loop);
+        if self.try_todo_detail_overlay(event_loop, window_id, &event) {
             return;
         }
 
