@@ -143,7 +143,7 @@ pub(crate) enum Runner {
         resized: bool,
         /// 预览 webview 池:tab id → (句柄, 当前已加载 URL)。句柄只在
         /// 本事件环存取(spike 约束 2);URL 缓存用于导航去重。
-        webviews: std::collections::HashMap<usize, (wry::WebView, String)>,
+        webviews: std::collections::HashMap<usize, crate::runtime::PoolEntry>,
         /// 浏览器网页的原生层(bytehost `WebPool`,不可信内容)。浏览器页面是任意网页,不和可信预览共用
         /// `webviews` 池与构建器:池自己持有句柄,没有 `dozer://` 协议、没有注入脚本、没有 IPC。
         browser_native: crate::browser_native::BrowserNative,
@@ -1235,13 +1235,7 @@ impl Runner {
                         webview_rects.push((x, y, w, h));
                         (x, y)
                     };
-                    (
-                        s,
-                        wry::Rect {
-                            position: wry::dpi::LogicalPosition::new(bx as f64, by as f64).into(),
-                            size: wry::dpi::LogicalSize::new(w as f64, h as f64).into(),
-                        },
-                    )
+                    (s, [bx as f64, by as f64, w as f64, h as f64])
                 })
                 .collect::<Vec<_>>(),
             app.allowed_files(),
@@ -2858,7 +2852,7 @@ impl Runner {
             // responder 时键盘输入仍落不进页面输入框。句柄只活在事件环,
             // 按 id 去预览/浏览器两个池里找回。
             Message::WebViewFindFocus(id) => {
-                if let Some((view, _)) = webviews.get(&id) {
+                if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&id) {
                     let _ = view.focus();
                 }
             }
@@ -2867,7 +2861,7 @@ impl Runner {
             // wry 不暴露这个 API,得经 `WebViewExtMacOS::webview()` 拿回
             // 内层 `WryWebView`(WKWebView 子类)直接调 objc2。
             Message::WebViewFindNative(id) => {
-                if let Some((view, _)) = webviews.get(&id) {
+                if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&id) {
                     show_native_find(view);
                 }
             }
@@ -2877,7 +2871,7 @@ impl Runner {
             // 事件环(同 WebViewFindFocus)。
             Message::WebViewPasteRequest(id) => {
                 let text = clipboard.read(iced_winit::core::clipboard::Kind::Standard);
-                if let (Some(text), Some(view)) = (text, webviews.get(&id).map(|(v, _)| v)) {
+                if let (Some(text), Some(view)) = (text, webviews.get(&id).map(|e| &e.view)) {
                     let json = serde_json::to_string(&text).unwrap_or_default();
                     let _ = view.evaluate_script(&format!(
                         "window.__dozerPaste&&window.__dozerPaste({json})"
@@ -2888,7 +2882,7 @@ impl Runner {
             // 初始化脚本只装桥骨架、冻结于创建时,真实值必须导航后经 `evaluate_script` 下发
             // (`window.__bytehost_i18n_set`)。无 `display_i18n` 或未装桥的应用不产生脚本。
             Message::AppWebViewLocaleReady(id) => {
-                if let Some((view, _)) = webviews.get(&id)
+                if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&id)
                     && let Some(slot) = crate::app_webview::slot_for_webview_id(id)
                     && let Some(script) = app.app_views.locale_push_script(
                         slot,
@@ -2944,7 +2938,7 @@ impl Runner {
             |id| {
                 let id = id as usize;
                 // 预览与浏览器各持一池,同一 id 只会命中其一(池 id 段不重叠)。
-                if let Some((view, _)) = webviews.get(&id) {
+                if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&id) {
                     let _ = view.focus(); // 返回 Result,忽略
                     true
                 } else {
@@ -2978,8 +2972,11 @@ impl Runner {
         // 当前 scale 初始化,这里只补"已存在"这一增量)。
         if app.take_pending_preview_zoom() {
             let scale = byteui::theme::icon_size::scale() as f64;
-            for (view, _) in webviews.values() {
-                let _ = view.zoom(scale);
+            for entry in webviews.values_mut() {
+                let _ = entry.view.zoom(scale);
+                // 缩放会改变页面排版,连同几何一起强制重发一次,别让
+                // `last_applied` 的缓存把新布局挡在门外。
+                entry.last_applied = None;
             }
             browser_native.zoom_all(scale);
         }
@@ -3004,7 +3001,8 @@ impl Runner {
         };
         let generation = app.locale.display_generation();
         let ui_locale = app.locale.active_locale().to_owned();
-        for (id, (view, _)) in webviews.iter() {
+        for (id, entry) in webviews.iter() {
+            let view = &entry.view;
             if let Some(slot) = crate::app_webview::slot_for_webview_id(*id)
                 && let Some(script) = app
                     .app_views
@@ -3047,7 +3045,7 @@ impl Runner {
             // 再用回调把搜索结果状态回写主线程。
             if let Some((action, query, cs)) = app.take_preview_webview_find(kind)
                 && let Some(id) = app.active_preview_webview_id(kind)
-                && let Some((view, _)) = webviews.get(&id)
+                && let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&id)
             {
                 let js = build_flyfish_find_js(action, &query, cs);
                 let proxy2 = proxy.clone();
@@ -3063,7 +3061,7 @@ impl Runner {
             // 关条/切走遗留的"清高亮"意图:找到对应 webview 注入一次
             // `clearDocumentSearch()`(无需状态回写)。
             if let Some(id) = app.take_preview_webview_find_clear(kind)
-                && let Some((view, _)) = webviews.get(&id)
+                && let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&id)
             {
                 let _ = view.evaluate_script(
                     "var el=document.querySelector('flyfish-file-viewer'); if(el&&el.clearDocumentSearch){el.clearDocumentSearch();}",
@@ -3090,7 +3088,7 @@ impl Runner {
             webviews.keys().copied().collect();
         for kind in [PanelKind::Files, PanelKind::Project] {
             for (webview_id, js) in app.take_preview_editor_scripts(kind, &available_webview_ids) {
-                if let Some((view, _)) = webviews.get(&webview_id) {
+                if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                     let _ = view.evaluate_script(&js);
                 }
             }
@@ -3099,7 +3097,7 @@ impl Runner {
         // 与 editor 命令同一注入节奏,只是走 `encode_tabular_command`。
         for kind in [PanelKind::Files, PanelKind::Project] {
             for (webview_id, js) in app.take_preview_tabular_scripts(kind, &available_webview_ids) {
-                if let Some((view, _)) = webviews.get(&webview_id) {
+                if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                     let _ = view.evaluate_script(&js);
                 }
             }
@@ -3109,7 +3107,7 @@ impl Runner {
         for kind in [PanelKind::Files, PanelKind::Project] {
             for (webview_id, js) in app.take_preview_plantuml_scripts(kind, &available_webview_ids)
             {
-                if let Some((view, _)) = webviews.get(&webview_id) {
+                if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                     let _ = view.evaluate_script(&js);
                 }
             }
@@ -3117,7 +3115,7 @@ impl Runner {
         // Git Log diff webview(单固定槽,不在 PreviewPane tab 模型里):
         // 内容经 `SetDiffDocument` 推送,与上面的预览命令同一注入节奏。
         for (webview_id, js) in app.take_git_log_diff_script(&available_webview_ids) {
-            if let Some((view, _)) = webviews.get(&webview_id) {
+            if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                 let _ = view.evaluate_script(&js);
             }
         }
@@ -3127,7 +3125,7 @@ impl Runner {
         for (webview_id, js) in
             app.take_usage_content_script(&available_webview_ids, pool_dropped_ids)
         {
-            if let Some((view, _)) = webviews.get(&webview_id) {
+            if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                 let _ = view.evaluate_script(&js);
             }
         }
@@ -3137,7 +3135,7 @@ impl Runner {
             pool_dropped_ids,
             std::time::Instant::now(),
         ) {
-            if let Some((view, _)) = webviews.get(&webview_id) {
+            if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                 let _ = view.evaluate_script(&js);
             }
         }
@@ -3145,7 +3143,7 @@ impl Runner {
         for (webview_id, js) in
             app.take_todo_content_script(&available_webview_ids, std::time::Instant::now())
         {
-            if let Some((view, _)) = webviews.get(&webview_id) {
+            if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                 let _ = view.evaluate_script(&js);
             }
         }
@@ -3153,7 +3151,7 @@ impl Runner {
         for (webview_id, js) in
             app.group_chat_content_scripts(&available_webview_ids, std::time::Instant::now())
         {
-            if let Some((view, _)) = webviews.get(&webview_id) {
+            if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                 let _ = view.evaluate_script(&js);
             }
         }

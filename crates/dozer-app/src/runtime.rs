@@ -312,10 +312,48 @@ fn build_app_webview(
     }
 }
 
+/// 池里一个 webview 槽位。
+pub(crate) struct PoolEntry {
+    pub(crate) view: wry::WebView,
+    /// 我们最后一次下达的命令地址(**不是** webview 当前地址)。
+    pub(crate) loaded_url: String,
+    /// 上一次真正下发给平台的 bounds/可见性;`None` = 下一次必须强制下发。
+    pub(crate) last_applied: Option<AppliedState>,
+}
+
+/// 上一次下发给 webview 的几何+可见性快照。每个窗口事件都会同步一次池
+/// (鼠标移动也算),没有它就得对每个 webview 每帧调两次 AppKit。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AppliedState {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) w: f64,
+    pub(crate) h: f64,
+    pub(crate) visible: bool,
+}
+
+/// 要不要把 `next` 下发给平台。`prev == None` 恒为真(新建 / 导航后 / 缩放
+/// 变化后都靠 `None` 强制下发一次)。
+pub(crate) fn bounds_or_visibility_changed(
+    prev: Option<&AppliedState>,
+    next: &AppliedState,
+) -> bool {
+    prev.is_none_or(|prev| prev != next)
+}
+
+/// 逻辑坐标的四元组 → wry 矩形(位置与尺寸都用逻辑单位,由 wry 按窗口
+/// 缩放因子换算)。
+fn logical_rect(geometry: &[f64; 4]) -> wry::Rect {
+    wry::Rect {
+        position: wry::dpi::LogicalPosition::new(geometry[0], geometry[1]).into(),
+        size: wry::dpi::LogicalSize::new(geometry[2], geometry[3]).into(),
+    }
+}
+
 pub(crate) fn sync_webview_pool(
     window: &winit::window::Window,
-    pool: &mut std::collections::HashMap<usize, (wry::WebView, String)>,
-    specs: Vec<(crate::preview::WebviewSpec, wry::Rect)>,
+    pool: &mut std::collections::HashMap<usize, PoolEntry>,
+    specs: Vec<(crate::preview::WebviewSpec, [f64; 4])>,
     allowed_files: std::sync::Arc<std::sync::Mutex<dozer_panel_preview::assets::AllowedFiles>>,
     review_snapshot: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     proxy: winit::event_loop::EventLoopProxy<Message>,
@@ -338,7 +376,7 @@ pub(crate) fn sync_webview_pool(
             .map(|b| b.project_id)
             .or_else(|| s.reserve.as_ref().map(|r| r.project_id))
     });
-    for (spec, bounds) in specs {
+    for (spec, geometry) in specs {
         // 解析本条 spec 的预算身份与开销;不参与 reserve 的 host 直接放行。
         let budget = spec
             .editor_binding
@@ -366,7 +404,7 @@ pub(crate) fn sync_webview_pool(
                 })
             });
         let Some((key, bytes, heavy, kind)) = budget else {
-            approved.push((spec, bounds));
+            approved.push((spec, geometry));
             continue;
         };
         let (project_id, panel, tab_id) = key;
@@ -383,7 +421,8 @@ pub(crate) fn sync_webview_pool(
                     let tab_marker = format!("tab={tab}");
                     let ids: Vec<usize> = pool
                         .iter()
-                        .filter(|(_, (_, url))| {
+                        .filter(|(_, entry)| {
+                            let url = &entry.loaded_url;
                             url.contains(&marker)
                                 && url.contains(&panel_marker)
                                 && url.contains(&tab_marker)
@@ -434,7 +473,7 @@ pub(crate) fn sync_webview_pool(
             manager.set_active(key, spec.visible);
             manager.touch(key);
         }
-        approved.push((spec, bounds));
+        approved.push((spec, geometry));
     }
     if let Some(project_id) = current_project {
         manager.prune_project(project_id, &keep);
@@ -468,9 +507,9 @@ pub(crate) fn sync_webview_pool(
     // flyfish 切成 editor（或反向）时必须重建，不能只 load_url。
     let removed_for_kind: Vec<usize> = pool
         .iter()
-        .filter(|(id, (_, loaded_url))| {
+        .filter(|(id, entry)| {
             !desired_hosts.get(id).is_some_and(|expects_editor| {
-                *expects_editor == crate::preview::is_host_url(loaded_url)
+                *expects_editor == crate::preview::is_host_url(&entry.loaded_url)
             })
         })
         .map(|(id, _)| *id)
@@ -480,9 +519,14 @@ pub(crate) fn sync_webview_pool(
         outcome.dropped.push(id);
     }
 
-    for (spec, bounds) in specs {
+    for (spec, geometry) in specs {
         match pool.get_mut(&spec.id) {
-            Some((view, loaded_url)) => {
+            Some(entry) => {
+                let PoolEntry {
+                    view,
+                    loaded_url,
+                    last_applied,
+                } = entry;
                 // 去重判断要同时看两个来源,缺一个都会闪:
                 // - `view.url()`(webview 实际地址):网页内超链接让 webview
                 //   自行导航后,这里才反映新地址。只信它会导致地址栏驱动
@@ -494,28 +538,53 @@ pub(crate) fn sync_webview_pool(
                 //   一次。`view.url()` 失败(罕见)时退回缓存的 `loaded_url`。
                 // 合起来:只有**既没到过、也没下达过**这个地址时才真正加载,
                 // 既挡住地址栏提交后的重复导航,又不打扰网页内跳转。
-                let current = view.url().unwrap_or_else(|_| loaded_url.clone());
-                if current != spec.url && *loaded_url != spec.url {
-                    if let Err(e) = view.load_url(&spec.url) {
-                        dozer_core::log_warn!(LOG, "预览导航失败: {e}");
+                // 合取顺序是有意的:先比我们自己的缓存(纯内存),
+                // 只有它不一致时才值得走一次 AppKit 的 `view.url()`。
+                if *loaded_url != spec.url {
+                    let current = view.url().unwrap_or_else(|_| loaded_url.clone());
+                    if current != spec.url {
+                        if let Err(e) = view.load_url(&spec.url) {
+                            dozer_core::log_warn!(LOG, "预览导航失败: {e}");
+                        }
+                        *loaded_url = spec.url.clone();
+                        // 导航会重置 WKWebView 的 pageZoom,重建后把当前
+                        // 全局 UI 缩放补回去,否则预览字号会跳回 100%。
+                        let _ = view.zoom(byteui::theme::icon_size::scale() as f64);
+                        // 新页面会重排,连同可见性一起强制下发一次。
+                        *last_applied = None;
                     }
-                    *loaded_url = spec.url.clone();
-                    // 导航会重置 WKWebView 的 pageZoom,重建后把当前
-                    // 全局 UI 缩放补回去,否则预览字号会跳回 100%。
-                    let _ = view.zoom(byteui::theme::icon_size::scale() as f64);
                 }
-                let _ = view.set_bounds(bounds);
-                // park_offscreen 的宿主必须保持 `set_visible(true)`:它虽被
-                // 摆到窗口外不可见,但 WebKit 只在视图「非 hidden」时才跑
-                // rAF,一旦这里跟着 `spec.visible=false` 真隐藏,docx 等依赖
-                // rAF 的渲染器又会卡死(见 `WebviewSpec::park_offscreen`)。
-                let _ = view.set_visible(spec.visible || spec.park_offscreen);
+                let next = AppliedState {
+                    x: geometry[0],
+                    y: geometry[1],
+                    w: geometry[2],
+                    h: geometry[3],
+                    // park_offscreen 的宿主必须保持 `set_visible(true)`:它虽被
+                    // 摆到窗口外不可见,但 WebKit 只在视图「非 hidden」时才跑
+                    // rAF,一旦这里跟着 `spec.visible=false` 真隐藏,docx 等依赖
+                    // rAF 的渲染器又会卡死(见 `WebviewSpec::park_offscreen`)。
+                    visible: spec.visible || spec.park_offscreen,
+                };
+                if bounds_or_visibility_changed(last_applied.as_ref(), &next) {
+                    let _ = view.set_bounds(logical_rect(&geometry));
+                    let _ = view.set_visible(next.visible);
+                    *last_applied = Some(next);
+                }
             }
             None if crate::preview::WebviewTrust::of(&spec).is_application() => {
                 // 应用面板(第三方/agent 生成的代码):走**单独的受限构建路径**,不装 `dozer://` 协议。
-                if let Some(view) = build_app_webview(window, &spec, bounds, proxy.clone()) {
+                if let Some(view) =
+                    build_app_webview(window, &spec, logical_rect(&geometry), proxy.clone())
+                {
                     let _ = view.zoom(byteui::theme::icon_size::scale() as f64);
-                    pool.insert(spec.id, (view, spec.url.clone()));
+                    pool.insert(
+                        spec.id,
+                        PoolEntry {
+                            view,
+                            loaded_url: spec.url.clone(),
+                            last_applied: None,
+                        },
+                    );
                     outcome.dropped.push(spec.id);
                 }
             }
@@ -552,7 +621,7 @@ pub(crate) fn sync_webview_pool(
                 );
                 let builder = wry::WebViewBuilder::new()
                     .with_url(&spec.url)
-                    .with_bounds(bounds)
+                    .with_bounds(logical_rect(&geometry))
                     // 同更新路径:park_offscreen 的宿主虽然被摆到窗口外,也必须
                     // 以 visible 创建,保证 WebKit 跑 rAF(见 `WebviewSpec::park_offscreen`)。
                     .with_visible(spec.visible || spec.park_offscreen)
@@ -681,7 +750,14 @@ pub(crate) fn sync_webview_pool(
                         // 跟着 ⌘/Ctrl +/- 一起缩放(`WebView::zoom` 在
                         // macOS 11+ 走 WKWebView 的 pageZoom)。
                         let _ = view.zoom(byteui::theme::icon_size::scale() as f64);
-                        pool.insert(spec.id, (view, spec.url.clone()));
+                        pool.insert(
+                            spec.id,
+                            PoolEntry {
+                                view,
+                                loaded_url: spec.url.clone(),
+                                last_applied: None,
+                            },
+                        );
                         // 新建即"本槽的原生实例被替换":单固定槽面板据此开新代数。
                         outcome.dropped.push(spec.id);
                     }
@@ -691,4 +767,48 @@ pub(crate) fn sync_webview_pool(
         }
     }
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AppliedState, bounds_or_visibility_changed};
+
+    fn state(x: f64, y: f64, w: f64, h: f64, visible: bool) -> AppliedState {
+        AppliedState {
+            x,
+            y,
+            w,
+            h,
+            visible,
+        }
+    }
+
+    #[test]
+    fn unchanged_applied_state_is_not_reapplied() {
+        let s = state(10.0, 20.0, 300.0, 200.0, true);
+        assert!(!bounds_or_visibility_changed(Some(&s), &s));
+    }
+
+    #[test]
+    fn moved_bounds_are_reapplied() {
+        let prev = state(10.0, 20.0, 300.0, 200.0, true);
+        let next = state(11.0, 20.0, 300.0, 200.0, true);
+        assert!(bounds_or_visibility_changed(Some(&prev), &next));
+        // 尺寸变化同样要重发。
+        let resized = state(10.0, 20.0, 300.0, 201.0, true);
+        assert!(bounds_or_visibility_changed(Some(&prev), &resized));
+    }
+
+    #[test]
+    fn visibility_flip_is_reapplied() {
+        let prev = state(10.0, 20.0, 300.0, 200.0, true);
+        let next = state(10.0, 20.0, 300.0, 200.0, false);
+        assert!(bounds_or_visibility_changed(Some(&prev), &next));
+    }
+
+    #[test]
+    fn first_application_always_applies() {
+        let next = state(0.0, 0.0, 0.0, 0.0, false);
+        assert!(bounds_or_visibility_changed(None, &next));
+    }
 }
