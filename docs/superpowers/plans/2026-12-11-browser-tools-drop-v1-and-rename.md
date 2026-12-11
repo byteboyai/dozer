@@ -116,6 +116,12 @@ v2 **协议**有这些动作，但 **MCP 没有对应工具**（目前只有 `br
 - 真机验证（CEF 0.5.396 包）：`run-browser-agent-usability-acceptance.py` 17/17；
   `run-b01-popup-nav-acceptance.py` 29/29（1 skipped：`stop` 无工具暴露），其中
   `history_back/forward/reload` 走的是新工具，reload 恰好重取一次（没有 sync 二次导航）。
-- 未执行：其余 13 个 `run-*.py` 只做了语法与调用形状迁移，没有逐个真机复跑（它们需要 CEF 包与独占 GUI）。
+- 事后补跑（0.5.396 包）：`run-clear-scope` 19/19、`run-b09-download-cancel` 15/15、`run-b12-park-scope` 23/23
+  （先补了 `_legacy_browser.structured`，迁移时漏了）、`measure-crash-recovery` **失败**。
+- **迁移引入的回归（0.5.397 修复）**：`browser_reload/back/forward` 的目标解析 `resolve_nav_target` 拒绝渲染进程已崩溃的页签，
+  而崩溃标记只在 reload 触发的导航完成后才清除，崩溃页签无法恢复（旧 v1 reload 走另一条路径，没有这个检查）。
+  修复为纯函数 `pick_nav_target`（不看崩溃状态）；真机 3/3 轮恢复（约 0.9s，旧版约 0.45s）。
+  教训：计划里"先补 GUI 执行端"时只覆盖了正常路径，崩溃/失败路径要对照 v1 行为逐项核。
+- 仍未真机复跑：其余 9 个 `run-*.py`/`measure-*.py`，只做了语法、调用名核对。
 - 已知限制：面板不在屏幕上时新建的页签没有引擎 target，要等面板显示后才可驱动（v1 是直接拒绝）；
   `browser_back/forward` 落地后靠 `UrlChanged` 回写面板地址，与工具栏按钮走同一条路径。
