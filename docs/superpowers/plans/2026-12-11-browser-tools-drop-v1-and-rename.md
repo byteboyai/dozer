@@ -122,6 +122,13 @@ v2 **协议**有这些动作，但 **MCP 没有对应工具**（目前只有 `br
   而崩溃标记只在 reload 触发的导航完成后才清除，崩溃页签无法恢复（旧 v1 reload 走另一条路径，没有这个检查）。
   修复为纯函数 `pick_nav_target`（不看崩溃状态）；真机 3/3 轮恢复（约 0.9s，旧版约 0.45s）。
   教训：计划里"先补 GUI 执行端"时只覆盖了正常路径，崩溃/失败路径要对照 v1 行为逐项核。
-- 仍未真机复跑：其余 9 个 `run-*.py`/`measure-*.py`，只做了语法、调用名核对。
+- **第二个回归（0.5.398 修复）**：`browser_navigate` 的目标解析沿用 `resolve_native_target`，要求页面已崩溃以外、
+  不在加载中、已有 document，所以崩溃/卡在加载/弹出对话框的页面无法再用 navigate 脱困。v1 的 navigate 走面板导航，
+  没有这些检查，删 v1 后才暴露。修复为 `pick_navigate_target`（只要求页面存在）。
+  真机：`e2e-fault-flows` 43/52 → 52/52，`b07-b08` 42/45 → 45/45，`hidden-input` 11/14 → 14/14，
+  `public-sites` 35/37 → 44/44（后三者是同一原因的连带失败）。
+- 其余脚本补跑（0.5.397）：`broker` 16/16、`takeover` 14/14、`v2-locators` 103/103、`engine-unavailable` 13/13、
+  `b09-chooser` 29/29、`b10` 25/25、`measure-resources` 跑完。`profile-upgrade` 需要不含 profile 标记的老 CEF 包，未测。
+- 教训：计划里"v2 覆盖 v1"要逐动作核**失败路径**（崩溃、加载中、对话框），而不只是正常路径。
 - 已知限制：面板不在屏幕上时新建的页签没有引擎 target，要等面板显示后才可驱动（v1 是直接拒绝）；
   `browser_back/forward` 落地后靠 `UrlChanged` 回写面板地址，与工具栏按钮走同一条路径。
