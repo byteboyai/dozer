@@ -275,7 +275,6 @@ mod loader {
     ///
     /// T11:生产路径一律走 [`load_cancellable`],本包装仅供测试(不想为取消
     /// 桩件搭脚手架)使用。
-    #[allow(dead_code)]
     pub fn load(path: &Path) -> Result<TabularView, String> {
         load_cancellable(path, || false)
     }
@@ -321,7 +320,6 @@ mod loader {
     /// 本身通常远小于被封顶的行数据,重复解析的开销有上限。
     ///
     /// T11:生产路径一律走 [`load_sheet_cancellable`],本包装仅供测试使用。
-    #[allow(dead_code)]
     pub fn load_sheet(path: &Path, name: &str) -> Result<Sheet, String> {
         load_sheet_cancellable(path, name, || false)
     }

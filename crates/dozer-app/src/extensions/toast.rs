@@ -20,7 +20,6 @@ pub const LOAD_FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
     // 预留的级别:`Info` 暂无调用点;`Success` 只有 dozerd 订阅恢复提示在用。
-    #[allow(dead_code)]
     Info,
     Success,
     Warning,
@@ -108,6 +107,7 @@ pub fn log_toast(scope: Scope, level: Level, text: impl Into<LocalizedText>) {
 /// `key`/`fallback` 是**操作语义**的模板(如 `"todo.process_failed"` /
 /// `"Failed to process task: {e}"`),渲染时按当前 locale 解析;`e` 是服务返回的
 /// 原始诊断(原样保留、不翻译)。生产端拿不到 locale,故只存 keyed `LocalizedText`。
+#[cfg(test)] // 当前生产调用点都直接构造 `Message::Push`;保留是因为单测锁定"失败 → Toast"的措辞。
 pub fn failure_message<T, E: std::fmt::Display>(
     scope: Scope,
     key: &str,

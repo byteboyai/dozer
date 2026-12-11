@@ -10,6 +10,11 @@
 //! `Message::Browser*` 经事件环代理送回,过期代号(切项目、切首页之后迟到的)在桥线程里就丢掉。
 
 /// 「清除站点数据」当场清理成功后的回执:下次启动的整目录清理有没有登记上。
+///
+/// 只有 CEF 构建能构造这两个变体(非 CEF 的 `clear_panel_scope` 恒返回
+/// `Err`,能力本身不存在),所以默认构建里它们是"死"的——留 `allow` 而不是
+/// 按 feature 删变体,否则调用点的 `match` 得跟着复制一份 cfg。
+#[cfg_attr(not(feature = "cef-browser"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClearReceipt {
     RestartCleanupQueued,

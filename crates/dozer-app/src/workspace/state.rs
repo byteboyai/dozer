@@ -1553,6 +1553,7 @@ impl Workspace {
     }
 
     /// `kind` 对应预览 tab 条的翻页窗口起点(`preview_tab_first` / `project_preview_tab_first`)。
+    #[cfg(test)]
     pub(crate) fn preview_tab_first_mut(&mut self, kind: PanelKind) -> &mut usize {
         match kind {
             PanelKind::Project => &mut self.project_preview_tab_first,

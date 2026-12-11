@@ -12,10 +12,6 @@
 //! 本模块**纯数据**,不依赖 iced / wry;iced 视图在
 //! `workspace/view.rs::preview_loading_view` 里按 [`PreviewLoadState`] 画动画。
 
-// T1/T2 先建立**完整**阶段与转换 API(T3–T11 的 Windowed/JSON/Tabular/搜索/
-// 资源等待会逐阶段接线);此处显式允许迁移期尚未被构造/调用的变体与方法,
-// 避免 dead_code 噪声掩盖真实漏点(同 `preview/backend.rs` 的既有做法)。
-
 use std::time::Instant;
 
 /// T11 bullet 3:每个阶段的看门狗时长。超时进入可重试 Failed(不永久转圈)。

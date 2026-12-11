@@ -1761,8 +1761,10 @@ mod tests {
     #[test]
     fn persist_hosts_success_leaves_outbox_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let mut ws = WorkspaceState::default();
-        ws.hosts = vec![host("h1")];
+        let mut ws = WorkspaceState {
+            hosts: vec![host("h1")],
+            ..Default::default()
+        };
         persist_hosts(&mut ws, dir.path());
         assert!(ws.take_outbox().is_empty());
     }

@@ -425,7 +425,6 @@ impl App {
                     codehealth::update(&mut ws.codehealth, msg);
                 });
             }
-            Message::SelectTab(idx) => self.select_tab(idx),
             Message::TermTabCloseConfirm => {
                 let mut closed = None;
                 self.with_focused_project(|ws, io| {
@@ -3450,33 +3449,6 @@ impl App {
         }
     }
 
-    fn group_chat_command(&mut self, project_id: i64, cmd: crate::extensions::group_chat::Command) {
-        use crate::extensions::group_chat::{self as gc, Command};
-        match cmd {
-            Command::SelectGroup { group_id } => {
-                self.with_project(project_id, |ws, io| {
-                    let pio = io.panel_io(Message::GroupChat);
-                    gc::select_group(&mut ws.group_chat, project_id, group_id, &pio);
-                });
-            }
-            Command::OpenTodo { .. } => {
-                // 只确保 Todo 面板看得见;不做"定位到某条待办"(Todo 面板没有这个入口,
-                // 且不在本功能范围)。不能用 `panel_select`:它对已激活的面板是"收起",
-                // 还会武装图标栏拖拽。(跨面板动作,留在 host。)
-                self.show_panel(PanelKind::Todo);
-            }
-            // 命令结果绑定发起时的工作区实例;已关闭的项目不再发起命令。
-            other => self.with_project(project_id, |ws, io| {
-                gc::spawn_command(
-                    ws.group_chat.requests(),
-                    project_id,
-                    other,
-                    &io.panel_io(Message::GroupChat),
-                );
-            }),
-        }
-    }
-
     pub(crate) fn browser_bookmarks_loaded(
         &mut self,
         pid: Option<i64>,
@@ -3712,65 +3684,6 @@ impl App {
                 terminal::TermTarget::SshPanel => ws.ssh_send_input(io, bytes),
             }
         });
-    }
-
-    pub(crate) fn select_tab(&mut self, idx: usize) {
-        // 按下页签＝选中＋准备被拖走:选中仍是唯一的语义,但顺带记下
-        // "这一页签正被按住",随后鼠标划过其它页签时 `on_move` 触发
-        // `TabDragMove` 完成换位;松开时 main.rs `TabDragEnd` 收尾。
-        // 只应该被 tab 栏本身的按钮调用——见 `Message::SelectTab` 文档。
-        self.select_tab_no_drag(idx);
-        if let Some(ws) = self.active_workspace()
-            && idx < ws.tabs.len()
-        {
-            self.tab_drag = Some(TabDrag {
-                group: TabGroup::Terminal,
-                source: idx,
-                press_pos: self.last_cursor,
-            });
-        }
-    }
-
-    /// `select_tab` 去掉"武装拖拽状态机"那部分,给非 tab 栏的调用方
-    /// (Agent 面板右侧卡片列表)用——见 `Message::SelectTabNoDrag` 文档。
-    pub(crate) fn select_tab_no_drag(&mut self, idx: usize) {
-        // `with_focused_project` 的闭包里借的是 `ws`,拿不到 `self`——真实
-        // 可用宽度得在借用开始前算好(同 `preview_select_tab` 那批调用方的
-        // 既有先例)。
-        let avail_px = self.terminal_tab_bar_avail_px();
-        self.with_focused_project(move |ws, _io| {
-            if idx < ws.tabs.len() {
-                ws.active = idx;
-                // 从 tab 栏的 V 下拉里选中某一项:选中后把主条滚入可见窗口
-                // (若该项仍横向可见则不受影响,见 `tab_window_reveal`),并收起
-                // 下拉——避免"选中了却看不见在哪"。下拉列的是组内全部 tab,
-                // 高亮常驻在可见宽度内时不会多跳一行。
-                let widths: Vec<f32> = ws
-                    .tabs
-                    .iter()
-                    .map(|t| tab_display_width(&tab_title(t.agent, t.cwd.as_deref(), &t.info.name)))
-                    .collect();
-                ws.term_tab_first = byteui::interaction::tab_strip::tab_window_reveal(
-                    &widths,
-                    4.0,
-                    avail_px,
-                    ws.term_tab_first,
-                    idx,
-                );
-                ws.term_tab_overflow_anchor = None;
-            }
-        });
-        // `term_ime_preedit` 是 `App` 上唯一一份、不按 tab 分的组字预览态
-        // (见该字段文档),只在真正 `Ime::Commit`/组字取消时才清空——切
-        // tab 不会清。`TermTarget::Shared` 这道"该不该显示"闸门只判断
-        // "键盘现在归不归共享终端条",不区分具体哪个 tab,于是新切过去的
-        // tab 会直接"继承"上一个 tab 还没提交完的组字预览文字/候选词
-        // (2026-08-21 用户实测反馈:切 tab 后串台,选完字对方也不会真的
-        // 收到那些字——因为提交字节确实是发给切换后的新 tab 的 PTY,只是
-        // 预览视觉是借来的)。切 tab 时无条件清掉(即使 idx 越界导致上面
-        // 没真的切,清掉一份陈旧组字预览也没有副作用),避免这份陈旧状态
-        // 被新激活的 tab 误当成自己的组字预览渲染出来。
-        self.term_ime_preedit = None;
     }
 
     pub(crate) fn pane_resized(&mut self, cols: u16, rows: u16, ssh_cols: u16, ssh_rows: u16) {
@@ -5117,6 +5030,7 @@ fn spawn_tree_refresh(
 }
 
 /// 只有工作区/完整重扫会重算磁盘占用;Refs/Index 不扫盘。
+#[cfg(test)]
 fn kinds_require_disk_refresh(kinds: bytegit::WorkspaceChangeKind) -> bool {
     use bytegit::WorkspaceChangeKind as K;
     kinds.contains(K::WORKDIR) || kinds.contains(K::FULL_RESCAN)

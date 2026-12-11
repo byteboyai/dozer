@@ -7,17 +7,24 @@
 //!
 //! 不新增任何 Token 校验、Keychain 或 provider 解析的第二份实现。
 
+#[cfg(test)]
 use std::io;
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 
 use std::sync::Arc;
 
+#[cfg(test)]
+use bytehost_git_accounts::MetadataStore;
 use bytehost_git_accounts::{
-    AccountService, Admission, JsonFileMetadataStore, KeyringCredentialStore, MetadataStore,
-    ReqwestTransport, SecretToken,
+    AccountService, Admission, JsonFileMetadataStore, KeyringCredentialStore, ReqwestTransport,
+    SecretToken,
 };
 
-pub use bytehost_git_accounts::{GitAccountError, GitAccountsState, GitProvider, RemoteRepo};
+#[cfg(test)]
+pub use bytehost_git_accounts::GitAccountsState;
+pub use bytehost_git_accounts::{GitAccountError, GitProvider, RemoteRepo};
 
 /// Dozer 的 Keychain service(保持历史命名,不迁移)。
 pub const KEYCHAIN_SERVICE: &str = "dozer-git";
@@ -49,19 +56,13 @@ pub fn service_with_admission(admission: Arc<Admission>) -> Service {
     AccountService::new_with_admission(credentials(), metadata(), ReqwestTransport, admission)
 }
 
-pub fn load() -> GitAccountsState {
-    load_from(&file_path())
-}
-
-pub fn save(state: &GitAccountsState) -> io::Result<()> {
-    save_to(&file_path(), state)
-}
-
 /// 与旧实现一致:缺失 / 损坏文件按空状态处理(重开时 `query` 还会以凭据校正)。
+#[cfg(test)]
 fn load_from(path: &Path) -> GitAccountsState {
     JsonFileMetadataStore::new(path).load().unwrap_or_default()
 }
 
+#[cfg(test)]
 fn save_to(path: &Path, state: &GitAccountsState) -> io::Result<()> {
     bytehost_git_accounts::MetadataStore::save(&JsonFileMetadataStore::new(path), state)
         .map_err(|error| io::Error::other(error.stable()))
@@ -75,15 +76,7 @@ pub fn get_token(provider: GitProvider) -> Option<String> {
         .map(|token| token.expose().to_owned())
 }
 
-pub fn set_token(provider: GitProvider, token: &str) -> Result<(), GitAccountError> {
-    bytehost_git_accounts::CredentialStore::set(&credentials(), provider, &SecretToken::new(token))
-}
-
-/// 条目本来就不存在视为成功——断开一个从未真正连上的账户不报错。
-pub fn delete_token(provider: GitProvider) -> Result<(), GitAccountError> {
-    bytehost_git_accounts::CredentialStore::delete(&credentials(), provider)
-}
-
+#[cfg(test)]
 pub(crate) fn extract_username(
     provider: GitProvider,
     json: &str,
@@ -93,19 +86,12 @@ pub(crate) fn extract_username(
         .map(|account| account.username)
 }
 
+#[cfg(test)]
 pub(crate) fn parse_repo_list(
     provider: GitProvider,
     json: &str,
 ) -> Result<Vec<RemoteRepo>, GitAccountError> {
     provider.parse_repo_list(json)
-}
-
-/// 校验 PAT 并返回用户名。
-pub async fn validate_token(provider: GitProvider, token: &str) -> Result<String, GitAccountError> {
-    service()
-        .validate_token(provider, &SecretToken::new(token))
-        .await
-        .map(|account| account.username)
 }
 
 /// 拉取 provider 账户名下的个人仓库。

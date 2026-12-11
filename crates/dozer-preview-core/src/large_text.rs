@@ -6,9 +6,6 @@
 //! - [`LineIndex`]:每 N 行记录一个 byte offset 的稀疏索引;`offset_for_line`
 //!   从最近索引 seek 后有限扫描,`read_window` 读目标附近的有界窗口。
 
-// Phase C 建立的策略/资源/流式模块,消费方(Windowed viewer、资源接线)接入前
-// 部分 API 暂未被非测试代码调用;显式允许,避免 dead_code 噪声。
-
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 

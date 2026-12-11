@@ -88,7 +88,7 @@ fn is_synthetic_wrapper_content(content: &str) -> bool {
 /// `NOT GLOB '/[A-Za-z0-9]*'` 等价近似,而 SQL 跑不了 Rust 函数。这个
 /// 函数作为"什么叫斜杠命令"的单一权威实现保留,由单测锁定行为,SQL
 /// 侧按同样的"以 / + 字母数字开头"语义分开维护。
-#[allow(dead_code)]
+#[allow(dead_code)] // 保留原因:斜杠命令判定的单一权威实现,生产侧用 SQL 等价近似,由单测锁定语义。
 pub(crate) fn is_command_content(content: &str) -> bool {
     let trimmed = content.trim();
     let Some(rest) = trimmed.strip_prefix('/') else {

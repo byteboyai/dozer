@@ -177,7 +177,6 @@ pub fn path_is_windowed_profiled(
 /// 生产打开路径已全部迁到 `Provisional`(见 `App::preview_open_path*`),故
 /// `SyncProfile` 分支只在测试中构造;与 `open_path`/`push_tab` 一并保留。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 enum TabRoute {
     SyncProfile,
     Provisional,
@@ -594,7 +593,6 @@ impl PreviewPane {
     ///
     /// T3 起生产打开路径改用 [`PreviewPane::open_path_provisional`](UI 线程
     /// 不读盘);此同步版本保留给测试与"必须立即拿到 Ready tab"的遗留调用点。
-    #[allow(dead_code)]
     pub fn open_path(&mut self, path: PathBuf) -> usize {
         // 同一文件已开则切过去,不重复开 tab（验收反馈）。
         if let Some(idx) = self.find_existing_file_tab(&path) {
@@ -647,7 +645,6 @@ impl PreviewPane {
     /// 文件 tab 一律追加在末尾,占位 tab 永远留在最前面,形态对齐 SSH/数据库
     /// 面板 tab 条最前面那个固定"空白"占位。这是唯一的新建文件 tab 路径:
     /// 同步建壳(不读盘),内容由 editor/Flyfish host 或后台任务异步加载。
-    #[allow(dead_code)]
     fn push_tab(&mut self, kind: TabKind, title: String) -> usize {
         self.push_tab_with(kind, title, TabRoute::SyncProfile)
     }
@@ -872,7 +869,6 @@ impl PreviewPane {
     /// 壳。route/backend 保留,下次选中会重新物化(窗口化索引随之重建)。这是
     /// 资源淘汰闭环里"销毁 runtime/WebView"那一步的 tab 侧原语。返回是否动作。
     /// (T3 闭环的 app 侧接线未完成前,仅测试使用;见 wrap-up T3。)
-    #[allow(dead_code)]
     pub fn suspend_tab(&mut self, tab_id: usize) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return false;
@@ -1017,7 +1013,6 @@ impl PreviewPane {
     ///
     /// T2 建立 API;真正"多阶段异步"的接线在 T3–T11(Windowed/JSON/搜索等)。
     /// 迁移期仅测试使用,故显式允许 dead_code(同 `backend.rs` 做法)。
-    #[allow(dead_code)]
     pub fn advance_load(
         &mut self,
         tab_id: usize,
@@ -1076,7 +1071,6 @@ impl PreviewPane {
     /// generation 过期返回 false(旧任务的失败不得结束新加载)。
     ///
     /// T2 建立 API;后台失败回灌接线在 T3–T11。迁移期仅测试使用。
-    #[allow(dead_code)]
     pub fn fail_load(&mut self, tab_id: usize, generation: u64, error: PreviewError) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return false;
@@ -1108,7 +1102,6 @@ impl PreviewPane {
     /// 下次选中重新物化。
     ///
     /// T2 建立 API;关闭/刷新/切 mode 的接线在 T11。迁移期仅测试使用。
-    #[allow(dead_code)]
     pub fn cancel_load(&mut self, tab_id: usize) -> bool {
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return false;
@@ -1136,7 +1129,6 @@ impl PreviewPane {
     /// 该 tab 当前的 loading 阶段(诊断/渲染用)。不存在返回 `Idle`。
     ///
     /// T2 建立 API;诊断页(T11)与局部 loading 接线前迁移期仅测试使用。
-    #[allow(dead_code)]
     pub fn load_stage(&self, tab_id: usize) -> PreviewLoadStage {
         self.tabs
             .iter()
@@ -1150,7 +1142,6 @@ impl PreviewPane {
     ///
     /// 诊断页尚未建 UI(见 plan T11 bullet 5 的轻量落法):当前由测试与
     /// [`Self::log_load_diagnostics`] 消费。
-    #[allow(dead_code)]
     pub fn load_diagnostics(&self) -> Vec<crate::LoadDiagnostic> {
         use std::sync::atomic::Ordering;
         self.tabs
@@ -1176,7 +1167,6 @@ impl PreviewPane {
     ///
     /// 当前无 UI 触发入口(见 [`Self::load_diagnostics`] 说明),显式允许
     /// dead_code。
-    #[allow(dead_code)]
     pub fn log_load_diagnostics(&self, panel: &str) {
         for diag in self.load_diagnostics() {
             tracing::info!(target: "dozer::module::preview",
@@ -1199,7 +1189,6 @@ impl PreviewPane {
     /// T2 起内部委托 [`PreviewPane::begin_load`](阶段取 `CreatingHost`);保留
     /// 此方法给尚未迁移到显式阶段的调用点(plan:逐步淘汰)。`load_preview_tab`
     /// 已改用显式阶段 API,故当前仅测试引用。
-    #[allow(dead_code)]
     pub fn begin_shell_load(&mut self, tab_id: usize) -> bool {
         let materializable = self.tabs.iter().find(|t| t.id == tab_id).is_some_and(|t| {
             matches!(
@@ -1274,7 +1263,6 @@ impl PreviewPane {
     ///
     /// T2 起内部委托 [`PreviewPane::finish_load`];因同步路径没有独立后台任务,
     /// 直接用当前 generation 结束。当前仅测试引用(见 `begin_shell_load`)。
-    #[allow(dead_code)]
     pub fn finish_shell_load(&mut self, tab_id: usize) {
         let generation = match self.tabs.iter().find(|t| t.id == tab_id) {
             Some(tab) => tab.load_state.generation,
@@ -2124,7 +2112,6 @@ impl PreviewPane {
 
     /// T12:Agent 导航——reveal 某表格 tab 的单元格。返回 `Some(SheetLoadRequest)`
     /// 表示目标 sheet 未加载,调用方应物化后重试;非表格/未就绪返回 `None`。
-    #[allow(dead_code)] // T12/T13:Agent 导航通道接线的 tab 侧原语(暂由测试使用)。
     pub fn reveal_tabular_cell(
         &mut self,
         tab_id: usize,
@@ -2140,7 +2127,6 @@ impl PreviewPane {
     }
 
     /// T12:Agent 导航——reveal 某表格 tab 的一个范围(0-based,含端点)。
-    #[allow(dead_code)] // T12/T13:Agent 导航通道接线的 tab 侧原语(暂由测试使用)。
     pub fn reveal_tabular_range(
         &mut self,
         tab_id: usize,
@@ -2161,7 +2147,6 @@ impl PreviewPane {
     /// (reveal/select/reveal_cell)不受写权限阻塞;replace 仅可写 CodeMirror 且
     /// 必须带匹配的 `expected_revision`。tab 定位由调用方(Workspace)按
     /// panel/path 解析后传入 `tab_id`。
-    #[allow(dead_code)] // T13:T13b/T13c 的下行通道接线前,仅测试使用。
     pub fn apply_preview_command(
         &mut self,
         tab_id: usize,

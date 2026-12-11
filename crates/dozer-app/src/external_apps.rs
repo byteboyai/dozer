@@ -13,7 +13,7 @@ pub fn load() -> ExternalAppsConfig {
     lib::load(&config_dir())
 }
 
-#[allow(dead_code)] // 本期无管理 UI,`save` 暂无调用方;保留给下一期。
+#[allow(dead_code)] // 保留原因:本期无配置管理 UI,`save` 暂无调用方;产品只在这里注入配置目录。
 pub fn save(config: &ExternalAppsConfig) -> std::io::Result<()> {
     lib::save(&config_dir(), config)
 }

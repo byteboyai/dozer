@@ -182,7 +182,6 @@ impl<M: Send + 'static> PanelIo<M> {
     }
 
     /// 仅测试替换服务束用。
-    #[allow(dead_code)]
     pub fn with_services(mut self, services: Services) -> Self {
         self.services = services;
         self

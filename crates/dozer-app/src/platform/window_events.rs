@@ -2607,9 +2607,7 @@ impl Runner {
             app.blur_preview_editors();
         } else if matches!(
             message,
-            Message::SelectTab(_)
-                | Message::TabAttached(_, _, _, _, _)
-                | Message::AgentPickerSelect(_)
+            Message::TabAttached(_, _, _, _, _) | Message::AgentPickerSelect(_)
         ) {
             focus.set(FocusIntent::Terminal.target());
             app.blur_preview_editors();

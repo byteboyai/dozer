@@ -8,9 +8,6 @@
 //! 不允许只回一个"大文件"的 bool。用户的单次强制尝试只影响本次,不改全局预算
 //! (语义由调用方保证——本函数是纯函数,不持有预算)。
 
-// Phase C 建立的策略/资源/流式模块,消费方(Windowed viewer、资源接线)接入前
-// 部分 API 暂未被非测试代码调用;显式允许,避免 dead_code 噪声。
-
 use crate::capabilities::ResourceBudgets;
 use crate::file_profile::FileProfile;
 

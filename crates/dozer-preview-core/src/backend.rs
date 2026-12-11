@@ -5,10 +5,6 @@
 //! 迁移期旧的 viewer 字段仍保留为 adapter(见 `preview/state.rs`),本模块
 //! 先建立类型与合法转换,供渲染/预算/Agent 逐步改读。
 
-// Phase A 建立**完整**状态机与描述(含 Suspended/Queued/Failed、失败 fallback、
-// IsolatedHtml/Source 等),消费方在 B/C/D 阶段接线;此处显式允许这些前瞻性
-// API 在迁移期暂未被构造/调用,避免 dead_code 噪声掩盖真实漏点。
-
 use std::path::Path;
 
 use crate::router::{PreviewKind, PreviewMode, PreviewRoute, RouteReason};

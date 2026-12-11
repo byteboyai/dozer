@@ -18,7 +18,7 @@
 
 use std::time::{Duration, Instant};
 
-use dozer_model::{Locale, LocalePreference, LocaleSnapshot};
+use dozer_model::{LocalePreference, LocaleSnapshot};
 
 /// 跨进程读取的最小间隔:运行期间至多每 2 秒一次(spec §4.3)。
 pub const REFRESH_INTERVAL: Duration = Duration::from_secs(2);
@@ -164,19 +164,18 @@ impl LocaleController {
 
     /// 显示代:仅在生效语言真正变化时 +1。Task 05+ 的设置页/webview 会消费它
     /// 判断是否需要重绘/重推;当前仅测试与诊断读取。
-    #[allow(dead_code)]
     pub fn display_generation(&self) -> u64 {
         self.display_generation
     }
 
     /// 当前连接代。仅供诊断与测试。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
 
     /// 是否有读取在途(诊断/测试)。
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn has_in_flight(&self) -> bool {
         self.in_flight.is_some()
     }
@@ -300,29 +299,12 @@ impl LocaleController {
             generation: self.display_generation,
         }
     }
-
-    /// 测试/诊断:直接读取当前偏好。
-    #[allow(dead_code)]
-    pub fn preference(&self) -> &LocalePreference {
-        &self.snapshot.preference
-    }
-
-    /// 用默认/系统临时值覆盖显示(无缓存且 daemon 离线时用)。
-    #[allow(dead_code)]
-    pub fn show_system_temporary(&mut self, locale: Locale) {
-        let changed = self.snapshot.active_locale != locale;
-        self.snapshot.active_locale = locale;
-        self.source = SnapshotSource::SystemTemporary;
-        if changed {
-            self.display_generation += 1;
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dozer_model::LocalePreference;
+    use dozer_model::{Locale, LocalePreference};
 
     fn snap(rev: u64, active: &str, pref: LocalePreference) -> LocaleSnapshot {
         LocaleSnapshot {

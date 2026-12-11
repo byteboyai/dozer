@@ -1444,7 +1444,7 @@ impl App {
     /// Agent 侧入口:让某个 CodeMirror tab 跳转到指定行(1-based)。返回是否
     /// 受理(非 CodeMirror / 未就绪则拒绝)。
     // 读 MCP 暂无写工具;Phase C 的 Agent 唤醒/跳转会调用这些入口。
-    #[allow(dead_code)]
+    #[allow(dead_code)] // 保留原因:Agent 下行通道(app 侧入口已就位,daemon/MCP 侧待接)。
     pub fn preview_editor_reveal(
         &mut self,
         kind: PanelKind,
@@ -1467,7 +1467,7 @@ impl App {
     }
 
     /// Agent 侧入口:选中某个 CodeMirror tab 的一段(1-based,含端)。
-    #[allow(dead_code)]
+    #[allow(dead_code)] // 保留原因:Agent 下行通道(app 侧入口已就位,daemon/MCP 侧待接)。
     pub fn preview_editor_select(
         &mut self,
         kind: PanelKind,
@@ -1492,7 +1492,7 @@ impl App {
     /// Agent 侧入口:局部替换某个 CodeMirror tab 的一段。`expected_revision`
     /// 必须等于该 tab 当前镜像 revision,否则**拒绝**(不排队),避免覆盖用户
     /// 在 Agent 读取上下文之后的新输入。
-    #[allow(dead_code)]
+    #[allow(dead_code)] // 保留原因:Agent 下行通道(app 侧入口已就位,daemon/MCP 侧待接)。
     pub fn preview_editor_replace(
         &mut self,
         kind: PanelKind,
@@ -2652,13 +2652,6 @@ impl App {
     /// 浏览器查找条是否打开(Esc 关条的分支据此判断)。
     pub fn browser_find_open(&self) -> bool {
         self.active_browser_state().is_some_and(|b| b.find_open())
-    }
-
-    /// 关掉浏览器查找条(Esc):库的 `close_find_bar` 顺带产出清页面命中选区的请求。
-    pub fn close_browser_find_bar(&mut self) {
-        if let Some(state) = self.active_browser_state_mut() {
-            state.close_find_bar();
-        }
     }
 
     /// 浏览器查找条、地址提示区、scope 菜单条与迁移说明条占用的额外高度;与共享库视图使用同一几何。

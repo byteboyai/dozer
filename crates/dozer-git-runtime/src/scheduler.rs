@@ -5,7 +5,7 @@
 //! 监听/查询线程上执行 UI 投影。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,7 +25,6 @@ pub(crate) enum Command {
         project_id: i64,
         /// 在 discover 之前分配的订阅意图版本。
         intent: u64,
-        path: PathBuf,
         identity: RepoIdentity,
         active: bool,
         reply: oneshot::Sender<Result<SubscriptionToken, RuntimeError>>,
@@ -81,10 +80,6 @@ pub(crate) struct RuntimeState {
 
 struct Subscriber {
     token: SubscriptionToken,
-    #[allow(dead_code)] // 保留给宿主投影/诊断;当前调度只需要 token 与 active。
-    path: PathBuf,
-    #[allow(dead_code)]
-    prefix: PathBuf,
     active: bool,
 }
 
@@ -106,7 +101,6 @@ struct WorkspaceEntry {
 #[derive(Default)]
 struct PendingWork {
     categories: Categories,
-    #[allow(dead_code)] // 本版本没有统计缓存;保留手动刷新标记给后续缓存层。
     manual: bool,
 }
 
@@ -154,11 +148,10 @@ impl RuntimeState {
             Command::Subscribe {
                 project_id,
                 intent,
-                path,
                 identity,
                 active,
                 reply,
-            } => self.subscribe(project_id, intent, path, identity, active, reply),
+            } => self.subscribe(project_id, intent, identity, active, reply),
             Command::Unsubscribe { token } => self.unsubscribe(token),
             Command::SetActive { token, active } => self.set_active(token, active),
             Command::Refresh { token, reason } => self.refresh(token, reason),
@@ -184,7 +177,6 @@ impl RuntimeState {
         &mut self,
         project_id: i64,
         intent: u64,
-        path: PathBuf,
         identity: RepoIdentity,
         active: bool,
         reply: oneshot::Sender<Result<SubscriptionToken, RuntimeError>>,
@@ -222,15 +214,6 @@ impl RuntimeState {
         };
 
         let now = self.now();
-        let canonical = path.canonicalize().unwrap_or(path);
-        let workdir = identity
-            .workdir_root()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| identity.git_dir().to_path_buf());
-        let prefix = canonical
-            .strip_prefix(&workdir)
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
 
         let (is_new, last, needs_initial) = {
             let entry = self
@@ -255,8 +238,6 @@ impl RuntimeState {
                 project_id,
                 Subscriber {
                     token: token.clone(),
-                    path: canonical,
-                    prefix,
                     active,
                 },
             );
@@ -871,18 +852,11 @@ mod tests {
         );
 
         let (newer_tx, mut newer_rx) = oneshot::channel();
-        state.subscribe(
-            1,
-            2,
-            repo.path().to_path_buf(),
-            identity.clone(),
-            true,
-            newer_tx,
-        );
+        state.subscribe(1, 2, identity.clone(), true, newer_tx);
         let newer = newer_rx.try_recv().unwrap().unwrap();
 
         let (older_tx, mut older_rx) = oneshot::channel();
-        state.subscribe(1, 1, repo.path().to_path_buf(), identity, true, older_tx);
+        state.subscribe(1, 1, identity, true, older_tx);
         assert!(
             older_rx.try_recv().unwrap().is_err(),
             "迟到的旧意图必须被拒绝"
@@ -924,8 +898,6 @@ mod tests {
                     1,
                     Subscriber {
                         token,
-                        path: repo.path().into(),
-                        prefix: PathBuf::new(),
                         active: false,
                     },
                 )]),

@@ -378,9 +378,7 @@ pub enum Message {
     DescriptionEditStart,
     DescriptionEditAction(iced_widget::text_editor::Action),
     /// 预留:当前描述靠 `submit_description_edit_on_blur` 直接写盘(见该文档
-    /// 注释),这个变体/`update` 分支留给以后可能加的显式"保存"按钮,现在还没
-    /// 生产代码构造它,故 `#[allow(dead_code)]`。
-    #[allow(dead_code)]
+    /// 注释),这个变体/`update` 分支留给以后可能加的显式"保存"按钮。
     DescriptionEditSubmit,
     LinkAdd {
         target: links::LinkTarget,
@@ -393,8 +391,7 @@ pub enum Message {
     },
     LinkDirToggle {
         /// 保留在消息签名里(与 `LinkAdd`/`LinkRemove` 对齐);本期展开/收起
-        /// 只按 `path` 操作,还没按 `target` 分流,故 `#[allow(dead_code)]`。
-        #[allow(dead_code)]
+        /// 只按 `path` 操作,还没按 `target` 分流。
         target: links::LinkTarget,
         path: PathBuf,
     },
@@ -411,7 +408,6 @@ pub enum Message {
     /// 父级目录 `LinkDirToggle` 完成)。进 `update` 直接写 `selected_link`。
     LinkSelect {
         /// 保留在签名里与 `LinkDirToggle` 对齐;本期选中只按 `path`,未分流。
-        #[allow(dead_code)]
         target: links::LinkTarget,
         path: PathBuf,
     },

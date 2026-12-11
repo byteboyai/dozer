@@ -60,16 +60,6 @@ pub enum Message {
         deregistered: bool,
         errors: Vec<String>,
     },
-    /// 切换当前显示的 tab（这里的 `usize` 是 vec 位置——用户点击的是
-    /// "屏幕上第几个 tab"，跟稳定 id 是两回事）。**仅限左侧终端 tab 栏本身
-    /// 的按钮**发这条消息——`select_tab()` 顺带把 `tab_drag` 武装成"这一
-    /// 页签正被按住",随后光标划过 tab 栏任意条目就会触发换位
-    /// (`tab_drag_move`)。任何不是 tab 栏本身、但也想"选中某个 tab"的地方
-    /// (比如 Agent 面板右侧卡片列表)必须发 `SelectTabNoDrag`,否则会在
-    /// 无关点击后意外武装拖拽状态机,松手前只要划过 tab 栏就会错误换位
-    /// (2026-08-17 修的一个真实 bug)。
-    #[allow(dead_code)]
-    SelectTab(usize),
     /// 关 Agent 面板 tab 确认框:确认(目标会话确实在 Running/AwaitingInput,
     /// 用户仍要坚持关掉、结束此会话)。
     TermTabCloseConfirm,
@@ -561,7 +551,7 @@ pub(crate) struct PreviewSelectionContextMenu {
     /// 触发右键的预览 tab id。当前只用于将来区分同面板多 tab 的归属;ices
     /// fallback 的隐藏判断只按 `panel` 匹配(同 `tab_menu_covers_this`),
     /// 故暂未读取。
-    #[allow(dead_code)]
+    #[allow(dead_code)] // 保留原因:多 tab 归属的建模字段,隐藏判断细化到 tab 时启用。
     pub(crate) tab_id: usize,
     pub(crate) path: std::path::PathBuf,
     pub(crate) range: crate::preview::TextRange,

@@ -28,10 +28,6 @@ use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, reposi
 /// 卡片固定宽度(高度随内容/agent 行数自适应,用 `backdrop_card_shrink`)。
 const CARD_WIDTH: f32 = 420.0;
 
-/// 主题文本框定高:约 3 行(body 14 × 行高 ≈ 19 + 上下 padding 16)。
-/// 提交走「创建」按钮/回车提交已移除——多行文本里 Enter 是换行。
-const TOPIC_AREA_HEIGHT: f32 = 72.0;
-
 /// 开关决策拆成纯函数,便于单测(同 `ssh_host_overlay::sync_action`)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SyncAction {
@@ -69,13 +65,12 @@ impl GroupChatCreateOverlay {
     /// `close_other_overlays` 摘掉这扇窗口前要用它发一条取消消息,清掉
     /// `ws.group_chat.new_group_dialog_open` 与已选 agent,否则下一帧会被
     /// `sync_group_chat_create_overlay` 重新拉起。
-    pub(crate) fn cancel_message(&self) -> Message {
-        Message::GroupChat(GroupChatMessage::NewGroupDialogCancel(self.project_id))
-    }
-
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn window_arc(&self) -> Arc<Window> {
         self.window.clone()
+    }
+
+    pub(crate) fn cancel_message(&self) -> Message {
+        Message::GroupChat(GroupChatMessage::NewGroupDialogCancel(self.project_id))
     }
 
     pub(crate) fn open(

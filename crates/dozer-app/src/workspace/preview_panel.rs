@@ -198,21 +198,6 @@ impl Workspace {
         });
     }
 
-    /// 表格 sheet 切换(懒加载未加载的 sheet)。
-    pub(crate) fn preview_pane_tabular_action(
-        &mut self,
-        kind: PanelKind,
-        tab_id: usize,
-        sheet: usize,
-        io: &ShellIo,
-    ) {
-        self.preview_run(kind, io, "en", 0.0, |st, _| {
-            let mut fx = Vec::new();
-            dozer_panel_preview::update::tabular_action(&mut st.pane, tab_id, sheet, &mut fx);
-            fx
-        });
-    }
-
     /// 把 `reload_webviews_for` 攒下的待重载 PlantUML tab 起授权读取。
     pub(crate) fn spawn_pending_plantuml_reloads(&mut self, kind: PanelKind, io: &ShellIo) {
         self.preview_run(kind, io, "en", 0.0, |st, ctx| {
@@ -235,17 +220,6 @@ impl Workspace {
                 dozer_core::log_warn!(PREVIEW_LOG, "预览 tab 状态写盘失败: {e}");
             }
         });
-    }
-
-    /// flyfish `getSearchState()` 回写的命中总数 / 当前序号。
-    pub(crate) fn preview_find_set_webview_state(
-        &mut self,
-        kind: PanelKind,
-        current: usize,
-        total: usize,
-    ) {
-        self.preview_pane_mut(kind)
-            .set_find_webview_state(current, total);
     }
 
     /// 测试用:`kind` 对应面板的错误槽。

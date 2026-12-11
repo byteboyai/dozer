@@ -16,12 +16,6 @@ fn t(app: &impl PanelDisplay, key: &str, fallback: &str) -> String {
     crate::i18n::t(key, fallback, app.locale())
 }
 
-/// 同 [`t`],带具名参数。
-#[allow(dead_code)]
-fn t_args(app: &impl PanelDisplay, key: &str, fallback: &str, args: &[(&str, &str)]) -> String {
-    crate::i18n::t_args(key, fallback, app.locale(), args)
-}
-
 /// `row![sidebar, body]`)——调用方(`app.rs` 的 `PanelKind::Todo` 分支)负责
 /// 拼 `row![sidebar_pane, divider_bar(Divider::TodoSplit, ..), content_pane]`。
 /// 左栏：面板头 + 分类导航。右栏：列表视图主体 + 底部新增输入。
