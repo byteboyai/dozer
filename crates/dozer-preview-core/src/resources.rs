@@ -9,7 +9,6 @@
 
 // 资源管理器已接入 runtime 的 webview 池预算;诊断/按 key 取用等 API 目前仅
 // 单测与后续诊断页使用,显式允许 dead_code 噪声。
-#![allow(dead_code)]
 
 use std::collections::HashMap;
 

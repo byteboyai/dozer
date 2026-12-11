@@ -9,7 +9,6 @@
 
 // 本模块是 Phase B 建立的通用契约,Scheme/host 与 IPC 派发接线在后续步骤
 // 完成前部分 API 暂未被非测试代码调用;显式允许,避免 dead_code 噪声。
-#![allow(dead_code)]
 
 use dozer_preview_core::resources::ViewerPanel;
 use serde::{Deserialize, Serialize};

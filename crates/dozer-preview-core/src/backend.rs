@@ -8,7 +8,6 @@
 // Phase A 建立**完整**状态机与描述(含 Suspended/Queued/Failed、失败 fallback、
 // IsolatedHtml/Source 等),消费方在 B/C/D 阶段接线;此处显式允许这些前瞻性
 // API 在迁移期暂未被构造/调用,避免 dead_code 噪声掩盖真实漏点。
-#![allow(dead_code)]
 
 use std::path::Path;
 
