@@ -3012,26 +3012,43 @@ pub fn read_capture_artifact(
     opened.read_limited(max_bytes).map_err(over_budget)
 }
 
-/// 按产品运行 `serve`。`session_id` 缺失且存在别的已知产品的会话变量时
-/// 进入安静模式:零工具、不写 stderr、不连接守护进程。
+/// 按产品运行 `serve`(full profile,签名保持给 Digger 用)。
+/// `session_id` 缺失且存在别的已知产品的会话变量时进入安静模式:零工具、
+/// 不写 stderr、不连接守护进程。
 pub async fn run_for(
     product: &dozer_core::paths::ProductId,
     features: McpFeatures,
 ) -> anyhow::Result<()> {
-    let own = std::env::var(product.session_env)
-        .ok()
-        .filter(|v| !v.is_empty());
-    let (session_id, features) = match own {
-        Some(id) => (Some(id), features),
-        None => {
-            let other =
-                dozer_core::paths::other_known_session_env_present(product.session_env, &|name| {
-                    std::env::var(name).ok()
-                });
-            if other {
-                (None, McpFeatures::none())
-            } else {
-                return Err(anyhow::anyhow!(missing_session_message(product)));
+    run_for_profile(product, features, crate::profile::McpProfile::Full).await
+}
+
+/// 按 profile 运行 `serve`。`helper` 不看会话变量、不要求 dozerd:
+/// 它是给没有集成进 Dozer 的外部 agent 用的(spec §7.5 的 L1)。
+pub async fn run_for_profile(
+    product: &dozer_core::paths::ProductId,
+    features: McpFeatures,
+    profile: crate::profile::McpProfile,
+) -> anyhow::Result<()> {
+    let (session_id, features) = match profile {
+        // helper 不读会话变量,也不做"别家产品会话在"的安静模式判断。
+        crate::profile::McpProfile::Helper => (None, features),
+        crate::profile::McpProfile::Full => {
+            let own = std::env::var(product.session_env)
+                .ok()
+                .filter(|v| !v.is_empty());
+            match own {
+                Some(id) => (Some(id), features),
+                None => {
+                    let other = dozer_core::paths::other_known_session_env_present(
+                        product.session_env,
+                        &|name| std::env::var(name).ok(),
+                    );
+                    if other {
+                        (None, McpFeatures::none())
+                    } else {
+                        return Err(anyhow::anyhow!(missing_session_message(product)));
+                    }
+                }
             }
         }
     };
@@ -3042,7 +3059,7 @@ pub async fn run_for(
         product.mcp_bin()
     };
     let client = Client::new(product.socket_path());
-    let server = DozerMcpServer::with_options(client, session_id, features, server_name);
+    let server = DozerMcpServer::with_profile(client, session_id, features, server_name, profile);
     let service = server.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
@@ -3058,6 +3075,32 @@ pub fn missing_session_message(product: &dozer_core::paths::ProductId) -> String
     )
 }
 
+/// `serve` 子命令的参数:`[--profile helper|full]`,缺省 `full`。拼错的参数
+/// 一律报错——`--prefile helper` 之类的笔误不能静默回落到 full。
+fn serve_profile_from_args(
+    bin: &str,
+    args: impl Iterator<Item = String>,
+) -> Result<crate::profile::McpProfile, String> {
+    let usage = format!("用法: {bin} serve [--profile helper|full]");
+    let args: Vec<String> = args.collect();
+    let mut profile = crate::profile::McpProfile::Full;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--profile" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| format!("--profile 缺少取值\n{usage}"))?;
+                profile = crate::profile::McpProfile::parse(value)
+                    .map_err(|message| format!("{message}\n{usage}"))?;
+                index += 2;
+            }
+            other => return Err(format!("未知参数 \"{other}\"\n{usage}")),
+        }
+    }
+    Ok(profile)
+}
+
 /// 产品入口:子命令与产品/特性注入(替代写死的 `main`)。
 pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) -> ! {
     if let Err(e) = dozer_core::paths::install(product.clone()) {
@@ -3067,11 +3110,19 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
     let arg1 = std::env::args().nth(1);
     match arg1.as_deref() {
         Some("serve") => {
+            let profile =
+                match serve_profile_from_args(&product.mcp_bin(), std::env::args().skip(2)) {
+                    Ok(profile) => profile,
+                    Err(message) => {
+                        eprintln!("{message}");
+                        std::process::exit(2);
+                    }
+                };
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
                 .expect("build tokio runtime");
-            if let Err(e) = rt.block_on(run_for(&product, features)) {
+            if let Err(e) = rt.block_on(run_for_profile(&product, features, profile)) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
@@ -3087,7 +3138,7 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
         }
         _ => {
             eprintln!(
-                "用法: {} <serve|install|uninstall> [agent]",
+                "用法: {} <serve|install|uninstall> [agent] [--profile helper|full]",
                 product.mcp_bin()
             );
             std::process::exit(2);

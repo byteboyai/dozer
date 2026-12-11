@@ -105,6 +105,37 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 
 错误通过 MCP `isError: true` 加结构化 `error.class/message` 返回；`element_not_found`、`ambiguous_target`、`stale_element`、`page_not_ready`、`user_interrupted` 各自对应不同的下一步，见 Browser Use 指南。旧版 schema-v1 的 `browser_use` 工具已于 2026-12-11 删除。
 
+## helper 模式:给没有集成进 Dozer 的 agent
+
+`dozer-mcp serve --profile helper` 是一种独立的运行方式,给**不是由 Dozer 启动**的外部 agent 用(比如你自己在终端里直接跑的 agent,或者一个没接 Dozer 会话的编辑器插件)。它不需要 `DOZER_SESSION_ID`、不需要 `dozerd`、不需要打开 Dozer。
+
+在 agent 的 MCP 配置里这样写:
+
+```json
+{
+  "mcpServers": {
+    "dozer-helper": {
+      "command": "dozer-mcp",
+      "args": ["serve", "--profile", "helper"]
+    }
+  }
+}
+```
+
+它只提供两个工具,而且是在 agent 自己的进程里直接运行的:
+
+- **`locate_in_file`**——只读,在文件里搜一段文字并返回精确坐标。
+- **`apply_precise_edit`**——精确替换给定区间,`expected_text` 与磁盘不符就返回 `conflict`,不写盘。
+
+和 Dozer 内那套的差别:
+
+- **只这两个。** Todo、共享记忆、预览上下文、浏览器、会话总结都需要 `dozerd` 或 GUI,helper 里不存在。`tools/list` 只会列出这两个。
+- **不记编辑历史。** 修改结果的 `history_id` 恒为 `null`(Dozer 内那条路径会写 `file_edit_history`)。
+- **项目根 = 工作目录本身。** 从进程工作目录向上找第一个含 `.git` 的祖先(目录或 linked worktree 的 `.git` 文件都算),找不到就用工作目录;相对路径与路径逃逸(`../`、绝对路径、符号链接)的约束与 Dozer 内一致。
+- **不写任何 agent 配置。** `dozer-mcp install` 注册的始终是完整模式;helper 由你自己按上面的片段配置。
+
+不带 `--profile`(或显式 `--profile full`)就是原来的行为,仍然要求 `DOZER_SESSION_ID`。
+
 ## 没有对应 MCP 工具的面板
 
 Git Log、Database、SSH、Usage 目前都没有专属 MCP 工具(Files 面板已经有工具,见上面"Files 面板"一节,不再算在这里)。原因不完全一样:
@@ -124,4 +155,4 @@ Git Log、Database、SSH、Usage 目前都没有专属 MCP 工具(Files 面板�
 
 ## 运行前提
 
-`dozer-mcp serve` 需要环境变量 `DOZER_SESSION_ID`——这个变量只会在 Dozer 自己启动的 PTY 会话里存在,所以这个 server **只能在 Dozer 启动的 agent 会话内部工作**,靠这个变量反查"这是哪个项目、哪个会话",不需要你另外传任何配置。它通过和 GUI 一样的本地 Unix Domain Socket 连回 `dozerd`。
+`dozer-mcp serve`(完整模式)需要环境变量 `DOZER_SESSION_ID`——这个变量只会在 Dozer 自己启动的 PTY 会话里存在,所以这个 server **只能在 Dozer 启动的 agent 会话内部工作**,靠这个变量反查"这是哪个项目、哪个会话",不需要你另外传任何配置。它通过和 GUI 一样的本地 Unix Domain Socket 连回 `dozerd`。只想要文件定位/编辑、不要 Dozer 的 agent 用上面的 [helper 模式](#helper-模式给没有集成进-dozer-的-agent),它没有这个前提。
