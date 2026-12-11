@@ -215,8 +215,10 @@ fn only_matching_idempotency_key_and_input_return_existing_attempt() {
                 &fixture.todos,
                 &fixture.projects,
                 &todo,
-                Some("first input"),
-                Some("key-a"),
+                dozerd::task_processor::TaskInput {
+                    human_reply: Some("first input"),
+                    idempotency_key: Some("key-a"),
+                },
             )
             .unwrap();
             let first_id = match &first {

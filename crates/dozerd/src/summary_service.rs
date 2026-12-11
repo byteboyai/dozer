@@ -6,7 +6,7 @@
 //! 1、公平队列、活动任务复用、generation/CAS、重启恢复、取消与批次计数。
 
 use crate::summary_config::{SummaryConfig, SummaryProviderResolution};
-use crate::summary_jobs::{BatchCounts, SummaryJobStore};
+use crate::summary_jobs::{BatchCounts, NewSummaryJob, SummaryJobStore};
 use crate::summary_pipeline::{self, FinalSummary, Summarizer};
 use crate::summary_snapshot::{self, PIPELINE_VERSION};
 use dozer_core::protocol::{
@@ -207,17 +207,17 @@ impl SummaryService {
         }
 
         let generation = self.jobs.next_generation(&spec.conversation_id)?;
-        let job_id = self.jobs.create_job(
-            &spec.conversation_id,
-            spec.source_session_id.as_deref(),
-            spec.trigger,
-            spec.provider,
-            spec.requested_model.as_deref(),
-            &revision,
-            PIPELINE_VERSION,
+        let job_id = self.jobs.create_job(&NewSummaryJob {
+            conversation_id: &spec.conversation_id,
+            source_session_id: spec.source_session_id.as_deref(),
+            trigger: spec.trigger,
+            provider: spec.provider,
+            requested_model: spec.requested_model.as_deref(),
+            source_revision: &revision,
+            pipeline_version: PIPELINE_VERSION,
             generation,
-            SummaryJobStatus::Queued,
-        )?;
+            status: SummaryJobStatus::Queued,
+        })?;
         let config = self.config_for_provider(spec.provider, spec.requested_model.clone())?;
         self.jobs
             .save_artifact(job_id, "config", &serde_json::to_string(&config)?)?;

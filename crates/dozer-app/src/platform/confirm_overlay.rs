@@ -91,7 +91,7 @@ impl ConfirmOverlay {
 
     // wgpu 上下文是五个互不相同的句柄(winit 窗口 / Adapter / Device / Queue /
     // Instance),再加 trigger/spec/事件循环,没有同类型相邻参数可传错。
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)] // 五个互不相同的 wgpu/winit 句柄 + 触发源 + 对话框规格,类型挡住传错顺序。
     pub(crate) fn open(
         main_window: &Arc<Window>,
         adapter: &wgpu::Adapter,
