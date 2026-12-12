@@ -1547,11 +1547,11 @@ pub(crate) fn locate_error_to_empty_with_log(
 }
 
 /// `ApplyPreciseEdit` 成功后,延迟一小段时间再把「定位到新范围 + 短暂高亮」
-/// 两条命令挂进 `PreviewCommandBus`——延迟是为了大概率排在
+/// 两条命令挂进 `CapabilityBus`(能力名 `preview_navigate`)——延迟是为了大概率排在
 /// `git_watch.rs`(通用文件监听)触发的 `ReloadDocument` 之后,避免定位先于
 /// 重载发生、又被重载盖掉视图状态(具体排序不做强保证,是啓发式,见 spec
 /// "Change Feedback"一节)。不等待这两条命令的应答——纯 best-effort,目标
-/// tab 未必存在(文件没被打开过),`PreviewCommandBus` 对找不到 tab 的情况本来
+/// tab 未必存在(文件没被打开过),预览命令的处理器对找不到 tab 的情况本来
 /// 就有 `NotFound` 语义,这里不关心结果。
 pub(crate) fn schedule_post_edit_reveal(
     bus: std::sync::Arc<crate::capability_bus::CapabilityBus>,
