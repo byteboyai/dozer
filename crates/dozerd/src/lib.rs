@@ -3,6 +3,7 @@ pub mod backfill;
 pub mod bookmarks;
 mod browser_data;
 pub mod browser_v2_commands;
+pub mod capability_bus;
 pub mod code_health;
 pub mod daemon;
 pub mod default_agent_config;
