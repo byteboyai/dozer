@@ -213,6 +213,12 @@ impl Client {
         }
     }
 
+    /// 本客户端连的 socket 路径。错误文案里点出来,用户才能判断是不是
+    /// dozerd 没在跑。
+    pub fn socket_path(&self) -> &std::path::Path {
+        &self.socket
+    }
+
     /// 协议版本握手:与守护进程比对 PROTOCOL_VERSION 与产品名。
     ///
     /// **接入方式(复审 R2):** `roundtrip` 与 `attach` 在发第一个业务

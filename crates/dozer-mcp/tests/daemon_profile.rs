@@ -10,9 +10,14 @@ use dozer_mcp::McpFeatures;
 use dozer_mcp::local_tools::{local_apply, local_locate};
 use dozer_mcp::profile::McpProfile;
 use dozer_mcp::registry;
-use dozer_mcp::server::{ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams};
+use dozer_mcp::server::NoParams;
+use dozer_mcp::server::{
+    AddTodoParams, ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams,
+};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::Tool;
+use std::sync::Arc;
+use std::time::Duration;
 
 fn offline_client() -> Client {
     Client::new(std::path::PathBuf::from("/nonexistent/dozerd.sock"))
@@ -188,4 +193,151 @@ async fn daemon_file_tools_are_the_in_process_ones() {
         std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
         "hello\nrust\n"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Task 3:归属解析与 dozerd 未运行的提示
+// ---------------------------------------------------------------------------
+
+/// 不连 dozerd 的服务器:daemon 的 L2 工具调用时才报错,`tools/list` 不受影响。
+#[test]
+fn daemon_tools_list_succeeds_when_dozerd_is_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = daemon_in(dir.path(), None, McpFeatures::all());
+    assert!(
+        !server.registered_tools().is_empty(),
+        "连不上 dozerd 不能让 daemon 的 tools/list 变空"
+    );
+}
+
+#[tokio::test]
+async fn daemon_call_reports_dozerd_not_running() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = daemon_in(dir.path(), None, McpFeatures::all());
+    let err = server
+        .list_todos(Parameters(NoParams {}))
+        .await
+        .expect_err("dozerd 不在时必须报错");
+    assert!(
+        err.message.starts_with("dozerd 未运行"),
+        "应以 dozerd 未运行为开头: {}",
+        err.message
+    );
+    assert!(
+        !err.message.contains("No such file"),
+        "原始 io 文案不外泄: {}",
+        err.message
+    );
+}
+
+#[tokio::test]
+async fn full_without_session_keeps_the_old_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = DozerMcpServer::with_profile(
+        offline_client(),
+        None,
+        McpFeatures::all(),
+        "t".into(),
+        McpProfile::Full,
+    )
+    .with_cwd(Some(dir.path().to_path_buf()));
+    let err = server
+        .list_todos(Parameters(NoParams {}))
+        .await
+        .expect_err("full 没有会话时应保持旧报错");
+    assert!(
+        err.message.contains("当前会话没有 session id"),
+        "{}",
+        err.message
+    );
+}
+
+fn temp_sock() -> std::path::PathBuf {
+    let id = uuid::Uuid::new_v4();
+    std::path::PathBuf::from(format!("/tmp/dz-mcp-daemon-{}.sock", &id.to_string()[..8]))
+}
+
+struct CleanupGuard(std::path::PathBuf);
+impl Drop for CleanupGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn start_daemon() -> (std::path::PathBuf, CleanupGuard) {
+    let sock = temp_sock();
+    let db = std::path::PathBuf::from(format!("/tmp/dz-mcp-daemon-{}.db", uuid::Uuid::new_v4()));
+    let stores = dozerd::server::Stores {
+        registry: Arc::new(dozerd::registry::SessionRegistry::new()),
+        projects: Arc::new(dozerd::projects::ProjectStore::new(&db).unwrap()),
+        bookmarks: Arc::new(dozerd::bookmarks::BookmarkStore::new(&db).unwrap()),
+        code_health: Arc::new(dozerd::code_health::CodeHealthStore::new(&db).unwrap()),
+        transcripts: Arc::new(dozerd::transcripts::TranscriptStore::open(&db).unwrap()),
+        session_summaries: Arc::new(
+            dozerd::session_summary::SessionSummaryStore::open(&db).unwrap(),
+        ),
+        summary_jobs: Arc::new(dozerd::summary_jobs::SummaryJobStore::open(&db).unwrap()),
+        backfill_registry: Arc::new(dozerd::session_summary_backfill::BackfillRegistry::new()),
+        todos: Arc::new(dozerd::todo::TodoStore::new(&db).unwrap()),
+        executions: Arc::new(dozerd::task_execution::TaskExecutionStore::open(&db).unwrap()),
+        categories: Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap()),
+        memories: Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap()),
+        file_edit_history: Arc::new(
+            dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap(),
+        ),
+        groups: dozerd::group_service::GroupService::for_tests(),
+        apps: bytehost_apps::service::AppService::unavailable("test"),
+        locale: Arc::new(
+            dozerd::locale_settings::LocaleSettingsStore::open(
+                &std::env::temp_dir().join(format!("dz-locale-{}.json", uuid::Uuid::new_v4())),
+            )
+            .unwrap(),
+        ),
+    };
+    let ide_lock_dir = tempfile::tempdir().expect("ide_lock_dir tempdir");
+    let s = sock.clone();
+    tokio::spawn(async move {
+        dozerd::server::serve(
+            &s,
+            ide_lock_dir.path().to_path_buf(),
+            stores,
+            dozerd::task_poller::new_in_flight(),
+            true,
+        )
+        .await
+    });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    (sock.clone(), CleanupGuard(sock))
+}
+
+#[tokio::test]
+async fn daemon_resolves_the_project_of_the_cwd_without_a_session() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+    let project = client
+        .open_project(dir.path().to_str().unwrap())
+        .await
+        .unwrap()
+        .expect("project");
+
+    let server = DozerMcpServer::with_profile(
+        Client::new(sock.clone()),
+        None,
+        McpFeatures::all(),
+        "t".into(),
+        McpProfile::Daemon,
+    )
+    .with_cwd(Some(dir.path().join("sub")));
+    server
+        .add_todo(Parameters(AddTodoParams {
+            text: "外部 agent 的待办".into(),
+        }))
+        .await
+        .expect("daemon 应按工作目录落到项目");
+
+    let todos = client.list_todos(project.id).await.unwrap();
+    assert_eq!(todos.len(), 1);
+    assert_eq!(todos[0].text, "外部 agent 的待办");
 }

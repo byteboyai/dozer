@@ -21,6 +21,9 @@ pub struct DozerMcpServer {
     features: McpFeatures,
     tool_router: ToolRouter<Self>,
     server_name: String,
+    /// 发行 profile。`with_options` 恒为 `Full`;`daemon` 在没有会话时改按
+    /// 工作目录解析项目(spec §7.6)。
+    profile: crate::profile::McpProfile,
     /// 本进程的工作目录(已规整)。agent 常驻服务替各窗口拉起 MCP 时环境变量会过期,
     /// 项目归属以它为准,见 [`crate::scope`]。
     cwd: Option<std::path::PathBuf>,
@@ -714,6 +717,7 @@ impl DozerMcpServer {
             features,
             tool_router,
             server_name,
+            profile,
             cwd: std::env::current_dir()
                 .ok()
                 .map(|cwd| crate::scope::normalize(&cwd)),
@@ -2745,19 +2749,38 @@ impl DozerMcpServer {
     }
 
     /// 环境变量会话 + 工作目录 → 本次调用的归属(规则见 [`crate::scope`])。
+    ///
+    /// `daemon` 且没有会话时按工作目录解析项目;别的 profile 缺会话仍是旧报错。
     async fn resolve_scope(&self) -> anyhow::Result<crate::scope::Scope> {
-        let session_id = self
-            .session_id
-            .as_deref()
-            .ok_or_else(|| anyhow::anyhow!("当前会话没有 session id"))?;
+        let Some(session_id) = self.session_id.as_deref() else {
+            if self.profile == crate::profile::McpProfile::Daemon {
+                let projects = self
+                    .client
+                    .list_projects()
+                    .await
+                    .map_err(|e| self.scope_connection_error(e))?;
+                return crate::scope::resolve_external(&projects, self.cwd.as_deref());
+            }
+            return Err(anyhow::anyhow!("当前会话没有 session id"));
+        };
         let sessions = self
             .client
             .list()
             .await
-            .map_err(|e| anyhow::anyhow!("连接 dozerd 失败: {e}"))?;
+            .map_err(|e| self.scope_connection_error(e))?;
         let projects = self.client.list_projects().await.unwrap_or_default();
         let env_session = sessions.iter().find(|s| s.id == session_id);
         crate::scope::resolve(env_session, &sessions, &projects, self.cwd.as_deref())
+    }
+
+    /// 连 dozerd 失败的统一文案:确实连不上(没在跑)时说清怎么处理,
+    /// 其余错误保留原文。所有经 `resolve_scope` 的工具都走这一处。
+    fn scope_connection_error(&self, error: anyhow::Error) -> anyhow::Error {
+        if is_daemon_down(&error) {
+            daemon_down_message(self.client.socket_path())
+        } else {
+            anyhow::anyhow!("连接 dozerd 失败: {error}")
+        }
     }
 
     /// 测试专用入口：绕开 MCP `Parameters`/`CallToolResult` 包装，直接跑
@@ -3087,6 +3110,45 @@ pub fn missing_session_message(product: &dozer_core::paths::ProductId) -> String
     )
 }
 
+/// dozerd 连不上时的文案(spec §10 O9):不自动拉起,点出 socket 让用户
+/// 知道该启动谁。
+fn daemon_down_message(socket: &std::path::Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "dozerd 未运行(连接 {} 失败);请先启动 Dozer,dozer-mcp 不会自动拉起它",
+        socket.display()
+    )
+}
+
+/// 错误是否就是"连不上 dozerd"(socket 不存在或拒绝连接)。
+///
+/// 直接连 socket 的路径把 `io::Error` 留在错误链上;握手会把失败折成
+/// `ClientErrorKind::Unreachable(msg)`,那时 io kind 只留在文案里。
+fn is_daemon_down(error: &anyhow::Error) -> bool {
+    use dozer_client::{ClientError, ClientErrorKind};
+    for cause in error.chain() {
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            if matches!(
+                io.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+            ) {
+                return true;
+            }
+        }
+        if let Some(client_error) = cause.downcast_ref::<ClientError>() {
+            if let ClientErrorKind::Unreachable(message) = &client_error.kind {
+                if message.contains("No such file or directory")
+                    || message.contains("Connection refused")
+                    || message.contains("os error 2")
+                    || message.contains("os error 61")
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// `serve` 子命令的参数:`[--profile helper|full]`,缺省 `full`。拼错的参数
 /// 一律报错——`--prefile helper` 之类的笔误不能静默回落到 full。
 fn serve_profile_from_args(
@@ -3155,5 +3217,35 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
             );
             std::process::exit(2);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_socket_is_daemon_down() {
+        let error = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert!(is_daemon_down(&error));
+        let refused =
+            anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::ConnectionRefused));
+        assert!(is_daemon_down(&refused));
+    }
+
+    #[test]
+    fn an_unrelated_error_is_not_daemon_down() {
+        let error = anyhow::anyhow!("换行符不合法");
+        assert!(!is_daemon_down(&error));
+        let io = anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(!is_daemon_down(&io));
+    }
+
+    #[test]
+    fn the_down_message_names_the_socket_and_never_pulls_it_up() {
+        let message = daemon_down_message(std::path::Path::new("/tmp/x.sock")).to_string();
+        assert!(message.starts_with("dozerd 未运行"));
+        assert!(message.contains("/tmp/x.sock"));
+        assert!(message.contains("不会自动拉起"));
     }
 }
