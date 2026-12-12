@@ -34,3 +34,10 @@ What changed for consumers:
   moved out of `dozerd` (`dozerd::file_mutation` re-exports it, so call sites are
   unchanged). `McpFeatures` and `run_main` keep their signatures; no `dozer-core`
   `Request`/`Reply` variants were added.
+- **Error text change in every profile:** when dozerd cannot be reached
+  (socket missing or refused), tools that resolve the project now answer
+  `dozerd 未运行(连接 <socket> 失败);请先启动 Dozer,dozer-mcp 不会自动拉起它`
+  instead of `连接 dozerd 失败: …`. Other connection errors keep the old text.
+- **`helper` and `daemon` no longer send the browser playbook** in
+  `initialize`; they have no browser tools, so the instructions pointed at tools
+  that do not exist. `full` is unchanged.

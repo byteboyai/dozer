@@ -543,3 +543,36 @@ async fn stale_env_session_in_daemon_profile_follows_the_cwd_like_full() {
     // 而不是外部渠道的 external。
     assert_eq!(detail.updated_by, AgentKind::Unknown.label());
 }
+
+/// 浏览器使用说明只在浏览器工具真的存在时才带:`helper`/`daemon` 没有
+/// 这些工具,不能让 agent 读到一份指向不存在工具的指引。
+#[test]
+fn helper_and_daemon_do_not_ship_the_browser_playbook() {
+    use rmcp::ServerHandler;
+    let dir = tempfile::tempdir().unwrap();
+    for profile in [McpProfile::Helper, McpProfile::Daemon] {
+        let server = DozerMcpServer::with_profile(
+            offline_client(),
+            None,
+            McpFeatures::all(),
+            "t".into(),
+            profile,
+        )
+        .with_cwd(Some(dir.path().to_path_buf()));
+        assert!(
+            server.get_info().instructions.is_none(),
+            "{profile:?} has no browser tools, so it must not ship the playbook"
+        );
+    }
+    let full = DozerMcpServer::with_profile(
+        offline_client(),
+        Some("s".into()),
+        McpFeatures::all(),
+        "t".into(),
+        McpProfile::Full,
+    );
+    assert!(
+        full.get_info().instructions.is_some(),
+        "full keeps shipping the playbook"
+    );
+}

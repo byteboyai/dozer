@@ -214,4 +214,4 @@
 
 验收脚本是临时的集成测试(跑完即删,不入库);四类行为都已有常驻测试钉住(`daemon_profile.rs` 的 13 个用例)。
 
-观察到但不在 P2 范围:`daemon`/`helper` 的 `initialize` 仍会带浏览器 playbook(instructions 只看 `features.browser`,没看 profile 实际提供的工具)。P1 起就是这样,`full` 行为不受影响;如需修,单独一行改动,留给后续。
+观察到的问题(已在审核后修复):`daemon`/`helper` 的 `initialize` 曾带浏览器 playbook(instructions 只看 `features.browser`,没看 profile 实际提供的工具)。现改为同时要求浏览器工具真的已注册,`daemon_profile.rs` 的 `helper_and_daemon_do_not_ship_the_browser_playbook` 钉住,`full` 行为不变。

@@ -2689,7 +2689,14 @@ impl ServerHandler for DozerMcpServer {
                 .build(),
         );
         info.server_info.name = self.server_name.clone();
-        if self.features.browser {
+        // 看实际注册的工具,而不只看特性开关:`helper`/`daemon` 开着 browser
+        // 特性也没有这些工具,不能给 agent 一份指向不存在工具的指引。
+        let has_browser_tools = self
+            .tool_router
+            .list_all()
+            .iter()
+            .any(|tool| tool.name.starts_with("browser_"));
+        if self.features.browser && has_browser_tools {
             // The per-tool descriptions cannot explain the workflow between the
             // tools; the playbook is only shipped when the browser tools are.
             info.instructions = Some(crate::instructions::BROWSER_PLAYBOOK.into());
