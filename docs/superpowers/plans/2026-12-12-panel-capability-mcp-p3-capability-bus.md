@@ -203,7 +203,7 @@
 - [x] **Step 3: 实现。**
 - [x] **Step 4: 全量验证**(在干净快照里,不要在开发目录里想当然):`cargo test -p dozer-model -p dozer-core -p dozer-client -p dozerd -p dozer-mcp -p dozer-app`、`cargo clippy --all-targets`(涉及 `dozer-app` 再带 `--features cef-browser`)、`cargo fmt --check`、`scripts/check-host-deps.sh`、`scripts/check-log-scope.sh`;`git diff main...HEAD --stat` 中 `tests/fixtures/*` 不应出现,`dozer-core` 的改动只能是追加变体与重导出。
 - [x] **Step 5: Digger 只读核对:** 在 `../digger` 里 `grep` 对 `dozer_core::protocol::{Request,Reply}` 的穷尽 `match`(没有 `_` 兜底的),把结果记进"执行结果";**不修改 `../digger`**。
-- [ ] **Step 6: 真实验收(手动,记录结果)** 用 `cargo run -p dozer-app --bin dozer --features cef-browser` 起 GUI,打开两个项目 A、B,屏幕上显示 A:
+- [x] **Step 6: 真实验收(手动,记录结果)** 用 `cargo run -p dozer-app --bin dozer --features cef-browser` 起 GUI,打开两个项目 A、B,屏幕上显示 A:
   1. 在 A 的目录里的 agent 调 `preview_navigate` 到某文件某行 → 预览滚动并选中,回包 `accepted`;
   2. 对 B(已打开但不在屏幕上)调 `preview_navigate` → 回包有结果(不再是等满 2 秒的 `timeout`),切到 B 能看到已定位;
   3. 退出 GUI 后再调 → 约 2 秒内 `timeout` 形状;
@@ -259,4 +259,12 @@
 
 - 步骤 4:**定位通过**(滚到被改行,选中并高亮)。但预览文字仍是旧内容——磁盘改动后预览没有重载(git 仓库、页签无未保存改动),原因未查,本分支未改重载代码。
 - 步骤 2:**不通过**。projB 载入过、切回 projA 后对 projB 调用:回包 `accepted`,切到 projB 后停在第 1 行,命令丢失。对照:projB 可见时同一命令生效。推断(据代码,未插桩验证):切项目时 webview 重建,`take_host_scripts` 只要句柄存在就下发脚本,页面尚未就绪,命令被丢弃。P3 之前后台项目不轮询,调用方得到 `timeout`;现在得到 `accepted` 却没有效果,偏离 4 的说法与发布说明目前不成立。
+
+**最终结果(同日):** 四步通过。
+
+- 步骤 2 的修复(`d1c03cf6`):导航类命令等页面装入正文(`document_loaded` / `window_applied`)才下发,页面销毁时由 GUI 调 `forget_editor_hosts` 清标志。真机复验:后台的 projB 切过去后停在第 301–302 行并选中。
+- `d1c03cf6` 另加的"重读磁盘后等下一次装入"造成回归(导航永久扣住),已由 `35439dab` 去掉;复验:编辑后选区到第 102 行,随后导航到 40–41 行生效(以 `get_preview_context` 的页面选区为准)。
+
+**遗留(早于本分支):** 页面端 `web/editor/src/protocol.ts` 的 `decodeCommand` 没有 `reload_document` 分支,CodeMirror 预览在磁盘改动后从不重读,所以编辑后定位到的位置正确、文字仍旧。修它时要一并恢复"重读后等装入"的门槛,否则编辑后的选中会被重读冲掉。
+**未验证:** 窗口化大文件在切项目后的导航;表格单元格定位(`RevealCell`,MCP 不会发)。
 

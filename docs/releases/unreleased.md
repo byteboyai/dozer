@@ -68,6 +68,11 @@ What changed for consumers:
   `PreviewBridge` (which polls the old requests) is unaffected. The daemon's
   separate `PreviewCommandBus` was deleted; every capability shares one
   bounded queue, per-project serial slots, leases and the two reapers.
-- **The preview now jumps to the text `apply_precise_edit` changed.** The
+- **Preview navigation waits for the page.** Reveal/select/highlight are held
+  until the editor page has loaded its document, so they are no longer lost when
+  switching projects rebuilds the pages. Consumers of `dozer-panel-preview`
+  (Digger) should call `PreviewPane::forget_editor_hosts` after destroying
+  webviews.
+- **The preview now jumps to the range `apply_precise_edit` changed.** The
   follow-up select/highlight carried the project-relative path, which matched no
   preview tab, so nothing was revealed.
