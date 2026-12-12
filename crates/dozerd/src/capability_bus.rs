@@ -130,7 +130,7 @@ impl CapabilityBus {
         let now = Instant::now();
         let in_startup_grace =
             state.last_polled.is_empty() && now.duration_since(self.created) < self.startup_grace;
-        let doomed: Vec<(String, i64, CapabilityRequest)> = state
+        let doomed: Vec<(String, i64)> = state
             .pending
             .iter()
             .filter(|pending| {
@@ -141,13 +141,7 @@ impl CapabilityBus {
                         .get(&pending.project_id)
                         .is_none_or(|last| now.duration_since(*last) > stale_after)
             })
-            .map(|pending| {
-                (
-                    pending.request.request_id.clone(),
-                    pending.project_id,
-                    pending.request.clone(),
-                )
-            })
+            .map(|pending| (pending.request.request_id.clone(), pending.project_id))
             .collect();
         // Distinguish "the GUI is gone" from "the GUI is alive but this project
         // is no longer open": the former is a provider outage.
@@ -155,7 +149,7 @@ impl CapabilityBus {
             .last_polled
             .values()
             .any(|last| now.duration_since(*last) <= stale_after);
-        for (id, project, request) in &doomed {
+        for (id, project) in &doomed {
             let (class, message) = if gui_alive {
                 (
                     CapabilityErrorClass::ProjectUnavailable,
@@ -339,21 +333,16 @@ impl CapabilityBus {
         if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == id) {
             return Some(result.clone());
         }
-        let request = state
+        let exists = state
             .active
             .get(id)
-            .filter(|active| active.project_id == project_id)
-            .map(|active| active.request.clone())
-            .or_else(|| {
-                state
-                    .pending
-                    .iter()
-                    .find(|pending| {
-                        pending.project_id == project_id && pending.request.request_id == id
-                    })
-                    .map(|pending| pending.request.clone())
-            })?;
-        let _ = request;
+            .is_some_and(|active| active.project_id == project_id)
+            || state.pending.iter().any(|pending| {
+                pending.project_id == project_id && pending.request.request_id == id
+            });
+        if !exists {
+            return None;
+        }
         let result = CapabilityResult::failed(id, CapabilityErrorClass::Cancelled, "Cancelled");
         if let Some(tx) = state.waiters.remove(id) {
             let _ = tx.send(result.clone());

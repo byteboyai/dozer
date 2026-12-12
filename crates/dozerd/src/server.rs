@@ -429,6 +429,7 @@ struct ConnectionContext {
     preview_contexts: Arc<PreviewContextStore>,
     preview_commands: Arc<crate::preview_commands::PreviewCommandBus>,
     browser_v2: Arc<crate::browser_v2_commands::BrowserV2Bus>,
+    capability_bus: Arc<crate::capability_bus::CapabilityBus>,
     ide_bridge: Arc<IdeBridgeRegistry>,
     in_flight: crate::task_poller::InFlight,
     draining: Arc<AtomicBool>,
@@ -538,6 +539,31 @@ pub async fn serve_with_startup(
     let preview_contexts = Arc::new(PreviewContextStore::new());
     let preview_commands = Arc::new(crate::preview_commands::PreviewCommandBus::new());
     let browser_v2 = Arc::new(crate::browser_v2_commands::BrowserV2Bus::default());
+    let capability_bus = Arc::new(crate::capability_bus::CapabilityBus::default());
+    {
+        // A GUI crash or a closed project must not leave MCP requests hanging
+        // until their deadline. The GUI polls open projects continuously; a
+        // project not polled for a couple of seconds is no longer addressable.
+        let bus = capability_bus.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                bus.reap(
+                    std::time::Duration::from_secs(2),
+                    std::time::Duration::from_millis(1500),
+                );
+                // Already dispatched work of a vanished GUI: result unknown,
+                // never replayed.
+                let reaped = bus.reap_active(std::time::Duration::from_secs(2));
+                if reaped > 0 {
+                    dozer_core::log_warn!(
+                        LOG,
+                        "capabilities: {reaped} dispatched request(s) failed as unknown_after_dispatch (GUI stopped polling)"
+                    );
+                }
+            }
+        });
+    }
     {
         // A GUI crash or a closed project must not leave MCP requests hanging
         // until their deadline. The GUI polls open projects continuously; a
@@ -614,6 +640,7 @@ pub async fn serve_with_startup(
         preview_contexts,
         preview_commands,
         browser_v2,
+        capability_bus,
         ide_bridge: ide_bridge.clone(),
         in_flight,
         draining,
@@ -1005,6 +1032,7 @@ async fn handle_conn(
         preview_contexts,
         preview_commands,
         browser_v2,
+        capability_bus,
         ide_bridge,
         in_flight,
         draining,
@@ -1093,10 +1121,11 @@ async fn handle_conn(
                             let stores = request_stores.clone();
                             let contexts = preview_contexts.clone();
                             let commands = preview_commands.clone();
+                            let capabilities = capability_bus.clone();
                             let runtime = tokio::runtime::Handle::current();
                             match tokio::time::timeout_at(operation_deadline, dozer_services::blocking::run(move || {
                                 let _runtime = runtime.enter();
-                                Ok(crate::server_handlers::handle(request, stores, contexts, commands))
+                                Ok(crate::server_handlers::handle(request, stores, contexts, commands, capabilities))
                             })).await {
                                 Ok(Ok(reply)) => reply,
                                 Ok(Err(error)) => Reply::Error { message: error.to_string() },
@@ -1341,6 +1370,37 @@ async fn handle_conn(
                                         match cancelled {
                                             Some(result) => Reply::BrowserV2Result { result: Box::new(result) },
                                             None => (&mut run).await,
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Request::RunCapability { request } => {
+                            // Unknown project scopes must fail explicitly instead
+                            // of waiting for a GUI poller that will never run.
+                            if matches!(request_stores.projects.path_of(request.project_id), Ok(None)) {
+                                Reply::CapabilityResult {
+                                    result: dozer_core::protocol::CapabilityResult::failed(
+                                        &request.request_id,
+                                        dozer_core::protocol::CapabilityErrorClass::ProjectUnavailable,
+                                        "Project is not available",
+                                    ),
+                                }
+                            } else {
+                                // The agent's MCP client can vanish mid-operation (crash, kill):
+                                // free the project's in-flight slot instead of letting the
+                                // orphan hold it until its own deadline.
+                                let id = request.request_id.clone();
+                                let project_id = request.project_id;
+                                let run = crate::capability_bus::run_capability(capability_bus.clone(), request);
+                                tokio::pin!(run);
+                                tokio::select! {
+                                    result = &mut run => Reply::CapabilityResult { result },
+                                    true = reader.peer_hung_up() => {
+                                        dozer_core::log_info!(LOG, "capability client disconnected mid-operation; cancelling {id}");
+                                        match capability_bus.cancel(project_id, &id) {
+                                            Some(result) => Reply::CapabilityResult { result },
+                                            None => Reply::CapabilityResult { result: (&mut run).await },
                                         }
                                     }
                                 }

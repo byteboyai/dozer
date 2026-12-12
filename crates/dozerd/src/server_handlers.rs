@@ -61,6 +61,8 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::GetPreviewContext { .. }
             | Request::TakePendingPreviewCommands { .. }
             | Request::ReportPreviewCommandOutcome { .. }
+            | Request::TakePendingCapabilities { .. }
+            | Request::ReportCapabilityResult { .. }
             | Request::ListConversations { .. }
             | Request::GetConversationTurns { .. }
             | Request::BackfillProjectTranscripts { .. }
@@ -94,6 +96,7 @@ pub(crate) fn handle(
     stores: Stores,
     preview_contexts: Arc<PreviewContextStore>,
     preview_commands: Arc<crate::preview_commands::PreviewCommandBus>,
+    capability_bus: Arc<crate::capability_bus::CapabilityBus>,
 ) -> Reply {
     let Stores {
         registry,
@@ -581,6 +584,26 @@ pub(crate) fn handle(
         Request::ReportPreviewCommandOutcome { outcome } => {
             preview_commands.report(outcome);
             Reply::Ok
+        }
+        // 通用能力总线:GUI 轮询取走 / 回报结果。调用方在 server.rs 里等待终态。
+        Request::TakePendingCapabilities {
+            project_id,
+            gui_instance,
+        } => Reply::PendingCapabilities {
+            requests: capability_bus.take(project_id, gui_instance.as_deref(), None),
+        },
+        Request::ReportCapabilityResult {
+            result,
+            gui_instance,
+        } => {
+            if capability_bus.report(result, gui_instance.as_deref()) {
+                Reply::Ok
+            } else {
+                Reply::Error {
+                    message: "Capability request expired or does not belong to this provider"
+                        .into(),
+                }
+            }
         }
         Request::ListConversations {
             cwd,
