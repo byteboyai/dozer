@@ -991,10 +991,12 @@ pub(crate) fn handle(
                                     new_end_col: applied.new_end_col,
                                     history_id,
                                 };
+                                // The tool takes a project-relative path; preview
+                                // tabs are matched by the full one.
                                 schedule_post_edit_reveal(
                                     capability_bus.clone(),
                                     project_id,
-                                    path.clone(),
+                                    root.join(&path).to_string_lossy().into_owned(),
                                     applied.new_start_line,
                                     applied.new_start_col,
                                     applied.new_end_line,

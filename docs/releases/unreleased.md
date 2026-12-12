@@ -68,3 +68,6 @@ What changed for consumers:
   `PreviewBridge` (which polls the old requests) is unaffected. The daemon's
   separate `PreviewCommandBus` was deleted; every capability shares one
   bounded queue, per-project serial slots, leases and the two reapers.
+- **The preview now jumps to the text `apply_precise_edit` changed.** The
+  follow-up select/highlight carried the project-relative path, which matched no
+  preview tab, so nothing was revealed.

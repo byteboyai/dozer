@@ -477,6 +477,17 @@ async fn post_edit_reveal_commands_reach_a_provider_and_leave_no_waiter() {
         .iter()
         .map(|request| serde_json::from_value(request.args.clone()).unwrap())
         .collect();
+    // The edit takes a project-relative path, but preview tabs are keyed by the
+    // full path: a relative target would match no tab and reveal nothing.
+    let full = std::path::Path::new(&project.path).join("a.txt");
+    for command in &commands {
+        assert_eq!(
+            command.target,
+            PreviewCommandTarget::Path {
+                path: full.to_string_lossy().into_owned()
+            }
+        );
+    }
     assert!(
         commands
             .iter()
