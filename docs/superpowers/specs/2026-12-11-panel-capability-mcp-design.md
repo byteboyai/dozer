@@ -119,6 +119,8 @@ dozerd 不能依赖面板库（它们带 iced）。而 A 类能力必须在 GUI 
 线上协议只追加不修改：旧的 `RunPreviewCommand` / `RunBrowserV2` 保留并在内部转发到总线；新增通用 `RunCapability` / `TakePendingCapabilities` / `ReportCapabilityResult`。
 **给 Digger 的提醒**：v1 删除时已经从 `dozer-core` 的 `Request`/`Reply` 里删了变体，plan 记录"Digger 重钉新 libs tag 时若对这两个枚举写了穷尽 `match` 需要补分支"。本稿再往这两个枚举**追加**变体，同样有这个风险，打 libs tag 前要核对 Digger 的 `match` 并写进发布说明。
 
+> **P3 已实现（2026-12-12）**：`CapabilityBus` 是 `BrowserV2Bus` 的泛化（同一把锁、有界队列、waiter、已完成缓存、`gui_instance` 租约、两道清扫、`STARTUP_GRACE`），并多出两处：`Concurrency::Parallel` 的能力每项目可同时下发多条；`take` 可按能力名过滤，旧预览请求因此可以直接复用同一条总线。`PreviewCommandBus` 已删除，`preview_navigate` 已迁到 `RunCapability`；**`BrowserV2Bus` 与 29 个 `browser_*` 本期不动**（P4）。计划见 `docs/superpowers/plans/2026-12-12-panel-capability-mcp-p3-capability-bus.md`。`query` / `cancel` 的总线实现已就绪并测试，但 `QueryCapability` / `CancelCapability` 线上请求推迟到 P4（`preview_navigate` 不可取消）。
+
 Browser v2 协议的专有语义（每项目同时只有一条在执行、有界待处理队列、operation_id 查询/取消、两道清扫）用 `GuiExec` 的参数表达；表达不了的部分在迁移阶段 3 再评估，**不为迁移而削弱 v2 的语义**。
 
 ## 6. 策略与审批
@@ -183,7 +185,7 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 ## 8. 迁移顺序
 
 1. **骨架**：`dozer-capability` crate、注册表、`tools/list` 动态化（输出与现状逐字相同），先迁 12 个非浏览器工具；同阶段把 `file_mutation.rs` 的纯逻辑搬进新 crate（O10），使 `locate_in_file` / `apply_precise_edit` 成为 `Local` 能力，helper profile 随之可用。
-2. **总线**：实现 `CapabilityBus`；先迁最简单的 `preview_navigate`，再迁改名后的 `browser_*`（29 个：原 23 个 + 6 个页签/历史工具）。`browser_use` 已删除，不在迁移范围内。
+2. **总线**：实现 `CapabilityBus`；先迁最简单的 `preview_navigate`，再迁改名后的 `browser_*`（29 个：原 23 个 + 6 个页签/历史工具）。`browser_use` 已删除，不在迁移范围内。**P3 已完成：`CapabilityBus` + `preview_navigate`（2026-12-12）。**
 3. **browser 一致性**：迁完带一致性测试（同一批请求在新旧总线上结果相同，含 `reap` / `reap_active` 的触发与错误类别）；任何语义缺口回到 §5 调整总线而非削弱 v2。
 4. **首个新增消费者：git_log**（O6 已决），验证"面板声明 → agent 可用"端到端。
 5. **审批（二期）**。
@@ -204,8 +206,8 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 | O1 | GUI 没开时是否仍列出 C 类工具 | **已决（2026-12-11）：仍列出，调用时报 `provider_unavailable`，保持兼容** |
 | O2 | rmcp 动态 `tools/list` 与宏共存方式 | **已消解（2026-12-11）**：锁文件里 rmcp 为 3.8.0，`ToolRouter` 自带 `add_route` / `remove_route` / `ToolRoute::new_dyn`，`with_options` 现在就是用 `remove_route` 按开关裁剪的；**不需要手写 `ServerHandler`**，宏路由与动态路由共存即可 |
 | O3 | B 类（缓存读）的新鲜度语义怎么声明 | 声明里带 `max_age_ms`，回包统一带 `updated_at_ms` |
-| O4 | Browser v2 协议的专有语义（含两道清扫的触发条件与错误类别）能否完全由 `GuiExec` 参数表达 | 阶段 3 带一致性测试验证 |
-| O5 | 能力注册的租约与多 GUI 实例（`gui_instance`）的关系 | 沿用 `BrowserV2Bus` 现有 `gui_instance` 机制 |
+| O4 | Browser v2 协议的专有语义（含两道清扫的触发条件与错误类别）能否完全由 `GuiExec` 参数表达 | 阶段 3 带一致性测试验证。**P3 进展**：`CapabilityBus` 已通过 `BrowserV2Bus` 的全部同类单元测试（18 个）+ 3 个总线独有用例，两道清扫、租约与超时分类语义一致；剩余缺口只能在 P4 真正迁移 29 个 `browser_*` 时用一致性测试暴露 |
+| O5 | 能力注册的租约与多 GUI 实例（`gui_instance`）的关系 | 沿用 `BrowserV2Bus` 现有 `gui_instance` 机制。**P3 已实现**：`CapabilityBus` 使用同一套租约语义（新实例接管时旧实例在途请求判 `unknown_after_dispatch`，旧实例此后的 take/report 被忽略，`None` 的旧提供方既不占用也不扰动租约） |
 | O6 | 新增内置面板能力的首个候选 | **已决（2026-12-11）：git_log** |
 | O7 | 三个 profile 是同一二进制的参数，还是拆成多个发行物 | 倾向同一 crate、`--profile`，先不拆发行物 |
 | O8 | `apply_precise_edit` 在 L1 的编辑历史 | **已决（2026-12-11）**：放进 L1、去掉会话要求；独立运行时不记编辑历史，连着 dozerd 时可选上报并标"外部 agent" |

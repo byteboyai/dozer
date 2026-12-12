@@ -41,3 +41,25 @@ What changed for consumers:
 - **`helper` and `daemon` no longer send the browser playbook** in
   `initialize`; they have no browser tools, so the instructions pointed at tools
   that do not exist. `full` is unchanged.
+- **New wire variants (append-only): `Request::RunCapability`,
+  `Request::TakePendingCapabilities`, `Request::ReportCapabilityResult` and
+  `Reply::CapabilityResult`, `Reply::PendingCapabilities`.** They carry a
+  generic capability request: an opaque JSON `args`, a capability name, a
+  deadline and `concurrency` / `mutating` flags. `PROTOCOL_VERSION` is
+  unchanged. Digger pins this library: if it has an exhaustive `match` over
+  `dozer_core::protocol::{Request, Reply}` without a `_` arm, it needs the new
+  arms before moving to the next tag.
+- **`preview_navigate` now goes through `RunCapability`.** The reply JSON is
+  still the `PreviewCommandOutcome` shape (`accepted` / `not_found` / … /
+  `timeout` with `request_id`). With no GUI provider the reply is the same
+  `timeout` shape, now arriving in about 1.5–2 s instead of the full 2 s
+  deadline.
+- **The GUI polls capability requests for every open project**, not only the
+  one on screen (same as browser v2). A `preview_navigate` for an open but
+  background project now actually navigates there instead of timing out.
+- **The legacy preview requests keep working.** `RunPreviewCommand`,
+  `TakePendingPreviewCommands` and `ReportPreviewCommandOutcome` keep their
+  exact shapes and are served by the same internal bus, so Digger's
+  `PreviewBridge` (which polls the old requests) is unaffected. The daemon's
+  separate `PreviewCommandBus` was deleted; every capability shares one
+  bounded queue, per-project serial slots, leases and the two reapers.
