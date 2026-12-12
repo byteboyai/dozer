@@ -2461,20 +2461,13 @@ impl DozerMcpServer {
             description,
         }): Parameters<WriteMemoryParams>,
     ) -> Result<CallToolResult, McpError> {
-        let (project_id, agent) = self
-            .resolve_project_and_agent()
+        let (project_id, actor) = self
+            .resolve_project_and_actor()
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         let detail = self
             .client
-            .write_memory(
-                project_id,
-                &title,
-                &kind,
-                &description,
-                &body,
-                agent.label(),
-            )
+            .write_memory(project_id, &title, &kind, &description, &body, &actor)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         Ok(CallToolResult::structured(json!({
@@ -2746,6 +2739,18 @@ impl DozerMcpServer {
     ) -> anyhow::Result<(i64, dozer_core::protocol::AgentKind)> {
         let scope = self.resolve_scope().await?;
         Ok((scope.project_id, scope.agent))
+    }
+
+    /// session_id → (project_id, 写入的 actor)。外部渠道(进程里没有会话)
+    /// 标成 `"external"`,内部渠道与今天一致(spec §7.6)。
+    async fn resolve_project_and_actor(&self) -> anyhow::Result<(i64, String)> {
+        let scope = self.resolve_scope().await?;
+        let actor = if scope.channel == crate::scope::Channel::External {
+            "external".to_string()
+        } else {
+            scope.agent.label().to_string()
+        };
+        Ok((scope.project_id, actor))
     }
 
     /// 环境变量会话 + 工作目录 → 本次调用的归属(规则见 [`crate::scope`])。

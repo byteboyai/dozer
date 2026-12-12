@@ -5,14 +5,15 @@
 //! 后半部分(Task 3/4)。
 
 use dozer_capability::Layer;
-use dozer_client::Client;
+use dozer_client::{Client, NewSession};
+use dozer_core::protocol::AgentKind;
 use dozer_mcp::McpFeatures;
 use dozer_mcp::local_tools::{local_apply, local_locate};
 use dozer_mcp::profile::McpProfile;
 use dozer_mcp::registry;
 use dozer_mcp::server::NoParams;
 use dozer_mcp::server::{
-    AddTodoParams, ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams,
+    AddTodoParams, ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams, WriteMemoryParams,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::Tool;
@@ -340,4 +341,205 @@ async fn daemon_resolves_the_project_of_the_cwd_without_a_session() {
     let todos = client.list_todos(project.id).await.unwrap();
     assert_eq!(todos.len(), 1);
     assert_eq!(todos[0].text, "外部 agent 的待办");
+}
+
+// ---------------------------------------------------------------------------
+// Task 4:外部写入的来源标记
+// ---------------------------------------------------------------------------
+
+async fn session_in_project(
+    sock: &std::path::Path,
+    project_id: i64,
+    cwd: &str,
+    agent: AgentKind,
+) -> String {
+    Client::new(sock.to_path_buf())
+        .create_for_agent(
+            &NewSession {
+                name: "外部归属测试",
+                command: "/bin/sh",
+                args: &["-c".into(), "cat".into()],
+                cwd,
+                cols: 80,
+                rows: 24,
+                project_id,
+            },
+            agent,
+        )
+        .await
+        .unwrap()
+        .id
+}
+
+async fn write_memory_via_mcp(server: &DozerMcpServer, title: &str) {
+    server
+        .write_memory(Parameters(WriteMemoryParams {
+            title: title.into(),
+            body: "正文".into(),
+            kind: "project".into(),
+            description: "摘要".into(),
+        }))
+        .await
+        .expect("write_memory 应成功");
+}
+
+async fn memory_detail(
+    client: &Client,
+    project_id: i64,
+    title: &str,
+) -> dozer_core::protocol::MemoryDetail {
+    let memories = client.list_memories(project_id).await.unwrap();
+    let id = memories
+        .iter()
+        .find(|m| m.title == title)
+        .unwrap_or_else(|| panic!("{title} 未写入"))
+        .id;
+    client.get_memory(project_id, id).await.unwrap()
+}
+
+#[tokio::test]
+async fn external_memory_write_is_attributed_to_external() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("sub")).unwrap();
+    let project = client
+        .open_project(dir.path().to_str().unwrap())
+        .await
+        .unwrap()
+        .expect("project");
+
+    let server = DozerMcpServer::with_profile(
+        Client::new(sock.clone()),
+        None,
+        McpFeatures::all(),
+        "t".into(),
+        McpProfile::Daemon,
+    )
+    .with_cwd(Some(dir.path().join("sub")));
+    write_memory_via_mcp(&server, "外部记忆").await;
+
+    let detail = memory_detail(&client, project.id, "外部记忆").await;
+    assert_eq!(detail.created_by, "external");
+    assert_eq!(detail.updated_by, "external");
+}
+
+#[tokio::test]
+async fn external_write_is_not_attributed_to_a_live_session_in_the_same_directory() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let project = client
+        .open_project(dir.path().to_str().unwrap())
+        .await
+        .unwrap()
+        .expect("project");
+    // 同目录有一个存活 claude 会话:外部 agent 不得被算成它。
+    let live = session_in_project(
+        &sock,
+        project.id,
+        dir.path().to_str().unwrap(),
+        AgentKind::Claude,
+    )
+    .await;
+    assert!(!live.is_empty());
+
+    let server = DozerMcpServer::with_profile(
+        Client::new(sock.clone()),
+        None,
+        McpFeatures::all(),
+        "t".into(),
+        McpProfile::Daemon,
+    )
+    .with_cwd(Some(dir.path().to_path_buf()));
+    write_memory_via_mcp(&server, "同目录记忆").await;
+
+    let detail = memory_detail(&client, project.id, "同目录记忆").await;
+    assert_eq!(detail.created_by, "external");
+    assert_eq!(detail.updated_by, "external");
+    assert_ne!(detail.updated_by, AgentKind::Claude.label());
+}
+
+#[tokio::test]
+async fn integrated_write_keeps_the_agent_label() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let project = client
+        .open_project(dir.path().to_str().unwrap())
+        .await
+        .unwrap()
+        .expect("project");
+    let session = session_in_project(
+        &sock,
+        project.id,
+        dir.path().to_str().unwrap(),
+        AgentKind::Claude,
+    )
+    .await;
+
+    let server = DozerMcpServer::with_profile(
+        Client::new(sock.clone()),
+        Some(session),
+        McpFeatures::all(),
+        "t".into(),
+        McpProfile::Daemon,
+    )
+    .with_cwd(Some(dir.path().to_path_buf()));
+    write_memory_via_mcp(&server, "内部记忆").await;
+
+    let detail = memory_detail(&client, project.id, "内部记忆").await;
+    assert_eq!(detail.created_by, AgentKind::Claude.label());
+    assert_eq!(detail.updated_by, AgentKind::Claude.label());
+}
+
+#[tokio::test]
+async fn stale_env_session_in_daemon_profile_follows_the_cwd_like_full() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let dir_a = tempfile::tempdir().unwrap();
+    let dir_b = tempfile::tempdir().unwrap();
+    let a = client
+        .open_project(dir_a.path().to_str().unwrap())
+        .await
+        .unwrap()
+        .expect("project a");
+    let b = client
+        .open_project(dir_b.path().to_str().unwrap())
+        .await
+        .unwrap()
+        .expect("project b");
+    let stale = session_in_project(
+        &sock,
+        a.id,
+        dir_a.path().to_str().unwrap(),
+        AgentKind::Opencode,
+    )
+    .await;
+
+    let server = DozerMcpServer::with_profile(
+        Client::new(sock.clone()),
+        Some(stale),
+        McpFeatures::all(),
+        "t".into(),
+        McpProfile::Daemon,
+    )
+    .with_cwd(Some(dir_b.path().join("sub")));
+    server
+        .add_todo(Parameters(AddTodoParams {
+            text: "属于 B".into(),
+        }))
+        .await
+        .expect("daemon 应按工作目录落到 B");
+    write_memory_via_mcp(&server, "B 的记忆").await;
+
+    assert_eq!(client.list_todos(b.id).await.unwrap().len(), 1);
+    assert!(
+        client.list_todos(a.id).await.unwrap().is_empty(),
+        "不得串进 A"
+    );
+    let detail = memory_detail(&client, b.id, "B 的记忆").await;
+    // 有会话环境变量就是内部渠道:找不到 B 目录下的存活会话时标 shell,
+    // 而不是外部渠道的 external。
+    assert_eq!(detail.updated_by, AgentKind::Unknown.label());
 }
