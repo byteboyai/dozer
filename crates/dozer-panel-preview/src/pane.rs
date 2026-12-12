@@ -2743,11 +2743,11 @@ impl PreviewPane {
         let mut out = Vec::new();
         let mut editors = std::mem::take(&mut self.pending_editor_commands);
         // 导航排在同一批其它命令之后(稳定排序):正文装入时一并排出的视图恢复
-        // 不能盖掉它,排在它前面的重读磁盘要先生效。
+        // 不能盖掉它。
         editors.sort_by_key(|(_, command)| is_navigation(command));
         let mut keep_editors = Vec::new();
         for (tab_id, command) in editors {
-            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
                 continue;
             };
             let TabKind::File(path) = &tab.kind else {
@@ -2762,10 +2762,6 @@ impl PreviewPane {
             {
                 keep_editors.push((tab_id, command));
                 continue;
-            }
-            if command == EditorCommand::ReloadDocument {
-                // 重读会整体替换编辑器状态,之后的导航等下一次 `document_loaded`。
-                tab.editor_doc_ready = false;
             }
             let envelope = crate::encode_command(
                 project_id,

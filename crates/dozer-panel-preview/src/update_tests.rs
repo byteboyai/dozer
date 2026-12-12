@@ -2290,10 +2290,10 @@ fn a_destroyed_page_holds_navigation_again() {
     );
 }
 
-/// 装入正文时一并排出的视图恢复不得盖掉导航;重读磁盘会整体替换编辑器状态,
-/// 跟在它后面的导航要等下一次装入。
+/// 装入正文时一并排出的视图恢复不得盖掉导航。重读磁盘不扣住后续导航:页面端
+/// 目前不回应 `reload_document`,等它回报就会永远扣住。
 #[test]
-fn navigation_goes_after_other_commands_and_waits_out_a_reload() {
+fn navigation_goes_after_other_commands_and_a_reload_does_not_hold_it() {
     let dir = tempfile::tempdir().unwrap();
     let caps = PreviewCapabilities {
         rendered: false,
@@ -2313,11 +2313,12 @@ fn navigation_goes_after_other_commands_and_waits_out_a_reload() {
 
     st.pane
         .queue_editor_command(id, EditorCommand::ReloadDocument);
+    assert_eq!(dispatched(&mut st, webview_id).len(), 1);
     st.pane
         .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
     let scripts = dispatched(&mut st, webview_id);
     assert_eq!(scripts.len(), 1, "{scripts:?}");
-    assert!(scripts[0].contains("reload_document"));
+    assert!(scripts[0].contains("reveal_position"));
 }
 
 #[test]
