@@ -12,6 +12,15 @@ use std::path::{Path, PathBuf};
 
 use dozer_core::protocol::{AgentKind, ProjectInfo, SessionInfo};
 
+/// 这次调用从哪条渠道来。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    /// 从 Dozer 拉起的会话里来的(环境变量里的会话,或按工作目录改判到它)。
+    Integrated,
+    /// 进程里根本没有会话环境变量:外部 agent 靠工作目录归属(spec §7.6)。
+    External,
+}
+
 /// 工具调用的归属:项目一定有,会话与 agent 可能无法确定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {
@@ -20,6 +29,7 @@ pub struct Scope {
     /// 归属会话。工作目录改判了项目、又找不到该目录下的存活会话时为 `None`:
     /// 宁可缺,也不把别的项目的会话 id 记到这次调用上。
     pub session_id: Option<String>,
+    pub channel: Channel,
 }
 
 /// 把路径规整成可比较的形式:解析符号链接(`/tmp` 与 `/private/tmp`)。路径本身
@@ -70,6 +80,7 @@ pub fn resolve(
                 project_id: cwd_project,
                 agent: own.map_or(AgentKind::Unknown, |s| s.agent),
                 session_id: own.map(|s| s.id.clone()),
+                channel: Channel::Integrated,
             })
         }
         (None, Some(_)) => Ok(from_session(env_session.expect("project came from it"))),
@@ -80,11 +91,28 @@ pub fn resolve(
     }
 }
 
+/// 外部 agent(进程里没有 Dozer 会话环境变量)的归属:只看工作目录。
+///
+/// 签名里没有 `sessions`,所以不可能借用某个同目录存活会话——外部调用
+/// 不是那个会话本身(spec §7.6,偏离 2)。
+pub fn resolve_external(projects: &[ProjectInfo], cwd: Option<&Path>) -> anyhow::Result<Scope> {
+    let cwd = cwd.ok_or_else(|| anyhow::anyhow!("无法确定工作目录"))?;
+    let project_id = project_for_cwd(projects, &normalize(cwd))
+        .ok_or_else(|| anyhow::anyhow!("{} 不在任何已登记的 Dozer 项目内", cwd.display()))?;
+    Ok(Scope {
+        project_id,
+        agent: AgentKind::Unknown,
+        session_id: None,
+        channel: Channel::External,
+    })
+}
+
 fn from_session(session: &SessionInfo) -> Scope {
     Scope {
         project_id: session.project_id.expect("checked by caller"),
         agent: session.agent,
         session_id: Some(session.id.clone()),
+        channel: Channel::Integrated,
     }
 }
 
@@ -163,6 +191,7 @@ mod tests {
         assert_eq!(scope.project_id, 1);
         assert_eq!(scope.session_id.as_deref(), Some("s1"));
         assert_eq!(scope.agent, AgentKind::Claude);
+        assert_eq!(scope.channel, Channel::Integrated);
     }
 
     #[test]
@@ -180,6 +209,11 @@ mod tests {
         // 找不到 anrong 目录下的会话,就不能把 s1 记到这次调用上。
         assert_eq!(scope.session_id, None);
         assert_eq!(scope.agent, AgentKind::Unknown);
+        assert_eq!(
+            scope.channel,
+            Channel::Integrated,
+            "有会话环境变量时仍是内部渠道(只是按工作目录改了项目)"
+        );
     }
 
     #[test]
@@ -274,5 +308,44 @@ mod tests {
         let orphan = session("s1", None, "/x", AgentKind::Claude);
         assert!(resolve(Some(&orphan), &[], &projects(), Some(Path::new("/x"))).is_err());
         assert!(resolve(None, &[], &projects(), Some(Path::new("/x"))).is_err());
+    }
+
+    #[test]
+    fn external_scope_uses_the_innermost_project_and_no_session() {
+        let scope =
+            resolve_external(&projects(), Some(Path::new("/work/dozer/vendor/inner/src"))).unwrap();
+        assert_eq!(scope.project_id, 3);
+        assert_eq!(scope.session_id, None);
+        assert_eq!(scope.agent, AgentKind::Unknown);
+        assert_eq!(scope.channel, Channel::External);
+    }
+
+    #[test]
+    fn external_scope_ignores_a_live_session_in_the_same_directory() {
+        // 外部 agent 的进程里没有会话;即使某个 Dozer 会话的 cwd 恰好相同,
+        // 也不能把这次调用算成那个会话(spec §7.6 偏离 2)。
+        let live = session("s1", Some(1), "/work/dozer", AgentKind::Claude);
+        assert!(live.alive);
+        let scope = resolve_external(&projects(), Some(Path::new("/work/dozer"))).unwrap();
+        assert_eq!(scope.session_id, None);
+        assert_eq!(scope.agent, AgentKind::Unknown);
+        assert_eq!(scope.channel, Channel::External);
+    }
+
+    #[test]
+    fn external_scope_outside_every_project_is_an_error_naming_the_cwd() {
+        let error = resolve_external(&projects(), Some(Path::new("/elsewhere"))).unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("/elsewhere"), "{message}");
+        assert!(
+            message.contains("不在任何已登记的 Dozer 项目内"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn external_scope_without_a_cwd_is_an_error() {
+        let error = resolve_external(&projects(), None).unwrap_err();
+        assert!(error.to_string().contains("无法确定工作目录"));
     }
 }
