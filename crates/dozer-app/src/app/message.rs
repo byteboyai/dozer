@@ -482,9 +482,9 @@ pub enum Message {
     /// 预览面板的后台任务结果(画像 / 加载超时 / 行索引 / recovery / 表格 / PlantUML / 大文件搜索 /
     /// 空白信息卡):按 `project_id` 路由到发起它的项目,即使用户已切到别的项目。
     PreviewResult(ProjectId, PanelKind, dozer_panel_preview::Message),
-    /// T13:后台轮询取回的待处理预览命令(project_id, 命令列表)。处理后逐条
-    /// 回报终态给 dozerd。
-    PreviewCommandsFetched(i64, Vec<dozer_core::protocol::PreviewCommand>),
+    /// 通用能力总线:后台轮询取回的待处理能力请求(project_id, 请求列表)。
+    /// 逐条执行并把终态回报给 dozerd。
+    CapabilityRequestsFetched(i64, Vec<dozer_core::protocol::CapabilityRequest>),
     BrowserV2RequestsFetched(i64, Vec<dozer_core::browser_use::v2::BrowserRequestV2>),
     #[cfg(feature = "cef-browser")]
     BrowserV2ResultReady(Box<dozer_core::browser_use::v2::BrowserResultV2>),

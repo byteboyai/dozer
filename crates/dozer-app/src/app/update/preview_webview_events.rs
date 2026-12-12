@@ -101,18 +101,8 @@ impl App {
             Message::PreviewResult(project_id, kind, msg) => {
                 self.preview_result(project_id, kind, msg)
             }
-            Message::PreviewCommandsFetched(project_id, commands) => {
-                self.with_project(project_id, move |ws, io| {
-                    for cmd in commands {
-                        let outcome = ws.apply_preview_command(&cmd, io);
-                        let client = io.client.clone();
-                        io.handle.spawn(async move {
-                            if let Err(e) = client.report_preview_command_outcome(outcome).await {
-                                dozer_core::log_warn!(PREVIEW_LOG, %e, "回报预览命令结果失败");
-                            }
-                        });
-                    }
-                });
+            Message::CapabilityRequestsFetched(project_id, requests) => {
+                self.capability_requests_fetched(project_id, requests);
             }
             Message::Agent(project_id, msg) => {
                 self.agent_panel_message(project_id, msg);

@@ -251,7 +251,7 @@ impl App {
             | Message::Host(..)
             | Message::Preview(..)
             | Message::PreviewResult(..)
-            | Message::PreviewCommandsFetched(..)
+            | Message::CapabilityRequestsFetched(..)
             | Message::Agent(..)) => self.update_preview_webview_events(m),
             Message::TermInput(target, bytes) => self.term_input(target, bytes),
             Message::TermImePreedit(target, text) => {

@@ -72,13 +72,17 @@ pub(crate) fn spawn_gui_command_poller(
                     busy = true;
                     let _ = proxy.send_event(Message::BrowserV2RequestsFetched(id, requests));
                 }
-            }
-            if pid > 0
-                && let Ok(commands) = client.take_pending_preview_commands(pid).await
-                && !commands.is_empty()
-            {
-                busy = true;
-                let _ = proxy.send_event(Message::PreviewCommandsFetched(pid, commands));
+                // Generic capabilities are routed for every open project too
+                // (preview navigation into a background project must not look
+                // like a vanished GUI).
+                if let Ok(requests) = client
+                    .take_pending_capabilities(id, Some(gui_instance_id()))
+                    .await
+                    && !requests.is_empty()
+                {
+                    busy = true;
+                    let _ = proxy.send_event(Message::CapabilityRequestsFetched(id, requests));
+                }
             }
             delay = if busy {
                 std::time::Duration::from_millis(25)

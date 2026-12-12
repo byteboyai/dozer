@@ -6,9 +6,8 @@
 //! todos、preview、file_edit、browser 排,组内顺序与此前手写的清单逐字一致),
 //! 现有测试与 `tests/fixtures/tools_list_golden.json` 兜住这一点。
 
-use dozer_capability::{
-    CapabilityDecl, CapabilityPolicy, Concurrency, ExecLocation, GuiExec, Layer,
-};
+pub use dozer_capability::ExecLocation;
+use dozer_capability::{CapabilityDecl, CapabilityPolicy, Concurrency, GuiExec, Layer};
 
 const PREVIEW_TIMEOUT_MS: u64 = dozer_core::protocol::PREVIEW_COMMAND_TIMEOUT_MS;
 /// 单个浏览器动作的等待上限;各工具真实 deadline 另按自身参数下发,这里只声明默认。

@@ -3,6 +3,7 @@ mod app_webview;
 mod assets;
 mod browser_native;
 mod capabilities;
+mod capability_gui;
 mod chrome;
 mod event;
 mod extensions;
