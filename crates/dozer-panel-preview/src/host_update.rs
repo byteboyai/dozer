@@ -286,6 +286,10 @@ fn editor_event(
                 error,
             } => {
                 tab.web_revision = revision;
+                // 与本次装入是否在途无关:重建的页面装完正文时加载早已结束。
+                if !tab.uses_windowed_editor() && doc_rev == revision {
+                    tab.editor_doc_ready = error.is_none();
+                }
                 let ack_active = tab.load_state.is_active();
                 if ack_active {
                     if let Some(message) = error {
@@ -497,6 +501,7 @@ fn editor_event(
             }
             EditorEvent::WindowApplied { start_line: _ } => {
                 window_applied = Some(tab.id);
+                tab.editor_doc_ready = true;
                 context_changed = true;
             }
             EditorEvent::FindRequest => {

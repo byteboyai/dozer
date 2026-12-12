@@ -102,6 +102,11 @@ pub struct PreviewTab {
     /// `PreviewPane::try_push_initial_plantuml_state`)。新建 tab / reload 时
     /// 重置为 `false`。
     pub plantuml_host_ready: bool,
+    /// 当前这个 CodeMirror 页面是否已装入正文(`document_loaded`,窗口化为首个
+    /// `window_applied`)。为假时导航命令留在队列里:页面还在启动时
+    /// `window.__dozer` 不存在,或正文装入会整体重建编辑器状态,命令都会丢。
+    /// 页面销毁(`PreviewPane::forget_editor_hosts`)、淘汰、重载时清掉。
+    pub editor_doc_ready: bool,
     /// Task 6:后台 `plantuml::load_document` 成功后暂存的待推文档(作者源码 +
     /// 已授权 include 内容 + 渲染 revision)。host `ready` 之前先备好,`ready`
     /// 到达即经 `SetDocument` 推给 host。host 未就绪期间的重新加载会整体替换。

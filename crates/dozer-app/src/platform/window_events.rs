@@ -1271,6 +1271,8 @@ impl Runner {
         // T3:把被淘汰 / reserve 被拒的 tab 真正迁到 Suspended/Failed,避免
         // 下一帧又重新 desired(销毁/重建抖动)。
         pool_dropped_ids.extend(preview_pool_outcome.dropped.iter().copied());
+        // 页面实例没了(含换项目时的整池清空):导航命令要等新页面装好正文。
+        app.forget_preview_hosts(pool_dropped_ids);
         app.apply_preview_pool_evictions(preview_pool_outcome);
         // 首页右栏浏览器(`home_browser`)占的是右面板区,不是工作区的左
         // 面板预览区,所以单独算一套边界(见 `home_browser_bounds`);工作区

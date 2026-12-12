@@ -2180,6 +2180,7 @@ fn take_host_scripts_skips_unpooled_webviews_and_encodes_the_rest() {
     let (id, _) = open_markdown(&mut st, &c, &md);
     st.pane
         .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    mark_document_ready(&mut st, id, true);
     let webview_id = EditorHostBinding::new(7, ViewerPanel::Files, id, md.clone()).webview_id();
 
     let scripts =
@@ -2195,6 +2196,175 @@ fn take_host_scripts_skips_unpooled_webviews_and_encodes_the_rest() {
     assert_eq!(scripts[0].0, webview_id);
     assert!(scripts[0].1.contains("__dozer.dispatch"));
     assert!(scripts[0].1.contains("reveal_position"));
+}
+
+/// 一个已进池、可直接取脚本的 Code 页签;返回 `(页签 id, webview id)`。
+fn pooled_code_tab(
+    st: &mut PreviewPanelState,
+    c: &UpdateCtx<'_>,
+    dir: &std::path::Path,
+) -> (usize, usize) {
+    let path = file(dir, "a.rs", "fn main() {}\n");
+    let (id, _) = open_markdown(st, c, &path);
+    let webview_id = EditorHostBinding::new(7, ViewerPanel::Files, id, path).webview_id();
+    (id, webview_id)
+}
+
+fn dispatched(st: &mut PreviewPanelState, webview_id: usize) -> Vec<String> {
+    st.pane
+        .take_host_scripts(
+            &std::collections::HashSet::from([webview_id]),
+            7,
+            ViewerPanel::Files,
+        )
+        .into_iter()
+        .map(|(_, script)| script)
+        .collect()
+}
+
+fn mark_document_ready(st: &mut PreviewPanelState, id: usize, ready: bool) {
+    st.pane
+        .tabs_mut()
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .editor_doc_ready = ready;
+}
+
+/// 页面还在启动时下发的脚本会被静默丢掉(切项目会重建整个 webview 池),所以
+/// 导航命令要等页面报告正文已装入。
+#[test]
+fn navigation_waits_until_the_page_has_its_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities {
+        rendered: false,
+        ..PreviewCapabilities::all()
+    };
+    let c = ctx(&caps, None);
+    let mut st = PreviewPanelState::default();
+    let (id, webview_id) = pooled_code_tab(&mut st, &c, dir.path());
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+
+    assert!(dispatched(&mut st, webview_id).is_empty(), "正文未装入");
+    // 非导航命令不受影响。
+    st.pane.queue_editor_command(id, EditorCommand::Focus);
+    assert_eq!(dispatched(&mut st, webview_id).len(), 1);
+
+    mark_document_ready(&mut st, id, true);
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reveal_position"));
+}
+
+#[test]
+fn a_destroyed_page_holds_navigation_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities {
+        rendered: false,
+        ..PreviewCapabilities::all()
+    };
+    let c = ctx(&caps, None);
+    let mut st = PreviewPanelState::default();
+    let (id, webview_id) = pooled_code_tab(&mut st, &c, dir.path());
+    mark_document_ready(&mut st, id, true);
+    st.pane
+        .tabs_mut()
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .web_revision = 9;
+
+    st.pane.forget_editor_hosts(
+        &std::collections::HashSet::from([webview_id]),
+        7,
+        ViewerPanel::Files,
+    );
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    assert!(dispatched(&mut st, webview_id).is_empty());
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert_eq!(
+        tab.web_revision, 0,
+        "新页面的 revision 从头开始,旧镜像会让它的事件被当成过期丢掉"
+    );
+}
+
+/// 装入正文时一并排出的视图恢复不得盖掉导航;重读磁盘会整体替换编辑器状态,
+/// 跟在它后面的导航要等下一次装入。
+#[test]
+fn navigation_goes_after_other_commands_and_waits_out_a_reload() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities {
+        rendered: false,
+        ..PreviewCapabilities::all()
+    };
+    let c = ctx(&caps, None);
+    let mut st = PreviewPanelState::default();
+    let (id, webview_id) = pooled_code_tab(&mut st, &c, dir.path());
+    mark_document_ready(&mut st, id, true);
+
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    st.pane.queue_editor_command(id, EditorCommand::Focus);
+    let scripts = dispatched(&mut st, webview_id);
+    assert!(scripts[0].contains("focus"), "{scripts:?}");
+    assert!(scripts[1].contains("reveal_position"), "{scripts:?}");
+
+    st.pane
+        .queue_editor_command(id, EditorCommand::ReloadDocument);
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reload_document"));
+}
+
+#[test]
+fn document_loaded_releases_held_navigation() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities {
+        rendered: false,
+        ..PreviewCapabilities::all()
+    };
+    let c = ctx(&caps, None);
+    let mut st = PreviewPanelState::default();
+    let (id, webview_id) = pooled_code_tab(&mut st, &c, dir.path());
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    assert!(dispatched(&mut st, webview_id).is_empty());
+
+    let path = dir.path().join("a.rs");
+    let binding = EditorHostBinding::new(7, ViewerPanel::Files, id, path);
+    let revision = st
+        .pane
+        .tabs()
+        .iter()
+        .find(|t| t.id == id)
+        .unwrap()
+        .web_revision;
+    update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(
+                &binding,
+                revision,
+                EditorEvent::DocumentLoaded {
+                    revision,
+                    bytes: 13,
+                    error: None,
+                },
+            ),
+        }),
+        &c,
+    );
+
+    let scripts = dispatched(&mut st, webview_id);
+    assert!(
+        scripts.iter().any(|s| s.contains("reveal_position")),
+        "{scripts:?}"
+    );
 }
 
 /// D-I3:`path_within_root` fail-closed——目标尚不存在时 canonical 它的父目录;指向根外的符号链接目录、

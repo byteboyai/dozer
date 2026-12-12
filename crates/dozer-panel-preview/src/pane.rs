@@ -83,6 +83,7 @@ pub fn placeholder_tab(id: usize) -> PreviewTab {
         conflict_baseline: None,
         tabular_host_ready: false,
         plantuml_host_ready: false,
+        editor_doc_ready: false,
         pending_plantuml_document: None,
         plantuml_dependencies: Vec::new(),
         task_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -744,6 +745,7 @@ impl PreviewPane {
             conflict_baseline: None,
             tabular_host_ready: false,
             plantuml_host_ready: false,
+            editor_doc_ready: false,
             pending_plantuml_document: None,
             plantuml_dependencies: Vec::new(),
             task_cancel: fresh_task_cancel(),
@@ -837,6 +839,7 @@ impl PreviewPane {
             conflict_baseline: None,
             tabular_host_ready: false,
             plantuml_host_ready: false,
+            editor_doc_ready: false,
             pending_plantuml_document: None,
             plantuml_dependencies: Vec::new(),
             task_cancel: fresh_task_cancel(),
@@ -896,6 +899,7 @@ impl PreviewPane {
         tab.plantuml_dependencies.clear();
         tab.pending_plantuml_document = None;
         tab.plantuml_host_ready = false;
+        tab.editor_doc_ready = false;
         let _ = tab.backend_state.try_transition(BackendState::Suspended);
         self.rebuild_plantuml_dep_index();
         true
@@ -2696,6 +2700,34 @@ impl PreviewPane {
         ready
     }
 
+    /// 页面实例已销毁(整池清空、淘汰、换宿主类型):对应页签的下一个页面要重新
+    /// 报告正文装入,之前不下发导航命令。
+    pub fn forget_editor_hosts(
+        &mut self,
+        dropped: &std::collections::HashSet<usize>,
+        project_id: i64,
+        panel: ViewerPanel,
+    ) {
+        for tab in &mut self.tabs {
+            let TabKind::File(path) = &tab.kind else {
+                continue;
+            };
+            let webview_id =
+                crate::EditorHostBinding::new(project_id, panel, tab.id, path.clone()).webview_id();
+            if !dropped.contains(&webview_id) {
+                continue;
+            }
+            tab.editor_doc_ready = false;
+            if tab.uses_codemirror() {
+                // 同重载:新页面的 revision 从头开始。
+                tab.web_revision = 0;
+                tab.web_selection = None;
+                tab.web_selected_text = None;
+                tab.web_viewport = None;
+            }
+        }
+    }
+
     /// 构建本帧待注入各 host webview 的脚本清单(P4:从产品侧搬进库)。
     ///
     /// 与 `take_pending_*_commands_for` 的区别:这里一次处理三条队列并直接
@@ -2709,10 +2741,13 @@ impl PreviewPane {
         panel: ViewerPanel,
     ) -> Vec<(usize, String)> {
         let mut out = Vec::new();
-        let editors = std::mem::take(&mut self.pending_editor_commands);
+        let mut editors = std::mem::take(&mut self.pending_editor_commands);
+        // 导航排在同一批其它命令之后(稳定排序):正文装入时一并排出的视图恢复
+        // 不能盖掉它,排在它前面的重读磁盘要先生效。
+        editors.sort_by_key(|(_, command)| is_navigation(command));
         let mut keep_editors = Vec::new();
         for (tab_id, command) in editors {
-            let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
                 continue;
             };
             let TabKind::File(path) = &tab.kind else {
@@ -2722,9 +2757,15 @@ impl PreviewPane {
                 continue;
             }
             let binding = crate::EditorHostBinding::new(project_id, panel, tab_id, path.clone());
-            if !available_webview_ids.contains(&binding.webview_id()) {
+            if !available_webview_ids.contains(&binding.webview_id())
+                || (is_navigation(&command) && !tab.editor_doc_ready)
+            {
                 keep_editors.push((tab_id, command));
                 continue;
+            }
+            if command == EditorCommand::ReloadDocument {
+                // 重读会整体替换编辑器状态,之后的导航等下一次 `document_loaded`。
+                tab.editor_doc_ready = false;
             }
             let envelope = crate::encode_command(
                 project_id,
@@ -2886,6 +2927,7 @@ impl PreviewPane {
         // 不再像老 iced canvas 时代那样整体跳过。
         tab.cancel_background();
         tab.reload_nonce += 1;
+        tab.editor_doc_ready = false;
         if tab.uses_codemirror() {
             // 新 WebView 内部 revision 从 1 重新开始；清掉 Rust 镜像，
             // 让下一条 ready/selection 事件不会被旧 revision 拒绝。
@@ -3203,6 +3245,18 @@ impl PreviewPane {
             }
         }
     }
+}
+
+/// 作用在已装入正文上的命令(Agent 导航/写入、打开后跳行):页面没装好正文就
+/// 下发等于丢掉。
+fn is_navigation(command: &EditorCommand) -> bool {
+    matches!(
+        command,
+        EditorCommand::RevealPosition { .. }
+            | EditorCommand::SelectRange { .. }
+            | EditorCommand::HighlightRange { .. }
+            | EditorCommand::ReplaceRange { .. }
+    )
 }
 
 #[cfg(test)]

@@ -1179,6 +1179,23 @@ impl App {
         }
     }
 
+    /// 这些 webview 实例已销毁:告诉持有对应页签的预览面板(任何已载入项目,
+    /// 整池清空时丢掉的是上一个项目的页面)。
+    pub(crate) fn forget_preview_hosts(&mut self, dropped: &std::collections::HashSet<usize>) {
+        if dropped.is_empty() {
+            return;
+        }
+        for (project_id, slot) in &mut self.projects {
+            let WorkspaceSlot::Loaded(ws) = slot else {
+                continue;
+            };
+            for kind in [PanelKind::Files, PanelKind::Project] {
+                ws.preview_pane_mut(kind)
+                    .forget_editor_hosts(dropped, *project_id, kind.into());
+            }
+        }
+    }
+
     /// 构建本帧待注入 CodeMirror editor webview 的脚本清单 `(webview_id, js)`。
     /// 只对确实走 CodeMirror(`uses_codemirror`)的 tab 生成;命令带上 Rust
     /// 可信 binding 与 tab 当前镜像 revision,注入 `window.__dozer.dispatch`。
