@@ -185,6 +185,15 @@ pub fn layer_of(name: &str) -> Option<Layer> {
         .map(|d| d.exec.layer())
 }
 
+/// 这个工具是否必须要一个 Dozer 会话才能用(spec §7.4 的 `requires_session`)。
+/// 未声明过的名字返回 `false`。
+pub fn requires_session(name: &str) -> bool {
+    DECLS
+        .iter()
+        .find(|d| d.name == name)
+        .is_some_and(|d| d.requires_session)
+}
+
 /// 某个开关组的工具名,保持 [`DECLS`] 的声明顺序。
 pub fn names_in_group(group: &str) -> Vec<&'static str> {
     DECLS

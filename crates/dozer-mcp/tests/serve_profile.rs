@@ -85,14 +85,14 @@ fn home_of() -> &'static std::path::Path {
 
 #[test]
 fn unknown_profile_exits_2_with_usage() {
-    let out = command(home_of(), &["serve", "--profile", "daemon"])
+    let out = command(home_of(), &["serve", "--profile", "not-a-profile"])
         .stdin(Stdio::null())
         .output()
         .expect("spawn");
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("helper") && stderr.contains("full"),
+        stderr.contains("helper") && stderr.contains("daemon") && stderr.contains("full"),
         "用法错误应列出合法取值: {stderr}"
     );
 }

@@ -675,9 +675,10 @@ impl DozerMcpServer {
         )
     }
 
-    /// 按 profile 构造:工具集合 = `features` ∩ `profile.allows`。helper 下
-    /// `locate_in_file` / `apply_precise_edit` 的路由换成进程内实现(见
-    /// [`crate::local_tools`]),其余工具不存在。
+    /// 按 profile 构造:工具集合 = `features` ∩ `profile.allows`。`daemon` 在
+    /// 没有会话时再去掉 `requires_session` 的工具(现为
+    /// `submit_session_summary`)。非 `full` 的 profile 下 `locate_in_file` /
+    /// `apply_precise_edit` 换成进程内实现(见 [`crate::local_tools`])。
     pub fn with_profile(
         client: Client,
         session_id: Option<String>,
@@ -685,10 +686,13 @@ impl DozerMcpServer {
         server_name: String,
         profile: crate::profile::McpProfile,
     ) -> Self {
+        let hide_session_tools =
+            profile == crate::profile::McpProfile::Daemon && session_id.is_none();
         let enabled: std::collections::HashSet<&str> = features
             .tool_names()
             .into_iter()
             .filter(|name| profile.allows(name))
+            .filter(|name| !(hide_session_tools && crate::registry::requires_session(name)))
             .collect();
         let mut tool_router = Self::tool_router();
         for tool in Self::tool_router().list_all() {
@@ -696,7 +700,7 @@ impl DozerMcpServer {
                 tool_router.remove_route(tool.name.as_ref());
             }
         }
-        if profile == crate::profile::McpProfile::Helper {
+        if profile != crate::profile::McpProfile::Full {
             // 同名 add_route 覆盖宏路由;开关关掉的组不补。
             for route in crate::local_tools::local_routes() {
                 if enabled.contains(route.name()) {
@@ -3032,6 +3036,14 @@ pub async fn run_for_profile(
     let (session_id, features) = match profile {
         // helper 不读会话变量,也不做"别家产品会话在"的安静模式判断。
         crate::profile::McpProfile::Helper => (None, features),
+        // daemon 是给外部 agent 的:自己的会话变量有就带上,没有也不报错,
+        // 也不判断"别家产品会话在"(外部 agent 本来就不在 Dozer 里)。
+        crate::profile::McpProfile::Daemon => {
+            let own = std::env::var(product.session_env)
+                .ok()
+                .filter(|v| !v.is_empty());
+            (own, features)
+        }
         crate::profile::McpProfile::Full => {
             let own = std::env::var(product.session_env)
                 .ok()

@@ -262,10 +262,11 @@ fn project_root_is_the_nearest_git_ancestor() {
 #[test]
 fn profile_parse_accepts_known_and_rejects_unknown() {
     assert_eq!(McpProfile::parse("helper"), Ok(McpProfile::Helper));
+    assert_eq!(McpProfile::parse("daemon"), Ok(McpProfile::Daemon));
     assert_eq!(McpProfile::parse("full"), Ok(McpProfile::Full));
-    for bad in ["daemon", "", "HELPER"] {
+    for bad in ["", "HELPER", "daemons"] {
         let err = McpProfile::parse(bad).unwrap_err();
-        assert!(err.contains("helper") && err.contains("full"), "{err}");
+        assert!(err.contains("helper|daemon|full"), "{err}");
     }
 }
 
@@ -279,4 +280,17 @@ fn helper_allows_only_l1_and_full_allows_everything() {
     for name in McpFeatures::all_tool_names() {
         assert!(McpProfile::Full.allows(name));
     }
+}
+
+#[test]
+fn daemon_allows_l1_and_l2_but_not_l3() {
+    assert!(McpProfile::Daemon.allows("locate_in_file"));
+    assert!(McpProfile::Daemon.allows("apply_precise_edit"));
+    assert!(McpProfile::Daemon.allows("list_todos"));
+    assert!(McpProfile::Daemon.allows("write_memory"));
+    assert!(McpProfile::Daemon.allows("submit_session_summary"));
+    assert!(!McpProfile::Daemon.allows("browser_click"));
+    assert!(!McpProfile::Daemon.allows("preview_navigate"));
+    assert!(!McpProfile::Daemon.allows("get_preview_context"));
+    assert!(!McpProfile::Daemon.allows("no_such_tool"));
 }
