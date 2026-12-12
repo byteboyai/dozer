@@ -54,9 +54,14 @@ What changed for consumers:
   `timeout` with `request_id`). With no GUI provider the reply is the same
   `timeout` shape, now arriving in about 1.5–2 s instead of the full 2 s
   deadline.
+- **Restart `dozerd` after upgrading.** A `dozerd` left running from the
+  previous version does not know `RunCapability`, so `preview_navigate` fails
+  with an error, and the new GUI no longer polls the old preview requests.
+  Restarting it ends the live sessions, so pick the moment.
 - **The GUI polls capability requests for every open project**, not only the
   one on screen (same as browser v2). A `preview_navigate` for an open but
-  background project now actually navigates there instead of timing out.
+  background project is now accepted instead of timing out; the preview shows
+  the position once you switch to that project.
 - **The legacy preview requests keep working.** `RunPreviewCommand`,
   `TakePendingPreviewCommands` and `ReportPreviewCommandOutcome` keep their
   exact shapes and are served by the same internal bus, so Digger's

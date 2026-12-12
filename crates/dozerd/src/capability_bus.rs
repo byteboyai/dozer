@@ -74,6 +74,11 @@ pub enum Enqueue {
     Completed(Box<CapabilityResult>),
 }
 
+/// How long past its deadline a request nobody is waiting for is kept. A caller
+/// that is still around drops its receiver at the deadline and then calls
+/// `forget` to classify the timeout; the grace keeps the sweep out of that gap.
+const ABANDONED_GRACE: Duration = Duration::from_secs(1);
+
 const COMPLETED_LIMIT: usize = 128;
 const WAITERS_LIMIT: usize = 32;
 
@@ -125,8 +130,12 @@ impl CapabilityBus {
     /// `stale_after`, once they are at least `min_age` old. Turns a dead GUI or
     /// a closed project into a prompt failure instead of waiting for the full
     /// request deadline.
+    ///
+    /// Also releases requests that nobody waits for any more and whose deadline
+    /// is long past (see [`sweep_abandoned`]). The count covers both.
     pub fn reap(&self, stale_after: Duration, min_age: Duration) -> usize {
         let mut state = self.state.lock_recover("capability bus");
+        let abandoned = sweep_abandoned(&mut state);
         let now = Instant::now();
         let in_startup_grace =
             state.last_polled.is_empty() && now.duration_since(self.created) < self.startup_grace;
@@ -170,7 +179,7 @@ impl CapabilityBus {
                 .retain(|pending| pending.request.request_id != *id);
             complete(&mut state, project.to_owned(), result);
         }
-        doomed.len()
+        abandoned + doomed.len()
     }
 
     /// Fail dispatched requests whose project has not been polled by the GUI for
@@ -369,6 +378,51 @@ impl CapabilityBus {
             .retain(|pending| pending.request.request_id != id);
         dispatched
     }
+}
+
+/// Release the waiter slot (and serial slot) of every request that is past its
+/// deadline by [`ABANDONED_GRACE`] and whose receiver is gone.
+///
+/// Fire-and-forget requests (the post-edit select/highlight) have no caller to
+/// `forget` them: undispatched ones are skipped by `take`, dispatched ones may
+/// never be reported, and neither reaper touches them while the project is
+/// still polled. Without this they would fill [`WAITERS_LIMIT`] for good.
+fn sweep_abandoned(state: &mut State) -> usize {
+    let cutoff = now_ms().saturating_sub(ABANDONED_GRACE.as_millis() as u64);
+    let abandoned = |id: &str| state.waiters.get(id).is_some_and(|tx| tx.is_closed());
+    let pending = state
+        .pending
+        .iter()
+        .filter(|p| p.request.deadline_ms <= cutoff && abandoned(&p.request.request_id))
+        .map(|p| (p.project_id, p.request.request_id.clone(), false));
+    let active = state
+        .active
+        .values()
+        .filter(|a| a.request.deadline_ms <= cutoff && abandoned(&a.request.request_id))
+        .map(|a| {
+            (
+                a.project_id,
+                a.request.request_id.clone(),
+                a.request.mutating,
+            )
+        });
+    let doomed: Vec<(i64, String, bool)> = pending.chain(active).collect();
+    for (project, id, dispatched_mutating) in &doomed {
+        state.waiters.remove(id);
+        state.active.remove(id);
+        state.pending.retain(|p| p.request.request_id != *id);
+        let class = if *dispatched_mutating {
+            CapabilityErrorClass::UnknownAfterDispatch
+        } else {
+            CapabilityErrorClass::Timeout
+        };
+        complete(
+            state,
+            *project,
+            CapabilityResult::failed(id, class, "Capability request expired"),
+        );
+    }
+    doomed.len()
 }
 
 /// Cache a terminal result (bounded, newest first).
@@ -770,5 +824,75 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         panic!("the request was never enqueued");
+    }
+
+    /// Fire-and-forget commands (the post-edit reveal) drop their receiver at
+    /// once. If they are never dispatched nor reported while the project keeps
+    /// being polled, only the abandoned sweep can give their waiter slot back.
+    fn fill_with_abandoned(bus: &CapabilityBus, mutating: bool) {
+        for i in 0..WAITERS_LIMIT {
+            let mut request = parallel(&format!("gone{i}"), now_ms() + 20);
+            request.mutating = mutating;
+            drop(bus.enqueue(request).unwrap());
+        }
+    }
+
+    fn outlive_the_deadline() {
+        std::thread::sleep(Duration::from_millis(20) + ABANDONED_GRACE);
+    }
+
+    #[test]
+    fn abandoned_undispatched_requests_free_their_waiter_slot() {
+        let bus = CapabilityBus::default();
+        fill_with_abandoned(&bus, false);
+        outlive_the_deadline();
+        assert!(
+            bus.take(1, None, None).is_empty(),
+            "expired, not dispatched"
+        );
+        assert_eq!(
+            bus.reap(Duration::from_secs(5), Duration::ZERO),
+            WAITERS_LIMIT
+        );
+        assert!(bus.enqueue(request("next", now_ms() + 5_000)).is_ok());
+        assert_eq!(
+            class(&bus.query(1, "gone0").unwrap()),
+            CapabilityErrorClass::Timeout
+        );
+    }
+
+    #[test]
+    fn abandoned_dispatched_requests_free_their_waiter_slot() {
+        let bus = CapabilityBus::default();
+        fill_with_abandoned(&bus, true);
+        assert_eq!(bus.take(1, None, None).len(), WAITERS_LIMIT);
+        outlive_the_deadline();
+        bus.take(1, None, None); // the provider keeps polling, never reports
+        assert_eq!(
+            bus.reap(Duration::from_secs(5), Duration::ZERO),
+            WAITERS_LIMIT
+        );
+        assert!(bus.enqueue(request("next", now_ms() + 5_000)).is_ok());
+        assert_eq!(
+            class(&bus.query(1, "gone0").unwrap()),
+            CapabilityErrorClass::UnknownAfterDispatch
+        );
+        assert!(
+            !bus.report(result("gone0"), None),
+            "late report is rejected"
+        );
+    }
+
+    /// A caller still holding its receiver classifies its own timeout; the
+    /// sweep must not take the entry away from under it.
+    #[test]
+    fn a_request_with_a_waiting_caller_is_not_swept() {
+        let bus = CapabilityBus::default();
+        let _rx = bus.enqueue(parallel("waited", now_ms() + 20)).unwrap();
+        assert_eq!(bus.take(1, None, None).len(), 1);
+        outlive_the_deadline();
+        bus.take(1, None, None);
+        assert_eq!(bus.reap(Duration::from_secs(5), Duration::ZERO), 0);
+        assert!(bus.forget("waited"), "still recorded as dispatched");
     }
 }

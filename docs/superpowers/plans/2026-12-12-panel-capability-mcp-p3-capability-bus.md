@@ -203,7 +203,7 @@
 - [x] **Step 3: 实现。**
 - [x] **Step 4: 全量验证**(在干净快照里,不要在开发目录里想当然):`cargo test -p dozer-model -p dozer-core -p dozer-client -p dozerd -p dozer-mcp -p dozer-app`、`cargo clippy --all-targets`(涉及 `dozer-app` 再带 `--features cef-browser`)、`cargo fmt --check`、`scripts/check-host-deps.sh`、`scripts/check-log-scope.sh`;`git diff main...HEAD --stat` 中 `tests/fixtures/*` 不应出现,`dozer-core` 的改动只能是追加变体与重导出。
 - [x] **Step 5: Digger 只读核对:** 在 `../digger` 里 `grep` 对 `dozer_core::protocol::{Request,Reply}` 的穷尽 `match`(没有 `_` 兜底的),把结果记进"执行结果";**不修改 `../digger`**。
-- [x] **Step 6: 真实验收(手动,记录结果)** 用 `cargo run -p dozer-app --bin dozer --features cef-browser` 起 GUI,打开两个项目 A、B,屏幕上显示 A:
+- [ ] **Step 6: 真实验收(手动,记录结果)** 用 `cargo run -p dozer-app --bin dozer --features cef-browser` 起 GUI,打开两个项目 A、B,屏幕上显示 A:
   1. 在 A 的目录里的 agent 调 `preview_navigate` 到某文件某行 → 预览滚动并选中,回包 `accepted`;
   2. 对 B(已打开但不在屏幕上)调 `preview_navigate` → 回包有结果(不再是等满 2 秒的 `timeout`),切到 B 能看到已定位;
   3. 退出 GUI 后再调 → 约 2 秒内 `timeout` 形状;
@@ -241,4 +241,6 @@
 **Task 6 Step 6 真实验收**:本环境无法执行"起 GUI、打开两个项目、人工观察预览滚动/高亮"这一步,未做 GUI 层手工验收。等价路径由真实 `dozerd` 进程覆盖:`capability_bus_wire.rs`(9 个,含新旧提供方互换、hangup 释放槽位、post-edit reveal)与 `preview_navigate_capability.rs`(5 个,含无提供方的旧 `timeout` 形状、提供方消失不重放)都走真实 UDS;GUI 侧的分发规则由 `capability_gui.rs` 的纯函数单测与 Stub 用例钉住。建议合并前在真机上补一遍计划里的四步(GUI 打开 A/B、对 B 导航、退出后超时、`apply_precise_edit` 高亮)。
 
 **观察到的一处行为修正**:`CapabilityBus::report` 在"waiter 还在但接收端已被丢弃"时返回 `true`(终态仍写入缓存)。这是 `schedule_post_edit_reveal` 的 fire-and-forget 所需——旧 `PreviewCommandBus` 在这种情况下 `send` 失败返回 `false`,但旧处理器不计较返回值;新总线的 `ReportCapabilityResult` 会把它当提供方错误,因此这里按"waiter 存在即未被放弃"判定成功。
+
+**审阅后修复:等待名额泄漏。** 不等结果的请求(`schedule_post_edit_reveal` 的两条)在项目仍被轮询时,"过期未下发"和"已下发永不回报"两种都没有任何清扫能移除,会永久占用 32 个 waiter 名额,占满后 `preview_navigate` 全部失败直到重启 `dozerd`。现在 `reap` 会移除"超过 deadline 1 秒且无人等待"的请求(仍在等待的调用方不受影响),`capability_bus.rs` 增加 3 个单测。
 
