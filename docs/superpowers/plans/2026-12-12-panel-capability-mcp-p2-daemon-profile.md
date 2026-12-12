@@ -67,16 +67,16 @@
   - `Scope` 增加字段 `pub channel: Channel`;`resolve` 返回的 `Scope` 一律 `Channel::Integrated`
   - `pub fn resolve_external(projects: &[ProjectInfo], cwd: Option<&Path>) -> anyhow::Result<Scope>`:返回 `Scope { project_id, agent: AgentKind::Unknown, session_id: None, channel: Channel::External }`
 
-- [ ] **Step 1: 写失败的测试**(加在 `scope.rs` 的 `mod tests`,复用其中的 `projects()` 与 `session()` 夹具):
+- [x] **Step 1: 写失败的测试**(加在 `scope.rs` 的 `mod tests`,复用其中的 `projects()` 与 `session()` 夹具):
   - `external_scope_uses_the_innermost_project_and_no_session`:cwd `/work/dozer/vendor/inner/src` → `project_id == 3`、`session_id == None`、`agent == Unknown`、`channel == External`。
   - `external_scope_ignores_a_live_session_in_the_same_directory`:存在 cwd 同为 `/work/dozer` 的存活 claude 会话,`resolve_external` 的结果 `session_id == None` 且 `agent == Unknown`(不得借用该会话)。
   - `external_scope_outside_every_project_is_an_error_naming_the_cwd`:cwd `/elsewhere` → `Err`,消息含 `/elsewhere` 与 `不在任何已登记的 Dozer 项目内`。
   - `external_scope_without_a_cwd_is_an_error`:`cwd == None` → `Err`,消息含 `无法确定工作目录`。
   - `integrated_resolution_is_marked_integrated`:既有 `a_matching_cwd_keeps_the_env_session` 里追加断言 `scope.channel == Channel::Integrated`;`a_cwd_in_another_project_overrides_the_env_session` 同样断言(钉住偏离 2)。
-- [ ] **Step 2: 运行确认失败:** `cargo test -p dozer-mcp --lib scope::` → 编译失败(`Channel`/`resolve_external` 未定义)。
-- [ ] **Step 3: 实现** 上述类型与函数。`resolve_external` 内部只调 `project_for_cwd`,不接收 `sessions` 参数——签名里没有会话,就不可能误借。`from_session` 与 `resolve` 的两处构造补 `channel: Channel::Integrated`。
-- [ ] **Step 4: 运行确认通过:** `cargo test -p dozer-mcp --lib scope::` 全绿;`cargo test -p dozer-mcp` 里 `project_by_cwd` 等既有测试不受影响。
-- [ ] **Step 5: 提交:** `feat(mcp): resolve an agent that has no Dozer session by its working directory`
+- [x] **Step 2: 运行确认失败:** `cargo test -p dozer-mcp --lib scope::` → 编译失败(`Channel`/`resolve_external` 未定义)。
+- [x] **Step 3: 实现** 上述类型与函数。`resolve_external` 内部只调 `project_for_cwd`,不接收 `sessions` 参数——签名里没有会话,就不可能误借。`from_session` 与 `resolve` 的两处构造补 `channel: Channel::Integrated`。
+- [x] **Step 4: 运行确认通过:** `cargo test -p dozer-mcp --lib scope::` 全绿;`cargo test -p dozer-mcp` 里 `project_by_cwd` 等既有测试不受影响。
+- [x] **Step 5: 提交:** `feat(mcp): resolve an agent that has no Dozer session by its working directory`
 
 ---
 
@@ -94,7 +94,7 @@
   - `registry::requires_session(name: &str) -> bool`:未知名字返回 `false`
   - `DozerMcpServer::with_profile(.., McpProfile::Daemon)`:工具集合 = `features.tool_names()` ∩ `allows`,**再去掉** `requires_session` 且 `session_id.is_none()` 的工具;L1 两个工具换成 `local_routes()`(与 Helper 同一条逻辑,条件改为 `profile != Full`)
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
   - `tests/daemon_profile.rs`(用 P1 `helper_profile.rs` 里的 `offline_client` 同款不连 dozerd 的客户端):
     - `daemon_without_a_session_lists_l1_and_l2_but_not_session_tools`:`session_id = None` 时 `registered_tools()` 的名字集合 == 注册表里 L1∪L2 去掉 `requires_session` 的全部名字(断言里**从注册表算**,同时硬断言它不含 `submit_session_summary`、不含任何 `browser_*`、不含 `get_preview_context`/`preview_navigate`)。
     - `daemon_with_a_session_also_lists_submit_session_summary`:`session_id = Some("s")` 时多出 `submit_session_summary`,仍无 L3 工具。
@@ -102,10 +102,10 @@
     - `daemon_respects_the_feature_switches`:`McpFeatures` 关掉 `todos` 后 `daemon` 里没有 4 个待办工具。
     - `daemon_tool_schemas_match_the_full_profile`:`daemon` 与 `full` 里同名工具的 name/description/input_schema 完全相同。
   - 更新 `helper_profile.rs`:`profile_parse_accepts_known_and_rejects_unknown` 增加 `daemon` 可解析、错误文案断言改为含 `helper|daemon|full`;`helper_allows_only_l1_and_full_allows_everything` 增加 `Daemon` 允许 L1/L2 名字、拒绝 `browser_click`/`preview_navigate`/`get_preview_context`。
-- [ ] **Step 2: 运行确认失败。**
-- [ ] **Step 3: 实现。** `with_profile` 里把 `if profile == Helper` 改为 `if profile != Full` 以补回本地路由;过滤"无会话时去掉 `requires_session`"只在 `Daemon` 生效(`Helper` 本来就没有 L2,`Full` 行为不变)。
-- [ ] **Step 4: 运行确认通过:** `cargo test -p dozer-mcp`,并确认 `features_gating`、`default_product_golden`、`registry` 三个既有测试仍绿(`full` 未受影响)。
-- [ ] **Step 5: 提交:** `feat(mcp): add the daemon profile (L1 + L2) with the session-bound tools hidden when there is no session`
+- [x] **Step 2: 运行确认失败。**
+- [x] **Step 3: 实现。** `with_profile` 里把 `if profile == Helper` 改为 `if profile != Full` 以补回本地路由;过滤"无会话时去掉 `requires_session`"只在 `Daemon` 生效(`Helper` 本来就没有 L2,`Full` 行为不变)。
+- [x] **Step 4: 运行确认通过:** `cargo test -p dozer-mcp`,并确认 `features_gating`、`default_product_golden`、`registry` 三个既有测试仍绿(`full` 未受影响)。
+- [x] **Step 5: 提交:** `feat(mcp): add the daemon profile (L1 + L2) with the session-bound tools hidden when there is no session`
 
 ---
 
@@ -122,15 +122,15 @@
   - `resolve_scope`:`session_id` 为 `None` 且 `profile == Daemon` ⇒ 取 `client.list_projects()` 后走 `resolve_external(&projects, cwd)`;`session_id` 为 `None` 且 profile 是别的 ⇒ 保持现有报错 `当前会话没有 session id`
   - 连接 dozerd 失败(底层是 `io::ErrorKind::NotFound` 或 `ConnectionRefused`,沿 `anyhow` 错误链查)的统一文案:`dozerd 未运行(连接 {socket 路径} 失败);请先启动 Dozer,dozer-mcp 不会自动拉起它`。所有经 `resolve_scope` 的工具都走这一处,不在各工具里各写一份。
 
-- [ ] **Step 1: 写失败的测试**(`daemon_profile.rs`)
+- [x] **Step 1: 写失败的测试**(`daemon_profile.rs`)
   - `daemon_tools_list_succeeds_when_dozerd_is_down`:`Client` 指向不存在的 socket,`registered_tools()` 非空(不连接)。
   - `daemon_call_reports_dozerd_not_running`:同一个服务器调 `list_todos`,错误消息以 `dozerd 未运行` 开头,且不含 `No such file`(原始 io 文案不外泄)。
   - `full_without_session_keeps_the_old_error`:`full` 且 `session_id=None` 调 `list_todos` 仍是 `当前会话没有 session id`(钉住不退化)。
   - 在 Task 4 之前,可先用 `start_daemon()` 起真 dozerd 验证 `daemon_resolves_the_project_of_the_cwd_without_a_session`:`open_project(dir)`,`daemon` 服务器 `with_cwd(dir/sub)`、`session_id=None`,`add_todo` 后 `client.list_todos(project.id)` 有 1 条。
-- [ ] **Step 2: 运行确认失败。**
-- [ ] **Step 3: 实现。** 错误链判断写成一个小函数 `is_daemon_down(&anyhow::Error) -> bool`,单元测试里用 `io::Error::from(NotFound)` 与一个无关错误各断言一次。
-- [ ] **Step 4: 运行确认通过:** `cargo test -p dozer-mcp`。
-- [ ] **Step 5: 提交:** `feat(mcp): resolve the project of an agent without a session and say when dozerd is not running`
+- [x] **Step 2: 运行确认失败。**
+- [x] **Step 3: 实现。** 错误链判断写成一个小函数 `is_daemon_down(&anyhow::Error) -> bool`,单元测试里用 `io::Error::from(NotFound)` 与一个无关错误各断言一次。
+- [x] **Step 4: 运行确认通过:** `cargo test -p dozer-mcp`。
+- [x] **Step 5: 提交:** `feat(mcp): resolve the project of an agent without a session and say when dozerd is not running`
 
 ---
 
@@ -144,15 +144,15 @@
 - Consumes: Task 1 的 `Scope.channel`;`resolve_project_and_agent` 目前只返回 `(project_id, agent)`——新增 `resolve_project_and_actor(&self) -> anyhow::Result<(i64, String)>`,外部渠道返回 `"external"`,否则 `agent.label().to_string()`。其余工具继续用 `resolve_project_and_agent`,不动。
 - Produces: 记忆写入的 `actor`:外部渠道为 `"external"`;内部渠道与今天完全一致(`agent.label()`)。
 
-- [ ] **Step 1: 写失败的测试**(真 dozerd)
+- [x] **Step 1: 写失败的测试**(真 dozerd)
   - `external_memory_write_is_attributed_to_external`:无会话的 `daemon` 服务器 `write_memory` 后,经 `client.list_memories(project_id)` 取回,`created_by == "external"` 且 `updated_by == "external"`。
   - `external_write_is_not_attributed_to_a_live_session_in_the_same_directory`(Review Focus 2):目录里有一个 cwd 相同的存活会话(`session_in_project` 夹具,agent 非 Unknown),外部写入仍是 `"external"`。
   - `integrated_write_keeps_the_agent_label`:带真实环境会话的 `daemon` 服务器写入,`updated_by` 等于该会话 agent 的 `label()`(钉住内部渠道不变)。
   - `stale_env_session_in_daemon_profile_follows_the_cwd_like_full`(Review Focus 4):沿用 `project_by_cwd.rs` 的场景(环境会话在 A、cwd 在 B),用 `Daemon` profile,`add_todo` 落在 B,渠道为内部归属。
-- [ ] **Step 2: 运行确认失败。**
-- [ ] **Step 3: 实现。**
-- [ ] **Step 4: 运行确认通过:** `cargo test -p dozer-mcp --test daemon_profile --test memory_tools --test project_by_cwd`。
-- [ ] **Step 5: 提交:** `feat(mcp): mark memory written by an agent outside Dozer as external`
+- [x] **Step 2: 运行确认失败。**
+- [x] **Step 3: 实现。**
+- [x] **Step 4: 运行确认通过:** `cargo test -p dozer-mcp --test daemon_profile --test memory_tools --test project_by_cwd`。
+- [x] **Step 5: 提交:** `feat(mcp): mark memory written by an agent outside Dozer as external`
 
 ---
 
@@ -165,22 +165,22 @@
 - Consumes: 前四个任务。
 - Produces: `run_for_profile(.., Daemon)`:读自己产品的会话环境变量,**有则带上、没有也不报错**;不做"别家产品会话在"的安静模式判断(外部 agent 就是不在 Dozer 里);启动时不连接 dozerd。用法文本里 profile 取值改为 `helper|daemon|full`。
 
-- [ ] **Step 1: 写失败的进程级测试**(沿用 `serve_profile.rs` 的 `list_tools` 夹具)
+- [x] **Step 1: 写失败的进程级测试**(沿用 `serve_profile.rs` 的 `list_tools` 夹具)
   - `daemon_serve_starts_without_any_session_env_and_lists_l1_plus_l2`:清掉所有 `*_SESSION_ID` 起 `serve --profile daemon`,`tools/list` 的名字集合与 Task 2 的断言一致,退出码 0。
   - `daemon_serve_with_a_session_env_lists_submit_session_summary`:设 `DOZER_SESSION_ID=anything` 时多出 `submit_session_summary`。
   - `daemon_serve_does_not_need_dozerd_to_start`:`HOME` 指向空目录(没有 socket),仍能 `initialize` 并 `tools/list`。
   - 更新 `unknown_profile_exits_2_with_usage`:用法行含 `helper|daemon|full`。
-- [ ] **Step 2: 运行确认失败。**
-- [ ] **Step 3: 实现**;`docs/user_guide/mcp.md` 增加"三个 profile"小节(表格:工具集合、谁用、需要什么、dozerd 没运行时的表现、外部写入如何标记);`docs/releases/unreleased.md` 追加一条 `--profile daemon` 与"外部写入的记忆 `updated_by = external`";spec §7.6 把"建议"改成"P2 已实现 1(收窄后,见本计划偏离 2)、2;3 推迟到 P2b",§10 O9 追加"已实现"。
-- [ ] **Step 4: 全量验证**(在干净快照里,不要在开发目录里想当然):
+- [x] **Step 2: 运行确认失败。**
+- [x] **Step 3: 实现**;`docs/user_guide/mcp.md` 增加"三个 profile"小节(表格:工具集合、谁用、需要什么、dozerd 没运行时的表现、外部写入如何标记);`docs/releases/unreleased.md` 追加一条 `--profile daemon` 与"外部写入的记忆 `updated_by = external`";spec §7.6 把"建议"改成"P2 已实现 1(收窄后,见本计划偏离 2)、2;3 推迟到 P2b",§10 O9 追加"已实现"。
+- [x] **Step 4: 全量验证**(在干净快照里,不要在开发目录里想当然):
   `cargo test -p dozer-mcp -p dozerd -p dozer-file-edit -p dozer-capability`、`cargo clippy -p dozer-mcp --all-targets`、`cargo fmt --check`、`scripts/check-host-deps.sh`、`scripts/check-log-scope.sh`;`git diff main...HEAD --stat` 里 `tests/fixtures/*` 与 `crates/dozer-core` 不应出现。
-- [ ] **Step 5: 真实验收(手动,记录结果):** 先起 Dozer(或只起 `dozerd`),在 Dozer 里打开一个项目;然后在**不是** Dozer 拉起的终端里,`cd` 到该项目的子目录,用一个外部 agent(或脚本走 `initialize` + `tools/call`)连 `dozer-mcp serve --profile daemon`:
+- [x] **Step 5: 真实验收(手动,记录结果):** 先起 Dozer(或只起 `dozerd`),在 Dozer 里打开一个项目;然后在**不是** Dozer 拉起的终端里,`cd` 到该项目的子目录,用一个外部 agent(或脚本走 `initialize` + `tools/call`)连 `dozer-mcp serve --profile daemon`:
   1. `add_todo` 后在 Dozer 的待办面板里能看到;
   2. `write_memory` 后在项目面板里看到作者为 `external`;
   3. 不在任何项目里的目录调 `list_todos` → 报错点出该目录;
   4. 退出 Dozer 后再调 `list_todos` → `dozerd 未运行`,且没有任何进程被自动拉起(`pgrep dozerd` 为空)。
   结果写进本文件末尾"执行结果"。
-- [ ] **Step 6: 提交:** `feat(mcp): serve --profile daemon for agents that operate Dozer from outside`
+- [x] **Step 6: 提交:** `feat(mcp): serve --profile daemon for agents that operate Dozer from outside`
 
 ---
 
@@ -193,4 +193,25 @@
 
 ## 执行结果
 
-(执行者填写:逐任务提交、测试数、Step 5 的真实验收记录。)
+分支 `feat/capability-p2`(从 `main` `13ab722a` 切出)。逐任务提交:
+
+| 任务 | 提交 | 结果 |
+|---|---|---|
+| 1 外部渠道归属(纯函数) | `4d4e0896` | `scope.rs` 14 个单元测试通过;`Channel` 与 `resolve_external` 落地,`resolve` 的两处构造都填 `Integrated` |
+| 2 `daemon` profile | `666057d8` | `tests/daemon_profile.rs` 5 个 + `helper_profile.rs` 10 个测试通过;无会话 9 个工具、有会话 10 个(集合从注册表算);schema/description 与 `full` 逐字相同;`features_gating`、`default_product_golden`、`registry` 仍绿,`tests/fixtures/*` 无改动 |
+| 3 无会话归属 + dozerd 未运行 | `38280ec6` | `daemon_profile.rs` 9 个 + `server::tests` 3 个单元测试通过;`list_projects` 连不上时统一报 `dozerd 未运行(连接 <socket> 失败);请先启动 Dozer,dozer-mcp 不会自动拉起它`;`full` 缺会话仍是 `当前会话没有 session id` |
+| 4 外部署名 | `31e5ed58` | `daemon_profile.rs` 13 个(含 `memory_tools`、`project_by_cwd` 同跑)通过;外部写记忆 `created_by`/`updated_by` 均为 `external`,同目录存活会话不被借用;内部渠道仍是 agent 标签 |
+| 5 `serve --profile daemon`、文档、验收 | (本次) | `tests/serve_profile.rs` 6 个进程级测试通过;用法行改为 `helper|daemon|full`;`mcp.md`、`unreleased.md`、spec §7.6/§10 O9 更新 |
+
+收尾门禁:`cargo test -p dozer-mcp` **166 passed**;`cargo test -p dozer-mcp -p dozerd -p dozer-file-edit -p dozer-capability` **801 passed / 3 ignored**;`cargo clippy -p dozer-mcp --all-targets` 无 warning;`cargo fmt --check` 通过;`scripts/check-host-deps.sh` ok(11 个业务 crate);`scripts/check-log-scope.sh` ok;`git diff main...HEAD --stat` 里 `tests/fixtures/*` 与 `crates/dozer-core` 无改动。
+
+**Step 5 真实验收(2026-12-12)**:用真 `dozerd`(进程内 `dozerd::server::serve`,socket 在临时 `DOZER_STATE_DIR` 下)+ 真 `dozer-mcp serve --profile daemon` 子进程(清掉所有 `*_SESSION_ID`,cwd 为项目子目录),走完整 `initialize` + `tools/call`:
+
+- `list_todos` 与 `add_todo` 成功;`client.list_todos(project.id)` 能看到 1 条,说明按工作目录落到了正确项目。
+- `write_memory` 后 `client.get_memory` 取回 `created_by == "external"`、`updated_by == "external"`。
+- 不在任何项目里的目录调 `list_todos` → 报错点出该目录、含"不在任何已登记的 Dozer 项目内"。
+- 换一个没有 dozerd 的 `DOZER_STATE_DIR` 再调 `list_todos` → `dozerd 未运行(连接 <state>/dozerd.sock 失败);请先启动 Dozer,dozer-mcp 不会自动拉起它`,且调用前后 `pgrep dozerd` 输出一致(没有自动拉起)。
+
+验收脚本是临时的集成测试(跑完即删,不入库);四类行为都已有常驻测试钉住(`daemon_profile.rs` 的 13 个用例)。
+
+观察到但不在 P2 范围:`daemon`/`helper` 的 `initialize` 仍会带浏览器 playbook(instructions 只看 `features.browser`,没看 profile 实际提供的工具)。P1 起就是这样,`full` 行为不受影响;如需修,单独一行改动,留给后续。

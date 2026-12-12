@@ -173,6 +173,8 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 
 **建议（待确认）**
 
+> **P2 已实现（2026-12-12）**：第 1 条（收窄后：只有进程里完全没有会话环境变量才算 `external`，有会话时仍按既有工作目录规则走）、第 2 条；第 3 条（Todo `created_by`）推迟到 P2b。计划见 `docs/superpowers/plans/2026-12-12-panel-capability-mcp-p2-daemon-profile.md`。
+
 1. 在 `Scope` 里区分"来源渠道"：`integrated`（环境变量里的会话 id 与项目一致）与 `external`（仅靠工作目录推出项目）。`session_in_cwd` 那条"同 cwd 取最新存活会话"的推断仅用于填 agent 种类，不再把外部调用算作该会话本身。
 2. Memory：外部写入的 `updated_by` 标为 `external`（或 `external:<已知 agent>`），不动表结构。
 3. Todo：给表加 `created_by`（可空，旧行为 `NULL`）。这是 schema 追加，不改既有字段；`TodoInfo` 里加 `#[serde(default)]` 字段，线上形状只追加。
@@ -207,7 +209,7 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 | O6 | 新增内置面板能力的首个候选 | **已决（2026-12-11）：git_log** |
 | O7 | 三个 profile 是同一二进制的参数，还是拆成多个发行物 | 倾向同一 crate、`--profile`，先不拆发行物 |
 | O8 | `apply_precise_edit` 在 L1 的编辑历史 | **已决（2026-12-11）**：放进 L1、去掉会话要求；独立运行时不记编辑历史，连着 dozerd 时可选上报并标"外部 agent" |
-| O9 | 外部 agent 用 `daemon` profile 时 dozerd 没在运行 | **已决（2026-12-11）**：不自动拉起，明确报"dozerd 未运行" |
+| O9 | 外部 agent 用 `daemon` profile 时 dozerd 没在运行 | **已决（2026-12-11）**：不自动拉起，明确报"dozerd 未运行"。**已实现（2026-12-12，P2）**：`tools/list` 不受影响，调用 L2 工具时报 `dozerd 未运行(连接 <socket> 失败);请先启动 Dozer,dozer-mcp 不会自动拉起它` |
 | O10 | `Local` 能力的逻辑搬到哪个 crate | **已决（2026-12-11）**：不并入 `dozer-file-io`（其 Cargo 注释明确刻意不依赖 `dozer-model`，而 `LocateMatch` 来自 `dozer-model`）；新建依赖 `dozer-file-io` + `dozer-model` 的小 crate 承接 `file_mutation.rs` 纯逻辑，线上形状不变 |
 | O11 | L2 工具的写入归属：外部与内部 agent 写同一项目 Todo/Memory 时怎么标来源 | **已查（2026-12-11）**，现状：Memory 已记 `created_by`/`updated_by`（`AgentKind` 标签或 `"user"`）并有 `memory_history` 表；Todo **完全不记来源**（`add_todo` 把解析出的 agent 丢弃，`assigned_agent` 是"指派给谁"，不是"谁创建"）；外部 agent 在项目里没有存活会话时标签是 `Unknown`；若恰好与某个存活会话同工作目录，会被归到那个会话（`session_in_cwd` 取同 cwd 最新的存活会话）。结论与建议见 §7.6 |
 | O12 | L1 的 browser use / computer use 何时做、怎么做 | 本期不做；computer use 先验证权限归属（见 §7.5） |

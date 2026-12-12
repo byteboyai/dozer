@@ -105,6 +105,52 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 
 错误通过 MCP `isError: true` 加结构化 `error.class/message` 返回；`element_not_found`、`ambiguous_target`、`stale_element`、`page_not_ready`、`user_interrupted` 各自对应不同的下一步，见 Browser Use 指南。旧版 schema-v1 的 `browser_use` 工具已于 2026-12-11 删除。
 
+## profile:`helper` / `daemon` / `full`
+
+`dozer-mcp serve --profile <名字>` 决定这个 server 提供哪一层工具(分层依据见
+[设计文档](../superpowers/specs/2026-12-11-panel-capability-mcp-design.md) §7.5)。
+不带 `--profile`(或显式 `--profile full`)就是原来的行为,仍然要求 `DOZER_SESSION_ID`。
+
+| profile | 工具集合 | 谁用 | 需要什么 | dozerd 没运行时的表现 | 外部写入如何标记 |
+|---|---|---|---|---|---|
+| `helper` | L1:只有 `locate_in_file`、`apply_precise_edit`(进程内) | 任何 agent,包括完全不用 Dozer 的场景 | 只要工作目录 | 不受影响(根本不连 dozerd) | 不写 Dozer 数据,无来源可标 |
+| `daemon` | L1 + L2:文件工具 + 待办 4 个 + 记忆 3 个(+ 有会话时的 `submit_session_summary`) | 没有在 Dozer 里拉起、但想操作 Dozer 的外部 agent | 工作目录 + `dozerd`(Dozer 可以不开界面) | `tools/list` 正常;调用 L2 工具时报 `dozerd 未运行`,不会自动拉起 | 记忆的 `created_by`/`updated_by` 记 `external` |
+| `full` | 全部 41 个(L1 + L2 + L3 预览/浏览器) | Dozer 内集成的 agent | `DOZER_SESSION_ID` + `dozerd` + GUI 里的面板 | L2 工具可用、L3 工具报错 | 与今天一致(会话的 agent 标签) |
+
+## daemon 模式:给没有集成进 Dozer 的 agent 操作待办与记忆
+
+`dozer-mcp serve --profile daemon` 给**不是由 Dozer 启动**、但想让 agent 帮你看
+待办/写项目记忆的场景用。它不需要 `DOZER_SESSION_ID`,也不需要 Dozer 界面开着;
+`dozerd` 必须在运行,但只有调用待办/记忆这类工具时才会连它。
+
+```json
+{
+  "mcpServers": {
+    "dozer-daemon": {
+      "command": "dozer-mcp",
+      "args": ["serve", "--profile", "daemon"]
+    }
+  }
+}
+```
+
+归属规则:
+
+- **项目按工作目录判定。** agent 的 MCP 进程在哪个目录里起来(或它自己 `cd` 到哪),
+  就落到包含该目录的已登记项目;嵌套项目取最内层。工作目录不在任何已登记项目里
+  时直接报错并点出该目录,不会猜一个"第一个项目"。
+- **不借用同目录的 Dozer 会话。** 即使恰好有个 Dozer 终端会话的目录相同,外部
+  agent 也不会被算成那个会话:写记忆时 `updated_by` 是 `external`,不是那个会话的
+  agent 标签。
+- **环境里有 `DOZER_SESSION_ID` 时按 Dozer 内的规则走。** 如果你确实在 Dozer
+  拉起的终端里跑它,会话归属与 `full` 完全一致(包括"工作目录在别的项目时按目录
+  改判"的既有行为),`submit_session_summary` 也会出现在工具列表里。
+- **dozerd 没在运行时**,`tools/list` 仍然成功(工具照常列出),调用待办/记忆时
+  返回 `dozerd 未运行(连接 … 失败);请先启动 Dozer,dozer-mcp 不会自动拉起它`。
+  先启动 Dozer(或 `dozerd`)再重试即可。
+- 外部 agent 写的待办**不记来源**(与 Dozer 内写的一样,`created_by` 要等后续版本);
+  记忆的 `created_by`/`updated_by` 记 `"external"`。
+
 ## helper 模式:给没有集成进 Dozer 的 agent
 
 `dozer-mcp serve --profile helper` 是一种独立的运行方式,给**不是由 Dozer 启动**的外部 agent 用(比如你自己在终端里直接跑的 agent,或者一个没接 Dozer 会话的编辑器插件)。它不需要 `DOZER_SESSION_ID`、不需要 `dozerd`、不需要打开 Dozer。
@@ -155,4 +201,4 @@ Git Log、Database、SSH、Usage 目前都没有专属 MCP 工具(Files 面板�
 
 ## 运行前提
 
-`dozer-mcp serve`(完整模式)需要环境变量 `DOZER_SESSION_ID`——这个变量只会在 Dozer 自己启动的 PTY 会话里存在,所以这个 server **只能在 Dozer 启动的 agent 会话内部工作**,靠这个变量反查"这是哪个项目、哪个会话",不需要你另外传任何配置。它通过和 GUI 一样的本地 Unix Domain Socket 连回 `dozerd`。只想要文件定位/编辑、不要 Dozer 的 agent 用上面的 [helper 模式](#helper-模式给没有集成进-dozer-的-agent),它没有这个前提。
+`dozer-mcp serve`(完整模式)需要环境变量 `DOZER_SESSION_ID`——这个变量只会在 Dozer 自己启动的 PTY 会话里存在,所以这个 server **只能在 Dozer 启动的 agent 会话内部工作**,靠这个变量反查"这是哪个项目、哪个会话",不需要你另外传任何配置。它通过和 GUI 一样的本地 Unix Domain Socket 连回 `dozerd`。只想要文件定位/编辑、不要 Dozer 的 agent 用上面的 [helper 模式](#helper-模式给没有集成进-dozer-的-agent),它没有这个前提;想按工作目录操作 Dozer 的待办/记忆、但不在 Dozer 里跑,用 [daemon 模式](#daemon-模式给没有集成进-dozer-的-agent-操作待办与记忆)。

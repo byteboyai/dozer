@@ -3054,8 +3054,10 @@ pub async fn run_for(
     run_for_profile(product, features, crate::profile::McpProfile::Full).await
 }
 
-/// 按 profile 运行 `serve`。`helper` 不看会话变量、不要求 dozerd:
-/// 它是给没有集成进 Dozer 的外部 agent 用的(spec §7.5 的 L1)。
+/// 按 profile 运行 `serve`。`helper` 不看会话变量、不要求 dozerd:它是给
+/// 没有集成进 Dozer 的外部 agent 用的(spec §7.5 的 L1)。`daemon` 是外部
+/// agent 操作 Dozer 的 L1 + L2:自己的会话变量有就带上、没有也不报错,
+/// 启动时不连接 dozerd;L2 工具调用时才连。
 pub async fn run_for_profile(
     product: &dozer_core::paths::ProductId,
     features: McpFeatures,
@@ -3131,36 +3133,34 @@ fn daemon_down_message(socket: &std::path::Path) -> anyhow::Error {
 fn is_daemon_down(error: &anyhow::Error) -> bool {
     use dozer_client::{ClientError, ClientErrorKind};
     for cause in error.chain() {
-        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
-            if matches!(
+        if let Some(io) = cause.downcast_ref::<std::io::Error>()
+            && matches!(
                 io.kind(),
                 std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
-            ) {
-                return true;
-            }
+            )
+        {
+            return true;
         }
-        if let Some(client_error) = cause.downcast_ref::<ClientError>() {
-            if let ClientErrorKind::Unreachable(message) = &client_error.kind {
-                if message.contains("No such file or directory")
-                    || message.contains("Connection refused")
-                    || message.contains("os error 2")
-                    || message.contains("os error 61")
-                {
-                    return true;
-                }
-            }
+        if let Some(client_error) = cause.downcast_ref::<ClientError>()
+            && let ClientErrorKind::Unreachable(message) = &client_error.kind
+            && (message.contains("No such file or directory")
+                || message.contains("Connection refused")
+                || message.contains("os error 2")
+                || message.contains("os error 61"))
+        {
+            return true;
         }
     }
     false
 }
 
-/// `serve` 子命令的参数:`[--profile helper|full]`,缺省 `full`。拼错的参数
-/// 一律报错——`--prefile helper` 之类的笔误不能静默回落到 full。
+/// `serve` 子命令的参数:`[--profile helper|daemon|full]`,缺省 `full`。拼错的
+/// 参数一律报错——`--prefile helper` 之类的笔误不能静默回落到 full。
 fn serve_profile_from_args(
     bin: &str,
     args: impl Iterator<Item = String>,
 ) -> Result<crate::profile::McpProfile, String> {
-    let usage = format!("用法: {bin} serve [--profile helper|full]");
+    let usage = format!("用法: {bin} serve [--profile helper|daemon|full]");
     let args: Vec<String> = args.collect();
     let mut profile = crate::profile::McpProfile::Full;
     let mut index = 0;
@@ -3217,7 +3217,7 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
         }
         _ => {
             eprintln!(
-                "用法: {} <serve|install|uninstall> [agent] [--profile helper|full]",
+                "用法: {} <serve|install|uninstall> [agent] [--profile helper|daemon|full]",
                 product.mcp_bin()
             );
             std::process::exit(2);

@@ -6,17 +6,30 @@ What changed for consumers:
 
 - **`dozer-mcp serve` now rejects arguments it does not know (exit code 2).**
   Extra arguments after `serve` used to be ignored silently. `serve` accepts
-  only `--profile helper|full` (default `full`); a misspelt flag or an unknown
-  profile prints the usage line and exits with 2 instead of falling back to
-  `full`. The configs written by `install` pass only `serve`, so they are not
-  affected; a hand-written MCP config (including a Digger one) that appends
-  other arguments must drop them. The usage line now ends with
-  `[--profile helper|full]`.
+  only `--profile helper|daemon|full` (default `full`); a misspelt flag or an
+  unknown profile prints the usage line and exits with 2 instead of falling
+  back to `full`. The configs written by `install` pass only `serve`, so they
+  are not affected; a hand-written MCP config (including a Digger one) that
+  appends other arguments must drop them. The usage line now ends with
+  `[--profile helper|daemon|full]`.
 - **New `--profile helper`.** Serves only `locate_in_file` and
   `apply_precise_edit`, in-process, with no session, no dozerd and no GUI. The
   project root is the nearest ancestor of the working directory that has a
   `.git`, else the directory itself. `apply_precise_edit` returns
   `history_id: null` (no edit history is recorded). `full` is unchanged.
+- **New `--profile daemon`.** Serves L1 + L2: the two in-process file tools
+  plus the todo (4) and memory (3) tools over dozerd, and
+  `submit_session_summary` only when a session env var is present. Without
+  `DOZER_SESSION_ID` the project is resolved from the working directory alone
+  (never from a Dozer session that happens to share the directory); a working
+  directory outside every registered project is an error naming the directory.
+  `tools/list` succeeds when dozerd is down; calling an L2 tool then says
+  `dozerd 未运行` and never starts it. `full` and `helper` are unchanged.
+- **Memory written by an agent outside Dozer is attributed to `external`.**
+  In the `daemon` profile without a session env var, `write_memory` stores
+  `created_by`/`updated_by` as `"external"` instead of borrowing the agent
+  label of a live session in the same directory. The wire shape is unchanged
+  (`actor` was already a free string).
 - **New crates `dozer-capability` and `dozer-file-edit`.** The locate/edit core
   moved out of `dozerd` (`dozerd::file_mutation` re-exports it, so call sites are
   unchanged). `McpFeatures` and `run_main` keep their signatures; no `dozer-core`
