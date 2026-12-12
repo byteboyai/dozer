@@ -701,3 +701,96 @@ fn request_and_reply_lines_are_byte_stable() {
                "created_ms":1,"agent_state":"idle","transcript_path":null,"project_id":1,"agent":"claude"}]}),
     );
 }
+
+fn capability_request() -> CapabilityRequest {
+    CapabilityRequest {
+        request_id: "r1".into(),
+        project_id: 7,
+        capability: "preview_navigate".into(),
+        args: json!({"path": "a.rs", "line": 3}),
+        deadline_ms: 1_700_000_000_000,
+        concurrency: CapabilityConcurrency::Parallel,
+        mutating: false,
+    }
+}
+
+/// 通用能力总线的 wire 形状(spec 2026-12-11 §5):只追加,不改旧帧。
+#[test]
+fn capability_requests_encode_as_their_own_variants() {
+    let line = encode_line(&Request::RunCapability {
+        request: capability_request(),
+    });
+    assert_eq!(
+        serde_json::from_str::<Value>(line.trim()).unwrap(),
+        json!({"type":"run_capability","request":{
+            "request_id":"r1","project_id":7,"capability":"preview_navigate",
+            "args":{"path":"a.rs","line":3},"deadline_ms":1700000000000u64,
+            "concurrency":"parallel","mutating":false}}),
+    );
+
+    let line = encode_line(&Request::TakePendingCapabilities {
+        project_id: 7,
+        gui_instance: Some("gui-1".into()),
+    });
+    assert_eq!(
+        serde_json::from_str::<Value>(line.trim()).unwrap(),
+        json!({"type":"take_pending_capabilities","project_id":7,"gui_instance":"gui-1"}),
+    );
+
+    let line = encode_line(&Request::ReportCapabilityResult {
+        result: CapabilityResult::failed("r1", CapabilityErrorClass::Timeout, "late"),
+        gui_instance: None,
+    });
+    assert_eq!(
+        serde_json::from_str::<Value>(line.trim()).unwrap(),
+        json!({"type":"report_capability_result","result":{
+            "request_id":"r1","status":"failed","value":null,
+            "error":{"class":"timeout","message":"late"}}}),
+    );
+}
+
+/// 旧提供方/调用方不带 `gui_instance` 的帧仍能解码(向前兼容)。
+#[test]
+fn capability_polls_without_a_gui_instance_still_decode() {
+    decodes(
+        json!({"type":"take_pending_capabilities","project_id":3}),
+        Request::TakePendingCapabilities {
+            project_id: 3,
+            gui_instance: None,
+        },
+    );
+    decodes(
+        json!({"type":"report_capability_result","result":{
+            "request_id":"r1","status":"ok","value":{"accepted":true},"error":null}}),
+        Request::ReportCapabilityResult {
+            result: CapabilityResult::ok("r1", json!({"accepted": true})),
+            gui_instance: None,
+        },
+    );
+}
+
+#[test]
+fn capability_results_and_pending_replies_round_trip() {
+    golden(
+        CapabilityResult::failed(
+            "r1",
+            CapabilityErrorClass::UnknownAfterDispatch,
+            "the provider went away",
+        ),
+        json!({"request_id":"r1","status":"failed","value":null,
+               "error":{"class":"unknown_after_dispatch","message":"the provider went away"}}),
+    );
+    golden(
+        CapabilityResult::running("r2"),
+        json!({"request_id":"r2","status":"running","value":null,"error":null}),
+    );
+    golden(
+        Reply::PendingCapabilities {
+            requests: vec![capability_request()],
+        },
+        json!({"type":"pending_capabilities","requests":[{
+            "request_id":"r1","project_id":7,"capability":"preview_navigate",
+            "args":{"path":"a.rs","line":3},"deadline_ms":1700000000000u64,
+            "concurrency":"parallel","mutating":false}]}),
+    );
+}

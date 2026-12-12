@@ -1,6 +1,7 @@
 //! Dozer 领域数据类型(线上 JSON 形状的唯一定义处;仅依赖 serde,spec 2026-10-09)。
 
 mod agent;
+mod capability;
 mod conversation;
 mod group_chat;
 mod i18n;
@@ -13,6 +14,7 @@ mod todo;
 mod usage;
 
 pub use agent::*;
+pub use capability::*;
 pub use conversation::*;
 pub use group_chat::*;
 pub use i18n::*;

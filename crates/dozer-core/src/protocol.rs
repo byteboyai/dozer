@@ -2,12 +2,13 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 pub use dozer_model::{
     AgentKind, AgentState, BackfillFailure, BackfillPhase, BackfillReport, BackfillState,
-    BookmarkInfo, BookmarkScope, CategoryInfo, CategoryMoveDirection, CodeHealthReportInfo,
-    ContextItemInfo, ConversationSummary, ConversationSummaryResult, FileEditHistoryInfo,
-    GroupAuthor, GroupCancelScope, GroupInfo, GroupMemberInfo, GroupMessageInfo,
-    GroupMessageStatus, Locale, LocalePreference, LocaleSnapshot, LocaleWriteOutcome, LocateMatch,
-    LocateReport, MemoryDetail, MemoryHistoryEntry, MemoryInfo, MutationOutcome,
-    PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
+    BookmarkInfo, BookmarkScope, CapabilityConcurrency, CapabilityError, CapabilityErrorClass,
+    CapabilityRequest, CapabilityResult, CapabilityStatus, CategoryInfo, CategoryMoveDirection,
+    CodeHealthReportInfo, ContextItemInfo, ConversationSummary, ConversationSummaryResult,
+    FileEditHistoryInfo, GroupAuthor, GroupCancelScope, GroupInfo, GroupMemberInfo,
+    GroupMessageInfo, GroupMessageStatus, Locale, LocalePreference, LocaleSnapshot,
+    LocaleWriteOutcome, LocateMatch, LocateReport, MemoryDetail, MemoryHistoryEntry, MemoryInfo,
+    MutationOutcome, PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
     PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
     PreviewTabularContext, ProjectInfo, RuntimeCapabilities, SessionInfo, SessionSummaryPayload,
     StreamMode, SummaryBatchInfo, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus,
@@ -252,6 +253,24 @@ pub enum Request {
     /// `RunPreviewCommand` 调用方)。
     ReportPreviewCommandOutcome {
         outcome: PreviewCommandOutcome,
+    },
+    /// 通用 C 类能力调用(spec 2026-12-11 §5):dozerd 把它转交给正在轮询的
+    /// GUI,等终态后回 `Reply::CapabilityResult`。
+    RunCapability {
+        request: CapabilityRequest,
+    },
+    /// GUI 轮询取走某项目待处理的能力请求(dozerd 队列 → GUI)。
+    TakePendingCapabilities {
+        project_id: i64,
+        /// 本进程 GUI 实例 id(租约);旧客户端不带。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui_instance: Option<String>,
+    },
+    /// GUI 回报一条能力结果(投递给等待中的 `RunCapability` 调用方)。
+    ReportCapabilityResult {
+        result: CapabilityResult,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gui_instance: Option<String>,
     },
     /// `dozer-mcp` 的写工具提交一份会话总结;`dozerd` 只做"session_id 是否
     /// 存在于 registry"的存在性检查,不做权限校验(与 `Write`/`HookEvent`
@@ -733,6 +752,14 @@ pub enum Reply {
     /// T13:`TakePendingPreviewCommands` 的应答(可能为空)。
     PendingPreviewCommands {
         commands: Vec<PreviewCommand>,
+    },
+    /// `RunCapability` 的应答:终态(成功/失败/运行中)。
+    CapabilityResult {
+        result: CapabilityResult,
+    },
+    /// `TakePendingCapabilities` 的应答(可能为空)。
+    PendingCapabilities {
+        requests: Vec<CapabilityRequest>,
     },
     /// `GetSessionSummary` 应答。
     SessionSummary {

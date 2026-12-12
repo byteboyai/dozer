@@ -6,11 +6,11 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use bytehost_apps::proto::{AppReply, AppRequest};
 use dozer_core::protocol::{
-    AgentKind, BookmarkInfo, BookmarkScope, CategoryInfo, CategoryMoveDirection,
-    CodeHealthReportInfo, ConversationSummary, GroupCancelScope, GroupInfo, GroupMessageInfo,
-    LocalePreference, LocaleSnapshot, LocaleWriteOutcome, LocateReport, PreviewCommand,
-    PreviewContext, ProjectInfo, Reply, Request, SessionInfo, SessionSummaryPayload,
-    TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload, decode_line,
+    AgentKind, BookmarkInfo, BookmarkScope, CapabilityRequest, CapabilityResult, CategoryInfo,
+    CategoryMoveDirection, CodeHealthReportInfo, ConversationSummary, GroupCancelScope, GroupInfo,
+    GroupMessageInfo, LocalePreference, LocaleSnapshot, LocaleWriteOutcome, LocateReport,
+    PreviewCommand, PreviewContext, ProjectInfo, Reply, Request, SessionInfo,
+    SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload, decode_line,
 };
 use dozer_services::{
     BookmarkService, BoxFuture, CodeHealthService, ContextService, ConversationRows,
@@ -1714,6 +1714,50 @@ impl Client {
     ) -> Result<()> {
         match self
             .roundtrip(&Request::ReportPreviewCommandOutcome { outcome })
+            .await?
+        {
+            Reply::Ok => Ok(()),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// 通用 C 类能力调用:提交一条能力请求,等待终态(GUI 处理或超时)。
+    pub async fn run_capability(&self, request: CapabilityRequest) -> Result<CapabilityResult> {
+        match self.roundtrip(&Request::RunCapability { request }).await? {
+            Reply::CapabilityResult { result } => Ok(result),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// GUI 取走某项目待处理的能力请求(带租约 id)。
+    pub async fn take_pending_capabilities(
+        &self,
+        project_id: i64,
+        gui_instance: Option<&str>,
+    ) -> Result<Vec<CapabilityRequest>> {
+        match self
+            .roundtrip(&Request::TakePendingCapabilities {
+                project_id,
+                gui_instance: gui_instance.map(str::to_owned),
+            })
+            .await?
+        {
+            Reply::PendingCapabilities { requests } => Ok(requests),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// GUI 回报一条能力结果(带租约 id;被顶替的实例会被拒绝)。
+    pub async fn report_capability_result(
+        &self,
+        result: CapabilityResult,
+        gui_instance: Option<&str>,
+    ) -> Result<()> {
+        match self
+            .roundtrip(&Request::ReportCapabilityResult {
+                result,
+                gui_instance: gui_instance.map(str::to_owned),
+            })
             .await?
         {
             Reply::Ok => Ok(()),
