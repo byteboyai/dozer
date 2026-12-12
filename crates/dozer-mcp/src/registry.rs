@@ -123,7 +123,9 @@ pub const DECLS: &[CapabilityDecl] = &[
         "preview",
         CapabilityPolicy::ReadOnly,
         ExecLocation::Gui(GuiExec {
-            concurrency: Concurrency::SerialPerProject,
+            // P3: preview navigation is a one-shot command; a burst (agent
+            // navigating several locations) must not queue behind one another.
+            concurrency: Concurrency::Parallel,
             timeout_ms: PREVIEW_TIMEOUT_MS,
             mutating: false,
             cancellable: false,

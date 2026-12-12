@@ -5,6 +5,7 @@
 use crate::features::McpFeatures;
 use dozer_client::Client;
 use dozer_core::protocol::{
+    CapabilityConcurrency, CapabilityErrorClass, CapabilityRequest, CapabilityStatus,
     PreviewCommand, PreviewCommandAction, PreviewCommandTarget, PreviewContext,
 };
 use rmcp::handler::server::ServerHandler;
@@ -2331,13 +2332,62 @@ impl DozerMcpServer {
             action,
             expected_revision: None,
         };
-        let outcome = self
+        // P3: the capability bus carries this command; the daemon routes it to
+        // a GUI provider. The reply JSON is the same `PreviewCommandOutcome`
+        // shape as before (including the `timeout` fallback).
+        let request = CapabilityRequest {
+            request_id: command.request_id.clone(),
+            project_id,
+            capability: "preview_navigate".into(),
+            args: serde_json::to_value(&command)
+                .map_err(|e| McpError::internal_error(format!("{e}"), None))?,
+            deadline_ms: dozer_core::browser_use::now_ms()
+                .saturating_add(dozer_core::protocol::PREVIEW_COMMAND_TIMEOUT_MS),
+            concurrency: CapabilityConcurrency::Parallel,
+            mutating: false,
+        };
+        let result = self
             .client
-            .run_preview_command(command)
+            .run_capability(request)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        let value = serde_json::to_value(&outcome)
-            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        let value = match result.status {
+            CapabilityStatus::Ok => result
+                .value
+                .ok_or_else(|| McpError::internal_error("预览命令结果缺少内容", None))?,
+            CapabilityStatus::Failed => {
+                let (class, message) = match result.error {
+                    Some(error) => (error.class, error.message),
+                    None => (
+                        CapabilityErrorClass::Internal,
+                        "预览命令失败(无错误详情)".into(),
+                    ),
+                };
+                match class {
+                    // O1/P3: a provider that is offline, the project not open,
+                    // a timeout or a lost provider all keep the old timeout
+                    // shape; `provider_unavailable` as a new class is left for
+                    // the browser migration (P4).
+                    CapabilityErrorClass::ProviderUnavailable
+                    | CapabilityErrorClass::ProjectUnavailable
+                    | CapabilityErrorClass::Timeout
+                    | CapabilityErrorClass::UnknownAfterDispatch
+                    | CapabilityErrorClass::Cancelled => json!({
+                        "status": "timeout",
+                        "request_id": command.request_id,
+                    }),
+                    CapabilityErrorClass::InvalidParams | CapabilityErrorClass::Internal => {
+                        return Err(McpError::internal_error(message, None));
+                    }
+                }
+            }
+            CapabilityStatus::Running => {
+                return Err(McpError::internal_error(
+                    format!("重复的 request_id: {}", command.request_id),
+                    None,
+                ));
+            }
+        };
         Ok(CallToolResult::structured(value))
     }
 
