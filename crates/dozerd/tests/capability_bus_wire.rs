@@ -5,7 +5,8 @@
 use dozer_client::Client;
 use dozer_core::protocol::{
     CapabilityConcurrency, CapabilityErrorClass, CapabilityRequest, CapabilityResult,
-    CapabilityStatus,
+    CapabilityStatus, PreviewCommand, PreviewCommandAction, PreviewCommandOutcome,
+    PreviewCommandTarget,
 };
 use serde_json::json;
 use std::sync::Arc;
@@ -249,4 +250,268 @@ async fn client_hangup_frees_the_slot() {
         .await
         .unwrap();
     assert_eq!(next.await.unwrap().unwrap().status, CapabilityStatus::Ok);
+}
+
+fn preview_command(id: &str, project_id: i64) -> PreviewCommand {
+    PreviewCommand {
+        request_id: id.into(),
+        project_id,
+        target: PreviewCommandTarget::Path {
+            path: "a.txt".into(),
+        },
+        action: PreviewCommandAction::Reveal { line: 1, column: 1 },
+        expected_revision: None,
+    }
+}
+
+fn preview_request(command: &PreviewCommand) -> CapabilityRequest {
+    CapabilityRequest {
+        request_id: command.request_id.clone(),
+        project_id: command.project_id,
+        capability: "preview_navigate".into(),
+        args: serde_json::to_value(command).unwrap(),
+        deadline_ms: now_ms() + 10_000,
+        concurrency: CapabilityConcurrency::Parallel,
+        mutating: false,
+    }
+}
+
+/// Review Focus 1: the MCP caller speaks the new request while the provider is
+/// a legacy `PreviewBridge` (old take/report).
+#[tokio::test]
+async fn a_legacy_provider_serves_a_capability_request() {
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let caller = Client::new(sock.clone());
+    let provider = Client::new(sock.clone());
+    let command = preview_command("legacy-nav", project_id);
+
+    let run = tokio::spawn({
+        let caller = caller.clone();
+        let request = preview_request(&command);
+        async move { caller.run_capability(request).await }
+    });
+
+    let mut taken = Vec::new();
+    for _ in 0..400 {
+        taken = provider
+            .take_pending_preview_commands(project_id)
+            .await
+            .unwrap();
+        if !taken.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(taken.len(), 1);
+    assert_eq!(taken[0], command);
+    provider
+        .report_preview_command_outcome(PreviewCommandOutcome::Accepted {
+            request_id: command.request_id.clone(),
+        })
+        .await
+        .unwrap();
+
+    let result = run.await.unwrap().unwrap();
+    assert_eq!(result.status, CapabilityStatus::Ok);
+    let outcome: PreviewCommandOutcome = serde_json::from_value(result.value.unwrap()).unwrap();
+    assert_eq!(
+        outcome,
+        PreviewCommandOutcome::Accepted {
+            request_id: command.request_id.clone()
+        }
+    );
+}
+
+/// The reverse: a legacy caller (`RunPreviewCommand`) served by a new-style
+/// provider.
+#[tokio::test]
+async fn a_new_provider_serves_a_legacy_run_preview_command() {
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let caller = Client::new(sock.clone());
+    let provider = Client::new(sock.clone());
+    let command = preview_command("legacy-run", project_id);
+
+    let run = tokio::spawn({
+        let caller = caller.clone();
+        let command = command.clone();
+        async move { caller.run_preview_command(command).await }
+    });
+
+    let mut taken = Vec::new();
+    for _ in 0..400 {
+        taken = provider
+            .take_pending_capabilities(project_id, None)
+            .await
+            .unwrap();
+        if !taken.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(taken.len(), 1);
+    assert_eq!(taken[0].capability, "preview_navigate");
+    provider
+        .report_capability_result(
+            CapabilityResult::ok(
+                &taken[0].request_id,
+                json!(PreviewCommandOutcome::Accepted {
+                    request_id: command.request_id.clone()
+                }),
+            ),
+            None,
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        run.await.unwrap().unwrap(),
+        PreviewCommandOutcome::Accepted {
+            request_id: command.request_id.clone()
+        }
+    );
+}
+
+/// Review Focus 2: no provider → the old `timeout` shape, promptly.
+#[tokio::test]
+async fn legacy_run_without_a_provider_times_out_in_the_old_shape() {
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let caller = Client::new(sock);
+
+    let started = Instant::now();
+    let outcome = caller
+        .run_preview_command(preview_command("lonely", project_id))
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        PreviewCommandOutcome::Timeout {
+            request_id: "lonely".into()
+        }
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// Review Focus 3: a duplicate in-flight id is still an internal error.
+#[tokio::test]
+async fn legacy_duplicate_request_id_is_an_internal_error() {
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let caller = Client::new(sock.clone());
+    let command = preview_command("dup", project_id);
+
+    let first = tokio::spawn({
+        let caller = caller.clone();
+        let command = command.clone();
+        async move { caller.run_preview_command(command).await }
+    });
+    // Give the first request time to reach the bus and stay in flight.
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let outcome = caller.run_preview_command(command).await.unwrap();
+    match outcome {
+        PreviewCommandOutcome::InternalError { detail, .. } => {
+            assert!(detail.contains("重复的 request_id"), "{detail}");
+        }
+        other => panic!("expected InternalError, got {other:?}"),
+    }
+    first.abort();
+    let _ = first.await;
+}
+
+/// Review Focus 5: the best-effort select+highlight commands after a successful
+/// edit still reach a provider and do not leave an in-flight waiter behind.
+#[tokio::test]
+async fn post_edit_reveal_commands_reach_a_provider_and_leave_no_waiter() {
+    use dozer_client::PreciseEditRequest;
+
+    let (sock, _guard, projects) = start_daemon().await;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "line one\nline two\nline three\n").unwrap();
+    let project = projects.open(dir.path().to_str().unwrap()).unwrap();
+    let client = Client::new(sock.clone());
+    let provider = Client::new(sock.clone());
+
+    let matches = client
+        .locate_in_file(project.id, "a.txt", "line two")
+        .await
+        .unwrap();
+    let m = &matches[0];
+    let outcome = client
+        .apply_precise_edit(&PreciseEditRequest {
+            project_id: project.id,
+            path: "a.txt",
+            start_line: m.start_line,
+            start_col: m.start_col,
+            end_line: m.end_line,
+            end_col: m.end_col,
+            expected_text: "line two",
+            new_text: "replaced line",
+            summary: "把第二行替换掉",
+            actor: "claude",
+            session_id: "sess-1",
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        outcome,
+        dozer_core::protocol::MutationOutcome::Applied { .. }
+    ));
+
+    let mut taken = Vec::new();
+    for _ in 0..400 {
+        let batch = provider
+            .take_pending_capabilities(project.id, None)
+            .await
+            .unwrap();
+        taken.extend(batch);
+        if taken.len() >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(taken.len(), 2, "select + highlight reach the provider");
+    let commands: Vec<PreviewCommand> = taken
+        .iter()
+        .map(|request| serde_json::from_value(request.args.clone()).unwrap())
+        .collect();
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c.action, PreviewCommandAction::Select { .. }))
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c.action, PreviewCommandAction::Highlight { .. }))
+    );
+
+    for request in &taken {
+        provider
+            .report_capability_result(
+                CapabilityResult::ok(
+                    &request.request_id,
+                    json!(PreviewCommandOutcome::Accepted {
+                        request_id: request.request_id.clone()
+                    }),
+                ),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+
+    // Re-submitting an id is answered from the terminal cache, not as "still
+    // in flight" — i.e. no waiter was leaked by the fire-and-forget enqueue.
+    for request in &taken {
+        let result = client.run_capability(request.clone()).await.unwrap();
+        assert_eq!(
+            result.status,
+            CapabilityStatus::Ok,
+            "no in-flight waiter for {}",
+            request.request_id
+        );
+    }
 }

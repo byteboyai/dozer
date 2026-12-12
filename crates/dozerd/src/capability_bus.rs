@@ -306,7 +306,11 @@ impl CapabilityBus {
         if let Some(project) = project {
             complete(&mut state, project, result.clone());
         }
-        tx.send(result).is_ok()
+        // A dropped receiver is legitimate: best-effort commands (the preview
+        // select/highlight after an edit) enqueue without waiting. The waiter
+        // existing means nobody had given up on the request yet.
+        let _ = tx.send(result);
+        true
     }
 
     /// Query a terminal result or the running state of an in-flight request.

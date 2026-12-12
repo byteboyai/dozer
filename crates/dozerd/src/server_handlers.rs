@@ -95,7 +95,6 @@ pub(crate) fn handle(
     request: Request,
     stores: Stores,
     preview_contexts: Arc<PreviewContextStore>,
-    preview_commands: Arc<crate::preview_commands::PreviewCommandBus>,
     capability_bus: Arc<crate::capability_bus::CapabilityBus>,
 ) -> Reply {
     let Stores {
@@ -576,13 +575,12 @@ pub(crate) fn handle(
         Request::GetPreviewContext { project_id } => Reply::PreviewContext {
             context: preview_contexts.get(project_id),
         },
-        // T13:下行预览命令。入队并等待 app 回传终态;app 不在线或
-        // 超过超时时间则回 Timeout(不无限挂起)。
+        // T13:下行预览命令。旧线上形状保留,内部走通用能力总线。
         Request::TakePendingPreviewCommands { project_id } => Reply::PendingPreviewCommands {
-            commands: preview_commands.take(project_id),
+            commands: crate::preview_commands::take(&capability_bus, project_id),
         },
         Request::ReportPreviewCommandOutcome { outcome } => {
-            preview_commands.report(outcome);
+            crate::preview_commands::report(&capability_bus, outcome);
             Reply::Ok
         }
         // 通用能力总线:GUI 轮询取走 / 回报结果。调用方在 server.rs 里等待终态。
@@ -994,7 +992,7 @@ pub(crate) fn handle(
                                     history_id,
                                 };
                                 schedule_post_edit_reveal(
-                                    preview_commands.clone(),
+                                    capability_bus.clone(),
                                     project_id,
                                     path.clone(),
                                     applied.new_start_line,

@@ -427,7 +427,6 @@ pub struct Stores {
 struct ConnectionContext {
     stores: Stores,
     preview_contexts: Arc<PreviewContextStore>,
-    preview_commands: Arc<crate::preview_commands::PreviewCommandBus>,
     browser_v2: Arc<crate::browser_v2_commands::BrowserV2Bus>,
     capability_bus: Arc<crate::capability_bus::CapabilityBus>,
     ide_bridge: Arc<IdeBridgeRegistry>,
@@ -537,7 +536,6 @@ pub async fn serve_with_startup(
         locale,
     } = stores;
     let preview_contexts = Arc::new(PreviewContextStore::new());
-    let preview_commands = Arc::new(crate::preview_commands::PreviewCommandBus::new());
     let browser_v2 = Arc::new(crate::browser_v2_commands::BrowserV2Bus::default());
     let capability_bus = Arc::new(crate::capability_bus::CapabilityBus::default());
     {
@@ -638,7 +636,6 @@ pub async fn serve_with_startup(
     let context = ConnectionContext {
         stores: stores.clone(),
         preview_contexts,
-        preview_commands,
         browser_v2,
         capability_bus,
         ide_bridge: ide_bridge.clone(),
@@ -1030,7 +1027,6 @@ async fn handle_conn(
     let ConnectionContext {
         stores,
         preview_contexts,
-        preview_commands,
         browser_v2,
         capability_bus,
         ide_bridge,
@@ -1120,12 +1116,11 @@ async fn handle_conn(
                         request if crate::server_handlers::supports(&request) => {
                             let stores = request_stores.clone();
                             let contexts = preview_contexts.clone();
-                            let commands = preview_commands.clone();
                             let capabilities = capability_bus.clone();
                             let runtime = tokio::runtime::Handle::current();
                             match tokio::time::timeout_at(operation_deadline, dozer_services::blocking::run(move || {
                                 let _runtime = runtime.enter();
-                                Ok(crate::server_handlers::handle(request, stores, contexts, commands, capabilities))
+                                Ok(crate::server_handlers::handle(request, stores, contexts, capabilities))
                             })).await {
                                 Ok(Ok(reply)) => reply,
                                 Ok(Err(error)) => Reply::Error { message: error.to_string() },
@@ -1407,34 +1402,14 @@ async fn handle_conn(
                             }
                         }
                         Request::RunPreviewCommand { command } => {
-                            let request_id = command.request_id.clone();
-                            match preview_commands.enqueue(command) {
-                                Err(detail) => Reply::PreviewCommandResult {
-                                    outcome:
-                                        dozer_core::protocol::PreviewCommandOutcome::InternalError {
-                                            request_id,
-                                            detail,
-                                        },
-                                },
-                                Ok(rx) => match tokio::time::timeout(
-                                    std::time::Duration::from_millis(
-                                        dozer_core::protocol::PREVIEW_COMMAND_TIMEOUT_MS,
-                                    ),
-                                    rx,
+                            // 旧线上请求保留(Digger 的 PreviewBridge 在用),内部
+                            // 走通用能力总线;回包仍是旧的 PreviewCommandOutcome。
+                            Reply::PreviewCommandResult {
+                                outcome: crate::preview_commands::run(
+                                    capability_bus.clone(),
+                                    command,
                                 )
-                                .await
-                                {
-                                    Ok(Ok(outcome)) => Reply::PreviewCommandResult { outcome },
-                                    _ => {
-                                        preview_commands.forget(&request_id);
-                                        Reply::PreviewCommandResult {
-                                            outcome:
-                                                dozer_core::protocol::PreviewCommandOutcome::Timeout {
-                                                    request_id,
-                                                },
-                                        }
-                                    }
-                                },
+                                .await,
                             }
                         }
                         Request::BackfillSessionSummaries { cwd } => {
@@ -1579,7 +1554,7 @@ pub(crate) fn locate_error_to_empty_with_log(
 /// tab 未必存在(文件没被打开过),`PreviewCommandBus` 对找不到 tab 的情况本来
 /// 就有 `NotFound` 语义,这里不关心结果。
 pub(crate) fn schedule_post_edit_reveal(
-    bus: std::sync::Arc<crate::preview_commands::PreviewCommandBus>,
+    bus: std::sync::Arc<crate::capability_bus::CapabilityBus>,
     project_id: i64,
     path: String,
     start_line: u32,
@@ -1591,32 +1566,38 @@ pub(crate) fn schedule_post_edit_reveal(
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let target = dozer_core::protocol::PreviewCommandTarget::Path { path: path.clone() };
         let select_id = format!("agent-edit-select-{}", uuid::Uuid::new_v4());
-        let _ = bus.enqueue(dozer_core::protocol::PreviewCommand {
-            request_id: select_id,
-            project_id,
-            target: target.clone(),
-            action: dozer_core::protocol::PreviewCommandAction::Select {
-                start_line,
-                start_column: start_col,
-                end_line,
-                end_column: end_col,
+        crate::preview_commands::enqueue_without_waiting(
+            &bus,
+            dozer_core::protocol::PreviewCommand {
+                request_id: select_id,
+                project_id,
+                target: target.clone(),
+                action: dozer_core::protocol::PreviewCommandAction::Select {
+                    start_line,
+                    start_column: start_col,
+                    end_line,
+                    end_column: end_col,
+                },
+                expected_revision: None,
             },
-            expected_revision: None,
-        });
+        );
         let highlight_id = format!("agent-edit-highlight-{}", uuid::Uuid::new_v4());
-        let _ = bus.enqueue(dozer_core::protocol::PreviewCommand {
-            request_id: highlight_id,
-            project_id,
-            target,
-            action: dozer_core::protocol::PreviewCommandAction::Highlight {
-                start_line,
-                start_column: start_col,
-                end_line,
-                end_column: end_col,
-                duration_ms: 2000,
+        crate::preview_commands::enqueue_without_waiting(
+            &bus,
+            dozer_core::protocol::PreviewCommand {
+                request_id: highlight_id,
+                project_id,
+                target,
+                action: dozer_core::protocol::PreviewCommandAction::Highlight {
+                    start_line,
+                    start_column: start_col,
+                    end_line,
+                    end_column: end_col,
+                    duration_ms: 2000,
+                },
+                expected_revision: None,
             },
-            expected_revision: None,
-        });
+        );
     });
 }
 
