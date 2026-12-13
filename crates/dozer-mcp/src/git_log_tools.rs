@@ -4,28 +4,18 @@
 //! `dozer-git-log` 的声明,`dozer-mcp` 只把它们注册成 `ToolRoute`。`list` /
 //! `files` 在所有 profile 下进程内执行(L1,不连 dozerd、不看会话)。
 
+use crate::capability_routes::tool;
 use crate::server::DozerMcpServer;
-use dozer_capability::CapabilityToolSpec;
 use dozer_git_log::history::HistoryError;
 use dozer_git_log::{FilesParams, ListParams};
 use rmcp::ErrorData as McpError;
 use rmcp::handler::server::router::tool::ToolRoute;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, JsonObject, Tool};
-use serde_json::Value;
+use rmcp::model::CallToolResult;
 use std::future::Future;
 use std::pin::Pin;
 
 type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, McpError>> + Send + 'a>>;
-
-/// 声明的工具定义(名字/描述/参数 schema)。
-fn tool(spec: &CapabilityToolSpec) -> Tool {
-    let schema = match (spec.params_schema)() {
-        Value::Object(map) => map,
-        _ => JsonObject::new(),
-    };
-    Tool::new(spec.decl.name, spec.description, schema)
-}
 
 /// 本次调用的工作目录。拿不到时明确报错,不猜。
 fn cwd(server: &DozerMcpServer) -> Result<std::path::PathBuf, McpError> {

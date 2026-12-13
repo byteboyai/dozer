@@ -16,7 +16,7 @@ dozer-browser-use = { path = "../dozer-browser-use", features = ["schema"] }
 uuid.workspace = true
 dozer-core = { path = "../dozer-core" }
 # 能力声明类型(纯数据)。注册表在上面的 `registry.rs` 里。
-dozer-capability = { path = "../dozer-capability" }
+dozer-capability = { path = "../dozer-capability", features = ["schema"] }
 # L1 helper profile 的进程内文件工具复用 daemon 的同一份实现。
 dozer-file-edit = { path = "../dozer-file-edit" }
 # git_log 的声明与读历史实现(P5);L1 工具在进程内读仓库。

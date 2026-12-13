@@ -654,7 +654,21 @@ pub struct BrowserV2TabIdParams {
     pub tab_id: String,
 }
 
-#[tool_router(vis = "pub")]
+impl DozerMcpServer {
+    /// 全部能力路由(声明驱动,P6):宏路由(迁移中的工具)+ 面板库声明的路由。
+    ///
+    /// `with_profile` 在这份完整清单上按开关/profile 裁剪;`macro_router` 是
+    /// `#[tool]` 宏生成的那部分(迁移完可以删掉)。
+    pub fn tool_router() -> ToolRouter<Self> {
+        let mut router = Self::macro_router();
+        for route in crate::git_log_tools::routes() {
+            router.add_route(route);
+        }
+        router
+    }
+}
+
+#[tool_router(router = macro_router)]
 impl DozerMcpServer {
     /// 兼容旧调用点:全部工具、默认服务器名(`rmcp`,与抽库前 initialize
     /// 应答逐字一致)。
@@ -710,12 +724,6 @@ impl DozerMcpServer {
                 if enabled.contains(route.name()) {
                     tool_router.add_route(route);
                 }
-            }
-        }
-        // git_log 没有宏路由:所有 profile(含 full)都按开关补上。
-        for route in crate::git_log_tools::routes() {
-            if enabled.contains(route.name()) {
-                tool_router.add_route(route);
             }
         }
         Self {

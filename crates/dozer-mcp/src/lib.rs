@@ -1,3 +1,4 @@
+mod capability_routes;
 pub mod features;
 pub mod git_log_tools;
 pub mod install;

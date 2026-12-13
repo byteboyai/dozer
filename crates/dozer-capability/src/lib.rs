@@ -100,6 +100,59 @@ pub struct CapabilityToolSpec {
     pub params_schema: fn() -> serde_json::Value,
 }
 
+/// 无参数工具(处理器只有 `&self`)的 schema,与 rmcp 3.8.0 的
+/// `schema_for_empty_input()` 逐字相同。
+#[cfg(feature = "schema")]
+pub fn empty_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {},
+    })
+}
+
+/// 与 rmcp 3.8.0 的 `schema_for_input` 同一做法:draft 2020-12,校验根类型是
+/// `object`,并去掉根上的 `title`/`description`(包装类型名与文档对 agent 是噪音)。
+///
+/// 声明里的 `params_schema` 用它生成,所以 `tools/list` 的 `inputSchema` 在
+/// 迁移前后逐字相同(黄金文件兜住)。
+#[cfg(feature = "schema")]
+pub fn schema_of<T: schemars::JsonSchema>() -> serde_json::Value {
+    let settings = schemars::generate::SchemaSettings::draft2020_12();
+    let schema = settings.into_generator().into_root_schema_for::<T>();
+    let serde_json::Value::Object(mut object) =
+        serde_json::to_value(schema).expect("schema 必须能序列化成 JSON")
+    else {
+        panic!("schema 序列化结果必须是 JSON object");
+    };
+    match object.get("type") {
+        Some(serde_json::Value::String(root)) if root == "object" => {}
+        other => panic!(
+            "MCP 要求工具 inputSchema 的根类型是 object,实际是 {other:?}(检查参数类型是不是 struct)"
+        ),
+    }
+    object.remove("title");
+    object.remove("description");
+    serde_json::Value::Object(object)
+}
+
+/// 无参数工具共用的参数类型(只有 serde/schemars 派生,没有字段)。
+///
+/// 多个面板的"无参数"工具都用这同一个类型,这样 `dozer_mcp::server::NoParams`
+/// 的旧调用点(测试)不用区分是哪个面板的。
+#[cfg(feature = "schema")]
+#[derive(
+    Debug, Clone, Copy, Default, serde::Deserialize, serde::Serialize, schemars::JsonSchema,
+)]
+pub struct NoParams {}
+
+#[cfg(feature = "schema")]
+impl NoParams {
+    /// 这个参数类型的 schema(无属性)。
+    pub fn schema() -> serde_json::Value {
+        schema_of::<Self>()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

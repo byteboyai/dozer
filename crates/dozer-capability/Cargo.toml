@@ -4,8 +4,14 @@ version = "0.1.0"
 edition.workspace = true
 publish = false
 
-# 纯声明数据:只许依赖 serde / serde_json。不要加 dozer-core / dozerd / GUI 依赖,
-# 面板声明不引入实现(spec 2026-12-11 面板能力声明与通用调用总线,§4.2)。
+[features]
+# 声明里的参数 schema 由 schemars 生成(P6)。纯数据 crate 的默认构建不拉它;
+# 需要 `schema_of` 的面板库 / dozer-mcp 打开这个 feature。
+schema = ["dep:schemars"]
+
+# 纯声明数据:只许依赖 serde / serde_json(以及可选的 schemars)。不要加 dozer-core /
+# dozerd / GUI 依赖,面板声明不引入实现(spec 2026-12-11 面板能力声明与通用调用总线,§4.2)。
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+schemars = { version = "1", optional = true }
