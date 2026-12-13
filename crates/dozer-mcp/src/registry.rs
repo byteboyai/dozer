@@ -30,19 +30,27 @@ const fn decl(
     }
 }
 
-/// 浏览器 v2 的动作一律走 GUI,每项目串行;阶段 3 逐个校准
-/// `mutating` / `cancellable` 并加一致性测试,这里先保守全填 true。
-const fn browser_use() -> ExecLocation {
+/// 浏览器 v2 的动作一律走 GUI、每项目串行;`mutating` 与
+/// `browser_capability::is_read_only` 一致(四个只读动作),`cancellable`
+/// 全开(总线支持 query/cancel)。
+const fn browser_use(mutating: bool) -> ExecLocation {
     ExecLocation::Gui(GuiExec {
         concurrency: Concurrency::SerialPerProject,
         timeout_ms: BROWSER_TIMEOUT_MS,
-        mutating: true,
+        mutating,
         cancellable: true,
     })
 }
 
+/// A write (or otherwise state-changing) browser action.
 const fn browser(name: &'static str, policy: CapabilityPolicy) -> CapabilityDecl {
-    decl(name, "browser", "browser", policy, browser_use())
+    decl(name, "browser", "browser", policy, browser_use(true))
+}
+
+/// A read-only browser action (`targets`/`observe`/`screenshot`/`wait`); an
+/// expiry is `expired`, never `unknown_after_dispatch`.
+const fn browser_read(name: &'static str, policy: CapabilityPolicy) -> CapabilityDecl {
+    decl(name, "browser", "browser", policy, browser_use(false))
 }
 
 /// 逐条声明。`names_in_group` 只按这张表过滤,不再另有一份名单。
@@ -147,14 +155,14 @@ pub const DECLS: &[CapabilityDecl] = &[
         ExecLocation::Local,
     ),
     // browser:29 个工具,全部转 GUI 执行(读类只读,其余按写)。
-    browser("browser_targets", CapabilityPolicy::ReadOnly),
+    browser_read("browser_targets", CapabilityPolicy::ReadOnly),
     browser("browser_tab_new", CapabilityPolicy::Write),
     browser("browser_tab_activate", CapabilityPolicy::Write),
     browser("browser_tab_close", CapabilityPolicy::Write),
     browser("browser_back", CapabilityPolicy::Write),
     browser("browser_forward", CapabilityPolicy::Write),
     browser("browser_reload", CapabilityPolicy::Write),
-    browser("browser_observe", CapabilityPolicy::ReadOnly),
+    browser_read("browser_observe", CapabilityPolicy::ReadOnly),
     browser("browser_navigate", CapabilityPolicy::Write),
     browser("browser_operation", CapabilityPolicy::ReadOnly),
     browser("browser_cancel", CapabilityPolicy::Write),
@@ -166,9 +174,9 @@ pub const DECLS: &[CapabilityDecl] = &[
     browser("browser_check", CapabilityPolicy::Write),
     browser("browser_select", CapabilityPolicy::Write),
     browser("browser_scroll", CapabilityPolicy::Write),
-    browser("browser_wait", CapabilityPolicy::Write),
+    browser_read("browser_wait", CapabilityPolicy::Write),
     browser("browser_drag", CapabilityPolicy::Write),
-    browser("browser_screenshot", CapabilityPolicy::ReadOnly),
+    browser_read("browser_screenshot", CapabilityPolicy::ReadOnly),
     browser("browser_dialogs", CapabilityPolicy::ReadOnly),
     browser("browser_dialog", CapabilityPolicy::Write),
     browser("browser_diagnostics", CapabilityPolicy::ReadOnly),
@@ -202,4 +210,41 @@ pub fn names_in_group(group: &str) -> Vec<&'static str> {
         .filter(|d| d.group == group)
         .map(|d| d.name)
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P4: the declared `mutating` flag must match the browser adapter's
+    /// read-only set, and every browser action is serial + cancellable.
+    #[test]
+    fn only_the_four_read_actions_are_non_mutating() {
+        let read_only = [
+            "browser_targets",
+            "browser_observe",
+            "browser_screenshot",
+            "browser_wait",
+        ];
+        let mut seen = 0;
+        for decl in DECLS.iter().filter(|decl| decl.group == "browser") {
+            let ExecLocation::Gui(exec) = decl.exec else {
+                panic!("{} must be a Gui capability", decl.name);
+            };
+            seen += 1;
+            assert_eq!(
+                exec.concurrency,
+                Concurrency::SerialPerProject,
+                "{}",
+                decl.name
+            );
+            assert!(exec.cancellable, "{}", decl.name);
+            if read_only.contains(&decl.name) {
+                assert!(!exec.mutating, "{} must be read-only", decl.name);
+            } else {
+                assert!(exec.mutating, "{} must be mutating", decl.name);
+            }
+        }
+        assert_eq!(seen, 29, "all 29 browser tools are declared");
+    }
 }

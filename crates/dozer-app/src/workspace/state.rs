@@ -64,17 +64,9 @@ pub(crate) fn spawn_gui_command_poller(
                 }
             }
             for id in polled {
-                if let Ok(requests) = client
-                    .take_pending_browser_v2_as(id, Some(gui_instance_id()))
-                    .await
-                    && !requests.is_empty()
-                {
-                    busy = true;
-                    let _ = proxy.send_event(Message::BrowserV2RequestsFetched(id, requests));
-                }
-                // Generic capabilities are routed for every open project too
-                // (preview navigation into a background project must not look
-                // like a vanished GUI).
+                // Generic capabilities are routed for every open project (a
+                // background project or a project shown on Home still gets its
+                // preview navigation and browser requests served).
                 if let Ok(requests) = client
                     .take_pending_capabilities(id, Some(gui_instance_id()))
                     .await

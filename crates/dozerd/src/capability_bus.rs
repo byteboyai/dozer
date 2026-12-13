@@ -1,19 +1,20 @@
 //! Project-scoped rendezvous for capabilities the GUI must execute.
 //!
-//! This is the generalisation of [`crate::browser_v2_commands::BrowserV2Bus`]:
-//! one lock makes expiry, dispatch and completion atomic, the pending queue is
-//! bounded, and a GUI instance holds a per-project lease. The browser v2 bus
-//! keeps its own wire types until its migration; this one carries an opaque
-//! `args` blob and a capability name, so a new panel capability does not need
-//! another queue/waiter/timeout implementation.
+//! This generalises the browser v2 rendezvous it replaced (P4): one lock makes
+//! expiry, dispatch and completion atomic, the pending queue is bounded, and a
+//! GUI instance holds a per-project lease. The browser and preview wire
+//! requests are thin adapters over this single bus; a new panel capability does
+//! not need another queue/waiter/timeout implementation.
 //!
-//! Differences from browser v2 (all additive, none weaken the semantics):
+//! Differences from the old browser v2 bus (all additive, none weaken the
+//! semantics):
 //!
 //! - `Concurrency::Parallel` capabilities may have several requests in flight
 //!   per project (a one-shot navigation is not page driving); `SerialPerProject`
 //!   keeps the "one in flight per project" rendezvous unchanged.
 //! - `take` can be filtered by capability name, so the legacy preview-command
 //!   requests can keep serving their own queue out of the same bus.
+use dozer_core::browser_capability::{BUS_QUEUE_FULL, BUS_STILL_IN_FLIGHT};
 use dozer_core::browser_use::now_ms;
 use dozer_core::protocol::{
     CapabilityConcurrency, CapabilityErrorClass, CapabilityRequest, CapabilityResult,
@@ -111,10 +112,10 @@ impl CapabilityBus {
         }
         let mut state = self.state.lock_recover("capability bus");
         if state.waiters.len() >= WAITERS_LIMIT {
-            return Err("capability queue is full".into());
+            return Err(BUS_QUEUE_FULL.into());
         }
         if state.waiters.contains_key(&id) {
-            return Err("capability request is still in flight".into());
+            return Err(BUS_STILL_IN_FLIGHT.into());
         }
         let (tx, rx) = oneshot::channel();
         state.waiters.insert(id, tx);
@@ -139,7 +140,7 @@ impl CapabilityBus {
         let now = Instant::now();
         let in_startup_grace =
             state.last_polled.is_empty() && now.duration_since(self.created) < self.startup_grace;
-        let doomed: Vec<(String, i64)> = state
+        let doomed: Vec<(String, i64, serde_json::Value)> = state
             .pending
             .iter()
             .filter(|pending| {
@@ -150,7 +151,13 @@ impl CapabilityBus {
                         .get(&pending.project_id)
                         .is_none_or(|last| now.duration_since(*last) > stale_after)
             })
-            .map(|pending| (pending.request.request_id.clone(), pending.project_id))
+            .map(|pending| {
+                (
+                    pending.request.request_id.clone(),
+                    pending.project_id,
+                    pending.request.args.clone(),
+                )
+            })
             .collect();
         // Distinguish "the GUI is gone" from "the GUI is alive but this project
         // is no longer open": the former is a provider outage.
@@ -158,7 +165,7 @@ impl CapabilityBus {
             .last_polled
             .values()
             .any(|last| now.duration_since(*last) <= stale_after);
-        for (id, project) in &doomed {
+        for (id, project, args) in &doomed {
             let (class, message) = if gui_alive {
                 (
                     CapabilityErrorClass::ProjectUnavailable,
@@ -170,7 +177,7 @@ impl CapabilityBus {
                     "Capability provider is offline",
                 )
             };
-            let result = CapabilityResult::failed(id, class, message);
+            let result = failure_with_args(id, class, message, args);
             if let Some(tx) = state.waiters.remove(id) {
                 let _ = tx.send(result.clone());
             }
@@ -227,7 +234,7 @@ impl CapabilityBus {
         &self,
         project_id: i64,
         gui_instance: Option<&str>,
-        only: Option<&str>,
+        only: Option<&[&str]>,
     ) -> Vec<CapabilityRequest> {
         let mut state = self.state.lock_recover("capability bus");
         if let Some(instance) = gui_instance {
@@ -257,7 +264,7 @@ impl CapabilityBus {
         for (index, pending) in state.pending.iter().enumerate() {
             if pending.project_id != project_id
                 || pending.request.deadline_ms <= now
-                || only.is_some_and(|name| pending.request.capability != name)
+                || only.is_some_and(|names| !names.contains(&pending.request.capability.as_str()))
             {
                 continue;
             }
@@ -323,6 +330,10 @@ impl CapabilityBus {
     }
 
     /// Query a terminal result or the running state of an in-flight request.
+    ///
+    /// A running answer carries the request's original `args` in `value`, so an
+    /// adapter can rebuild request-derived fields (the browser result's
+    /// `target`) without keeping a shadow copy of the request.
     pub fn query(&self, project_id: i64, id: &str) -> Option<CapabilityResult> {
         let state = self.state.lock_recover("capability bus");
         if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == id) {
@@ -331,32 +342,45 @@ impl CapabilityBus {
         if let Some(active) = state.active.get(id)
             && active.project_id == project_id
         {
-            return Some(CapabilityResult::running(id));
+            return Some(CapabilityResult {
+                value: Some(active.request.args.clone()),
+                ..CapabilityResult::running(id)
+            });
         }
         state
             .pending
             .iter()
             .find(|pending| pending.project_id == project_id && pending.request.request_id == id)
-            .map(|pending| CapabilityResult::running(&pending.request.request_id))
+            .map(|pending| CapabilityResult {
+                value: Some(pending.request.args.clone()),
+                ..CapabilityResult::running(&pending.request.request_id)
+            })
     }
 
     /// Cancel an in-flight request; completed requests return their cached result.
+    ///
+    /// The cancelled answer carries the request's `args` in `value` (same
+    /// convention as [`Self::query`]).
     pub fn cancel(&self, project_id: i64, id: &str) -> Option<CapabilityResult> {
         let mut state = self.state.lock_recover("capability bus");
         if let Some((_, _, result)) = state.completed.iter().find(|(done, _, _)| done == id) {
             return Some(result.clone());
         }
-        let exists = state
+        let args = state
             .active
             .get(id)
-            .is_some_and(|active| active.project_id == project_id)
-            || state.pending.iter().any(|pending| {
-                pending.project_id == project_id && pending.request.request_id == id
-            });
-        if !exists {
-            return None;
-        }
-        let result = CapabilityResult::failed(id, CapabilityErrorClass::Cancelled, "Cancelled");
+            .filter(|active| active.project_id == project_id)
+            .map(|active| active.request.args.clone())
+            .or_else(|| {
+                state
+                    .pending
+                    .iter()
+                    .find(|pending| {
+                        pending.project_id == project_id && pending.request.request_id == id
+                    })
+                    .map(|pending| pending.request.args.clone())
+            })?;
+        let result = failure_with_args(id, CapabilityErrorClass::Cancelled, "Cancelled", &args);
         if let Some(tx) = state.waiters.remove(id) {
             let _ = tx.send(result.clone());
         }
@@ -394,7 +418,14 @@ fn sweep_abandoned(state: &mut State) -> usize {
         .pending
         .iter()
         .filter(|p| p.request.deadline_ms <= cutoff && abandoned(&p.request.request_id))
-        .map(|p| (p.project_id, p.request.request_id.clone(), false));
+        .map(|p| {
+            (
+                p.project_id,
+                p.request.request_id.clone(),
+                false,
+                p.request.args.clone(),
+            )
+        });
     let active = state
         .active
         .values()
@@ -404,10 +435,11 @@ fn sweep_abandoned(state: &mut State) -> usize {
                 a.project_id,
                 a.request.request_id.clone(),
                 a.request.mutating,
+                a.request.args.clone(),
             )
         });
-    let doomed: Vec<(i64, String, bool)> = pending.chain(active).collect();
-    for (project, id, dispatched_mutating) in &doomed {
+    let doomed: Vec<(i64, String, bool, serde_json::Value)> = pending.chain(active).collect();
+    for (project, id, dispatched_mutating, args) in &doomed {
         state.waiters.remove(id);
         state.active.remove(id);
         state.pending.retain(|p| p.request.request_id != *id);
@@ -419,7 +451,7 @@ fn sweep_abandoned(state: &mut State) -> usize {
         complete(
             state,
             *project,
-            CapabilityResult::failed(id, class, "Capability request expired"),
+            failure_with_args(id, class, "Capability request expired", args),
         );
     }
     doomed.len()
@@ -435,21 +467,44 @@ fn complete(state: &mut State, project: i64, result: CapabilityResult) {
     }
 }
 
+/// A terminal failure that carries the request's original `args` in `value`.
+///
+/// Adapters use it to rebuild request-derived fields (the browser result echoes
+/// its `target`) without keeping a shadow copy of the request. The caller's own
+/// deadline classification ([`run_capability`]) deliberately has no `value`.
+fn failure_with_args(
+    id: &str,
+    class: CapabilityErrorClass,
+    message: &str,
+    args: &serde_json::Value,
+) -> CapabilityResult {
+    CapabilityResult {
+        value: Some(args.clone()),
+        ..CapabilityResult::failed(id, class, message)
+    }
+}
+
 /// Terminate every dispatched request of `project` as `unknown_after_dispatch`.
 /// Returns how many requests were failed.
 fn fail_active(state: &mut State, project: i64) -> usize {
-    let doomed: Vec<String> = state
+    let doomed: Vec<(String, serde_json::Value)> = state
         .active
         .values()
         .filter(|active| active.project_id == project)
-        .map(|active| active.request.request_id.clone())
+        .map(|active| {
+            (
+                active.request.request_id.clone(),
+                active.request.args.clone(),
+            )
+        })
         .collect();
-    for id in &doomed {
+    for (id, args) in &doomed {
         state.active.remove(id);
-        let result = CapabilityResult::failed(
+        let result = failure_with_args(
             id,
             CapabilityErrorClass::UnknownAfterDispatch,
             "The request was dispatched but the GUI provider went away; the result is unknown and the request will not be replayed",
+            args,
         );
         if let Some(tx) = state.waiters.remove(id) {
             let _ = tx.send(result.clone());
@@ -473,7 +528,7 @@ pub async fn run_capability(
     let budget = request.deadline_ms.saturating_sub(now_ms());
     match bus.enqueue(request.clone()) {
         Err(message) => {
-            if message.contains("still in flight")
+            if message == BUS_STILL_IN_FLIGHT
                 && let Some(running) = bus.query(request.project_id, &id)
             {
                 return running;
@@ -650,6 +705,26 @@ mod tests {
     }
 
     #[test]
+    fn query_of_a_running_request_carries_its_args() {
+        let bus = CapabilityBus::default();
+        let pending = request("a", now_ms() + 5_000);
+        let args = pending.args.clone();
+        let _rx = bus.enqueue(pending).unwrap();
+        let running = bus.query(1, "a").expect("running");
+        assert_eq!(
+            running.status,
+            dozer_core::protocol::CapabilityStatus::Running
+        );
+        assert_eq!(running.value, Some(args.clone()));
+        // Dispatched but not reported: still running, still carrying the args.
+        assert_eq!(bus.take(1, None, None).len(), 1);
+        assert_eq!(bus.query(1, "a").unwrap().value, Some(args.clone()));
+        // A cancelled answer carries them too, so an adapter can echo the
+        // request's own fields.
+        assert_eq!(bus.cancel(1, "a").unwrap().value, Some(args));
+    }
+
+    #[test]
     fn expired_requests_are_not_dispatched() {
         let bus = CapabilityBus::default();
         let _rx = bus.enqueue(request("a", now_ms() + 50)).unwrap();
@@ -780,7 +855,7 @@ mod tests {
         other.capability = "browser_observe".into();
         let _a = bus.enqueue(parallel("nav", now_ms() + 5_000)).unwrap();
         let _b = bus.enqueue(other).unwrap();
-        let taken = bus.take(1, None, Some("preview_navigate"));
+        let taken = bus.take(1, None, Some(&["preview_navigate"]));
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].request_id, "nav");
         // The other capability is untouched by the filtered poll.

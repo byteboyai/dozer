@@ -44,6 +44,13 @@ fn operation_timeout(request: &Request) -> Duration {
             let now = dozer_core::browser_use::now_ms();
             Duration::from_millis(request.deadline_ms.saturating_sub(now) + 1_000)
         }
+        // The daemon answers by the request's own deadline; give it a second of
+        // slack instead of the generic 10s (a `browser_wait` or a full-page
+        // capture legitimately outlives it).
+        Request::RunCapability { request } => {
+            let now = dozer_core::browser_use::now_ms();
+            Duration::from_millis(request.deadline_ms.saturating_sub(now) + 1_000)
+        }
         _ => OPERATION_TIMEOUT,
     }
 }
@@ -1602,7 +1609,7 @@ impl Client {
         self.take_pending_browser_v2_as(project_id, None).await
     }
 
-    /// Poll as a leased GUI instance (see `BrowserV2Bus::take`).
+    /// Poll as a leased GUI instance (see `CapabilityBus::take`).
     pub async fn take_pending_browser_v2_as(
         &self,
         project_id: i64,
@@ -1765,6 +1772,42 @@ impl Client {
         }
     }
 
+    /// 查询一条能力请求;未知 id 回 `InvalidParams`。
+    pub async fn query_capability(
+        &self,
+        project_id: i64,
+        request_id: &str,
+    ) -> Result<CapabilityResult> {
+        match self
+            .roundtrip(&Request::QueryCapability {
+                project_id,
+                request_id: request_id.to_owned(),
+            })
+            .await?
+        {
+            Reply::CapabilityResult { result } => Ok(result),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// 取消一条在途能力请求;未知 id 回 `InvalidParams`。
+    pub async fn cancel_capability(
+        &self,
+        project_id: i64,
+        request_id: &str,
+    ) -> Result<CapabilityResult> {
+        match self
+            .roundtrip(&Request::CancelCapability {
+                project_id,
+                request_id: request_id.to_owned(),
+            })
+            .await?
+        {
+            Reply::CapabilityResult { result } => Ok(result),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     pub async fn record_session_summary(&self, id: &str, title: &str, summary: &str) -> Result<()> {
         match self
             .roundtrip(&Request::RecordSessionSummary {
@@ -1909,3 +1952,41 @@ pub fn into_service_error(e: anyhow::Error) -> ServiceError {
 }
 
 mod services;
+
+#[cfg(test)]
+mod operation_timeout_tests {
+    use super::*;
+
+    fn capability(deadline_ms: u64) -> CapabilityRequest {
+        CapabilityRequest {
+            request_id: "r1".into(),
+            project_id: 1,
+            capability: "browser_wait".into(),
+            args: serde_json::Value::Null,
+            deadline_ms,
+            concurrency: dozer_core::protocol::CapabilityConcurrency::SerialPerProject,
+            mutating: false,
+        }
+    }
+
+    /// The daemon answers by the request's own deadline; waiting only the
+    /// generic 10s would abandon a long `browser_wait` or full-page capture
+    /// before the daemon can classify it.
+    #[test]
+    fn a_long_run_capability_outlives_the_generic_timeout() {
+        let deadline = dozer_core::browser_use::now_ms() + 30_000;
+        let timeout = operation_timeout(&Request::RunCapability {
+            request: capability(deadline),
+        });
+        assert!(
+            timeout > Duration::from_secs(30),
+            "unexpected timeout {timeout:?}"
+        );
+        // A short capability still does not wait the whole 10s.
+        let deadline = dozer_core::browser_use::now_ms() + 2_000;
+        let timeout = operation_timeout(&Request::RunCapability {
+            request: capability(deadline),
+        });
+        assert!(timeout < Duration::from_secs(5), "unexpected {timeout:?}");
+    }
+}

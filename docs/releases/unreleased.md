@@ -68,6 +68,30 @@ What changed for consumers:
   `PreviewBridge` (which polls the old requests) is unaffected. The daemon's
   separate `PreviewCommandBus` was deleted; every capability shares one
   bounded queue, per-project serial slots, leases and the two reapers.
+- **New wire variants (append-only): `Request::QueryCapability` and
+  `Request::CancelCapability`** (both `{ project_id, request_id }`, answered with
+  `Reply::CapabilityResult`; an unknown id is `invalid_params` with
+  `unknown capability request id`). They are the generic form of the browser
+  operation query/cancel.
+- **The 29 `browser_*` tools now ride `RunCapability`.** The daemon's separate
+  `BrowserV2Bus` (`browser_v2_commands.rs`) was deleted; `RunBrowserV2`,
+  `TakePendingBrowserV2`, `ReportBrowserV2Result`, `QueryBrowserV2` and
+  `CancelBrowserV2` keep their exact shapes and are thin adapters over the same
+  `CapabilityBus`, so an older GUI or client that still polls them keeps
+  working. `browser_operation` / `browser_cancel` are answered by the bus
+  directly (query/cancel), not by the GUI.
+- **Browser results are unchanged.** Statuses, `error.class`, error texts
+  (`Browser provider is offline`, `Project is not open in the browser GUI`,
+  `Project is not available`, `Browser v2 request expired; observe before
+  retrying`, the `unknown_after_dispatch` texts, `Operation cancelled`,
+  `unknown browser operation id`) and timing are byte-identical; a
+  characterization suite written against the old implementation runs unchanged.
+  Screenshots/downloads (async CEF results) report through the capability wire
+  too, so they no longer depend on the deleted browser bus.
+- **Waiting for the GUI no longer occupies a daemon work slot.** `RunCapability`
+  and `RunPreviewCommand` release the slot while they wait, as `RunBrowserV2`
+  already did. Before this, 16 concurrent calls left the GUI unable to poll or
+  report, and they all failed as `provider offline` while it was running.
 - **Preview navigation waits for the page.** Reveal/select/highlight are held
   until the editor page has loaded its document, so they are no longer lost when
   switching projects rebuilds the pages. Consumers of `dozer-panel-preview`

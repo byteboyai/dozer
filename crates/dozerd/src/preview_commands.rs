@@ -41,7 +41,7 @@ pub async fn run(bus: Arc<CapabilityBus>, command: PreviewCommand) -> PreviewCom
 /// 结束(不留一个永远等不到结果的 waiter)并记一条 warn。
 pub fn take(bus: &CapabilityBus, project_id: i64) -> Vec<PreviewCommand> {
     let mut commands = Vec::new();
-    for request in bus.take(project_id, None, Some(PREVIEW_CAPABILITY)) {
+    for request in bus.take(project_id, None, Some(&[PREVIEW_CAPABILITY])) {
         match serde_json::from_value::<PreviewCommand>(request.args) {
             Ok(command) => commands.push(command),
             Err(error) => {

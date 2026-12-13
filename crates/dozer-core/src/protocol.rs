@@ -272,6 +272,16 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gui_instance: Option<String>,
     },
+    /// 查询一条能力请求(跨重连):运行中的回 `Running`,已完成的回缓存终态。
+    QueryCapability {
+        project_id: i64,
+        request_id: String,
+    },
+    /// 取消一条在途能力请求;已完成的返回缓存终态。
+    CancelCapability {
+        project_id: i64,
+        request_id: String,
+    },
     /// `dozer-mcp` 的写工具提交一份会话总结;`dozerd` 只做"session_id 是否
     /// 存在于 registry"的存在性检查,不做权限校验(与 `Write`/`HookEvent`
     /// 同等信任本机调用方)。主键 `session_id`,重复提交后到覆盖先到。
