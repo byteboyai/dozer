@@ -8,7 +8,9 @@
 //! - `git_log_selection`:问 GUI"用户在 Git Log 面板里选中了哪个提交"(L3),
 //!   走通用能力总线,不新增线上类型。
 //!
-//! 声明、描述与参数 schema 都在这里;读历史的实现在后续任务的 `history` 模块。
+//! 声明、描述与参数 schema 都在这里;读历史的实现在 [`history`]。
+
+pub mod history;
 
 use dozer_capability::{
     CapabilityDecl, CapabilityPolicy, CapabilityToolSpec, Concurrency, ExecLocation, GuiExec,
