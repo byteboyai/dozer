@@ -12,7 +12,7 @@
 
 **分支要求:** 分支 `feat/capability-p5`(本计划所在分支)。**等 P4 合并进 `main` 之后再开工**——两期都改 `server.rs`、`registry.rs`、`capability_gui.rs`;开工前先 `git rebase main`。完成后审阅再合并,不直接提交到 `main`。下文对这三个文件的描述以 P4 合并后的样子为准,行号不可依赖。
 
-## 与 spec 的有意偏离(执行前先确认)
+## 与 spec 的有意偏离(四处均已由用户确认,2026-12-13)
 
 1. **声明放在新 crate `dozer-git-log`,不放在 `dozer-app/src/extensions/`(spec §3)。** `dozer-mcp` 不能链接 `dozer-app`,而 L1 工具要在没有 GUI 时运行。与 `dozer-file-edit` 同一做法。
 2. **`McpFeatures` 增加字段 `git_log`。** 它的字段是公开的,Digger 用完整结构体字面量构造,**重钉 tag 时要补一行 `git_log: …`**(写进发布说明)。
