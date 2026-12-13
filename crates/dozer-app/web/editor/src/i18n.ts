@@ -13,8 +13,8 @@ import {
   type Bundle,
   type ResourceSet,
 } from '../../shared/i18n/i18n.ts';
-import en from '../../../locales/panels/preview/en.json' with { type: 'json' };
-import zhCN from '../../../locales/panels/preview/zh-CN.json' with { type: 'json' };
+import en from '../../../../dozer-panel-preview/locales/en.json' with { type: 'json' };
+import zhCN from '../../../../dozer-panel-preview/locales/zh-CN.json' with { type: 'json' };
 
 export const PREVIEW_OWNER = 'dozer.preview';
 const DEFAULT_LOCALE = 'en';

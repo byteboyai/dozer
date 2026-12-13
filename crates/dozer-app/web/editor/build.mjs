@@ -1,5 +1,6 @@
 // 生产构建:把 CodeMirror 编辑器打包成**离线、无 CDN、无运行时 Node** 的
-// 确定性产物到 `crates/dozer-app/assets/editor/`。
+// 确定性产物到 `crates/dozer-panel-preview/assets/editor/`(资源搬进预览库
+// 之后的位置;`dozer-panel-preview` 从这里取文件)。
 //
 // 产物:`editor.js`(iife bundle)、`editor.css`(bundle 出来的样式)、
 // `index.html`(带严格 CSP)、`fonts/JetBrainsMono.ttf`。
@@ -13,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const outdir = path.resolve(here, '../../assets/editor');
+const outdir = path.resolve(here, '../../../dozer-panel-preview/assets/editor');
 const fontSrc = path.resolve(here, '../../assets/fonts/JetBrainsMono[wght].ttf');
 
 await rm(outdir, { recursive: true, force: true });
