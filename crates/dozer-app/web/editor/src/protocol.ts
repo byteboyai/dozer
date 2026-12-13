@@ -64,6 +64,8 @@ export type EditorEvent =
   | { kind: 'window_request'; edge: WindowEdge; anchor_line: number }
   | { kind: 'find_request' }
   | { kind: 'window_applied'; start_line: number }
+  /// 页面里有未保存改动,拒绝用磁盘内容替换正文;Rust 侧据此进入冲突态。
+  | { kind: 'reload_refused'; revision: number }
   | { kind: 'failed'; message: string; recoverable: boolean };
 
 /** Rust -> 编辑器的具名命令(禁止执行任意 JS)。 */
@@ -232,6 +234,8 @@ export function decodeCommand(payload: unknown): EditorCommand | null {
       return typeof c.read_only === 'boolean'
         ? (c as unknown as EditorCommand)
         : null;
+    case 'reload_document':
+      return { kind: 'reload_document' };
     case 'focus':
       return c as unknown as EditorCommand;
     case 'serialize_view_state':

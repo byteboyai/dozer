@@ -146,6 +146,10 @@ test('decodeCommand rejects malformed and unknown commands', () => {
   assert.equal(decodeCommand({ kind: 'set_read_only', read_only: 'yes' }), null);
 });
 
+test('reload_document decodes', () => {
+  assert.deepEqual(decodeCommand({ kind: 'reload_document' }), { kind: 'reload_document' });
+});
+
 test('context_menu_requested payload round-trips through envelope', () => {
   const raw = encodeEnvelope(
     envelope({

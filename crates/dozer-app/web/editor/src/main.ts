@@ -62,6 +62,7 @@ import {
 import { themeFor } from './themes';
 import { languageFor } from './languages';
 import { setLocale, t } from './i18n';
+import { reloadDecision } from './reload';
 import './editor.css';
 
 interface Binding {
@@ -745,7 +746,12 @@ function loadDocumentText(text: string): void {
   lastSnapshotRevision = revision;
 }
 
-/** T5:重新拉取磁盘内容并就地替换 doc(保留滚动/焦点尽量不动)。 */
+/** T5:重新拉取磁盘内容并就地替换 doc(保留光标/选区/滚动/折叠)。
+ *
+ *  规则见 `reload.ts`:有未保存改动就拒绝(回 `reload_refused`,交给 Rust
+ *  进冲突态);内容没变就什么都不重建(保住撤销历史与视图);变了才替换并
+ *  还原视图。`fetch` 是异步的,拿回内容后要再看一眼 `dirty`——期间用户可能
+ *  已经开始编辑。 */
 async function reloadDocument(): Promise<void> {
   let text = '';
   let bytes = 0;
@@ -765,11 +771,37 @@ async function reloadDocument(): Promise<void> {
       error: String(err),
     });
   }
-  if (error === null) {
-    revision += 1;
-    loadDocumentText(text);
+  if (error !== null) {
+    // 读不到磁盘内容:旧正文保持不动,把原因交给 Rust(它会在页签上显示)。
+    post({ kind: 'document_loaded', revision, bytes, error });
+    return;
   }
-  post({ kind: 'document_loaded', revision, bytes, error });
+  const decision = reloadDecision({
+    dirty,
+    current: view.state.doc.toString(),
+    next: text,
+  });
+  if (decision === 'refuse') {
+    post({ kind: 'reload_refused', revision });
+    return;
+  }
+  if (decision === 'unchanged') {
+    // 不重建 EditorState(那会清掉撤销历史):只回一条对齐当前 revision 的回执。
+    post({ kind: 'document_loaded', revision, bytes, error: null });
+    return;
+  }
+  // 记住视图位置再替换;新文件更短时 restoreViewState 自己会 clamp。
+  const sel = view.state.selection.main;
+  const saved = {
+    cursor: offsetToPosition(sel.head),
+    selection: sel.empty ? null : currentRange(),
+    top_line: view.state.doc.lineAt(view.viewport.from).number,
+    folds: currentFolds(),
+  };
+  revision += 1;
+  loadDocumentText(text);
+  restoreViewState(saved);
+  post({ kind: 'document_loaded', revision, bytes, error: null });
 }
 
 (window as unknown as { __dozer?: unknown }).__dozer = { dispatch: applyCommand };
