@@ -189,7 +189,7 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 1. **骨架**：`dozer-capability` crate、注册表、`tools/list` 动态化（输出与现状逐字相同），先迁 12 个非浏览器工具；同阶段把 `file_mutation.rs` 的纯逻辑搬进新 crate（O10），使 `locate_in_file` / `apply_precise_edit` 成为 `Local` 能力，helper profile 随之可用。
 2. **总线**：实现 `CapabilityBus`；先迁最简单的 `preview_navigate`，再迁改名后的 `browser_*`（29 个：原 23 个 + 6 个页签/历史工具）。`browser_use` 已删除，不在迁移范围内。**P3 已完成：`CapabilityBus` + `preview_navigate`（2026-12-12）。**
 3. **browser 一致性**：迁完带一致性测试（同一批请求在新旧总线上结果相同，含 `reap` / `reap_active` 的触发与错误类别）；任何语义缺口回到 §5 调整总线而非削弱 v2。**P4 已完成：`browser_v2_wire_characterization.rs` 的 15 个用例迁移前先绿、迁移后不改仍绿（2026-12-13）。**
-4. **首个新增消费者：git_log**（O6 已决），验证"面板声明 → agent 可用"端到端。
+4. **首个新增消费者：git_log**（O6 已决），验证"面板声明 → agent 可用"端到端。**P5 已完成（2026-12-13）**：`dozer-git-log` 声明 `git_log_list` / `git_log_files`（L1，进程内 bytegit）与 `git_log_selection`（L3，走既有 `RunCapability`，不新增线上类型），`dozer-mcp` 用 `ToolRoute` 动态注册（`CapabilityToolSpec` 带上描述与手写 schema）；`McpFeatures` 增加 `git_log` 开关组。
 5. **审批（二期）**。
 
 每阶段独立分支、审阅后合并；每阶段保持当期全部工具可用。
@@ -210,7 +210,7 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 | O3 | B 类（缓存读）的新鲜度语义怎么声明 | 声明里带 `max_age_ms`，回包统一带 `updated_at_ms` |
 | O4 | Browser v2 协议的专有语义（含两道清扫的触发条件与错误类别）能否完全由 `GuiExec` 参数表达 | **已决（2026-12-13，P4）**：能。`SerialPerProject` 表达"每项目一条在途"、`mutating = !is_read_only(action)` 表达写动作的下发后失联语义、`cancellable` 表达 query/cancel；两道清扫与租约在总线上原样复用。迁移前后 15 个特征化用例逐字不变（含 `Failed`+`unknown_after_dispatch` 与 `UnknownAfterDispatch` 状态两种失败、`Browser provider is offline`、`Project is not open in the browser GUI`、`Operation cancelled`、`unknown browser operation id`、大 `capture` 往返） |
 | O5 | 能力注册的租约与多 GUI 实例（`gui_instance`）的关系 | 沿用原 `BrowserV2Bus` 的 `gui_instance` 租约，P4 起它就是 `CapabilityBus` 自己的机制。**P3/P4 已实现**：新实例接管时旧实例在途请求判 `unknown_after_dispatch`，旧实例此后的 take/report 被忽略，`None` 的旧提供方既不占用也不扰动租约 |
-| O6 | 新增内置面板能力的首个候选 | **已决（2026-12-11）：git_log** |
+| O6 | 新增内置面板能力的首个候选 | **已决（2026-12-11）：git_log**。**已实现（2026-12-13，P5）**：三个工具，`git_log_list`/`git_log_files` 为 L1（helper/daemon/full 都有），`git_log_selection` 为 L3（仅 full）；不提供 diff/patch，不输出作者邮箱 |
 | O7 | 三个 profile 是同一二进制的参数，还是拆成多个发行物 | 倾向同一 crate、`--profile`，先不拆发行物 |
 | O8 | `apply_precise_edit` 在 L1 的编辑历史 | **已决（2026-12-11）**：放进 L1、去掉会话要求；独立运行时不记编辑历史，连着 dozerd 时可选上报并标"外部 agent" |
 | O9 | 外部 agent 用 `daemon` profile 时 dozerd 没在运行 | **已决（2026-12-11）**：不自动拉起，明确报"dozerd 未运行"。**已实现（2026-12-12，P2）**：`tools/list` 不受影响，调用 L2 工具时报 `dozerd 未运行(连接 <socket> 失败);请先启动 Dozer,dozer-mcp 不会自动拉起它` |

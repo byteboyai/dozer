@@ -150,9 +150,9 @@ fn the_full_profile_reads_history_without_a_daemon() {
 fn outside_a_repository_is_a_readable_error() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = Session::start(dir.path(), &["serve", "--profile", "helper"]);
-    session.send(&format!(
-        r#"{{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{{"name":"git_log_list","arguments":{{}}}}}}"#
-    ));
+    session.send(
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"git_log_list","arguments":{}}}"#,
+    );
     let response = session.wait_for(2);
     assert!(
         response["error"]["message"]

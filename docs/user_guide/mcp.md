@@ -56,6 +56,14 @@ Goose、Aider 目前没有对应的 MCP 支持(接入方式和其余几家不同
 
 Goose、Aider 这两家因为没有 MCP 通道,拿不到这两个工具;spec 里的应对方案是当前会话是 Goose/Aider 时,由 Dozer 另外并行 dispatch 一个 headless v8agent 去执行精确修改(历史记录署名 `v8agent`,如实反映谁动的手)——这条兜底路由要等 Phase 2("发送到上下文"提供一个结构化的意见输入框)才有触发信号,Phase 1 阶段还用不上。
 
+### Git Log 面板
+
+- **`git_log_list(max_count?, path?)`**——只读,进程内读仓库(不需要 `dozerd`,也不需要 GUI)。从 HEAD 起按时间倒序返回提交:`id`(完整 40 位)、`short_id`、父提交、作者名(不含邮箱)、作者时间(Unix 秒)、`summary` 与 `body`(首行以外的说明,超过 2000 字符按字符截断并置 `body_truncated`)。`max_count` 默认 20、上限 200,多取一条判断 `has_more`;`path` 只看改动过该路径的提交,路径相对仓库根、按字面匹配、不跟踪重命名。工作目录在仓库子目录里也可以。
+- **`git_log_files(commit)`**——只读。列出一个提交改动的文件:`path`(相对仓库根)与 `change`(`added`/`modified`/`deleted`/`renamed`/`copied`/`type_change`)。`commit` 必须是 40 位完整 id(短 id 直接报参数错误),合并提交相对第一父提交,不做重命名检测,超过 500 个文件截断并置 `truncated`。
+- **`git_log_selection()`**——只读,问 GUI。返回用户此刻在 Git Log 面板里选中的提交(`id`/`short_id`/`summary`/作者名/时间)与选中的文件(若选中了)。没有选中时 `selected` 为 `null`,`reason` 说明原因(面板没开、显示的是别的项目、还没选、项目尚未载入)。它需要 GUI,只在 `full` profile 里出现。
+
+这三个工具都**不返回 diff/patch**:需要某个提交的代码差异时,agent 自己跑 `git show`。目录不在任何 git 仓库里、或仓库还没有提交时,`git_log_list` 分别明确报错 / 返回空列表。
+
 ### Todo 面板
 
 - **`list_todos`**——列出当前项目的任务(id/文字/是否完成)。
@@ -113,9 +121,9 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 
 | profile | 工具集合 | 谁用 | 需要什么 | dozerd 没运行时的表现 | 外部写入如何标记 |
 |---|---|---|---|---|---|
-| `helper` | L1:只有 `locate_in_file`、`apply_precise_edit`(进程内) | 任何 agent,包括完全不用 Dozer 的场景 | 只要工作目录 | 不受影响(根本不连 dozerd) | 不写 Dozer 数据,无来源可标 |
+| `helper` | L1:文件工具 `locate_in_file`、`apply_precise_edit` + Git Log 读取 `git_log_list`、`git_log_files`(全部进程内) | 任何 agent,包括完全不用 Dozer 的场景 | 只要工作目录 | 不受影响(根本不连 dozerd) | 不写 Dozer 数据,无来源可标 |
 | `daemon` | L1 + L2:文件工具 + 待办 4 个 + 记忆 3 个(+ 有会话时的 `submit_session_summary`) | 没有在 Dozer 里拉起、但想操作 Dozer 的外部 agent | 工作目录 + `dozerd`(Dozer 可以不开界面) | `tools/list` 正常;调用 L2 工具时报 `dozerd 未运行`,不会自动拉起 | 记忆的 `created_by`/`updated_by` 记 `external` |
-| `full` | 全部 41 个(L1 + L2 + L3 预览/浏览器) | Dozer 内集成的 agent | `DOZER_SESSION_ID` + `dozerd` + GUI 里的面板 | L2 工具可用、L3 工具报错 | 与今天一致(会话的 agent 标签) |
+| `full` | 全部 44 个(L1 + L2 + L3 预览/浏览器/Git Log) | Dozer 内集成的 agent | `DOZER_SESSION_ID` + `dozerd` + GUI 里的面板 | L2 工具可用、L3 工具报错 | 与今天一致(会话的 agent 标签) |
 
 ## daemon 模式:给没有集成进 Dozer 的 agent 操作待办与记忆
 
@@ -168,25 +176,25 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 }
 ```
 
-它只提供两个工具,而且是在 agent 自己的进程里直接运行的:
+它提供四个工具,而且是在 agent 自己的进程里直接运行的:
 
 - **`locate_in_file`**——只读,在文件里搜一段文字并返回精确坐标。
 - **`apply_precise_edit`**——精确替换给定区间,`expected_text` 与磁盘不符就返回 `conflict`,不写盘。
+- **`git_log_list` / `git_log_files`**——只读,直接从工作目录所属的 git 仓库读提交历史与单个提交的改动文件。
 
 和 Dozer 内那套的差别:
 
-- **只这两个。** Todo、共享记忆、预览上下文、浏览器、会话总结都需要 `dozerd` 或 GUI,helper 里不存在。`tools/list` 只会列出这两个。
+- **只有这四个。** Todo、共享记忆、预览上下文、浏览器、会话总结、`git_log_selection` 都需要 `dozerd` 或 GUI,helper 里不存在。`tools/list` 只会列出这四个。
 - **不记编辑历史。** 修改结果的 `history_id` 恒为 `null`(Dozer 内那条路径会写 `file_edit_history`)。
-- **项目根 = 工作目录本身。** 从进程工作目录向上找第一个含 `.git` 的祖先(目录或 linked worktree 的 `.git` 文件都算),找不到就用工作目录;相对路径与路径逃逸(`../`、绝对路径、符号链接)的约束与 Dozer 内一致。
+- **项目根 = 工作目录本身。** 从进程工作目录向上找第一个含 `.git` 的祖先(目录或 linked worktree 的 `.git` 文件都算),找不到就用工作目录;相对路径与路径逃逸(`../`、绝对路径、符号链接)的约束与 Dozer 内一致。`git_log_*` 用同一个工作目录向上查找仓库。
 - **不写任何 agent 配置。** `dozer-mcp install` 注册的始终是完整模式;helper 由你自己按上面的片段配置。
 
 不带 `--profile`(或显式 `--profile full`)就是原来的行为,仍然要求 `DOZER_SESSION_ID`。
 
 ## 没有对应 MCP 工具的面板
 
-Git Log、Database、SSH、Usage 目前都没有专属 MCP 工具(Files 面板已经有工具,见上面"Files 面板"一节,不再算在这里)。原因不完全一样:
+Database、SSH、Usage 目前都没有专属 MCP 工具(Files 与 Git Log 面板已经有工具,见上面各节,不再算在这里)。原因不完全一样:
 
-- **Git Log**:agent CLI 本来就有更好的原生 `git` 命令能力,Dozer 没必要代理一遍——这类"agent 自己就能做"的事,刻意不接进 MCP。
 - **Database / SSH**:面板里保存的是连接凭证(密码/私钥,存在钥匙串或加密配置里)。要把"查询这个已保存连接"开放给 agent,等于把凭证访问权也间接给了 agent,目前没有做,也还没有想清楚权限模型(比如按连接单独授权、还是整块面板级开关)。
 - **Usage**:纯粹是还没做,不涉及凭证或"agent 自己就能做"这类边界问题。
 

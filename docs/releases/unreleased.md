@@ -88,6 +88,22 @@ What changed for consumers:
   characterization suite written against the old implementation runs unchanged.
   Screenshots/downloads (async CEF results) report through the capability wire
   too, so they no longer depend on the deleted browser bus.
+- **New MCP tools `git_log_list`, `git_log_files`, `git_log_selection`** (the
+  first capabilities migrated in from a panel, P5). `git_log_list` /
+  `git_log_files` read history through bytegit **in the MCP process** and are
+  available in every profile (helper, daemon, full); `git_log_selection` asks
+  the GUI which commit the Git Log panel has selected and is `full` only. They
+  never return diffs (use `git show`); author emails are not exposed.
+  `tools/list` grows from 41 to 44 entries and the existing 41 are byte-identical.
+- **`McpFeatures` gained a public field `git_log: bool`.** Its fields are
+  public and Digger's `digger-mcp` builds the struct literally, so it must add
+  `git_log: …` (or `..McpFeatures::all()`) before pinning this library version.
+  `McpFeatures::all()` / `tool_names()` / `all_tool_names()` keep their shapes.
+- **New crates `dozer-git-log`** (declarations + bytegit-backed history reads)
+  and the `dozer-capability::CapabilityToolSpec` type for capabilities that are
+  registered without a `#[tool]` macro route. No new `dozer-core`
+  `Request`/`Reply` variants: `git_log_selection` rides the existing
+  `RunCapability` bus.
 - **Waiting for the GUI no longer occupies a daemon work slot.** `RunCapability`
   and `RunPreviewCommand` release the slot while they wait, as `RunBrowserV2`
   already did. Before this, 16 concurrent calls left the GUI unable to poll or
