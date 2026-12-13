@@ -19,6 +19,11 @@ use crate::protocol::{
     CapabilityStatus,
 };
 
+/// The capability bus's admission errors. The bus is generic, so it words them
+/// generically; browser callers get the browser wording (see [`class_parts`]).
+pub const BUS_QUEUE_FULL: &str = "capability queue is full";
+pub const BUS_STILL_IN_FLIGHT: &str = "capability request is still in flight";
+
 /// Every capability name a browser v2 request can map to, including the two
 /// actions that have no MCP tool but still ride the legacy wire
 /// (`browser_stop`, `browser_clear_scope_storage`).
@@ -230,7 +235,11 @@ fn class_parts(
         CapabilityErrorClass::InvalidParams => (
             OperationStateV2::Failed,
             ErrorClassV2::InvalidParams,
-            message.to_owned(),
+            match message {
+                BUS_QUEUE_FULL => "Browser v2 queue is full".into(),
+                BUS_STILL_IN_FLIGHT => "Browser v2 request is still in flight".into(),
+                other => other.to_owned(),
+            },
         ),
         CapabilityErrorClass::Internal => (
             OperationStateV2::Failed,

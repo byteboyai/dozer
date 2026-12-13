@@ -1315,6 +1315,9 @@ async fn handle_conn(
                             }
                         }
                         Request::RunCapability { request } => {
+                            // Waiting for the GUI must not hold a work permit: the
+                            // GUI's own polls and reports need one to get in.
+                            drop(_permit);
                             // Unknown project scopes must fail explicitly instead
                             // of waiting for a GUI poller that will never run.
                             if matches!(request_stores.projects.path_of(request.project_id), Ok(None)) {
@@ -1346,6 +1349,8 @@ async fn handle_conn(
                             }
                         }
                         Request::RunPreviewCommand { command } => {
+                            // Same as `RunCapability`: waiting holds no work permit.
+                            drop(_permit);
                             // 旧线上请求保留(Digger 的 PreviewBridge 在用),内部
                             // 走通用能力总线;回包仍是旧的 PreviewCommandOutcome。
                             Reply::PreviewCommandResult {

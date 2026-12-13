@@ -738,3 +738,29 @@ async fn a_large_capture_result_round_trips_intact() {
     assert_eq!(result.capture.as_ref().unwrap(), &capture);
     assert_eq!(result.document_id.as_deref(), Some("doc-9"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_queue_says_so_in_browser_words() {
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project) = open_project(&projects).await;
+    let client = Client::new(sock.clone());
+    client
+        .take_pending_browser_v2_as(project, Some("gui-test"))
+        .await
+        .unwrap();
+    for i in 0..32 {
+        let caller = Client::new(sock.clone());
+        let request = observe(&format!("full-{i}"), project, now_ms() + 8_000);
+        tokio::spawn(async move { caller.run_browser_v2(request).await });
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let result = client
+        .run_browser_v2(observe("full-over", project, now_ms() + 8_000))
+        .await
+        .unwrap();
+    assert_eq!(result.status, OperationStateV2::Failed);
+    let error = failure_of(&result);
+    assert_eq!(error.class, ErrorClassV2::InvalidParams);
+    assert_eq!(error.message, "Browser v2 queue is full");
+}

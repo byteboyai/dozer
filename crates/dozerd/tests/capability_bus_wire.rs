@@ -858,3 +858,91 @@ async fn client_hangup_frees_the_browser_slot() {
         .unwrap();
     assert_eq!(run.await.unwrap().unwrap().status, CapabilityStatus::Ok);
 }
+
+/// Waiting for the GUI must not occupy a daemon work permit (there are 16):
+/// with more callers than that, the GUI's own polls and reports still have to
+/// get in, or every caller is failed as if the provider were gone.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_waiting_capability_calls_do_not_starve_the_daemon() {
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let provider = Client::new(sock.clone());
+    provider
+        .take_pending_capabilities(project_id, None)
+        .await
+        .unwrap();
+
+    let calls: Vec<_> = (0..24)
+        .map(|i| {
+            let caller = Client::new(sock.clone());
+            let request = request(&format!("many-{i}"), project_id, now_ms() + 8_000);
+            tokio::spawn(async move { caller.run_capability(request).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let pump = tokio::spawn(async move {
+        loop {
+            if let Ok(taken) = provider.take_pending_capabilities(project_id, None).await {
+                for request in taken {
+                    let _ = provider
+                        .report_capability_result(
+                            CapabilityResult::ok(&request.request_id, json!({})),
+                            None,
+                        )
+                        .await;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+
+    for call in calls {
+        let result = call.await.unwrap().unwrap();
+        assert_eq!(result.status, CapabilityStatus::Ok, "{:?}", result.error);
+    }
+    pump.abort();
+}
+
+/// The same for the legacy preview request, which waits on the same bus.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_waiting_preview_commands_do_not_starve_the_daemon() {
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let provider = Client::new(sock.clone());
+    provider
+        .take_pending_preview_commands(project_id)
+        .await
+        .unwrap();
+
+    let calls: Vec<_> = (0..24)
+        .map(|i| {
+            let caller = Client::new(sock.clone());
+            let command = preview_command(&format!("many-nav-{i}"), project_id);
+            tokio::spawn(async move { caller.run_preview_command(command).await })
+        })
+        .collect();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let pump = tokio::spawn(async move {
+        loop {
+            if let Ok(taken) = provider.take_pending_preview_commands(project_id).await {
+                for command in taken {
+                    let _ = provider
+                        .report_preview_command_outcome(PreviewCommandOutcome::Accepted {
+                            request_id: command.request_id,
+                        })
+                        .await;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+
+    for call in calls {
+        let outcome = call.await.unwrap().unwrap();
+        assert!(
+            matches!(outcome, PreviewCommandOutcome::Accepted { .. }),
+            "{outcome:?}"
+        );
+    }
+    pump.abort();
+}

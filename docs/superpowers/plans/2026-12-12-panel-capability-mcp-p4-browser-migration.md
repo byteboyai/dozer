@@ -239,3 +239,13 @@
 4. `run_v2` 在 MCP 侧新增本地 `validate`(计划要求),daemon 侧旧的前置检查(项目不存在/Global 作用域)原样保留,因此未知项目的文案仍是 `Project is not available`。
 
 **Task 7 Step 3 真实验收**:未在本环境执行 GUI 手工验收(需要真实窗口与人工点击)。等价路径已由真 `dozerd` + 真 `dozer-mcp` 子进程覆盖:`browser_v2_wire_characterization.rs`(15)、`capability_bus_wire.rs`(13,含新调用方↔旧提供方、mutating 分类、断连释放槽位)、`browser_operation_capability.rs`(1);GUI 侧分发由 `capability_gui.rs` 的 10 个单测与源码扫描钉住。合并前建议按计划做一遍:CEF 截图完整可读、强杀 GUI 后写动作 2 秒内 `unknown_after_dispatch` 且不重放、只读动作超时为 `expired`、`browser_cancel` 取消 `browser_wait`、退出 GUI 后约 2 秒 `Browser provider is offline`。
+
+### 审核修复(2026-12-13)
+
+审核用探针测出两处,已修并补测试:
+
+1. **并发调用堵死守护进程。** `RunCapability` 等待期间占着工作名额(全局 16 个),`RunBrowserV2` 原本是先释放的。GUI 正常时 16 个并发浏览器调用全部失败为 `Browser provider is offline`,旧路径全部成功。`RunCapability` 与 `RunPreviewCommand` 现在先释放名额(该缺口 P3 起就在,P3 审核漏掉)。测试:`many_waiting_capability_calls_do_not_starve_the_daemon`、`many_waiting_preview_commands_do_not_starve_the_daemon`。
+2. **队列满文案变了**(`capability queue is full`)。适配层改回 `Browser v2 queue is full` / `Browser v2 request is still in flight`,总线的两条原文在 `dozer-core::browser_capability` 里定义一次。测试:`a_full_queue_says_so_in_browser_words`。
+
+与旧实现的剩余差异:等待上限 32 现在由浏览器与预览导航共用(原来各自一份)。
+

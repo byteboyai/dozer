@@ -88,6 +88,10 @@ What changed for consumers:
   characterization suite written against the old implementation runs unchanged.
   Screenshots/downloads (async CEF results) report through the capability wire
   too, so they no longer depend on the deleted browser bus.
+- **Waiting for the GUI no longer occupies a daemon work slot.** `RunCapability`
+  and `RunPreviewCommand` release the slot while they wait, as `RunBrowserV2`
+  already did. Before this, 16 concurrent calls left the GUI unable to poll or
+  report, and they all failed as `provider offline` while it was running.
 - **Preview navigation waits for the page.** Reveal/select/highlight are held
   until the editor page has loaded its document, so they are no longer lost when
   switching projects rebuilds the pages. Consumers of `dozer-panel-preview`

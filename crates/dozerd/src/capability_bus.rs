@@ -14,6 +14,7 @@
 //!   keeps the "one in flight per project" rendezvous unchanged.
 //! - `take` can be filtered by capability name, so the legacy preview-command
 //!   requests can keep serving their own queue out of the same bus.
+use dozer_core::browser_capability::{BUS_QUEUE_FULL, BUS_STILL_IN_FLIGHT};
 use dozer_core::browser_use::now_ms;
 use dozer_core::protocol::{
     CapabilityConcurrency, CapabilityErrorClass, CapabilityRequest, CapabilityResult,
@@ -111,10 +112,10 @@ impl CapabilityBus {
         }
         let mut state = self.state.lock_recover("capability bus");
         if state.waiters.len() >= WAITERS_LIMIT {
-            return Err("capability queue is full".into());
+            return Err(BUS_QUEUE_FULL.into());
         }
         if state.waiters.contains_key(&id) {
-            return Err("capability request is still in flight".into());
+            return Err(BUS_STILL_IN_FLIGHT.into());
         }
         let (tx, rx) = oneshot::channel();
         state.waiters.insert(id, tx);
@@ -527,7 +528,7 @@ pub async fn run_capability(
     let budget = request.deadline_ms.saturating_sub(now_ms());
     match bus.enqueue(request.clone()) {
         Err(message) => {
-            if message.contains("still in flight")
+            if message == BUS_STILL_IN_FLIGHT
                 && let Some(running) = bus.query(request.project_id, &id)
             {
                 return running;
