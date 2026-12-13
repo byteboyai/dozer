@@ -52,8 +52,8 @@ pub fn web_assets_root() -> std::path::PathBuf {
 }
 
 #[cfg(test)]
+#[cfg(feature = "ui")]
 mod tests {
-    #![cfg(feature = "ui")]
     use super::*;
 
     use dozer_model::{CategoryInfo, TodoInfo};
