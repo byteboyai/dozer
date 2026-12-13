@@ -334,7 +334,7 @@ impl DozerMcpServer {
             }
         }
         if profile != crate::profile::McpProfile::Full {
-            // 同名 add_route 覆盖宏路由;开关关掉的组不补。
+            // 同名 add_route 覆盖走 dozerd 的那条;开关关掉的组不补。
             for route in crate::local_tools::local_routes() {
                 if enabled.contains(route.name()) {
                     tool_router.add_route(route);

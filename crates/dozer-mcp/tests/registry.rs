@@ -1,7 +1,7 @@
 //! 注册表就是"现有 41 个工具 + 它们的层次/组/策略"的唯一声明处。
 //! 名字必须与 `tests/fixtures/tools_list_golden.json` 逐字一致。
 
-use dozer_capability::Layer;
+use dozer_capability::{CapabilityDecl, ExecLocation, Layer};
 use dozer_mcp::server::DozerMcpServer;
 use serde_json::Value;
 
@@ -158,4 +158,86 @@ fn every_declared_tool_has_exactly_one_route_and_one_declaration() {
     routes.sort();
     let routes: Vec<&str> = routes.iter().map(String::as_str).collect();
     assert_eq!(routes, declared, "路由与声明不一致");
+}
+
+/// 声明本身的钉死值(P6 搬家前从注册表原样导出)。`tools/list` 黄金文件只覆盖
+/// 名字、说明与参数,覆盖不到面板、分组、策略与执行位置——这些改错了 agent
+/// 暂时看不出来,审批一上线就会按错的策略拦。改动要同步改这张表,并说明理由。
+const DECLARATIONS: &[&str] = &[
+    "write_memory project/memory Write Daemon",
+    "list_memories project/memory ReadOnly Daemon",
+    "get_memory project/memory ReadOnly Daemon",
+    "submit_session_summary conversations/summary Write Daemon session",
+    "list_todos todo/todos ReadOnly Daemon",
+    "add_todo todo/todos Write Daemon",
+    "toggle_todo todo/todos Write Daemon",
+    "edit_todo_text todo/todos Write Daemon",
+    "get_preview_context files/preview ReadOnly Cached",
+    "preview_navigate files/preview ReadOnly Gui(Parallel,2000ms,read,uncancellable)",
+    "locate_in_file files/preview ReadOnly Local",
+    "apply_precise_edit files/file_edit Write Local",
+    "browser_targets browser/browser ReadOnly Gui(SerialPerProject,10000ms,read,cancellable)",
+    "browser_tab_new browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_tab_activate browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_tab_close browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_back browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_forward browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_reload browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_observe browser/browser ReadOnly Gui(SerialPerProject,10000ms,read,cancellable)",
+    "browser_navigate browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_operation browser/browser ReadOnly Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_cancel browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_click browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_fill browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_hover browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_type browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_press_key browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_check browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_select browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_scroll browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_wait browser/browser Write Gui(SerialPerProject,10000ms,read,cancellable)",
+    "browser_drag browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_screenshot browser/browser ReadOnly Gui(SerialPerProject,10000ms,read,cancellable)",
+    "browser_dialogs browser/browser ReadOnly Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_dialog browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_diagnostics browser/browser ReadOnly Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_frames browser/browser ReadOnly Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_upload browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_downloads browser/browser ReadOnly Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "browser_cancel_download browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
+    "git_log_list git_log/git_log ReadOnly Local",
+    "git_log_files git_log/git_log ReadOnly Local",
+    "git_log_selection git_log/git_log ReadOnly Gui(Parallel,5000ms,read,uncancellable)",
+];
+
+fn render(decl: &CapabilityDecl) -> String {
+    let exec = match decl.exec {
+        ExecLocation::Gui(gui) => format!(
+            "Gui({:?},{}ms,{},{})",
+            gui.concurrency,
+            gui.timeout_ms,
+            if gui.mutating { "mutating" } else { "read" },
+            if gui.cancellable {
+                "cancellable"
+            } else {
+                "uncancellable"
+            },
+        ),
+        other => format!("{other:?}"),
+    };
+    let session = if decl.requires_session {
+        " session"
+    } else {
+        ""
+    };
+    format!(
+        "{} {}/{} {:?} {exec}{session}",
+        decl.name, decl.panel, decl.group, decl.policy
+    )
+}
+
+#[test]
+fn every_declaration_keeps_its_panel_policy_and_exec_location() {
+    let actual: Vec<String> = dozer_mcp::registry::DECLS.iter().map(render).collect();
+    assert_eq!(actual, DECLARATIONS);
 }

@@ -41,6 +41,9 @@ jobs:
       - name: 业务层宿主依赖门禁自检
         run: bash scripts/check-host-deps.sh --self-test
 
+      - name: MCP 依赖门禁(不带界面层)
+        run: bash scripts/check-mcp-deps.sh
+
       - name: 共享库钉版守卫
         run: bash scripts/check-shared-deps.sh --offline
 

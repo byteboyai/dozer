@@ -1,6 +1,6 @@
 //! helper profile 的进程内工具(spec §7.5 的 L1):不经 dozerd、不看会话,
-//! 直接在调用方进程里定位与编辑文件。工具名、描述、参数 schema 直接复用宏路由
-//! 生成的那份,保证两个 profile 看到的是同一个工具定义。
+//! 直接在调用方进程里定位与编辑文件。工具名、描述、参数 schema 与 full profile
+//! 取自同一份面板声明,保证两个 profile 看到的是同一个工具定义。
 
 use crate::server::{ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams};
 use dozer_file_edit::{ApplyEditInput, LocateError};

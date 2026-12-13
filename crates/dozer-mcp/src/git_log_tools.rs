@@ -1,7 +1,7 @@
-//! `git_log_*` 的动态工具路由(注册表外的能力,P5)。
+//! `git_log_*` 的工具路由(P5)。
 //!
-//! 这些工具没有 `#[tool]` 宏路由:名字、描述、参数 schema 来自
-//! `dozer-git-log` 的声明,`dozer-mcp` 只把它们注册成 `ToolRoute`。`list` /
+//! 名字、描述、参数 schema 来自 `dozer-git-log` 的声明,`dozer-mcp` 只把它们
+//! 注册成 `ToolRoute`。`list` /
 //! `files` 在所有 profile 下进程内执行(L1,不连 dozerd、不看会话)。
 
 use crate::capability_routes::tool;

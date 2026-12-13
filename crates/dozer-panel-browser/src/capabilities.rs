@@ -551,6 +551,9 @@ const fn browser(mutating: bool) -> ExecLocation {
     })
 }
 
+/// `policy` 与 `mutating` 相互独立,别从一个推另一个:前者给策略/审批用,后者决定
+/// 超时记 `expired` 还是 `unknown_after_dispatch`。整表由 `dozer-mcp` 的
+/// `tests/registry.rs` 钉住。
 const fn decl(name: &'static str, policy: CapabilityPolicy, mutating: bool) -> CapabilityDecl {
     CapabilityDecl {
         name,
@@ -667,7 +670,7 @@ fn browser_operation_schema() -> serde_json::Value {
 
 /// `browser_operation`.
 pub const BROWSER_OPERATION: CapabilityToolSpec = CapabilityToolSpec {
-    decl: decl("browser_operation", CapabilityPolicy::Write, true),
+    decl: decl("browser_operation", CapabilityPolicy::ReadOnly, true),
     description: "查询原生 v2 operation：返回缓存的 BrowserResultV2（completed/failed/cancelled/running），跨重连可用。",
     params_schema: browser_operation_schema,
 };
@@ -777,7 +780,7 @@ fn browser_wait_schema() -> serde_json::Value {
 
 /// `browser_wait`.
 pub const BROWSER_WAIT: CapabilityToolSpec = CapabilityToolSpec {
-    decl: decl("browser_wait", CapabilityPolicy::ReadOnly, false),
+    decl: decl("browser_wait", CapabilityPolicy::Write, false),
     description: "原生 v2 条件等待（只读，不会触发页面写操作）：轮询直到条件成立或超时（默认 10 秒，上限 60 秒；超时返回 timeout 且不重试）。condition：element_visible / element_hidden（需 css 或 role/label/locator_text，每次轮询重新查询，所以 DOM 被整体替换后仍能等到新节点；不接受 element 引用）、text_contains（定位元素 + text）、url_matches（pattern：子串或带 * 的通配）、document_ready（state=interactive|complete）。SPA 业务结果用它等，不要假设点击后立即成功。用户接管页面时返回 user_interrupted。",
     params_schema: browser_wait_schema,
 };
@@ -806,7 +809,7 @@ pub const BROWSER_SCREENSHOT: CapabilityToolSpec = CapabilityToolSpec {
 
 /// `browser_dialogs`.
 pub const BROWSER_DIALOGS: CapabilityToolSpec = CapabilityToolSpec {
-    decl: decl("browser_dialogs", CapabilityPolicy::Write, true),
+    decl: decl("browser_dialogs", CapabilityPolicy::ReadOnly, true),
     description: "列出原生 v2 待处理对话框（alert/confirm/prompt/beforeunload）与被拦截的 popup 尝试。对话框会阻塞其 renderer 的后续观察/输入；30 秒内未处理会被自动取消。用 browser_dialog 处理。",
     params_schema: no_params_schema,
 };
@@ -828,7 +831,7 @@ fn browser_diagnostics_schema() -> serde_json::Value {
 
 /// `browser_diagnostics`.
 pub const BROWSER_DIAGNOSTICS: CapabilityToolSpec = CapabilityToolSpec {
-    decl: decl("browser_diagnostics", CapabilityPolicy::Write, true),
+    decl: decl("browser_diagnostics", CapabilityPolicy::ReadOnly, true),
     description: "读取原生 v2 目标的有界诊断：console、page_error、失败请求（request_failed，含 HTTP >=400）与慢请求（request_slow，成功但 >=1 s）。请求记录带 status/duration_ms/resource_type。新条目在前，每页 50 条；kind 过滤可选（network = 两类请求）；since_ms/until_ms 按记录时间 [since, until) 过滤；URL 的 userinfo 与敏感 query 值已脱敏，不返回请求头/body。",
     params_schema: browser_diagnostics_schema,
 };
@@ -839,7 +842,7 @@ fn browser_frames_schema() -> serde_json::Value {
 
 /// `browser_frames`.
 pub const BROWSER_FRAMES: CapabilityToolSpec = CapabilityToolSpec {
-    decl: decl("browser_frames", CapabilityPolicy::Write, true),
+    decl: decl("browser_frames", CapabilityPolicy::ReadOnly, true),
     description: "列出原生 v2 的 frame 树（同进程的同源/跨源 frame，含嵌套）：每个 frame 的 url/origin/depth、文本、交互元素（frame 内坐标）、viewport 与 owner iframe 偏移。跨源 frame 用 CDP isolated world 读取，其内元素没有 ref，用各输入工具的 css/role/label 定位加 frame 参数操作。真正的 OOPIF（跨进程的跨站 iframe）不支持：CEF 会立即 detach，读不到其内容。",
     params_schema: browser_frames_schema,
 };
@@ -857,7 +860,7 @@ pub const BROWSER_UPLOAD: CapabilityToolSpec = CapabilityToolSpec {
 
 /// `browser_downloads`.
 pub const BROWSER_DOWNLOADS: CapabilityToolSpec = CapabilityToolSpec {
-    decl: decl("browser_downloads", CapabilityPolicy::Write, true),
+    decl: decl("browser_downloads", CapabilityPolicy::ReadOnly, true),
     description: "列出原生 v2 浏览器下载（有界历史）：state/received/total/percent/path。文件落在产品的 downloads 目录，不会自动打开或执行。",
     params_schema: no_params_schema,
 };
