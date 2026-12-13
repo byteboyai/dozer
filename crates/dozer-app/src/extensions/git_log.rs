@@ -478,7 +478,7 @@ impl State {
     /// P5:回答"用户在 Git Log 面板里选中了哪个提交"。
     ///
     /// `project` 是发问项目的根目录(来自发起请求的那个 `Workspace`);
-    /// `panel_open` 即 `App::git_log_panel_active()`。面板状态是 `App` 级、
+    /// `panel_open` 是面板此刻是否在屏幕上(`capability_gui::git_log_on_screen`)。面板状态是 `App` 级、
     /// 不按项目分,所以这里必须同时核对缓存显示的是不是这个项目——否则会把
     /// 另一个项目的提交当成本项目的选中项返回。
     pub(crate) fn selection(&self, project: &Path, panel_open: bool) -> dozer_git_log::Selection {
@@ -506,7 +506,11 @@ impl State {
             selected: Some(dozer_git_log::SelectedCommit {
                 id: row.oid.to_hex(),
                 short_id: row.short_sha.clone(),
-                summary: row.summary.clone(),
+                summary: dozer_git_log::history::truncate_chars(
+                    &row.summary,
+                    dozer_git_log::history::SUMMARY_MAX_CHARS,
+                )
+                .0,
                 author: row.author.clone(),
                 time_unix: row.time,
             }),
@@ -3411,6 +3415,24 @@ mod tests {
             })
         );
         assert_eq!(selection.selected_file.as_deref(), Some("src/a.rs"));
+    }
+
+    #[test]
+    fn selection_caps_a_huge_summary() {
+        let repo = PathBuf::from("/tmp/repo");
+        let oid = test_oid(9);
+        let huge = "长".repeat(3_000);
+        let state = State {
+            cache: Some(snapshot_with_row(&repo, oid, "0909090", &huge, None, 1)),
+            selected: Some(oid),
+            ..State::default()
+        };
+
+        let selected = state.selection(&repo, true).selected.expect("selected");
+        assert_eq!(
+            selected.summary.chars().count(),
+            dozer_git_log::history::SUMMARY_MAX_CHARS
+        );
     }
 
     #[test]

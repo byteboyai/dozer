@@ -7,7 +7,7 @@ use crate::{FilesParams, ListParams};
 use bytegit::{ChangeKind, CommitId, GitError, GitErrorKind, LogOptions, Repo};
 use serde::Serialize;
 use std::fmt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 不传 `max_count` 时的条数。
@@ -18,6 +18,8 @@ pub const MAX_MAX_COUNT: u32 = 200;
 pub const BODY_MAX_CHARS: usize = 2_000;
 /// 一次列出改动文件的上限。
 pub const MAX_FILES: usize = 500;
+/// `summary`(提交说明首行)的上限(字符数)。
+pub const SUMMARY_MAX_CHARS: usize = 500;
 /// 短 id 的位数。
 pub const SHORT_ID_LEN: usize = 7;
 
@@ -55,7 +57,9 @@ pub struct CommitEntry {
     pub parents: Vec<String>,
     pub author: Option<String>,
     pub time_unix: i64,
+    /// 提交说明首行;超长按字符截断。
     pub summary: String,
+    pub summary_truncated: bool,
     /// 提交说明去掉首行后 trim 的部分;超长按字符截断。
     pub body: String,
     pub body_truncated: bool,
@@ -78,7 +82,7 @@ pub struct ChangedFile {
 /// 从 `cwd` 起按时间倒序列出提交。
 pub fn list(cwd: &Path, params: &ListParams) -> Result<Listing, HistoryError> {
     let path = match params.path.as_deref() {
-        Some(path) => Some(repo_relative_path(path)?),
+        Some(path) => repo_relative_path(path)?,
         None => None,
     };
     let max = params
@@ -101,6 +105,8 @@ pub fn list(cwd: &Path, params: &ListParams) -> Result<Listing, HistoryError> {
         .into_iter()
         .take(max)
         .map(|commit| {
+            let first_line = commit.message.lines().next().unwrap_or("").trim_end();
+            let (summary, summary_truncated) = truncate_chars(first_line, SUMMARY_MAX_CHARS);
             let (body, body_truncated) = truncate_body(&commit.message);
             CommitEntry {
                 id: commit.id.to_hex(),
@@ -112,7 +118,8 @@ pub fn list(cwd: &Path, params: &ListParams) -> Result<Listing, HistoryError> {
                     .collect(),
                 author: commit.author.name,
                 time_unix: unix_seconds(commit.time),
-                summary: commit.summary,
+                summary,
+                summary_truncated,
                 body,
                 body_truncated,
             }
@@ -160,7 +167,10 @@ fn open(cwd: &Path) -> Result<Repo, HistoryError> {
 }
 
 /// 参数里的路径必须相对仓库根:拒绝绝对路径与 `..`(不静默返回空)。
-fn repo_relative_path(raw: &str) -> Result<&Path, HistoryError> {
+///
+/// 返回值已去掉 `./` 与多余的分隔符(bytegit 按字面匹配,带着它们一条也匹配
+/// 不到);指向仓库根本身(`.`)时返回 `None`,即不过滤。
+fn repo_relative_path(raw: &str) -> Result<Option<PathBuf>, HistoryError> {
     let path = Path::new(raw);
     if raw.trim().is_empty() {
         return Err(HistoryError::InvalidParams(
@@ -177,7 +187,11 @@ fn repo_relative_path(raw: &str) -> Result<&Path, HistoryError> {
             "path 必须是相对仓库根的路径,不能是绝对路径或包含 `..`: {raw}"
         )));
     }
-    Ok(path)
+    let normalized: PathBuf = path
+        .components()
+        .filter(|component| matches!(component, Component::Normal(_)))
+        .collect();
+    Ok((!normalized.as_os_str().is_empty()).then_some(normalized))
 }
 
 /// `commit` 必须是 40 位完整 id;短 id 直接说清楚该传什么。
@@ -216,9 +230,12 @@ fn truncate_body(message: &str) -> (String, bool) {
         .map(|(_, rest)| rest)
         .unwrap_or("")
         .trim();
-    let truncated = body.chars().count() > BODY_MAX_CHARS;
-    let body = body.chars().take(BODY_MAX_CHARS).collect();
-    (body, truncated)
+    truncate_chars(body, BODY_MAX_CHARS)
+}
+
+/// (前 `max` 个字符, 是否截断)。按字符,不按字节。
+pub fn truncate_chars(text: &str, max: usize) -> (String, bool) {
+    (text.chars().take(max).collect(), text.chars().count() > max)
 }
 
 fn unix_seconds(time: SystemTime) -> i64 {
@@ -251,6 +268,37 @@ mod tests {
             Err(HistoryError::InvalidParams(message)) => message,
             other => panic!("expected InvalidParams, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn dot_prefixed_paths_filter_like_plain_ones() {
+        let repo = TempRepo::new();
+        repo.commit_file("sub/a.txt", "1", "in sub");
+        repo.commit_file("b.txt", "1", "elsewhere");
+        for path in ["sub/a.txt", "./sub/a.txt", "sub//a.txt", "sub/", "./sub"] {
+            let listing = list(repo.path(), &list_params(None, Some(path))).unwrap();
+            assert_eq!(listing.commits.len(), 1, "{path}");
+        }
+        // The repository root is no filter at all, never "nothing".
+        for path in [".", "./"] {
+            let listing = list(repo.path(), &list_params(None, Some(path))).unwrap();
+            assert_eq!(listing.commits.len(), 2, "{path}");
+        }
+    }
+
+    #[test]
+    fn summary_is_the_first_line_only_and_capped() {
+        let repo = TempRepo::new();
+        repo.commit_file("a.txt", "1", "first line\nsecond line\n\nrest");
+        repo.commit_file("a.txt", "2", &"长".repeat(3_000));
+        let listing = list(repo.path(), &list_params(None, None)).unwrap();
+        let long = &listing.commits[0];
+        assert_eq!(long.summary.chars().count(), SUMMARY_MAX_CHARS);
+        assert!(long.summary_truncated);
+        let two = &listing.commits[1];
+        assert_eq!(two.summary, "first line");
+        assert!(!two.summary_truncated);
+        assert_eq!(two.body, "second line\n\nrest");
     }
 
     #[test]

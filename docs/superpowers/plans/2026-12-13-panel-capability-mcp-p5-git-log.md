@@ -265,3 +265,12 @@ diff / patch 工具、分支与标签查询、写操作(checkout 等)、审批(�
 
 **Task 5 Step 3 真实验收**:GUI 手工验收(在 Git Log 面板点提交/文件后调 `git_log_selection`、关面板、切项目页签、退出 GUI)未在本环境执行。等价覆盖:`git_log::tests` 的 6 个 selection 用例钉住面板/项目/选中四项理由;`tests/git_log_tools.rs` 用真 dozerd + 扮演 GUI 的 provider 验证 `git_log_selection` 端到端往返与 profile 可见性;`git_log_list`/`files` 在 helper 子进程里读临时仓库。退出 GUI 时的 `provider_unavailable` 由 P3/P4 的总线路径覆盖(capability_bus_wire 的 `no_provider_gives_timeout_promptly`),MCP 侧把它映射成 `internal_error` 并带总线消息。
 
+
+### 审核修复(2026-12-13)
+
+1. **收起的面板仍回选中项。** 计划指定的 `git_log_panel_active()` 只看当前选的是不是 Git Log,栏收起后仍为真。改用 `capability_gui::git_log_on_screen`(收起、被另一侧放大盖住、在首页都算不在屏幕上)。
+2. **`path` 写成 `./x`、`.`、`x//y` 时静默返回空。** 现在先归一化;指向仓库根即不过滤。
+3. **`summary` 无上限,多行首段与 `body` 重复。** `summary` 改为首行、上限 500 字符,新增 `summary_truncated`;选中项的 `summary` 同样截到 500。
+4. **`scripts/check-i18n.sh` 不通过。** 11 处回给 MCP 调用方的字符串登记为非 UI;其中 4 处来自 P3/P4,当时审核漏跑了这个门禁,`main` 上一直是红的。**以后验证清单要带上它**(发版打包会跑)。
+
+真机验收仍未做。

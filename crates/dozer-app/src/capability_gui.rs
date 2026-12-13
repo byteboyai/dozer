@@ -13,7 +13,7 @@
 //! path: the CEF/native layer lives on `Runner`, not on `App`, and that path
 //! already owns `browser_native.run_v2` and the navigation mirroring.
 
-use crate::app::{App, Message, WorkspaceSlot, loaded_workspace_mut};
+use crate::app::{App, MaximizedPane, Message, PanelKind, WorkspaceSlot, loaded_workspace_mut};
 use dozer_core::browser_use::v2::BrowserRequestV2;
 use dozer_core::protocol::{
     CapabilityErrorClass, CapabilityRequest, CapabilityResult, PreviewCommand,
@@ -150,6 +150,26 @@ pub(crate) fn plan(request: &CapabilityRequest, project_loaded: bool) -> Plan {
     }
 }
 
+/// Whether the Git Log panel is on screen: shown on a side that is neither
+/// collapsed nor covered by the other side being maximized, and the user is not
+/// on the Home page. `App::git_log_panel_active` is not enough here — it stays
+/// true for a collapsed side, and reporting that selection would tell the agent
+/// the user is looking at a commit they cannot see.
+fn git_log_on_screen(
+    on_home: bool,
+    left: (PanelKind, bool),
+    right: (PanelKind, bool),
+    maximized: Option<MaximizedPane>,
+) -> bool {
+    let shows = |(view, collapsed): (PanelKind, bool)| view == PanelKind::GitLog && !collapsed;
+    let visible = match maximized {
+        Some(MaximizedPane::Left) => shows(left),
+        Some(MaximizedPane::Right) => shows(right),
+        None => shows(left) || shows(right),
+    };
+    !on_home && visible
+}
+
 /// The capability result a GUI reports for a finished browser request.
 ///
 /// One helper for the synchronous path and the asynchronous CEF path, so an
@@ -191,10 +211,14 @@ impl App {
                 Plan::GitLogSelection => {
                     let project = loaded_workspace_mut(&mut self.projects, project_id)
                         .and_then(|ws| ws.active_project_path());
+                    let on_screen = git_log_on_screen(
+                        self.is_home(),
+                        (self.left_view, self.left_collapsed),
+                        (self.right_view, self.right_collapsed),
+                        self.maximized,
+                    );
                     let selection = match project {
-                        Some(project) => self
-                            .git_log
-                            .selection(&project, self.git_log_panel_active()),
+                        Some(project) => self.git_log.selection(&project, on_screen),
                         None => dozer_git_log::Selection {
                             selected: None,
                             selected_file: None,
@@ -379,6 +403,44 @@ mod tests {
             }
             other => panic!("expected a null selection report, got {other:?}"),
         }
+    }
+
+    /// "Open" means on screen: a second click on the rail icon only collapses
+    /// the side, and leaves its view set.
+    #[test]
+    fn git_log_is_on_screen_only_when_its_side_shows_it() {
+        use PanelKind::{Agent, Files, GitLog};
+        let left = |collapsed| (GitLog, collapsed);
+        let other = (Agent, false);
+        assert!(git_log_on_screen(false, left(false), other, None));
+        assert!(git_log_on_screen(
+            false,
+            (Files, false),
+            (GitLog, false),
+            None
+        ));
+        assert!(!git_log_on_screen(false, left(true), other, None));
+        assert!(!git_log_on_screen(
+            false,
+            (Files, false),
+            (GitLog, true),
+            None
+        ));
+        assert!(!git_log_on_screen(false, (Files, false), other, None));
+        assert!(!git_log_on_screen(true, left(false), other, None));
+        // The other side maximized covers it.
+        assert!(!git_log_on_screen(
+            false,
+            left(false),
+            other,
+            Some(MaximizedPane::Right)
+        ));
+        assert!(git_log_on_screen(
+            false,
+            left(false),
+            other,
+            Some(MaximizedPane::Left)
+        ));
     }
 
     #[test]
