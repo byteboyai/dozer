@@ -26,6 +26,7 @@ dozer-panel-todo = { path = "../dozer-panel-todo", default-features = false, fea
 dozer-panel-project = { path = "../dozer-panel-project", default-features = false, features = ["capabilities"] }
 dozer-panel-conversations = { path = "../dozer-panel-conversations", default-features = false, features = ["capabilities"] }
 dozer-panel-files = { path = "../dozer-panel-files", default-features = false, features = ["capabilities"] }
+dozer-panel-browser = { path = "../dozer-panel-browser", default-features = false, features = ["capabilities"] }
 dozer-client = { path = "../dozer-client" }
 # 截图 artifact 的沙箱读取:符号链接/`..`/FIFO 一律拒,绝不信线上给的绝对路径。
 dozer-file-io = { path = "../dozer-file-io" }
@@ -35,11 +36,12 @@ tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 rmcp = { version = "3.1.2", features = ["server", "macros", "transport-io"] }
-schemars = "1"
 # 格式保留式 TOML 编辑：改 `~/.codex/config.toml` 时不能吃掉用户的注释。
 toml_edit = "0.25"
 
 [dev-dependencies]
+# capability_routes 的 schema 等价性测试用。
+schemars = "1"
 dozerd = { path = "../dozerd" }
 bytehost-apps = { workspace = true, features = ["server"] }
 tempfile = "3"

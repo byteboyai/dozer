@@ -63,6 +63,7 @@ pub(crate) use route;
 #[cfg(test)]
 mod tests {
     #[derive(serde::Deserialize, schemars::JsonSchema)]
+    #[allow(dead_code)]
     struct Sample {
         /// 一个字段的说明
         a: String,

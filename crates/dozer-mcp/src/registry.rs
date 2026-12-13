@@ -7,50 +7,7 @@
 //! 现有测试与 `tests/fixtures/tools_list_golden.json` 兜住这一点。
 
 pub use dozer_capability::ExecLocation;
-use dozer_capability::{CapabilityDecl, CapabilityPolicy, Concurrency, GuiExec, Layer};
-
-/// 单个浏览器动作的等待上限;各工具真实 deadline 另按自身参数下发,这里只声明默认。
-const BROWSER_TIMEOUT_MS: u64 = dozer_core::browser_use::v2::READ_TIMEOUT_MS;
-
-const fn decl(
-    name: &'static str,
-    panel: &'static str,
-    group: &'static str,
-    policy: CapabilityPolicy,
-    exec: ExecLocation,
-) -> CapabilityDecl {
-    CapabilityDecl {
-        name,
-        panel,
-        group,
-        policy,
-        exec,
-        requires_session: false,
-    }
-}
-
-/// 浏览器 v2 的动作一律走 GUI、每项目串行;`mutating` 与
-/// `browser_capability::is_read_only` 一致(四个只读动作),`cancellable`
-/// 全开(总线支持 query/cancel)。
-const fn browser_use(mutating: bool) -> ExecLocation {
-    ExecLocation::Gui(GuiExec {
-        concurrency: Concurrency::SerialPerProject,
-        timeout_ms: BROWSER_TIMEOUT_MS,
-        mutating,
-        cancellable: true,
-    })
-}
-
-/// A write (or otherwise state-changing) browser action.
-const fn browser(name: &'static str, policy: CapabilityPolicy) -> CapabilityDecl {
-    decl(name, "browser", "browser", policy, browser_use(true))
-}
-
-/// A read-only browser action (`targets`/`observe`/`screenshot`/`wait`); an
-/// expiry is `expired`, never `unknown_after_dispatch`.
-const fn browser_read(name: &'static str, policy: CapabilityPolicy) -> CapabilityDecl {
-    decl(name, "browser", "browser", policy, browser_use(false))
-}
+use dozer_capability::{CapabilityDecl, Layer};
 
 /// 逐条声明。`names_in_group` 只按这张表过滤,不再另有一份名单。
 pub const DECLS: &[CapabilityDecl] = &[
@@ -72,35 +29,35 @@ pub const DECLS: &[CapabilityDecl] = &[
     // file_edit:进程内精确编辑。helper 不记编辑历史(O8)。
     dozer_panel_files::capabilities::APPLY_PRECISE_EDIT.decl,
     // browser:29 个工具,全部转 GUI 执行(读类只读,其余按写)。
-    browser_read("browser_targets", CapabilityPolicy::ReadOnly),
-    browser("browser_tab_new", CapabilityPolicy::Write),
-    browser("browser_tab_activate", CapabilityPolicy::Write),
-    browser("browser_tab_close", CapabilityPolicy::Write),
-    browser("browser_back", CapabilityPolicy::Write),
-    browser("browser_forward", CapabilityPolicy::Write),
-    browser("browser_reload", CapabilityPolicy::Write),
-    browser_read("browser_observe", CapabilityPolicy::ReadOnly),
-    browser("browser_navigate", CapabilityPolicy::Write),
-    browser("browser_operation", CapabilityPolicy::ReadOnly),
-    browser("browser_cancel", CapabilityPolicy::Write),
-    browser("browser_click", CapabilityPolicy::Write),
-    browser("browser_fill", CapabilityPolicy::Write),
-    browser("browser_hover", CapabilityPolicy::Write),
-    browser("browser_type", CapabilityPolicy::Write),
-    browser("browser_press_key", CapabilityPolicy::Write),
-    browser("browser_check", CapabilityPolicy::Write),
-    browser("browser_select", CapabilityPolicy::Write),
-    browser("browser_scroll", CapabilityPolicy::Write),
-    browser_read("browser_wait", CapabilityPolicy::Write),
-    browser("browser_drag", CapabilityPolicy::Write),
-    browser_read("browser_screenshot", CapabilityPolicy::ReadOnly),
-    browser("browser_dialogs", CapabilityPolicy::ReadOnly),
-    browser("browser_dialog", CapabilityPolicy::Write),
-    browser("browser_diagnostics", CapabilityPolicy::ReadOnly),
-    browser("browser_frames", CapabilityPolicy::ReadOnly),
-    browser("browser_upload", CapabilityPolicy::Write),
-    browser("browser_downloads", CapabilityPolicy::ReadOnly),
-    browser("browser_cancel_download", CapabilityPolicy::Write),
+    dozer_panel_browser::capabilities::BROWSER_TARGETS.decl,
+    dozer_panel_browser::capabilities::BROWSER_TAB_NEW.decl,
+    dozer_panel_browser::capabilities::BROWSER_TAB_ACTIVATE.decl,
+    dozer_panel_browser::capabilities::BROWSER_TAB_CLOSE.decl,
+    dozer_panel_browser::capabilities::BROWSER_BACK.decl,
+    dozer_panel_browser::capabilities::BROWSER_FORWARD.decl,
+    dozer_panel_browser::capabilities::BROWSER_RELOAD.decl,
+    dozer_panel_browser::capabilities::BROWSER_OBSERVE.decl,
+    dozer_panel_browser::capabilities::BROWSER_NAVIGATE.decl,
+    dozer_panel_browser::capabilities::BROWSER_OPERATION.decl,
+    dozer_panel_browser::capabilities::BROWSER_CANCEL.decl,
+    dozer_panel_browser::capabilities::BROWSER_CLICK.decl,
+    dozer_panel_browser::capabilities::BROWSER_FILL.decl,
+    dozer_panel_browser::capabilities::BROWSER_HOVER.decl,
+    dozer_panel_browser::capabilities::BROWSER_TYPE.decl,
+    dozer_panel_browser::capabilities::BROWSER_PRESS_KEY.decl,
+    dozer_panel_browser::capabilities::BROWSER_CHECK.decl,
+    dozer_panel_browser::capabilities::BROWSER_SELECT.decl,
+    dozer_panel_browser::capabilities::BROWSER_SCROLL.decl,
+    dozer_panel_browser::capabilities::BROWSER_WAIT.decl,
+    dozer_panel_browser::capabilities::BROWSER_DRAG.decl,
+    dozer_panel_browser::capabilities::BROWSER_SCREENSHOT.decl,
+    dozer_panel_browser::capabilities::BROWSER_DIALOGS.decl,
+    dozer_panel_browser::capabilities::BROWSER_DIALOG.decl,
+    dozer_panel_browser::capabilities::BROWSER_DIAGNOSTICS.decl,
+    dozer_panel_browser::capabilities::BROWSER_FRAMES.decl,
+    dozer_panel_browser::capabilities::BROWSER_UPLOAD.decl,
+    dozer_panel_browser::capabilities::BROWSER_DOWNLOADS.decl,
+    dozer_panel_browser::capabilities::BROWSER_CANCEL_DOWNLOAD.decl,
     // git_log:首个新增面板能力(P5),声明与实现在 dozer-git-log。
     dozer_git_log::LIST.decl,
     dozer_git_log::FILES.decl,
@@ -131,41 +88,4 @@ pub fn names_in_group(group: &str) -> Vec<&'static str> {
         .filter(|d| d.group == group)
         .map(|d| d.name)
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// P4: the declared `mutating` flag must match the browser adapter's
-    /// read-only set, and every browser action is serial + cancellable.
-    #[test]
-    fn only_the_four_read_actions_are_non_mutating() {
-        let read_only = [
-            "browser_targets",
-            "browser_observe",
-            "browser_screenshot",
-            "browser_wait",
-        ];
-        let mut seen = 0;
-        for decl in DECLS.iter().filter(|decl| decl.group == "browser") {
-            let ExecLocation::Gui(exec) = decl.exec else {
-                panic!("{} must be a Gui capability", decl.name);
-            };
-            seen += 1;
-            assert_eq!(
-                exec.concurrency,
-                Concurrency::SerialPerProject,
-                "{}",
-                decl.name
-            );
-            assert!(exec.cancellable, "{}", decl.name);
-            if read_only.contains(&decl.name) {
-                assert!(!exec.mutating, "{} must be read-only", decl.name);
-            } else {
-                assert!(exec.mutating, "{} must be mutating", decl.name);
-            }
-        }
-        assert_eq!(seen, 29, "all 29 browser tools are declared");
-    }
 }

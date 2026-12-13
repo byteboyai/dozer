@@ -130,6 +130,7 @@ EXCLUDED_FILES = [
     "crates/dozer-panel-project/src/capabilities.rs",
     "crates/dozer-panel-conversations/src/capabilities.rs",
     "crates/dozer-panel-files/src/capabilities.rs",
+    "crates/dozer-panel-browser/src/capabilities.rs",
 ]
 EXCLUDED_FILE_REASON = "测试/黄金值工具/诊断探针/内部常量;非面向用户文案"
 

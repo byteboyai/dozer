@@ -7,15 +7,41 @@ publish = false
 # 同源浏览器面板库:Dozer 与 Digger 共用的页签 / 地址栏状态与文案。
 # 依赖闭包刻意**不含** dozer-app / dozer-client / dozer-core / wry / winit:领域
 # model/services、共享宿主件与公共 UI 允许,产品专属语义经注入的适配器提供。
+#
+# P6:界面部分在 `ui` feature、给 agent 的 29 个能力声明在 `capabilities` feature。
+[features]
+default = ["ui", "capabilities"]
+ui = [
+    "dep:dozer-services",
+    "dep:dozer-i18n",
+    "dep:dozer-panel-host",
+    "dep:byteui",
+    "dep:bytehost-core",
+    "dep:tokio",
+    "dep:iced_widget",
+    "dep:iced_renderer",
+    "dep:tracing",
+]
+capabilities = [
+    "dep:dozer-capability",
+    "dep:dozer-browser-use",
+    "dep:schemars",
+]
+
 [dependencies]
 dozer-model = { path = "../dozer-model" }
-dozer-services = { path = "../dozer-services" }
-dozer-i18n = { path = "../dozer-i18n" }
-dozer-panel-host = { path = "../dozer-panel-host" }
-byteui.workspace = true
-bytehost-core.workspace = true
-tokio.workspace = true
-iced_widget = { version = "0.14", features = ["canvas", "svg"] }
-iced_renderer = "0.14"
+dozer-services = { path = "../dozer-services", optional = true }
+dozer-i18n = { path = "../dozer-i18n", optional = true }
+dozer-panel-host = { path = "../dozer-panel-host", optional = true }
+dozer-capability = { path = "../dozer-capability", features = ["schema"], optional = true }
+dozer-browser-use = { path = "../dozer-browser-use", features = ["schema"], optional = true }
+byteui = { workspace = true, optional = true }
+bytehost-core = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+schemars = { version = "1", optional = true }
+tokio = { workspace = true, optional = true }
+iced_widget = { version = "0.14", features = ["canvas", "svg"], optional = true }
+iced_renderer = { version = "0.14", optional = true }
 # 面板日志:库不许依赖 `dozer-core` 的 scope 宏,直接打 `tracing`,target 固定 `dozer::panel::web`。
-tracing = "0.1"
+tracing = { version = "0.1", optional = true }
