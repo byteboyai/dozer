@@ -16,7 +16,8 @@ use std::pin::Pin;
 dozer_core::scope!(LOG, module, "local_tools");
 
 /// 项目根:自 `cwd` 向上找第一个含 `.git`(目录或文件)的祖先;找不到就用
-/// `cwd` 本身。不引 bytegit——helper 的依赖面越小越好,而且这里只需要"有没有"。
+/// `cwd` 本身。这里刻意不引 bytegit——这条函数只需要"有没有";`dozer-mcp`
+/// 因为 `git_log_*`(P5)本来就链接了 bytegit,与此无关。
 pub fn project_root_from_cwd(cwd: &Path) -> PathBuf {
     for ancestor in cwd.ancestors() {
         if ancestor.join(".git").exists() {

@@ -79,7 +79,7 @@ fn daemon_without_a_session_lists_l1_and_l2_but_not_session_tools() {
     let dir = tempfile::tempdir().unwrap();
     let server = daemon_in(dir.path(), None, McpFeatures::all());
     let names = names(&server);
-    // 无会话时 9 个(L1 2 + 记忆 3 + 待办 4),仅供一眼核对。
+    // 无会话时 11 个(L1 4:locate/apply + git_log_list/files;记忆 3;待办 4),仅供一眼核对。
     assert_eq!(names, expected_names(false));
     assert!(
         !names.contains(&"submit_session_summary".to_string()),

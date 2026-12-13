@@ -712,6 +712,12 @@ impl DozerMcpServer {
                 }
             }
         }
+        // git_log 没有宏路由:所有 profile(含 full)都按开关补上。
+        for route in crate::git_log_tools::routes() {
+            if enabled.contains(route.name()) {
+                tool_router.add_route(route);
+            }
+        }
         Self {
             client,
             session_id,

@@ -10,6 +10,8 @@ pub struct McpFeatures {
     pub preview: bool,
     pub file_edit: bool,
     pub browser: bool,
+    /// Git Log 面板能力(P5):`git_log_list` / `git_log_files` / `git_log_selection`。
+    pub git_log: bool,
 }
 
 impl McpFeatures {
@@ -21,6 +23,7 @@ impl McpFeatures {
             preview: true,
             file_edit: true,
             browser: true,
+            git_log: true,
         }
     }
 
@@ -40,6 +43,7 @@ impl McpFeatures {
             (self.preview, "preview"),
             (self.file_edit, "file_edit"),
             (self.browser, "browser"),
+            (self.git_log, "git_log"),
         ];
         let mut names = Vec::new();
         for (enabled, group) in groups {

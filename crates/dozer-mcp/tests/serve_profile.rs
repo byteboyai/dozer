@@ -87,7 +87,15 @@ fn helper_serve_starts_without_any_session_env() {
     let home = tempfile::tempdir().unwrap();
     let (names, stderr, code) = list_tools(home.path(), &["serve", "--profile", "helper"]);
     assert_eq!(code, 0, "helper 不应因缺会话退出: {stderr}");
-    assert_eq!(names, ["apply_precise_edit", "locate_in_file"]);
+    assert_eq!(
+        names,
+        [
+            "apply_precise_edit",
+            "git_log_files",
+            "git_log_list",
+            "locate_in_file"
+        ]
+    );
 }
 
 #[test]

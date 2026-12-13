@@ -2432,6 +2432,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "bytegit",
  "bytehost-apps",
  "dozer-browser-use",
  "dozer-capability",
@@ -2439,6 +2440,7 @@ dependencies = [
  "dozer-core",
  "dozer-file-edit",
  "dozer-file-io",
+ "dozer-git-log",
  "dozerd",
  "rmcp",
  "schemars",

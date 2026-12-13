@@ -38,7 +38,7 @@ fn tool_names_cover_exactly_the_known_tools_once() {
 #[test]
 fn each_feature_group_removes_exactly_its_tools() {
     let all = golden_names();
-    let groups: [(&str, &[&str]); 6] = [
+    let groups: [(&str, &[&str]); 7] = [
         ("memory", &["write_memory", "list_memories", "get_memory"]),
         ("summary", &["submit_session_summary"]),
         (
@@ -84,6 +84,7 @@ fn each_feature_group_removes_exactly_its_tools() {
                 "browser_cancel_download",
             ],
         ),
+        ("git_log", &["git_log_list", "git_log_files"]),
     ];
     for (group, removed) in groups {
         let mut f = McpFeatures::all();
@@ -94,6 +95,7 @@ fn each_feature_group_removes_exactly_its_tools() {
             "preview" => f.preview = false,
             "file_edit" => f.file_edit = false,
             "browser" => f.browser = false,
+            "git_log" => f.git_log = false,
             _ => unreachable!(),
         }
         let mut names = f.tool_names();

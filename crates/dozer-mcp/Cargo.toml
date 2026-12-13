@@ -19,6 +19,8 @@ dozer-core = { path = "../dozer-core" }
 dozer-capability = { path = "../dozer-capability" }
 # L1 helper profile 的进程内文件工具复用 daemon 的同一份实现。
 dozer-file-edit = { path = "../dozer-file-edit" }
+# git_log 的声明与读历史实现(P5);L1 工具在进程内读仓库。
+dozer-git-log = { path = "../dozer-git-log" }
 dozer-client = { path = "../dozer-client" }
 # 截图 artifact 的沙箱读取:符号链接/`..`/FIFO 一律拒,绝不信线上给的绝对路径。
 dozer-file-io = { path = "../dozer-file-io" }
@@ -36,5 +38,7 @@ toml_edit = "0.25"
 dozerd = { path = "../dozerd" }
 bytehost-apps = { workspace = true, features = ["server"] }
 tempfile = "3"
+# 测试里造确定性的临时仓库(与 Dozer 自己读历史用同一个底层)。
+bytegit = { workspace = true, features = ["testutil"] }
 # 只在测试里用：断言写出来的文件内容时用普通解析器读一遍更省事。
 toml = "0.9"

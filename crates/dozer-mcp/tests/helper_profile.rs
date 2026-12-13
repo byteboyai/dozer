@@ -125,14 +125,23 @@ async fn edit(server: &DozerMcpServer, spec: Edit) -> serde_json::Value {
 }
 
 #[test]
-fn helper_lists_exactly_the_two_local_tools() {
+fn helper_lists_the_local_tools() {
     let dir = tempfile::tempdir().unwrap();
-    let names: Vec<String> = helper_in(dir.path())
+    let mut names: Vec<String> = helper_in(dir.path())
         .registered_tools()
         .iter()
         .map(|t| t.name.to_string())
         .collect();
-    assert_eq!(names, ["apply_precise_edit", "locate_in_file"]);
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "apply_precise_edit",
+            "git_log_files",
+            "git_log_list",
+            "locate_in_file"
+        ]
+    );
 }
 
 #[test]
@@ -140,7 +149,12 @@ fn helper_tool_schemas_match_the_full_profile() {
     let dir = tempfile::tempdir().unwrap();
     let helper = helper_in(dir.path());
     let full = full_in(dir.path());
-    for name in ["locate_in_file", "apply_precise_edit"] {
+    for name in [
+        "locate_in_file",
+        "apply_precise_edit",
+        "git_log_list",
+        "git_log_files",
+    ] {
         let (h, f) = (tool(&helper, name), tool(&full, name));
         assert_eq!(h.description, f.description, "{name} 的描述应逐字相同");
         assert_eq!(schema(&h), schema(&f), "{name} 的参数 schema 应逐字相同");

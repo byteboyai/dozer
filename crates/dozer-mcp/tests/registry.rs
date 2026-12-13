@@ -19,7 +19,7 @@ fn golden_names() -> Vec<String> {
 #[test]
 fn registry_names_equal_the_golden_tools_list() {
     let mut names: Vec<&str> = dozer_mcp::registry::DECLS.iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 41, "注册表应恰好声明 41 条能力");
+    assert_eq!(names.len(), 43, "注册表应恰好声明 43 条能力");
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
@@ -29,7 +29,7 @@ fn registry_names_equal_the_golden_tools_list() {
 
 #[test]
 fn registry_groups_match_the_feature_groups() {
-    let expected: [(&str, &[&str]); 6] = [
+    let expected: [(&str, &[&str]); 7] = [
         ("memory", &["write_memory", "list_memories", "get_memory"]),
         ("summary", &["submit_session_summary"]),
         (
@@ -75,6 +75,7 @@ fn registry_groups_match_the_feature_groups() {
                 "browser_cancel_download",
             ],
         ),
+        ("git_log", &["git_log_list", "git_log_files"]),
     ];
     for (group, names) in expected {
         assert_eq!(
@@ -84,18 +85,26 @@ fn registry_groups_match_the_feature_groups() {
         );
     }
     let total: usize = expected.iter().map(|(_, names)| names.len()).sum();
-    assert_eq!(total, 41);
+    assert_eq!(total, 43);
 }
 
 #[test]
-fn l1_is_exactly_the_two_file_tools() {
+fn l1_is_the_two_file_tools_and_the_git_log_readers() {
     let mut l1: Vec<&str> = dozer_mcp::registry::DECLS
         .iter()
         .filter(|d| dozer_mcp::registry::layer_of(d.name) == Some(Layer::L1))
         .map(|d| d.name)
         .collect();
     l1.sort();
-    assert_eq!(l1, ["apply_precise_edit", "locate_in_file"]);
+    assert_eq!(
+        l1,
+        [
+            "apply_precise_edit",
+            "git_log_files",
+            "git_log_list",
+            "locate_in_file"
+        ]
+    );
     assert_eq!(dozer_mcp::registry::layer_of("no_such_tool"), None);
 }
 

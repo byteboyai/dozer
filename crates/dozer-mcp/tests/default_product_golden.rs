@@ -44,7 +44,15 @@ fn canonical_json(value: &Value) -> Value {
 
 #[test]
 fn tools_list_matches_the_golden() {
-    let mut tools = DozerMcpServer::tool_router().list_all();
+    // 工具清单来自「默认产品的 full profile」,与 `initialize_matches_the_golden`
+    // 进程里看到的同一份(动态路由的 git_log 也在内)。
+    let server = DozerMcpServer::with_options(
+        dozer_client::Client::new(PathBuf::from("/nonexistent/dozerd.sock")),
+        None,
+        dozer_mcp::McpFeatures::all(),
+        "rmcp".into(),
+    );
+    let mut tools = server.registered_tools();
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     let text = serde_json::to_string_pretty(&tools).expect("serialize tools") + "\n";
     if std::env::var_os("UPDATE_GOLDEN").is_some() {

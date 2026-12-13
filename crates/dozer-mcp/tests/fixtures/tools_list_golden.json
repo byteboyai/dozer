@@ -2206,6 +2206,43 @@
     }
   },
   {
+    "name": "git_log_files",
+    "description": "列出某个提交改动了哪些文件:path(相对仓库根)与 change(added/modified/deleted/renamed/copied/type_change)。commit 必须是 40 位完整提交 id(可从 git_log_list 或 git_log_selection 得到);合并提交相对第一父提交;不做重命名检测;超过 500 个文件会截断并标记 truncated。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "description": "40 位完整提交 id(短 id 不接受)。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "commit"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "git_log_list",
+    "description": "读取当前项目(仓库)的提交历史,从 HEAD 起按时间倒序。返回 id(完整 40 位)、short_id、父提交、作者名、作者时间(Unix 秒)、summary 与 body(首行以外的说明,超长会截断并标记)。max_count 默认 20、上限 200;path 只看改动过该路径的提交,路径相对仓库根、按字面匹配、不跟踪重命名。工作目录在仓库子目录里也可以,路径一律相对仓库根。需要某个提交的代码差异时用 git show,本工具不返回 diff。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "max_count": {
+          "description": "最多返回多少条提交,默认 20,上限 200。",
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "path": {
+          "description": "只看改动过这个路径的提交;路径相对仓库根,按字面匹配(不跟踪重命名)。",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
     "name": "list_memories",
     "description": "列出当前项目的共享记忆(标题/分类/摘要/最后更新方,不含正文)。读记忆前先调这个,别猜有没有同名条目。",
     "inputSchema": {
