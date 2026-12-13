@@ -124,6 +124,28 @@ What changed for consumers:
   old names (`AddTodoParams`, `BrowserV2ClickParams`, …), so existing Digger
   call sites keep compiling. `dozer_capability::NoParams` is the one shared
   no-argument parameter type.
+- **The code preview now reloads a file changed on disk, and never saves over
+  newer changes.** Previously `reload_document` was dropped while decoding in the
+  editor page, so an external edit (an agent, `git checkout`, another editor)
+  left the preview stale — and pressing ⌘S on that stale buffer silently
+  overwrote the external change. Now:
+  - a clean editor reloads the document in place, keeping the cursor,
+    selection, scroll position and folds; unchanged text still does not
+    rebuild the editor (undo history survives);
+  - a buffer with unsaved edits is never replaced: it enters the existing
+    conflict state (keep my changes / reload from disk);
+  - saving is refused when the file changed since the page loaded it (the save
+    gate now compares the mtime the page's text came from), and our own save is
+    not mistaken for an external change;
+  - navigation into a stale page reloads first and waits for the reload; a
+    failed reload keeps the old text, shows the error, and does not hold
+    navigation forever.
+  The editor bundle is rebuilt and lives with the library
+  (`dozer-panel-preview/assets/editor/`), so re-pinning the library tag ships
+  the fix. `EditorEvent` gains a `reload_refused` variant (append-only; Digger
+  does not match on it exhaustively), and the editor's locale imports now point
+  at `dozer-panel-preview/locales` (the pre-move path no longer existed, so a
+  clean bundle build was not possible).
 - **Waiting for the GUI no longer occupies a daemon work slot.** `RunCapability`
   and `RunPreviewCommand` release the slot while they wait, as `RunBrowserV2`
   already did. Before this, 16 concurrent calls left the GUI unable to poll or
