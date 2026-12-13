@@ -25,6 +25,7 @@ dozer-git-log = { path = "../dozer-git-log" }
 dozer-panel-todo = { path = "../dozer-panel-todo", default-features = false, features = ["capabilities"] }
 dozer-panel-project = { path = "../dozer-panel-project", default-features = false, features = ["capabilities"] }
 dozer-panel-conversations = { path = "../dozer-panel-conversations", default-features = false, features = ["capabilities"] }
+dozer-panel-files = { path = "../dozer-panel-files", default-features = false, features = ["capabilities"] }
 dozer-client = { path = "../dozer-client" }
 # 截图 artifact 的沙箱读取:符号链接/`..`/FIFO 一律拒,绝不信线上给的绝对路径。
 dozer-file-io = { path = "../dozer-file-io" }

@@ -7,19 +7,38 @@ publish = false
 # 同源 Files 面板库(S5b-1):Dozer 与 Digger 共用的文件树状态 / 更新 / 视图与文件系统层。
 # 依赖闭包刻意**不含** dozer-app / dozer-client / dozer-core(见 spec §4.1):领域 model/services、
 # 共享宿主件与公共 UI 允许,产品专属语义(原生菜单、预览、Agent 发送)经注入的适配器提供。
+#
+# P6:界面部分在 `ui` feature、给 agent 的能力声明在 `capabilities` feature。
+[features]
+default = ["ui", "capabilities"]
+ui = [
+    "dep:trash",
+    "dep:dozer-services",
+    "dep:dozer-i18n",
+    "dep:dozer-panel-host",
+    "dep:byteui",
+    "dep:bytegit",
+    "dep:tokio",
+    "dep:iced_widget",
+    "dep:iced_renderer",
+]
+capabilities = ["dep:dozer-capability", "dep:schemars"]
+
 [dependencies]
-trash = "5.2.6"
 dozer-model = { path = "../dozer-model" }
-dozer-services = { path = "../dozer-services" }
-dozer-i18n = { path = "../dozer-i18n" }
-dozer-panel-host = { path = "../dozer-panel-host" }
-byteui.workspace = true
-bytegit = { workspace = true, features = ["watch"] }
+dozer-services = { path = "../dozer-services", optional = true }
+dozer-i18n = { path = "../dozer-i18n", optional = true }
+dozer-panel-host = { path = "../dozer-panel-host", optional = true }
+dozer-capability = { path = "../dozer-capability", features = ["schema"], optional = true }
+byteui = { workspace = true, optional = true }
+bytegit = { workspace = true, features = ["watch"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
-iced_widget = { version = "0.14", features = ["canvas", "svg"] }
-iced_renderer = "0.14"
+schemars = { version = "1", optional = true }
+tokio = { workspace = true, optional = true }
+iced_widget = { version = "0.14", features = ["canvas", "svg"], optional = true }
+iced_renderer = { version = "0.14", optional = true }
+trash = { version = "5.2.6", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

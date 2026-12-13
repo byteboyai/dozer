@@ -141,10 +141,12 @@ fn outcome_for(error: LocateError) -> serde_json::Value {
     }
 }
 
-/// helper 的两条路由。名字/描述/schema 取自宏路由,处理器换成进程内实现。
+/// helper 的两条路由。名字/描述/schema 取自面板库的声明,处理器换成进程内实现。
 pub fn local_routes() -> Vec<ToolRoute<DozerMcpServer>> {
+    use crate::capability_routes::tool;
+    use dozer_panel_files::capabilities::{APPLY_PRECISE_EDIT, LOCATE_IN_FILE};
     vec![
-        ToolRoute::new(DozerMcpServer::locate_in_file_tool_attr(), local_locate),
-        ToolRoute::new(DozerMcpServer::apply_precise_edit_tool_attr(), local_apply),
+        ToolRoute::new(tool(&LOCATE_IN_FILE), local_locate),
+        ToolRoute::new(tool(&APPLY_PRECISE_EDIT), local_apply),
     ]
 }

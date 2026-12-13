@@ -33,6 +33,9 @@ pub struct DozerMcpServer {
 
 pub use dozer_capability::NoParams;
 pub use dozer_panel_conversations::capabilities::SubmitSessionSummaryParams;
+pub use dozer_panel_files::capabilities::{
+    ApplyPreciseEditParams, LocateInFileParams, PreviewNavigateParams,
+};
 pub use dozer_panel_project::capabilities::{GetMemoryParams, WriteMemoryParams};
 pub use dozer_panel_todo::capabilities::{AddTodoParams, EditTodoTextParams, ToggleTodoParams};
 
@@ -45,37 +48,6 @@ fn truncate_chars(s: String, max: usize) -> String {
     } else {
         s.chars().take(max).collect()
     }
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct LocateInFileParams {
-    pub path: String,
-    pub query: String,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct ApplyPreciseEditParams {
-    pub path: String,
-    pub start_line: u32,
-    pub start_col: u32,
-    pub end_line: u32,
-    pub end_col: u32,
-    pub expected_text: String,
-    pub new_text: String,
-    pub summary: String,
-}
-
-/// T13:`preview_navigate` 参数。给 `path` + 起止(只给 line/column 是 reveal,
-/// 再给 end_line/end_column 就是 select,均 1-based)。
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct PreviewNavigateParams {
-    pub path: String,
-    pub line: u32,
-    pub column: u32,
-    #[serde(default)]
-    pub end_line: Option<u32>,
-    #[serde(default)]
-    pub end_column: Option<u32>,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -674,6 +646,29 @@ impl DozerMcpServer {
                 conversations::SUBMIT_SESSION_SUMMARY,
                 submit_session_summary,
                 conversations::SubmitSessionSummaryParams
+            ));
+        }
+        {
+            use dozer_panel_files::capabilities as files;
+            router.add_route(route!(
+                files::GET_PREVIEW_CONTEXT,
+                get_preview_context,
+                dozer_capability::NoParams
+            ));
+            router.add_route(route!(
+                files::PREVIEW_NAVIGATE,
+                preview_navigate,
+                files::PreviewNavigateParams
+            ));
+            router.add_route(route!(
+                files::LOCATE_IN_FILE,
+                locate_in_file,
+                files::LocateInFileParams
+            ));
+            router.add_route(route!(
+                files::APPLY_PRECISE_EDIT,
+                apply_precise_edit,
+                files::ApplyPreciseEditParams
             ));
         }
         router
@@ -2284,9 +2279,6 @@ impl DozerMcpServer {
         })
     }
 
-    #[tool(
-        description = "返回用户当前在 Dozer 预览面板里看的文件路径和光标/选中范围;想知道用户正在看哪段代码时调用。"
-    )]
     /// `pub` 是为了让 `tests/*.rs`(外部 crate)能直接调真正的 tool 方法、
     /// 断言它拼出来的 JSON 形状,而不是只测绕开 JSON 的
     /// `fetch_context_for_test`。
@@ -2342,9 +2334,6 @@ impl DozerMcpServer {
         }
     }
 
-    #[tool(
-        description = "让 Dozer 预览滚动/选中到指定文件的某段代码(只读导航,不写入)。line/column 为 1-based;再给 end_line/end_column 则选中范围。"
-    )]
     pub async fn preview_navigate(
         &self,
         Parameters(p): Parameters<PreviewNavigateParams>,
@@ -2637,9 +2626,6 @@ impl DozerMcpServer {
         })))
     }
 
-    #[tool(
-        description = "在项目内某个文本文件里搜索一段文字,返回精确坐标(1-based 行列)。唯一匹配才算定位成功;多处匹配会把候选全部列出,重新传更长/更具体的 query 缩小范围。调用 apply_precise_edit 前应该先用这个工具拿到准确坐标,不要自己数行号。"
-    )]
     pub async fn locate_in_file(
         &self,
         Parameters(LocateInFileParams { path, query }): Parameters<LocateInFileParams>,
@@ -2689,9 +2675,6 @@ impl DozerMcpServer {
         })))
     }
 
-    #[tool(
-        description = "精确替换项目内某文本文件 [start_line,start_col]~[end_line,end_col] 区间(1-based,半开区间 [start,end),end 是最后一个替换字符之后的位置)的内容。expected_text 必须是这段区间当前的原样内容(用 locate_in_file 拿到坐标后紧跟着读到的那段文字),不一致会返回 conflict 并附带磁盘上的真实内容,不会写入;整篇重写就把区间设成整个文件。summary 必填,一句话说明这次改了什么。"
-    )]
     pub async fn apply_precise_edit(
         &self,
         Parameters(ApplyPreciseEditParams {

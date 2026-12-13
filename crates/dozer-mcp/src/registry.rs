@@ -9,7 +9,6 @@
 pub use dozer_capability::ExecLocation;
 use dozer_capability::{CapabilityDecl, CapabilityPolicy, Concurrency, GuiExec, Layer};
 
-const PREVIEW_TIMEOUT_MS: u64 = dozer_core::protocol::PREVIEW_COMMAND_TIMEOUT_MS;
 /// 单个浏览器动作的等待上限;各工具真实 deadline 另按自身参数下发,这里只声明默认。
 const BROWSER_TIMEOUT_MS: u64 = dozer_core::browser_use::v2::READ_TIMEOUT_MS;
 
@@ -66,43 +65,12 @@ pub const DECLS: &[CapabilityDecl] = &[
     dozer_panel_todo::capabilities::ADD_TODO.decl,
     dozer_panel_todo::capabilities::TOGGLE_TODO.decl,
     dozer_panel_todo::capabilities::EDIT_TODO_TEXT.decl,
-    // preview:缓存读在 dozerd,GUI 动作转给界面;locate 已在 L1。
-    decl(
-        "get_preview_context",
-        "files",
-        "preview",
-        CapabilityPolicy::ReadOnly,
-        ExecLocation::Cached,
-    ),
-    decl(
-        "preview_navigate",
-        "files",
-        "preview",
-        CapabilityPolicy::ReadOnly,
-        ExecLocation::Gui(GuiExec {
-            // P3: preview navigation is a one-shot command; a burst (agent
-            // navigating several locations) must not queue behind one another.
-            concurrency: Concurrency::Parallel,
-            timeout_ms: PREVIEW_TIMEOUT_MS,
-            mutating: false,
-            cancellable: false,
-        }),
-    ),
-    decl(
-        "locate_in_file",
-        "files",
-        "preview",
-        CapabilityPolicy::ReadOnly,
-        ExecLocation::Local,
-    ),
+    // preview:缓存读在 dozerd,GUI 动作转给界面;locate 已在 L1(声明在 dozer-panel-files)。
+    dozer_panel_files::capabilities::GET_PREVIEW_CONTEXT.decl,
+    dozer_panel_files::capabilities::PREVIEW_NAVIGATE.decl,
+    dozer_panel_files::capabilities::LOCATE_IN_FILE.decl,
     // file_edit:进程内精确编辑。helper 不记编辑历史(O8)。
-    decl(
-        "apply_precise_edit",
-        "files",
-        "file_edit",
-        CapabilityPolicy::Write,
-        ExecLocation::Local,
-    ),
+    dozer_panel_files::capabilities::APPLY_PRECISE_EDIT.decl,
     // browser:29 个工具,全部转 GUI 执行(读类只读,其余按写)。
     browser_read("browser_targets", CapabilityPolicy::ReadOnly),
     browser("browser_tab_new", CapabilityPolicy::Write),
