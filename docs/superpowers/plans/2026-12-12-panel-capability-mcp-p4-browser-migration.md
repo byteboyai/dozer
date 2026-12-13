@@ -249,3 +249,19 @@
 
 与旧实现的剩余差异:等待上限 32 现在由浏览器与预览导航共用(原来各自一份)。
 
+
+### 真机验收(2026-12-13,CEF 打包版,隔离实例,提交 `376c65d8`)
+
+| 项 | 结果 |
+|---|---|
+| targets / observe / fill / click / wait | 通过。`wait` 条件成立 `completed`,不成立 3s 后 `expired` |
+| 截图(CEF 异步回报路径) | 通过,0.09s 返回,PNG 可读且内容与页面一致 |
+| 24 个并发 `observe` | 全部 `completed`,1.49s |
+| 调用方在 `wait` 进行中被杀 | 下一个请求 0.11s 处理完 |
+| 页面卡住时的只读动作 | `expired`(不是 `unknown_after_dispatch`) |
+| `fill` 进行中强杀 GUI | 2.15s 后 `unknown_after_dispatch`,长文案逐字;重开后输入框为空,没有重放 |
+| GUI 不在时调用 | 1.51s `Browser provider is offline` |
+
+未在真机验:`browser_cancel`(MCP 调用方拿不到进行中请求的 operation id,迁移前后一致;由 `browser_operation_capability.rs` 覆盖)。
+
+观察到但与本期无关、未查原因:CEF 内核在浏览器面板有页签后才初始化,此前 `browser_targets` 报 `CEF runtime is not initialized`;强杀 GUI 后重开,首个页面从页签创建到开始加载用了约 12s(首次启动约 20ms),期间 `observe` 返回失败。
