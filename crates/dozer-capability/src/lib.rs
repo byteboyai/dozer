@@ -2,7 +2,8 @@
 //!
 //! 纯数据,不带实现:一个能力"是什么、在哪儿执行、需要什么审批"都在这里
 //! 声明,处理器在各自的 crate 里。因此本 crate **不得**依赖 `dozer-core` /
-//! `dozerd` / GUI 依赖(iced、bytehost、wry),只有 serde。
+//! `dozerd` / GUI 依赖(iced、bytehost、wry),只有 serde 与 serde_json
+//! (后者只为声明里的参数 schema)。
 
 /// 能力对工作区的副作用等级,决定默认审批策略(spec §6)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -80,12 +81,23 @@ pub struct CapabilityDecl {
     pub name: &'static str,
     /// 与 `PanelKind` 的面板名一致(`files`、`git_log`、`todo`…)。
     pub panel: &'static str,
-    /// `McpFeatures` 的开关组:`memory|summary|todos|preview|file_edit|browser`。
+    /// `McpFeatures` 的开关组:`memory|summary|todos|preview|file_edit|browser|git_log`。
     pub group: &'static str,
     pub policy: CapabilityPolicy,
     pub exec: ExecLocation,
     /// 需要 Dozer 会话才能成立(没有会话环境时不列出,spec §7.4)。
     pub requires_session: bool,
+}
+
+/// 注册表外的能力(不走 `#[tool]` 宏)要自带的工具定义。
+///
+/// 描述与参数 schema 跟着声明一起放在能力所属的 crate 里,`dozer-mcp` 只负责
+/// 把它们注册成动态路由(spec §4.1 的 `params_schema` 落地形态)。
+#[derive(Debug, Clone, Copy)]
+pub struct CapabilityToolSpec {
+    pub decl: CapabilityDecl,
+    pub description: &'static str,
+    pub params_schema: fn() -> serde_json::Value,
 }
 
 #[cfg(test)]

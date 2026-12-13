@@ -2388,6 +2388,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dozer-git-log"
+version = "0.1.0"
+dependencies = [
+ "bytegit",
+ "dozer-capability",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "dozer-git-runtime"
 version = "0.1.0"
 dependencies = [
