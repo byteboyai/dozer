@@ -6,26 +6,42 @@
 //! 库只持有面板自身的渲染态([`WorkspaceState`])与视图 / 更新逻辑;项目名、git 快照、共享记忆
 //! 都经 [`dozer_services`] 的 `ProjectService` / `MemoryService` 取数,库不碰磁盘上的项目注册表。
 
+#[cfg(feature = "capabilities")]
+pub mod capabilities;
+
+#[cfg(feature = "ui")]
 pub mod adapter;
+#[cfg(feature = "ui")]
 pub mod delete;
+#[cfg(feature = "ui")]
 pub mod disk;
+#[cfg(feature = "ui")]
 pub mod i18n;
+#[cfg(feature = "ui")]
 pub mod links;
+#[cfg(feature = "ui")]
 pub mod meta;
+#[cfg(feature = "ui")]
 pub mod scaffold;
+#[cfg(feature = "ui")]
 pub mod state;
+#[cfg(feature = "ui")]
 pub mod update;
+#[cfg(feature = "ui")]
 pub mod view;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ui"))]
 mod fakes;
-#[cfg(test)]
+#[cfg(all(test, feature = "ui"))]
 mod tests;
 
+#[cfg(feature = "ui")]
 pub use state::*;
+#[cfg(feature = "ui")]
 pub use update::*;
 
 /// 面板日志:中性薄封装(`tracing` 直接打,不引 `dozer-core`)。
+#[cfg(feature = "ui")]
 pub mod log {
     /// 调试级一行日志。
     pub fn debug(message: &str, detail: &str) {

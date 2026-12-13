@@ -55,39 +55,12 @@ const fn browser_read(name: &'static str, policy: CapabilityPolicy) -> Capabilit
 
 /// 逐条声明。`names_in_group` 只按这张表过滤,不再另有一份名单。
 pub const DECLS: &[CapabilityDecl] = &[
-    // memory:项目里的长期记忆(daemon 直接读写)。
-    decl(
-        "write_memory",
-        "project",
-        "memory",
-        CapabilityPolicy::Write,
-        ExecLocation::Daemon,
-    ),
-    decl(
-        "list_memories",
-        "project",
-        "memory",
-        CapabilityPolicy::ReadOnly,
-        ExecLocation::Daemon,
-    ),
-    decl(
-        "get_memory",
-        "project",
-        "memory",
-        CapabilityPolicy::ReadOnly,
-        ExecLocation::Daemon,
-    ),
+    // memory:项目里的长期记忆(daemon 直接读写;声明在 dozer-panel-project)。
+    dozer_panel_project::capabilities::WRITE_MEMORY.decl,
+    dozer_panel_project::capabilities::LIST_MEMORIES.decl,
+    dozer_panel_project::capabilities::GET_MEMORY.decl,
     // summary:会话摘要,必须与会话绑定,没有会话时不列出(spec §7.4)。
-    CapabilityDecl {
-        requires_session: true,
-        ..decl(
-            "submit_session_summary",
-            "conversations",
-            "summary",
-            CapabilityPolicy::Write,
-            ExecLocation::Daemon,
-        )
-    },
+    dozer_panel_conversations::capabilities::SUBMIT_SESSION_SUMMARY.decl,
     // todos(声明在面板库,处理器在 dozer-mcp/dozerd)。
     dozer_panel_todo::capabilities::LIST_TODOS.decl,
     dozer_panel_todo::capabilities::ADD_TODO.decl,

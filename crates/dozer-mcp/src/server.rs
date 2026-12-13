@@ -32,6 +32,8 @@ pub struct DozerMcpServer {
 }
 
 pub use dozer_capability::NoParams;
+pub use dozer_panel_conversations::capabilities::SubmitSessionSummaryParams;
+pub use dozer_panel_project::capabilities::{GetMemoryParams, WriteMemoryParams};
 pub use dozer_panel_todo::capabilities::{AddTodoParams, EditTodoTextParams, ToggleTodoParams};
 
 const SUMMARY_TITLE_MAX_CHARS: usize = 200;
@@ -43,25 +45,6 @@ fn truncate_chars(s: String, max: usize) -> String {
     } else {
         s.chars().take(max).collect()
     }
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct SubmitSessionSummaryParams {
-    pub title: String,
-    pub summary: String,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct WriteMemoryParams {
-    pub title: String,
-    pub body: String,
-    pub kind: String,
-    pub description: String,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct GetMemoryParams {
-    pub title_or_id: String,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -665,6 +648,32 @@ impl DozerMcpServer {
                 todo::EDIT_TODO_TEXT,
                 edit_todo_text,
                 todo::EditTodoTextParams
+            ));
+        }
+        {
+            use dozer_panel_project::capabilities as project;
+            router.add_route(route!(
+                project::WRITE_MEMORY,
+                write_memory,
+                project::WriteMemoryParams
+            ));
+            router.add_route(route!(
+                project::LIST_MEMORIES,
+                list_memories,
+                dozer_capability::NoParams
+            ));
+            router.add_route(route!(
+                project::GET_MEMORY,
+                get_memory,
+                project::GetMemoryParams
+            ));
+        }
+        {
+            use dozer_panel_conversations::capabilities as conversations;
+            router.add_route(route!(
+                conversations::SUBMIT_SESSION_SUMMARY,
+                submit_session_summary,
+                conversations::SubmitSessionSummaryParams
             ));
         }
         router
@@ -2430,9 +2439,6 @@ impl DozerMcpServer {
         Ok(CallToolResult::structured(value))
     }
 
-    #[tool(
-        description = "提交本次会话的总结:一个简短标题和不超过 200 字的摘要；涉及多个事件时使用编号分项列出，语言保持简练明确。仅在被要求总结当前会话时调用一次,不要在其他场景主动调用。"
-    )]
     pub async fn submit_session_summary(
         &self,
         Parameters(SubmitSessionSummaryParams { title, summary }): Parameters<
@@ -2532,9 +2538,6 @@ impl DozerMcpServer {
         ))
     }
 
-    #[tool(
-        description = "记忆优先读写这里,不要用你自己本地的记忆机制。按标题在项目内 upsert:标题已存在就更新,不存在就新建。写入前建议先调 list_memories 看看有没有同名条目可以更新,避免重复记忆。kind 建议用 user/feedback/project/reference 之一,但不强制。"
-    )]
     pub async fn write_memory(
         &self,
         Parameters(WriteMemoryParams {
@@ -2562,9 +2565,6 @@ impl DozerMcpServer {
         })))
     }
 
-    #[tool(
-        description = "列出当前项目的共享记忆(标题/分类/摘要/最后更新方,不含正文)。读记忆前先调这个,别猜有没有同名条目。"
-    )]
     pub async fn list_memories(
         &self,
         Parameters(NoParams {}): Parameters<NoParams>,
@@ -2593,9 +2593,6 @@ impl DozerMcpServer {
         Ok(CallToolResult::structured(json!({ "memories": value })))
     }
 
-    #[tool(
-        description = "查一条共享记忆的完整正文。title_or_id 可以传标题(和 list_memories 里看到的一致)或数字 id;传标题时会先内部查一遍 list_memories 做匹配。"
-    )]
     pub async fn get_memory(
         &self,
         Parameters(GetMemoryParams { title_or_id }): Parameters<GetMemoryParams>,

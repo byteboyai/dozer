@@ -7,24 +7,45 @@ publish = false
 # 同源 Project 面板库(S5a):Dozer 与 Digger 共用的状态 / 更新 / 视图。
 # 依赖闭包刻意**不含** dozer-app / dozer-client / dozer-core(见 spec §5):领域
 # model/services、共享宿主件与公共 UI 允许,产品专属语义经注入的适配器提供。
+#
+# P6:界面部分在 `ui` feature、给 agent 的能力声明在 `capabilities` feature。
+[features]
+default = ["ui", "capabilities"]
+ui = [
+    "dep:dozer-services",
+    "dep:dozer-i18n",
+    "dep:dozer-panel-host",
+    "dep:byteui",
+    "dep:bytehost-core",
+    "dep:bytegit",
+    "dep:tokio",
+    "dep:iced_widget",
+    "dep:iced_renderer",
+    "dep:trash",
+    "dep:tracing",
+]
+capabilities = ["dep:dozer-capability", "dep:schemars"]
+
 [dependencies]
 dozer-model = { path = "../dozer-model" }
-dozer-services = { path = "../dozer-services" }
-dozer-i18n = { path = "../dozer-i18n" }
-dozer-panel-host = { path = "../dozer-panel-host" }
-byteui.workspace = true
-bytehost-core.workspace = true
+dozer-services = { path = "../dozer-services", optional = true }
+dozer-i18n = { path = "../dozer-i18n", optional = true }
+dozer-panel-host = { path = "../dozer-panel-host", optional = true }
+dozer-capability = { path = "../dozer-capability", features = ["schema"], optional = true }
+byteui = { workspace = true, optional = true }
+bytehost-core = { workspace = true, optional = true }
 # "修复项目"的 git init 步骤;tag 统一在 workspace 声明,保证图里只有一份 bytegit。
-bytegit.workspace = true
+bytegit = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
-iced_widget = { version = "0.14", features = ["canvas", "svg"] }
-iced_renderer = "0.14"
-trash = "5.2.6"
+schemars = { version = "1", optional = true }
+tokio = { workspace = true, optional = true }
+iced_widget = { version = "0.14", features = ["canvas", "svg"], optional = true }
+iced_renderer = { version = "0.14", optional = true }
+trash = { version = "5.2.6", optional = true }
 # 面板日志:产品侧(`dozer-core`)的 scope 宏搬不过来(库不许依赖它),
 # 这里直接打 `tracing`,target 沿用 `dozer::panel::project`。
-tracing = "0.1"
+tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]
 tempfile = "3"

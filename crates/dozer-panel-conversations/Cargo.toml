@@ -4,19 +4,37 @@ version = "0.1.0"
 edition.workspace = true
 publish = false
 
+# P6:界面部分在 `ui` feature、给 agent 的能力声明在 `capabilities` feature。
+[features]
+default = ["ui", "capabilities"]
+ui = [
+    "dep:dozer-i18n",
+    "dep:dozer-services",
+    "dep:dozer-panel-host",
+    "dep:byteui",
+    "dep:bytehost-core",
+    "dep:tokio",
+    "dep:iced_widget",
+    "dep:iced_renderer",
+    "dep:tracing",
+]
+capabilities = ["dep:dozer-capability", "dep:schemars"]
+
 [dependencies]
 dozer-model = { path = "../dozer-model" }
-dozer-i18n = { path = "../dozer-i18n" }
-dozer-services = { path = "../dozer-services" }
-dozer-panel-host = { path = "../dozer-panel-host" }
-byteui.workspace = true
-bytehost-core.workspace = true
-tokio.workspace = true
-iced_widget = { version = "0.14", features = ["canvas", "svg"] }
-iced_renderer = "0.14"
-tracing = "0.1"
+dozer-i18n = { path = "../dozer-i18n", optional = true }
+dozer-services = { path = "../dozer-services", optional = true }
+dozer-panel-host = { path = "../dozer-panel-host", optional = true }
+dozer-capability = { path = "../dozer-capability", features = ["schema"], optional = true }
+byteui = { workspace = true, optional = true }
+bytehost-core = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+iced_widget = { version = "0.14", features = ["canvas", "svg"], optional = true }
+iced_renderer = { version = "0.14", optional = true }
+tracing = { version = "0.1", optional = true }
 serde.workspace = true
 serde_json.workspace = true
+schemars = { version = "1", optional = true }
 
 [dev-dependencies]
 sha2 = "0.10"

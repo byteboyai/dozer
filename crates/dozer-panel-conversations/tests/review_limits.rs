@@ -1,3 +1,4 @@
+#![cfg(feature = "ui")]
 use dozer_model::TurnRecord;
 use dozer_panel_conversations::review::{ReviewEntry, review_entries_from_turns};
 

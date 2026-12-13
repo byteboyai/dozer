@@ -127,6 +127,8 @@ EXCLUDED_FILES = [
     "crates/dozer-app/web/codehealth-content/src/render-smoke.tsx",
     # P6:面板库里的能力声明是给 agent 的文字(工具说明 / 参数描述),不是界面文案。
     "crates/dozer-panel-todo/src/capabilities.rs",
+    "crates/dozer-panel-project/src/capabilities.rs",
+    "crates/dozer-panel-conversations/src/capabilities.rs",
 ]
 EXCLUDED_FILE_REASON = "测试/黄金值工具/诊断探针/内部常量;非面向用户文案"
 

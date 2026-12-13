@@ -1,3 +1,4 @@
+#![cfg(feature = "ui")]
 use dozer_model::{AgentKind, SessionRow, TurnRecord};
 use dozer_panel_conversations::{assets::*, filter::*, review::*, snapshot::*};
 use sha2::{Digest, Sha256};
