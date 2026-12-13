@@ -47,6 +47,7 @@
   "scaffold.close": "Close",
   "scaffold.closing": "In progress…",
   "scaffold.result.dir_created": "Created .dozer directory",
+  "scaffold.result.dir_created_named": "Created {dir} directory",
   "scaffold.result.docs_added": "Added {n} project docs",
   "scaffold.result.git_created": "Initialized git repository",
   "scaffold.result.imported": "Imported {n} history files",

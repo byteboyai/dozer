@@ -60,11 +60,12 @@ pub fn spawn_delete_project(
         let repo_path_fs = repo_path.clone();
         let errors = tokio::task::spawn_blocking(move || {
             let mut errors = Vec::new();
-            let dozer_dir = repo_path_fs.join(".dozer");
-            if dozer_dir.exists()
-                && let Err(e) = trash::delete(&dozer_dir)
-            {
-                errors.push(format!(".dozer directory: {e}"));
+            for target in crate::dir::delete_targets(&repo_path_fs, crate::dir::current()) {
+                if let Err(e) = trash::delete(&target) {
+                    let name = target.file_name().unwrap_or_default().to_string_lossy();
+                    let kind = if target.is_dir() { "directory" } else { "file" };
+                    errors.push(format!("{name} {kind}: {e}"));
+                }
             }
             if scope != DeleteScope::DozerOnly && has_agent_history {
                 let agent_dirs = [

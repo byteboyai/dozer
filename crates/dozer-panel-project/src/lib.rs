@@ -8,6 +8,7 @@
 
 pub mod adapter;
 pub mod delete;
+pub mod dir;
 pub mod disk;
 pub mod i18n;
 pub mod links;

@@ -34,16 +34,27 @@ pub fn step_label_fallback(key: &'static str) -> &'static str {
     }
 }
 
+/// 默认目录沿用原有词条(各语言已有译文);改过名字的产品用带名字的词条。
+fn dir_created() -> dozer_model::LocalizedText {
+    let dir = crate::dir::current();
+    if dir == crate::dir::DEFAULT {
+        keyed("scaffold.result.dir_created", "Created .dozer directory")
+    } else {
+        keyed_args(
+            "scaffold.result.dir_created_named",
+            "Created {dir} directory",
+            &[("dir", dir.name)],
+        )
+    }
+}
+
 fn ensure_dozer_dir(repo: &Path) -> ScaffoldStepResult {
-    let dir = repo.join(".dozer");
+    let dir = crate::dir::path(repo);
     if dir.is_dir() {
         return ScaffoldStepResult::AlreadyOk;
     }
     match std::fs::create_dir_all(&dir) {
-        Ok(()) => ScaffoldStepResult::Created(keyed(
-            "scaffold.result.dir_created",
-            "Created .dozer directory",
-        )),
+        Ok(()) => ScaffoldStepResult::Created(dir_created()),
         Err(e) => ScaffoldStepResult::Failed(e.to_string().into()),
     }
 }

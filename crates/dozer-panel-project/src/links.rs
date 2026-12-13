@@ -47,7 +47,7 @@ impl LinksState {
 }
 
 fn links_path(repo: &Path) -> PathBuf {
-    repo.join(".dozer").join("links.json")
+    crate::dir::path(repo).join(crate::dir::LINKS_FILE)
 }
 
 /// 文件不存在 → `None`(调用方据此判断"要不要跑首次自动发现")。文件存在但
