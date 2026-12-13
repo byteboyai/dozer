@@ -252,7 +252,13 @@ GUI 启动时注册能力清单、审批、给尚无能力的面板新增工具�
 
 **Task 6 Step 4 Digger 只读核对(未修改 `../digger`)**:`../digger/Cargo.toml` 以 `dozer-panel-{todo,project,conversations,files,browser} = { git = "...", tag = "libs-2026-12-12" }` 引用五个面板库,**没有**对它们写 `default-features = false`(`default-features = false` 只出现在 iced/pulldown-cmark 等无关依赖上)。默认 feature 下 `ui` + `capabilities` 都开,所以 Digger 重钉 tag 后行为不变;若它以后关掉默认 feature,必须显式加 `ui`(已写进发布说明)。`McpFeatures` 的新字段 `git_log` 仍要补(P5 的说明仍然有效)。
 
-**Task 6 Step 5 真实验收**:未在本环境执行 GUI 手工验收(需要真实窗口与人工调用四个工具)。等价覆盖:工具定义由黄金文件逐字钉住(迁移前 44 个工具、迁移后同一文件);`dozer-mcp` 的全部既有集成测试(`todo_tools`、`memory_tools`、`submit_session_summary`、`get_preview_context`、`preview_navigate_capability`、`file_mutation_tools`、`browser_*`、`helper_profile`、`daemon_profile`、`serve_profile`)在**不改一行**的情况下通过,它们就是"迁移前后 agent 看到的行为一致"的证明。
+**Task 6 Step 5 真实验收(审阅时补做,2026-12-13)**:隔离的 HOME / `DOZER_STATE_DIR` 下跑本分支的 `dozer`、`dozerd`、`dozer-mcp`。`list_todos`、`add_todo`、`write_memory`、`list_memories`、`get_memory`、`locate_in_file`、`get_preview_context` 返回正常;`preview_navigate` 返回 `accepted`,随后 `get_preview_context` 回读到目标选区(第 4 行整行)。观察到:窗口未聚焦时截图里的选区高亮停在上一次位置,当前行底色已在新行;本分支没有改 `dozer-app` / 编辑器页面,原因未查。
+
+**审阅修复(2026-12-13)**
+
+- Task 5 搬移时有 6 个浏览器工具的 `policy` 写错(跟着 `mutating` 走了,两者本就独立):`browser_operation` / `browser_dialogs` / `browser_diagnostics` / `browser_frames` / `browser_downloads` 应为 `ReadOnly`,`browser_wait` 应为 `Write`。当时没有生产代码读 `policy`,agent 行为未受影响。已改回,并在 `tests/registry.rs` 把 44 条声明(面板、分组、策略、执行位置)按 `main` 的值钉住。**计划本身漏了这一条:黄金文件不覆盖声明。**
+- `check-mcp-deps.sh` 接进 CI;去掉几处还在说"宏路由"的注释。
+- 修复后干净快照:`cargo test --workspace` 4193 通过 / 0 失败,CEF 下 1269 / 0,clippy、fmt、各门禁通过。
 
 **实现备注**
 
