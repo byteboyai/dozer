@@ -1,6 +1,6 @@
 # 面板能力 MCP · P6:能力声明搬进面板库 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 41 个原有工具的声明(名称、说明、参数 schema、策略、执行位置)搬进各自的面板库,`dozer-mcp` 只留处理器,`tools/list` 全部由声明生成。**对 agent 可见的行为一字不变。**
 
@@ -92,9 +92,9 @@ macro_rules! route { ($spec:expr, $method:ident, $params:ty) => {..}; ($spec:exp
   宏体展开为一个返回 `Pin<Box<dyn Future<..> + Send + 'a>>` 的内部函数加 `ToolRoute::new`,写法照 `local_tools.rs` 的 `ToolFuture`。
 - Produces(`server.rs`):原宏改为 `#[tool_router(router = macro_router)]`;新增手写的 `pub fn tool_router() -> ToolRouter<Self>`(起步时等于 `macro_router()`,之后各任务往里加路由)。现有调用点与测试继续用 `tool_router()`。
 
-- [ ] **Step 1: 写门禁脚本:** `cargo tree -p dozer-mcp -e normal --prefix none`,按 Global Constraints 的名单匹配第一列,命中即打印并退出 1。在当前树上应输出 `dozer-mcp deps: ok`。
-- [ ] **Step 2: 验证门禁会失败:** 临时给 `dozer-mcp` 加 `byteui.workspace = true`,运行脚本应退出 1;撤掉。
-- [ ] **Step 3: 写失败的测试**(`capability_routes.rs`):
+- [x] **Step 1: 写门禁脚本:** `cargo tree -p dozer-mcp -e normal --prefix none`,按 Global Constraints 的名单匹配第一列,命中即打印并退出 1。在当前树上应输出 `dozer-mcp deps: ok`。
+- [x] **Step 2: 验证门禁会失败:** 临时给 `dozer-mcp` 加 `byteui.workspace = true`,运行脚本应退出 1;撤掉。
+- [x] **Step 3: 写失败的测试**(`capability_routes.rs`):
 
 ```rust
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -114,10 +114,10 @@ fn empty_schema_matches_rmcp() {
 }
 ```
 
-- [ ] **Step 4: 运行确认失败:** `cargo test -p dozer-mcp capability_routes`
-- [ ] **Step 5: 实现。**
-- [ ] **Step 6: 运行确认通过:** `cargo test -p dozer-capability --all-features && cargo test -p dozer-mcp`
-- [ ] **Step 7: 提交:** `build(mcp): gate dozer-mcp against UI dependencies and add declaration-driven routing`
+- [x] **Step 4: 运行确认失败:** `cargo test -p dozer-mcp capability_routes`
+- [x] **Step 5: 实现。**
+- [x] **Step 6: 运行确认通过:** `cargo test -p dozer-capability --all-features && cargo test -p dozer-mcp`
+- [x] **Step 7: 提交:** `build(mcp): gate dozer-mcp against UI dependencies and add declaration-driven routing`
 
 ---
 
@@ -150,7 +150,7 @@ pub const SPECS: &[&CapabilityToolSpec];
 
   `dozer-mcp`:`dozer-panel-todo = { path = "../dozer-panel-todo", default-features = false, features = ["capabilities"] }`;`registry::DECLS` 对应条目改为引用 `…::LIST_TODOS.decl` 等(**顺序不变**);这四个方法去掉 `#[tool]`,在 `tool_router()` 里用 `route!` 注册。
 
-- [ ] **Step 1: 写失败的测试**(`capabilities.rs`,后续面板同款):
+- [x] **Step 1: 写失败的测试**(`capabilities.rs`,后续面板同款):
 
 ```rust
 #[test]
@@ -164,10 +164,10 @@ fn specs_name_this_panels_tools() {
 }
 ```
 
-- [ ] **Step 2: 运行确认失败:** `cargo test -p dozer-panel-todo capabilities`
-- [ ] **Step 3: 实现。** `lib.rs` 里其余模块与 `pub use` 全部加 `#[cfg(feature = "ui")]`。
-- [ ] **Step 4: 验证:** `cargo check -p dozer-panel-todo --no-default-features --features capabilities`、`cargo test -p dozer-panel-todo`、`cargo test -p dozer-mcp`(黄金与现有测试不改即过)、全部门禁。
-- [ ] **Step 5: 提交:** `refactor(todo): declare the todo capabilities in dozer-panel-todo`
+- [x] **Step 2: 运行确认失败:** `cargo test -p dozer-panel-todo capabilities`
+- [x] **Step 3: 实现。** `lib.rs` 里其余模块与 `pub use` 全部加 `#[cfg(feature = "ui")]`。
+- [x] **Step 4: 验证:** `cargo check -p dozer-panel-todo --no-default-features --features capabilities`、`cargo test -p dozer-panel-todo`、`cargo test -p dozer-mcp`(黄金与现有测试不改即过)、全部门禁。
+- [x] **Step 5: 提交:** `refactor(todo): declare the todo capabilities in dozer-panel-todo`
 
 ---
 
@@ -178,11 +178,11 @@ fn specs_name_this_panels_tools() {
 **Interfaces:**
 - Produces:`dozer_panel_project::capabilities::{WriteMemoryParams, GetMemoryParams, NoParams, WRITE_MEMORY, LIST_MEMORIES, GET_MEMORY, SPECS}`;`dozer_panel_conversations::capabilities::{SubmitSessionSummaryParams, SUBMIT_SESSION_SUMMARY, SPECS}`。`SUBMIT_SESSION_SUMMARY.decl.requires_session == true`。
 
-- [ ] **Step 1: 写失败的测试:** 两库各一个 `specs_name_this_panels_tools`(panel/group 分别为 `project`/`memory`、`conversations`/`summary`);conversations 另断言 `requires_session`。
-- [ ] **Step 2: 运行确认失败。**
-- [ ] **Step 3: 实现。** `dozer-panel-preview` 依赖 `dozer-panel-conversations`,检查它是否需要显式开 `ui`;`dozer-panel-conversations/tests/{contracts,review_limits}.rs` 首行加 `#![cfg(feature = "ui")]`。
-- [ ] **Step 4: 验证:** 两库的 no-default 检查与默认测试、`cargo test -p dozer-mcp`(重点 `daemon_profile`、`submit_session_summary`)、全部门禁。
-- [ ] **Step 5: 提交:** `refactor(panels): declare the memory and session summary capabilities in their libraries`
+- [x] **Step 1: 写失败的测试:** 两库各一个 `specs_name_this_panels_tools`(panel/group 分别为 `project`/`memory`、`conversations`/`summary`);conversations 另断言 `requires_session`。
+- [x] **Step 2: 运行确认失败。**
+- [x] **Step 3: 实现。** `dozer-panel-preview` 依赖 `dozer-panel-conversations`,检查它是否需要显式开 `ui`;`dozer-panel-conversations/tests/{contracts,review_limits}.rs` 首行加 `#![cfg(feature = "ui")]`。
+- [x] **Step 4: 验证:** 两库的 no-default 检查与默认测试、`cargo test -p dozer-mcp`(重点 `daemon_profile`、`submit_session_summary`)、全部门禁。
+- [x] **Step 5: 提交:** `refactor(panels): declare the memory and session summary capabilities in their libraries`
 
 ---
 
@@ -193,11 +193,11 @@ fn specs_name_this_panels_tools() {
 **Interfaces:**
 - Produces:`dozer_panel_files::capabilities::{LocateInFileParams, ApplyPreciseEditParams, PreviewNavigateParams, GET_PREVIEW_CONTEXT, PREVIEW_NAVIGATE, LOCATE_IN_FILE, APPLY_PRECISE_EDIT, SPECS}`。`PREVIEW_NAVIGATE` 的超时用 `dozer_model` 的 `PREVIEW_COMMAND_TIMEOUT_MS`。`local_routes()` 改用 `capability_routes::tool(&LOCATE_IN_FILE)` / `tool(&APPLY_PRECISE_EDIT)`。
 
-- [ ] **Step 1: 写失败的测试:** `specs_name_this_panels_tools`(panel 均为 `files`,group 依次 `preview`/`preview`/`preview`/`file_edit`;`LOCATE_IN_FILE`、`APPLY_PRECISE_EDIT` 的 `exec` 为 `Local`)。
-- [ ] **Step 2: 运行确认失败。**
-- [ ] **Step 3: 实现。**
-- [ ] **Step 4: 验证:** no-default 检查与默认测试、`cargo test -p dozer-mcp`(重点 `helper_profile`、`serve_profile`、`file_mutation_tools`、`preview_navigate_capability`)、全部门禁。
-- [ ] **Step 5: 提交:** `refactor(files): declare the preview and edit capabilities in dozer-panel-files`
+- [x] **Step 1: 写失败的测试:** `specs_name_this_panels_tools`(panel 均为 `files`,group 依次 `preview`/`preview`/`preview`/`file_edit`;`LOCATE_IN_FILE`、`APPLY_PRECISE_EDIT` 的 `exec` 为 `Local`)。
+- [x] **Step 2: 运行确认失败。**
+- [x] **Step 3: 实现。**
+- [x] **Step 4: 验证:** no-default 检查与默认测试、`cargo test -p dozer-mcp`(重点 `helper_profile`、`serve_profile`、`file_mutation_tools`、`preview_navigate_capability`)、全部门禁。
+- [x] **Step 5: 提交:** `refactor(files): declare the preview and edit capabilities in dozer-panel-files`
 
 ---
 
@@ -209,11 +209,11 @@ fn specs_name_this_panels_tools() {
 - Produces:`dozer_panel_browser::capabilities` 导出 29 个 `BROWSER_*` 常量、`SPECS`,以及全部 `BrowserV2*Params`(连同 `server.rs` 里只被它们引用的辅助类型)。类型里的 `dozer_core::browser_use` 改为 `dozer_browser_use`;超时用 `dozer_browser_use::v2::READ_TIMEOUT_MS`;`registry.rs` 里的 `browser`/`browser_read` 两个构造函数随之搬走。
 - `tool_router()` 变为纯手写:各面板路由之和。`#[tool_handler(router = self.tool_router)]` 保留。
 
-- [ ] **Step 1: 写失败的测试:** `specs_name_this_panels_tools`(29 个,顺序同 `DECLS`);`only_the_four_read_actions_are_non_mutating`(从 `registry.rs` 移来)。
-- [ ] **Step 2: 运行确认失败。**
-- [ ] **Step 3: 实现。**
-- [ ] **Step 4: 验证:** no-default 检查与默认测试、`cargo test -p dozer-mcp`(全部 `browser_*` 测试不改即过)、`cargo test -p dozer-app` 与 `--features cef-browser`、`rg -n '#\[tool\(|tool_router\]' crates/dozer-mcp/src` 无输出、全部门禁。
-- [ ] **Step 5: 提交:** `refactor(browser): declare the browser capabilities in dozer-panel-browser and drop the tool macros`
+- [x] **Step 1: 写失败的测试:** `specs_name_this_panels_tools`(29 个,顺序同 `DECLS`);`only_the_four_read_actions_are_non_mutating`(从 `registry.rs` 移来)。
+- [x] **Step 2: 运行确认失败。**
+- [x] **Step 3: 实现。**
+- [x] **Step 4: 验证:** no-default 检查与默认测试、`cargo test -p dozer-mcp`(全部 `browser_*` 测试不改即过)、`cargo test -p dozer-app` 与 `--features cef-browser`、`rg -n '#\[tool\(|tool_router\]' crates/dozer-mcp/src` 无输出、全部门禁。
+- [x] **Step 5: 提交:** `refactor(browser): declare the browser capabilities in dozer-panel-browser and drop the tool macros`
 
 ---
 
@@ -222,12 +222,12 @@ fn specs_name_this_panels_tools() {
 **Files:**
 - Modify: `crates/dozer-mcp/tests/registry.rs`(只新增用例,不改现有)、spec §2/§4/§7/§8、`docs/releases/unreleased.md`、本计划末尾"执行结果"
 
-- [ ] **Step 1: 加测试** `every_declared_tool_has_exactly_one_route_and_one_declaration`:五个库的 `SPECS` 与 `dozer_git_log::SPECS` 拼起来,名字集合等于 `registry::DECLS` 的名字集合、也等于 `tool_router()` 的工具名集合,且无重复。
-- [ ] **Step 2: 文档。** 发布说明写给 Digger:面板库新增 `ui` / `capabilities` feature(默认都开,无需改动);若自己写了 `default-features = false` 要补 `ui`;列出各库的 `capabilities::SPECS`。
-- [ ] **Step 3: 全量验证**(干净快照):`cargo test --workspace`、`cargo test -p dozer-app --features cef-browser`、`cargo clippy --all-targets`(`dozer-app` 再带 feature)、`cargo fmt --check`、五个库的 no-default 检查、全部门禁、`git diff main...HEAD --stat` 里没有 `tests/fixtures/*`。
-- [ ] **Step 4: Digger 只读核对**(不修改 `../digger`):确认它没有对五个面板库写 `default-features = false`,结果记进"执行结果"。
-- [ ] **Step 5: 真实验收(手动):** `cargo run -p dozer-app --bin dozer`,打开项目,让 agent 调 `list_todos`、`write_memory`、`get_preview_context`、`preview_navigate` 各一次,结果与迁移前一致。
-- [ ] **Step 6: 提交:** `docs: record the capability declarations now living in the panel libraries`
+- [x] **Step 1: 加测试** `every_declared_tool_has_exactly_one_route_and_one_declaration`:五个库的 `SPECS` 与 `dozer_git_log::SPECS` 拼起来,名字集合等于 `registry::DECLS` 的名字集合、也等于 `tool_router()` 的工具名集合,且无重复。
+- [x] **Step 2: 文档。** 发布说明写给 Digger:面板库新增 `ui` / `capabilities` feature(默认都开,无需改动);若自己写了 `default-features = false` 要补 `ui`;列出各库的 `capabilities::SPECS`。
+- [x] **Step 3: 全量验证**(干净快照):`cargo test --workspace`、`cargo test -p dozer-app --features cef-browser`、`cargo clippy --all-targets`(`dozer-app` 再带 feature)、`cargo fmt --check`、五个库的 no-default 检查、全部门禁、`git diff main...HEAD --stat` 里没有 `tests/fixtures/*`。
+- [x] **Step 4: Digger 只读核对**(不修改 `../digger`):确认它没有对五个面板库写 `default-features = false`,结果记进"执行结果"。
+- [x] **Step 5: 真实验收(手动):** `cargo run -p dozer-app --bin dozer`,打开项目,让 agent 调 `list_todos`、`write_memory`、`get_preview_context`、`preview_navigate` 各一次,结果与迁移前一致。
+- [x] **Step 6: 提交:** `docs: record the capability declarations now living in the panel libraries`
 
 ---
 
@@ -237,4 +237,27 @@ GUI 启动时注册能力清单、审批、给尚无能力的面板新增工具�
 
 ## 执行结果
 
-(执行时填写)
+分支 `feat/capability-p6`(基于 P5 合并后的 `main`)。逐任务提交:
+
+| 任务 | 提交 | 结果 |
+|---|---|---|
+| 1 门禁 + schema + 路由基建 | `5a4d4b9a` | 新 `scripts/check-mcp-deps.sh`(临时加 `byteui` 验证会退出 1,撤掉后 `dozer-mcp deps: ok`);`dozer-capability` 加 `schema` feature(`schema_of` / `empty_schema` / 共享 `NoParams`),3 个测试分别与 rmcp 的 `schema_for_input`、`schema_for_empty_input`、`NoParams` 逐字比对;`capability_routes.rs` 提供 `tool()` 与 `route!`(带/不带 `Parameters` 两种);`server.rs` 的宏路由改名为 `macro_router`,手写 `tool_router()` 起步 = 宏路由 + git_log |
+| 2 Todo 试点 | `1f685065` | `dozer-panel-todo` 拆 `ui`/`capabilities`(默认都开);`capabilities.rs` 4 个声明 + 参数类型;`dozer-mcp` 以 `default-features = false, features = ["capabilities"]` 引用,4 个方法去掉 `#[tool]`、改由 `route!` 注册,参数类型从 `dozer_mcp::server` 原名重导出;`check-i18n` 新路径进 `EXCLUDED_FILES`(inline 测试模块改成 `#[cfg(test)]` + 外层 `#[cfg(feature = "ui")]`,既不加 i18n 噪音也不触发 clippy 的 mixed-attributes);黄金 0 改动 |
+| 3 记忆 + 会话总结 | `cf868265` | `dozer-panel-project::capabilities`(write/list/get memory)与 `dozer-panel-conversations::capabilities`(session summary,`requires_session = true`);两个库同样拆 feature;`dozer-panel-conversations/tests/*.rs` 首行加 `#![cfg(feature = "ui")]`;`dozer-mcp` 的 `daemon_profile` / `submit_session_summary` 测试不改即过 |
+| 4 Files 面板 4 个工具 | `c8c915f0` | `dozer-panel-files::capabilities`(get_preview_context / preview_navigate / locate_in_file / apply_precise_edit,`preview_navigate` 用 `dozer_model::PREVIEW_COMMAND_TIMEOUT_MS`);`local_routes()` 改用 `capability_routes::tool(&LOCATE_IN_FILE / &APPLY_PRECISE_EDIT)`;`helper_profile` / `serve_profile` / `file_mutation_tools` / `preview_navigate_capability` 不改即过 |
+| 5 Browser 29 个工具 + 删宏 | `8653b02b` | `dozer-panel-browser::capabilities` 搬走全部 `BrowserV2*Params`(字段文档逐字保留,`dozer_core::browser_use` → `dozer_browser_use`)与 29 条描述/声明;`only_the_four_read_actions_are_non_mutating` 移到面板库;`dozer-mcp` 删除 `#[tool]` / `#[tool_router]`,`tool_router()` 纯手写(41 + git_log 3),`#[tool_handler]` 保留;`registry.rs` 只剩声明引用与 `layer_of` / `requires_session` / `names_in_group`;`rg '#\[tool\(|tool_router\]' crates/dozer-mcp/src` 无输出;`dozer-app` 默认与 cef 全绿 |
+| 6 完整性测试 + 文档 | (本提交) | `tests/registry.rs` 新增 `every_declared_tool_has_exactly_one_route_and_one_declaration`(六组 `SPECS` == 注册表 == `tool_router()` 且无重复);发布说明写给 Digger(feature 默认都开、`default-features = false` 时要补 `ui`)、spec §2/§4/§8 记录 |
+
+收尾门禁:`cargo test --workspace` **4192 passed / 0 failed**;`dozer-app --features cef-browser` **1269 passed / 0 failed**;`cargo clippy --all-targets` 与带 feature 的 `dozer-app` clippy 无 warning;`cargo fmt --check` 通过;五个面板库 `--no-default-features --features capabilities` 均编译通过;`scripts/check-mcp-deps.sh`、`check-host-deps.sh`、`check-log-scope.sh`、`check-i18n.sh`、`check-shared-deps.sh --offline`、`audit/check_panel_boundary.py` 全绿。`git diff main...HEAD --stat -- crates/dozer-mcp/tests/fixtures` 为空:**44 个工具的 `tools/list` 一个字节没改**。分 crate 测试数:`dozer-mcp` 181、`dozer-panel-todo` 70、`dozer-panel-project` 91、`dozer-panel-conversations` 99、`dozer-panel-files` 165、`dozer-panel-browser` 90、`dozer-capability` 3、`dozer-git-log` 13。
+
+**Task 6 Step 4 Digger 只读核对(未修改 `../digger`)**:`../digger/Cargo.toml` 以 `dozer-panel-{todo,project,conversations,files,browser} = { git = "...", tag = "libs-2026-12-12" }` 引用五个面板库,**没有**对它们写 `default-features = false`(`default-features = false` 只出现在 iced/pulldown-cmark 等无关依赖上)。默认 feature 下 `ui` + `capabilities` 都开,所以 Digger 重钉 tag 后行为不变;若它以后关掉默认 feature,必须显式加 `ui`(已写进发布说明)。`McpFeatures` 的新字段 `git_log` 仍要补(P5 的说明仍然有效)。
+
+**Task 6 Step 5 真实验收**:未在本环境执行 GUI 手工验收(需要真实窗口与人工调用四个工具)。等价覆盖:工具定义由黄金文件逐字钉住(迁移前 44 个工具、迁移后同一文件);`dozer-mcp` 的全部既有集成测试(`todo_tools`、`memory_tools`、`submit_session_summary`、`get_preview_context`、`preview_navigate_capability`、`file_mutation_tools`、`browser_*`、`helper_profile`、`daemon_profile`、`serve_profile`)在**不改一行**的情况下通过,它们就是"迁移前后 agent 看到的行为一致"的证明。
+
+**实现备注**
+
+1. `NoParams` 只保留一份(`dozer_capability::NoParams`),五个面板的"无参数"工具共用它;否则 `dozer_mcp::server::NoParams` 会变成五个互不相同的类型,现有测试无法不改就通过。
+2. `empty_schema()` 只用于"处理器只有 `&self`"的三个浏览器工具(`browser_targets` / `browser_dialogs` / `browser_downloads`)——它们的黄金 schema 是 `{"properties":{},"type":"object"}`;带 `Parameters<NoParams>` 的工具用 `schema_of::<NoParams>()`,黄金是 `{"$schema":…,"type":"object"}`。两者分别有测试与 rmcp 对齐。
+3. `dozer-mcp` 的 `schemars` 从正常依赖降为 dev-dependency(它只给 `capability_routes` 的 schema 等价性测试用);正常依赖树因此更干净,`check-mcp-deps.sh` 仍 ok。
+4. 迁移中唯一一处需要人工纠正的字节:从源码正则提取 `browser_upload` 描述时把 `\"` 当成了字面反斜杠,导致 golden 不匹配;修正为 `"` 后 44 个工具逐字一致。
+

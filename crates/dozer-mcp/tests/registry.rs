@@ -2,6 +2,7 @@
 //! 名字必须与 `tests/fixtures/tools_list_golden.json` 逐字一致。
 
 use dozer_capability::Layer;
+use dozer_mcp::server::DozerMcpServer;
 use serde_json::Value;
 
 fn golden_names() -> Vec<String> {
@@ -120,4 +121,41 @@ fn session_bound_tools_are_flagged() {
         .collect();
     flagged.sort();
     assert_eq!(flagged, ["submit_session_summary"]);
+}
+
+/// P6:每个工具恰好有一条声明和一条路由,且声明与路由来自同一批面板库。
+#[test]
+fn every_declared_tool_has_exactly_one_route_and_one_declaration() {
+    let mut from_specs: Vec<&str> = Vec::new();
+    for specs in [
+        dozer_panel_todo::capabilities::SPECS,
+        dozer_panel_project::capabilities::SPECS,
+        dozer_panel_conversations::capabilities::SPECS,
+        dozer_panel_files::capabilities::SPECS,
+        dozer_panel_browser::capabilities::SPECS,
+        &dozer_git_log::SPECS[..],
+    ] {
+        from_specs.extend(specs.iter().map(|spec| spec.decl.name));
+    }
+    let mut declared = from_specs.clone();
+    declared.sort_unstable();
+    let mut dedup = declared.clone();
+    dedup.dedup();
+    assert_eq!(declared, dedup, "同一个工具被两个面板声明了");
+
+    let mut registry: Vec<&str> = dozer_mcp::registry::DECLS
+        .iter()
+        .map(|decl| decl.name)
+        .collect();
+    registry.sort_unstable();
+    assert_eq!(declared, registry, "注册表与面板库的 SPECS 不一致");
+
+    let mut routes: Vec<String> = DozerMcpServer::tool_router()
+        .list_all()
+        .into_iter()
+        .map(|tool| tool.name.to_string())
+        .collect();
+    routes.sort();
+    let routes: Vec<&str> = routes.iter().map(String::as_str).collect();
+    assert_eq!(routes, declared, "路由与声明不一致");
 }

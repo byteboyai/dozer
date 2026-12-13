@@ -36,10 +36,10 @@ C 类现在是两套各写各的总线：`PreviewCommandBus`（`preview_commands
 **目标**
 
 1. 能力以面板为归属：面板声明自己愿意给 agent 用的能力（名称、参数 schema、策略、执行位置）。
-2. 共享库面板在**库里**声明，Digger 引同一个库即得同一份清单；内置面板（见 §3）在 `dozer-app` 里声明。
+2. 共享库面板在**库里**声明，Digger 引同一个库即得同一份清单；内置面板（见 §3）在 `dozer-app` 里声明。**P6 已实现（2026-12-13）**：五个共享面板库各自有 `capabilities` feature 与 `capabilities::SPECS`（界面部分在 `ui` feature），`dozer-mcp` 只开 `capabilities`；`git_log` 是内置面板，声明留在 `dozer-git-log`。
 3. 声明只是数据，不带实现、不引入 dozerd / dozer-core / GUI 依赖。
 4. C 类（必须在 GUI 里执行）统一到**一条通用调用总线**，新增面板能力不再复制一套队列/waiter/超时逻辑。
-5. `tools/list` 由注册表生成，不再逐个手写 `#[tool]`。
+5. `tools/list` 由注册表生成，不再逐个手写 `#[tool]`。**P6 已实现（2026-12-13）**：`dozer-mcp` 的 `#[tool]` / `#[tool_router]` 已全部删除，`tool_router()` 由五个面板库 + `dozer-git-log` 的声明（`CapabilityToolSpec`）逐条构造，工具黄金文件逐字不变。
 6. 本稿**不改任何现有工具名**：浏览器工具改名已由 `2026-12-11-browser-tools-drop-v1-and-rename.md` 做完并发布，
    迁入注册表的 41 个名字此后固定。
 7. 保留 `apply_precise_edit`（用户 2026-12-11 裁决）。
@@ -70,7 +70,7 @@ pub struct CapabilityDecl {
     pub name: &'static str,          // MCP tool 名
     pub panel: &'static str,         // 与 PanelKind 面板名一致（file、git_log、todo…）
     pub description: &'static str,
-    pub params_schema: fn() -> serde_json::Value,   // P1 暂不含：现有工具的 schema 仍由宏提供，阶段 4（git_log）起加入
+    pub params_schema: fn() -> serde_json::Value,   // P6 已落地：面板库用 `dozer_capability::schema_of` / `empty_schema` 生成
     pub policy: CapabilityPolicy,    // ReadOnly | Write | NeedsApproval
     pub exec: ExecLocation,          // Local | Daemon | Cached | Gui
     pub group: &'static str,         // 对应 McpFeatures 的开关组
@@ -186,7 +186,7 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 
 ## 8. 迁移顺序
 
-1. **骨架**：`dozer-capability` crate、注册表、`tools/list` 动态化（输出与现状逐字相同），先迁 12 个非浏览器工具；同阶段把 `file_mutation.rs` 的纯逻辑搬进新 crate（O10），使 `locate_in_file` / `apply_precise_edit` 成为 `Local` 能力，helper profile 随之可用。
+1. **骨架**：`dozer-capability` crate、注册表、`tools/list` 动态化（输出与现状逐字相同），先迁 12 个非浏览器工具；同阶段把 `file_mutation.rs` 的纯逻辑搬进新 crate（O10），使 `locate_in_file` / `apply_precise_edit` 成为 `Local` 能力，helper profile 随之可用。**P6 补充（2026-12-13）**：骨架之后又走了一步——41 个工具的声明（含说明与参数 schema）搬进各自的面板库，`dozer-mcp` 只留处理器，`#[tool]` 宏全部删除；`tools/list` 输出仍逐字不变。
 2. **总线**：实现 `CapabilityBus`；先迁最简单的 `preview_navigate`，再迁改名后的 `browser_*`（29 个：原 23 个 + 6 个页签/历史工具）。`browser_use` 已删除，不在迁移范围内。**P3 已完成：`CapabilityBus` + `preview_navigate`（2026-12-12）。**
 3. **browser 一致性**：迁完带一致性测试（同一批请求在新旧总线上结果相同，含 `reap` / `reap_active` 的触发与错误类别）；任何语义缺口回到 §5 调整总线而非削弱 v2。**P4 已完成：`browser_v2_wire_characterization.rs` 的 15 个用例迁移前先绿、迁移后不改仍绿（2026-12-13）。**
 4. **首个新增消费者：git_log**（O6 已决），验证"面板声明 → agent 可用"端到端。**P5 已完成（2026-12-13）**：`dozer-git-log` 声明 `git_log_list` / `git_log_files`（L1，进程内 bytegit）与 `git_log_selection`（L3，走既有 `RunCapability`，不新增线上类型），`dozer-mcp` 用 `ToolRoute` 动态注册（`CapabilityToolSpec` 带上描述与手写 schema）；`McpFeatures` 增加 `git_log` 开关组。

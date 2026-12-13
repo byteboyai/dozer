@@ -104,6 +104,26 @@ What changed for consumers:
   registered without a `#[tool]` macro route. No new `dozer-core`
   `Request`/`Reply` variants: `git_log_selection` rides the existing
   `RunCapability` bus.
+- **The 41 original tools are now declared in their panel libraries (P6).**
+  `dozer-panel-todo`, `dozer-panel-project`, `dozer-panel-conversations`,
+  `dozer-panel-files` and `dozer-panel-browser` each gained a
+  `capabilities` feature exposing `capabilities::SPECS` (tool name, description,
+  parameter schema, policy, exec location); `dozer-mcp` keeps only the handlers
+  and builds `tools/list` / `tools/call` from those declarations. The macros
+  (`#[tool]` / `#[tool_router]`) are gone from `dozer-mcp`. **The wire shape is
+  unchanged**: the tool list golden (44 tools) is byte-identical.
+- **`ui` / `capabilities` features on the five panel libraries.** Both are on by
+  default, so `dozer-app`, Digger and any consumer using the default features
+  need no changes. A consumer that wrote `default-features = false` must add
+  `features = ["ui"]` to keep the panel UI (or `["capabilities"]` to get only
+  the agent-facing declarations). `dozer-mcp` depends on all five with
+  `default-features = false, features = ["capabilities"]`; a new
+  `scripts/check-mcp-deps.sh` gate keeps iced/wry/winit/wgpu/byteui/bytehost
+  out of its normal dependency tree.
+- **Moved parameter types are re-exported** from `dozer_mcp::server` under their
+  old names (`AddTodoParams`, `BrowserV2ClickParams`, …), so existing Digger
+  call sites keep compiling. `dozer_capability::NoParams` is the one shared
+  no-argument parameter type.
 - **Waiting for the GUI no longer occupies a daemon work slot.** `RunCapability`
   and `RunPreviewCommand` release the slot while they wait, as `RunBrowserV2`
   already did. Before this, 16 concurrent calls left the GUI unable to poll or
