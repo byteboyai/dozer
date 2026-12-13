@@ -611,3 +611,250 @@ async fn query_and_cancel_capability_round_trip() {
         "unknown capability request id"
     );
 }
+
+fn browser_request(
+    id: &str,
+    project_id: i64,
+    action: dozer_core::browser_use::v2::ActionV2,
+    deadline_ms: u64,
+) -> dozer_core::browser_use::v2::BrowserRequestV2 {
+    use dozer_core::browser_use::v2::{ProjectKey, RequestId, Scope, TargetRef};
+    dozer_core::browser_use::v2::BrowserRequestV2 {
+        schema_version: dozer_core::browser_use::v2::SCHEMA_VERSION,
+        request_id: RequestId::new(id).unwrap(),
+        scope: Scope::Project {
+            project: ProjectKey::new(format!("p{project_id}")).unwrap(),
+        },
+        target: Some(TargetRef {
+            target_id: "target-1".into(),
+            generation: 1,
+        }),
+        action,
+        deadline_ms,
+        expected_document: None,
+        limits: None,
+    }
+}
+
+/// Task 4: a caller speaking the new generic request, served by a provider
+/// that still polls the legacy `TakePendingBrowserV2` wire.
+#[tokio::test]
+async fn a_new_style_caller_is_served_by_a_legacy_browser_provider() {
+    use dozer_core::browser_use::v2::{
+        ActionV2, BrowserResultV2, OperationStateV2, RequestId, SCHEMA_VERSION,
+    };
+
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let caller = Client::new(sock.clone());
+    let provider = Client::new(sock.clone());
+
+    let browser = browser_request(
+        "observe-1",
+        project_id,
+        ActionV2::Observe {
+            all_frames: true,
+            include_shadow_dom: true,
+            page: None,
+            visible_only: None,
+            max_elements: None,
+            include_accessibility: None,
+            max_text_chars: None,
+        },
+        now_ms() + 20_000,
+    );
+    let capability = dozer_core::browser_capability::to_capability_request(&browser, project_id);
+    assert_eq!(capability.capability, "browser_observe");
+    assert!(!capability.mutating);
+
+    let run = tokio::spawn({
+        let caller = caller.clone();
+        async move { caller.run_capability(capability).await }
+    });
+    let mut taken = Vec::new();
+    for _ in 0..600 {
+        taken = provider
+            .take_pending_browser_v2_as(project_id, Some("gui-test"))
+            .await
+            .unwrap();
+        if !taken.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(taken.len(), 1, "the legacy provider received the request");
+    assert_eq!(taken[0], browser);
+
+    let completed = BrowserResultV2 {
+        schema_version: SCHEMA_VERSION,
+        request_id: RequestId::new("observe-1").unwrap(),
+        operation_id: Some("observe-1".into()),
+        status: OperationStateV2::Completed,
+        target: browser.target.clone(),
+        document_id: None,
+        observation: None,
+        capture: None,
+        tabs: None,
+        dialogs: None,
+        popups: None,
+        diagnostics: None,
+        downloads: None,
+        frames: None,
+        error: None,
+        finished_at_ms: None,
+    };
+    provider
+        .report_browser_v2_result_as(completed.clone(), Some("gui-test"))
+        .await
+        .unwrap();
+
+    let result = run.await.unwrap().unwrap();
+    assert_eq!(result.status, CapabilityStatus::Ok);
+    assert_eq!(
+        serde_json::from_value::<BrowserResultV2>(result.value.unwrap()).unwrap(),
+        completed
+    );
+}
+
+/// Keep taking browser requests and never reporting them, so the caller's own
+/// deadline (not `reap_active`) classifies the expiry.
+fn keep_taking_browser(sock: std::path::PathBuf, project_id: i64) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let client = Client::new(sock);
+        loop {
+            let _ = client
+                .take_pending_browser_v2_as(project_id, Some("gui-test"))
+                .await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+}
+
+#[tokio::test]
+async fn the_mutating_flag_follows_the_action() {
+    use dozer_core::browser_use::v2::ActionV2;
+    use serde_json::json;
+
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let caller = Client::new(sock.clone());
+
+    let click: ActionV2 = serde_json::from_value(json!({
+        "kind": "click",
+        "target": { "frame": "main", "locator": { "kind": "css", "selector": "#a" } },
+    }))
+    .unwrap();
+    let write = browser_request("write", project_id, click, now_ms() + 1_500);
+    let write = dozer_core::browser_capability::to_capability_request(&write, project_id);
+    assert!(write.mutating);
+    let poller = keep_taking_browser(sock.clone(), project_id);
+    let result = caller.run_capability(write).await.unwrap();
+    poller.abort();
+    assert_eq!(
+        result.error.as_ref().expect("error").class,
+        CapabilityErrorClass::UnknownAfterDispatch,
+        "a dispatched write is unknown after its deadline"
+    );
+
+    let observe = browser_request(
+        "read",
+        project_id,
+        ActionV2::Observe {
+            all_frames: true,
+            include_shadow_dom: true,
+            page: None,
+            visible_only: None,
+            max_elements: None,
+            include_accessibility: None,
+            max_text_chars: None,
+        },
+        now_ms() + 1_500,
+    );
+    let read = dozer_core::browser_capability::to_capability_request(&observe, project_id);
+    assert!(!read.mutating);
+    let poller = keep_taking_browser(sock, project_id);
+    let result = caller.run_capability(read).await.unwrap();
+    poller.abort();
+    assert_eq!(
+        result.error.as_ref().expect("error").class,
+        CapabilityErrorClass::Timeout,
+        "a dispatched read is only expired"
+    );
+}
+
+/// Review Focus 5: an MCP client that disconnects mid-request frees the serial
+/// browser slot for the next one.
+#[tokio::test]
+async fn client_hangup_frees_the_browser_slot() {
+    use dozer_core::browser_use::v2::ActionV2;
+
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let provider = Client::new(sock.clone());
+
+    let first = browser_request("first", project_id, ActionV2::TabList, now_ms() + 30_000);
+    let first = dozer_core::browser_capability::to_capability_request(&first, project_id);
+    let run = tokio::spawn({
+        let caller = Client::new(sock.clone());
+        async move { caller.run_capability(first).await }
+    });
+    let mut taken = Vec::new();
+    for _ in 0..600 {
+        taken = provider
+            .take_pending_browser_v2_as(project_id, Some("gui-test"))
+            .await
+            .unwrap();
+        if !taken.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(taken.len(), 1);
+    run.abort();
+    let _ = run.await;
+
+    let second = browser_request("second", project_id, ActionV2::TabList, now_ms() + 30_000);
+    let second = dozer_core::browser_capability::to_capability_request(&second, project_id);
+    let run = tokio::spawn({
+        let caller = Client::new(sock.clone());
+        async move { caller.run_capability(second).await }
+    });
+    let mut taken = Vec::new();
+    for _ in 0..600 {
+        taken = provider
+            .take_pending_browser_v2_as(project_id, Some("gui-test"))
+            .await
+            .unwrap();
+        if !taken.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(taken.len(), 1, "the slot was freed after the hangup");
+    assert_eq!(String::from(taken[0].request_id.clone()), "second");
+    provider
+        .report_browser_v2_result_as(
+            dozer_core::browser_use::v2::BrowserResultV2 {
+                schema_version: dozer_core::browser_use::v2::SCHEMA_VERSION,
+                request_id: dozer_core::browser_use::v2::RequestId::new("second").unwrap(),
+                operation_id: Some("second".into()),
+                status: dozer_core::browser_use::v2::OperationStateV2::Completed,
+                target: taken[0].target.clone(),
+                document_id: None,
+                observation: None,
+                capture: None,
+                tabs: None,
+                dialogs: None,
+                popups: None,
+                diagnostics: None,
+                downloads: None,
+                frames: None,
+                error: None,
+                finished_at_ms: None,
+            },
+            Some("gui-test"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(run.await.unwrap().unwrap().status, CapabilityStatus::Ok);
+}

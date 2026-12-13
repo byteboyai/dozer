@@ -1602,7 +1602,7 @@ impl Client {
         self.take_pending_browser_v2_as(project_id, None).await
     }
 
-    /// Poll as a leased GUI instance (see `BrowserV2Bus::take`).
+    /// Poll as a leased GUI instance (see `CapabilityBus::take`).
     pub async fn take_pending_browser_v2_as(
         &self,
         project_id: i64,

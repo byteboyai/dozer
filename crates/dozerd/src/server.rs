@@ -427,7 +427,6 @@ pub struct Stores {
 struct ConnectionContext {
     stores: Stores,
     preview_contexts: Arc<PreviewContextStore>,
-    browser_v2: Arc<crate::browser_v2_commands::BrowserV2Bus>,
     capability_bus: Arc<crate::capability_bus::CapabilityBus>,
     ide_bridge: Arc<IdeBridgeRegistry>,
     in_flight: crate::task_poller::InFlight,
@@ -536,7 +535,6 @@ pub async fn serve_with_startup(
         locale,
     } = stores;
     let preview_contexts = Arc::new(PreviewContextStore::new());
-    let browser_v2 = Arc::new(crate::browser_v2_commands::BrowserV2Bus::default());
     let capability_bus = Arc::new(crate::capability_bus::CapabilityBus::default());
     {
         // A GUI crash or a closed project must not leave MCP requests hanging
@@ -557,30 +555,6 @@ pub async fn serve_with_startup(
                     dozer_core::log_warn!(
                         LOG,
                         "capabilities: {reaped} dispatched request(s) failed as unknown_after_dispatch (GUI stopped polling)"
-                    );
-                }
-            }
-        });
-    }
-    {
-        // A GUI crash or a closed project must not leave MCP requests hanging
-        // until their deadline. The GUI polls open projects continuously; a
-        // project not polled for a couple of seconds is no longer addressable.
-        let bus = browser_v2.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-                bus.reap(
-                    std::time::Duration::from_secs(2),
-                    std::time::Duration::from_millis(1500),
-                );
-                // Already dispatched work of a vanished GUI: result unknown,
-                // never replayed.
-                let reaped = bus.reap_active(std::time::Duration::from_secs(2));
-                if reaped > 0 {
-                    dozer_core::log_warn!(
-                        LOG,
-                        "browser v2: {reaped} dispatched request(s) failed as unknown_after_dispatch (GUI stopped polling)"
                     );
                 }
             }
@@ -636,7 +610,6 @@ pub async fn serve_with_startup(
     let context = ConnectionContext {
         stores: stores.clone(),
         preview_contexts,
-        browser_v2,
         capability_bus,
         ide_bridge: ide_bridge.clone(),
         in_flight,
@@ -910,27 +883,8 @@ pub fn agent_state_for(event: &str) -> Option<dozer_core::protocol::AgentState> 
     }
 }
 
-/// Whether a v2 action can leave no trace on the page.
-///
-/// This decides what an expiry means: a read that timed out is simply `Expired`
-/// and safe to repeat, while a write that was already dispatched must be
-/// reported as `UnknownAfterDispatch` so the caller observes instead of blindly
-/// replaying it. `Screenshot` counts as a read even though a full-page capture
-/// temporarily resizes the widget — the engine restores it, and nothing
-/// observable to the page changes.
-fn is_read_only(action: &dozer_core::browser_use::v2::ActionV2) -> bool {
-    use dozer_core::browser_use::v2::ActionV2;
-    matches!(
-        action,
-        ActionV2::Observe { .. }
-            | ActionV2::TabList
-            | ActionV2::Screenshot { .. }
-            | ActionV2::Wait { .. }
-    )
-}
-
 async fn run_browser_v2_request(
-    bus: std::sync::Arc<crate::browser_v2_commands::BrowserV2Bus>,
+    bus: std::sync::Arc<crate::capability_bus::CapabilityBus>,
     request: dozer_core::browser_use::v2::BrowserRequestV2,
 ) -> Reply {
     use dozer_core::browser_use::v2::{
@@ -965,57 +919,14 @@ async fn run_browser_v2_request(
             )),
         };
     };
-    let id: String = request.request_id.clone().into();
-    let read_only = is_read_only(&request.action);
-    let budget = request.deadline_ms.saturating_sub(now);
-    match bus.enqueue(request.clone(), project_id) {
-        Err(message) => {
-            if message.contains("still in flight")
-                && let Some(running) = bus.query(project_id, &id)
-            {
-                return Reply::BrowserV2Result {
-                    result: Box::new(running),
-                };
-            }
-            Reply::BrowserV2Result {
-                result: Box::new(BrowserResultV2::failure(
-                    &request,
-                    OperationStateV2::Failed,
-                    BrowserErrorV2::new(ErrorClassV2::InvalidParams, message),
-                )),
-            }
-        }
-        Ok(crate::browser_v2_commands::Enqueue::Completed(result)) => {
-            Reply::BrowserV2Result { result }
-        }
-        Ok(crate::browser_v2_commands::Enqueue::Wait(rx)) => {
-            let result =
-                match tokio::time::timeout(std::time::Duration::from_millis(budget), rx).await {
-                    Ok(Ok(result)) => result,
-                    _ => {
-                        let dispatched = bus.forget(&id);
-                        let (status, class) = if dispatched && !read_only {
-                            (
-                                OperationStateV2::UnknownAfterDispatch,
-                                ErrorClassV2::UnknownAfterDispatch,
-                            )
-                        } else {
-                            (OperationStateV2::Expired, ErrorClassV2::Timeout)
-                        };
-                        BrowserResultV2::failure(
-                            &request,
-                            status,
-                            BrowserErrorV2::new(
-                                class,
-                                "Browser v2 request expired; observe before retrying",
-                            ),
-                        )
-                    }
-                };
-            Reply::BrowserV2Result {
-                result: Box::new(result),
-            }
-        }
+    // The legacy wire request keeps its shape; inside, it is one capability on
+    // the generic bus. `browser_result` restores the browser statuses and texts.
+    let capability = dozer_core::browser_capability::to_capability_request(&request, project_id);
+    let result = crate::capability_bus::run_capability(bus, capability).await;
+    Reply::BrowserV2Result {
+        result: Box::new(dozer_core::browser_capability::browser_result(
+            &result, &request,
+        )),
     }
 }
 
@@ -1027,7 +938,6 @@ async fn handle_conn(
     let ConnectionContext {
         stores,
         preview_contexts,
-        browser_v2,
         capability_bus,
         ide_bridge,
         in_flight,
@@ -1299,22 +1209,54 @@ async fn handle_conn(
                             let stores=request_stores.clone();let flight=in_flight.clone();let service=summary_service.clone();let runtime=tokio::runtime::Handle::current();
                             await_rpc(operation_deadline,dozer_services::blocking::run(move||Ok(runtime.block_on(start_todo_execution(&flight,&stores.executions,&stores.todos,&stores.session_summaries,&stores.transcripts,&stores.projects,id,crate::task_processor::OwnedTaskInput{human_reply,idempotency_key},&service))))).await.unwrap_or_else(|error|Reply::Error{message:error.to_string()})
                         }
-                        Request::TakePendingBrowserV2 { project_id, gui_instance } => Reply::PendingBrowserV2 {
-                            requests: browser_v2.take(project_id, gui_instance.as_deref()),
+                        Request::TakePendingBrowserV2 { project_id, gui_instance } => {
+                            let mut requests = Vec::new();
+                            for request in capability_bus.take(
+                                project_id,
+                                gui_instance.as_deref(),
+                                Some(dozer_core::browser_capability::BROWSER_CAPABILITY_NAMES),
+                            ) {
+                                match dozer_core::browser_capability::request_from_args(&request.args) {
+                                    Ok(browser) => requests.push(browser),
+                                    Err(error) => {
+                                        dozer_core::log_warn!(
+                                            LOG,
+                                            request_id = %request.request_id,
+                                            %error,
+                                            "丢弃无法解析为浏览器请求的能力请求"
+                                        );
+                                        capability_bus.report(
+                                            dozer_core::protocol::CapabilityResult::failed(
+                                                &request.request_id,
+                                                dozer_core::protocol::CapabilityErrorClass::InvalidParams,
+                                                format!("浏览器请求参数无法解析: {error}"),
+                                            ),
+                                            gui_instance.as_deref(),
+                                        );
+                                    }
+                                }
+                            }
+                            Reply::PendingBrowserV2 { requests }
                         },
                         Request::ReportBrowserV2Result { result, gui_instance } => {
-                            if browser_v2.report(*result, gui_instance.as_deref()) { Reply::Ok }
+                            let request_id: String = result.request_id.clone().into();
+                            let value = serde_json::to_value(&*result)
+                                .unwrap_or(serde_json::Value::Null);
+                            if capability_bus.report(
+                                dozer_core::protocol::CapabilityResult::ok(request_id, value),
+                                gui_instance.as_deref(),
+                            ) { Reply::Ok }
                             else { Reply::Error { message: "Browser v2 request expired or does not belong to this project".into() } }
                         },
                         Request::QueryBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {
-                            result: Box::new(browser_v2.query(project_id, &request_id).unwrap_or_else(|| {
-                                crate::browser_v2_commands::unknown_result(&request_id)
-                            })),
+                            result: Box::new(capability_bus.query(project_id, &request_id)
+                                .map(|result| dozer_core::browser_capability::from_capability(&result))
+                                .unwrap_or_else(|| dozer_core::browser_capability::unknown_result(&request_id))),
                         },
                         Request::CancelBrowserV2 { project_id, request_id } => Reply::BrowserV2Result {
-                            result: Box::new(browser_v2.cancel(project_id, &request_id).unwrap_or_else(|| {
-                                crate::browser_v2_commands::unknown_result(&request_id)
-                            })),
+                            result: Box::new(capability_bus.cancel(project_id, &request_id)
+                                .map(|result| dozer_core::browser_capability::from_capability(&result))
+                                .unwrap_or_else(|| dozer_core::browser_capability::unknown_result(&request_id))),
                         },
                         Request::RunBrowserV2 { request } => {
                             drop(_permit);
@@ -1355,15 +1297,17 @@ async fn handle_conn(
                                         .and_then(|id| id.parse::<i64>().ok()),
                                     _ => None,
                                 };
-                                let run = run_browser_v2_request(browser_v2.clone(), *request);
+                                let run = run_browser_v2_request(capability_bus.clone(), *request);
                                 tokio::pin!(run);
                                 tokio::select! {
                                     reply = &mut run => reply,
                                     true = reader.peer_hung_up() => {
                                         dozer_core::log_info!(LOG, "browser v2 client disconnected mid-operation; cancelling {id}");
-                                        let cancelled = project_id.and_then(|project| browser_v2.cancel(project, &id));
+                                        let cancelled = project_id.and_then(|project| capability_bus.cancel(project, &id));
                                         match cancelled {
-                                            Some(result) => Reply::BrowserV2Result { result: Box::new(result) },
+                                            Some(result) => Reply::BrowserV2Result {
+                                                result: Box::new(dozer_core::browser_capability::from_capability(&result)),
+                                            },
                                             None => (&mut run).await,
                                         }
                                     }
@@ -1647,14 +1591,20 @@ mod tests {
             serde_json::json!({ "kind": "observe" }),
             serde_json::json!({ "kind": "tab_list" }),
         ] {
-            assert!(is_read_only(&action(value.clone())), "{value}");
+            assert!(
+                dozer_core::browser_capability::is_read_only(&action(value.clone())),
+                "{value}"
+            );
         }
         for value in [
             serde_json::json!({ "kind": "click", "target": css_target }),
             serde_json::json!({ "kind": "fill", "target": css_target, "text": "x" }),
             serde_json::json!({ "kind": "navigate", "url": "https://example.test" }),
         ] {
-            assert!(!is_read_only(&action(value.clone())), "{value}");
+            assert!(
+                !dozer_core::browser_capability::is_read_only(&action(value.clone())),
+                "{value}"
+            );
         }
     }
 

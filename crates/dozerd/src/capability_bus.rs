@@ -1,13 +1,13 @@
 //! Project-scoped rendezvous for capabilities the GUI must execute.
 //!
-//! This is the generalisation of [`crate::browser_v2_commands::BrowserV2Bus`]:
-//! one lock makes expiry, dispatch and completion atomic, the pending queue is
-//! bounded, and a GUI instance holds a per-project lease. The browser v2 bus
-//! keeps its own wire types until its migration; this one carries an opaque
-//! `args` blob and a capability name, so a new panel capability does not need
-//! another queue/waiter/timeout implementation.
+//! This generalises the browser v2 rendezvous it replaced (P4): one lock makes
+//! expiry, dispatch and completion atomic, the pending queue is bounded, and a
+//! GUI instance holds a per-project lease. The browser and preview wire
+//! requests are thin adapters over this single bus; a new panel capability does
+//! not need another queue/waiter/timeout implementation.
 //!
-//! Differences from browser v2 (all additive, none weaken the semantics):
+//! Differences from the old browser v2 bus (all additive, none weaken the
+//! semantics):
 //!
 //! - `Concurrency::Parallel` capabilities may have several requests in flight
 //!   per project (a one-shot navigation is not page driving); `SerialPerProject`
@@ -233,7 +233,7 @@ impl CapabilityBus {
         &self,
         project_id: i64,
         gui_instance: Option<&str>,
-        only: Option<&str>,
+        only: Option<&[&str]>,
     ) -> Vec<CapabilityRequest> {
         let mut state = self.state.lock_recover("capability bus");
         if let Some(instance) = gui_instance {
@@ -263,7 +263,7 @@ impl CapabilityBus {
         for (index, pending) in state.pending.iter().enumerate() {
             if pending.project_id != project_id
                 || pending.request.deadline_ms <= now
-                || only.is_some_and(|name| pending.request.capability != name)
+                || only.is_some_and(|names| !names.contains(&pending.request.capability.as_str()))
             {
                 continue;
             }
@@ -854,7 +854,7 @@ mod tests {
         other.capability = "browser_observe".into();
         let _a = bus.enqueue(parallel("nav", now_ms() + 5_000)).unwrap();
         let _b = bus.enqueue(other).unwrap();
-        let taken = bus.take(1, None, Some("preview_navigate"));
+        let taken = bus.take(1, None, Some(&["preview_navigate"]));
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].request_id, "nav");
         // The other capability is untouched by the filtered poll.
