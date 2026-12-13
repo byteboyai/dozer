@@ -97,6 +97,10 @@ pub struct PreviewTab {
     /// 已请求、还没回应的重读对应的磁盘时间。页面回 `document_loaded`(成功)
     /// 时用它更新 `doc_mtime`;回失败时只报错、不改 `doc_mtime`。
     pub reload_pending: Option<SystemTime>,
+    /// 上一次重读失败时的磁盘时间。文件没再变就不让导航反复触发重读(否则
+    /// 读不了的文件会无限重读、导航永远发不出去);文件监听事件会清掉它,
+    /// 算一次明确的重试机会。
+    pub reload_failed: Option<SystemTime>,
     /// Tabular webview host(ag-grid)是否已报过 `ready`。与"数据是否已加载
     /// 完成"(`runtime` 是否 `TabularState::Ready`)是两个独立的异步来源,
     /// 两者都为真时才推初始 `Init`+`SetSchema`+`SetWindow`(见
@@ -753,6 +757,9 @@ pub struct FileSearchHit {
 }
 
 pub struct PreviewPane {
+    /// 待发给产品的提示(重读失败、打开中的文件被删);产品经
+    /// [`PreviewPane::take_outbox`] 排空成自己的 Toast。
+    pub notices: dozer_panel_host::NoticeOutbox,
     pub tabs: Vec<PreviewTab>,
     pub active: usize,
     pub next_id: usize,
@@ -852,6 +859,7 @@ impl Default for PreviewPane {
         // 从占位 tab 的 id 之后续,同一个 `PreviewPane` 生命周期内 id 不重复
         // ——`close` 关掉最后一个 Blank 后补回的"新 Blank"也用 `next_id` 续号。
         Self {
+            notices: Default::default(),
             tabs: vec![placeholder_tab(0)],
             active: 0,
             next_id: 1,

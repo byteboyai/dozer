@@ -138,8 +138,13 @@ What changed for consumers:
     gate now compares the mtime the page's text came from), and our own save is
     not mistaken for an external change;
   - navigation into a stale page reloads first and waits for the reload; a
-    failed reload keeps the old text, shows the error, and does not hold
-    navigation forever.
+    failed reload keeps the old text, shows a toast, and is not retried until
+    the file changes again (navigation is never held for it). Removing the open
+    file also shows a toast;
+  - scroll position is read from the actual first visible line, not the
+    editor's render range (which crept upwards on every restore).
+  Consumers that embed `PreviewPane` should drain `PreviewPane::take_outbox()`
+  into their own toasts, next to the other panels' outboxes.
   The editor bundle is rebuilt and lives with the library
   (`dozer-panel-preview/assets/editor/`), so re-pinning the library tag ships
   the fix. `EditorEvent` gains a `reload_refused` variant (append-only; Digger

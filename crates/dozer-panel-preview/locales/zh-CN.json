@@ -3,6 +3,8 @@
   "preview.load_timeout_retry": "预览加载超时,请重试",
   "preview.enter_code_mode_failed": "打开代码模式失败: {e}",
   "preview.file_unreadable": "文件不存在或不可读: {path}",
+  "preview.file_removed_notice": "{name} 已从磁盘删除,当前显示的是旧内容",
+  "preview.reload_failed_notice": "无法重新读取 {name},当前显示的是旧内容",
   "preview.retry": "重试",
   "find.search_placeholder": "搜索",
   "find.replace_placeholder": "替换",

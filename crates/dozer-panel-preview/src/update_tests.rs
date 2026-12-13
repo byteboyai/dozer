@@ -2919,3 +2919,105 @@ fn saving_does_not_raise_a_conflict_when_the_watcher_reports_it() {
     assert!(tab.conflict.is_none(), "自己的写盘不是外部改动");
     assert!(dispatched(&mut st, webview_id).is_empty());
 }
+
+/// 页面回报重读失败(文件还在,只是读不了)。
+fn fail_reload(st: &mut PreviewPanelState, c: &UpdateCtx<'_>, id: usize, path: &Path) {
+    let binding = EditorHostBinding::new(7, ViewerPanel::Files, id, path.to_path_buf());
+    let revision = st
+        .pane
+        .tabs()
+        .iter()
+        .find(|t| t.id == id)
+        .unwrap()
+        .web_revision;
+    send_editor(
+        st,
+        c,
+        &binding,
+        revision,
+        EditorEvent::DocumentLoaded {
+            revision,
+            bytes: 0,
+            error: Some("读取文件失败: 403".into()),
+        },
+    );
+}
+
+#[test]
+fn a_reload_that_failed_is_not_retried_by_navigation() {
+    let dir = tempfile::tempdir().unwrap();
+    let (caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    let c = ctx(&caps, None);
+    mark_document_ready(&mut st, id, true);
+    rewrite_with_new_mtime(&path, "fn main() { changed(); }\n");
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    assert!(dispatched(&mut st, webview_id)[0].contains("reload_document"));
+    fail_reload(&mut st, &c, id, &path);
+    // 文件没再变:导航直接放出,不再发起重读。
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reveal_position"));
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reveal_position"));
+}
+
+#[test]
+fn a_watcher_event_retries_a_failed_reload_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    let c = ctx(&caps, None);
+    mark_document_ready(&mut st, id, true);
+    rewrite_with_new_mtime(&path, "fn main() { changed(); }\n");
+    let changed = [path.clone()];
+    st.pane.reload_webviews_for(&changed, "en");
+    assert_eq!(dispatched(&mut st, webview_id).len(), 1);
+    fail_reload(&mut st, &c, id, &path);
+    assert!(dispatched(&mut st, webview_id).is_empty());
+    // 例如权限恢复:mtime 没变,但监听事件是一次明确的重试机会。
+    st.pane.reload_webviews_for(&changed, "en");
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reload_document"));
+}
+
+#[test]
+fn a_failed_reload_raises_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let (caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    let c = ctx(&caps, None);
+    mark_document_ready(&mut st, id, true);
+    rewrite_with_new_mtime(&path, "fn main() { changed(); }\n");
+    st.pane
+        .reload_webviews_for(std::slice::from_ref(&path), "en");
+    dispatched(&mut st, webview_id);
+    fail_reload(&mut st, &c, id, &path);
+    let notices = st.pane.take_outbox();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(
+        notices[0].text.key.as_deref(),
+        Some("preview.reload_failed_notice")
+    );
+    assert_eq!(notices[0].text.args["name"], "a.rs");
+}
+
+#[test]
+fn removing_the_open_file_raises_one_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_caps, mut st, id, _webview_id, path) = code_tab_for_reload(dir.path());
+    mark_document_ready(&mut st, id, true);
+    std::fs::remove_file(&path).unwrap();
+    st.pane
+        .reload_webviews_for(std::slice::from_ref(&path), "en");
+    st.pane
+        .reload_webviews_for(std::slice::from_ref(&path), "en");
+    let notices = st.pane.take_outbox();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(
+        notices[0].text.key.as_deref(),
+        Some("preview.file_removed_notice")
+    );
+}

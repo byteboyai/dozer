@@ -216,6 +216,13 @@ impl App {
                         .into_iter()
                         .map(|n| toast::pending_from_notice(conversations::LOG, n)),
                 );
+                for pane in [&mut ws.preview, &mut ws.project_preview] {
+                    pending.extend(
+                        pane.take_outbox()
+                            .into_iter()
+                            .map(|n| toast::pending_from_notice(PREVIEW_LOG, n)),
+                    );
+                }
                 pending.extend(ws.codehealth.take_outbox());
                 pending.extend(
                     ws.group_chat

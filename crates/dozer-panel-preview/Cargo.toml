@@ -17,6 +17,7 @@ dozer-panel-conversations = { path = "../dozer-panel-conversations" }
 dozer-preview-core = { path = "../dozer-preview-core" }
 dozer-i18n = { path = "../dozer-i18n" }
 dozer-model = { path = "../dozer-model" }
+dozer-panel-host = { path = "../dozer-panel-host" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

@@ -3,6 +3,8 @@
   "preview.load_timeout_retry": "Preview load timed out; please retry",
   "preview.enter_code_mode_failed": "Failed to switch to code mode: {e}",
   "preview.file_unreadable": "The file does not exist or is unreadable: {path}",
+  "preview.file_removed_notice": "{name} was removed from disk; showing the previous content",
+  "preview.reload_failed_notice": "Could not re-read {name}; showing the previous content",
   "preview.retry": "Retry",
   "find.search_placeholder": "Search",
   "find.replace_placeholder": "Replace",

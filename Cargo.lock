@@ -2589,6 +2589,7 @@ dependencies = [
  "dozer-i18n",
  "dozer-model",
  "dozer-panel-conversations",
+ "dozer-panel-host",
  "dozer-preview-core",
  "iced_renderer",
  "iced_widget",

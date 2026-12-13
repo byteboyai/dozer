@@ -83,6 +83,7 @@ pub fn placeholder_tab(id: usize) -> PreviewTab {
         conflict_baseline: None,
         doc_mtime: None,
         reload_pending: None,
+        reload_failed: None,
         tabular_host_ready: false,
         plantuml_host_ready: false,
         editor_doc_ready: false,
@@ -517,6 +518,7 @@ impl PreviewPane {
         tab.web_error = None;
         tab.doc_mtime = None;
         tab.reload_pending = None;
+        tab.reload_failed = None;
         Some(path)
     }
 
@@ -749,6 +751,7 @@ impl PreviewPane {
             conflict_baseline: None,
             doc_mtime: None,
             reload_pending: None,
+            reload_failed: None,
             tabular_host_ready: false,
             plantuml_host_ready: false,
             editor_doc_ready: false,
@@ -845,6 +848,7 @@ impl PreviewPane {
             conflict_baseline: None,
             doc_mtime: None,
             reload_pending: None,
+            reload_failed: None,
             tabular_host_ready: false,
             plantuml_host_ready: false,
             editor_doc_ready: false,
@@ -910,6 +914,7 @@ impl PreviewPane {
         tab.editor_doc_ready = false;
         tab.doc_mtime = None;
         tab.reload_pending = None;
+        tab.reload_failed = None;
         let _ = tab.backend_state.try_transition(BackendState::Suspended);
         self.rebuild_plantuml_dep_index();
         true
@@ -2656,7 +2661,7 @@ impl PreviewPane {
         if !tab.uses_codemirror() || tab.dirty {
             return false;
         }
-        tab.reload_pending.or(tab.doc_mtime) != Some(disk)
+        tab.reload_failed != Some(disk) && tab.reload_pending.or(tab.doc_mtime) != Some(disk)
     }
 
     /// 派发导航前要不要先重读:只对**已经装入正文**的页面做这件事。页面还在
@@ -2716,6 +2721,11 @@ impl PreviewPane {
         self.pending_editor_commands
             .push((tab_id, EditorCommand::ReloadDocument));
         true
+    }
+
+    /// 取走待发给产品的提示。
+    pub fn take_outbox(&mut self) -> Vec<dozer_panel_host::Notice> {
+        self.notices.take()
     }
 
     /// 取走(消费式)待下发的 editor 命令队列。
@@ -2803,6 +2813,7 @@ impl PreviewPane {
             tab.editor_doc_ready = false;
             tab.doc_mtime = None;
             tab.reload_pending = None;
+            tab.reload_failed = None;
             if tab.uses_codemirror() {
                 // 同重载:新页面的 revision 从头开始。
                 tab.web_revision = 0;
@@ -3030,6 +3041,7 @@ impl PreviewPane {
         tab.editor_doc_ready = false;
         tab.doc_mtime = None;
         tab.reload_pending = None;
+        tab.reload_failed = None;
         if tab.uses_codemirror() {
             // 新 WebView 内部 revision 从 1 重新开始；清掉 Rust 镜像，
             // 让下一条 ready/selection 事件不会被旧 revision 拒绝。
@@ -3181,8 +3193,22 @@ impl PreviewPane {
                     "The file on disk changed externally; choose \"Keep my changes\" or \"Reload from disk\".",
                     locale,
                 ));
-            } else {
+            } else if disk_mtime(path).is_some() {
+                // 监听事件是一次明确的重试机会(例如权限刚恢复、mtime 没变)。
+                tab.reload_failed = None;
                 reload_ids.push(tab.id);
+            } else {
+                // 文件没了:没有内容可重读,旧正文留着,告诉用户。
+                self.notices.push_keyed_cooldown(
+                    dozer_panel_host::NoticeLevel::Warning,
+                    file_notice(
+                        "preview.file_removed_notice",
+                        "{name} was removed from disk; showing the previous content",
+                        path,
+                    ),
+                    format!("preview-removed:{}", path.display()),
+                    std::time::Instant::now(),
+                );
             }
         }
         for tab_id in reload_ids {
@@ -3352,6 +3378,19 @@ impl PreviewPane {
 
 /// 作用在已装入正文上的命令(Agent 导航/写入、打开后跳行):页面没装好正文就
 /// 下发等于丢掉。
+/// 带文件名的预览提示文案。
+pub(crate) fn file_notice(
+    key: &str,
+    fallback: &str,
+    path: &std::path::Path,
+) -> dozer_model::LocalizedText {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    dozer_model::LocalizedText::keyed(super::PREVIEW_OWNER, key, fallback).with_arg("name", name)
+}
+
 fn is_navigation(command: &EditorCommand) -> bool {
     matches!(
         command,

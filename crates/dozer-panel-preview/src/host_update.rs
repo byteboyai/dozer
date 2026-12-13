@@ -232,6 +232,7 @@ fn editor_event(
     let mut window_request: Option<(usize, u32)> = None;
     let mut pending_restore_cmd: Option<(usize, String, u64)> = None;
     let mut pending_view_cmd: Option<(usize, crate::EditorCommand)> = None;
+    let mut reload_failed_path: Option<PathBuf> = None;
     let mut find_request: Option<usize> = None;
     let mut window_applied: Option<usize> = None;
     {
@@ -307,6 +308,11 @@ fn editor_event(
                     // 那份;失败保留旧基线(正文仍是旧的),只把原因写进 web_error。
                     if error.is_none() {
                         tab.doc_mtime = Some(disk);
+                        tab.reload_failed = None;
+                    } else {
+                        // 记下失败的是哪一版,导航不再为同一版反复重读。
+                        tab.reload_failed = Some(disk);
+                        reload_failed_path = Some(path.clone());
                     }
                     // 失败也要放出导航:页面手里仍是旧正文,不能永久扣住后续导航。
                     tab.editor_doc_ready = true;
@@ -615,6 +621,18 @@ fn editor_event(
             let generation = pane.load_generation(tab_id);
             pane.finish_load(tab_id, generation);
         }
+    }
+    if let Some(path) = reload_failed_path {
+        pane.notices.push_keyed_cooldown(
+            dozer_panel_host::NoticeLevel::Warning,
+            crate::pane::file_notice(
+                "preview.reload_failed_notice",
+                "Could not re-read {name}; showing the previous content",
+                &path,
+            ),
+            format!("preview-reload:{}", path.display()),
+            std::time::Instant::now(),
+        );
     }
     if let Some((tab_id, text, revision)) = pending_restore_cmd {
         let language = crate::extension_to_syntax(&binding.path);

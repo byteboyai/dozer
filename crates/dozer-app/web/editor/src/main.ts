@@ -63,6 +63,7 @@ import { themeFor } from './themes';
 import { languageFor } from './languages';
 import { setLocale, t } from './i18n';
 import { reloadDecision } from './reload';
+import { firstVisibleLine } from './view_state';
 import './editor.css';
 
 interface Binding {
@@ -343,7 +344,8 @@ function restoreViewState(cmd: {
   // 3) scroll(最后;窗口化时按全局行号换算)。
   if (cmd.top_line !== null) {
     const offset = view.state.doc.line(clampLine(toLocalLine(cmd.top_line))).from;
-    view.dispatch({ effects: EditorView.scrollIntoView(offset, { y: 'start' }) });
+    // 不留默认的 5px 边距:那会露出上一行,下一次读首行就少一行。
+    view.dispatch({ effects: EditorView.scrollIntoView(offset, { y: 'start', yMargin: 0 }) });
   }
 }
 
@@ -691,7 +693,7 @@ function applyCommand(raw: string): void {
     }
     case 'serialize_view_state': {
       const sel = view.state.selection.main;
-      const topLine = view.state.doc.lineAt(view.viewport.from).number;
+      const topLine = firstVisibleLine(view);
       post(
         {
           kind: 'view_state',
@@ -788,6 +790,10 @@ async function reloadDocument(): Promise<void> {
   if (decision === 'unchanged') {
     // 不重建 EditorState(那会清掉撤销历史):只回一条对齐当前 revision 的回执。
     post({ kind: 'document_loaded', revision, bytes, error: null });
+    // Rust 在下发重读时已清掉选区与可见范围;正文没换就不会有事件补上,
+    // 这里主动重报一次,否则预览上下文要等用户动一下光标才恢复。
+    emitSelection();
+    emitViewport();
     return;
   }
   // 记住视图位置再替换;新文件更短时 restoreViewState 自己会 clamp。
@@ -795,7 +801,7 @@ async function reloadDocument(): Promise<void> {
   const saved = {
     cursor: offsetToPosition(sel.head),
     selection: sel.empty ? null : currentRange(),
-    top_line: view.state.doc.lineAt(view.viewport.from).number,
+    top_line: firstVisibleLine(view),
     folds: currentFolds(),
   };
   revision += 1;
