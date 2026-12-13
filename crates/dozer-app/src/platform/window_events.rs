@@ -2532,14 +2532,18 @@ impl Runner {
                     {
                         app.mirror_browser_navigation(owner, tab, url);
                     }
+                    let report = crate::capability_gui::browser_result_report(&result);
                     let client = io.client.clone();
                     io.handle.spawn(async move {
-                        let _ = client
-                            .report_browser_v2_result_as(
-                                result,
+                        if let Err(error) = client
+                            .report_capability_result(
+                                report,
                                 Some(crate::workspace::gui_instance_id()),
                             )
-                            .await;
+                            .await
+                        {
+                            dozer_core::log_warn!(LOG, %error, "回报浏览器能力结果失败");
+                        }
                     });
                 }
             }
@@ -2550,11 +2554,15 @@ impl Runner {
         if let Message::BrowserV2ResultReady(result) = &message {
             let io = app.shell_io();
             let result = (**result).clone();
+            let report = crate::capability_gui::browser_result_report(&result);
             io.handle.spawn(async move {
-                let _ = io
+                if let Err(error) = io
                     .client
-                    .report_browser_v2_result_as(result, Some(crate::workspace::gui_instance_id()))
-                    .await;
+                    .report_capability_result(report, Some(crate::workspace::gui_instance_id()))
+                    .await
+                {
+                    dozer_core::log_warn!(LOG, %error, "回报 CEF 异步浏览器结果失败");
+                }
             });
             return;
         }
