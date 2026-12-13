@@ -4,7 +4,7 @@ use crate::server::{
     Stores, conversation_id_for_session, enqueue_session_summary, locate_error_to_empty_with_log,
     schedule_post_edit_reveal,
 };
-use dozer_core::protocol::{Reply, Request};
+use dozer_core::protocol::{CapabilityResult, Reply, Request};
 use std::sync::Arc;
 dozer_core::scope!(LOG, module, "server");
 pub(crate) fn supports(request: &Request) -> bool {
@@ -63,6 +63,8 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::ReportPreviewCommandOutcome { .. }
             | Request::TakePendingCapabilities { .. }
             | Request::ReportCapabilityResult { .. }
+            | Request::QueryCapability { .. }
+            | Request::CancelCapability { .. }
             | Request::ListConversations { .. }
             | Request::GetConversationTurns { .. }
             | Request::BackfillProjectTranscripts { .. }
@@ -603,6 +605,36 @@ pub(crate) fn handle(
                 }
             }
         }
+        // 跨重连查询 / 取消:未知 id 回 InvalidParams(浏览器的
+        // `unknown browser operation id` 由适配层翻译)。
+        Request::QueryCapability {
+            project_id,
+            request_id,
+        } => Reply::CapabilityResult {
+            result: capability_bus
+                .query(project_id, &request_id)
+                .unwrap_or_else(|| {
+                    CapabilityResult::failed(
+                        request_id,
+                        dozer_core::protocol::CapabilityErrorClass::InvalidParams,
+                        "unknown capability request id",
+                    )
+                }),
+        },
+        Request::CancelCapability {
+            project_id,
+            request_id,
+        } => Reply::CapabilityResult {
+            result: capability_bus
+                .cancel(project_id, &request_id)
+                .unwrap_or_else(|| {
+                    CapabilityResult::failed(
+                        request_id,
+                        dozer_core::protocol::CapabilityErrorClass::InvalidParams,
+                        "unknown capability request id",
+                    )
+                }),
+        },
         Request::ListConversations {
             cwd,
             agent,

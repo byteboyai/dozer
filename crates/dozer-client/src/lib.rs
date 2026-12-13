@@ -1765,6 +1765,42 @@ impl Client {
         }
     }
 
+    /// 查询一条能力请求;未知 id 回 `InvalidParams`。
+    pub async fn query_capability(
+        &self,
+        project_id: i64,
+        request_id: &str,
+    ) -> Result<CapabilityResult> {
+        match self
+            .roundtrip(&Request::QueryCapability {
+                project_id,
+                request_id: request_id.to_owned(),
+            })
+            .await?
+        {
+            Reply::CapabilityResult { result } => Ok(result),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// 取消一条在途能力请求;未知 id 回 `InvalidParams`。
+    pub async fn cancel_capability(
+        &self,
+        project_id: i64,
+        request_id: &str,
+    ) -> Result<CapabilityResult> {
+        match self
+            .roundtrip(&Request::CancelCapability {
+                project_id,
+                request_id: request_id.to_owned(),
+            })
+            .await?
+        {
+            Reply::CapabilityResult { result } => Ok(result),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     pub async fn record_session_summary(&self, id: &str, title: &str, summary: &str) -> Result<()> {
         match self
             .roundtrip(&Request::RecordSessionSummary {

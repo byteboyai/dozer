@@ -526,3 +526,88 @@ async fn post_edit_reveal_commands_reach_a_provider_and_leave_no_waiter() {
         );
     }
 }
+
+#[tokio::test]
+async fn query_and_cancel_capability_round_trip() {
+    let (sock, _guard, projects) = start_daemon().await;
+    let (_dir, project_id) = open_project(&projects).await;
+    let caller = Client::new(sock.clone());
+    let provider = Client::new(sock.clone());
+    let watcher = Client::new(sock.clone());
+
+    let pending = request("q", project_id, now_ms() + 30_000);
+    let args = pending.args.clone();
+    let run = tokio::spawn({
+        let caller = caller.clone();
+        async move { caller.run_capability(pending).await }
+    });
+
+    let mut running = None;
+    for _ in 0..600 {
+        let result = watcher.query_capability(project_id, "q").await.unwrap();
+        if result.status == CapabilityStatus::Running {
+            running = Some(result);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let running = running.expect("the request never became running");
+    assert_eq!(
+        running.value,
+        Some(args.clone()),
+        "a running answer carries the original args"
+    );
+
+    let cancelled = watcher.cancel_capability(project_id, "q").await.unwrap();
+    assert_eq!(cancelled.status, CapabilityStatus::Failed);
+    assert_eq!(
+        cancelled.error.as_ref().unwrap().class,
+        CapabilityErrorClass::Cancelled
+    );
+    assert_eq!(cancelled.value, Some(args.clone()));
+    let run_result = run.await.unwrap().unwrap();
+    assert_eq!(
+        run_result.error.as_ref().unwrap().class,
+        CapabilityErrorClass::Cancelled
+    );
+
+    // A completed request keeps its cached terminal result when cancelled.
+    let done = request("done", project_id, now_ms() + 30_000);
+    let run = tokio::spawn({
+        let caller = caller.clone();
+        async move { caller.run_capability(done).await }
+    });
+    let mut taken = Vec::new();
+    for _ in 0..600 {
+        taken = provider
+            .take_pending_capabilities(project_id, None)
+            .await
+            .unwrap();
+        if !taken.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(taken.len(), 1);
+    provider
+        .report_capability_result(CapabilityResult::ok("done", json!({"ok": true})), None)
+        .await
+        .unwrap();
+    assert_eq!(run.await.unwrap().unwrap().status, CapabilityStatus::Ok);
+    let again = watcher.cancel_capability(project_id, "done").await.unwrap();
+    assert_eq!(again.status, CapabilityStatus::Ok);
+
+    // Unknown ids are InvalidParams with the generic wording.
+    let unknown = watcher
+        .query_capability(project_id, "never-existed")
+        .await
+        .unwrap();
+    assert_eq!(
+        unknown.error.as_ref().unwrap().class,
+        CapabilityErrorClass::InvalidParams
+    );
+    assert_eq!(
+        unknown.error.as_ref().unwrap().message,
+        "unknown capability request id"
+    );
+}
