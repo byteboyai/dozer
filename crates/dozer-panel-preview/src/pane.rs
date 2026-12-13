@@ -81,6 +81,7 @@ pub fn placeholder_tab(id: usize) -> PreviewTab {
         conflict: None,
         conflict_reload_armed: false,
         conflict_baseline: None,
+        doc_mtime: None,
         tabular_host_ready: false,
         plantuml_host_ready: false,
         editor_doc_ready: false,
@@ -513,6 +514,7 @@ impl PreviewPane {
         tab.web_selected_text = None;
         tab.web_viewport = None;
         tab.web_error = None;
+        tab.doc_mtime = None;
         Some(path)
     }
 
@@ -743,6 +745,7 @@ impl PreviewPane {
             conflict: None,
             conflict_reload_armed: false,
             conflict_baseline: None,
+            doc_mtime: None,
             tabular_host_ready: false,
             plantuml_host_ready: false,
             editor_doc_ready: false,
@@ -837,6 +840,7 @@ impl PreviewPane {
             conflict: None,
             conflict_reload_armed: false,
             conflict_baseline: None,
+            doc_mtime: None,
             tabular_host_ready: false,
             plantuml_host_ready: false,
             editor_doc_ready: false,
@@ -900,6 +904,7 @@ impl PreviewPane {
         tab.pending_plantuml_document = None;
         tab.plantuml_host_ready = false;
         tab.editor_doc_ready = false;
+        tab.doc_mtime = None;
         let _ = tab.backend_state.try_transition(BackendState::Suspended);
         self.rebuild_plantuml_dep_index();
         true
@@ -2718,6 +2723,7 @@ impl PreviewPane {
                 continue;
             }
             tab.editor_doc_ready = false;
+            tab.doc_mtime = None;
             if tab.uses_codemirror() {
                 // 同重载:新页面的 revision 从头开始。
                 tab.web_revision = 0;
@@ -2924,6 +2930,7 @@ impl PreviewPane {
         tab.cancel_background();
         tab.reload_nonce += 1;
         tab.editor_doc_ready = false;
+        tab.doc_mtime = None;
         if tab.uses_codemirror() {
             // 新 WebView 内部 revision 从 1 重新开始；清掉 Rust 镜像，
             // 让下一条 ready/selection 事件不会被旧 revision 拒绝。

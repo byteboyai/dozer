@@ -90,6 +90,10 @@ pub struct PreviewTab {
     /// T10:用户「保留我的修改」后记下的磁盘 mtime 基线;下次保存覆盖前再次
     /// 校验磁盘是否又变了(变了则重新进入冲突态)。
     pub conflict_baseline: Option<SystemTime>,
+    /// 页面里这份正文对应的磁盘修改时间(`Ready` 时记下,自己保存成功后更新,
+    /// 页面销毁/重载时清空)。`save_gate` 用它挡住"外部改过文件、预览还是旧
+    /// 内容、按 ⌘S 静默覆盖";`reload_webviews_for`/导航也用它决定要不要重读。
+    pub doc_mtime: Option<SystemTime>,
     /// Tabular webview host(ag-grid)是否已报过 `ready`。与"数据是否已加载
     /// 完成"(`runtime` 是否 `TabularState::Ready`)是两个独立的异步来源,
     /// 两者都为真时才推初始 `Init`+`SetSchema`+`SetWindow`(见
@@ -214,6 +218,19 @@ impl PreviewTab {
         if let Some(baseline) = self.conflict_baseline {
             let current = super::disk_mtime(path).unwrap_or(std::time::UNIX_EPOCH);
             if current != baseline {
+                self.conflict = Some(current);
+                self.conflict_reload_armed = false;
+                return SaveGate::Conflict;
+            }
+        }
+        // 页面里这份正文对应的是 `doc_mtime` 那一刻的磁盘内容。此后磁盘被外部
+        // 改过(而预览还没重读)就不能保存——否则旧内容会静默盖掉新改动。
+        // 用户「保留我的修改」之后以 `conflict_baseline` 为准(上面的分支)。
+        if self.conflict_baseline.is_none()
+            && let Some(doc_mtime) = self.doc_mtime
+        {
+            let current = super::disk_mtime(path).unwrap_or(std::time::UNIX_EPOCH);
+            if current != doc_mtime {
                 self.conflict = Some(current);
                 self.conflict_reload_armed = false;
                 return SaveGate::Conflict;

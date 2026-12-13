@@ -81,6 +81,12 @@ pub fn save_finished(
         };
         match result {
             Ok(outcome) => {
+                // 这次写盘成功:磁盘上就是我们自己写的内容(即使回执因期间又
+                // 有编辑而过期,磁盘时间也要更新,否则下一次保存会把自己的写盘
+                // 当成外部改动)。
+                if let TabKind::File(path) = &tab.kind {
+                    tab.doc_mtime = crate::disk_mtime(path);
+                }
                 // 写盘期间若又有编辑(`revision` 已前进),这次旧写盘不能清脏,
                 // 也**不能**清恢复快照——那会让崩溃丢掉这段时间的编辑(N2)。
                 if revision >= tab.web_revision {
@@ -247,6 +253,11 @@ fn editor_event(
             EditorEvent::Ready { .. } => {
                 tab.web_revision = revision;
                 tab.web_error = None;
+                // 页面接下来自己 fetch 正文;记下此刻的磁盘时间,之后任何外部
+                // 改动都能被 `save_gate` / 重读判定看出来(窗口化不算)。
+                if tab.uses_editor_host() && !tab.uses_windowed_editor() {
+                    tab.doc_mtime = crate::disk_mtime(&path);
+                }
                 crate::reset_failure_to(&ctx.failures_path, &path);
                 // 只有仍在该次加载(在途)时才接受 host `ready`。
                 if tab.load_state.is_active() {

@@ -2404,3 +2404,221 @@ fn path_within_root_is_fail_closed() {
     // 根外。
     assert!(!path_within_root(&root, &outside.join("secret.txt")));
 }
+
+// ---- 保存闸门:页面里这份正文对应的磁盘时间 ----
+
+fn send_editor(
+    st: &mut PreviewPanelState,
+    c: &UpdateCtx<'_>,
+    binding: &EditorHostBinding,
+    revision: u64,
+    payload: EditorEvent,
+) -> Vec<Effect> {
+    update(
+        st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(binding, revision, payload),
+        }),
+        c,
+    )
+}
+
+fn ready_code_tab(dir: &Path) -> (tempfile::TempDir, PreviewPanelState, PathBuf, usize, u64) {
+    let holder = tempfile::tempdir().unwrap();
+    let rs = file(holder.path(), "a.rs", "fn main() {}\n");
+    let caps = PreviewCapabilities::all();
+    let mut c = ctx(&caps, None);
+    c.failures_path = dir.join("preview_failures.json");
+    let mut st = PreviewPanelState::default();
+    let (id, generation) = open_markdown(&mut st, &c, &rs);
+    let binding = editor_binding(ViewerPanel::Files, id, &rs);
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::Ready {
+            read_only: false,
+            language: "rust".into(),
+        },
+    );
+    (holder, st, rs, id, generation)
+}
+
+/// 重写文件直到 mtime 真的变了(文件系统时间戳粒度因平台而异)。
+fn rewrite_with_new_mtime(path: &Path, body: &str) -> std::time::SystemTime {
+    let before = disk_mtime(path);
+    for _ in 0..200 {
+        std::fs::write(path, body).unwrap();
+        let now = disk_mtime(path).unwrap();
+        if Some(now) != before {
+            return now;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("mtime did not change for {}", path.display());
+}
+
+fn has_save_file(fx: &[Effect]) -> bool {
+    fx.iter().any(|e| matches!(e, Effect::SaveFile { .. }))
+}
+
+#[test]
+fn saving_over_a_file_changed_since_it_was_loaded_is_a_conflict() {
+    let holder = tempfile::tempdir().unwrap();
+    let (_dir, mut st, rs, id, generation) = ready_code_tab(holder.path());
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let binding = editor_binding(ViewerPanel::Files, id, &rs);
+    rewrite_with_new_mtime(&rs, "fn main() { changed(); }\n");
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::DocumentChanged {
+            revision: generation,
+            length: 28,
+            changes: Vec::new(),
+        },
+    );
+    let fx = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::SaveRequested {
+            revision: generation,
+            text: "fn main() { println!(); }\n".into(),
+        },
+    );
+    assert!(!has_save_file(&fx), "磁盘在页面载入后变了,不能落盘覆盖");
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.conflict.is_some(), "应进入显式冲突态");
+    assert!(tab.web_error.is_some());
+}
+
+#[test]
+fn our_own_save_does_not_count_as_an_external_change() {
+    let holder = tempfile::tempdir().unwrap();
+    let (_dir, mut st, rs, id, generation) = ready_code_tab(holder.path());
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let binding = editor_binding(ViewerPanel::Files, id, &rs);
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::DocumentChanged {
+            revision: generation,
+            length: 24,
+            changes: Vec::new(),
+        },
+    );
+    let fx = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::SaveRequested {
+            revision: generation,
+            text: "fn main() { println!(); }\n".into(),
+        },
+    );
+    assert!(has_save_file(&fx));
+    // 模拟写盘:磁盘确实变了,但这是我自己写的。
+    std::fs::write(&rs, "fn main() { println!(); }\n").unwrap();
+    let _ = update(
+        &mut st,
+        Message::SaveFinished {
+            tab_id: id,
+            revision: generation,
+            result: Ok(crate::SaveOutcome::Committed),
+        },
+        &c,
+    );
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::DocumentChanged {
+            revision: generation,
+            length: 28,
+            changes: Vec::new(),
+        },
+    );
+    let fx = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::SaveRequested {
+            revision: generation,
+            text: "fn main() { println!(); } // again\n".into(),
+        },
+    );
+    assert!(has_save_file(&fx), "自己的写盘不能被当成外部改动");
+}
+
+#[test]
+fn keeping_my_changes_still_allows_the_save() {
+    let holder = tempfile::tempdir().unwrap();
+    let (_dir, mut st, rs, id, generation) = ready_code_tab(holder.path());
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let binding = editor_binding(ViewerPanel::Files, id, &rs);
+    rewrite_with_new_mtime(&rs, "fn main() { changed(); }\n");
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::DocumentChanged {
+            revision: generation,
+            length: 24,
+            changes: Vec::new(),
+        },
+    );
+    let fx = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::SaveRequested {
+            revision: generation,
+            text: "mine\n".into(),
+        },
+    );
+    assert!(!has_save_file(&fx));
+    let _ = update(&mut st, Message::ConflictKeep(id), &c);
+    let fx = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        generation,
+        EditorEvent::SaveRequested {
+            revision: generation,
+            text: "mine\n".into(),
+        },
+    );
+    assert!(has_save_file(&fx), "用户选择保留后应允许保存");
+}
+
+#[test]
+fn a_destroyed_page_forgets_its_mtime() {
+    let holder = tempfile::tempdir().unwrap();
+    let (_dir, mut st, rs, id, _generation) = ready_code_tab(holder.path());
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.doc_mtime.is_some(), "Ready 应记下磁盘时间");
+    let webview_id = EditorHostBinding::new(7, ViewerPanel::Files, id, rs).webview_id();
+    st.pane.forget_editor_hosts(
+        &std::collections::HashSet::from([webview_id]),
+        7,
+        ViewerPanel::Files,
+    );
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.doc_mtime.is_none(), "页面销毁后不能再拿旧磁盘时间比");
+}
