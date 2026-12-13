@@ -82,6 +82,7 @@ pub fn placeholder_tab(id: usize) -> PreviewTab {
         conflict_reload_armed: false,
         conflict_baseline: None,
         doc_mtime: None,
+        reload_pending: None,
         tabular_host_ready: false,
         plantuml_host_ready: false,
         editor_doc_ready: false,
@@ -515,6 +516,7 @@ impl PreviewPane {
         tab.web_viewport = None;
         tab.web_error = None;
         tab.doc_mtime = None;
+        tab.reload_pending = None;
         Some(path)
     }
 
@@ -746,6 +748,7 @@ impl PreviewPane {
             conflict_reload_armed: false,
             conflict_baseline: None,
             doc_mtime: None,
+            reload_pending: None,
             tabular_host_ready: false,
             plantuml_host_ready: false,
             editor_doc_ready: false,
@@ -841,6 +844,7 @@ impl PreviewPane {
             conflict_reload_armed: false,
             conflict_baseline: None,
             doc_mtime: None,
+            reload_pending: None,
             tabular_host_ready: false,
             plantuml_host_ready: false,
             editor_doc_ready: false,
@@ -905,6 +909,7 @@ impl PreviewPane {
         tab.plantuml_host_ready = false;
         tab.editor_doc_ready = false;
         tab.doc_mtime = None;
+        tab.reload_pending = None;
         let _ = tab.backend_state.try_transition(BackendState::Suspended);
         self.rebuild_plantuml_dep_index();
         true
@@ -2640,6 +2645,79 @@ impl PreviewPane {
         self.pending_editor_commands.push((tab_id, command));
     }
 
+    /// 页签里这份正文是不是已经落后于磁盘(还没请求过重读)。
+    ///
+    /// 只对普通 CodeMirror 页签成立:窗口化、非 Code 后端、脏页签都不算——
+    /// 脏页签由冲突流程管,不能在这里静默替换。
+    fn tab_is_stale(&self, tab_id: usize, disk: std::time::SystemTime) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return false;
+        };
+        if !tab.uses_codemirror() || tab.dirty {
+            return false;
+        }
+        tab.reload_pending.or(tab.doc_mtime) != Some(disk)
+    }
+
+    /// 派发导航前要不要先重读:只对**已经装入正文**的页面做这件事。页面还在
+    /// 启动时会自己 fetch 当前内容,不需要(也不能)再插一条重读。
+    fn navigation_needs_reload(&self, tab_id: usize) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return false;
+        };
+        tab.editor_doc_ready && self.tab_is_stale_now(tab_id)
+    }
+
+    /// [`Self::tab_is_stale`] 的"现在"版本:自己去读一次磁盘时间。读不到(文件
+    /// 被删/无权限)不算过期:没有内容可重读,反复请求只会把导航永久扣住。
+    fn tab_is_stale_now(&self, tab_id: usize) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return false;
+        };
+        let TabKind::File(path) = &tab.kind else {
+            return false;
+        };
+        let Some(disk) = disk_mtime(path) else {
+            return false;
+        };
+        self.tab_is_stale(tab_id, disk)
+    }
+
+    /// 磁盘变了就请求一次就地重读,**这是重读的唯一入口**。
+    ///
+    /// 已经请求过、或页面里的正文本来就对应这份磁盘内容时不重复下发;返回
+    /// 是否真的排了一条 `ReloadDocument`。调用方(文件监听、导航前检查)只负责
+    /// 决定"什么时候该问一遍",去重与状态清理都在这里。
+    pub fn request_reload_if_stale(&mut self, tab_id: usize) -> bool {
+        let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            return false;
+        };
+        let TabKind::File(path) = &tab.kind else {
+            return false;
+        };
+        let Some(disk) = disk_mtime(path) else {
+            return false;
+        };
+        if !self.tab_is_stale(tab_id, disk) {
+            return false;
+        }
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return false;
+        };
+        // 与旧的干净分支一致:新页面内部 revision 从头开始,旧镜像/选区/错误
+        // 都不能留。正文本身由页面在重读成功后替换。
+        tab.web_revision = 0;
+        tab.web_selection = None;
+        tab.web_selected_text = None;
+        tab.web_viewport = None;
+        tab.web_error = None;
+        tab.reload_pending = Some(disk);
+        tab.editor_doc_ready = false;
+        self.pending_editor_commands
+            .push((tab_id, EditorCommand::ReloadDocument));
+        true
+    }
+
     /// 取走(消费式)待下发的 editor 命令队列。
     #[cfg(test)]
     pub fn take_pending_editor_commands(&mut self) -> Vec<(usize, EditorCommand)> {
@@ -2724,6 +2802,7 @@ impl PreviewPane {
             }
             tab.editor_doc_ready = false;
             tab.doc_mtime = None;
+            tab.reload_pending = None;
             if tab.uses_codemirror() {
                 // 同重载:新页面的 revision 从头开始。
                 tab.web_revision = 0;
@@ -2748,12 +2827,27 @@ impl PreviewPane {
     ) -> Vec<(usize, String)> {
         let mut out = Vec::new();
         let mut editors = std::mem::take(&mut self.pending_editor_commands);
+        // 编辑后的定位可能比文件监听先到:派发导航前先确认页面不是旧的。
+        // 这里只问"要不要重读",去重与状态清理在 `request_reload_if_stale`。
+        let stale: Vec<usize> = editors
+            .iter()
+            .filter(|(tab_id, command)| {
+                is_navigation(command) && self.navigation_needs_reload(*tab_id)
+            })
+            .map(|(tab_id, _)| *tab_id)
+            .collect();
+        for tab_id in stale {
+            self.request_reload_if_stale(tab_id);
+        }
+        if !self.pending_editor_commands.is_empty() {
+            editors.extend(std::mem::take(&mut self.pending_editor_commands));
+        }
         // 导航排在同一批其它命令之后(稳定排序):正文装入时一并排出的视图恢复
         // 不能盖掉它。
         editors.sort_by_key(|(_, command)| is_navigation(command));
         let mut keep_editors = Vec::new();
         for (tab_id, command) in editors {
-            let Some(tab) = self.tabs.iter().find(|t| t.id == tab_id) else {
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
                 continue;
             };
             let TabKind::File(path) = &tab.kind else {
@@ -2768,6 +2862,10 @@ impl PreviewPane {
             {
                 keep_editors.push((tab_id, command));
                 continue;
+            }
+            if matches!(command, crate::EditorCommand::ReloadDocument) {
+                // 重读期间正文会被整体替换:先扣住导航,等 `document_loaded`。
+                tab.editor_doc_ready = false;
             }
             let envelope = crate::encode_command(
                 project_id,
@@ -2931,6 +3029,7 @@ impl PreviewPane {
         tab.reload_nonce += 1;
         tab.editor_doc_ready = false;
         tab.doc_mtime = None;
+        tab.reload_pending = None;
         if tab.uses_codemirror() {
             // 新 WebView 内部 revision 从 1 重新开始；清掉 Rust 镜像，
             // 让下一条 ready/selection 事件不会被旧 revision 拒绝。
@@ -3069,6 +3168,12 @@ impl PreviewPane {
             }
             if tab.dirty {
                 // T10:进入显式冲突态(不只是写一条错误),由用户选择保留/重载。
+                // 自己保存触发的监听不算外部改动:磁盘时间仍等于页面里这份正文
+                // 的 `doc_mtime` 时直接忽略,否则每次保存都会误报冲突。
+                let disk = disk_mtime(path).unwrap_or(std::time::UNIX_EPOCH);
+                if tab.doc_mtime == Some(disk) {
+                    continue;
+                }
                 let _ = tab.mark_disk_conflict();
                 tab.web_error = Some(dozer_preview_core::i18n::panel_text(
                     super::PREVIEW_OWNER,
@@ -3077,16 +3182,11 @@ impl PreviewPane {
                     locale,
                 ));
             } else {
-                tab.web_revision = 0;
-                tab.web_selection = None;
-                tab.web_selected_text = None;
-                tab.web_viewport = None;
-                tab.web_error = None;
                 reload_ids.push(tab.id);
             }
         }
         for tab_id in reload_ids {
-            self.queue_editor_command(tab_id, EditorCommand::ReloadDocument);
+            self.request_reload_if_stale(tab_id);
         }
         // 窗口化 tab:`uses_codemirror()` 为 false(窗口化排除),单独处理。
         // 文件变了就**失效旧索引**(清 runtime 索引 + `web_revision` 归零,

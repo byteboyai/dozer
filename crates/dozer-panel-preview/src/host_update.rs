@@ -297,9 +297,20 @@ fn editor_event(
                 error,
             } => {
                 tab.web_revision = revision;
+                let reload = tab.reload_pending.take();
                 // 与本次装入是否在途无关:重建的页面装完正文时加载早已结束。
                 if !tab.uses_windowed_editor() && doc_rev == revision {
                     tab.editor_doc_ready = error.is_none();
+                }
+                if let Some(disk) = reload {
+                    // 重读完成:成功才把"页面正文对应的磁盘时间"推进到请求时
+                    // 那份;失败保留旧基线(正文仍是旧的),只把原因写进 web_error。
+                    if error.is_none() {
+                        tab.doc_mtime = Some(disk);
+                    }
+                    // 失败也要放出导航:页面手里仍是旧正文,不能永久扣住后续导航。
+                    tab.editor_doc_ready = true;
+                    tab.web_error = error.clone();
                 }
                 let ack_active = tab.load_state.is_active();
                 if ack_active {
@@ -353,6 +364,22 @@ fn editor_event(
                             ));
                         }
                     }
+                }
+                context_changed = true;
+            }
+            EditorEvent::ReloadRefused { revision: doc_rev } => {
+                tab.web_revision = revision;
+                if doc_rev == revision {
+                    tab.reload_pending = None;
+                    tab.editor_doc_ready = true;
+                    tab.dirty = true;
+                    let _ = tab.mark_disk_conflict();
+                    tab.web_error = Some(localized(
+                        "view.disk_conflict_notice",
+                        "The file on disk changed externally; choose \"Keep my changes\" or \"Reload from disk\".",
+                        ctx.locale,
+                        &[],
+                    ));
                 }
                 context_changed = true;
             }

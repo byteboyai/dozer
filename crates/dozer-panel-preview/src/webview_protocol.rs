@@ -73,6 +73,11 @@ pub enum EditorEvent {
         #[serde(default)]
         error: Option<String>,
     },
+    /// 页面里有未保存改动,拒绝用磁盘内容替换正文(Rust 侧的 `ReloadDocument`
+    /// 不会覆盖脏缓冲)。Rust 据此进入冲突态;`revision` 是页面当时的 revision。
+    ReloadRefused {
+        revision: u64,
+    },
     SelectionChanged {
         anchor: TextPosition,
         head: TextPosition,
@@ -1013,6 +1018,18 @@ mod tests {
             }
             other => panic!("unexpected payload: {other:?}"),
         }
+    }
+
+    /// 页面拒绝重读(有未保存改动)时上报的事件;Rust 据此进冲突态。
+    #[test]
+    fn parses_reload_refused() {
+        assert_eq!(
+            parse_event(&raw(r#"{"kind":"reload_refused","revision":3}"#))
+                .unwrap()
+                .payload,
+            EditorEvent::ReloadRefused { revision: 3 }
+        );
+        assert!(parse_event(&raw(r#"{"kind":"reload_refused"}"#)).is_err());
     }
 
     /// T5:非窗口化 `document_loaded` 携带 revision/bytes/error(`error` 缺省为

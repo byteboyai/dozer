@@ -2181,6 +2181,9 @@ fn take_host_scripts_skips_unpooled_webviews_and_encodes_the_rest() {
     st.pane
         .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
     mark_document_ready(&mut st, id, true);
+    if let Some(tab) = st.pane.tabs_mut().iter_mut().find(|t| t.id == id) {
+        tab.doc_mtime = disk_mtime(&md);
+    }
     let webview_id = EditorHostBinding::new(7, ViewerPanel::Files, id, md.clone()).webview_id();
 
     let scripts =
@@ -2206,7 +2209,12 @@ fn pooled_code_tab(
 ) -> (usize, usize) {
     let path = file(dir, "a.rs", "fn main() {}\n");
     let (id, _) = open_markdown(st, c, &path);
-    let webview_id = EditorHostBinding::new(7, ViewerPanel::Files, id, path).webview_id();
+    let webview_id = EditorHostBinding::new(7, ViewerPanel::Files, id, path.clone()).webview_id();
+    // 这些用例关心的是导航/命令队列;把页面当成"刚载入磁盘内容"的状态,
+    // 免得派发导航前的过期检查先插一条 reload。
+    if let Some(tab) = st.pane.tabs_mut().iter_mut().find(|t| t.id == id) {
+        tab.doc_mtime = disk_mtime(&path);
+    }
     (id, webview_id)
 }
 
@@ -2293,7 +2301,7 @@ fn a_destroyed_page_holds_navigation_again() {
 /// 装入正文时一并排出的视图恢复不得盖掉导航。重读磁盘不扣住后续导航:页面端
 /// 目前不回应 `reload_document`,等它回报就会永远扣住。
 #[test]
-fn navigation_goes_after_other_commands_and_a_reload_does_not_hold_it() {
+fn navigation_waits_for_the_reload() {
     let dir = tempfile::tempdir().unwrap();
     let caps = PreviewCapabilities {
         rendered: false,
@@ -2304,18 +2312,51 @@ fn navigation_goes_after_other_commands_and_a_reload_does_not_hold_it() {
     let (id, webview_id) = pooled_code_tab(&mut st, &c, dir.path());
     mark_document_ready(&mut st, id, true);
 
+    st.pane.queue_editor_command(id, EditorCommand::Focus);
     st.pane
         .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
-    st.pane.queue_editor_command(id, EditorCommand::Focus);
     let scripts = dispatched(&mut st, webview_id);
     assert!(scripts[0].contains("focus"), "{scripts:?}");
     assert!(scripts[1].contains("reveal_position"), "{scripts:?}");
 
+    // 重读会整体替换正文:下发后先扣住导航,等 `document_loaded` 才放行。
     st.pane
         .queue_editor_command(id, EditorCommand::ReloadDocument);
-    assert_eq!(dispatched(&mut st, webview_id).len(), 1);
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reload_document"));
     st.pane
         .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    assert!(
+        dispatched(&mut st, webview_id).is_empty(),
+        "重读期间导航必须扣住"
+    );
+
+    let path = dir.path().join("a.rs");
+    let binding = EditorHostBinding::new(7, ViewerPanel::Files, id, path);
+    let revision = st
+        .pane
+        .tabs()
+        .iter()
+        .find(|t| t.id == id)
+        .unwrap()
+        .web_revision;
+    let _ = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(
+                &binding,
+                revision,
+                EditorEvent::DocumentLoaded {
+                    revision,
+                    bytes: 13,
+                    error: None,
+                },
+            ),
+        }),
+        &c,
+    );
     let scripts = dispatched(&mut st, webview_id);
     assert_eq!(scripts.len(), 1, "{scripts:?}");
     assert!(scripts[0].contains("reveal_position"));
@@ -2621,4 +2662,260 @@ fn a_destroyed_page_forgets_its_mtime() {
     );
     let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
     assert!(tab.doc_mtime.is_none(), "页面销毁后不能再拿旧磁盘时间比");
+}
+
+// ---- 只在过期时重读,导航等重读完成 ----
+
+fn code_tab_for_reload(
+    dir: &Path,
+) -> (
+    PreviewCapabilities,
+    PreviewPanelState,
+    usize,
+    usize,
+    PathBuf,
+) {
+    let caps = PreviewCapabilities {
+        rendered: false,
+        ..PreviewCapabilities::all()
+    };
+    let mut st = PreviewPanelState::default();
+    let (id, webview_id) = {
+        let c = ctx(&caps, None);
+        pooled_code_tab(&mut st, &c, dir)
+    };
+    let path = dir.join("a.rs");
+    (caps, st, id, webview_id, path)
+}
+
+#[test]
+fn an_unchanged_file_is_not_reloaded() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    mark_document_ready(&mut st, id, true);
+    let tab = st.pane.tabs_mut().iter_mut().find(|t| t.id == id).unwrap();
+    tab.web_selection = Some(crate::TextRange {
+        start: crate::TextPosition { line: 1, column: 1 },
+        end: crate::TextPosition { line: 1, column: 3 },
+    });
+
+    st.pane.reload_webviews_for(&[path], "en");
+    assert!(
+        dispatched(&mut st, webview_id).is_empty(),
+        "磁盘没变就不重读"
+    );
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.web_selection.is_some(), "选区要保住");
+}
+
+#[test]
+fn a_changed_file_is_reloaded_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    mark_document_ready(&mut st, id, true);
+    rewrite_with_new_mtime(&path, "fn main() { changed(); }\n");
+
+    // 两次监听事件(或监听 + 导航前检查)只下发一条重读。
+    assert!(st.pane.request_reload_if_stale(id));
+    st.pane.reload_webviews_for(&[path], "en");
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reload_document"));
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.reload_pending.is_some());
+    assert!(!tab.editor_doc_ready);
+}
+
+#[test]
+fn navigation_to_a_stale_page_reloads_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let (caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    let c = ctx(&caps, None);
+    mark_document_ready(&mut st, id, true);
+    // 不发监听事件,只改盘:导航前检查必须自己发现。
+    let disk = rewrite_with_new_mtime(&path, "fn main() { changed(); }\n");
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reload_document"), "{scripts:?}");
+    assert!(!scripts[0].contains("reveal_position"));
+
+    let binding = EditorHostBinding::new(7, ViewerPanel::Files, id, path);
+    let revision = st
+        .pane
+        .tabs()
+        .iter()
+        .find(|t| t.id == id)
+        .unwrap()
+        .web_revision;
+    let _ = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(
+                &binding,
+                revision,
+                EditorEvent::DocumentLoaded {
+                    revision,
+                    bytes: 26,
+                    error: None,
+                },
+            ),
+        }),
+        &c,
+    );
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert_eq!(tab.doc_mtime, Some(disk), "重读成功后基线跟着走");
+    assert!(tab.reload_pending.is_none());
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reveal_position"));
+}
+
+#[test]
+fn a_failed_reload_keeps_navigation_flowing_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let (caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    let c = ctx(&caps, None);
+    mark_document_ready(&mut st, id, true);
+    rewrite_with_new_mtime(&path, "fn main() { changed(); }\n");
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reload_document"));
+    // 页面去取新内容之前文件被删了。
+    std::fs::remove_file(&path).unwrap();
+
+    let binding = EditorHostBinding::new(7, ViewerPanel::Files, id, path);
+    let revision = st
+        .pane
+        .tabs()
+        .iter()
+        .find(|t| t.id == id)
+        .unwrap()
+        .web_revision;
+    let _ = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(
+                &binding,
+                revision,
+                EditorEvent::DocumentLoaded {
+                    revision,
+                    bytes: 0,
+                    error: Some("读取文件失败: 404".into()),
+                },
+            ),
+        }),
+        &c,
+    );
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.web_error.is_some(), "失败要留提示");
+    assert!(tab.editor_doc_ready, "失败也不能把导航永久扣住");
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("reveal_position"));
+}
+
+#[test]
+fn a_refused_reload_becomes_a_conflict() {
+    let dir = tempfile::tempdir().unwrap();
+    let (caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    let c = ctx(&caps, None);
+    mark_document_ready(&mut st, id, true);
+    rewrite_with_new_mtime(&path, "fn main() { changed(); }\n");
+    st.pane
+        .queue_editor_command(id, EditorCommand::RevealPosition { line: 1, column: 1 });
+    assert_eq!(dispatched(&mut st, webview_id).len(), 1);
+
+    let binding = EditorHostBinding::new(7, ViewerPanel::Files, id, path);
+    let revision = st
+        .pane
+        .tabs()
+        .iter()
+        .find(|t| t.id == id)
+        .unwrap()
+        .web_revision;
+    let _ = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(&binding, revision, EditorEvent::ReloadRefused { revision }),
+        }),
+        &c,
+    );
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.dirty, "页面里有未保存改动");
+    assert!(tab.conflict.is_some(), "拒绝重读要进冲突态");
+    assert!(tab.web_error.is_some());
+    assert!(tab.reload_pending.is_none());
+    assert!(tab.editor_doc_ready);
+}
+
+#[test]
+fn saving_does_not_raise_a_conflict_when_the_watcher_reports_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (caps, mut st, id, webview_id, path) = code_tab_for_reload(dir.path());
+    let c = ctx(&caps, None);
+    let binding = editor_binding(ViewerPanel::Files, id, &path);
+    let revision = st
+        .pane
+        .tabs()
+        .iter()
+        .find(|t| t.id == id)
+        .unwrap()
+        .web_revision;
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        revision,
+        EditorEvent::DocumentChanged {
+            revision,
+            length: 24,
+            changes: Vec::new(),
+        },
+    );
+    let fx = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        revision,
+        EditorEvent::SaveRequested {
+            revision,
+            text: "fn main() { println!(); }\n".into(),
+        },
+    );
+    assert!(has_save_file(&fx));
+    // 写盘成功后磁盘时间变了;用户紧接着又改了一笔(仍是脏的)。监听事件不能
+    // 把这次自己的写盘当成外部改动。
+    std::fs::write(&path, "fn main() { println!(); }\n").unwrap();
+    let _ = update(
+        &mut st,
+        Message::SaveFinished {
+            tab_id: id,
+            revision,
+            result: Ok(crate::SaveOutcome::Committed),
+        },
+        &c,
+    );
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        revision,
+        EditorEvent::DocumentChanged {
+            revision,
+            length: 30,
+            changes: Vec::new(),
+        },
+    );
+    st.pane.reload_webviews_for(&[path], "en");
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.dirty);
+    assert!(tab.conflict.is_none(), "自己的写盘不是外部改动");
+    assert!(dispatched(&mut st, webview_id).is_empty());
 }

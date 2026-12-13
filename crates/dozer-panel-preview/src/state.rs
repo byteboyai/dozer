@@ -94,6 +94,9 @@ pub struct PreviewTab {
     /// 页面销毁/重载时清空)。`save_gate` 用它挡住"外部改过文件、预览还是旧
     /// 内容、按 ⌘S 静默覆盖";`reload_webviews_for`/导航也用它决定要不要重读。
     pub doc_mtime: Option<SystemTime>,
+    /// 已请求、还没回应的重读对应的磁盘时间。页面回 `document_loaded`(成功)
+    /// 时用它更新 `doc_mtime`;回失败时只报错、不改 `doc_mtime`。
+    pub reload_pending: Option<SystemTime>,
     /// Tabular webview host(ag-grid)是否已报过 `ready`。与"数据是否已加载
     /// 完成"(`runtime` 是否 `TabularState::Ready`)是两个独立的异步来源,
     /// 两者都为真时才推初始 `Init`+`SetSchema`+`SetWindow`(见
