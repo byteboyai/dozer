@@ -273,4 +273,14 @@ diff / patch 工具、分支与标签查询、写操作(checkout 等)、审批(�
 3. **`summary` 无上限,多行首段与 `body` 重复。** `summary` 改为首行、上限 500 字符,新增 `summary_truncated`;选中项的 `summary` 同样截到 500。
 4. **`scripts/check-i18n.sh` 不通过。** 11 处回给 MCP 调用方的字符串登记为非 UI;其中 4 处来自 P3/P4,当时审核漏跑了这个门禁,`main` 上一直是红的。**以后验证清单要带上它**(发版打包会跑)。
 
-真机验收仍未做。
+### 真机验收(2026-12-13,默认构建,隔离实例,提交 `0be853e2`)
+
+| 项 | 结果 |
+|---|---|
+| 点提交与文件后 `git_log_selection` | 返回同一个提交与文件(非预选的那个);`git_log_files` 列出该提交的两个文件 |
+| 收起面板 | `selected: null`,`Git Log 面板没有打开` |
+| 切到另一个项目页签,从原项目会话查 | `selected: null`,`Git Log 面板当前显示的不是这个项目` |
+| 停在首页 | `selected: null`,`Git Log 面板没有打开` |
+| 退出 GUI | `git_log_selection` 1.66s 报 `Capability provider is offline`;`git_log_list` 照常 |
+
+观察到但与本期无关:启动时若上次布局就停在 Git Log,面板显示"未打开项目",要切一次面板才加载提交列表(本期没有改加载逻辑)。
