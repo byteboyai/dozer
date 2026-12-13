@@ -766,8 +766,7 @@ impl DozerMcpServer {
             None,
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let mut value = serde_json::to_value(result)
@@ -935,8 +934,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -969,8 +967,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         // A typed browser failure stays a structured result, but it must read as
@@ -999,9 +996,10 @@ impl DozerMcpServer {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let result = self
             .client
-            .query_browser_v2(project_id, p.operation_id)
+            .query_capability(project_id, &p.operation_id)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let result = dozer_core::browser_capability::from_capability(&result);
         Ok(CallToolResult::structured(
             serde_json::to_value(result)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?,
@@ -1021,9 +1019,10 @@ impl DozerMcpServer {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let result = self
             .client
-            .cancel_browser_v2(project_id, p.operation_id)
+            .cancel_capability(project_id, &p.operation_id)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let result = dozer_core::browser_capability::from_capability(&result);
         Ok(CallToolResult::structured(
             serde_json::to_value(result)
                 .map_err(|e| McpError::internal_error(e.to_string(), None))?,
@@ -1088,8 +1087,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1138,8 +1136,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1186,8 +1183,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1236,8 +1232,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1305,8 +1300,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1354,8 +1348,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1409,8 +1402,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1482,8 +1474,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1652,8 +1643,7 @@ impl DozerMcpServer {
             None,
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1737,8 +1727,7 @@ impl DozerMcpServer {
             None,
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1823,8 +1812,7 @@ impl DozerMcpServer {
             limits,
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
@@ -1882,8 +1870,7 @@ impl DozerMcpServer {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let request = v2_request(project_id, ActionV2::DialogList, None)?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1914,8 +1901,7 @@ impl DozerMcpServer {
             None,
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1950,8 +1936,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -1977,8 +1962,7 @@ impl DozerMcpServer {
             .await?;
         let request = v2_request(project_id, ActionV2::FrameList, Some(target))?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -2018,8 +2002,7 @@ impl DozerMcpServer {
             Some(target),
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -2039,8 +2022,7 @@ impl DozerMcpServer {
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let request = v2_request(project_id, ActionV2::DownloadList, None)?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -2067,8 +2049,7 @@ impl DozerMcpServer {
             None,
         )?;
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         Ok(CallToolResult::structured(
@@ -2155,8 +2136,7 @@ impl DozerMcpServer {
         }
         let list = v2_request(project_id, ActionV2::TabList, None)?;
         let listed = self
-            .client
-            .run_browser_v2(list)
+            .run_v2(list)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let mut tabs = listed.tabs.unwrap_or_default();
@@ -2183,8 +2163,7 @@ impl DozerMcpServer {
         use dozer_core::browser_use::v2::ActionV2;
         let list = v2_request(project_id, ActionV2::TabList, None)?;
         let listed = self
-            .client
-            .run_browser_v2(list)
+            .run_v2(list)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let tabs = listed.tabs.unwrap_or_default();
@@ -2207,6 +2186,45 @@ impl DozerMcpServer {
         }
     }
 
+    /// Fire one v2 request through the generic capability wire and return the
+    /// engine's typed answer.
+    ///
+    /// The local `validate` keeps the old fast failure (a malformed or already
+    /// expired request never touches dozerd); a typed browser failure is still
+    /// an `Ok` result, exactly like the old `Client::run_browser_v2`.
+    async fn run_v2(
+        &self,
+        request: dozer_core::browser_use::v2::BrowserRequestV2,
+    ) -> anyhow::Result<dozer_core::browser_use::v2::BrowserResultV2> {
+        use dozer_core::browser_use::v2::{
+            BrowserErrorV2, BrowserResultV2, ErrorClassV2, OperationStateV2,
+        };
+        let now = dozer_core::browser_use::now_ms();
+        if let Err(error) = request.validate(now) {
+            return Ok(BrowserResultV2::failure(
+                &request,
+                OperationStateV2::Failed,
+                error,
+            ));
+        }
+        let Some(project_id) = dozer_core::browser_capability::project_id(&request) else {
+            return Ok(BrowserResultV2::failure(
+                &request,
+                OperationStateV2::Failed,
+                BrowserErrorV2::new(
+                    ErrorClassV2::ProjectUnavailable,
+                    "Global browser scope is not addressable from a project session",
+                ),
+            ));
+        };
+        let capability =
+            dozer_core::browser_capability::to_capability_request(&request, project_id);
+        let result = self.client.run_capability(capability).await?;
+        Ok(dozer_core::browser_capability::browser_result(
+            &result, &request,
+        ))
+    }
+
     /// Fire one v2 request and report the engine's answer as this tool call's
     /// result. A typed browser failure still carries the structured result but
     /// reads as a failed call: a tab that was not switched is not a success.
@@ -2215,8 +2233,7 @@ impl DozerMcpServer {
         request: dozer_core::browser_use::v2::BrowserRequestV2,
     ) -> Result<CallToolResult, McpError> {
         let result = self
-            .client
-            .run_browser_v2(request)
+            .run_v2(request)
             .await
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
         let failed = result.error.is_some();
