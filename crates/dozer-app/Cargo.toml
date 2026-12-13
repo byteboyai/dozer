@@ -68,6 +68,8 @@ base64.workspace = true
 byteui.workspace = true
 bytegit = { workspace = true, features = ["watch"] }
 dozer-git-runtime = { path = "../dozer-git-runtime" }
+# git_log 能力声明与 Selection 类型(P5):Git Log 面板的选中查询回包形状。
+dozer-git-log = { path = "../dozer-git-log" }
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

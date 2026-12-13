@@ -84,7 +84,10 @@ fn each_feature_group_removes_exactly_its_tools() {
                 "browser_cancel_download",
             ],
         ),
-        ("git_log", &["git_log_list", "git_log_files"]),
+        (
+            "git_log",
+            &["git_log_list", "git_log_files", "git_log_selection"],
+        ),
     ];
     for (group, removed) in groups {
         let mut f = McpFeatures::all();

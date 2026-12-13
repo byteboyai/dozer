@@ -2241,6 +2241,7 @@ dependencies = [
  "dozer-client",
  "dozer-codehealth",
  "dozer-core",
+ "dozer-git-log",
  "dozer-git-runtime",
  "dozer-hook",
  "dozer-i18n",

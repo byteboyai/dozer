@@ -742,6 +742,11 @@ impl DozerMcpServer {
         self.cwd.as_deref()
     }
 
+    /// 进程内动态工具(P5 的 `git_log_selection`)发能力请求用。
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
     /// 当前实例注册的工具(按名字排序),测试与 profile 断言用。
     pub fn registered_tools(&self) -> Vec<rmcp::model::Tool> {
         self.tool_router.list_all()
@@ -2814,7 +2819,7 @@ impl DozerMcpServer {
     /// session_id → (project_id, agent) 的解析逻辑。`agent` 用于
     /// `write_memory` 的 `actor` 归属;`list_todos`/`add_todo` 等既有
     /// 调用方不需要 `agent`,解构时用 `_` 丢弃即可。
-    async fn resolve_project_and_agent(
+    pub(crate) async fn resolve_project_and_agent(
         &self,
     ) -> anyhow::Result<(i64, dozer_core::protocol::AgentKind)> {
         let scope = self.resolve_scope().await?;

@@ -187,6 +187,7 @@ pub const DECLS: &[CapabilityDecl] = &[
     // git_log:首个新增面板能力(P5),声明与实现在 dozer-git-log。
     dozer_git_log::LIST.decl,
     dozer_git_log::FILES.decl,
+    dozer_git_log::SELECTION.decl,
 ];
 
 /// 某个执行位置属于哪一层;未声明过的名字返回 `None`。

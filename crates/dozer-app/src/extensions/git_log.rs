@@ -158,6 +158,15 @@ fn default_settings() -> Result<gleisbau::settings::Settings, String> {
     })
 }
 
+/// 缓存里的仓库路径与发问项目是不是同一个目录(规范化后比较;任一路径
+/// 规范化失败就按字面比较)。
+fn same_repo_path(cached: &Path, project: &Path) -> bool {
+    match (cached.canonicalize(), project.canonicalize()) {
+        (Ok(cached), Ok(project)) => cached == project,
+        _ => cached == project,
+    }
+}
+
 /// 对 `repo_path` 跑一次 `gleisbau` 布局,产出可渲染快照。函数本身是同步
 /// 阻塞的(revwalk + 分支归属分析在提交/分支数量大时可到秒级),调用方
 /// (`workspace.rs` 的 `App::spawn_git_log_refresh`)必须扔进
@@ -464,6 +473,46 @@ impl State {
     /// "缓存是不是已经属于当前聚焦项目",不用时不重建。
     pub fn cache_repo_path(&self) -> Option<&Path> {
         self.cache.as_ref().map(|c| c.repo_path())
+    }
+
+    /// P5:回答"用户在 Git Log 面板里选中了哪个提交"。
+    ///
+    /// `project` 是发问项目的根目录(来自发起请求的那个 `Workspace`);
+    /// `panel_open` 即 `App::git_log_panel_active()`。面板状态是 `App` 级、
+    /// 不按项目分,所以这里必须同时核对缓存显示的是不是这个项目——否则会把
+    /// 另一个项目的提交当成本项目的选中项返回。
+    pub(crate) fn selection(&self, project: &Path, panel_open: bool) -> dozer_git_log::Selection {
+        let empty = |reason: &str| dozer_git_log::Selection {
+            selected: None,
+            selected_file: None,
+            reason: Some(reason.to_owned()),
+        };
+        if !panel_open {
+            return empty("Git Log 面板没有打开");
+        }
+        let Some(snapshot) = self.cache.as_ref() else {
+            return empty("Git Log 面板还没有加载提交列表");
+        };
+        if !same_repo_path(snapshot.repo_path(), project) {
+            return empty("Git Log 面板当前显示的不是这个项目");
+        }
+        let Some(selected) = self.selected else {
+            return empty("还没有选中任何提交");
+        };
+        let Some(row) = snapshot.rows.iter().find(|row| row.oid == selected) else {
+            return empty("选中的提交不在当前的提交列表里");
+        };
+        dozer_git_log::Selection {
+            selected: Some(dozer_git_log::SelectedCommit {
+                id: row.oid.to_hex(),
+                short_id: row.short_sha.clone(),
+                summary: row.summary.clone(),
+                author: row.author.clone(),
+                time_unix: row.time,
+            }),
+            selected_file: self.selected_file.clone(),
+            reason: None,
+        }
     }
 
     /// 是否该向 CodeMirror diff webview 推送内容,以及推什么。
@@ -3304,6 +3353,150 @@ mod tests {
         };
         assert_eq!(with_cache.cache_repo_path(), Some(repo_path.as_path()));
         assert_eq!(State::default().cache_repo_path(), None);
+    }
+
+    /// P5:一行已知提交的快照,供 `selection` 的用例使用。
+    fn snapshot_with_row(
+        repo_path: &Path,
+        oid: CommitId,
+        short_sha: &str,
+        summary: &str,
+        author: Option<&str>,
+        time: i64,
+    ) -> GitLogSnapshot {
+        GitLogSnapshot {
+            repo_path: repo_path.to_path_buf(),
+            rows: vec![CommitRow {
+                short_sha: short_sha.into(),
+                summary: summary.into(),
+                author: author.map(str::to_string),
+                refs: Vec::new(),
+                oid,
+                time,
+                is_merge: false,
+            }],
+            head_branch: None,
+            max_count: 10,
+        }
+    }
+
+    #[test]
+    fn selection_returns_the_selected_row_and_file() {
+        let repo = PathBuf::from("/tmp/repo");
+        let oid = test_oid(3);
+        let state = State {
+            cache: Some(snapshot_with_row(
+                &repo,
+                oid,
+                "0303030",
+                "fix the thing",
+                Some("Alice"),
+                1_700_000_000,
+            )),
+            selected: Some(oid),
+            selected_file: Some("src/a.rs".into()),
+            ..State::default()
+        };
+
+        let selection = state.selection(&repo, true);
+        assert_eq!(selection.reason, None);
+        assert_eq!(
+            selection.selected,
+            Some(dozer_git_log::SelectedCommit {
+                id: oid.to_hex(),
+                short_id: "0303030".into(),
+                summary: "fix the thing".into(),
+                author: Some("Alice".into()),
+                time_unix: 1_700_000_000,
+            })
+        );
+        assert_eq!(selection.selected_file.as_deref(), Some("src/a.rs"));
+    }
+
+    #[test]
+    fn selection_of_another_projects_cache_is_empty() {
+        let oid = test_oid(4);
+        let state = State {
+            cache: Some(snapshot_with_row(
+                Path::new("/tmp/other"),
+                oid,
+                "0404040",
+                "other project",
+                None,
+                1,
+            )),
+            selected: Some(oid),
+            selected_file: Some("src/a.rs".into()),
+            ..State::default()
+        };
+
+        let selection = state.selection(Path::new("/tmp/repo"), true);
+        assert_eq!(selection.selected, None);
+        assert_eq!(selection.selected_file, None);
+        assert_eq!(
+            selection.reason.as_deref(),
+            Some("Git Log 面板当前显示的不是这个项目")
+        );
+    }
+
+    #[test]
+    fn selection_is_empty_while_the_panel_is_closed() {
+        let repo = PathBuf::from("/tmp/repo");
+        let oid = test_oid(5);
+        let state = State {
+            cache: Some(snapshot_with_row(&repo, oid, "0505050", "x", None, 1)),
+            selected: Some(oid),
+            ..State::default()
+        };
+
+        let selection = state.selection(&repo, false);
+        assert_eq!(selection.selected, None);
+        assert_eq!(selection.reason.as_deref(), Some("Git Log 面板没有打开"));
+    }
+
+    #[test]
+    fn selection_is_empty_when_the_selected_commit_left_the_snapshot() {
+        let repo = PathBuf::from("/tmp/repo");
+        let state = State {
+            cache: Some(snapshot_with_row(
+                &repo,
+                test_oid(6),
+                "0606060",
+                "x",
+                None,
+                1,
+            )),
+            selected: Some(test_oid(7)),
+            ..State::default()
+        };
+
+        let selection = state.selection(&repo, true);
+        assert_eq!(selection.selected, None);
+        assert_eq!(
+            selection.reason.as_deref(),
+            Some("选中的提交不在当前的提交列表里")
+        );
+    }
+
+    #[test]
+    fn selection_without_a_selected_row_says_so() {
+        let repo = PathBuf::from("/tmp/repo");
+        let state = State {
+            cache: Some(snapshot_with_row(
+                &repo,
+                test_oid(8),
+                "0808080",
+                "x",
+                None,
+                1,
+            )),
+            selected: None,
+            ..State::default()
+        };
+
+        let selection = state.selection(&repo, true);
+        assert_eq!(selection.selected, None);
+        assert_eq!(selection.reason.as_deref(), Some("还没有选中任何提交"));
     }
 
     #[tokio::test]

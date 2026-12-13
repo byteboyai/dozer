@@ -26,6 +26,7 @@ dozer_core::scope!(LOG, module, "preview");
 /// GUI capabilities this build executes.
 pub const HANDLED: &[&str] = &[
     "preview_navigate",
+    "git_log_selection",
     // Every browser action, including the two without an MCP tool
     // (`browser_stop` / `browser_clear_scope_storage`) that only ride the
     // legacy wire. `handled_covers_every_browser_action` keeps this in sync
@@ -71,6 +72,8 @@ pub const ANSWERED_BY_BUS: &[&str] = &["browser_operation", "browser_cancel"];
 pub(crate) enum Plan {
     /// Execute a preview command on the project's workspace.
     Preview(PreviewCommand),
+    /// Answer which commit the Git Log panel has selected for this project.
+    GitLogSelection,
     /// Hand a browser request to the native browser layer (needs `Runner`).
     /// Boxed: the request is the largest thing this short-lived enum carries.
     Browser(Box<BrowserRequestV2>),
@@ -120,6 +123,17 @@ pub(crate) fn plan(request: &CapabilityRequest, project_loaded: bool) -> Plan {
                 Plan::ReportOk(json!(PreviewCommandOutcome::NotFound {
                     request_id: command.request_id,
                     detail: "项目尚未载入".into(),
+                }))
+            }
+        }
+        "git_log_selection" => {
+            if project_loaded {
+                Plan::GitLogSelection
+            } else {
+                Plan::ReportOk(json!(dozer_git_log::Selection {
+                    selected: None,
+                    selected_file: None,
+                    reason: Some("项目尚未载入".into()),
                 }))
             }
         }
@@ -173,6 +187,21 @@ impl App {
                         detail: "项目尚未载入".into(),
                     });
                     CapabilityResult::ok(&request.request_id, json!(outcome))
+                }
+                Plan::GitLogSelection => {
+                    let project = loaded_workspace_mut(&mut self.projects, project_id)
+                        .and_then(|ws| ws.active_project_path());
+                    let selection = match project {
+                        Some(project) => self
+                            .git_log
+                            .selection(&project, self.git_log_panel_active()),
+                        None => dozer_git_log::Selection {
+                            selected: None,
+                            selected_file: None,
+                            reason: Some("项目尚未载入".into()),
+                        },
+                    };
+                    CapabilityResult::ok(&request.request_id, json!(selection))
                 }
                 Plan::Browser(browser) => {
                     browser_requests.push(*browser);
@@ -328,9 +357,33 @@ mod tests {
         }
     }
 
+    /// P5: `git_log_selection` routes to the panel query on a loaded project,
+    /// and answers `selected: null` (with a reason) when the tab is a `Stub`.
+    #[test]
+    fn git_log_selection_routes_on_a_loaded_project_and_answers_null_on_a_stub() {
+        let request = CapabilityRequest {
+            request_id: "g1".into(),
+            project_id: 1,
+            capability: "git_log_selection".into(),
+            args: json!({}),
+            deadline_ms: 10_000,
+            concurrency: CapabilityConcurrency::Parallel,
+            mutating: false,
+        };
+        assert_eq!(plan(&request, true), Plan::GitLogSelection);
+        match plan(&request, false) {
+            Plan::ReportOk(value) => {
+                assert!(value["selected"].is_null(), "{value}");
+                assert!(value["selected_file"].is_null(), "{value}");
+                assert_eq!(value["reason"], "项目尚未载入");
+            }
+            other => panic!("expected a null selection report, got {other:?}"),
+        }
+    }
+
     #[test]
     fn handled_covers_every_browser_action() {
-        let mut expected: Vec<&str> = vec!["preview_navigate"];
+        let mut expected: Vec<&str> = vec!["preview_navigate", "git_log_selection"];
         expected.extend_from_slice(dozer_core::browser_capability::BROWSER_CAPABILITY_NAMES);
         expected.sort_unstable();
         let mut handled = HANDLED.to_vec();

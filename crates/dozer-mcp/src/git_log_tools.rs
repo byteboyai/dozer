@@ -86,10 +86,53 @@ pub fn git_log_files<'a>(
     })
 }
 
+/// `git_log_selection`:问 GUI 用户在 Git Log 面板里选中了哪个提交(L3,走
+/// 通用能力总线,不新增线上类型)。
+pub fn git_log_selection<'a>(server: &'a DozerMcpServer) -> ToolFuture<'a> {
+    Box::pin(async move {
+        use dozer_core::protocol::{CapabilityConcurrency, CapabilityRequest, CapabilityStatus};
+        let (project_id, _agent) = server
+            .resolve_project_and_agent()
+            .await
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        let now = dozer_core::browser_use::now_ms();
+        let request = CapabilityRequest {
+            request_id: format!("gitsel-{}-{now}", std::process::id()),
+            project_id,
+            capability: dozer_git_log::SELECTION.decl.name.into(),
+            args: serde_json::json!({}),
+            deadline_ms: now + dozer_git_log::SELECTION_TIMEOUT_MS,
+            concurrency: CapabilityConcurrency::Parallel,
+            mutating: false,
+        };
+        let result = server
+            .client()
+            .run_capability(request)
+            .await
+            .map_err(|error| McpError::internal_error(error.to_string(), None))?;
+        match result.status {
+            CapabilityStatus::Ok => {
+                let value = result
+                    .value
+                    .ok_or_else(|| McpError::internal_error("选中查询没有返回内容", None))?;
+                Ok(CallToolResult::structured(value))
+            }
+            _ => Err(McpError::internal_error(
+                result
+                    .error
+                    .map(|error| error.message)
+                    .unwrap_or_else(|| "选中查询失败".into()),
+                None,
+            )),
+        }
+    })
+}
+
 /// `git_log_list` / `git_log_files` 的动态路由。
 pub fn routes() -> Vec<ToolRoute<DozerMcpServer>> {
     vec![
         ToolRoute::new(tool(&dozer_git_log::LIST), git_log_list),
         ToolRoute::new(tool(&dozer_git_log::FILES), git_log_files),
+        ToolRoute::new(tool(&dozer_git_log::SELECTION), git_log_selection),
     ]
 }

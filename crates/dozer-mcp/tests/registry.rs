@@ -19,7 +19,7 @@ fn golden_names() -> Vec<String> {
 #[test]
 fn registry_names_equal_the_golden_tools_list() {
     let mut names: Vec<&str> = dozer_mcp::registry::DECLS.iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 43, "注册表应恰好声明 43 条能力");
+    assert_eq!(names.len(), 44, "注册表应恰好声明 44 条能力");
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
@@ -75,7 +75,10 @@ fn registry_groups_match_the_feature_groups() {
                 "browser_cancel_download",
             ],
         ),
-        ("git_log", &["git_log_list", "git_log_files"]),
+        (
+            "git_log",
+            &["git_log_list", "git_log_files", "git_log_selection"],
+        ),
     ];
     for (group, names) in expected {
         assert_eq!(
@@ -85,7 +88,7 @@ fn registry_groups_match_the_feature_groups() {
         );
     }
     let total: usize = expected.iter().map(|(_, names)| names.len()).sum();
-    assert_eq!(total, 43);
+    assert_eq!(total, 44);
 }
 
 #[test]

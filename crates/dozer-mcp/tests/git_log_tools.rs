@@ -161,3 +161,176 @@ fn outside_a_repository_is_a_readable_error() {
         "{response}"
     );
 }
+
+fn temp_sock() -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("/tmp/dz-gitlog-{}.sock", uuid::Uuid::new_v4()))
+}
+
+struct CleanupGuard(std::path::PathBuf);
+impl Drop for CleanupGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn start_daemon() -> (
+    std::path::PathBuf,
+    CleanupGuard,
+    std::sync::Arc<dozerd::projects::ProjectStore>,
+) {
+    let sock = temp_sock();
+    let db = std::path::PathBuf::from(format!("/tmp/dz-gitlog-{}.db", uuid::Uuid::new_v4()));
+    let projects = std::sync::Arc::new(dozerd::projects::ProjectStore::new(&db).unwrap());
+    let stores = dozerd::server::Stores {
+        registry: std::sync::Arc::new(dozerd::registry::SessionRegistry::new()),
+        projects: projects.clone(),
+        bookmarks: std::sync::Arc::new(dozerd::bookmarks::BookmarkStore::new(&db).unwrap()),
+        code_health: std::sync::Arc::new(dozerd::code_health::CodeHealthStore::new(&db).unwrap()),
+        transcripts: std::sync::Arc::new(dozerd::transcripts::TranscriptStore::open(&db).unwrap()),
+        session_summaries: std::sync::Arc::new(
+            dozerd::session_summary::SessionSummaryStore::open(&db).unwrap(),
+        ),
+        summary_jobs: std::sync::Arc::new(
+            dozerd::summary_jobs::SummaryJobStore::open(&db).unwrap(),
+        ),
+        backfill_registry: std::sync::Arc::new(
+            dozerd::session_summary_backfill::BackfillRegistry::new(),
+        ),
+        todos: std::sync::Arc::new(dozerd::todo::TodoStore::new(&db).unwrap()),
+        executions: std::sync::Arc::new(
+            dozerd::task_execution::TaskExecutionStore::open(&db).unwrap(),
+        ),
+        categories: std::sync::Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap()),
+        memories: std::sync::Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap()),
+        file_edit_history: std::sync::Arc::new(
+            dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap(),
+        ),
+        groups: dozerd::group_service::GroupService::for_tests(),
+        apps: bytehost_apps::service::AppService::unavailable("test"),
+        locale: std::sync::Arc::new(
+            dozerd::locale_settings::LocaleSettingsStore::open(
+                &std::env::temp_dir().join(format!("dz-locale-{}.json", uuid::Uuid::new_v4())),
+            )
+            .unwrap(),
+        ),
+    };
+    let ide_lock_dir = tempfile::tempdir().expect("ide_lock_dir tempdir");
+    let s = sock.clone();
+    tokio::spawn(async move {
+        dozerd::server::serve(
+            &s,
+            ide_lock_dir.path().to_path_buf(),
+            stores,
+            dozerd::task_poller::new_in_flight(),
+            true,
+        )
+        .await
+    });
+    for _ in 0..100 {
+        if sock.exists() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let guard = CleanupGuard(sock.clone());
+    (sock, guard, projects)
+}
+
+/// P5 端到端:调用方(`git_log_selection`)走通用总线,GUI 用
+/// take/report 扮演提供方;收到的 `Selection` 原样回到 agent。
+#[tokio::test]
+async fn selection_round_trips_through_the_bus() {
+    use dozer_client::NewSession;
+    use dozer_core::protocol::CapabilityResult;
+
+    let (sock, _guard, projects) = start_daemon().await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = projects.open(dir.path().to_str().unwrap()).unwrap();
+    let session = Client::new(sock.clone())
+        .create(&NewSession {
+            name: "测试",
+            command: "/bin/sh",
+            args: &["-c".into(), "cat".into()],
+            cwd: dir.path().to_str().unwrap(),
+            cols: 80,
+            rows: 24,
+            project_id: project.id,
+        })
+        .await
+        .unwrap();
+    let provider = Client::new(sock.clone());
+
+    let selection = dozer_git_log::Selection {
+        selected: Some(dozer_git_log::SelectedCommit {
+            id: "a".repeat(40),
+            short_id: "aaaaaaa".into(),
+            summary: "fix the thing".into(),
+            author: Some("Alice".into()),
+            time_unix: 1_700_000_000,
+        }),
+        selected_file: Some("src/a.rs".into()),
+        reason: None,
+    };
+    let served = {
+        let selection = selection.clone();
+        tokio::spawn(async move {
+            for _ in 0..600 {
+                let taken = provider
+                    .take_pending_capabilities(project.id, Some("gui-test"))
+                    .await
+                    .unwrap();
+                if let Some(request) = taken.into_iter().next() {
+                    assert_eq!(request.capability, "git_log_selection");
+                    provider
+                        .report_capability_result(
+                            CapabilityResult::ok(
+                                &request.request_id,
+                                serde_json::to_value(&selection).unwrap(),
+                            ),
+                            Some("gui-test"),
+                        )
+                        .await
+                        .unwrap();
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            panic!("no git_log_selection request was received");
+        })
+    };
+
+    let server = DozerMcpServer::new(Client::new(sock), session.id);
+    let result = dozer_mcp::git_log_tools::git_log_selection(&server)
+        .await
+        .unwrap();
+    served.await.unwrap();
+    let value = result.structured_content.expect("structured content");
+    assert_eq!(value["selected"]["id"], "a".repeat(40));
+    assert_eq!(value["selected"]["summary"], "fix the thing");
+    assert_eq!(value["selected_file"], "src/a.rs");
+    assert!(value["reason"].is_null());
+}
+
+/// `git_log_selection` 是 L3:helper 与 daemon 都不列出它。
+#[test]
+fn selection_is_only_in_the_full_profile() {
+    use dozer_mcp::features::McpFeatures;
+    use dozer_mcp::profile::McpProfile;
+    use dozer_mcp::server::DozerMcpServer;
+
+    for profile in [McpProfile::Helper, McpProfile::Daemon] {
+        let server = DozerMcpServer::with_profile(
+            Client::new(PathBuf::from("/nonexistent/dozerd.sock")),
+            None,
+            McpFeatures::all(),
+            "t".into(),
+            profile,
+        );
+        let names = tool_names(&server);
+        assert!(
+            !names.contains(&"git_log_selection".to_string()),
+            "{profile:?} must not list git_log_selection: {names:?}"
+        );
+        assert!(names.contains(&"git_log_list".to_string()));
+    }
+}

@@ -2243,6 +2243,15 @@
     }
   },
   {
+    "name": "git_log_selection",
+    "description": "返回用户此刻在 Dozer 的 Git Log 面板里选中的提交,以及选中的文件(若选中了)。想在用户正在看的那段历史旁边做事时先调它,再拿返回的 id 调 git_log_files。没有选中时 selected 为 null,reason 说明原因(面板没开、面板显示的是别的项目、还没选中、项目尚未载入)。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    }
+  },
+  {
     "name": "list_memories",
     "description": "列出当前项目的共享记忆(标题/分类/摘要/最后更新方,不含正文)。读记忆前先调这个,别猜有没有同名条目。",
     "inputSchema": {
