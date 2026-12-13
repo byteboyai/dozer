@@ -6,13 +6,24 @@
 //! 任务列表的唯一权威源在 dozerd 侧 `dozer.db` 的 SQLite `todos` 表(TodoStore 归档)。本库只持有
 //! 每个工作区上的渲染态(`WorkspaceState`)与视图 / 更新逻辑,List/Add/Toggle 经 `TodoService` 同步。
 
+#[cfg(feature = "capabilities")]
+pub mod capabilities;
+
+#[cfg(feature = "ui")]
 pub mod adapter;
+#[cfg(feature = "ui")]
 mod category_drag;
+#[cfg(feature = "ui")]
 mod filter;
+#[cfg(feature = "ui")]
 pub mod i18n;
+#[cfg(feature = "ui")]
 mod protocol;
+#[cfg(feature = "ui")]
 mod state;
+#[cfg(feature = "ui")]
 mod update;
+#[cfg(feature = "ui")]
 pub mod view;
 
 /// 面板 owner id(spec §5):`locales/`(随库)。
@@ -21,21 +32,28 @@ pub const TODO_OWNER: &str = "dozer.todo";
 /// Host 归属的文案 owner(宿主词表里的键,如 `webview.load_timeout`);值与 Dozer `i18n::HOST_OWNER` 相同。
 pub const HOST_OWNER: &str = "dozer.host";
 
+#[cfg(feature = "ui")]
 pub use category_drag::*;
+#[cfg(feature = "ui")]
 pub use filter::*;
+#[cfg(feature = "ui")]
 pub use protocol::*;
+#[cfg(feature = "ui")]
 pub use state::*;
+#[cfg(feature = "ui")]
 pub use update::*;
 
 /// 本 crate 自带的 todo-content web 资源根(`assets/todo-content/`,由 `web/todo-content/build.mjs` 构建)。
 /// **唯一来源**:消费方(Dozer / Digger)从这条路径取 `host.html` / `todo-content.js` / `todo-content.css`,
 /// 不各自留副本。返回 `PathBuf` 而非 `&'static Path`,便于消费方在打包态改为指向 `Contents/Resources/todo-content`。
+#[cfg(feature = "ui")]
 pub fn web_assets_root() -> std::path::PathBuf {
     std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/todo-content"))
 }
 
 #[cfg(test)]
 mod tests {
+    #![cfg(feature = "ui")]
     use super::*;
 
     use dozer_model::{CategoryInfo, TodoInfo};

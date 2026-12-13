@@ -41,7 +41,7 @@ macro_rules! route {
             })
         }
         rmcp::handler::server::router::tool::ToolRoute::new(
-            $crate::capability_routes::tool($spec),
+            $crate::capability_routes::tool(&$spec),
             call,
         )
     }};
@@ -52,7 +52,7 @@ macro_rules! route {
             Box::pin(async move { server.$method().await })
         }
         rmcp::handler::server::router::tool::ToolRoute::new(
-            $crate::capability_routes::tool($spec),
+            $crate::capability_routes::tool(&$spec),
             call,
         )
     }};

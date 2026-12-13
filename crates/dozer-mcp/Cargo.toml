@@ -21,6 +21,8 @@ dozer-capability = { path = "../dozer-capability", features = ["schema"] }
 dozer-file-edit = { path = "../dozer-file-edit" }
 # git_log 的声明与读历史实现(P5);L1 工具在进程内读仓库。
 dozer-git-log = { path = "../dozer-git-log" }
+# 面板库的能力声明(P6):只开 capabilities,不带 iced / byteui / bytehost-*。
+dozer-panel-todo = { path = "../dozer-panel-todo", default-features = false, features = ["capabilities"] }
 dozer-client = { path = "../dozer-client" }
 # 截图 artifact 的沙箱读取:符号链接/`..`/FIFO 一律拒,绝不信线上给的绝对路径。
 dozer-file-io = { path = "../dozer-file-io" }

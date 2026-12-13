@@ -88,35 +88,11 @@ pub const DECLS: &[CapabilityDecl] = &[
             ExecLocation::Daemon,
         )
     },
-    // todos
-    decl(
-        "list_todos",
-        "todo",
-        "todos",
-        CapabilityPolicy::ReadOnly,
-        ExecLocation::Daemon,
-    ),
-    decl(
-        "add_todo",
-        "todo",
-        "todos",
-        CapabilityPolicy::Write,
-        ExecLocation::Daemon,
-    ),
-    decl(
-        "toggle_todo",
-        "todo",
-        "todos",
-        CapabilityPolicy::Write,
-        ExecLocation::Daemon,
-    ),
-    decl(
-        "edit_todo_text",
-        "todo",
-        "todos",
-        CapabilityPolicy::Write,
-        ExecLocation::Daemon,
-    ),
+    // todos(声明在面板库,处理器在 dozer-mcp/dozerd)。
+    dozer_panel_todo::capabilities::LIST_TODOS.decl,
+    dozer_panel_todo::capabilities::ADD_TODO.decl,
+    dozer_panel_todo::capabilities::TOGGLE_TODO.decl,
+    dozer_panel_todo::capabilities::EDIT_TODO_TEXT.decl,
     // preview:缓存读在 dozerd,GUI 动作转给界面;locate 已在 L1。
     decl(
         "get_preview_context",

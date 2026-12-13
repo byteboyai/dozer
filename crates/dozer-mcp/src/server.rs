@@ -2,6 +2,7 @@
 //! 现连 `dozerd`(daemon 可能重启,本进程是长驻的,不维护长连接;见设计
 //! 文档"session → project 解析"一节)。
 
+use crate::capability_routes::route;
 use crate::features::McpFeatures;
 use dozer_client::Client;
 use dozer_core::protocol::{
@@ -30,8 +31,8 @@ pub struct DozerMcpServer {
     cwd: Option<std::path::PathBuf>,
 }
 
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct NoParams {}
+pub use dozer_capability::NoParams;
+pub use dozer_panel_todo::capabilities::{AddTodoParams, EditTodoTextParams, ToggleTodoParams};
 
 const SUMMARY_TITLE_MAX_CHARS: usize = 200;
 const SUMMARY_TEXT_MAX_CHARS: usize = 200;
@@ -48,23 +49,6 @@ fn truncate_chars(s: String, max: usize) -> String {
 pub struct SubmitSessionSummaryParams {
     pub title: String,
     pub summary: String,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct AddTodoParams {
-    pub text: String,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct ToggleTodoParams {
-    pub id: i64,
-    pub done: bool,
-}
-
-#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
-pub struct EditTodoTextParams {
-    pub id: i64,
-    pub text: String,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -661,8 +645,27 @@ impl DozerMcpServer {
     /// `#[tool]` 宏生成的那部分(迁移完可以删掉)。
     pub fn tool_router() -> ToolRouter<Self> {
         let mut router = Self::macro_router();
-        for route in crate::git_log_tools::routes() {
-            router.add_route(route);
+        for r in crate::git_log_tools::routes() {
+            router.add_route(r);
+        }
+        {
+            use dozer_panel_todo::capabilities as todo;
+            router.add_route(route!(
+                todo::LIST_TODOS,
+                list_todos,
+                dozer_capability::NoParams
+            ));
+            router.add_route(route!(todo::ADD_TODO, add_todo, todo::AddTodoParams));
+            router.add_route(route!(
+                todo::TOGGLE_TODO,
+                toggle_todo,
+                todo::ToggleTodoParams
+            ));
+            router.add_route(route!(
+                todo::EDIT_TODO_TEXT,
+                edit_todo_text,
+                todo::EditTodoTextParams
+            ));
         }
         router
     }
@@ -2457,9 +2460,6 @@ impl DozerMcpServer {
         Ok(CallToolResult::structured(json!({ "recorded": true })))
     }
 
-    #[tool(
-        description = "列出当前项目的任务列表(id/文字/是否完成)。想知道当前有哪些待办任务时调用。"
-    )]
     pub async fn list_todos(
         &self,
         Parameters(NoParams {}): Parameters<NoParams>,
@@ -2482,7 +2482,6 @@ impl DozerMcpServer {
         Ok(CallToolResult::structured(json!({ "todos": value })))
     }
 
-    #[tool(description = "新增一条任务,置顶到列表最前。")]
     pub async fn add_todo(
         &self,
         Parameters(AddTodoParams { text }): Parameters<AddTodoParams>,
@@ -2502,7 +2501,6 @@ impl DozerMcpServer {
         ))
     }
 
-    #[tool(description = "勾选或取消勾选一条任务的完成状态。")]
     pub async fn toggle_todo(
         &self,
         Parameters(ToggleTodoParams { id, done }): Parameters<ToggleTodoParams>,
@@ -2518,7 +2516,6 @@ impl DozerMcpServer {
         ))
     }
 
-    #[tool(description = "修改一条任务的文字内容。")]
     pub async fn edit_todo_text(
         &self,
         Parameters(EditTodoTextParams { id, text }): Parameters<EditTodoTextParams>,
