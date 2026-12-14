@@ -47,6 +47,7 @@
   "scaffold.close": "关闭",
   "scaffold.closing": "进行中…",
   "scaffold.result.dir_created": "已创建 .dozer 目录",
+  "scaffold.result.dir_created_named": "已创建 {dir} 目录",
   "scaffold.result.docs_added": "补充了 {n} 条项目文档",
   "scaffold.result.git_created": "已初始化 git 仓库",
   "scaffold.result.imported": "导入 {n} 个历史文件",

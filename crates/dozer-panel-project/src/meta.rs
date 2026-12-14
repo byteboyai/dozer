@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 fn description_path(repo: &Path) -> PathBuf {
-    repo.join(".dozer").join("description.md")
+    crate::dir::path(repo).join(crate::dir::DESCRIPTION_FILE)
 }
 
 /// 文件不存在或内容 trim 后为空 → `None`。

@@ -13,6 +13,7 @@ pub mod capabilities;
 pub mod adapter;
 #[cfg(feature = "ui")]
 pub mod delete;
+pub mod dir;
 #[cfg(feature = "ui")]
 pub mod disk;
 #[cfg(feature = "ui")]
