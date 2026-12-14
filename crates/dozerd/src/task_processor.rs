@@ -317,7 +317,7 @@ mod tests {
         let session_summaries = SessionSummaryStore::open(&tmp.path().join("t.db")).unwrap();
         let transcripts = TranscriptStore::open(&tmp.path().join("t.db")).unwrap();
         let projects = ProjectStore::new(&tmp.path().join("t.db")).unwrap();
-        let todo = todos.add(1, "任务").unwrap();
+        let todo = todos.add(1, "任务", None).unwrap();
         let err = process_task(
             &executions,
             &todos,
@@ -342,7 +342,7 @@ mod tests {
         let session_summaries = SessionSummaryStore::open(&tmp.path().join("t.db")).unwrap();
         let transcripts = TranscriptStore::open(&tmp.path().join("t.db")).unwrap();
         let projects = ProjectStore::new(&tmp.path().join("t.db")).unwrap();
-        let todo = todos.add(999, "任务").unwrap();
+        let todo = todos.add(999, "任务", None).unwrap();
         let assigned = todos
             .assign_agent(todo.id, dozer_core::protocol::AgentKind::Claude)
             .unwrap();

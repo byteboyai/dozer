@@ -278,6 +278,8 @@ fn todo_group() {
             dispatch_at_ms: None,
             category_id: Some(8),
             assigned_agent: Some(AgentKind::Claude),
+            created_by: None,
+            updated_by: None,
         },
         json!({"id":1,"project_id":2,"text":"写","done":false,"paused":true,"rank":3,"created_ms":4,
                "completed_at_ms":null,"plan_date":"2026-10-09","dispatch_session_id":null,
@@ -300,6 +302,8 @@ fn todo_group() {
             dispatch_at_ms: None,
             category_id: None,
             assigned_agent: None,
+            created_by: None,
+            updated_by: None,
         },
     );
     golden(
@@ -676,6 +680,7 @@ fn request_and_reply_lines_are_byte_stable() {
     let req = Request::SetTodoStatus {
         id: 5,
         status: TodoStoredStatus::Suspended,
+        actor: None,
     };
     assert_eq!(
         serde_json::from_str::<Value>(encode_line(&req).trim()).unwrap(),

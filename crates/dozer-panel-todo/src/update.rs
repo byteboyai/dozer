@@ -70,6 +70,8 @@ pub fn insert_optimistic_todo(ws_state: &mut WorkspaceState, project_id: i64, te
             dispatch_at_ms: None,
             category_id: None,
             assigned_agent: None,
+            created_by: None,
+            updated_by: None,
         },
     );
     ws_state.start_flash(0);

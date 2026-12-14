@@ -261,6 +261,11 @@ async fn push_message_to_todo_creates_todo_links_message_and_only_once() {
     assert_eq!(todo.text, "把登录页加上验证码");
     assert_eq!(todo.project_id, project.id, "待办落在群所属项目");
     assert_eq!(todo.assigned_agent, None, "群聊不分配任务");
+    assert_eq!(
+        todo.created_by.as_deref(),
+        Some("user"),
+        "只有人能触发群聊转待办"
+    );
 
     let (msgs, _) = client.list_group_messages(group.id, 0, 500).await.unwrap();
     assert_eq!(msgs[1].todo_id, Some(todo.id));

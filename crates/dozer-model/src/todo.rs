@@ -48,6 +48,13 @@ pub struct TodoInfo {
     /// Opencode/V8agent)会出现在这里,选择器不出现其余三种。
     #[serde(default)]
     pub assigned_agent: Option<AgentKind>,
+    /// 创建者:写入方声明的 `"user"`、`AgentKind::label()` 或 `"external"`,
+    /// `None` = 未知(旧数据/旧客户端未声明)。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_by: Option<String>,
+    /// 最后改动文字或状态的人,取值同上;排序/计划日期/分类/指派不更新它。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
 }
 
 /// 一次任务执行 attempt 的状态(独立于 `TodoInfo.done/paused`,后者是人工

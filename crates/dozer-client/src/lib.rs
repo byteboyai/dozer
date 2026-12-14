@@ -798,10 +798,30 @@ impl Client {
     }
 
     pub async fn add_todo(&self, project_id: i64, text: &str) -> Result<TodoInfo> {
+        self.add_todo_with_actor(project_id, text, None).await
+    }
+
+    pub async fn add_todo_as(
+        &self,
+        project_id: i64,
+        text: &str,
+        actor: &str,
+    ) -> Result<TodoInfo> {
+        self.add_todo_with_actor(project_id, text, Some(actor))
+            .await
+    }
+
+    async fn add_todo_with_actor(
+        &self,
+        project_id: i64,
+        text: &str,
+        actor: Option<&str>,
+    ) -> Result<TodoInfo> {
         match self
             .roundtrip(&Request::AddTodo {
                 project_id,
                 text: text.into(),
+                actor: actor.map(str::to_owned),
             })
             .await?
         {
@@ -812,7 +832,32 @@ impl Client {
     }
 
     pub async fn toggle_todo(&self, id: i64, done: bool) -> Result<TodoInfo> {
-        match self.roundtrip(&Request::ToggleTodo { id, done }).await? {
+        self.toggle_todo_with_actor(id, done, None).await
+    }
+
+    pub async fn toggle_todo_as(
+        &self,
+        id: i64,
+        done: bool,
+        actor: &str,
+    ) -> Result<TodoInfo> {
+        self.toggle_todo_with_actor(id, done, Some(actor)).await
+    }
+
+    async fn toggle_todo_with_actor(
+        &self,
+        id: i64,
+        done: bool,
+        actor: Option<&str>,
+    ) -> Result<TodoInfo> {
+        match self
+            .roundtrip(&Request::ToggleTodo {
+                id,
+                done,
+                actor: actor.map(str::to_owned),
+            })
+            .await?
+        {
             Reply::Todo { todo } => Ok(todo),
             Reply::Error { message } => Err(anyhow::anyhow!(message)),
             other => bail!("意外应答: {other:?}"),
@@ -820,10 +865,29 @@ impl Client {
     }
 
     pub async fn edit_todo_text(&self, id: i64, text: &str) -> Result<TodoInfo> {
+        self.edit_todo_text_with_actor(id, text, None).await
+    }
+
+    pub async fn edit_todo_text_as(
+        &self,
+        id: i64,
+        text: &str,
+        actor: &str,
+    ) -> Result<TodoInfo> {
+        self.edit_todo_text_with_actor(id, text, Some(actor)).await
+    }
+
+    async fn edit_todo_text_with_actor(
+        &self,
+        id: i64,
+        text: &str,
+        actor: Option<&str>,
+    ) -> Result<TodoInfo> {
         match self
             .roundtrip(&Request::EditTodoText {
                 id,
                 text: text.into(),
+                actor: actor.map(str::to_owned),
             })
             .await?
         {
@@ -1330,8 +1394,31 @@ impl Client {
         id: i64,
         status: dozer_core::protocol::TodoStoredStatus,
     ) -> Result<TodoInfo> {
+        self.set_todo_status_with_actor(id, status, None).await
+    }
+
+    pub async fn set_todo_status_as(
+        &self,
+        id: i64,
+        status: dozer_core::protocol::TodoStoredStatus,
+        actor: &str,
+    ) -> Result<TodoInfo> {
+        self.set_todo_status_with_actor(id, status, Some(actor))
+            .await
+    }
+
+    async fn set_todo_status_with_actor(
+        &self,
+        id: i64,
+        status: dozer_core::protocol::TodoStoredStatus,
+        actor: Option<&str>,
+    ) -> Result<TodoInfo> {
         match self
-            .roundtrip(&Request::SetTodoStatus { id, status })
+            .roundtrip(&Request::SetTodoStatus {
+                id,
+                status,
+                actor: actor.map(str::to_owned),
+            })
             .await?
         {
             Reply::Todo { todo } => Ok(todo),

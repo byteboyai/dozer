@@ -203,7 +203,7 @@ mod tests {
 
         let cat = categories.add(1, None, "自动分类").unwrap();
         categories.set_auto_poll(cat.id, true).unwrap();
-        let todo = todos.add(1, "任务").unwrap();
+        let todo = todos.add(1, "任务", None).unwrap();
         todos
             .assign_agent(todo.id, dozer_core::protocol::AgentKind::Claude)
             .unwrap();
@@ -237,7 +237,7 @@ mod tests {
         let executions = Arc::new(TaskExecutionStore::open(&tmp.path().join("t.db")).unwrap());
 
         let cat = categories.add(1, None, "未开启轮询").unwrap();
-        let todo = todos.add(1, "任务").unwrap();
+        let todo = todos.add(1, "任务", None).unwrap();
         todos
             .assign_agent(todo.id, dozer_core::protocol::AgentKind::Claude)
             .unwrap();

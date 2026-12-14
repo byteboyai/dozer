@@ -73,6 +73,8 @@ mod tests {
             dispatch_at_ms: None,
             category_id: None,
             assigned_agent: None,
+            created_by: None,
+            updated_by: None,
         }
     }
 
@@ -245,6 +247,8 @@ mod tests {
             dispatch_at_ms: None,
             category_id,
             assigned_agent: None,
+            created_by: None,
+            updated_by: None,
         }
     }
 

@@ -492,7 +492,7 @@ impl TodoService for Client {
     }
     fn add_todo(&self, project_id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>> {
         Box::pin(async move {
-            Client::add_todo(self, project_id, &text)
+            Client::add_todo_as(self, project_id, &text, "user")
                 .await
                 .map(|_| ())
                 .map_err(into_service_error)
@@ -500,7 +500,7 @@ impl TodoService for Client {
     }
     fn toggle_todo(&self, id: i64, done: bool) -> BoxFuture<'_, Result<(), ServiceError>> {
         Box::pin(async move {
-            Client::toggle_todo(self, id, done)
+            Client::toggle_todo_as(self, id, done, "user")
                 .await
                 .map(|_| ())
                 .map_err(into_service_error)
@@ -508,7 +508,7 @@ impl TodoService for Client {
     }
     fn edit_todo_text(&self, id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>> {
         Box::pin(async move {
-            Client::edit_todo_text(self, id, &text)
+            Client::edit_todo_text_as(self, id, &text, "user")
                 .await
                 .map(|_| ())
                 .map_err(into_service_error)
@@ -544,7 +544,7 @@ impl TodoService for Client {
         status: dozer_core::protocol::TodoStoredStatus,
     ) -> BoxFuture<'_, Result<(), ServiceError>> {
         Box::pin(async move {
-            Client::set_todo_status(self, id, status)
+            Client::set_todo_status_as(self, id, status, "user")
                 .await
                 .map(|_| ())
                 .map_err(into_service_error)

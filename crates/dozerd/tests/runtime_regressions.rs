@@ -204,7 +204,7 @@ fn only_matching_idempotency_key_and_input_return_existing_attempt() {
                 .projects
                 .open(fixture._dir.path().to_str().unwrap())
                 .unwrap();
-            let todo = fixture.todos.add(project.id, "audit task").unwrap();
+            let todo = fixture.todos.add(project.id, "audit task", None).unwrap();
             let todo = fixture
                 .todos
                 .assign_agent(todo.id, AgentKind::Claude)

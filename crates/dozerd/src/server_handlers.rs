@@ -260,24 +260,32 @@ pub(crate) fn handle(
                 message: format!("列任务失败: {e}"),
             },
         },
-        Request::AddTodo { project_id, text } => match todos.add(project_id, &text) {
+        Request::AddTodo {
+            project_id,
+            text,
+            actor,
+        } => match todos.add(project_id, &text, actor.as_deref()) {
             Ok(todo) => Reply::Todo { todo },
             Err(e) => Reply::Error {
                 message: format!("新增任务失败: {e}"),
             },
         },
-        Request::ToggleTodo { id, done } => match todos.toggle(id, done) {
-            Ok(todo) => Reply::Todo { todo },
-            Err(e) => Reply::Error {
-                message: format!("切换完成态失败: {e}"),
-            },
-        },
-        Request::EditTodoText { id, text } => match todos.edit_text(id, &text) {
-            Ok(todo) => Reply::Todo { todo },
-            Err(e) => Reply::Error {
-                message: format!("改任务文字失败: {e}"),
-            },
-        },
+        Request::ToggleTodo { id, done, actor } => {
+            match todos.toggle(id, done, actor.as_deref()) {
+                Ok(todo) => Reply::Todo { todo },
+                Err(e) => Reply::Error {
+                    message: format!("切换完成态失败: {e}"),
+                },
+            }
+        }
+        Request::EditTodoText { id, text, actor } => {
+            match todos.edit_text(id, &text, actor.as_deref()) {
+                Ok(todo) => Reply::Todo { todo },
+                Err(e) => Reply::Error {
+                    message: format!("改任务文字失败: {e}"),
+                },
+            }
+        }
         Request::ReorderTodo { id, after_id } => match todos.reorder(id, after_id) {
             Ok(todo) => Reply::Todo { todo },
             Err(e) => Reply::Error {
@@ -325,12 +333,14 @@ pub(crate) fn handle(
                 message: format!("获取任务详情失败: {e}"),
             },
         },
-        Request::SetTodoStatus { id, status } => match todos.set_status(id, status) {
-            Ok(todo) => Reply::Todo { todo },
-            Err(e) => Reply::Error {
-                message: format!("设置任务状态失败: {e}"),
-            },
-        },
+        Request::SetTodoStatus { id, status, actor } => {
+            match todos.set_status(id, status, actor.as_deref()) {
+                Ok(todo) => Reply::Todo { todo },
+                Err(e) => Reply::Error {
+                    message: format!("设置任务状态失败: {e}"),
+                },
+            }
+        }
         Request::ListMemories { project_id } => match memories.list(project_id) {
             Ok(memories) => Reply::Memories { memories },
             Err(e) => Reply::Error {
@@ -479,7 +489,7 @@ pub(crate) fn handle(
                         Err(e) => Reply::Error {
                             message: format!("推送待办失败: {e}"),
                         },
-                        Ok(group) => match todos.add(group.project_id, &text) {
+                        Ok(group) => match todos.add(group.project_id, &text, Some("user")) {
                             Err(e) => Reply::Error {
                                 message: format!("新增任务失败: {e}"),
                             },

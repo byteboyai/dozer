@@ -211,6 +211,8 @@ pub fn build_payload(
                 category_id: item.category_id,
                 category_name: category_name(item.category_id),
                 assigned_agent: item.assigned_agent,
+                created_by: None,
+                updated_by: None,
                 has_dispatch: item.dispatch_session_id.is_some(),
             }
         })
@@ -512,6 +514,8 @@ mod tests {
             dispatch_at_ms: None,
             category_id: None,
             assigned_agent: None,
+            created_by: None,
+            updated_by: None,
         }
     }
 

@@ -373,17 +373,24 @@ pub enum Request {
     AddTodo {
         project_id: i64,
         text: String,
+        /// 写入方声明的归属(`"user"` / agent 标签 / `"external"`),缺省即未知。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
     },
     /// 勾选/取消勾选;`done` 从假变真时服务端顺带写 `completed_at_ms`,
     /// 真变假时清空。`id` 不存在 → `Reply::Error`。
     ToggleTodo {
         id: i64,
         done: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
     },
     /// 改任务文字。`id` 不存在 → `Reply::Error`。
     EditTodoText {
         id: i64,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
     },
     /// 把 `id` 挪到 `after_id` 之后(`None` = 待办块最前);只在待办子集内
     /// 生效,服务端对该 project 的待办子集做一次完整 rank 重编号。
@@ -515,6 +522,8 @@ pub enum Request {
     SetTodoStatus {
         id: i64,
         status: TodoStoredStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
     },
     /// 列出某项目全部分类节点,扁平返回(不分页,数据量小)。
     ListCategories {
@@ -2317,6 +2326,7 @@ mod tests {
         let add_req = Request::AddTodo {
             project_id: 1,
             text: "写完 spec".into(),
+            actor: None,
         };
         let line = encode_line(&add_req);
         let back: Request = decode_line(&line).unwrap();
@@ -2333,6 +2343,7 @@ mod tests {
         let status_req = Request::SetTodoStatus {
             id: 5,
             status: TodoStoredStatus::Suspended,
+            actor: None,
         };
         let line = encode_line(&status_req);
         assert_eq!(decode_line::<Request>(&line).unwrap(), status_req);
@@ -2351,6 +2362,8 @@ mod tests {
             dispatch_at_ms: None,
             category_id: None,
             assigned_agent: None,
+            created_by: None,
+            updated_by: None,
         };
         let reply = Reply::Todo { todo: todo.clone() };
         let line = encode_line(&reply);
@@ -2361,6 +2374,18 @@ mod tests {
         let line = encode_line(&list_reply);
         let back: Reply = decode_line(&line).unwrap();
         assert_eq!(list_reply, back);
+    }
+
+    #[test]
+    fn todo_writes_without_an_actor_keep_their_old_wire_shape() {
+        let req = Request::ToggleTodo {
+            id: 1,
+            done: true,
+            actor: None,
+        };
+        let line = encode_line(&req);
+        assert!(!line.contains("actor"), "{line}");
+        assert_eq!(decode_line::<Request>(&line).unwrap(), req);
     }
 
     #[test]
@@ -2539,6 +2564,8 @@ mod tests {
             dispatch_at_ms: Some(1),
             category_id: None,
             assigned_agent: Some(AgentKind::Claude),
+            created_by: None,
+            updated_by: None,
         };
         let reply = Reply::TodoDetail {
             info: todo,

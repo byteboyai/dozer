@@ -501,6 +501,8 @@ pub(crate) fn todo_info(id: i64) -> TodoInfo {
         dispatch_at_ms: None,
         category_id: None,
         assigned_agent: None,
+        created_by: None,
+        updated_by: None,
     }
 }
 

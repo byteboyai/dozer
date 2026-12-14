@@ -31,7 +31,7 @@ fn id_not_found(id: i64) -> anyhow::Error {
 /// 闭包与之一一对应。
 const TODO_COLUMNS: &str = "id, project_id, text, done, paused, rank, created_ms, \
     completed_at_ms, plan_date, dispatch_session_id, dispatch_at_ms, category_id, \
-    assigned_agent";
+    assigned_agent, created_by, updated_by";
 
 /// 只覆盖有 headless 适配器的四种(与 `dozerd::headless_agent::bare_program_name`
 /// 覆盖面一致)——`assigned_agent` 列不会存其余三种。未识别字符串(理论上
@@ -66,6 +66,8 @@ fn row_to_todo(row: &rusqlite::Row) -> rusqlite::Result<TodoInfo> {
         assigned_agent: row
             .get::<_, Option<String>>(12)?
             .and_then(|s| agent_from_label(&s)),
+        created_by: row.get(13)?,
+        updated_by: row.get(14)?,
     })
 }
 
@@ -89,7 +91,9 @@ impl TodoStore {
                 dispatch_session_id TEXT,
                 dispatch_at_ms INTEGER,
                 category_id INTEGER,
-                assigned_agent TEXT
+                assigned_agent TEXT,
+                created_by TEXT,
+                updated_by TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_todos_project_order
                 ON todos(project_id, done, paused, rank);
@@ -124,6 +128,15 @@ impl TodoStore {
         if !has_assigned_agent {
             conn.execute("ALTER TABLE todos ADD COLUMN assigned_agent TEXT", [])
                 .context("迁移 assigned_agent 列")?;
+        }
+        for column in ["created_by", "updated_by"] {
+            let exists: bool = conn
+                .prepare("SELECT 1 FROM pragma_table_info('todos') WHERE name = ?1")?
+                .exists([column])?;
+            if !exists {
+                conn.execute(&format!("ALTER TABLE todos ADD COLUMN {column} TEXT"), [])
+                    .with_context(|| format!("迁移 {column} 列"))?;
+            }
         }
         Ok(Self {
             conn: Mutex::new(conn),
@@ -165,7 +178,7 @@ impl TodoStore {
 
     /// 新增即置顶:新 rank = 当前待办最小 rank - 1(表内该项目还没有待办
     /// 时从 0 开始)。
-    pub fn add(&self, project_id: i64, text: &str) -> Result<TodoInfo> {
+    pub fn add(&self, project_id: i64, text: &str, actor: Option<&str>) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
         let min_rank: Option<i64> = conn.query_row(
             "SELECT MIN(rank) FROM todos WHERE project_id = ?1 AND done = 0",
@@ -175,10 +188,10 @@ impl TodoStore {
         let rank = min_rank.map(|r| r - 1).unwrap_or(0);
         let now = now_ms() as i64;
         let sql = format!(
-            "INSERT INTO todos (project_id, text, done, rank, created_ms)
-             VALUES (?1, ?2, 0, ?3, ?4) RETURNING {TODO_COLUMNS}"
+            "INSERT INTO todos (project_id, text, done, rank, created_ms, created_by, updated_by)
+             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?5) RETURNING {TODO_COLUMNS}"
         );
-        conn.query_row(&sql, params![project_id, text, rank, now], row_to_todo)
+        conn.query_row(&sql, params![project_id, text, rank, now, actor], row_to_todo)
             .map_err(Into::into)
     }
 
@@ -187,16 +200,17 @@ impl TodoStore {
     /// (已完成)时同时清 `paused`(把一个已搁置任务勾成完成,不应同时残留
     /// "搁置"),假时不动 `paused`(取消勾选只回到待办/进行中,停不停搁置由
     /// 用户用状态下拉决定)。`id` 不存在 → `Err`。
-    pub fn toggle(&self, id: i64, done: bool) -> Result<TodoInfo> {
+    pub fn toggle(&self, id: i64, done: bool, actor: Option<&str>) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
         let completed_at_ms: Option<i64> = done.then(|| now_ms() as i64);
         let sql = format!(
             "UPDATE todos SET done = ?1,
                 completed_at_ms = ?2,
-                paused = CASE WHEN ?1 = 1 THEN 0 ELSE paused END
+                paused = CASE WHEN ?1 = 1 THEN 0 ELSE paused END,
+                updated_by = ?4
              WHERE id = ?3 RETURNING {TODO_COLUMNS}"
         );
-        conn.query_row(&sql, params![done, completed_at_ms, id], row_to_todo)
+        conn.query_row(&sql, params![done, completed_at_ms, id, actor], row_to_todo)
             .map_err(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => id_not_found(id),
                 e => e.into(),
@@ -212,7 +226,12 @@ impl TodoStore {
     ///   已完成降级,顺手清 `completed_at_ms`。
     /// - `Done`:置完成、搁置撤销、写 `completed_at_ms`(等价勾选)。
     ///   只下已存储字段;`进行中`(存活派发)派生状态不在本函数管辖。
-    pub fn set_status(&self, id: i64, status: TodoStoredStatus) -> Result<TodoInfo> {
+    pub fn set_status(
+        &self,
+        id: i64,
+        status: TodoStoredStatus,
+        actor: Option<&str>,
+    ) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
         let now = now_ms() as i64;
         let (done, paused, unset_dispatch, completed): (i64, i64, bool, Option<i64>) = match status
@@ -225,12 +244,13 @@ impl TodoStore {
             "UPDATE todos SET done = ?1, paused = ?2,
                 dispatch_session_id = CASE WHEN ?3 THEN NULL ELSE dispatch_session_id END,
                 dispatch_at_ms = CASE WHEN ?3 THEN NULL ELSE dispatch_at_ms END,
-                completed_at_ms = ?4
+                completed_at_ms = ?4,
+                updated_by = ?6
              WHERE id = ?5 RETURNING {TODO_COLUMNS}"
         );
         conn.query_row(
             &sql,
-            params![done, paused, unset_dispatch, completed, id],
+            params![done, paused, unset_dispatch, completed, id, actor],
             row_to_todo,
         )
         .map_err(|e| match e {
@@ -239,10 +259,12 @@ impl TodoStore {
         })
     }
 
-    pub fn edit_text(&self, id: i64, text: &str) -> Result<TodoInfo> {
+    pub fn edit_text(&self, id: i64, text: &str, actor: Option<&str>) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
-        let sql = format!("UPDATE todos SET text = ?1 WHERE id = ?2 RETURNING {TODO_COLUMNS}");
-        conn.query_row(&sql, params![text, id], row_to_todo)
+        let sql = format!(
+            "UPDATE todos SET text = ?1, updated_by = ?3 WHERE id = ?2 RETURNING {TODO_COLUMNS}"
+        );
+        conn.query_row(&sql, params![text, id, actor], row_to_todo)
             .map_err(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => id_not_found(id),
                 e => e.into(),
@@ -447,7 +469,7 @@ mod tests {
     #[test]
     fn add_list_and_toggle() {
         let (_dir, store) = store();
-        let t = store.add(1, "写 spec").unwrap();
+        let t = store.add(1, "写 spec", None).unwrap();
         assert_eq!(t.text, "写 spec");
         assert!(!t.done);
         assert_eq!(t.completed_at_ms, None);
@@ -456,11 +478,11 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, t.id);
 
-        let toggled = store.toggle(t.id, true).unwrap();
+        let toggled = store.toggle(t.id, true, None).unwrap();
         assert!(toggled.done);
         assert!(toggled.completed_at_ms.is_some());
 
-        let untoggled = store.toggle(t.id, false).unwrap();
+        let untoggled = store.toggle(t.id, false, None).unwrap();
         assert!(!untoggled.done);
         assert_eq!(untoggled.completed_at_ms, None);
     }
@@ -468,14 +490,14 @@ mod tests {
     #[test]
     fn toggle_unknown_id_errors() {
         let (_dir, store) = store();
-        assert!(store.toggle(999, true).is_err());
+        assert!(store.toggle(999, true, None).is_err());
     }
 
     #[test]
     fn add_prepends_new_task_before_existing_pending() {
         let (_dir, store) = store();
-        let first = store.add(1, "第一条").unwrap();
-        let second = store.add(1, "第二条").unwrap();
+        let first = store.add(1, "第一条", None).unwrap();
+        let second = store.add(1, "第二条", None).unwrap();
         let listed = store.list(1).unwrap();
         assert_eq!(listed[0].id, second.id, "后加的排最前");
         assert_eq!(listed[1].id, first.id);
@@ -484,9 +506,9 @@ mod tests {
     #[test]
     fn done_tasks_sink_below_pending_regardless_of_rank() {
         let (_dir, store) = store();
-        let a = store.add(1, "A").unwrap();
-        let b = store.add(1, "B").unwrap();
-        store.toggle(a.id, true).unwrap();
+        let a = store.add(1, "A", None).unwrap();
+        let b = store.add(1, "B", None).unwrap();
+        store.toggle(a.id, true, None).unwrap();
         let listed = store.list(1).unwrap();
         assert_eq!(listed[0].id, b.id, "待办在前");
         assert_eq!(listed[1].id, a.id, "已完成沉底");
@@ -495,16 +517,16 @@ mod tests {
     #[test]
     fn edit_text_updates_and_unknown_id_errors() {
         let (_dir, store) = store();
-        let t = store.add(1, "旧文字").unwrap();
-        let edited = store.edit_text(t.id, "新文字").unwrap();
+        let t = store.add(1, "旧文字", None).unwrap();
+        let edited = store.edit_text(t.id, "新文字", None).unwrap();
         assert_eq!(edited.text, "新文字");
-        assert!(store.edit_text(999, "x").is_err());
+        assert!(store.edit_text(999, "x", None).is_err());
     }
 
     #[test]
     fn set_plan_date_sets_and_clears() {
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
+        let t = store.add(1, "任务", None).unwrap();
         let with_date = store.set_plan_date(t.id, Some("08-10")).unwrap();
         assert_eq!(with_date.plan_date, Some("08-10".to_string()));
         let cleared = store.set_plan_date(t.id, None).unwrap();
@@ -514,7 +536,7 @@ mod tests {
     #[test]
     fn record_dispatch_sets_session_and_timestamp() {
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
+        let t = store.add(1, "任务", None).unwrap();
         let dispatched = store.set_dispatch_session(t.id, "sess-1").unwrap();
         assert_eq!(dispatched.dispatch_session_id, Some("sess-1".to_string()));
         assert!(dispatched.dispatch_at_ms.is_some());
@@ -524,7 +546,7 @@ mod tests {
     fn assign_agent_sets_label() {
         use dozer_core::protocol::AgentKind;
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
+        let t = store.add(1, "任务", None).unwrap();
         let a = store.assign_agent(t.id, AgentKind::Claude).unwrap();
         assert_eq!(a.assigned_agent, Some(AgentKind::Claude));
         assert!(store.assign_agent(999, AgentKind::Claude).is_err());
@@ -534,7 +556,7 @@ mod tests {
     fn set_dispatch_session_preserves_assigned_agent() {
         use dozer_core::protocol::AgentKind;
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
+        let t = store.add(1, "任务", None).unwrap();
         store.assign_agent(t.id, AgentKind::Claude).unwrap();
         let dispatched = store.set_dispatch_session(t.id, "sess-1").unwrap();
         assert_eq!(
@@ -548,13 +570,13 @@ mod tests {
     #[test]
     fn dispatchable_pending_and_occupying_sessions_filter() {
         let (_dir, store) = store();
-        let a = store.add(1, "派发1").unwrap();
-        let b = store.add(1, "派发2").unwrap();
-        let c = store.add(1, "已完成派发").unwrap();
+        let a = store.add(1, "派发1", None).unwrap();
+        let b = store.add(1, "派发2", None).unwrap();
+        let c = store.add(1, "已完成派发", None).unwrap();
         store.set_dispatch_session(a.id, "s1").unwrap();
         store.set_dispatch_session(b.id, "s2").unwrap();
         store.set_dispatch_session(c.id, "s3").unwrap();
-        store.toggle(c.id, true).unwrap();
+        store.toggle(c.id, true, None).unwrap();
 
         // c 已 done:dispatchable 只该有两张;dispatching 汇总也该含已 done 的 c。
         let dp = store.dispatchable_pending(1, 10).unwrap();
@@ -567,15 +589,15 @@ mod tests {
     fn list_assigned_incomplete_in_category_filters_correctly() {
         use dozer_core::protocol::AgentKind;
         let (_dir, store) = store();
-        let t1 = store.add(1, "已指派未完成").unwrap();
+        let t1 = store.add(1, "已指派未完成", None).unwrap();
         store.assign_agent(t1.id, AgentKind::Claude).unwrap();
         store.set_category(t1.id, Some(10)).unwrap();
-        let t2 = store.add(1, "未指派").unwrap();
+        let t2 = store.add(1, "未指派", None).unwrap();
         store.set_category(t2.id, Some(10)).unwrap();
-        let t3 = store.add(1, "已指派已完成").unwrap();
+        let t3 = store.add(1, "已指派已完成", None).unwrap();
         store.assign_agent(t3.id, AgentKind::Claude).unwrap();
         store.set_category(t3.id, Some(10)).unwrap();
-        store.toggle(t3.id, true).unwrap();
+        store.toggle(t3.id, true, None).unwrap();
 
         let result = store.list_assigned_incomplete_in_category(10).unwrap();
         assert_eq!(result.len(), 1);
@@ -585,9 +607,9 @@ mod tests {
     #[test]
     fn reorder_moves_task_after_target() {
         let (_dir, store) = store();
-        let a = store.add(1, "A").unwrap();
-        let b = store.add(1, "B").unwrap();
-        let c = store.add(1, "C").unwrap();
+        let a = store.add(1, "A", None).unwrap();
+        let b = store.add(1, "B", None).unwrap();
+        let c = store.add(1, "C", None).unwrap();
         // 当前顺序(新加置顶): C, B, A。把 A 挪到 C 之后 → C, A, B。
         let moved = store.reorder(a.id, Some(c.id)).unwrap();
         assert_eq!(moved.id, a.id);
@@ -601,8 +623,8 @@ mod tests {
     #[test]
     fn reorder_to_front_with_none() {
         let (_dir, store) = store();
-        let a = store.add(1, "A").unwrap();
-        let b = store.add(1, "B").unwrap();
+        let a = store.add(1, "A", None).unwrap();
+        let b = store.add(1, "B", None).unwrap();
         let moved = store.reorder(a.id, None).unwrap();
         assert_eq!(moved.rank, 0);
         let listed = store.list(1).unwrap();
@@ -619,8 +641,8 @@ mod tests {
     #[test]
     fn tasks_are_isolated_per_project() {
         let (_dir, store) = store();
-        store.add(1, "项目1的任务").unwrap();
-        store.add(2, "项目2的任务").unwrap();
+        store.add(1, "项目1的任务", None).unwrap();
+        store.add(2, "项目2的任务", None).unwrap();
         assert_eq!(store.list(1).unwrap().len(), 1);
         assert_eq!(store.list(2).unwrap().len(), 1);
     }
@@ -628,7 +650,7 @@ mod tests {
     #[test]
     fn get_returns_task_and_unknown_id_errors() {
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
+        let t = store.add(1, "任务", None).unwrap();
         let fetched = store.get(t.id).unwrap();
         assert_eq!(fetched.id, t.id);
         assert!(store.get(999).is_err());
@@ -637,7 +659,7 @@ mod tests {
     #[test]
     fn set_category_assigns_and_clears() {
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
+        let t = store.add(1, "任务", None).unwrap();
         assert_eq!(t.category_id, None);
 
         let categorized = store.set_category(t.id, Some(42)).unwrap();
@@ -656,18 +678,18 @@ mod tests {
     #[test]
     fn added_tasks_default_not_paused_and_list_orders_paused_middle() {
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
+        let t = store.add(1, "任务", None).unwrap();
         assert!(!t.done);
         assert!(!t.paused);
 
         // 建三条,分别落成 待办 / 搁置 / 已完成,期望三段次序。
-        let paused = store.add(1, "搁置任务").unwrap();
-        let done = store.add(1, "完成后沉底").unwrap();
-        store.toggle(done.id, true).unwrap();
+        let paused = store.add(1, "搁置任务", None).unwrap();
+        let done = store.add(1, "完成后沉底", None).unwrap();
+        store.toggle(done.id, true, None).unwrap();
         store
-            .set_status(paused.id, TodoStoredStatus::Suspended)
+            .set_status(paused.id, TodoStoredStatus::Suspended, None)
             .unwrap();
-        store.add(1, "进行中或待办").unwrap(); // 新加置顶属活动段
+        store.add(1, "进行中或待办", None).unwrap(); // 新加置顶属活动段
 
         let listed = store.list(1).unwrap();
         let texts: Vec<&str> = listed.iter().map(|i| i.text.as_str()).collect();
@@ -682,24 +704,24 @@ mod tests {
     #[test]
     fn set_status_maps_three_stored_states() {
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
+        let t = store.add(1, "任务", None).unwrap();
 
         // → 搁置:置 paused、清派发,未完成
         store.set_dispatch_session(t.id, "sess-1").unwrap();
-        let s = store.set_status(t.id, TodoStoredStatus::Suspended).unwrap();
+        let s = store.set_status(t.id, TodoStoredStatus::Suspended, None).unwrap();
         assert!(s.paused);
         assert!(!s.done);
         assert_eq!(s.dispatch_session_id, None);
 
         // → 已完成:完成 + 撤销搁置
-        let done = store.set_status(t.id, TodoStoredStatus::Done).unwrap();
+        let done = store.set_status(t.id, TodoStoredStatus::Done, None).unwrap();
         assert!(done.done);
         assert!(!done.paused);
         assert!(done.completed_at_ms.is_some());
 
         // → 待办:完成/搁置都撤销、摘派发
         store.set_dispatch_session(t.id, "sess-2").unwrap();
-        let todo = store.set_status(t.id, TodoStoredStatus::Todo).unwrap();
+        let todo = store.set_status(t.id, TodoStoredStatus::Todo, None).unwrap();
         assert!(!todo.done);
         assert!(!todo.paused);
         assert_eq!(todo.dispatch_session_id, None);
@@ -709,19 +731,95 @@ mod tests {
     #[test]
     fn set_status_unknown_id_errors() {
         let (_dir, store) = store();
-        assert!(store.set_status(999, TodoStoredStatus::Done).is_err());
+        assert!(store.set_status(999, TodoStoredStatus::Done, None).is_err());
     }
 
     #[test]
     fn toggle_done_clears_paused_and_back_keeps_it_as_last_set() {
         let (_dir, store) = store();
-        let t = store.add(1, "任务").unwrap();
-        store.set_status(t.id, TodoStoredStatus::Suspended).unwrap();
-        let done = store.toggle(t.id, true).unwrap();
+        let t = store.add(1, "任务", None).unwrap();
+        store.set_status(t.id, TodoStoredStatus::Suspended, None).unwrap();
+        let done = store.toggle(t.id, true, None).unwrap();
         assert!(done.done);
         assert!(!done.paused, "已完成时不应残留搁置");
-        store.toggle(t.id, false).unwrap();
+        store.toggle(t.id, false, None).unwrap();
         let listed = store.list(1).unwrap();
         assert!(!listed[0].paused, "取消勾选回到待办(不残留搁置)");
+    }
+
+    #[test]
+    fn add_records_the_writer_and_both_fields_start_equal() {
+        let (_dir, store) = store();
+        let todo = store.add(1, "a", Some("claude")).unwrap();
+        assert_eq!(todo.created_by.as_deref(), Some("claude"));
+        assert_eq!(todo.updated_by.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn text_and_state_changes_move_updated_by_only() {
+        let (_dir, store) = store();
+        let id = store.add(1, "a", Some("user")).unwrap().id;
+        let t = store.edit_text(id, "b", Some("claude")).unwrap();
+        assert_eq!(
+            (t.created_by.as_deref(), t.updated_by.as_deref()),
+            (Some("user"), Some("claude"))
+        );
+        let t = store.toggle(id, true, Some("codex")).unwrap();
+        assert_eq!(t.updated_by.as_deref(), Some("codex"));
+        let t = store
+            .set_status(id, TodoStoredStatus::Todo, None)
+            .unwrap();
+        assert_eq!(
+            t.updated_by, None,
+            "unknown writer must not keep the previous name"
+        );
+        assert_eq!(t.created_by.as_deref(), Some("user"));
+    }
+
+    #[test]
+    fn organising_a_task_does_not_move_updated_by() {
+        let (_dir, store) = store();
+        let id = store.add(1, "a", Some("claude")).unwrap().id;
+        store.set_plan_date(id, Some("01-02")).unwrap();
+        store
+            .assign_agent(id, dozer_core::protocol::AgentKind::Claude)
+            .unwrap();
+        let t = store.set_category(id, None).unwrap();
+        assert_eq!(t.updated_by.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn a_database_from_before_attribution_opens_and_reads_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("old.db");
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE todos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    paused INTEGER NOT NULL DEFAULT 0,
+                    rank INTEGER NOT NULL,
+                    created_ms INTEGER NOT NULL,
+                    completed_at_ms INTEGER,
+                    plan_date TEXT,
+                    dispatch_session_id TEXT,
+                    dispatch_at_ms INTEGER,
+                    category_id INTEGER,
+                    assigned_agent TEXT
+                 );
+                 INSERT INTO todos (project_id, text, done, rank, created_ms)
+                 VALUES (1, '旧任务', 0, 0, 1);",
+            )
+            .unwrap();
+        }
+        let store = TodoStore::new(&db).unwrap();
+        let listed = store.list(1).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].text, "旧任务");
+        assert_eq!(listed[0].created_by, None);
+        assert_eq!(listed[0].updated_by, None);
     }
 }
