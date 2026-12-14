@@ -1,4 +1,5 @@
 use dozer_client::{Client, NewSession};
+use dozer_core::protocol::AgentKind;
 use dozer_mcp::server::{
     AddTodoParams, DozerMcpServer, EditTodoTextParams, NoParams, ToggleTodoParams,
 };
@@ -83,17 +84,28 @@ async fn start_daemon() -> (std::path::PathBuf, CleanupGuard) {
 }
 
 async fn session_with_project(sock: &std::path::Path, project_id: i64) -> String {
+    session_with_agent(sock, project_id, AgentKind::Unknown).await
+}
+
+async fn session_with_agent(
+    sock: &std::path::Path,
+    project_id: i64,
+    agent: AgentKind,
+) -> String {
     let client = Client::new(sock.to_path_buf());
     let session = client
-        .create(&NewSession {
-            name: "测试",
-            command: "/bin/sh",
-            args: &["-c".into(), "cat".into()],
-            cwd: "/tmp",
-            cols: 80,
-            rows: 24,
-            project_id,
-        })
+        .create_for_agent(
+            &NewSession {
+                name: "测试",
+                command: "/bin/sh",
+                args: &["-c".into(), "cat".into()],
+                cwd: "/tmp",
+                cols: 80,
+                rows: 24,
+                project_id,
+            },
+            agent,
+        )
         .await
         .unwrap();
     session.id
@@ -275,4 +287,42 @@ async fn a_todo_id_that_does_not_exist_is_a_readable_error() {
         .await
         .unwrap_err();
     assert!(err.message.contains("不属于当前项目"), "{}", err.message);
+}
+
+#[tokio::test]
+async fn todo_tools_record_the_calling_agent_and_the_person() {
+    let (sock, _guard) = start_daemon().await;
+    let session_id = session_with_agent(&sock, 1, AgentKind::Claude).await;
+    let server = DozerMcpServer::new(Client::new(sock.clone()), session_id);
+
+    let added = server
+        .add_todo(Parameters(AddTodoParams {
+            text: "agent 建的".into(),
+        }))
+        .await
+        .unwrap();
+    let added_value = added.structured_content.expect("结构化内容");
+    assert_eq!(added_value["created_by"], "claude");
+    assert_eq!(added_value["updated_by"], "claude");
+    let id = added_value["id"].as_i64().unwrap();
+
+    let listed = listed(&server).await;
+    assert_eq!(listed[0]["created_by"], "claude");
+    assert_eq!(listed[0]["updated_by"], "claude");
+
+    let human = Client::new(sock)
+        .add_todo_as(1, "人建的", "user")
+        .await
+        .unwrap();
+    let edited = server
+        .edit_todo_text(Parameters(EditTodoTextParams {
+            id: human.id,
+            text: "agent 改的".into(),
+        }))
+        .await
+        .unwrap();
+    let edited_value = edited.structured_content.expect("结构化内容");
+    assert_eq!(edited_value["created_by"], "user");
+    assert_eq!(edited_value["updated_by"], "claude");
+    assert_eq!(edited_value["id"], id + 1);
 }

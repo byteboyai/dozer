@@ -67,6 +67,16 @@ pub const OBSERVE_INCLUDE_ACCESSIBILITY: bool = false;
 /// says how much more there is (`truncated`), and `max_text_chars` asks for it.
 pub const OBSERVE_MAX_TEXT_CHARS: u32 = 8_000;
 
+fn todo_json(todo: &dozer_core::protocol::TodoInfo) -> serde_json::Value {
+    json!({
+        "id": todo.id,
+        "text": todo.text,
+        "done": todo.done,
+        "created_by": todo.created_by,
+        "updated_by": todo.updated_by,
+    })
+}
+
 impl DozerMcpServer {
     /// 全部能力路由(声明驱动,P6):五个面板库的 41 个工具 + `git_log` 的 3 个。
     ///
@@ -1991,12 +2001,7 @@ impl DozerMcpServer {
             .list_todos(project_id)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        let value = json!(
-            todos
-                .into_iter()
-                .map(|t| json!({ "id": t.id, "text": t.text, "done": t.done }))
-                .collect::<Vec<_>>()
-        );
+        let value = json!(todos.iter().map(todo_json).collect::<Vec<_>>());
         Ok(CallToolResult::structured(json!({ "todos": value })))
     }
 
@@ -2005,18 +2010,16 @@ impl DozerMcpServer {
         Parameters(AddTodoParams { text }): Parameters<AddTodoParams>,
     ) -> Result<CallToolResult, McpError> {
         require_text(&text)?;
-        let (project_id, _agent) = self
-            .resolve_project_and_agent()
+        let (project_id, actor) = self
+            .resolve_project_and_actor()
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         let todo = self
             .client
-            .add_todo(project_id, &text)
+            .add_todo_as(project_id, &text, &actor)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        Ok(CallToolResult::structured(
-            json!({ "id": todo.id, "text": todo.text, "done": todo.done }),
-        ))
+        Ok(CallToolResult::structured(todo_json(&todo)))
     }
 
     pub async fn toggle_todo(
@@ -2024,14 +2027,16 @@ impl DozerMcpServer {
         Parameters(ToggleTodoParams { id, done }): Parameters<ToggleTodoParams>,
     ) -> Result<CallToolResult, McpError> {
         self.require_own_todo(id).await?;
-        let todo = self
-            .client
-            .toggle_todo(id, done)
+        let (_, actor) = self
+            .resolve_project_and_actor()
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        Ok(CallToolResult::structured(
-            json!({ "id": todo.id, "text": todo.text, "done": todo.done }),
-        ))
+        let todo = self
+            .client
+            .toggle_todo_as(id, done, &actor)
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        Ok(CallToolResult::structured(todo_json(&todo)))
     }
 
     pub async fn edit_todo_text(
@@ -2040,14 +2045,16 @@ impl DozerMcpServer {
     ) -> Result<CallToolResult, McpError> {
         require_text(&text)?;
         self.require_own_todo(id).await?;
-        let todo = self
-            .client
-            .edit_todo_text(id, &text)
+        let (_, actor) = self
+            .resolve_project_and_actor()
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        Ok(CallToolResult::structured(
-            json!({ "id": todo.id, "text": todo.text, "done": todo.done }),
-        ))
+        let todo = self
+            .client
+            .edit_todo_text_as(id, &text, &actor)
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        Ok(CallToolResult::structured(todo_json(&todo)))
     }
 
     pub async fn write_memory(

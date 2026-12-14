@@ -337,16 +337,22 @@ async fn daemon_resolves_the_project_of_the_cwd_without_a_session() {
         McpProfile::Daemon,
     )
     .with_cwd(Some(dir.path().join("sub")));
-    server
+    let added = server
         .add_todo(Parameters(AddTodoParams {
             text: "外部 agent 的待办".into(),
         }))
         .await
         .expect("daemon 应按工作目录落到项目");
+    assert_eq!(
+        added.structured_content.expect("结构化内容")["created_by"],
+        "external"
+    );
 
     let todos = client.list_todos(project.id).await.unwrap();
     assert_eq!(todos.len(), 1);
     assert_eq!(todos[0].text, "外部 agent 的待办");
+    assert_eq!(todos[0].created_by.as_deref(), Some("external"));
+    assert_eq!(todos[0].updated_by.as_deref(), Some("external"));
 }
 
 // ---------------------------------------------------------------------------
