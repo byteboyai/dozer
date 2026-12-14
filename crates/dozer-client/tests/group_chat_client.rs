@@ -89,7 +89,13 @@ async fn start_daemon() -> (
         )
         .await
     });
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    // 守护进程什么时候开始监听取决于机器忙不忙:连得上才算起来了。
+    for _ in 0..500 {
+        if tokio::net::UnixStream::connect(&sock).await.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     (sock.clone(), CleanupGuard(sock), projects)
 }
 
