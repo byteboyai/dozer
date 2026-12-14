@@ -46,7 +46,11 @@ pub(crate) fn hook_install_target(agent: AgentKind) -> Option<HookInstallTarget>
         AgentKind::Goose => Some(HookInstallTarget::GoosePlugin),
         // Aider 没有 hook 安装器——它的 bridge 参数由 launcher 每次启动注入
         // (`launch aider`),不写任何配置文件(见 spec D1)。
-        AgentKind::Unknown | AgentKind::Aider | AgentKind::V8agent => None,
+        // 豆包 CLI(2.40 实测)只有随包分发的「插件 hook」(`plugins/<id>/hooks.json`,
+        // 带校验和、由插件包安装),没有用户可写的 settings/hooks 配置文件,
+        // 也没有 Aider 那种可注入的桥;因此 hook 状态检测暂不可用——会话归属
+        // 由 `CreateSession.agent` 带过去,状态点停在 Idle 直到以后有上报通道。
+        AgentKind::Unknown | AgentKind::Aider | AgentKind::V8agent | AgentKind::Doubao => None,
     }
 }
 

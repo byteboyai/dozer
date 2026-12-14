@@ -43,8 +43,9 @@ pub(crate) fn agent_list_pane<'a>(
 /// 未提交改动时分支名后缀 `(Uncommitted)`——跟 `extensions/files.rs`
 /// 里分支切换菜单当前分支带脏标时的既有文案(`n.push_str("(Uncommitted)")`,
 /// 见该文件约第 1409 行)保持同一措辞,不新造一套脏标文案。
-/// `agent_picker_popup` 的原生菜单版本,纯数据组装——九个选项与旧版完全
-/// 一致(七 agent + 分隔线 + Git Shell/OS Shell),agent 图标用各自专属色
+/// `agent_picker_popup` 的原生菜单版本,纯数据组装——条目与旧版完全
+/// 一致(`AgentKind::known()` 全量 + 分隔线 + Git Shell/OS Shell),agent
+/// 图标用各自专属色
 /// (`agent_dot_color`)、文字用 BODY。仅 macOS 编译,非 mac 平台继续走
 /// `agent_picker_popup` 的 iced 弹层。
 #[cfg(target_os = "macos")]
@@ -122,9 +123,9 @@ pub(crate) fn agent_picker_spec() -> MenuSpec<Message> {
 }
 
 /// Agent 选择菜单浮层:固定挂在窗口右上角("＋"按钮下方——该按钮
-/// 就在最靠右的 Agent 面板头部,近似等于窗口右上角),九个选项按标签
-/// 首字母顺序排列:Aider/Claude/CodeBuddy/Codex/Goose/Git Shell/OpenCode/
-/// v8agent/OS Shell(验收反馈,2026-08-21;此前是手写的固定顺序,不便
+/// 就在最靠右的 Agent 面板头部,近似等于窗口右上角),各 agent 按标签
+/// 首字母顺序排列:Aider/Claude/CodeBuddy/Codex/Doubao/Goose/OpenCode/
+/// Qoder CN/v8agent/Git Shell/OS Shell(验收反馈,2026-08-21;此前是手写的固定顺序,不便
 /// 找到目标 agent)。跟项目树右键菜单(`context_menu_popup`)同款按钮
 /// 样式,但不需要像素坐标定位——同 `delete_confirm_popup` 一样固定
 /// padding 摆位。`ws.agent_picker_open` 为假时返回空视图,调用方

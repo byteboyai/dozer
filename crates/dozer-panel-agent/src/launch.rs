@@ -34,6 +34,8 @@ pub fn agent_launch_command(agent: AgentKind, hook_exe: &str) -> Option<String> 
         AgentKind::Aider => Some(format!("{} launch aider", sh_single_quote(hook_exe))),
         AgentKind::V8agent => Some("v8agent".into()),
         AgentKind::Qodercn => Some("qodercn".into()),
+        // 豆包 CLI 的交互界面就是不带子命令直接跑(`doubao` 进 TUI)。
+        AgentKind::Doubao => Some("doubao".into()),
     }
 }
 
@@ -144,6 +146,10 @@ mod tests {
         assert_eq!(
             agent_launch_command(AgentKind::Qodercn, hook_exe),
             Some("qodercn".into())
+        );
+        assert_eq!(
+            agent_launch_command(AgentKind::Doubao, hook_exe),
+            Some("doubao".into())
         );
         assert_eq!(agent_launch_command(AgentKind::Unknown, hook_exe), None);
     }

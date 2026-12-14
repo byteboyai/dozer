@@ -525,6 +525,7 @@ fn agent_picker_lists_every_known_agent_in_label_order() {
         "Claude",
         "CodeBuddy",
         "Codex",
+        "Doubao",
         "Goose",
         "OpenCode",
         "Qoder CN",
@@ -895,10 +896,10 @@ fn blur_inputs_keep_native_preview_editor_skips_pending_unfocus() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn agent_picker_items_has_eleven_rows_matching_old_picker() {
-    // 八个 agent(含 Qoder CN)+ 1 条分隔线 + 两个 shell(Git Shell/纯 Shell)= 11 行,
-    // 不含分隔线本身是十个选项。
-    assert_eq!(agent_picker_items().len(), 11);
+fn agent_picker_items_has_twelve_rows_matching_old_picker() {
+    // 九个 agent(含 Qoder CN、Doubao)+ 1 条分隔线 + 两个 shell(Git Shell/纯 Shell)= 12 行,
+    // 不含分隔线本身是十一个选项。
+    assert_eq!(agent_picker_items().len(), 12);
 }
 
 #[cfg(target_os = "macos")]
@@ -906,7 +907,7 @@ fn agent_picker_items_has_eleven_rows_matching_old_picker() {
 fn agent_picker_items_separator_splits_agents_from_shells() {
     let items = agent_picker_items();
     assert!(matches!(
-        items[8],
+        items[9],
         crate::chrome::native_menu::Item::Separator
     ));
     let launches: Vec<PickerLaunch> = items
@@ -919,9 +920,9 @@ fn agent_picker_items_separator_splits_agents_from_shells() {
             _ => None,
         })
         .collect();
-    assert_eq!(launches.len(), 10, "八个 agent + 两个 shell,不含分隔线");
-    assert_eq!(launches[8], PickerLaunch::Git);
-    assert_eq!(launches[9], PickerLaunch::Agent(None));
+    assert_eq!(launches.len(), 11, "九个 agent + 两个 shell,不含分隔线");
+    assert_eq!(launches[9], PickerLaunch::Git);
+    assert_eq!(launches[10], PickerLaunch::Agent(None));
 }
 
 /// 空白页 / Blank tab 标题 / 卡片头部应取**项目根目录 basename**,不是

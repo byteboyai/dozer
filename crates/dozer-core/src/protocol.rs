@@ -2098,6 +2098,21 @@ mod tests {
     }
 
     #[test]
+    fn agent_kind_recognizes_doubao() {
+        // 同 qodercn:线上/落盘字符串一旦发出就不能改。
+        assert_eq!(
+            serde_json::to_string(&AgentKind::Doubao).unwrap(),
+            "\"doubao\""
+        );
+        assert_eq!(
+            serde_json::from_str::<AgentKind>("\"doubao\"").unwrap(),
+            AgentKind::Doubao
+        );
+        assert_eq!(AgentKind::Doubao.label(), "doubao");
+        assert_eq!(AgentKind::Doubao.display_label(), "Doubao");
+    }
+
+    #[test]
     fn preview_context_round_trips() {
         let ctx = PreviewContext {
             path: "/repo/src/main.rs".into(),

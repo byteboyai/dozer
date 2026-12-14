@@ -85,6 +85,9 @@ pub fn provider_isolation(agent: AgentKind) -> Option<Isolation> {
         // qodercn 的只读契约已随群聊 T3c 金丝雀实测(`--tools Read,Grep,Glob` +
         // `--disallowed-tools` 锁定写/执行/联网),可当总结 provider。
         AgentKind::Qodercn => Some(Isolation::ReadOnly),
+        // 豆包 CLI 是 L1 终端接入,没有 headless 只读契约(见
+        // `headless_agent::bare_program_name`),不能当总结 provider。
+        AgentKind::Doubao => None,
         AgentKind::Unknown => None,
     }
 }

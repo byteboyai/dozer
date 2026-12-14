@@ -230,7 +230,11 @@ pub fn projects_root_in(agent: AgentKind, home: &Path) -> Option<PathBuf> {
         // 按项目建目录在 `~/.qoder-cn/projects/<cwd-key>`。Codex 按日期建
         // 目录(见 `codex_sessions_dir_in`);Unknown 不是 agent。
         AgentKind::Qodercn => home.join(".qoder-cn").join("projects"),
-        AgentKind::Unknown | AgentKind::Codex => return None,
+        // 豆包 CLI 本机有会话记录(2.40 实测:`<应用数据目录>/doubao_cli/
+        // agent_mode/<账号>/workspace/.sessions/<会话>/agents/<id>/system/
+        // trajectory.jsonl`),但按会话分目录、不按项目分,套不进这里的
+        // 「项目 → 目录」模型。当前只接 L1,不参与扫描;做 L2 时要另写发现逻辑。
+        AgentKind::Unknown | AgentKind::Codex | AgentKind::Doubao => return None,
     })
 }
 
@@ -247,7 +251,7 @@ pub fn project_session_dir_in(agent: AgentKind, home: &Path, cwd: &Path) -> Opti
         // Qodercn 的项目子目录编码与 Claude 一致(所有非字母数字字符含开头
         // 斜杠都换成短横线,见 `claude_project_key`)。
         AgentKind::Qodercn => qodercn_project_dir_in(home, cwd),
-        AgentKind::Unknown | AgentKind::Codex => return None,
+        AgentKind::Unknown | AgentKind::Codex | AgentKind::Doubao => return None,
     })
 }
 
@@ -401,13 +405,16 @@ mod tests {
     }
 
     #[test]
-    fn agents_without_per_project_dirs_are_exactly_unknown_and_codex() {
+    fn agents_without_per_project_dirs_are_exactly_unknown_codex_and_doubao() {
         let home = Path::new("/h");
         let none: Vec<_> = AgentKind::ALL
             .into_iter()
             .filter(|a| projects_root_in(*a, home).is_none())
             .collect();
-        assert_eq!(none, vec![AgentKind::Unknown, AgentKind::Codex]);
+        assert_eq!(
+            none,
+            vec![AgentKind::Unknown, AgentKind::Codex, AgentKind::Doubao]
+        );
     }
 
     #[test]

@@ -148,6 +148,10 @@ pub(crate) fn bare_program_name(agent: AgentKind) -> Option<&'static str> {
         // qodercn 接入 headless:群聊已随 T3c 金丝雀实测,总结复用同一套 `-p`
         // + `--tools`/`--disallowed-tools` 只读契约(见 `build_command_parts`)。
         AgentKind::Qodercn => Some("qodercn"),
+        // 豆包 CLI 虽然有 `-p` 一次性模式,但它的隔离契约(`--permission-mode`
+        // 只控「是否确认」,没有只读沙箱/禁工具开关)还没核实,不接 headless
+        // 总结(见 `summary_provider::provider_isolation` 同为 None)。
+        AgentKind::Doubao => None,
         AgentKind::Unknown => None,
     }
 }
@@ -378,7 +382,7 @@ pub(crate) fn build_command_parts(
             Some((cmd, Some(stdin_text.into_bytes())))
         }
         // L1 不做 headless(见 `bare_program_name`)。
-        AgentKind::Unknown => None,
+        AgentKind::Unknown | AgentKind::Doubao => None,
     }
 }
 
@@ -464,8 +468,8 @@ fn build_task_command(
             cmd.env_remove("DOZER_AIDER_BRIDGE_STATE");
             Some((cmd, None))
         }
-        // Codex 没有任务场景适配;qodercn 的 headless 留待 L3。
-        AgentKind::Unknown | AgentKind::Codex | AgentKind::Qodercn => None,
+        // Codex 没有任务场景适配;qodercn 的 headless 留待 L3;豆包同属 L1。
+        AgentKind::Unknown | AgentKind::Codex | AgentKind::Qodercn | AgentKind::Doubao => None,
     }
 }
 

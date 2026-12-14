@@ -27,12 +27,19 @@ pub enum AgentKind {
     Aider,
     V8agent,
     Qodercn,
+    /// 豆包 CLI(`doubao`,`@bytedance/doubao-cli`)。**L1**:终端启动 + 展示,
+    /// 没有 hook 安装器(该 CLI 只有随包分发的插件 hook,不是用户可写的
+    /// 配置文件,见 `dozer-app::workspace::hook::hook_install_target`),没有
+    /// MCP 挂载;本机有会话记录但解析还没做(见
+    /// `dozer-core::agent_paths::projects_root_in`)。因此状态点恒 Idle、
+    /// 对话历史不摄取。
+    Doubao,
 }
 
 impl AgentKind {
     /// 全部变体(含 `Unknown`),顺序即声明顺序。新增变体必须同步这里;
     /// 测试里的无通配穷尽 `match` 会在漏改时让编译失败。
-    pub const ALL: [AgentKind; 9] = [
+    pub const ALL: [AgentKind; 10] = [
         AgentKind::Unknown,
         AgentKind::Claude,
         AgentKind::Codebuddy,
@@ -42,6 +49,7 @@ impl AgentKind {
         AgentKind::Aider,
         AgentKind::V8agent,
         AgentKind::Qodercn,
+        AgentKind::Doubao,
     ];
 
     /// 真实 agent(不含 `Unknown`),保持 `ALL` 的相对顺序。
@@ -72,6 +80,7 @@ impl AgentKind {
             AgentKind::Aider => "aider",
             AgentKind::V8agent => "v8agent",
             AgentKind::Qodercn => "qodercn",
+            AgentKind::Doubao => "doubao",
         }
     }
 
@@ -90,6 +99,7 @@ impl AgentKind {
             AgentKind::Aider => "Aider",
             AgentKind::V8agent => "v8agent",
             AgentKind::Qodercn => "Qoder CN",
+            AgentKind::Doubao => "Doubao",
         }
     }
 }
@@ -151,12 +161,13 @@ mod tests {
             AgentKind::Aider => 6,
             AgentKind::V8agent => 7,
             AgentKind::Qodercn => 8,
+            AgentKind::Doubao => 9,
         }
     }
 
     #[test]
     fn all_is_listed_in_variant_order_without_gaps() {
-        assert_eq!(AgentKind::ALL.len(), 9);
+        assert_eq!(AgentKind::ALL.len(), 10);
         for (i, a) in AgentKind::ALL.iter().enumerate() {
             assert_eq!(variant_index(*a), i, "{a:?} 在 ALL 中的位置与声明顺序不符");
         }
@@ -165,10 +176,10 @@ mod tests {
     #[test]
     fn known_excludes_only_unknown_and_keeps_order() {
         let known: Vec<_> = AgentKind::known().collect();
-        assert_eq!(known.len(), 8);
+        assert_eq!(known.len(), 9);
         assert!(!known.contains(&AgentKind::Unknown));
         assert_eq!(known[0], AgentKind::Claude);
-        assert_eq!(known[7], AgentKind::Qodercn);
+        assert_eq!(known[8], AgentKind::Doubao);
     }
 
     /// `label()` 是写进 SQLite 的持久化名,改动任何一个都会让旧数据读不回。
@@ -184,6 +195,7 @@ mod tests {
             (AgentKind::Aider, "aider"),
             (AgentKind::V8agent, "v8agent"),
             (AgentKind::Qodercn, "qodercn"),
+            (AgentKind::Doubao, "doubao"),
         ];
         for (agent, label) in expected {
             assert_eq!(agent.label(), label, "{agent:?}");

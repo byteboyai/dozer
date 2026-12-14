@@ -993,6 +993,10 @@ pub fn parse_chunk(
         AgentKind::Qodercn => {
             parse_claude_shaped_chunk(text, conversation_id, starting_turn_index, &MUTATING_TOOLS)
         }
+        // 豆包 CLI 本机有 `trajectory.jsonl`(每行带 `role`/`content`/
+        // `tool_calls`,见 `agent_paths::projects_root_in`),但 L2 解析还没做;
+        // `agent_paths` 不给它项目目录,摄取链路走不到这里。显式返回空。
+        AgentKind::Doubao => Vec::new(),
     }
 }
 
@@ -1038,6 +1042,8 @@ pub fn extract_turn_trace_detail(raw_json: &str, agent: AgentKind) -> TurnTraceD
         AgentKind::Aider => TurnTraceDetail::default(),
         // Qodercn 复用 Claude 形状(见 `parse_chunk`),读时补全同样走 Claude 分支。
         AgentKind::Qodercn => extract_claude_trace_detail(&v),
+        // 豆包的 transcript 解析还没做(见 `parse_chunk` 的 Doubao 分支)。
+        AgentKind::Doubao => TurnTraceDetail::default(),
     }
 }
 

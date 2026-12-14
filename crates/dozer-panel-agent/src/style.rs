@@ -63,6 +63,9 @@ pub fn agent_dot_color(agent: AgentKind) -> Color {
         AgentKind::Aider => c.magenta,
         AgentKind::V8agent => c.lime,
         AgentKind::Qodercn => c.red,
+        // `orange` 是最后一块没被八家分掉的语义色;byteui 目前没有 agent
+        // 专用色板,新 agent 只能借(见 `docs/dozer-v2/adding-an-agent.md` §2.4)。
+        AgentKind::Doubao => c.orange,
         AgentKind::Unknown => c.dim,
     }
 }
@@ -83,7 +86,9 @@ pub fn agent_icon(agent: AgentKind) -> IconKind {
             byteui::theme::color::ColorScheme::Light => IconKind::QoderLight,
             byteui::theme::color::ColorScheme::Dark => IconKind::QoderDark,
         },
-        AgentKind::V8agent | AgentKind::Unknown => IconKind::Bot,
+        // byteui 还没有豆包品牌图标(要加得在 byteui 仓库出图并发新 tag),
+        // 先跟 v8agent 一样用通用 Bot 剪影,不阻塞 L1 接入。
+        AgentKind::V8agent | AgentKind::Doubao | AgentKind::Unknown => IconKind::Bot,
     }
 }
 
@@ -91,7 +96,7 @@ pub fn agent_icon(agent: AgentKind) -> IconKind {
 /// 非空分组;组内保持 `tabs` 原有顺序。返回下标而非引用,便于渲染层既发
 /// `SelectTab(idx)` 又回查 `tabs[idx]`。
 pub fn group_tabs_by_agent(tabs: &[SessionTab]) -> Vec<(AgentKind, Vec<usize>)> {
-    const ORDER: [AgentKind; 9] = [
+    const ORDER: [AgentKind; 10] = [
         AgentKind::Claude,
         AgentKind::Codebuddy,
         AgentKind::Opencode,
@@ -100,6 +105,7 @@ pub fn group_tabs_by_agent(tabs: &[SessionTab]) -> Vec<(AgentKind, Vec<usize>)> 
         AgentKind::Aider,
         AgentKind::V8agent,
         AgentKind::Qodercn,
+        AgentKind::Doubao,
         AgentKind::Unknown,
     ];
     ORDER

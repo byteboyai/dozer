@@ -33,7 +33,7 @@ pub fn filter_sessions<'a>(
 /// 会话列表里出现过的 agent 种类,去重,固定展示顺序。供底部 footbar 画筛选
 /// chip;返回空 = 没有会话数据,footbar 不渲染。
 pub fn conversation_agents_present(rows: &[SessionRow]) -> Vec<AgentKind> {
-    const ORDER: [AgentKind; 9] = [
+    const ORDER: [AgentKind; 10] = [
         AgentKind::Claude,
         AgentKind::Codebuddy,
         AgentKind::Opencode,
@@ -42,6 +42,7 @@ pub fn conversation_agents_present(rows: &[SessionRow]) -> Vec<AgentKind> {
         AgentKind::Aider,
         AgentKind::V8agent,
         AgentKind::Qodercn,
+        AgentKind::Doubao,
         AgentKind::Unknown,
     ];
     ORDER
