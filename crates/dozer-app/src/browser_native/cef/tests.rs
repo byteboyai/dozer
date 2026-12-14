@@ -1785,3 +1785,20 @@ fn navigate_still_refuses_a_target_that_is_gone() {
         browser_use::v2::ErrorClassV2::TargetUnavailable
     );
 }
+
+/// 引擎没起来时 `browser_targets` 怎么说:面板还没上过屏是常态,要告诉 agent 下一步;
+/// 启动失败或正在退出是故障,要带原因。
+#[test]
+fn a_tab_list_without_an_engine_says_why() {
+    let mut gate = EngineGate::default();
+    let waiting = gate.unavailable_reason();
+    assert!(waiting.contains("open the browser panel"), "{waiting}");
+
+    gate.record_failure(InitError::StartFailed("boom".into()));
+    let failed = gate.unavailable_reason();
+    assert!(failed.contains("boom"), "{failed}");
+
+    let mut gate = EngineGate::default();
+    gate.close();
+    assert!(gate.unavailable_reason().contains("shutting down"));
+}

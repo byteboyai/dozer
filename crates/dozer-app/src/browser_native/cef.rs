@@ -3387,7 +3387,7 @@ impl CefBackend {
                 return fail(
                     OperationStateV2::Failed,
                     ErrorClassV2::ProviderUnavailable,
-                    "CEF runtime is not initialized",
+                    &self.gate.unavailable_reason(),
                 );
             };
             let live = runtime.targets();
@@ -6509,6 +6509,21 @@ struct EngineGate {
 impl EngineGate {
     fn may_initialize(&self) -> bool {
         !self.closed && self.failure.is_none()
+    }
+
+    /// What to tell an agent that asks about pages while there is no engine. Not having
+    /// started is normal (it starts when the browser panel is first on screen), so say
+    /// what to do about it.
+    fn unavailable_reason(&self) -> String {
+        if let Some(error) = &self.failure {
+            format!("CEF runtime failed to start: {error}")
+        } else if self.closed {
+            "CEF runtime is shutting down".to_owned()
+        } else {
+            "The browser panel has not been on screen yet, so no page is loaded: ask the \
+             user to open the browser panel, then call browser_targets again"
+                .to_owned()
+        }
     }
 
     /// The app is exiting: no initialization or retry from here on.
