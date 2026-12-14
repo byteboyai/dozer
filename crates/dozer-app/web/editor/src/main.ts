@@ -63,7 +63,7 @@ import { themeFor } from './themes';
 import { languageFor } from './languages';
 import { setLocale, t } from './i18n';
 import { reloadDecision } from './reload';
-import { firstVisibleLine } from './view_state';
+import { firstVisibleLine, visibleLines } from './view_state';
 import './editor.css';
 
 interface Binding {
@@ -391,11 +391,11 @@ const emitSelection = throttle(() => {
 }, 80);
 
 const emitViewport = throttle(() => {
-  const { from, to } = view.viewport;
+  const { first, last } = visibleLines(view);
   post({
     kind: 'viewport_changed',
-    from_line: toGlobalLine(view.state.doc.lineAt(from).number),
-    to_line: toGlobalLine(view.state.doc.lineAt(to).number),
+    from_line: toGlobalLine(first),
+    to_line: toGlobalLine(last),
   });
 }, 120);
 
@@ -545,14 +545,7 @@ function buildDiffExtensions(oldText: string, language: string, readOnly: boolea
     EditorView.updateListener.of((update) => {
       // 只读 diff:不做 document_changed / snapshot 上报;仅同步 viewport
       // (Rust 侧不一定用,但保持与普通 host 一致的最小事件面)。
-      if (update.viewportChanged || update.geometryChanged) {
-        const { from, to } = update.view.viewport;
-        post({
-          kind: 'viewport_changed',
-          from_line: update.view.state.doc.lineAt(from).number,
-          to_line: update.view.state.doc.lineAt(to).number,
-        });
-      }
+      if (update.viewportChanged || update.geometryChanged) emitViewport();
     }),
   ];
 }
@@ -829,6 +822,10 @@ async function boot(): Promise<void> {
     }),
     parent: document.getElementById('editor')!,
   });
+
+  // 在已渲染范围内滚动不会让 CodeMirror 的 viewport 变化,可见范围要靠滚动事件更新。
+  // `scrollDOM` 跨 `setState` 不换,装一次即可(diff 模式同一个视图)。
+  view.scrollDOM.addEventListener('scroll', () => emitViewport(), { passive: true });
 
   // Phase 2:预览内选区右键"发送给 Agent"。选区为空时完全不拦截——右键
   // 照常弹浏览器原生菜单;不做"发送整篇文件"这类超出范围的功能。选区非空

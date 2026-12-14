@@ -6,8 +6,8 @@
 export interface ScrolledView {
   /** 文档顶部在屏幕上的纵坐标。 */
   documentTop: number;
-  scrollDOM: { getBoundingClientRect(): { top: number } };
-  lineBlockAtHeight(height: number): { from: number };
+  scrollDOM: { getBoundingClientRect(): { top: number; bottom: number } };
+  lineBlockAtHeight(height: number): { from: number; to: number };
   state: { doc: { lineAt(pos: number): { number: number } } };
 }
 
@@ -19,4 +19,17 @@ export function firstVisibleLine(view: ScrolledView): number {
   const scrolled = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
   const block = view.lineBlockAtHeight(Math.max(0, scrolled + TOLERANCE_PX));
   return view.state.doc.lineAt(block.from).number;
+}
+
+/**
+ * 屏幕上可见的首行与末行(1-based,页面内的本地行号),露出一部分的行也算。
+ * 上报给 agent 的可见范围用它。
+ */
+export function visibleLines(view: ScrolledView): { first: number; last: number } {
+  const first = firstVisibleLine(view);
+  const bottom = view.scrollDOM.getBoundingClientRect().bottom - view.documentTop;
+  const block = view.lineBlockAtHeight(Math.max(0, bottom - TOLERANCE_PX));
+  // 折叠块占一行高、覆盖多行:末行取它的结尾。
+  const last = view.state.doc.lineAt(block.to).number;
+  return { first, last: Math.max(first, last) };
 }
