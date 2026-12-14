@@ -801,12 +801,7 @@ impl Client {
         self.add_todo_with_actor(project_id, text, None).await
     }
 
-    pub async fn add_todo_as(
-        &self,
-        project_id: i64,
-        text: &str,
-        actor: &str,
-    ) -> Result<TodoInfo> {
+    pub async fn add_todo_as(&self, project_id: i64, text: &str, actor: &str) -> Result<TodoInfo> {
         self.add_todo_with_actor(project_id, text, Some(actor))
             .await
     }
@@ -835,12 +830,7 @@ impl Client {
         self.toggle_todo_with_actor(id, done, None).await
     }
 
-    pub async fn toggle_todo_as(
-        &self,
-        id: i64,
-        done: bool,
-        actor: &str,
-    ) -> Result<TodoInfo> {
+    pub async fn toggle_todo_as(&self, id: i64, done: bool, actor: &str) -> Result<TodoInfo> {
         self.toggle_todo_with_actor(id, done, Some(actor)).await
     }
 
@@ -868,12 +858,7 @@ impl Client {
         self.edit_todo_text_with_actor(id, text, None).await
     }
 
-    pub async fn edit_todo_text_as(
-        &self,
-        id: i64,
-        text: &str,
-        actor: &str,
-    ) -> Result<TodoInfo> {
+    pub async fn edit_todo_text_as(&self, id: i64, text: &str, actor: &str) -> Result<TodoInfo> {
         self.edit_todo_text_with_actor(id, text, Some(actor)).await
     }
 

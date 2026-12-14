@@ -6,7 +6,7 @@ import type { TodoCard } from './types.ts';
 const card = (id: number, text: string, state: TodoCard['state'] = 'pending'): TodoCard => ({
   id, text, state, segment: state === 'done' ? 'done' : state === 'suspended' ? 'paused' : 'active',
   plan_date: null, completed_label: null, category_id: null, category_name: null,
-  assigned_agent: null, has_dispatch: false,
+  assigned_agent: null, has_dispatch: false, created_by: null, updated_by: null,
 });
 
 test('empty query keeps everything', () => {

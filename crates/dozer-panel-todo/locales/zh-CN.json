@@ -51,5 +51,8 @@
   "detail.execution.running": "执行中",
   "detail.execution.succeeded": "执行成功",
   "detail.execution.failed": "执行失败",
-  "detail.execution.interrupted": "执行已中断，请确认外部操作后重试"
+  "detail.execution.interrupted": "执行已中断，请确认外部操作后重试",
+  "card.created_by": "{actor} 添加",
+  "card.edited_by": "{actor} 修改",
+  "card.actor_external": "外部 agent"
 }

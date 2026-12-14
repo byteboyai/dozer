@@ -66,10 +66,12 @@ Goose、Aider 这两家因为没有 MCP 通道,拿不到这两个工具;spec 里
 
 ### Todo 面板
 
-- **`list_todos`**——列出当前项目的任务(id/文字/是否完成)。
+- **`list_todos`**——列出当前项目的任务(id/文字/是否完成/创建者与最后修改者)。
 - **`add_todo`**——新增一条任务,置顶到列表最前。
 - **`toggle_todo`**——勾选/取消勾选完成状态。
 - **`edit_todo_text`**——改任务文字。
+
+四条工具返回的每条任务都带 `created_by` 与 `updated_by`:写请求由调用方声明归属,取值是 `"user"`(GUI 或人触发的动作)、`AgentKind::label()`(如 `"claude"`/`"codex"`,未知会话种类记它实际的标签)、或 `"external"`(没有会话环境变量的外部 agent);未知/旧数据为 `null`。`updated_by` 只在文字或完成状态变化时更新,排序/计划日期/分类/指派不改它。卡片上只有创建者或最后修改者是 agent 或 `external` 时才显示一行来源小字。
 
 Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo.md` 纯文本迁移过来),所以这几个工具是 agent 能碰到任务列表的**唯一**渠道,不是"文件本来就能改,MCP 只是图方便"。列表侧还有排序、到期日期、分类、指派、"派给现有会话"等能力(见 [Todo 面板](panels.md#todo)),目前都只在 GUI 里,没有对应的 MCP 工具——包括删除:没有 `remove_todo`。
 

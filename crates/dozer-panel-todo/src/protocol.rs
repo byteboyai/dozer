@@ -68,6 +68,8 @@ pub struct TodoCardVm {
     pub category_name: Option<String>,
     pub assigned_agent: Option<AgentKind>,
     pub has_dispatch: bool,
+    pub created_by: Option<String>,
+    pub updated_by: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -211,9 +213,9 @@ pub fn build_payload(
                 category_id: item.category_id,
                 category_name: category_name(item.category_id),
                 assigned_agent: item.assigned_agent,
-                created_by: None,
-                updated_by: None,
                 has_dispatch: item.dispatch_session_id.is_some(),
+                created_by: item.created_by.clone(),
+                updated_by: item.updated_by.clone(),
             }
         })
         .collect();
@@ -627,7 +629,8 @@ mod tests {
             json!({
                 "id": 1, "text": "写文档", "state": "pending", "segment": "active",
                 "plan_date": "10-05", "completed_label": null, "category_id": null,
-                "category_name": null, "assigned_agent": null, "has_dispatch": false
+                "category_name": null, "assigned_agent": null, "has_dispatch": false,
+                "created_by": null, "updated_by": null
             })
         );
         for key in [
@@ -639,6 +642,17 @@ mod tests {
         ] {
             assert!(v.get(key).is_some(), "缺字段 {key}");
         }
+    }
+
+    #[test]
+    fn payload_carries_attribution_verbatim() {
+        let mut item = todo(1, "写文档");
+        item.created_by = Some("user".into());
+        item.updated_by = Some("claude".into());
+        let ws = state_with(vec![item]);
+        let p = build_payload(&ws, &[TodoState::Pending], 3, (2026, 10, 2), vec![]);
+        assert_eq!(p.items[0].created_by.as_deref(), Some("user"));
+        assert_eq!(p.items[0].updated_by.as_deref(), Some("claude"));
     }
 
     fn stub_icon(_: AgentKind) -> AgentIconData {

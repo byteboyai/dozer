@@ -9,7 +9,8 @@ const agents = [
 
 export const card = (id: number, text: string, over: Partial<TodoCard> = {}): TodoCard => ({
   id, text, state: 'pending', segment: 'active', plan_date: null, completed_label: null,
-  category_id: null, category_name: null, assigned_agent: null, has_dispatch: false, ...over,
+  category_id: null, category_name: null, assigned_agent: null, has_dispatch: false,
+  created_by: null, updated_by: null, ...over,
 });
 
 const base = (items: TodoCard[]): ViewPayload => ({

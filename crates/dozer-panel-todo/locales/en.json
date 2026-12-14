@@ -51,5 +51,8 @@
   "detail.execution.running": "Running",
   "detail.execution.succeeded": "Succeeded",
   "detail.execution.failed": "Execution failed",
-  "detail.execution.interrupted": "Interrupted; check side effects before retrying"
+  "detail.execution.interrupted": "Interrupted; check side effects before retrying",
+  "card.created_by": "Added by {actor}",
+  "card.edited_by": "Changed by {actor}",
+  "card.actor_external": "an outside agent"
 }

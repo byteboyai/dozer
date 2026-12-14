@@ -87,11 +87,7 @@ async fn session_with_project(sock: &std::path::Path, project_id: i64) -> String
     session_with_agent(sock, project_id, AgentKind::Unknown).await
 }
 
-async fn session_with_agent(
-    sock: &std::path::Path,
-    project_id: i64,
-    agent: AgentKind,
-) -> String {
+async fn session_with_agent(sock: &std::path::Path, project_id: i64, agent: AgentKind) -> String {
     let client = Client::new(sock.to_path_buf());
     let session = client
         .create_for_agent(

@@ -6,7 +6,7 @@ import type { TodoCard } from './types.ts';
 const c = (id: number, segment: TodoCard['segment']): TodoCard => ({
   id, text: `t${id}`, state: segment === 'done' ? 'done' : segment === 'paused' ? 'suspended' : 'pending',
   segment, plan_date: null, completed_label: null, category_id: null, category_name: null,
-  assigned_agent: null, has_dispatch: false,
+  assigned_agent: null, has_dispatch: false, created_by: null, updated_by: null,
 });
 
 test('splitSegments groups by segment and keeps relative order', () => {

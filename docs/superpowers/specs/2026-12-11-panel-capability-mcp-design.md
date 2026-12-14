@@ -172,12 +172,14 @@ Browser v2 协议的专有语义（每项目同时只有一条在执行、有界
 | 数据 | 现状 | 外部 agent 写入时 |
 |---|---|---|
 | Memory | 记 `created_by`/`updated_by`（`AgentKind::label()` 或 `"user"`），改动有 `memory_history` 快照 | 项目内没有存活会话时标成 `unknown`；与某存活会话同工作目录时被误归到该会话的 agent |
-| Todo | **不记来源**：`add_todo`/`toggle_todo`/`edit_todo_text` 都不保存是谁改的；`assigned_agent` 只表示指派对象 | 无从区分 |
+| Todo | 记 `created_by`/`updated_by`（`AgentKind::label()`、`"user"` 或 `"external"`；旧数据/未声明为 `NULL`），文字或状态变化时更新 `updated_by`；`assigned_agent` 仍只表示指派对象 | 无从区分 |
 | 编辑历史（`apply_precise_edit`） | 记 `actor`（agent 标签）与 `session_id`；`session_id` 缺失时写空串 | 同 Memory 的归属问题；L1 独立运行时本来就不记（O8） |
 
 **建议（待确认）**
 
 > **P2 已实现（2026-12-12）**：第 1 条（收窄后：只有进程里完全没有会话环境变量才算 `external`，有会话时仍按既有工作目录规则走）、第 2 条；第 3 条（Todo `created_by`）推迟到 P2b。计划见 `docs/superpowers/plans/2026-12-12-panel-capability-mcp-p2-daemon-profile.md`。
+>
+> **P2b 已实现（2026-12-14）**：第 3 条完成，并同时记录 `updated_by`（只在文字或状态变化时写）。`todos` 表追加可空 `created_by`/`updated_by` 列，`TodoInfo` 与写请求只追加字段；MCP 写入方声明 `AgentKind::label()` 或 `"external"`，GUI/群聊转待办声明 `"user"`，未带 `actor` 的写入记 `NULL`。卡片只在创建者或最后修改者是 agent/`external` 时显示来源。计划见 `docs/superpowers/plans/2026-12-14-todo-attribution.md`。
 
 1. 在 `Scope` 里区分"来源渠道"：`integrated`（环境变量里的会话 id 与项目一致）与 `external`（仅靠工作目录推出项目）。`session_in_cwd` 那条"同 cwd 取最新存活会话"的推断仅用于填 agent 种类，不再把外部调用算作该会话本身。
 2. Memory：外部写入的 `updated_by` 标为 `external`（或 `external:<已知 agent>`），不动表结构。

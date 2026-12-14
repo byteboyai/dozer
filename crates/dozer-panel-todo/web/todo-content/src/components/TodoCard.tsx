@@ -5,6 +5,7 @@ import { formatNumber } from '../segments.ts';
 import { isCancel, isInlineCommit } from '../compose.ts';
 import { MAX_TEXT_CHARS } from '../limits.ts';
 import { t } from '../i18n.ts';
+import { attribution } from '../attribution.ts';
 
 export interface CardProps {
   item: Card;
@@ -28,6 +29,12 @@ export interface CardProps {
 
 const rectOf = (e: Event) => (e.currentTarget as HTMLElement).getBoundingClientRect();
 
+function actorLabel(actor: string): string {
+  return actor === 'external'
+    ? t('card.actor_external', 'an outside agent')
+    : actor;
+}
+
 export function TodoCard(p: CardProps) {
   const { item } = p;
   const done = item.state === 'done';
@@ -35,6 +42,12 @@ export function TodoCard(p: CardProps) {
   const dateLabel = done ? item.completed_label ?? '-' : item.plan_date ?? '-';
   const showDetail = item.assigned_agent !== null || item.has_dispatch;
   const showAssign = item.state === 'pending' && !item.has_dispatch;
+  const attr = attribution(item.created_by, item.updated_by);
+  const attrText = attr
+    ? attr.kind === 'edited'
+      ? t('card.edited_by', 'Changed by {actor}', { actor: actorLabel(attr.actor) })
+      : t('card.created_by', 'Added by {actor}', { actor: actorLabel(attr.actor) })
+    : '';
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -65,6 +78,7 @@ export function TodoCard(p: CardProps) {
           <span>{dateLabel}</span>
         </button>
       </div>
+      {attr ? <div class="attribution">{attrText}</div> : null}
       <div class="card-body">
         <button
           type="button"

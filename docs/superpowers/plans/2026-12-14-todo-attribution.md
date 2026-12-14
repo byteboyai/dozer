@@ -1,6 +1,6 @@
 # Todo 记录来源 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** 待办记下"谁建的、谁最后改的",agent 经 MCP 能读到,用户在卡片上看得到 agent 动过哪些条目。
 
@@ -50,7 +50,7 @@
 - Produces(`TodoStore`,`actor: Option<&str>`):
   `add(project_id, text, actor)`、`toggle(id, done, actor)`、`set_status(id, status, actor)`、`edit_text(id, text, actor)`
 
-- [ ] **Step 1: 写失败的测试**(`todo.rs` 的 `mod tests`)
+- [x] **Step 1: 写失败的测试**(`todo.rs` 的 `mod tests`)
 
 ```rust
 #[test]
@@ -93,10 +93,10 @@ fn a_database_from_before_attribution_opens_and_reads_unknown() {
 
 `temp_store()` 用文件里现有测试的建库写法;没有这个辅助函数就照它们的三行写。最后一条按注释写完整。
 
-- [ ] **Step 2: 跑测试确认失败** — `cargo test -p dozerd --lib todo::` → 编译错误(字段/参数不存在)。
-- [ ] **Step 3: 实现** — 两列 `TEXT` 可空;迁移照 `assigned_agent` 那段的 `pragma_table_info` 写法;`add` 把 `actor` 同时写两列;其余三个方法 `SET updated_by = ?`。
-- [ ] **Step 4: 跑测试** — `cargo test -p dozerd --lib todo::` 与 `cargo test -p dozer-core` 全过。本任务里 daemon 的调用点先传 `None`,保证能编译。
-- [ ] **Step 5: Commit** — `feat(todo): record who created and last changed a task`
+- [x] **Step 2: 跑测试确认失败** — `cargo test -p dozerd --lib todo::` → 编译错误(字段/参数不存在)。
+- [x] **Step 3: 实现** — 两列 `TEXT` 可空;迁移照 `assigned_agent` 那段的 `pragma_table_info` 写法;`add` 把 `actor` 同时写两列;其余三个方法 `SET updated_by = ?`。
+- [x] **Step 4: 跑测试** — `cargo test -p dozerd --lib todo::` 与 `cargo test -p dozer-core` 全过。本任务里 daemon 的调用点先传 `None`,保证能编译。
+- [x] **Step 5: Commit** — `feat(todo): record who created and last changed a task`
 
 ### Task 2: 线上请求与写入方
 
@@ -110,7 +110,7 @@ fn a_database_from_before_attribution_opens_and_reads_unknown() {
 - Consumes: Task 1 的存储签名。
 - Produces: `Client::{add_todo_as,toggle_todo_as,edit_todo_text_as,set_todo_status_as}`,各比原方法多最后一个参数 `actor: &str`。
 
-- [ ] **Step 1: 写失败的测试**
+- [x] **Step 1: 写失败的测试**
 
 ```rust
 // protocol.rs
@@ -134,10 +134,10 @@ fn todo_writes_without_an_actor_keep_their_old_wire_shape() {
 
 群聊转待办:在 `crates/dozerd/tests/group_chat_requests.rs` 现有的推送待办用例里追加断言 `todo.created_by.as_deref() == Some("user")`(只有人能触发,见 CLAUDE.md 群聊条款)。
 
-- [ ] **Step 2: 确认失败** — `cargo test -p dozer-core todo_writes` → 编译错误。
-- [ ] **Step 3: 实现** — 四个变体加字段;`Client` 原方法传 `None` 并与 `_as` 版共用一个私有实现;`TodoService for Client` 的四个写方法改调 `_as(..., "user")`;handler 透传 `actor.as_deref()`;群聊 handler 传 `Some("user")`。
-- [ ] **Step 4: 跑测试** — `cargo test -p dozer-core -p dozer-client -p dozerd` 全过。
-- [ ] **Step 5: Commit** — `feat(todo): carry the writer on todo requests`
+- [x] **Step 2: 确认失败** — `cargo test -p dozer-core todo_writes` → 编译错误。
+- [x] **Step 3: 实现** — 四个变体加字段;`Client` 原方法传 `None` 并与 `_as` 版共用一个私有实现;`TodoService for Client` 的四个写方法改调 `_as(..., "user")`;handler 透传 `actor.as_deref()`;群聊 handler 传 `Some("user")`。
+- [x] **Step 4: 跑测试** — `cargo test -p dozer-core -p dozer-client -p dozerd` 全过。
+- [x] **Step 5: Commit** — `feat(todo): carry the writer on todo requests`
 
 ### Task 3: dozer-mcp
 
@@ -149,11 +149,11 @@ fn todo_writes_without_an_actor_keep_their_old_wire_shape() {
 - Consumes: `resolve_project_and_actor()`(已有,Memory 在用)、Task 2 的 `_as` 方法。
 - Produces: 四个工具返回的每条待办带 `created_by`、`updated_by`(未知为 `null`)。
 
-- [ ] **Step 1: 写失败的测试** — `todo_tools.rs`:用现有的会话夹具(Claude)`add_todo`,断言返回与 `list_todos` 里 `created_by == "claude"`;再 `edit_todo_text` 一条由 `client.add_todo_as(.., "user")` 建的,断言 `created_by == "user"`、`updated_by == "claude"`。`daemon_profile.rs`:无会话环境下 `add_todo` → `created_by == "external"`。
-- [ ] **Step 2: 确认失败** — `cargo test -p dozer-mcp --test todo_tools`。
-- [ ] **Step 3: 实现** — 三个写处理器取 `actor` 后调 `_as`;`toggle`/`edit` 仍先 `require_own_todo`。四处 `json!` 用同一个 `fn todo_json(&TodoInfo) -> serde_json::Value`(字段 `id`/`text`/`done`/`created_by`/`updated_by`)。
-- [ ] **Step 4: 跑测试** — `cargo test -p dozer-mcp` 全过,`git status` 里 `tests/fixtures/` 无改动。
-- [ ] **Step 5: Commit** — `feat(mcp): say which agent wrote a todo`
+- [x] **Step 1: 写失败的测试** — `todo_tools.rs`:用现有的会话夹具(Claude)`add_todo`,断言返回与 `list_todos` 里 `created_by == "claude"`;再 `edit_todo_text` 一条由 `client.add_todo_as(.., "user")` 建的,断言 `created_by == "user"`、`updated_by == "claude"`。`daemon_profile.rs`:无会话环境下 `add_todo` → `created_by == "external"`。
+- [x] **Step 2: 确认失败** — `cargo test -p dozer-mcp --test todo_tools`。
+- [x] **Step 3: 实现** — 三个写处理器取 `actor` 后调 `_as`;`toggle`/`edit` 仍先 `require_own_todo`。四处 `json!` 用同一个 `fn todo_json(&TodoInfo) -> serde_json::Value`(字段 `id`/`text`/`done`/`created_by`/`updated_by`)。
+- [x] **Step 4: 跑测试** — `cargo test -p dozer-mcp` 全过,`git status` 里 `tests/fixtures/` 无改动。
+- [x] **Step 5: Commit** — `feat(mcp): say which agent wrote a todo`
 
 ### Task 4: 卡片显示、文档、验收
 
@@ -167,7 +167,7 @@ fn todo_writes_without_an_actor_keep_their_old_wire_shape() {
 - Consumes: `TodoInfo.{created_by,updated_by}`。
 - Produces: `TodoCardVm.{created_by,updated_by}: Option<String>`;`attribution(created: string|null, updated: string|null): { kind: 'created'|'edited', actor: string } | null`。
 
-- [ ] **Step 1: 写失败的测试**(`attribution.test.ts`)
+- [x] **Step 1: 写失败的测试**(`attribution.test.ts`)
 
 ```ts
 test('a person writing shows nothing', () => {
@@ -186,13 +186,23 @@ test('an agent creation stays visible after a person edits it', () => {
 
 `protocol.rs` 加一条:`build_payload` 把两个字段原样带进 `TodoCardVm`。
 
-- [ ] **Step 2: 确认失败** — `npm test`(在 `web/todo-content`)。
-- [ ] **Step 3: 实现** — 卡片在 `card-top` 之后、`showDetail` 区附近显示一行弱色小字,类名 `attribution`。文案键:
+- [x] **Step 2: 确认失败** — `npm test`(在 `web/todo-content`)。
+- [x] **Step 3: 实现** — 卡片在 `card-top` 之后、`showDetail` 区附近显示一行弱色小字,类名 `attribution`。文案键:
   `card.created_by` = `Added by {actor}` / `{actor} 添加`;
   `card.edited_by` = `Changed by {actor}` / `{actor} 修改`;
   `card.actor_external` = `an outside agent` / `外部 agent`(`actor === 'external'` 时代入,其余直接用标签)。
-- [ ] **Step 4: 构建并验证** — `npm ci && npm test && npm run typecheck && npm run build`;提交产物后 `git status` 干净。
-- [ ] **Step 5: 全量门禁** — `cargo test --workspace`、`cargo test -p dozer-app --features cef-browser`、两配置 clippy、`cargo fmt --check`、`scripts/check-{mcp-deps,host-deps,log-scope,i18n,shared-deps}.sh`(shared-deps 带 `--offline`)、`python3 scripts/audit/check_panel_boundary.py`。
-- [ ] **Step 6: 文档** — 用户手册 Todo 工具段说明两个字段与取值;`unreleased.md` 写明:`TodoInfo` 多两个字段(**用结构体字面量构造它的消费方要补 `created_by: None, updated_by: None`,Digger 有两处**)、写请求多可选 `actor`、升级后要重启 `dozerd`;spec §7.6 第 3 条改为已实现。
-- [ ] **Step 7: 真实验收** — 隔离 `HOME` / `DOZER_STATE_DIR` 起应用:GUI 里建一条(无小字);MCP `add_todo` 一条(显示"添加");MCP `edit_todo_text` 改 GUI 那条(显示"修改");重启应用后三者仍在。结果记进本计划。
-- [ ] **Step 8: Commit** — `feat(todo): show which tasks an agent added or changed`
+- [x] **Step 4: 构建并验证** — `npm ci && npm test && npm run typecheck && npm run build`;提交产物后 `git status` 干净。
+- [x] **Step 5: 全量门禁** — `cargo test --workspace`、`cargo test -p dozer-app --features cef-browser`、两配置 clippy、`cargo fmt --check`、`scripts/check-{mcp-deps,host-deps,log-scope,i18n,shared-deps}.sh`(shared-deps 带 `--offline`)、`python3 scripts/audit/check_panel_boundary.py`。
+- [x] **Step 6: 文档** — 用户手册 Todo 工具段说明两个字段与取值;`unreleased.md` 写明:`TodoInfo` 多两个字段(**用结构体字面量构造它的消费方要补 `created_by: None, updated_by: None`,Digger 有两处**)、写请求多可选 `actor`、升级后要重启 `dozerd`;spec §7.6 第 3 条改为已实现。
+- [x] **Step 7: 真实验收** — 隔离 `HOME` / `DOZER_STATE_DIR` 起应用:GUI 里建一条(无小字);MCP `add_todo` 一条(显示"添加");MCP `edit_todo_text` 改 GUI 那条(显示"修改");重启应用后三者仍在。结果记进本计划。
+- [x] **Step 8: Commit** — `feat(todo): show which tasks an agent added or changed`
+
+---
+
+## 验收记录(2026-12-14)
+
+- **自动化门禁全部通过**:`cargo test --workspace`、`cargo test -p dozer-app --features cef-browser`(1272 个)、两种配置的 `cargo clippy --all-targets`、`cargo fmt --all --check`、`scripts/check-{mcp-deps,host-deps,log-scope,i18n}.sh`、`scripts/check-shared-deps.sh --offline`、`python3 scripts/audit/check_panel_boundary.py`。
+- **前端**:`npm test`(63 + 9 个渲染冒烟)、`npm run typecheck`、`npm run build` 全过;`attribution.test.ts` 钉住显示规则,`protocol::payload_carries_attribution_verbatim` 钉住两个字段原样进卡片视图。
+- **真实进程验收**:用隔离的 `HOME`/`DOZER_STATE_DIR` 启动 `target/debug/dozer`(0.5.401)与它拉起的 dozerd,经真实 UDS 协议写入:人建的条目 `created_by/updated_by = user`;外部 agent 建的条目 `= external`;人建的条目被 `claude` 修改后 `created_by = user, updated_by = claude`。杀掉并重新启动应用后,两条归属原样保留,旧库启动时自动补列。
+- **MCP 路径**:`dozer-mcp/tests/todo_tools.rs` 覆盖会话内 `created_by = claude`、人建的条目被 agent 改后两个字段的取值;`daemon_profile.rs` 覆盖无会话 `add_todo` → `external`;群聊转待办追加 `created_by = user` 断言。
+- **未做**:本机终端没有屏幕录制/辅助功能权限,无法截图或驱动 GUI 点击,因此"卡片小字长什么样"没有做人工视觉核对,由 `attribution.test.ts`(三种显示规则)与 `TodoCard` 渲染冒烟覆盖。其余(GUI 写入走 `TodoService` → `actor = "user"`、MCP/外部写入、重启保留)均已用真实进程验证。

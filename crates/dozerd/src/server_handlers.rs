@@ -270,14 +270,12 @@ pub(crate) fn handle(
                 message: format!("新增任务失败: {e}"),
             },
         },
-        Request::ToggleTodo { id, done, actor } => {
-            match todos.toggle(id, done, actor.as_deref()) {
-                Ok(todo) => Reply::Todo { todo },
-                Err(e) => Reply::Error {
-                    message: format!("切换完成态失败: {e}"),
-                },
-            }
-        }
+        Request::ToggleTodo { id, done, actor } => match todos.toggle(id, done, actor.as_deref()) {
+            Ok(todo) => Reply::Todo { todo },
+            Err(e) => Reply::Error {
+                message: format!("切换完成态失败: {e}"),
+            },
+        },
         Request::EditTodoText { id, text, actor } => {
             match todos.edit_text(id, &text, actor.as_deref()) {
                 Ok(todo) => Reply::Todo { todo },

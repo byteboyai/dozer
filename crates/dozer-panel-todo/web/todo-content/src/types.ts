@@ -17,6 +17,10 @@ export interface TodoCard {
   /** AgentKind 的 snake_case 字符串,如 "claude" */
   assigned_agent: string | null;
   has_dispatch: boolean;
+  /** 创建者:"user" / agent 标签 / "external" / null(未知) */
+  created_by: string | null;
+  /** 最后改动文字或状态的人,取值同 created_by */
+  updated_by: string | null;
 }
 
 export interface CategoryRow {

@@ -191,8 +191,12 @@ impl TodoStore {
             "INSERT INTO todos (project_id, text, done, rank, created_ms, created_by, updated_by)
              VALUES (?1, ?2, 0, ?3, ?4, ?5, ?5) RETURNING {TODO_COLUMNS}"
         );
-        conn.query_row(&sql, params![project_id, text, rank, now, actor], row_to_todo)
-            .map_err(Into::into)
+        conn.query_row(
+            &sql,
+            params![project_id, text, rank, now, actor],
+            row_to_todo,
+        )
+        .map_err(Into::into)
     }
 
     /// `done` 从假变真时写 `completed_at_ms = now`,真变假时清空——与现状
@@ -708,20 +712,26 @@ mod tests {
 
         // → 搁置:置 paused、清派发,未完成
         store.set_dispatch_session(t.id, "sess-1").unwrap();
-        let s = store.set_status(t.id, TodoStoredStatus::Suspended, None).unwrap();
+        let s = store
+            .set_status(t.id, TodoStoredStatus::Suspended, None)
+            .unwrap();
         assert!(s.paused);
         assert!(!s.done);
         assert_eq!(s.dispatch_session_id, None);
 
         // → 已完成:完成 + 撤销搁置
-        let done = store.set_status(t.id, TodoStoredStatus::Done, None).unwrap();
+        let done = store
+            .set_status(t.id, TodoStoredStatus::Done, None)
+            .unwrap();
         assert!(done.done);
         assert!(!done.paused);
         assert!(done.completed_at_ms.is_some());
 
         // → 待办:完成/搁置都撤销、摘派发
         store.set_dispatch_session(t.id, "sess-2").unwrap();
-        let todo = store.set_status(t.id, TodoStoredStatus::Todo, None).unwrap();
+        let todo = store
+            .set_status(t.id, TodoStoredStatus::Todo, None)
+            .unwrap();
         assert!(!todo.done);
         assert!(!todo.paused);
         assert_eq!(todo.dispatch_session_id, None);
@@ -738,7 +748,9 @@ mod tests {
     fn toggle_done_clears_paused_and_back_keeps_it_as_last_set() {
         let (_dir, store) = store();
         let t = store.add(1, "任务", None).unwrap();
-        store.set_status(t.id, TodoStoredStatus::Suspended, None).unwrap();
+        store
+            .set_status(t.id, TodoStoredStatus::Suspended, None)
+            .unwrap();
         let done = store.toggle(t.id, true, None).unwrap();
         assert!(done.done);
         assert!(!done.paused, "已完成时不应残留搁置");
@@ -766,9 +778,7 @@ mod tests {
         );
         let t = store.toggle(id, true, Some("codex")).unwrap();
         assert_eq!(t.updated_by.as_deref(), Some("codex"));
-        let t = store
-            .set_status(id, TodoStoredStatus::Todo, None)
-            .unwrap();
+        let t = store.set_status(id, TodoStoredStatus::Todo, None).unwrap();
         assert_eq!(
             t.updated_by, None,
             "unknown writer must not keep the previous name"
