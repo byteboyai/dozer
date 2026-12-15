@@ -3,6 +3,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use byteui::interaction::tab_bar::TabBarEvent;
+
 use crate::capabilities::PreviewCapabilities;
 use crate::host_ipc::HostEvent;
 use crate::*;
@@ -14,8 +16,6 @@ fn ctx<'a>(caps: &'a PreviewCapabilities, root: Option<&'a Path>) -> UpdateCtx<'
         project_root: root,
         caps,
         locale: "en",
-        tab_bar_avail_px: 600.0,
-        tab_display_width: &|t: &str| t.len() as f32 * 8.0 + 30.0,
         active_webview_pool_id: None,
         behavior: PanelBehavior {
             persist_tabs: true,
@@ -581,23 +581,15 @@ fn update_never_panics_on_messages_for_missing_tab_ids() {
 }
 
 #[test]
-fn closing_a_tab_resets_tab_first_and_reports_old_len() {
+fn closing_a_tab_pushes_context_immediately() {
     let dir = tempfile::tempdir().unwrap();
     let a = file(dir.path(), "a.md", "a");
     let caps = PreviewCapabilities::all();
     let c = ctx(&caps, None);
     let mut st = PreviewPanelState::default();
     open(&mut st, &c, &a);
-    st.tab_first = 3;
     let fx = update(&mut st, Message::CloseTab(1), &c);
-    assert_eq!(st.tab_first, 0);
-    assert!(fx.iter().any(|e| matches!(
-        e,
-        Effect::TabClosed {
-            index: 1,
-            old_len: 2
-        }
-    )));
+    assert_eq!(st.pane.tabs().len(), 1);
     assert!(
         fx.iter()
             .any(|e| matches!(e, Effect::ContextChanged { immediate: true }))
@@ -892,10 +884,9 @@ fn run_effect_notifications_are_noops() {
         Effect::AllowFile(PathBuf::from("/x")),
         Effect::PathOpened(PathBuf::from("/x")),
         Effect::ContextChanged { immediate: true },
-        Effect::TabSelected { index: 1 },
-        Effect::TabClosed {
-            index: 1,
-            old_len: 2,
+        Effect::TabDragging(true),
+        Effect::TabContextMenu {
+            path: PathBuf::from("/x"),
         },
     ] {
         run_effect(
@@ -1202,8 +1193,6 @@ fn save_finished_then_close_reports_the_real_index_and_resets_tab_first() {
     let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
     let _ = update(&mut st, Message::CloseTab(idx), &c);
     assert!(st.pane.has_pending_close(id));
-    st.tab_first = 3;
-    let old_len = st.pane.tabs().len();
     let fx = update(
         &mut st,
         Message::SaveFinished {
@@ -1214,15 +1203,6 @@ fn save_finished_then_close_reports_the_real_index_and_resets_tab_first() {
         &c,
     );
     assert!(st.pane.tabs().iter().all(|t| t.id != id), "保存回执后关掉");
-    assert_eq!(st.tab_first, 0, "关页签后 tab_first 归零");
-    let closed = fx
-        .iter()
-        .find_map(|e| match e {
-            Effect::TabClosed { index, old_len } => Some((*index, *old_len)),
-            _ => None,
-        })
-        .expect("应报 TabClosed");
-    assert_eq!(closed, (idx, old_len), "TabClosed 不能是 0/0 哑值");
     assert!(
         fx.iter()
             .any(|e| matches!(e, Effect::PersistTabs { project_id: 7, .. })),
@@ -1425,7 +1405,7 @@ fn stale_save_receipt_does_not_close_a_tab_with_newer_edits() {
         "新编辑应推进 web_revision"
     );
 
-    let fx = update(
+    let _ = update(
         &mut st,
         Message::SaveFinished {
             tab_id: id,
@@ -1437,10 +1417,6 @@ fn stale_save_receipt_does_not_close_a_tab_with_newer_edits() {
     assert!(
         st.pane.tabs().iter().any(|t| t.id == id),
         "过期回执不能关掉带新编辑的页签"
-    );
-    assert!(
-        !fx.iter().any(|e| matches!(e, Effect::TabClosed { .. })),
-        "不能报 TabClosed"
     );
     assert!(
         st.pane.has_pending_close(id),
@@ -1458,7 +1434,7 @@ fn stale_save_receipt_does_not_close_a_tab_with_newer_edits() {
         &c,
     );
     assert!(st.pane.tabs().iter().all(|t| t.id != id), "追平后关掉");
-    assert!(fx.iter().any(|e| matches!(e, Effect::TabClosed { .. })));
+    assert!(fx.iter().any(|e| matches!(e, Effect::PersistTabs { .. })));
 }
 
 #[test]
@@ -1592,7 +1568,7 @@ fn save_and_close_closes_even_when_the_tab_is_read_only() {
         "只读页签也必须关掉"
     );
     assert!(!st.pane.has_pending_close(id));
-    assert!(fx.iter().any(|e| matches!(e, Effect::TabClosed { .. })));
+    assert!(fx.iter().any(|e| matches!(e, Effect::PersistTabs { .. })));
 }
 
 #[test]
@@ -3020,4 +2996,139 @@ fn removing_the_open_file_raises_one_notice() {
         notices[0].text.key.as_deref(),
         Some("preview.file_removed_notice")
     );
+}
+
+// —— 页签栏事件 ——
+
+fn key(project: i64, tab: usize) -> TabKey {
+    TabKey {
+        project,
+        panel: ViewerPanel::Files,
+        tab,
+    }
+}
+
+/// 一个 Blank 加 `names` 个文件页签,返回状态与文件页签 id。
+fn state_with_files(
+    c: &UpdateCtx<'_>,
+    dir: &Path,
+    names: &[&str],
+) -> (PreviewPanelState, Vec<usize>) {
+    let mut st = PreviewPanelState::default();
+    let ids = names
+        .iter()
+        .map(|name| open(&mut st, c, &file(dir, name, "x")).0)
+        .collect();
+    (st, ids)
+}
+
+fn tab_ids(st: &PreviewPanelState) -> Vec<usize> {
+    st.pane.tabs().iter().map(|t| t.id).collect()
+}
+
+fn send(st: &mut PreviewPanelState, c: &UpdateCtx<'_>, event: TabBarEvent<TabKey>) -> Vec<Effect> {
+    update(st, Message::TabBar(event), c)
+}
+
+#[test]
+fn tab_bar_close_for_another_project_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let (mut st, ids) = state_with_files(&c, dir.path(), &["a.md"]);
+    let before = tab_ids(&st);
+    let fx = send(&mut st, &c, TabBarEvent::Close(key(8, ids[0])));
+    assert_eq!(tab_ids(&st), before);
+    assert!(fx.is_empty());
+}
+
+#[test]
+fn tab_bar_event_for_a_gone_tab_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let (mut st, _) = state_with_files(&c, dir.path(), &["a.md", "b.md"]);
+    let (before, active) = (tab_ids(&st), st.pane.active_idx());
+    for event in [
+        TabBarEvent::Select(key(7, 999)),
+        TabBarEvent::Close(key(7, 999)),
+        TabBarEvent::Move {
+            id: key(7, 999),
+            to: 1,
+        },
+    ] {
+        assert!(send(&mut st, &c, event).is_empty());
+    }
+    assert_eq!(tab_ids(&st), before);
+    assert_eq!(st.pane.active_idx(), active);
+}
+
+#[test]
+fn tab_bar_select_and_close_resolve_the_tab_by_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let (mut st, ids) = state_with_files(&c, dir.path(), &["a.md", "b.md"]);
+    send(&mut st, &c, TabBarEvent::Select(key(7, ids[0])));
+    assert_eq!(st.pane.active_idx(), 1);
+    send(&mut st, &c, TabBarEvent::Close(key(7, ids[1])));
+    assert!(!tab_ids(&st).contains(&ids[1]));
+}
+
+#[test]
+fn tab_bar_close_on_the_lone_blank_tab_only_selects_it() {
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let mut st = PreviewPanelState::default();
+    let blank = st.pane.tabs()[0].id;
+    send(&mut st, &c, TabBarEvent::Close(key(7, blank)));
+    assert_eq!(tab_ids(&st), vec![blank]);
+}
+
+#[test]
+fn tab_bar_move_reorders_and_persists() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let (mut st, ids) = state_with_files(&c, dir.path(), &["a.md", "b.md", "c.md"]);
+    let blank = st.pane.tabs()[0].id;
+    let fx = send(
+        &mut st,
+        &c,
+        TabBarEvent::Move {
+            id: key(7, ids[2]),
+            to: 2,
+        },
+    );
+    assert_eq!(tab_ids(&st), vec![blank, ids[0], ids[2], ids[1]]);
+    assert!(fx.iter().any(|e| matches!(e, Effect::PersistTabs { .. })));
+}
+
+#[test]
+fn tab_bar_context_menu_skips_the_blank_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let (mut st, ids) = state_with_files(&c, dir.path(), &["a.md"]);
+    let blank = st.pane.tabs()[0].id;
+    assert!(send(&mut st, &c, TabBarEvent::ContextMenu(key(7, blank))).is_empty());
+    let fx = send(&mut st, &c, TabBarEvent::ContextMenu(key(7, ids[0])));
+    assert!(matches!(
+        fx.as_slice(),
+        [Effect::TabContextMenu { path }] if path.ends_with("a.md")
+    ));
+}
+
+#[test]
+fn tab_bar_drag_events_become_effects() {
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let mut st = PreviewPanelState::default();
+    for (event, on) in [
+        (TabBarEvent::DragStart, true),
+        (TabBarEvent::DragEnd, false),
+    ] {
+        let fx = send(&mut st, &c, event);
+        assert!(matches!(fx.as_slice(), [Effect::TabDragging(v)] if *v == on));
+    }
 }

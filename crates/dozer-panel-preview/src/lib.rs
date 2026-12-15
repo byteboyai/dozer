@@ -82,7 +82,7 @@ pub fn default_client_capabilities() -> dozer_preview_core::capabilities::Client
 
 pub use display::{PaneStyle, PanelDisplay, PreviewHover};
 pub use effects::{Effect, run_effect};
-pub use message::Message;
+pub use message::{Message, TabKey};
 pub use panel::PreviewPanelState;
 pub use update::{PanelBehavior, UpdateCtx, load_preview_tab, restore_tabs, update};
 pub use view::ViewCtx;

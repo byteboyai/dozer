@@ -145,7 +145,6 @@ pub fn save_finished(
     }
     // 「保存后关闭」:只有**当前内容**落盘成功后才真正移除 tab。
     if state.pane.take_pending_close(tab_id) {
-        let old_len = state.pane.tabs().len();
         let idx = state
             .pane
             .tabs()
@@ -153,11 +152,6 @@ pub fn save_finished(
             .position(|t| t.id == tab_id)
             .unwrap_or(0);
         state.pane.close(idx);
-        state.tab_first = 0;
-        fx.push(Effect::TabClosed {
-            index: idx,
-            old_len,
-        });
     }
     if ctx.behavior.persist_tabs
         && let Some(project_id) = ctx.project_id
@@ -674,10 +668,8 @@ fn close_pending_tab(
     if !pane.take_pending_close(tab_id) {
         return;
     }
-    let old_len = pane.tabs().len();
     let idx = pane.tabs().iter().position(|t| t.id == tab_id).unwrap_or(0);
     pane.close(idx);
-    state.tab_first = 0;
     if ctx.behavior.persist_tabs
         && let Some(project_id) = ctx.project_id
     {
@@ -686,10 +678,6 @@ fn close_pending_tab(
             state: pane.persisted_snapshot(),
         });
     }
-    fx.push(Effect::TabClosed {
-        index: idx,
-        old_len,
-    });
     fx.push(Effect::ContextChanged { immediate: true });
 }
 

@@ -11,19 +11,16 @@ use iced_widget::core::text::{IntoFragment, LineHeight, Wrapping};
 use iced_widget::core::{Border, Length, Padding};
 use iced_widget::{Text, button, column, container, row};
 
-use crate::display::{
-    Element, OverflowEntry, OverflowMenuArgs, PanelDisplay, PreviewHover, TabArgs,
-};
+use crate::display::{Element, OverflowEntry, OverflowMenuArgs, PanelDisplay, PreviewHover};
 use crate::view_model::{
-    blank_info_model, conflict_bar_model, fallback_model, preview_tab_label,
-    tab_close_selects_instead, toolbar_model,
+    blank_info_model, conflict_bar_model, fallback_model, preview_tab_label, toolbar_model,
 };
 use crate::{
     LoadObservation, Message, PANEL_OWNER, PREVIEW_CONFLICT_BAR_HEIGHT, PREVIEW_FIND_BAR_HEIGHT,
-    PreviewLoadState, PreviewPane, PreviewTab, TabKind, ViewerPanel,
+    PreviewLoadState, PreviewPane, PreviewTab, TabKey, TabKind, ViewerPanel,
 };
 use byteui::interaction::icons;
-use byteui::interaction::tab_strip::tab_window;
+use byteui::interaction::tab_bar::{Tab, TabBar};
 
 /// 视图要的、与产品无关的上下文。
 pub struct ViewCtx<'a> {
@@ -728,6 +725,29 @@ pub fn overflow_menu<'b: 'a, 'a, M: Clone + 'static>(
     }))
 }
 
+/// 页签栏要画的内容:(身份, 标题) 与当前选中项。
+pub(crate) fn tab_strip_model(
+    preview: &PreviewPane,
+    project: Option<&ProjectInfo>,
+    panel: ViewerPanel,
+    locale: &str,
+) -> (Vec<(TabKey, String)>, Option<TabKey>) {
+    let project_id = project.map(|p| p.id).unwrap_or_default();
+    let key = |tab: &PreviewTab| TabKey {
+        project: project_id,
+        panel,
+        tab: tab.id,
+    };
+    let tabs = preview
+        .tabs()
+        .iter()
+        // 就地可写的 tab 有未保存改动:标题后缀 ` *`。
+        .map(|tab| (key(tab), preview_tab_label(project, tab, locale)))
+        .collect();
+    let active = preview.tabs().get(preview.active_idx()).map(key);
+    (tabs, active)
+}
+
 /// 预览 pane 的共同渲染(Files 预览与 Project 面板右配对复用同一套页签条 / 兜底页 / 条)。
 ///
 /// **空白页 tab(`TabKind::Blank`)的标题显示项目根目录 basename**(见 `preview_tab_label`);
@@ -735,7 +755,6 @@ pub fn overflow_menu<'b: 'a, 'a, M: Clone + 'static>(
 #[allow(clippy::too_many_arguments)] // 面板/滚动窗口/错误/locale 宿主 + 视图上下文 + 两栏几何,异质参数。
 pub fn pane<'b: 'a, 'p: 'a, 'a, M: Clone + 'static>(
     preview: &'p PreviewPane,
-    tab_first: usize,
     error: Option<&'a LocalizedText>,
     panel: ViewerPanel,
     host: &'a impl PanelDisplay<M>,
@@ -746,59 +765,21 @@ pub fn pane<'b: 'a, 'p: 'a, 'a, M: Clone + 'static>(
     let locale = host.locale();
     let region = host.pane_style();
 
-    let widths: Vec<f32> = preview
-        .tabs()
-        .iter()
-        .map(|tab| {
-            host.tab_display_width(&crate::view_model::preview_tab_title(
-                ctx.project,
-                tab,
-                locale,
-            ))
+    let (models, active) = tab_strip_model(preview, ctx.project, panel, locale);
+    let tabs: Vec<Tab<'a, TabKey, M>> = models
+        .into_iter()
+        .map(|(id, title)| Tab {
+            id,
+            title,
+            prefix: None,
+            suffix: None,
+            closable: true,
         })
         .collect();
-    let window = tab_window(&widths, 4.0, host.tab_bar_avail_px(panel), tab_first);
-
-    let items: Vec<Element<'a, M>> = preview
-        .tabs()
-        .iter()
-        .enumerate()
-        .filter(|(idx, _)| (window.first..window.visible_end).contains(idx))
-        .map(|(idx, tab)| {
-            let active = idx == preview.active_idx();
-            let item = PreviewHover::TabItem(idx);
-            let close = PreviewHover::TabClose(idx);
-            // 就地可写的 tab 有未保存改动:标题后缀 ` *`。宽度预算仍按不带星的标题估。
-            let display_title = preview_tab_label(ctx.project, tab, locale);
-            // 页签右键菜单:仅对真实文件 tab(排除 index 0 的 `Blank` 占位)生效。
-            let tab_path = match &tab.kind {
-                TabKind::File(p) => Some(p.clone()),
-                _ => None,
-            };
-            let select_msg = host.wrap(panel, Message::SelectTab(idx));
-            let tab_el = host.panel_tab(TabArgs {
-                title: display_title,
-                active,
-                hover_t: host.hover_progress(panel, item),
-                close_hover_t: host.hover_progress(panel, close),
-                on_select: select_msg.clone(),
-                // Blank 占位 tab 的 ×:有兄弟 tab 时是真关;单独存在时是 select(等价 no-op,但点击 ×
-                // 不会有「列表瞬空再补」的视觉跳动)。文件 tab 一律真关。
-                on_close: if tab_close_selects_instead(tab, preview.tabs().len()) {
-                    select_msg
-                } else {
-                    host.wrap(panel, Message::CloseTab(idx))
-                },
-                show_tooltip: host.hover_tooltip_ready(panel, item),
-                title_hover: Box::new(hover_fn(host, panel, item)),
-                close_hover: Box::new(hover_fn(host, panel, close)),
-            });
-            host.tab_gestures(panel, idx, tab_el, tab_path)
-        })
-        .collect();
-    // tab 列表进 clip 容器占 Fill,裁掉右侧溢出;V 按钮钉在裁剪区外、tab 组最左侧。
-    let tabs_row = row(items).spacing(4);
-    let clipped = container(tabs_row).width(Length::Fill).clip(true);
+    let tab_strip = TabBar::new(tabs, active, move |event| {
+        host.wrap(panel, Message::TabBar(event))
+    })
+    .drag_epoch(host.tab_drag_epoch());
     // 三个模式切换按钮出现与否、当前态都由 `toolbar_model` 决定(纯函数,有测试)。
     let toolbar = toolbar_model(preview);
     let render_mode_button = toolbar.render_mode.map(|b| {
@@ -837,7 +818,7 @@ pub fn pane<'b: 'a, 'p: 'a, 'a, M: Clone + 'static>(
     if let Some(btn) = overflow_button {
         tab_bar_row = tab_bar_row.push(btn);
     }
-    tab_bar_row = tab_bar_row.push(clipped);
+    tab_bar_row = tab_bar_row.push(tab_strip);
     if let Some(btn) = render_mode_button {
         tab_bar_row = tab_bar_row.push(btn);
     }

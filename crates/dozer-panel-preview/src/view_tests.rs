@@ -1,12 +1,11 @@
 //! 视图测试:用一个记录型的假 `PanelDisplay` 搭 Element,断言「画了哪些部件 / 发了哪些消息」。
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 
 use iced_widget::core::{Border, Color, Length, Padding};
 
 use crate::display::{
-    ActionButtonStyle, Element, OverflowMenuArgs, PaneStyle, PanelDisplay, PreviewHover, TabArgs,
+    ActionButtonStyle, Element, OverflowMenuArgs, PaneStyle, PanelDisplay, PreviewHover,
 };
 use crate::view::{self, ViewCtx};
 use crate::*;
@@ -20,7 +19,6 @@ struct Host {
     render_mode_buttons: RefCell<usize>,
     tabular_buttons: RefCell<usize>,
     json_buttons: RefCell<usize>,
-    tabs: RefCell<Vec<(String, bool)>>,
 }
 
 fn blank<'a>() -> Element<'a, M> {
@@ -58,27 +56,11 @@ impl PanelDisplay<M> for Host {
     fn hover_message(&self, panel: ViewerPanel, hover: PreviewHover, hovered: bool) -> M {
         format!("hover:{panel:?}:{hover:?}:{hovered}")
     }
-    fn tab_bar_avail_px(&self, _: ViewerPanel) -> f32 {
-        400.0
-    }
-    fn tab_display_width(&self, title: &str) -> f32 {
-        title.len() as f32 * 8.0 + 30.0
-    }
     fn tab_divider<'a>(&self) -> Element<'a, M> {
         blank()
     }
-    fn panel_tab<'a>(&self, args: TabArgs<'a, M>) -> Element<'a, M> {
-        self.tabs.borrow_mut().push((args.title, args.active));
-        blank()
-    }
-    fn tab_gestures<'a>(
-        &self,
-        _: ViewerPanel,
-        _: usize,
-        tab: Element<'a, M>,
-        _: Option<PathBuf>,
-    ) -> Element<'a, M> {
-        tab
+    fn tab_drag_epoch(&self) -> u64 {
+        0
     }
     fn overflow_button<'a>(
         &self,
@@ -145,7 +127,6 @@ fn build_pane(host: &Host, state: &PreviewPanelState, width: Length) {
     let ctx = ViewCtx { project: None };
     let _ = view::pane(
         &state.pane,
-        state.tab_first,
         state.error.as_ref(),
         ViewerPanel::Files,
         host,
@@ -172,8 +153,10 @@ fn pane_builds_for_zero_one_and_fifty_tabs_without_panicking() {
         let host = Host::default();
         let st = state_with(n, dir.path());
         build_pane(&host, &st, Length::Fill);
-        // 占位 Blank + n 个文件;窗口只画装得下的那部分,但至少画出激活项所在的窗口。
-        assert!(!host.tabs.borrow().is_empty());
+        // 占位 Blank + n 个文件,页签栏拿到完整列表(窗口裁剪在控件里)。
+        let (tabs, active) = view::tab_strip_model(&st.pane, None, ViewerPanel::Files, "en");
+        assert_eq!(tabs.len(), n + 1);
+        assert!(active.is_some());
     }
 }
 
@@ -181,8 +164,7 @@ fn pane_builds_for_zero_one_and_fifty_tabs_without_panicking() {
 fn degenerate_states_build_without_panicking() {
     let dir = tempfile::tempdir().unwrap();
     let host = Host::default();
-    let mut st = state_with(3, dir.path());
-    st.tab_first = 9_999; // 越界
+    let st = state_with(3, dir.path());
     build_pane(&host, &st, Length::Fixed(0.0)); // 窄到 0
     let mut st = state_with(1, dir.path());
     st.pane.tabs_mut()[1].title = String::new(); // 空标题
@@ -201,34 +183,26 @@ fn degenerate_states_build_without_panicking() {
 #[test]
 fn tab_titles_mark_the_active_tab_and_dirty_tabs_get_a_star() {
     let dir = tempfile::tempdir().unwrap();
-    let host = Host::default();
     let mut st = state_with(2, dir.path());
     st.pane.tabs_mut()[1].dirty = true;
-    build_pane(&host, &st, Length::Fill);
-    let tabs = host.tabs.borrow();
-    assert!(tabs.iter().any(|(t, _)| t == "f0.md *"));
-    assert_eq!(
-        tabs.iter().filter(|(_, a)| *a).count(),
-        1,
-        "恰好一个激活页签"
-    );
-}
-
-#[test]
-fn close_buttons_send_close_for_the_right_index_and_blank_alone_only_selects() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = Host::default();
-    let st = state_with(2, dir.path());
-    build_pane(&host, &st, Length::Fill);
-    let log = host.wrapped.borrow();
-    assert!(log.iter().any(|m| m == "Files:CloseTab(1)"));
-    assert!(log.iter().any(|m| m == "Files:CloseTab(2)"));
-    drop(log);
-    let host = Host::default();
-    build_pane(&host, &PreviewPanelState::default(), Length::Fill);
+    let project = dozer_model::ProjectInfo {
+        id: 7,
+        path: "/p".into(),
+        name: "p".into(),
+        last_active_ms: 0,
+        created_ms: 0,
+        updated_ms: 0,
+    };
+    let (tabs, active) =
+        view::tab_strip_model(&st.pane, Some(&project), ViewerPanel::Project, "en");
+    assert!(tabs.iter().any(|(_, title)| title == "f0.md *"));
     assert!(
-        !host.wrapped.borrow().iter().any(|m| m.contains("CloseTab")),
-        "单独的 Blank 占位页签 × 只选中"
+        tabs.iter()
+            .all(|(k, _)| k.project == 7 && k.panel == ViewerPanel::Project)
+    );
+    assert_eq!(
+        active.map(|k| k.tab),
+        Some(st.pane.tabs()[st.pane.active_idx()].id)
     );
 }
 

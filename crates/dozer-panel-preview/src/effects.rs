@@ -125,14 +125,11 @@ pub enum Effect {
     ContextChanged {
         immediate: bool,
     },
-    /// 页签被选中(产品据此武装拖拽换位)。
-    TabSelected {
-        index: usize,
-    },
-    /// 页签被关闭(产品据此清理悬停记录)。
-    TabClosed {
-        index: usize,
-        old_len: usize,
+    /// 页签拖拽开始 / 结束(产品据此停放原生网页视图)。
+    TabDragging(bool),
+    /// 文件页签上按了右键(产品弹自己的菜单)。
+    TabContextMenu {
+        path: PathBuf,
     },
     /// 预览内选区右键:坐标是 webview 本地坐标,产品自己换算窗口坐标并弹菜单
     /// (Dozer 有「复制 / 发送给 Agent」,Digger 第一批忽略)。
@@ -448,8 +445,8 @@ pub fn run_effect(
         Effect::AllowFile(_)
         | Effect::PathOpened(_)
         | Effect::ContextChanged { .. }
-        | Effect::TabSelected { .. }
-        | Effect::TabClosed { .. }
+        | Effect::TabDragging(_)
+        | Effect::TabContextMenu { .. }
         | Effect::SelectionContextMenu { .. } => {}
     }
 }
