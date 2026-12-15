@@ -369,7 +369,7 @@ pub struct App {
     /// 互斥(一次左键拖拽只能是一件事)。
     pub(crate) tab_drag: Option<TabDrag>,
     /// 预览页签栏(控件自管拖拽)报告的"正在拖"。
-    pub(crate) preview_tab_dragging: bool,
+    pub(crate) tab_bar_dragging: bool,
     /// 在别处收到松手时递增,预览页签栏据此结束拖拽。
     pub(crate) tab_drag_epoch: u64,
     /// 正在进行的图标栏面板拖拽(同栏重排/跨栏移动);`None` 表示未在拖拽。
@@ -922,7 +922,7 @@ impl App {
             dragging: None,
             dragging_row: None,
             tab_drag: None,
-            preview_tab_dragging: false,
+            tab_bar_dragging: false,
             tab_drag_epoch: 0,
             rail_drag: None,
             files: files::AppState::default(),
@@ -2466,26 +2466,6 @@ impl App {
                     !matches!(k, HoverId::ProjectTabItem(_) | HoverId::ProjectTabClose(_))
                 });
             }
-            TabGroup::Terminal => {
-                if from == to {
-                    return;
-                }
-                {
-                    let Some(ws) = self.active_workspace_mut() else {
-                        return;
-                    };
-                    if to >= ws.tabs.len() {
-                        return;
-                    }
-                    ws.reorder_term_tab(from, to);
-                }
-                self.tab_drag = Some(TabDrag {
-                    group,
-                    source: to,
-                    press_pos: drag.press_pos,
-                });
-                self.rekey_hover_range(HoverId::TermTabItem, HoverId::TermTabClose, from, to);
-            }
             TabGroup::Browser => {
                 if from == to {
                     return;
@@ -2506,73 +2486,6 @@ impl App {
                 });
             }
         }
-    }
-
-    /// 给 `from..=to` 区间的 index-keyed hover 键整体顺移一位,使其跟上拖拽换位
-    /// 后的条目位置:`Item(i)` 与 `Close(i)` 两种键都必须跟着槽位移。`item_f`/
-    /// `close_f` 是构造 `HoverId` 的两个构造器(终端/预览各自的 `Item`/`Close`
-    /// 变体)。键在拖拽期间通常无动画在跑(拖走即离开),把它们重排到正确槽位
-    /// 即可,不追求平滑。
-    pub(crate) fn rekey_hover_range(
-        &mut self,
-        item_f: fn(usize) -> HoverId,
-        close_f: fn(usize) -> HoverId,
-        from: usize,
-        to: usize,
-    ) {
-        let lo = from.min(to);
-        let hi = from.max(to);
-        // 取旧槽上每个键的当前动画值,再按换位后的新槽写回。
-        let mut remap = Vec::new();
-        for i in lo..=hi {
-            for f in [item_f, close_f] {
-                if let Some(h) = self.hover_anims.remove(&f(i)) {
-                    let new_i = if i == from {
-                        to
-                    } else if from < to {
-                        // 向右拖:中间 from+1..=to 全左移一位。
-                        i - 1
-                    } else {
-                        // 向左拖:中间 to..from 全右移一位。
-                        i + 1
-                    };
-                    remap.push((f(new_i), h));
-                }
-            }
-        }
-        for (id, h) in remap {
-            self.hover_anims.insert(id, h);
-        }
-    }
-
-    /// tab 被**关闭**(而非拖拽换位)后,清理 index-keyed hover 记录:
-    /// `hover_anims`/`hover_tooltip_starts` 两张表各调一次
-    /// [`shift_index_keys_after_close`]。不做这一步会重现 2026-09 用户反馈
-    /// ("tab 组 hover 效果鼠标移开后常卡住,多见于最右侧 tab")——被关掉那个
-    /// 下标的 `MouseArea` 随 tab 一起从树上消失,不会再收到 `on_exit`,若它
-    /// 当时正被悬停,`hover_anims` 里的目标值(1.0)就孤儿般留在原下标上；
-    /// 之后新开的 tab 一旦追加到末尾、编号恰好落在这个被空出的旧下标上
-    /// (最常见的情形——新 tab 总是排在当前最大下标),渲染时按新 tab 的下标
-    /// 查 `hover_progress` 就会直接读到这个从未真正悬停过的陈旧值,外观上
-    /// 就是"最右侧新 tab 一出现就带着高亮/关闭按钮"。`rekey_hover_range`
-    /// (上面)解的是拖拽换位场景,这个解的是关闭场景,两者都基于同一套
-    /// "index-keyed 键必须跟着下标语义走"的问题,但语义不同——拖拽是整体
-    /// 顺移,关闭是"丢弃一个、其后全部左移一位",不能共用同一个函数。
-    pub(crate) fn dehover_after_tab_close(
-        &mut self,
-        item_f: fn(usize) -> HoverId,
-        close_f: fn(usize) -> HoverId,
-        closed_idx: usize,
-        old_len: usize,
-    ) {
-        shift_index_keys_after_close(&mut self.hover_anims, item_f, close_f, closed_idx, old_len);
-        shift_index_keys_after_close(
-            &mut self.hover_tooltip_starts,
-            item_f,
-            close_f,
-            closed_idx,
-            old_len,
-        );
     }
 
     /// 当前激活 tab 的选区文本（⌘C 复制用）。
@@ -3574,8 +3487,8 @@ impl App {
     }
 
     /// 预览页签栏是否正在拖(main.rs 松手兜底用)。
-    pub fn preview_tab_dragging(&self) -> bool {
-        self.preview_tab_dragging
+    pub fn tab_bar_dragging(&self) -> bool {
+        self.tab_bar_dragging
     }
 
     /// 当前正在拖拽的页签(main.rs 拖拽追踪用,调用方同 `dragging_divider`)。
@@ -3801,7 +3714,7 @@ impl App {
     /// 在任何情况下都不会残留。
     pub(crate) fn end_tab_drag(&mut self) {
         self.tab_drag_epoch = self.tab_drag_epoch.wrapping_add(1);
-        self.preview_tab_dragging = false;
+        self.tab_bar_dragging = false;
         if let Some(drag) = self.tab_drag.take()
             && drag.group == TabGroup::Project
         {
@@ -4128,36 +4041,6 @@ impl App {
         let x = x0 + (col + preedit_cols) as f32 * cell_w;
         let y = y0 + (row as f32 + 1.0) * line_h; // 光标格底部,候选窗落其下方
         (x, y, line_h)
-    }
-
-    /// 终端 tab 栏当前**实际渲染宽度**(逻辑像素),同
-    /// `preview_tab_bar_avail_px` 的理由——`terminal.rs::tab_bar` 与
-    /// `App::select_tab_no_drag`/`Workspace::on_tab_attached` 此前都用
-    /// `byteui::theme::geometry::tab_bar_avail_px()` 那个跟真实面板宽度
-    /// 无关的静态估算常量,同一类反馈(2026-09-16:文件预览已用
-    /// `preview_tab_bar_avail_px` 修过,终端 tab 栏这条漏了,新建会话一旦
-    /// 超过静态估算能塞下的个数就总有一个排不进可见窗口)。复用给
-    /// PTY 网格换算用的 `terminal_pane_pixel_size`——那正是这块 pane
-    /// 去掉左右 `theme::region::terminal_pane().padding` 之后的内容宽,
-    /// `tab_bar` 是这块内容里的第一个元素,天然同宽。终端目前只在
-    /// `PanelKind::Agent` 挂在右栏时才有实际渲染尺寸可言(见
-    /// `terminal_pane_pixel_size` 的同一假设),不在右栏/右栏收起时退回
-    /// 静态估算。
-    pub(crate) fn terminal_tab_bar_avail_px(&self) -> f32 {
-        /// 两颗按钮(V 溢出/收起列表)的命中区宽度粗估,同
-        /// `preview_tab_bar_avail_px` 里 `CHROME_BUTTON_PX` 的取法;`tab_row`
-        /// 的 `.spacing(4)` 在这两颗按钮与 tab 组之间各占一份(见
-        /// `terminal.rs::tab_bar`:`row![overflow_button?, clipped, list_collapse_button]`,
-        /// 比预览版少一颗"预览·代码切换",按钮数/间隙数各减一)。
-        const CHROME_BUTTON_PX: f32 = 32.0;
-        const CHROME_RESERVE_PX: f32 = CHROME_BUTTON_PX * 2.0 + 4.0 * 2.0;
-        let state = self.shell_state();
-        if state.right_collapsed || state.right_view != PanelKind::Agent {
-            return byteui::theme::geometry::tab_bar_avail_px();
-        }
-        let (pane_w, _pane_h) =
-            terminal_pane_pixel_size(self.window_size.0, self.window_size.1, &state);
-        (pane_w - CHROME_RESERVE_PX).max(0.0)
     }
 
     /// 当前应存在的"文件/项目预览"webview 清单(main.rs 差集同步用),
@@ -4630,7 +4513,7 @@ impl App {
         // 页签拖拽进行中也停放网页(规则与理由见 `browser_pages_hidden`)。
         let app_modal_open = browser_pages_hidden(
             self.text_input_menu.is_some(),
-            self.tab_drag.is_some() || self.preview_tab_dragging,
+            self.tab_drag.is_some() || self.tab_bar_dragging,
         );
         // 首页右栏恒为全局浏览器(`home_browser`),与 `left_view` 无关——
         // 进首页就让它成为浏览器 webview 池的唯一来源,否则默认 URL 的 tab
@@ -4724,31 +4607,6 @@ impl App {
     }
 }
 
-/// [`App::dehover_after_tab_close`] 的纯函数内核:把 `map`(`hover_anims`或
-/// `hover_tooltip_starts`)里 `closed_idx` 自己的两个键整个丢弃(那个 tab
-/// 已经不存在,不该有任何残留),再把 `(closed_idx, old_len)` 区间里剩余的
-/// 键各自左移一位,跟上其余 tab 关闭后的新下标。拆成不依赖 `App`/`HashMap`
-/// 具体值类型的独立函数,是为了绕开"`App` 没有测试用构造器"的既有限制
-/// (同 `rekey_hover_range` 一直没有直接单测的缺口)——这份核心逻辑本身可以
-/// 拿一个裸 `HashMap` 直接单测。
-pub(crate) fn shift_index_keys_after_close<V>(
-    map: &mut std::collections::HashMap<HoverId, V>,
-    item_f: fn(usize) -> HoverId,
-    close_f: fn(usize) -> HoverId,
-    closed_idx: usize,
-    old_len: usize,
-) {
-    map.remove(&item_f(closed_idx));
-    map.remove(&close_f(closed_idx));
-    for i in (closed_idx + 1)..old_len {
-        for f in [item_f, close_f] {
-            if let Some(v) = map.remove(&f(i)) {
-                map.insert(f(i - 1), v);
-            }
-        }
-    }
-}
-
 /// 浏览器网页此刻要不要藏起来:iced 浮层(输入框右键菜单)会被原生子视图盖住;页签拖拽进行中也要藏——
 /// 原生子视图收不到、也不转发鼠标松开,拖进网页区松手会让拖拽永远结束不了,而不可信网页里没有脚本替它上报 `mouseup`。
 pub(crate) fn browser_pages_hidden(text_input_menu_open: bool, tab_drag_active: bool) -> bool {
@@ -4779,68 +4637,6 @@ mod tests {
     use dozer_core::protocol::ProjectInfo;
     use std::collections::HashMap;
     use std::sync::Arc;
-
-    /// 光标没动(或只在阈值内小幅抖动)不算越过阈值——普通单击场景,同
-    /// 2026-09 用户反馈的根因防回归测试:被关掉的 tab 若正被悬停,它自己的
-    /// 两个键(标题 + 关闭按钮)必须整个消失,不能挪去任何位置——否则会被
-    /// 将来复用同一下标的新 tab 意外继承("从未真正悬停过却带着高亮")。
-    #[test]
-    fn shift_index_keys_after_close_drops_the_closed_tabs_own_hover_entirely() {
-        let mut map: HashMap<HoverId, f32> = HashMap::new();
-        map.insert(HoverId::tab_item(PanelKind::Files, 1), 1.0);
-        map.insert(HoverId::tab_close(PanelKind::Files, 1), 1.0);
-        shift_index_keys_after_close(
-            &mut map,
-            |i| HoverId::tab_item(PanelKind::Files, i as u64),
-            |i| HoverId::tab_close(PanelKind::Files, i as u64),
-            1,
-            2,
-        );
-        assert!(map.is_empty());
-    }
-
-    /// 关掉下标 1、原本 3 个 tab:下标 0 的键原样不动,下标 2 的键(其后
-    /// 唯一剩下的)左移到下标 1——跟上剩余 tab 关闭后的新下标语义。
-    #[test]
-    fn shift_index_keys_after_close_shifts_higher_indices_down_by_one() {
-        let mut map: HashMap<HoverId, f32> = HashMap::new();
-        map.insert(HoverId::tab_item(PanelKind::Files, 0), 0.4);
-        map.insert(HoverId::tab_item(PanelKind::Files, 2), 1.0);
-        map.insert(HoverId::tab_close(PanelKind::Files, 2), 1.0);
-        shift_index_keys_after_close(
-            &mut map,
-            |i| HoverId::tab_item(PanelKind::Files, i as u64),
-            |i| HoverId::tab_close(PanelKind::Files, i as u64),
-            1,
-            3,
-        );
-        assert_eq!(map.get(&HoverId::tab_item(PanelKind::Files, 0)), Some(&0.4));
-        assert_eq!(map.get(&HoverId::tab_item(PanelKind::Files, 1)), Some(&1.0));
-        assert_eq!(
-            map.get(&HoverId::tab_close(PanelKind::Files, 1)),
-            Some(&1.0)
-        );
-        assert!(!map.contains_key(&HoverId::tab_item(PanelKind::Files, 2)));
-        assert!(!map.contains_key(&HoverId::tab_close(PanelKind::Files, 2)));
-    }
-
-    /// 关掉最右侧(最后一个)tab 时,`(closed_idx+1)..old_len` 是空区间,
-    /// 除了丢弃它自己的键之外不该动其它任何键——防止越界或误伤前面的键。
-    #[test]
-    fn shift_index_keys_after_close_noop_for_indices_before_closed_when_closing_the_last_tab() {
-        let mut map: HashMap<HoverId, f32> = HashMap::new();
-        map.insert(HoverId::tab_item(PanelKind::Files, 0), 0.7);
-        map.insert(HoverId::tab_item(PanelKind::Files, 1), 1.0);
-        shift_index_keys_after_close(
-            &mut map,
-            |i| HoverId::tab_item(PanelKind::Files, i as u64),
-            |i| HoverId::tab_close(PanelKind::Files, i as u64),
-            1,
-            2,
-        );
-        assert_eq!(map.get(&HoverId::tab_item(PanelKind::Files, 0)), Some(&0.7));
-        assert!(!map.contains_key(&HoverId::tab_item(PanelKind::Files, 1)));
-    }
 
     /// `tree_drag_past_threshold` 同款三条用例(同 `tab_drag_past_threshold`
     /// 的对应测试)——2026-09 用户实测反馈"点一下目录就报'不能把目录移到

@@ -14,8 +14,6 @@ pub type El<'a, M> = Element<'a, M, Theme, iced_renderer::Renderer>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AgentHover {
     PickerToggle,
-    TabItem(usize),
-    TabClose(usize),
     TabOverflow,
     OverflowRow(usize),
 }
@@ -32,17 +30,6 @@ pub struct PaneStyle {
 pub enum AgentPane {
     List,
     Terminal,
-}
-
-/// 单个页签的展示参数。
-pub struct TabArgs<M> {
-    pub title: String,
-    pub active: bool,
-    pub dot: Color,
-    pub item: AgentHover,
-    pub close: AgentHover,
-    pub on_select: M,
-    pub on_close: M,
 }
 
 /// 溢出下拉一行。
@@ -69,7 +56,6 @@ pub trait PanelDisplay<'a, M: Clone + 'a> {
     fn list_collapse_button(&self, tooltip_collapse: String, tooltip_expand: String) -> El<'a, M>;
     fn tab_divider(&self) -> El<'a, M>;
 
-    fn panel_tab(&self, args: TabArgs<M>) -> El<'a, M>;
     fn overflow_button(&self, tab_count: usize, on_press: M) -> Option<El<'a, M>>;
     fn overflow_menu(
         &self,
@@ -79,7 +65,6 @@ pub trait PanelDisplay<'a, M: Clone + 'a> {
         on_close: fn(usize) -> Message,
         on_dismiss: Message,
     ) -> El<'a, M>;
-    fn drag_surface(&self, content: El<'a, M>, index: usize) -> El<'a, M>;
 
     fn term_style(&self) -> &'a TermStyle;
     fn terminal_focused(&self) -> bool;
@@ -87,7 +72,13 @@ pub trait PanelDisplay<'a, M: Clone + 'a> {
     fn term_event(&self, event: TermEvent) -> M;
     /// 不含捕获的事件映射函数指针(终端 canvas 需要 `'static` 映射)。
     fn term_event_fn(&self) -> fn(TermEvent) -> M;
-    fn tab_bar_avail_px(&self) -> f32;
+    /// 页签栏里页签身份的范围(项目 id):各项目的 `tab_id` 都从 0 起,不带范围
+    /// 切项目时控件里的悬停/滚动状态会串。
+    fn tab_scope(&self) -> u64;
+    /// 宿主在别处(如原生视图上)收到松手时递增,页签栏据此结束拖拽。
+    fn tab_drag_epoch(&self) -> u64;
+    /// 把面板消息包成产品消息的 `'static` 函数(页签栏回调要脱离 `&self`)。
+    fn wrap_fn(&self) -> Box<dyn Fn(Message) -> M>;
 }
 
 /// 终端条里由产品塞入的两块(「发送到 Agent」上下文条与展开面板)。

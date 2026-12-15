@@ -176,12 +176,6 @@ pub enum HoverId {
     /// 某个项目页签的标题文字,按项目 id 区分(同 `ProjectTabClose` 的考量):
     /// 未选中态 hover 时标题从 DIM 平滑过渡到 GOLD(见 `project_tab_item`)。
     ProjectTabItem(i64),
-    /// 终端面板某个会话 tab 的标题文字,按会话序号区分——未选中态 hover 时
-    /// 标题从 DIM 平滑过渡到 GOLD(见 `panel_tab`)。
-    TermTabItem(usize),
-    /// 终端面板某个会话 tab 的关闭按钮(×),按会话序号区分——hover 时颜色从
-    /// DIM 平滑过渡到 GOLD(见 `panel_tab`)。
-    TermTabClose(usize),
     /// 顶栏 Dozer Home 品牌页签的标题文字(图标 + "Dozer"):未选中态 hover 时
     /// 从 DIM 平滑过渡到 GOLD,选中态恒为 GOLD——与 `ProjectTabItem` 同一手法
     /// (见 `dozer_home_tab`)。

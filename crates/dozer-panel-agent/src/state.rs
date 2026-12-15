@@ -24,8 +24,6 @@ pub struct AgentPanelState {
     /// 发起新建会话(create+attach)期间的转发任务句柄暂存区,
     /// `Attached` 到达时取出、装进新建的 `SessionTab`。
     pub pending: HashMap<usize, tokio::task::JoinHandle<()>>,
-    /// 终端 tab 栏当前最左可见 tab 序号。
-    pub term_tab_first: usize,
     /// 终端 tab 栏溢出下拉的悬浮锚点。
     pub term_tab_overflow_anchor: Option<(f32, f32)>,
     pub agent_picker_open: bool,
@@ -52,7 +50,6 @@ impl AgentPanelState {
             active: 0,
             next_tab_id: 0,
             pending: HashMap::new(),
-            term_tab_first: 0,
             term_tab_overflow_anchor: None,
             agent_picker_open: false,
             pending_close_tab: None,

@@ -577,7 +577,7 @@ impl Runner {
                 state: ElementState::Released,
                 button: winit::event::MouseButton::Left,
                 ..
-            } if app.dragging_tab().is_some() || app.preview_tab_dragging() => {
+            } if app.dragging_tab().is_some() || app.tab_bar_dragging() => {
                 app.update(Message::TabDragEnd);
                 window.request_redraw();
             }

@@ -7,10 +7,8 @@ use crate::launch::{
     PickerLaunch, attached_agent, picker_launch_command, should_answer_dynamic_color,
 };
 use crate::state::AgentPanelState;
-use crate::tabs::{
-    SessionTab, TabBackend, exited_marker, send_to_tab, should_summarize_on_close,
-    tab_display_width, tab_title,
-};
+use crate::tabs::{SessionTab, TabBackend, exited_marker, send_to_tab, should_summarize_on_close};
+use byteui::interaction::tab_bar::TabBarEvent;
 use dozer_model::{AgentKind, AgentState, ProjectInfo, SessionEvent, SessionInfo};
 use dozer_panel_host::NoticeLevel;
 use dozer_panel_term::model::TerminalModel;
@@ -19,9 +17,19 @@ use dozer_services::{SessionService, SessionSpec};
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
+/// 页签栏里一个页签的稳定身份。`scope` 区分项目(各项目的 `tab_id` 都从 0 起,
+/// 切项目时控件状态不能串)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TabKey {
+    pub scope: u64,
+    pub tab_id: usize,
+}
+
 /// 面板自有消息。
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
+    /// 页签栏(byteui `TabBar`)的交互。
+    TabBar(TabBarEvent<TabKey>),
     Stream {
         tab_id: usize,
         owner: u64,
@@ -119,7 +127,6 @@ pub struct UpdateCtx<'a> {
     pub handle: &'a tokio::runtime::Handle,
     pub cols: u16,
     pub rows: u16,
-    pub term_tab_bar_avail_px: f32,
     pub caps: AgentCapabilities,
     pub hooks: &'a Arc<dyn HookInstaller>,
     /// 退出前必须等待的任务(kill/总结)。Dozer 传 `ShellIo::track_exit_critical`。
@@ -325,7 +332,6 @@ pub fn update(
         Message::SelectTab(idx) | Message::SelectTabNoDrag(idx) => {
             if idx < state.tabs.len() {
                 state.active = idx;
-                state.term_tab_first = reveal_tab(state, idx, ctx.term_tab_bar_avail_px);
                 state.term_tab_overflow_anchor = None;
             }
         }
@@ -399,7 +405,6 @@ pub fn update(
             tab.ingest_osc(&snapshot);
             state.tabs.push(tab);
             state.active = state.tabs.len() - 1;
-            state.term_tab_first = reveal_tab(state, state.active, ctx.term_tab_bar_avail_px);
             state.term_tab_overflow_anchor = None;
         }
         Message::OverflowToggle { at } => {
@@ -411,6 +416,31 @@ pub fn update(
         }
         Message::OverflowDismiss => state.term_tab_overflow_anchor = None,
         Message::Hover(_, _) => {}
+        Message::TabBar(event) => {
+            let index_of = |key: &TabKey, state: &AgentPanelState| {
+                state.tabs.iter().position(|t| t.tab_id == key.tab_id)
+            };
+            match event {
+                TabBarEvent::Select(key) => {
+                    if let Some(idx) = index_of(&key, state) {
+                        update(state, Message::SelectTab(idx), ctx, emit);
+                    }
+                }
+                TabBarEvent::Close(key) => {
+                    if let Some(idx) = index_of(&key, state) {
+                        update(state, Message::CloseTab(idx), ctx, emit);
+                    }
+                }
+                TabBarEvent::Move { id, to } => {
+                    if let Some(from) = index_of(&id, state) {
+                        reorder_term_tab(state, from, to);
+                    }
+                }
+                TabBarEvent::DragStart => state.host_events.push(AgentHostEvent::TabDragging(true)),
+                TabBarEvent::DragEnd => state.host_events.push(AgentHostEvent::TabDragging(false)),
+                TabBarEvent::ContextMenu(_) => {}
+            }
+        }
         Message::CardRefreshed {
             tab_id,
             llm_model,
@@ -433,21 +463,6 @@ pub fn update(
                 .push_keyed(NoticeLevel::Error, failure_text(key, &error), key);
         }
     }
-}
-
-fn reveal_tab(state: &AgentPanelState, target: usize, avail_px: f32) -> usize {
-    let widths: Vec<f32> = state
-        .tabs
-        .iter()
-        .map(|t| tab_display_width(&tab_title(t.agent, t.cwd.as_deref(), &t.info.name)))
-        .collect();
-    byteui::interaction::tab_strip::tab_window_reveal(
-        &widths,
-        4.0,
-        avail_px,
-        state.term_tab_first,
-        target,
-    )
 }
 
 /// 把页签 `from` 挪到 `to`,并让 `active` 仍指向同一个会话。越界或 `from == to`
@@ -513,7 +528,6 @@ pub fn close_tab(state: &mut AgentPanelState, ctx: &UpdateCtx<'_>, idx: usize) {
     } else if idx < state.active {
         state.active -= 1;
     }
-    state.term_tab_first = 0;
 }
 
 pub fn ensure_project_terminal(
@@ -1089,7 +1103,6 @@ mod tests {
                 handle,
                 cols: 40,
                 rows: 8,
-                term_tab_bar_avail_px: 400.0,
                 caps: AgentCapabilities::all(),
                 hooks: &self.hooks_dyn,
                 track_exit_critical: tracked,
@@ -1304,19 +1317,80 @@ mod tests {
         assert_eq!(state.active, 0);
     }
 
+    fn key(tab_id: usize) -> TabKey {
+        TabKey { scope: 7, tab_id }
+    }
+
     #[tokio::test]
-    async fn closing_resets_term_tab_first() {
+    async fn tab_bar_events_resolve_the_tab_by_id() {
         let h = Harness::new();
         let svc = h.svc();
         let handle = tokio::runtime::Handle::current();
         let ctx = h.ctx(&svc, &handle, &|_| {});
         let mut state = AgentPanelState::new();
-        for id in 0..3 {
+        for id in [10, 20, 30] {
             state.tabs.push(make_tab(&handle, id, AgentKind::Claude));
         }
-        state.term_tab_first = 2;
-        update(&mut state, Message::CloseTab(0), &ctx, |_| {});
-        assert_eq!(state.term_tab_first, 0);
+        update(
+            &mut state,
+            Message::TabBar(TabBarEvent::Select(key(20))),
+            &ctx,
+            |_| {},
+        );
+        assert_eq!(state.active, 1);
+        // 页签已不存在(异步关掉了):忽略,不误选别的页签。
+        update(
+            &mut state,
+            Message::TabBar(TabBarEvent::Select(key(99))),
+            &ctx,
+            |_| {},
+        );
+        assert_eq!(state.active, 1);
+        update(
+            &mut state,
+            Message::TabBar(TabBarEvent::Move { id: key(30), to: 0 }),
+            &ctx,
+            |_| {},
+        );
+        let ids: Vec<usize> = state.tabs.iter().map(|t| t.tab_id).collect();
+        assert_eq!(ids, vec![30, 10, 20]);
+        assert_eq!(state.tabs[state.active].tab_id, 20, "选中的仍是同一个会话");
+        update(
+            &mut state,
+            Message::TabBar(TabBarEvent::Close(key(10))),
+            &ctx,
+            |_| {},
+        );
+        let ids: Vec<usize> = state.tabs.iter().map(|t| t.tab_id).collect();
+        assert_eq!(ids, vec![30, 20]);
+    }
+
+    #[tokio::test]
+    async fn tab_bar_drag_events_reach_the_host() {
+        let h = Harness::new();
+        let svc = h.svc();
+        let handle = tokio::runtime::Handle::current();
+        let ctx = h.ctx(&svc, &handle, &|_| {});
+        let mut state = AgentPanelState::new();
+        update(
+            &mut state,
+            Message::TabBar(TabBarEvent::DragStart),
+            &ctx,
+            |_| {},
+        );
+        update(
+            &mut state,
+            Message::TabBar(TabBarEvent::DragEnd),
+            &ctx,
+            |_| {},
+        );
+        assert_eq!(
+            state.take_host_events(),
+            vec![
+                AgentHostEvent::TabDragging(true),
+                AgentHostEvent::TabDragging(false)
+            ]
+        );
     }
 
     #[tokio::test]
@@ -1688,33 +1762,6 @@ mod tests {
             Some(TabOut::Resize { cols: 0, rows: 0 }) => {}
             other => panic!("unexpected {other:?}"),
         }
-    }
-
-    #[tokio::test]
-    async fn new_tab_is_scrolled_into_view_when_the_tab_bar_overflows() {
-        let h = Harness::new();
-        let svc = h.svc();
-        let handle = tokio::runtime::Handle::current();
-        let mut ctx = h.ctx(&svc, &handle, &|_| {});
-        ctx.term_tab_bar_avail_px = 120.0;
-        let mut state = AgentPanelState::new();
-        for id in 0..8 {
-            state.tabs.push(make_tab(&handle, id, AgentKind::Claude));
-        }
-        state.pending.insert(9, handle.spawn(async {}));
-        update(
-            &mut state,
-            Message::Attached {
-                tab_id: 9,
-                info: info("new", AgentKind::Claude, AgentState::Idle),
-                snapshot: Vec::new(),
-                picked_agent: None,
-            },
-            &ctx,
-            |_| {},
-        );
-        assert_eq!(state.active, state.tabs.len() - 1);
-        assert!(state.term_tab_first > 0, "新 tab 应滚入可见窗口");
     }
 
     #[tokio::test]

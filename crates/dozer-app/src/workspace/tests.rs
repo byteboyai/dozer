@@ -1345,7 +1345,6 @@ fn session_stream_golden() {
         },
         snapshot,
         picked_agent: Some(AgentKind::Claude),
-        term_tab_bar_avail_px: 400.0,
     });
 
     // 20 个乱序大小的分块(含 SGR、清行、光标移动、CJK/emoji/组合符、

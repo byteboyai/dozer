@@ -25,6 +25,9 @@ pub enum AgentHostEvent {
     SessionExited {
         tab_id: usize,
     },
+    /// 页签栏拖拽开始/结束:产品据此在拖拽期间隐藏会盖住页签栏的原生视图、
+    /// 并在别处松手时结束拖拽。
+    TabDragging(bool),
 }
 
 /// 产品能力开关(本期只需要这两项;其余在 S6c-2 随视图加入)。

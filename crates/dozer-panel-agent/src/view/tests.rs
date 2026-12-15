@@ -28,7 +28,6 @@ struct FakeDisplay {
     style: &'static TermStyle,
     wrapped: RefCell<Vec<Message>>,
     overflow_calls: RefCell<Vec<usize>>,
-    panel_titles: RefCell<Vec<String>>,
 }
 
 impl FakeDisplay {
@@ -41,7 +40,6 @@ impl FakeDisplay {
             })),
             wrapped: RefCell::new(Vec::new()),
             overflow_calls: RefCell::new(Vec::new()),
-            panel_titles: RefCell::new(Vec::new()),
         }
     }
 }
@@ -84,10 +82,6 @@ impl<'a> PanelDisplay<'a, Message> for FakeDisplay {
     fn tab_divider(&self) -> El<'a, Message> {
         container(text("|")).into()
     }
-    fn panel_tab(&self, args: TabArgs<Message>) -> El<'a, Message> {
-        self.panel_titles.borrow_mut().push(args.title.clone());
-        text(args.title).into()
-    }
     fn overflow_button(&self, tab_count: usize, _on_press: Message) -> Option<El<'a, Message>> {
         self.overflow_calls.borrow_mut().push(tab_count);
         (tab_count > 0).then(|| text("V").into())
@@ -101,9 +95,6 @@ impl<'a> PanelDisplay<'a, Message> for FakeDisplay {
         _on_dismiss: Message,
     ) -> El<'a, Message> {
         text(format!("menu:{}", entries.len())).into()
-    }
-    fn drag_surface(&self, content: El<'a, Message>, _index: usize) -> El<'a, Message> {
-        content
     }
     fn term_style(&self) -> &'a TermStyle {
         self.style
@@ -120,8 +111,14 @@ impl<'a> PanelDisplay<'a, Message> for FakeDisplay {
     fn term_event_fn(&self) -> fn(TermEvent) -> Message {
         |_| Message::Input(Vec::new())
     }
-    fn tab_bar_avail_px(&self) -> f32 {
-        180.0
+    fn tab_scope(&self) -> u64 {
+        1
+    }
+    fn tab_drag_epoch(&self) -> u64 {
+        0
+    }
+    fn wrap_fn(&self) -> Box<dyn Fn(Message) -> Message> {
+        Box::new(|message| message)
     }
 }
 
@@ -220,14 +217,6 @@ async fn tab_bar_hides_the_overflow_button_for_zero_tabs_and_shows_it_for_one() 
     assert_eq!(calls.as_slice(), &[0, 1]);
 }
 
-#[test]
-fn tab_window_uses_the_hosts_available_width_and_term_tab_first() {
-    let widths = vec![60.0, 60.0, 60.0, 60.0, 60.0];
-    let w = byteui::interaction::tab_strip::tab_window(&widths, 4.0, 130.0, 2);
-    assert!(w.first >= 1 && w.first <= 2, "first={}", w.first);
-    assert!(w.visible_end > w.first);
-}
-
 #[tokio::test]
 async fn degenerate_states_build_without_panicking() {
     let host = FakeDisplay::new();
@@ -252,7 +241,6 @@ async fn degenerate_states_build_without_panicking() {
 
     state.tabs.push(make_tab(0, AgentKind::Claude, ""));
     state.active = 9;
-    state.term_tab_first = 9;
     state.term_tab_overflow_anchor = Some((1.0, 2.0));
     let _ = list::agent_list(&state, &host, &ctx, Length::Fill, Border::default());
     let _ = terminal::terminal_pane(

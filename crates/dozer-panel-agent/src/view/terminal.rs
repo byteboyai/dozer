@@ -1,14 +1,13 @@
 //! 终端条:页签栏、终端网格、溢出菜单与空态(S6c-2,从 `dozer-app` 的
 //! `term/terminal.rs` 搬入;Dozer 专属的上下文条经 [`TerminalSlots`] 注入)。
 
-use crate::display::{
-    AgentHover, AgentPane, El, OverflowEntry, PanelDisplay, TabArgs, TerminalSlots,
-};
+use crate::display::{AgentHover, AgentPane, El, OverflowEntry, PanelDisplay, TerminalSlots};
 use crate::i18n;
 use crate::state::AgentPanelState;
 use crate::style::{agent_state_label, dot_color};
-use crate::tabs::{tab_display_width, tab_title};
-use crate::update::Message;
+use crate::tabs::tab_title;
+use crate::update::{Message, TabKey};
+use byteui::interaction::tab_bar::{Tab, TabBar};
 use iced_widget::core::{Border, Element, Length, Padding};
 use iced_widget::{MouseArea, space};
 use iced_widget::{Theme, column, container, row, text};
@@ -115,39 +114,26 @@ fn tab_bar<'a, M: Clone + 'static>(
     state: &'a AgentPanelState,
     host: &impl PanelDisplay<'a, M>,
 ) -> El<'a, M> {
-    let widths: Vec<f32> = state
+    let scope = host.tab_scope();
+    let key = |tab_id: usize| TabKey { scope, tab_id };
+    let tabs: Vec<Tab<'a, TabKey, M>> = state
         .tabs
         .iter()
-        .map(|t| tab_display_width(&tab_title(t.agent, t.cwd.as_deref(), &t.info.name)))
-        .collect();
-    let window = byteui::interaction::tab_strip::tab_window(
-        &widths,
-        4.0,
-        host.tab_bar_avail_px(),
-        state.term_tab_first,
-    );
-    let items: Vec<El<'a, M>> = state
-        .tabs
-        .iter()
-        .enumerate()
-        .filter(|(idx, _)| (window.first..window.visible_end).contains(idx))
-        .map(|(idx, tab)| {
-            let title = tab_title(tab.agent, tab.cwd.as_deref(), &tab.info.name);
-            let content = host.panel_tab(TabArgs {
-                title,
-                active: idx == state.active,
-                dot: dot_color(tab.agent_state, tab.alive),
-                item: AgentHover::TabItem(idx),
-                close: AgentHover::TabClose(idx),
-                on_select: host.wrap(Message::SelectTab(idx)),
-                on_close: host.wrap(Message::CloseTab(idx)),
-            });
-            host.drag_surface(content, idx)
+        .map(|tab| Tab {
+            id: key(tab.tab_id),
+            title: tab_title(tab.agent, tab.cwd.as_deref(), &tab.info.name),
+            prefix: Some(byteui::feedback::status::dot(dot_color(
+                tab.agent_state,
+                tab.alive,
+            ))),
+            suffix: None,
+            closable: true,
         })
         .collect();
-
-    let tabs_row = row(items).spacing(4);
-    let clipped = container(tabs_row).width(Length::Fill).clip(true);
+    let active = state.tabs.get(state.active).map(|tab| key(tab.tab_id));
+    let wrap = host.wrap_fn();
+    let clipped = TabBar::new(tabs, active, move |event| wrap(Message::TabBar(event)))
+        .drag_epoch(host.tab_drag_epoch());
     let overflow = host.overflow_button(
         state.tabs.len(),
         host.wrap(Message::OverflowToggle { at: None }),

@@ -336,7 +336,6 @@ impl App {
             // 按所属项目路由(用户可能已切走);其余交互投当前聚焦项目。
             Message::Search(msg) => self.update_search_ui(msg),
             Message::TabAttached(project_id, tab_id, info, snapshot, picked_agent) => {
-                let term_tab_bar_avail_px = self.terminal_tab_bar_avail_px();
                 self.with_project(project_id, move |ws, io| {
                     ws.on_tab_attached(TabAttachedArgs {
                         cols: io.cols,
@@ -345,7 +344,6 @@ impl App {
                         info,
                         snapshot,
                         picked_agent,
-                        term_tab_bar_avail_px,
                     })
                 });
             }
@@ -2452,7 +2450,7 @@ impl App {
         for effect in effects {
             match effect {
                 // 页签拖拽进行中要停放原生网页。
-                Effect::TabDragging(dragging) => self.preview_tab_dragging = dragging,
+                Effect::TabDragging(dragging) => self.tab_bar_dragging = dragging,
                 // 文件页签右键:弹文件面板那份页签菜单。
                 Effect::TabContextMenu { path } => {
                     self.update(Message::Files(
@@ -2640,12 +2638,6 @@ impl App {
         }
         // 其他平台:iced 浮层,锚点取光标(库视图拿不到按钮位置,`at: None` 会退回 `(0, 0)`)。
         let msg = with_overflow_cursor(msg, self.last_cursor);
-        let avail_px = self.terminal_tab_bar_avail_px();
-        // 按下页签栏里的页签＝选中＋准备被拖走;卡片列表用 `SelectTabNoDrag`,不武装。
-        let pressed_tab = match &msg {
-            dozer_panel_agent::update::Message::SelectTab(idx) => Some(*idx),
-            _ => None,
-        };
         let mut notices = Vec::new();
         let mut requests = Vec::new();
         let mut host_events = Vec::new();
@@ -2662,7 +2654,6 @@ impl App {
                 handle: &io.handle,
                 cols: io.cols,
                 rows: io.rows,
-                term_tab_bar_avail_px: avail_px,
                 caps: dozer_panel_agent::adapter::AgentCapabilities::all(),
                 hooks: &hooks,
                 track_exit_critical: &|task| io.track_exit_critical(task),
@@ -2676,17 +2667,6 @@ impl App {
             requests = ws.agent.take_requests();
             host_events = ws.agent.take_host_events();
         });
-        if let Some(idx) = pressed_tab
-            && self
-                .active_workspace()
-                .is_some_and(|ws| idx < ws.tabs.len())
-        {
-            self.tab_drag = Some(TabDrag {
-                group: TabGroup::Terminal,
-                source: idx,
-                press_pos: self.last_cursor,
-            });
-        }
         for n in notices {
             let level = match n.level {
                 dozer_panel_host::NoticeLevel::Info => toast::Level::Info,
@@ -2712,8 +2692,14 @@ impl App {
             }
         }
         for ev in host_events {
-            if let dozer_panel_agent::adapter::AgentHostEvent::TurnEnded { tab_id } = ev {
-                self.agent_turn_ended(project_id, tab_id);
+            match ev {
+                dozer_panel_agent::adapter::AgentHostEvent::TurnEnded { tab_id } => {
+                    self.agent_turn_ended(project_id, tab_id);
+                }
+                dozer_panel_agent::adapter::AgentHostEvent::TabDragging(dragging) => {
+                    self.tab_bar_dragging = dragging;
+                }
+                _ => {}
             }
         }
     }
@@ -3394,7 +3380,7 @@ mod agent_overflow_anchor_tests {
             .find("fn agent_panel_message(")
             .expect("找不到 agent_panel_message");
         let rest = &source[start..];
-        let end = rest.find("let avail_px").expect("找不到原生分支结尾");
+        let end = rest.find("let mut notices").expect("找不到原生分支结尾");
         let branch = &rest[..end];
         assert!(branch.contains("menu_show"), "应有原生菜单分支");
         assert!(branch.contains("SelectTabNoDrag"));
