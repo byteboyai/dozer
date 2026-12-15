@@ -5,6 +5,36 @@
 
 use super::*;
 
+/// 页签栏交互对宿主的效果。
+pub(super) enum TabAction<M> {
+    /// 转成一条已有的消息。
+    Send(M),
+    /// 拖拽开始/结束(隐藏网页、别处松手收尾要用)。
+    Dragging(bool),
+    Ignore,
+}
+
+/// SSH 页签栏事件 → 动作:选中/关闭按页签 ID 转成已有消息(空白占位页签的 × 只是选中它);
+/// SSH 页签不支持拖拽换位,`Move` 忽略。
+pub(super) fn ssh_tab_action(
+    event: byteui::interaction::tab_bar::TabBarEvent<ssh::SshTabKey>,
+) -> TabAction<ssh::Message> {
+    use byteui::interaction::tab_bar::TabBarEvent;
+    match event {
+        TabBarEvent::Select(key) => TabAction::Send(match key.tab {
+            Some((host_id, kind)) => ssh::Message::SelectSshTab(host_id, kind),
+            None => ssh::Message::SelectBlankTab,
+        }),
+        TabBarEvent::Close(key) => TabAction::Send(match key.tab {
+            Some((host_id, kind)) => ssh::Message::CloseSshTab(host_id, kind),
+            None => ssh::Message::SelectBlankTab,
+        }),
+        TabBarEvent::DragStart => TabAction::Dragging(true),
+        TabBarEvent::DragEnd => TabAction::Dragging(false),
+        TabBarEvent::Move { .. } | TabBarEvent::ContextMenu(_) => TabAction::Ignore,
+    }
+}
+
 impl App {
     pub(super) fn update_ssh_ui(&mut self, msg: ssh::Message) {
         match msg {
@@ -74,84 +104,26 @@ impl App {
                 });
             }
             ssh::Message::SelectSshTab(host_id, kind) => {
-                // 占位 tab 的宽度必须与视图里实际渲染的本地化标题一致。
-                let blank =
-                    crate::i18n::host_text("ssh.blank_tab", "Blank", self.locale.active_locale());
                 self.with_focused_project(|ws, _io| {
                     ws.select_ssh_tab(host_id, kind);
-                    let mut widths: Vec<f32> = vec![tab_display_width(&blank)];
-                    widths.extend(ws.ssh_tabs.iter().map(|t| {
-                        tab_display_width(&tab_title(t.agent, t.cwd.as_deref(), &t.info.name))
-                    }));
-                    widths.extend(ws.sftp_tabs.keys().map(|host_id| {
-                        tab_display_width(
-                            &ws.ssh
-                                .hosts()
-                                .iter()
-                                .find(|h| &h.id == host_id)
-                                .map(|h| h.name.clone())
-                                .unwrap_or_else(|| host_id.clone()),
-                        )
-                    }));
-                    let target = match &ws.ssh_active {
-                        None => 0,
-                        Some((active_host, ssh::SshTabKind::Terminal)) => ws
-                            .ssh_tabs
-                            .iter()
-                            .position(|t| {
-                                t.info.id.strip_prefix("ssh:") == Some(active_host.as_str())
-                            })
-                            .map(|i| i + 1)
-                            .unwrap_or(0),
-                        Some((active_host, ssh::SshTabKind::Sftp)) => ws
-                            .sftp_tabs
-                            .keys()
-                            .position(|h| h == active_host)
-                            .map(|i| i + 1 + ws.ssh_tabs.len())
-                            .unwrap_or(0),
-                    };
-                    ws.ssh_tab_first = byteui::interaction::tab_strip::tab_window_reveal(
-                        &widths,
-                        4.0,
-                        byteui::theme::geometry::tab_bar_avail_px(),
-                        ws.ssh_tab_first,
-                        target,
-                    );
                     ws.ssh_tab_overflow_anchor = None;
                 });
             }
             // 点固定的"空白"占位 tab:它不对应 `ssh_tabs`/`sftp_tabs` 里
             // 任何一条记录,选中态就是 `ssh_active == None`。
             ssh::Message::SelectBlankTab => {
-                // 占位 tab 的宽度必须与视图里实际渲染的本地化标题一致。
-                let blank =
-                    crate::i18n::host_text("ssh.blank_tab", "Blank", self.locale.active_locale());
                 self.with_focused_project(|ws, _io| {
                     ws.ssh_active = None;
-                    let mut widths: Vec<f32> = vec![tab_display_width(&blank)];
-                    widths.extend(ws.ssh_tabs.iter().map(|t| {
-                        tab_display_width(&tab_title(t.agent, t.cwd.as_deref(), &t.info.name))
-                    }));
-                    widths.extend(ws.sftp_tabs.keys().map(|host_id| {
-                        tab_display_width(
-                            &ws.ssh
-                                .hosts()
-                                .iter()
-                                .find(|h| &h.id == host_id)
-                                .map(|h| h.name.clone())
-                                .unwrap_or_else(|| host_id.clone()),
-                        )
-                    }));
-                    ws.ssh_tab_first = byteui::interaction::tab_strip::tab_window_reveal(
-                        &widths,
-                        4.0,
-                        byteui::theme::geometry::tab_bar_avail_px(),
-                        ws.ssh_tab_first,
-                        0,
-                    );
                     ws.ssh_tab_overflow_anchor = None;
                 });
             }
+            // 页签栏(byteui `TabBar`)交互:按页签 ID 转成上面几条;SSH 页签不支持
+            // 拖拽换位,`Move` 忽略,但拖拽期间仍要告诉主循环(隐藏网页、别处松手收尾)。
+            ssh::Message::TabBar(event) => match ssh_tab_action(event) {
+                TabAction::Send(msg) => self.update_ssh_ui(msg),
+                TabAction::Dragging(on) => self.tab_bar_dragging = on,
+                TabAction::Ignore => {}
+            },
             ssh::Message::TabOverflowToggle => {
                 #[cfg(target_os = "macos")]
                 {
@@ -305,5 +277,60 @@ impl App {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use byteui::interaction::tab_bar::TabBarEvent;
+
+    fn key(tab: Option<(&str, ssh::SshTabKind)>) -> ssh::SshTabKey {
+        ssh::SshTabKey {
+            scope: 3,
+            tab: tab.map(|(h, k)| (h.to_string(), k)),
+        }
+    }
+
+    #[test]
+    fn ssh_tab_events_map_to_the_existing_messages() {
+        let host = Some(("h1", ssh::SshTabKind::Sftp));
+        assert!(matches!(
+            ssh_tab_action(TabBarEvent::Select(key(host))),
+            TabAction::Send(ssh::Message::SelectSshTab(h, ssh::SshTabKind::Sftp)) if h == "h1"
+        ));
+        assert!(matches!(
+            ssh_tab_action(TabBarEvent::Close(key(host))),
+            TabAction::Send(ssh::Message::CloseSshTab(h, ssh::SshTabKind::Sftp)) if h == "h1"
+        ));
+        // 空白占位页签:选中和 × 都只是选中它。
+        for event in [
+            TabBarEvent::Select(key(None)),
+            TabBarEvent::Close(key(None)),
+        ] {
+            assert!(matches!(
+                ssh_tab_action(event),
+                TabAction::Send(ssh::Message::SelectBlankTab)
+            ));
+        }
+    }
+
+    #[test]
+    fn ssh_tab_drag_is_tracked_but_never_reorders() {
+        assert!(matches!(
+            ssh_tab_action(TabBarEvent::DragStart),
+            TabAction::Dragging(true)
+        ));
+        assert!(matches!(
+            ssh_tab_action(TabBarEvent::DragEnd),
+            TabAction::Dragging(false)
+        ));
+        assert!(matches!(
+            ssh_tab_action(TabBarEvent::Move {
+                id: key(None),
+                to: 1
+            }),
+            TabAction::Ignore
+        ));
     }
 }

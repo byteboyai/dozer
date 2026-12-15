@@ -10,7 +10,7 @@ use super::*;
 
 pub(crate) use dozer_panel_agent::launch::{attached_agent, should_answer_dynamic_color};
 pub(crate) use dozer_panel_agent::style::{agent_dot_color, agent_icon, dot_color};
-pub(crate) use dozer_panel_agent::tabs::{tab_display_width, tab_title};
+pub(crate) use dozer_panel_agent::tabs::tab_title;
 
 dozer_core::scope!(LOG, module, "shell");
 

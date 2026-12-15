@@ -458,12 +458,12 @@ impl WorkspaceState {
     }
 }
 
-/// 内容窗格 tab 栏里某个可悬停部件的身份;配合 `Message::TabHover` 由内核
-/// 转发到 `HoverId::tab_item`/`tab_close`(`PanelKind::Database`)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DatabaseTabHoverTarget {
-    Title,
-    Close,
+/// 内容窗格页签栏里一个页签的稳定身份:项目 + 页签 id;`tab` 为 `None` 是打头的"空白"占位页签。
+/// 带项目是为了切项目时页签栏控件里的悬停/滚动状态不串(各项目的页签 id 都从 0 起)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DatabaseTabKey {
+    pub scope: i64,
+    pub tab: Option<usize>,
 }
 
 /// 连接测试 / 表单交互的统一消息。`TestConnectionResult` 特化携带
@@ -546,7 +546,8 @@ pub enum Message {
     Hover(crate::app::HoverId, bool),
     /// 内容窗格 tab 栏某个 tab 的悬停进入/离开;纯转发动机,`update()` 里
     /// 保 no-op 分支维持 match 穷尽,真正接线在 `app.rs` 的特化臂。
-    TabHover(DatabaseTabHoverTarget, usize, bool),
+    /// 页签栏(byteui `TabBar`)的交互;内核在 `update_database_ui` 里拦截,转成选中/关闭。
+    TabBar(byteui::interaction::tab_bar::TabBarEvent<DatabaseTabKey>),
     /// Postgres schema 节点展开/收起(纯同步,不触发加载)。带 `source_id`——
     /// 允许多个源同时展开后,不能再靠单一"当前浏览源"隐式定位。
     ToggleSchema(String, String),

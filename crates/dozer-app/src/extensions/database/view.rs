@@ -7,6 +7,7 @@ use iced_widget::{MouseArea, Scrollable, button, column, container, row, scrolla
 
 use super::*;
 use crate::panel_host::PanelHost;
+use byteui::interaction::tab_bar::{Tab, TabBar};
 
 /// 驱动管理弹窗:独立原生窗口的卡片内容,视觉模板同 `delete_confirm_popup`
 /// (CARD 底 + 圆角描边 + 标题图标)。此前走独立窗口(2026-09-23 起,见
@@ -766,17 +767,17 @@ pub(crate) fn database_footer_bar<'a>(
 pub fn content_pane<'a>(
     app: &'a impl PanelHost,
     ws_state: &'a WorkspaceState,
+    scope: i64,
+    drag_epoch: u64,
     width: Length,
     outer: Border,
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let content = ws_state.content();
     // "空白"占位 tab 固定打头,不对应 `content.tabs()` 里任何一条记录,
-    // 选中态即 `content.active_idx() == None`——参考 SSH 面板
-    // `app.rs::ssh_tab_bar` 同款设计(见 `Message::SelectBlankTab`)。
-    // hover key 用 `usize::MAX`,真实 tab 下标不可能到这个值。
-    const BLANK_HOVER_KEY: usize = usize::MAX;
-    let blank_active = content.active_idx().is_none();
+    // 选中态即 `content.active_idx() == None`——参考 SSH 面板同款设计
+    // (见 `Message::SelectBlankTab`)。
+    let key = |tab: Option<usize>| DatabaseTabKey { scope, tab };
     // 空白占位 tab 标题前挂 Dozer 品牌标(同 SSH tab 的 Terminal 前缀图标口径),
     // 让"还没有打开任何数据源"的落点带上产品识别度。
     let blank_icon = icons::view(
@@ -784,87 +785,22 @@ pub fn content_pane<'a>(
         byteui::theme::icon_size::row(),
         byteui::theme::color::current().dim,
     );
-    let mut entries: Vec<(
-        f32,
-        Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
-    )> = vec![(
-        // tab 宽度估算要把前缀图标(图标宽 + 4px 间距)算进去,窗口裁剪才准。
-        tab_title_display_width(&t("tab.blank_title", "Blank", locale))
-            + byteui::theme::icon_size::row()
-            + 4.0,
-        crate::chrome::tab_widget::panel_tab(crate::chrome::tab_widget::PanelTabArgs {
-            title: t("tab.blank_title", "Blank", locale),
-            active: blank_active,
-            hover_t: app.hover_progress(crate::app::HoverId::tab_item(
-                crate::app::PanelKind::Database,
-                BLANK_HOVER_KEY as u64,
-            )),
-            close_hover_t: app.hover_progress(crate::app::HoverId::tab_close(
-                crate::app::PanelKind::Database,
-                BLANK_HOVER_KEY as u64,
-            )),
-            prefix: Some(blank_icon),
-            suffix: None,
-            on_select: Message::SelectBlankTab,
-            on_close: Message::SelectBlankTab,
-            show_tooltip: app.hover_tooltip_ready(crate::app::HoverId::tab_item(
-                crate::app::PanelKind::Database,
-                BLANK_HOVER_KEY as u64,
-            )),
-            title_hover: move |h| {
-                Message::TabHover(DatabaseTabHoverTarget::Title, BLANK_HOVER_KEY, h)
-            },
-            close_hover: move |h| {
-                Message::TabHover(DatabaseTabHoverTarget::Close, BLANK_HOVER_KEY, h)
-            },
-        }),
-    )];
-    entries.extend(content.tabs().iter().enumerate().map(|(idx, tab)| {
-        let active = Some(idx) == content.active_idx();
-        let title_hover_t = app.hover_progress(crate::app::HoverId::tab_item(
-            crate::app::PanelKind::Database,
-            idx as u64,
-        ));
-        let close_hover_t = app.hover_progress(crate::app::HoverId::tab_close(
-            crate::app::PanelKind::Database,
-            idx as u64,
-        ));
-        let title = tab_title(tab, ws_state, locale);
-        (
-            tab_title_display_width(&title),
-            crate::chrome::tab_widget::panel_tab(crate::chrome::tab_widget::PanelTabArgs {
-                title,
-                active,
-                hover_t: title_hover_t,
-                close_hover_t,
-                prefix: None,
-                suffix: None,
-                on_select: Message::SelectTab(idx),
-                on_close: Message::CloseTab(idx),
-                show_tooltip: app.hover_tooltip_ready(crate::app::HoverId::tab_item(
-                    crate::app::PanelKind::Database,
-                    idx as u64,
-                )),
-                title_hover: move |h| Message::TabHover(DatabaseTabHoverTarget::Title, idx, h),
-                close_hover: move |h| Message::TabHover(DatabaseTabHoverTarget::Close, idx, h),
-            }),
-        )
+    let mut tabs: Vec<Tab<'a, DatabaseTabKey, Message>> = vec![Tab {
+        id: key(None),
+        title: t("tab.blank_title", "Blank", locale),
+        prefix: Some(blank_icon),
+        suffix: None,
+        closable: true,
+    }];
+    tabs.extend(content.tabs().iter().map(|tab| Tab {
+        id: key(Some(tab.id)),
+        title: tab_title(tab, ws_state, locale),
+        prefix: None,
+        suffix: None,
+        closable: true,
     }));
-    let widths: Vec<f32> = entries.iter().map(|(w, _)| *w).collect();
-    let window = byteui::interaction::tab_strip::tab_window(
-        &widths,
-        4.0,
-        byteui::theme::geometry::tab_bar_avail_px(),
-        content.tab_scroll_first(),
-    );
-    let items: Vec<Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>> = entries
-        .into_iter()
-        .enumerate()
-        .filter(|(idx, _)| (window.first..window.visible_end).contains(idx))
-        .map(|(_, (_, el))| el)
-        .collect();
-    let tabs_row = row(items).spacing(4);
-    let clipped = container(tabs_row).width(Length::Fill).clip(true);
+    let active = Some(key(content.active_tab().map(|tab| tab.id)));
+    let clipped = TabBar::new(tabs, active, Message::TabBar).drag_epoch(drag_epoch);
     // V 只数**真实** tab,不算"空白"占位——下拉本就不列空白(见
     // `tab_overflow_popup`),只剩空白页时 V 本身也不该显示(验收反馈)。
     let db_tab_total = content.tabs().len();
@@ -1064,36 +1000,6 @@ pub(crate) fn tab_title(tab: &DatabaseTab, ws_state: &WorkspaceState, locale: &s
             ],
         ),
     }
-}
-
-pub(crate) fn tab_title_display_width(title: &str) -> f32 {
-    // 同 `workspace.rs::preview_tab_display_width` 的估算思路:字符数 *
-    // 单字宽 + tab 内边距/关闭按钮的固定开销,不做真实文本测量(tab_window
-    // 只需要一个足够准的相对宽度做窗口裁剪)。
-    title.chars().count() as f32 * 8.0 + 56.0
-}
-
-/// 按"空白占位 + 各数据库 tab"的真实估算宽重建宽度向量并调用
-/// `DatabaseContentState::reveal_tab` 把选中 tab 带入可见区。用实际内容宽
-/// (而非早年的统一上限 `PANEL_TAB_MAX_W`)喂给翻页窗口数学,见渲染侧
-/// `content_pane` 同款 `tab_title_display_width` 口径。
-pub(crate) fn reveal_tab_widths(ws_state: &mut WorkspaceState, target: usize, locale: &str) {
-    let widths = {
-        let content = ws_state.content();
-        let mut w = vec![tab_title_display_width(&t(
-            "tab.blank_title",
-            "Blank",
-            locale,
-        ))];
-        w.extend(
-            content
-                .tabs()
-                .iter()
-                .map(|tab| tab_title_display_width(&tab_title(tab, ws_state, locale))),
-        );
-        w
-    };
-    ws_state.content_mut().reveal_tab(&widths, target);
 }
 
 // 各输入框/SQL 编辑器的稳定 `widget::Id`,供右键菜单把焦点移到被右键的
@@ -1827,10 +1733,6 @@ pub struct DatabaseContentState {
     pub(crate) active: Option<usize>,
     pub(crate) next_id: usize,
     pub(crate) next_console_seq: u32,
-    /// tab 栏箭头翻页的窗口起点(同 `Workspace::preview_tab_first` 的用法),
-    /// 每次渲染都交给 `tab_window` 钳到合法范围,这里存的只是"用户上次翻到
-    /// 哪"的粗略意图。
-    pub(crate) tab_scroll_first: usize,
     /// tab 栏溢出下拉的悬浮锚点,语义同 `Workspace::term_tab_overflow_anchor`。
     pub(crate) tab_overflow_anchor: Option<(f32, f32)>,
 }
@@ -1842,10 +1744,6 @@ impl DatabaseContentState {
 
     pub fn active_idx(&self) -> Option<usize> {
         self.active
-    }
-
-    pub fn tab_scroll_first(&self) -> usize {
-        self.tab_scroll_first
     }
 
     pub fn tab_overflow_anchor(&self) -> Option<(f32, f32)> {
@@ -1865,19 +1763,6 @@ impl DatabaseContentState {
 
     pub fn dismiss_tab_overflow(&mut self) {
         self.tab_overflow_anchor = None;
-    }
-
-    /// 选中 `target`(扁平下标,0 留给空白占位 tab)后,若它当前隐藏,重新
-    /// 钳出包含它的窗口;已可见则不动。`widths` 由渲染侧按 `tab_bar_avail_px`
-    /// 同一套口径传入(含开头的空白占位 tab 宽度)。
-    pub fn reveal_tab(&mut self, widths: &[f32], target: usize) {
-        self.tab_scroll_first = byteui::interaction::tab_strip::tab_window_reveal(
-            widths,
-            4.0,
-            byteui::theme::geometry::tab_bar_avail_px(),
-            self.tab_scroll_first,
-            target,
-        );
     }
 
     pub fn active_tab(&self) -> Option<&DatabaseTab> {

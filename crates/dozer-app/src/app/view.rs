@@ -23,9 +23,10 @@ use crate::ui_text::text;
 use crate::workspace::{
     PreviewPaneKind, Workspace, agent_list_pane, agent_picker_popup, dot_color,
     no_project_placeholder, preview_pane, preview_tab_overflow_popup, project_preview_pane,
-    review_content_pane, split_portions, tab_display_width, tab_title,
+    review_content_pane, split_portions, tab_title,
 };
 use byteui::interaction::icons;
+use byteui::interaction::tab_bar::{Tab, TabBar};
 use dozer_core::protocol::{AgentKind, AgentState, SessionInfo};
 use iced_widget::core::border::Radius;
 use iced_widget::core::mouse;
@@ -756,6 +757,8 @@ pub(crate) fn panel_body<'a>(
                 return database::content_pane(
                     app,
                     &ws.database,
+                    ws.project.as_ref().map(|p| p.id).unwrap_or_default(),
+                    app.tab_drag_epoch,
                     Length::Fill,
                     zone_pane_border(zone, ac),
                     app.locale.active_locale(),
@@ -773,6 +776,8 @@ pub(crate) fn panel_body<'a>(
             let content_pane = database::content_pane(
                 app,
                 &ws.database,
+                ws.project.as_ref().map(|p| p.id).unwrap_or_default(),
+                app.tab_drag_epoch,
                 Length::FillPortion(content_portion),
                 zone_pane_border(zone, rc),
                 app.locale.active_locale(),
@@ -1855,36 +1860,25 @@ pub(crate) fn ssh_tab_bar<'a>(
     app: &'a App,
     ws: &'a Workspace,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let mut entries: Vec<(
-        f32,
-        Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
-    )> = Vec::new();
-    // "空白"占位 tab:不对应 `ssh_tabs`/`sftp_tabs` 里任何一条记录,选中
-    // 态即 `ssh_active == None`(未开任何主机 tab,或关到最后一个后的
-    // 默认落点)。跟文件预览面板 `preview.rs::TabKind::Blank` 是同一个
-    // 产品概念,但这边没有对应的轻量 tab 数据可插进 `ssh_tabs`,所以只在
-    // 这里画一个固定条目,内容侧靠 `ssh_active == None` 分支渲染
-    // `ssh_empty_state()`,不需要真的建一个 tab 结构体。用 `""` 当 hover
-    // key(真实 host_id 是 UUID,不会是空串,不会撞)。
-    let blank_key = ssh_tab_hover_key("");
-    let blank_active = ws.ssh_active.is_none();
-    let blank_title = crate::i18n::host_text("ssh.blank_tab", "Blank", app.locale.active_locale());
-    entries.push((
-        tab_display_width(&blank_title),
-        tab_widget::panel_tab(tab_widget::PanelTabArgs {
-            title: blank_title,
-            active: blank_active,
-            hover_t: app.hover_progress(HoverId::tab_item(PanelKind::Ssh, blank_key)),
-            close_hover_t: app.hover_progress(HoverId::tab_close(PanelKind::Ssh, blank_key)),
-            prefix: None,
-            suffix: None,
-            on_select: Message::Ssh(ssh::Message::SelectBlankTab),
-            on_close: Message::Ssh(ssh::Message::SelectBlankTab),
-            show_tooltip: app.hover_tooltip_ready(HoverId::tab_item(PanelKind::Ssh, blank_key)),
-            title_hover: move |h| Message::Hover(HoverId::tab_item(PanelKind::Ssh, blank_key), h),
-            close_hover: move |h| Message::Hover(HoverId::tab_close(PanelKind::Ssh, blank_key), h),
-        }),
-    ));
+    let scope = ws.project.as_ref().map(|p| p.id).unwrap_or_default();
+    let key = |tab: Option<(String, ssh::SshTabKind)>| ssh::SshTabKey { scope, tab };
+    let icon = |kind: icons::IconKind| {
+        icons::view(
+            kind,
+            byteui::theme::icon_size::row(),
+            byteui::theme::color::current().dim,
+        )
+    };
+    // "空白"占位 tab:不对应 `ssh_tabs`/`sftp_tabs` 里任何一条记录,选中态
+    // 即 `ssh_active == None`。跟文件预览面板的空白页是同一个产品概念。
+    let mut tabs: Vec<Tab<'a, ssh::SshTabKey, Message>> = vec![Tab {
+        id: key(None),
+        title: crate::i18n::host_text("ssh.blank_tab", "Blank", app.locale.active_locale()),
+        prefix: None,
+        suffix: None,
+        closable: true,
+    }];
+    let mut active = ws.ssh_active.is_none().then(|| key(None));
     for tab in &ws.ssh_tabs {
         let host_id = tab
             .info
@@ -1892,60 +1886,28 @@ pub(crate) fn ssh_tab_bar<'a>(
             .strip_prefix("ssh:")
             .unwrap_or(&tab.info.id)
             .to_string();
-        let is_active = ws
+        let id = key(Some((host_id.clone(), ssh::SshTabKind::Terminal)));
+        if ws
             .ssh_active
             .as_ref()
-            .is_some_and(|(h, k)| h == &host_id && *k == ssh::SshTabKind::Terminal);
-        let key = ssh_tab_hover_key(&host_id);
-        let title_hover_t = app.hover_progress(HoverId::tab_item(PanelKind::Ssh, key));
-        let close_hover_t = app.hover_progress(HoverId::tab_close(PanelKind::Ssh, key));
-        let icon = icons::view(
-            icons::IconKind::Terminal,
-            byteui::theme::icon_size::row(),
-            byteui::theme::color::current().dim,
-        );
-        let select_id = host_id.clone();
-        let close_id = host_id.clone();
-        let title_hover_id = host_id.clone();
-        let close_hover_id = host_id;
-        let title = tab_title(tab.agent, tab.cwd.as_deref(), &tab.info.name);
-        entries.push((
-            tab_display_width(&title),
-            tab_widget::panel_tab(tab_widget::PanelTabArgs {
-                title,
-                active: is_active,
-                hover_t: title_hover_t,
-                close_hover_t,
-                prefix: Some(icon),
-                suffix: None,
-                on_select: Message::Ssh(ssh::Message::SelectSshTab(
-                    select_id,
-                    ssh::SshTabKind::Terminal,
-                )),
-                on_close: Message::Ssh(ssh::Message::CloseSshTab(
-                    close_id,
-                    ssh::SshTabKind::Terminal,
-                )),
-                show_tooltip: app.hover_tooltip_ready(HoverId::tab_item(PanelKind::Ssh, key)),
-                title_hover: move |h| {
-                    Message::Hover(
-                        HoverId::tab_item(PanelKind::Ssh, ssh_tab_hover_key(&title_hover_id)),
-                        h,
-                    )
-                },
-                close_hover: move |h| {
-                    Message::Hover(
-                        HoverId::tab_close(PanelKind::Ssh, ssh_tab_hover_key(&close_hover_id)),
-                        h,
-                    )
-                },
-            }),
-        ));
+            .is_some_and(|(h, k)| h == &host_id && *k == ssh::SshTabKind::Terminal)
+        {
+            active = Some(id.clone());
+        }
+        tabs.push(Tab {
+            id,
+            title: tab_title(tab.agent, tab.cwd.as_deref(), &tab.info.name),
+            prefix: Some(icon(icons::IconKind::Terminal)),
+            suffix: None,
+            closable: true,
+        });
     }
-    // SFTP tab(阶段 3):`sftp_tabs` 按 host_id 去重,渲染形状跟终端 tab
-    // 一致(复用 `panel_tab`/`tab_core`),只是图标用 FolderSync、标题用主机名。
-    for (host_id, state) in &ws.sftp_tabs {
-        let is_active = ws.ssh_active.as_ref() == Some(&(host_id.clone(), ssh::SshTabKind::Sftp));
+    // SFTP tab(阶段 3):`sftp_tabs` 按 host_id 去重,图标用 FolderSync、标题用主机名。
+    for host_id in ws.sftp_tabs.keys() {
+        let id = key(Some((host_id.clone(), ssh::SshTabKind::Sftp)));
+        if ws.ssh_active.as_ref() == Some(&(host_id.clone(), ssh::SshTabKind::Sftp)) {
+            active = Some(id.clone());
+        }
         let label = ws
             .ssh
             .hosts()
@@ -1953,69 +1915,19 @@ pub(crate) fn ssh_tab_bar<'a>(
             .find(|h| &h.id == host_id)
             .map(|h| h.name.clone())
             .unwrap_or_else(|| host_id.clone());
-        let key = ssh_tab_hover_key(host_id);
-        let title_hover_t = app.hover_progress(HoverId::tab_item(PanelKind::Ssh, key));
-        let close_hover_t = app.hover_progress(HoverId::tab_close(PanelKind::Ssh, key));
-        let icon = icons::view(
-            icons::IconKind::FolderSync,
-            byteui::theme::icon_size::row(),
-            byteui::theme::color::current().dim,
-        );
-        let select_id = host_id.clone();
-        let close_id = host_id.clone();
-        let title_hover_id = host_id.clone();
-        let close_hover_id = host_id.clone();
-        entries.push((
-            tab_display_width(&label),
-            tab_widget::panel_tab(tab_widget::PanelTabArgs {
-                title: label,
-                active: is_active,
-                hover_t: title_hover_t,
-                close_hover_t,
-                prefix: Some(icon),
-                suffix: None,
-                on_select: Message::Ssh(ssh::Message::SelectSshTab(
-                    select_id,
-                    ssh::SshTabKind::Sftp,
-                )),
-                on_close: Message::Ssh(ssh::Message::CloseSshTab(close_id, ssh::SshTabKind::Sftp)),
-                show_tooltip: app.hover_tooltip_ready(HoverId::tab_item(PanelKind::Ssh, key)),
-                title_hover: move |h| {
-                    Message::Hover(
-                        HoverId::tab_item(PanelKind::Ssh, ssh_tab_hover_key(&title_hover_id)),
-                        h,
-                    )
-                },
-                close_hover: move |h| {
-                    Message::Hover(
-                        HoverId::tab_close(PanelKind::Ssh, ssh_tab_hover_key(&close_hover_id)),
-                        h,
-                    )
-                },
-            }),
-        ));
-        let _ = state;
+        tabs.push(Tab {
+            id,
+            title: label,
+            prefix: Some(icon(icons::IconKind::FolderSync)),
+            suffix: None,
+            closable: true,
+        });
     }
-    let widths: Vec<f32> = entries.iter().map(|(w, _)| *w).collect();
-    let window = byteui::interaction::tab_strip::tab_window(
-        &widths,
-        4.0,
-        byteui::theme::geometry::tab_bar_avail_px(),
-        ws.ssh_tab_first,
-    );
-    let items: Vec<_> = entries
-        .into_iter()
-        .enumerate()
-        .filter(|(idx, _)| (window.first..window.visible_end).contains(idx))
-        .map(|(_, (_, el))| el)
-        .collect();
-    // tab 条本身占 Fill、裁掉右侧溢出,让"收起列表"钉在裁剪区外的最右侧
-    // (镜像 `workspace.rs::preview_pane_for` 的 `clipped`/`collapse` 布局
-    // ——之前 `bar` 整体是 `Shrink`,收起按钮只是跟在最后一个 tab 后面,
-    // tab 少时会贴在中间而不是面板右边缘,验收反馈要求钉死在右侧)。
-    let clipped = container(row(items).spacing(4))
-        .width(Length::Fill)
-        .clip(true);
+    // tab 条本身占 Fill,让"收起列表"钉在最右侧。
+    let clipped = TabBar::new(tabs, active, |event| {
+        Message::Ssh(ssh::Message::TabBar(event))
+    })
+    .drag_epoch(app.tab_drag_epoch);
     // V 只数**真实** tab(终端 + SFTP),不算"空白"占位——下拉本就不列空白
     // (点开也没什么可跳的,见 `ssh_tab_overflow_popup`),只剩空白页时 V
     // 本身也不该显示(验收反馈)。

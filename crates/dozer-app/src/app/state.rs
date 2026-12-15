@@ -214,10 +214,12 @@ impl HoverId {
         Self::Panel(panel, HoverSlot::More)
     }
     /// 页签标题(`key` 是页签下标或稳定 id)。
+    #[cfg(test)]
     pub(crate) fn tab_item(panel: PanelKind, key: u64) -> Self {
         Self::Panel(panel, HoverSlot::TabItem(key))
     }
     /// 页签关闭按钮(`key` 同 `tab_item`)。
+    #[cfg(test)]
     pub(crate) fn tab_close(panel: PanelKind, key: u64) -> Self {
         Self::Panel(panel, HoverSlot::TabClose(key))
     }

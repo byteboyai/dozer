@@ -23,8 +23,7 @@ use crate::extensions::usage;
 use crate::panel_host::ActivationCtx;
 use crate::term::terminal;
 use crate::workspace::{
-    RestorePayload, SshOut, TabAttachedArgs, TabBackend, Workspace, exited_marker,
-    tab_display_width, tab_title,
+    RestorePayload, SshOut, TabAttachedArgs, TabBackend, Workspace, exited_marker, tab_title,
 };
 use byteui::interaction::icons;
 use dozer_core::protocol::{BookmarkInfo, ProjectInfo};
