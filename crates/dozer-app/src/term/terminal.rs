@@ -1,7 +1,7 @@
 // crates/dozer-app/src/terminal.rs
 //! 终端宿主:项目自己终端页签(`TermTarget::Shared`)与 SSH 面板内嵌终端
 //! (`TermTarget::SshPanel`)共用的目标标识 + 项目终端页签的宿主 view +
-//! 终端页签栏本身(`tab_bar`/`active_tab_view`/`tab_drag_surface`/
+//! 终端页签栏本身(`tab_bar`/`active_tab_view`/
 //! `tab_item`)。这四个函数原本留在 `app.rs`,但摸底发现它们的唯一真实
 //! 调用方就是本文件的 `terminal_pane`——不是跨面板共享的 chrome,是这次
 //! 搬迁时才发现的范围误判,一并修正过来。`tab_arrow_button`/`tab_window`
@@ -16,10 +16,8 @@
 //! (`ssh_terminal_pane`/`workspace.rs` 预览页签栏也在用)同样留在
 //! `app.rs`。
 
-use crate::app::{App, Message, PanelKind, TabGroup, ZoneSide};
+use crate::app::{App, Message, PanelKind, ZoneSide};
 use crate::workspace::Workspace;
-use iced_widget::MouseArea;
-use iced_widget::core::mouse;
 use iced_widget::core::{Border, Element, Length};
 
 /// 终端相关消息(键盘/滚轮/选区/粘贴)该写去右侧共享终端条还是 SSH 面板
@@ -86,28 +84,4 @@ pub(crate) fn term_tab_overflow_popup<'a>(
     let pid = ws.project.as_ref().map(|p| p.id).unwrap_or_default();
     let display = crate::host_adapters::agent_panel::DozerDisplay::new(app, pid);
     dozer_panel_agent::view::terminal::overflow_popup(&ws.agent, &display)
-}
-
-/// 给一块 tab 内容包上"拖拽换位"的感应层:内容本身仍是原来的交互(点标题
-/// 选中/点 × 关闭全在内部),外层只补一个 `on_move`——因为子按钮只会吞掉
-/// **按下**事件,光标在页签上移动的 `CursorMoved` 不会被吞,`on_move` 照常
-/// 触发,据此发出 `TabDragMove`。真正"按住页签＝准备拖"由各选中处理
-/// (`SelectTab`/`PreviewSelectTab`/`ProjectTabSwitch`)在按住瞬间把
-/// `tab_drag` 置位,这里的 `on_move` 只认"当前拖的是本组"的时刻(见
-/// `App::tab_drag_move` 的组校验),松开由 main.rs 发 `TabDragEnd`。这样
-/// 点击选中与拖拽换位互不干扰,也和 `ColumnDrag` 同一套原始事件后端。
-pub(crate) fn tab_drag_surface(
-    content: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>,
-    group: TabGroup,
-    index: usize,
-    armed: bool,
-    on_move: Message,
-) -> Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let _ = (group, index);
-    let area = MouseArea::new(content).on_move(move |_| on_move.clone());
-    if armed {
-        let area = area.interaction(mouse::Interaction::Grabbing);
-        return area.into();
-    }
-    area.into()
 }

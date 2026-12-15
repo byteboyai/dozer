@@ -433,7 +433,6 @@ pub enum RowDivider {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabGroup {
     Project,
-    Terminal,
     Browser,
 }
 

@@ -28,11 +28,11 @@ impl HookInstaller for DozerHooks {
 
 // ---- PanelDisplay:库视图的 Dozer 展示适配(S6c-2) ----
 
-use crate::app::{App, HoverId, Message, PanelKind, TabGroup};
+use crate::app::{App, HoverId, Message, PanelKind};
 use crate::chrome::tab_widget;
 use crate::theme;
 use dozer_panel_agent::display::{
-    AgentHover, AgentPane, El, OverflowEntry, PaneStyle, PanelDisplay, TabArgs,
+    AgentHover, AgentPane, El, OverflowEntry, PaneStyle, PanelDisplay,
 };
 use dozer_panel_agent::update::Message as AgentMessage;
 use dozer_panel_term::view::TermEvent;
@@ -41,8 +41,6 @@ use dozer_panel_term::view::TermEvent;
 pub(crate) fn hover_id(slot: AgentHover) -> HoverId {
     match slot {
         AgentHover::PickerToggle => HoverId::named(PanelKind::Agent, "picker_toggle"),
-        AgentHover::TabItem(i) => HoverId::TermTabItem(i),
-        AgentHover::TabClose(i) => HoverId::TermTabClose(i),
         AgentHover::TabOverflow => HoverId::TermTabOverflow,
         AgentHover::OverflowRow(i) => HoverId::TabOverflowRow(i),
     }
@@ -123,27 +121,6 @@ impl<'a> PanelDisplay<'a, Message> for DozerDisplay<'a> {
     fn tab_divider(&self) -> El<'a, Message> {
         crate::app::tab_divider()
     }
-    fn panel_tab(&self, args: TabArgs<Message>) -> El<'a, Message> {
-        tab_widget::panel_tab(tab_widget::PanelTabArgs {
-            title: args.title,
-            active: args.active,
-            hover_t: self.hover(args.item),
-            close_hover_t: self.hover(args.close),
-            prefix: Some(byteui::feedback::status::dot(args.dot)),
-            suffix: None,
-            on_select: args.on_select,
-            on_close: args.on_close,
-            show_tooltip: self.hover_tooltip_ready(args.item),
-            title_hover: {
-                let id = hover_id(args.item);
-                move |h| Message::Hover(id, h)
-            },
-            close_hover: {
-                let id = hover_id(args.close);
-                move |h| Message::Hover(id, h)
-            },
-        })
-    }
     fn overflow_button(&self, tab_count: usize, on_press: Message) -> Option<El<'a, Message>> {
         tab_widget::tab_overflow_button(
             tab_count,
@@ -184,20 +161,6 @@ impl<'a> PanelDisplay<'a, Message> for DozerDisplay<'a> {
             },
         })
     }
-    fn drag_surface(&self, content: El<'a, Message>, index: usize) -> El<'a, Message> {
-        // 换位必须经 App 的拖拽状态机(按下武装 + 位移阈值 + 组校验),
-        // 否则光标划过页签就会触发拖动。
-        crate::term::terminal::tab_drag_surface(
-            content,
-            TabGroup::Terminal,
-            index,
-            self.app.dragging_group(TabGroup::Terminal),
-            Message::TabDragMove {
-                group: TabGroup::Terminal,
-                index,
-            },
-        )
-    }
     fn term_style(&self) -> &'a dozer_panel_term::style::TermStyle {
         self.style
     }
@@ -214,8 +177,15 @@ impl<'a> PanelDisplay<'a, Message> for DozerDisplay<'a> {
     fn term_event_fn(&self) -> fn(TermEvent) -> Message {
         |event| crate::term::term_view::map_event(crate::term::terminal::TermTarget::Shared, event)
     }
-    fn tab_bar_avail_px(&self) -> f32 {
-        self.app.terminal_tab_bar_avail_px()
+    fn tab_scope(&self) -> u64 {
+        self.project_id as u64
+    }
+    fn tab_drag_epoch(&self) -> u64 {
+        self.app.tab_drag_epoch
+    }
+    fn wrap_fn(&self) -> Box<dyn Fn(AgentMessage) -> Message> {
+        let project_id = self.project_id;
+        Box::new(move |message| Message::Agent(project_id, message))
     }
 }
 
@@ -236,21 +206,10 @@ mod tests {
             hover_id(AgentHover::PickerToggle),
             HoverId::named(PanelKind::Agent, "picker_toggle")
         );
-        assert_eq!(hover_id(AgentHover::TabItem(3)), HoverId::TermTabItem(3));
-        assert_eq!(hover_id(AgentHover::TabClose(3)), HoverId::TermTabClose(3));
         assert_eq!(hover_id(AgentHover::TabOverflow), HoverId::TermTabOverflow);
         assert_eq!(
             hover_id(AgentHover::OverflowRow(3)),
             HoverId::TabOverflowRow(3)
-        );
-        // 互不碰撞:同一数字在 item/close/row 三个槽位上映射到不同 HoverId。
-        assert_ne!(
-            hover_id(AgentHover::TabItem(3)),
-            hover_id(AgentHover::TabClose(3))
-        );
-        assert_ne!(
-            hover_id(AgentHover::TabClose(3)),
-            hover_id(AgentHover::OverflowRow(3))
         );
     }
 }

@@ -10,7 +10,6 @@ impl App {
     pub(super) fn update_term_tabs(&mut self, message: Message) {
         match message {
             Message::TermTabCloseConfirm => {
-                let mut closed = None;
                 self.with_focused_project(|ws, io| {
                     // 按 id 现查当前下标,不信打开确认框那一刻存的下标——
                     // 弹窗展示期间主窗口仍可交互,tab 列表可能已经变了
@@ -20,19 +19,10 @@ impl App {
                     if let Some(id) = ws.pending_close_tab.take()
                         && let Some(idx) = ws.tabs.iter().position(|t| t.info.id == id)
                     {
-                        closed = Some((idx, ws.tabs.len()));
                         ws.close_tab(io, idx);
                         ws.ensure_project_terminal(io);
                     }
                 });
-                if let Some((idx, old_len)) = closed {
-                    self.dehover_after_tab_close(
-                        HoverId::TermTabItem,
-                        HoverId::TermTabClose,
-                        idx,
-                        old_len,
-                    );
-                }
             }
             Message::TermTabCloseCancel => {
                 self.with_focused_project(|ws, _io| {

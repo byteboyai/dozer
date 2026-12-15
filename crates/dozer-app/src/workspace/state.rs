@@ -17,7 +17,6 @@ use crate::osc::OscScanner;
 use crate::preview::PreviewPane;
 use crate::project::FileTree;
 use crate::term::term_model::TerminalModel;
-use byteui::interaction::tab_strip::tab_window_reveal;
 use dozer_client::Client;
 use dozer_core::protocol::{AgentKind, ProjectInfo, SessionInfo};
 pub use dozer_panel_conversations::snapshot::ReviewView;
@@ -403,8 +402,6 @@ pub(crate) struct TabAttachedArgs {
     pub(crate) snapshot: Vec<u8>,
     /// picker 选中的目标 agent——见 `Message::TabAttached` 字段文档。
     pub(crate) picked_agent: Option<AgentKind>,
-    /// `App::terminal_tab_bar_avail_px()` 的算好值——见其文档。
-    pub(crate) term_tab_bar_avail_px: f32,
 }
 
 impl std::ops::Deref for Workspace {
@@ -799,7 +796,6 @@ impl Workspace {
         }
         self.preview.clear_all();
         self.preview_error = None;
-        self.term_tab_first = 0;
     }
 
     /// 让这份 `Workspace` 认领一个项目:项目相关的字段整体换成该项目的,
@@ -874,7 +870,6 @@ impl Workspace {
             handle: &io.handle,
             cols: io.cols,
             rows: io.rows,
-            term_tab_bar_avail_px: 0.0,
             caps: dozer_panel_agent::adapter::AgentCapabilities::all(),
             hooks: &hooks,
             track_exit_critical: &|task| io.track_exit_critical(task),
@@ -927,25 +922,6 @@ impl Workspace {
         if exists {
             self.ssh_active = Some((host_id, kind));
         }
-    }
-
-    /// 拖拽换位:把 `from` 处的终端 tab 移到 `to`,并同步 `active`。`tab_id`
-    /// 不变(它独立于 Vec 位置,异步路由按 id 走),forwarder/后端都不动。
-    /// `from`/`to` 同址或越界是 no-op。
-    pub(crate) fn reorder_term_tab(&mut self, from: usize, to: usize) {
-        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
-            return;
-        }
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        if self.active == from {
-            self.active = to;
-        } else if from < self.active && to >= self.active {
-            self.active -= 1;
-        } else if from > self.active && to <= self.active {
-            self.active += 1;
-        }
-        // 换位不影响能见度,但拖拽中视觉以光标为准,无需强制归零 first。
     }
 
     /// 把当前预览上下文(活动 tab 路径 + 光标/选区)防抖推给 `dozerd`。
@@ -1033,7 +1009,6 @@ impl Workspace {
             handle: &io.handle,
             cols: io.cols,
             rows: io.rows,
-            term_tab_bar_avail_px: 0.0,
             caps: dozer_panel_agent::adapter::AgentCapabilities::all(),
             hooks: &hooks,
             track_exit_critical: &|task| io.track_exit_critical(task),
@@ -1362,7 +1337,6 @@ impl Workspace {
             info,
             snapshot,
             picked_agent,
-            term_tab_bar_avail_px,
         } = args;
         let Some(forwarder) = self.pending.remove(&tab_id) else {
             return;
@@ -1409,23 +1383,6 @@ impl Workspace {
         } else {
             self.tabs.push(tab);
             self.active = self.tabs.len() - 1;
-            // 此前硬写 `= 0`:tab 栏一旦横向溢出,新建的这个(必是最后一个、
-            // 刚设成 `active`)如果排不进从 0 开始的窗口就直接被甩出可见区
-            // ——用户新建会话反而看不见它,得自己点 V 下拉才找得到。跟
-            // `select_tab_no_drag` 同一套 `tab_window_reveal`,把新 tab
-            // 卷入可见窗口(镜像该处宽度计算,见其注释)。
-            let widths: Vec<f32> = self
-                .tabs
-                .iter()
-                .map(|t| tab_display_width(&tab_title(t.agent, t.cwd.as_deref(), &t.info.name)))
-                .collect();
-            self.term_tab_first = tab_window_reveal(
-                &widths,
-                4.0,
-                term_tab_bar_avail_px,
-                self.term_tab_first,
-                self.active,
-            );
         }
     }
 
