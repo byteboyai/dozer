@@ -350,7 +350,11 @@ pub fn view<'a>(
         .tabs()
         .get(state.tabs.active_idx())
         .map(|tab| key(tab.id));
-    let tab_strip = TabBar::new(tabs, active, Message::TabBar).drag_epoch(display.tab_drag_epoch());
+    // 页签栏按内容收缩,"新标签页"(+)按钮紧跟最后一个页签;右端给按钮留出宽度,页签放不下时栏内滚动。
+    let new_tab_reserve = byteui::theme::geometry::tab_button_size() + 4.0;
+    let tab_strip = TabBar::new(tabs, active, Message::TabBar)
+        .drag_epoch(display.tab_drag_epoch())
+        .fit_content(new_tab_reserve);
     // "新标签页"(+)按钮紧跟最后一个页签,一起放进同一行、按内容宽度排布:
     // 它也位于页签最右端紧挨着,而不是被 `Length::Fill` 顶到 tab 栏最右缘。
     // 行整体横向溢出被 clip(页签/按钮一多会被裁出可视区,与页签同一待遇)。
@@ -367,7 +371,6 @@ pub fn view<'a>(
         |hovered| Message::Hover(NEW_TAB_KEY, false, hovered),
         t("tab.new", "New tab", locale),
     );
-    // 标签栏占满剩余宽度,"新标签页"(+)按钮固定在最右端;页签放不下时栏内自己滚动。
     let tab_bar = row![tab_strip, new_tab_btn]
         .spacing(4)
         .align_y(iced_widget::core::Alignment::Center);
