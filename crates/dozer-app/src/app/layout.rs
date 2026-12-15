@@ -433,7 +433,6 @@ pub enum RowDivider {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabGroup {
     Project,
-    Browser,
 }
 
 /// 正在进行的页签拖拽换位。`source` 记拖起时该组里的源下标，换位过程中源

@@ -415,10 +415,12 @@ impl App {
             Message::Browser(browser::Message::BookmarksMutated(pid, res)) => {
                 self.browser_bookmarks_mutated(pid, res)
             }
-            Message::Browser(browser::Message::DragHover(idx)) => {
-                // 浏览器 tab 脱的换位:光标扫过 `idx` 页签 → 走共同换位逻辑。
-                self.tab_drag_move(TabGroup::Browser, idx);
-            }
+            Message::Browser(browser::Message::TabBar(
+                byteui::interaction::tab_bar::TabBarEvent::DragStart,
+            )) => self.tab_bar_dragging = true,
+            Message::Browser(browser::Message::TabBar(
+                byteui::interaction::tab_bar::TabBarEvent::DragEnd,
+            )) => self.tab_bar_dragging = false,
             Message::Browser(browser::Message::ColumnDragStart) => {
                 self.update(Message::ColumnDragStart(Divider::BrowserBookmarksSplit));
             }
@@ -1629,9 +1631,6 @@ impl App {
     }
 
     pub(crate) fn browser_message(&mut self, msg: browser::Message) {
-        // 按下浏览器页签＝选中＋准备被拖走(`SelectTab` 在
-        // `browser::update` 里真正选中为 `active`,这里按它记下拖起源)。
-        let was_select = matches!(msg, browser::Message::SelectTab(_));
         let Some(pid) = msg.result_project().or(self.active_project_id) else {
             return;
         };
@@ -1652,17 +1651,6 @@ impl App {
                 emit,
             );
         });
-        if was_select
-            && let Some(ws) = self.active_workspace()
-            && ws.browser.active_tab_idx() < ws.browser.tab_count()
-        {
-            let active = ws.browser.active_tab_idx();
-            self.tab_drag = Some(TabDrag {
-                group: TabGroup::Browser,
-                source: active,
-                press_pos: self.last_cursor,
-            });
-        }
     }
 
     pub(crate) fn term_input(&mut self, target: terminal::TermTarget, bytes: Vec<u8>) {

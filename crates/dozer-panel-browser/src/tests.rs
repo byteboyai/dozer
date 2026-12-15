@@ -4,7 +4,8 @@ use crate::bookmarks::{
     OPTIMISTIC_BOOKMARK_ID, bookmark_status, optimistic_add, optimistic_remove,
 };
 use crate::testing::{FakeBookmark, TIMEOUT, runtime};
-use crate::{Message, State, Tabs, WEB_OWNER, request_bookmarks_refresh, update};
+use crate::{Message, State, TabKey, Tabs, WEB_OWNER, request_bookmarks_refresh, update};
+use byteui::interaction::tab_bar::TabBarEvent;
 use dozer_model::{BookmarkInfo, BookmarkScope};
 use dozer_services::ServiceErrorKind;
 use std::collections::HashMap;
@@ -171,7 +172,6 @@ async fn update_title_loaded_applies_html_title() {
         bookmarks: Vec::new(),
         bookmarks_open: false,
         hover: Default::default(),
-        tooltip_starts: Default::default(),
         addr_select_all_pending: false,
         find: None,
         find_requests: Vec::new(),
@@ -421,7 +421,6 @@ async fn update_bookmark_add_without_active_tab_is_noop() {
         bookmarks: Vec::new(),
         bookmarks_open: false,
         hover: HashMap::new(),
-        tooltip_starts: HashMap::new(),
         addr_select_all_pending: false,
         find: None,
         find_requests: Vec::new(),
@@ -930,62 +929,45 @@ fn global_instance_never_shows_project_bookmark_status() {
 }
 
 #[tokio::test]
-async fn closing_middle_tab_clears_hover_and_tooltip_state() {
+async fn tab_bar_events_resolve_the_tab_by_id() {
     let mut state = State::default();
     let handle = tokio::runtime::Handle::current();
     let service = service_for_test();
     state.tabs.open_url("http://b.com".into());
     state.tabs.open_url("http://c.com".into());
-    assert_eq!(state.tab_count(), 3);
-    update(
+    let ids: Vec<usize> = state.tabs.tabs().iter().map(|t| t.id).collect();
+    let key = |tab_id| TabKey {
+        scope: Some(1),
+        tab_id,
+    };
+    let send = |state: &mut State, event| {
+        update(
+            state,
+            Message::TabBar(event),
+            Some(1),
+            &service,
+            &handle,
+            |_| {},
+        )
+    };
+    send(&mut state, TabBarEvent::Select(key(ids[1])));
+    assert_eq!(state.tabs.active_idx(), 1);
+    // 页签已不存在:忽略,不误选别的页签。
+    send(&mut state, TabBarEvent::Select(key(9999)));
+    assert_eq!(state.tabs.active_idx(), 1);
+    send(
         &mut state,
-        Message::Hover(1, false, true),
-        None,
-        &service,
-        &handle,
-        |_| {},
+        TabBarEvent::Move {
+            id: key(ids[2]),
+            to: 0,
+        },
     );
-    // 把悬停计时起点回拨到 3s 前,模拟"已悬停满 2s"。
-    state.tooltip_starts.insert(
-        1,
-        std::time::Instant::now() - std::time::Duration::from_secs(3),
-    );
-    for _ in 0..8 {
-        state.advance_hover_anims();
-    }
-    assert!(state.hover_progress(1, false) > 0.9);
-    assert!(state.hover_tooltip_ready(1));
-
-    update(
-        &mut state,
-        Message::CloseTab(1),
-        None,
-        &service,
-        &handle,
-        |_| {},
-    );
-    assert_eq!(state.tab_count(), 2);
-    assert_eq!(
-        state.hover_progress(1, false),
-        0.0,
-        "新的第 2 个页签不该继承被关页签的悬停进度"
-    );
-    assert!(
-        !state.hover_tooltip_ready(1),
-        "新的第 2 个页签不该继承被关页签的 tooltip 计时"
-    );
-}
-
-#[test]
-fn reorder_tab_moves_tooltip_timer_with_the_slot() {
-    let mut state = State::default();
-    state.tabs.open_url("http://b.com".into());
-    state.tabs.open_url("http://c.com".into());
-    let started = std::time::Instant::now() - std::time::Duration::from_secs(3);
-    state.tooltip_starts.insert(0, started);
-    state.reorder_tab(0, 2);
-    assert!(!state.hover_tooltip_ready(0));
-    assert!(state.hover_tooltip_ready(2), "计时跟着被拖动的页签走");
+    let order: Vec<usize> = state.tabs.tabs().iter().map(|t| t.id).collect();
+    assert_eq!(order, vec![ids[2], ids[0], ids[1]]);
+    assert_eq!(state.tabs.tabs()[state.tabs.active_idx()].id, ids[1]);
+    send(&mut state, TabBarEvent::Close(key(ids[0])));
+    let order: Vec<usize> = state.tabs.tabs().iter().map(|t| t.id).collect();
+    assert_eq!(order, vec![ids[2], ids[1]]);
 }
 
 #[test]

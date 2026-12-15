@@ -1,7 +1,7 @@
 //! 浏览器面板的**产品侧适配层**:面板本体(状态 / 更新 / 视图)在共享库 `dozer-panel-browser`,
 //! 视图向宿主要的展示能力在这里由 `App` 提供,全部转调 Dozer 现有的 chrome 函数(行为与抽库前逐项相同)。
 
-use dozer_panel_browser::{BrowserAvailability, BrowserDisplay, BrowserRegion, TabView};
+use dozer_panel_browser::{BrowserAvailability, BrowserDisplay, BrowserRegion};
 use iced_widget::Theme;
 use iced_widget::core::Element;
 
@@ -32,27 +32,8 @@ impl BrowserDisplay for crate::app::App {
         crate::app::tab_divider()
     }
 
-    fn tab<'a, M: Clone + 'a>(
-        &self,
-        v: TabView,
-        on_select: M,
-        on_close: M,
-        title_hover: impl Fn(bool) -> M + 'a,
-        close_hover: impl Fn(bool) -> M + 'a,
-    ) -> Element<'a, M, Theme, Renderer> {
-        crate::chrome::tab_widget::panel_tab(crate::chrome::tab_widget::PanelTabArgs {
-            title: v.title,
-            active: v.active,
-            hover_t: v.hover_t,
-            close_hover_t: v.close_hover_t,
-            prefix: None,
-            suffix: None,
-            on_select,
-            on_close,
-            show_tooltip: v.show_tooltip,
-            title_hover,
-            close_hover,
-        })
+    fn tab_drag_epoch(&self) -> u64 {
+        self.tab_drag_epoch
     }
 
     fn bookmarks_divider<'a, M: Clone + 'a>(&self, on_drag: M) -> Element<'a, M, Theme, Renderer> {

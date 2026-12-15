@@ -24,6 +24,14 @@ pub enum NavAction {
 /// `Message::Browser(extensions::browser::Message)`,这个模块本身不
 /// import 顶层 `Message`。原通用的 `AddrEvent` 文本输入事件类型已随
 /// Todo MARKDOWN 键盘路由移除(2026-09-01 SQLite 迁移),不再引用。
+/// 页签栏里一个页签的稳定身份:`scope` 是所属项目(`None` 为全局浏览器),`tab_id` 是页签的稳定 id。
+/// 带上范围,切项目时页签栏控件里的悬停/滚动状态不会串。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TabKey {
+    pub scope: Option<i64>,
+    pub tab_id: usize,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     AsyncResult(bytehost_core::request::RequestToken, Box<Message>),
@@ -42,9 +50,9 @@ pub enum Message {
     /// 后退/前进/刷新按钮。`browser::update` 里是 no-op,真正的 webview
     /// 导航由 main.rs `dispatch` 拦截执行(见 `NavAction`)。
     Nav(NavAction),
-    /// 拖拽换位:光标扫过页签 `idx` 时由 tab 的 `MouseArea::on_move` 发出,
-    /// `App::update` 翻译成 `TabDragMove`(浏览器组在这里完成换位)。
-    DragHover(usize),
+    /// 页签栏(byteui `TabBar`)的交互。拖拽的开始/结束由宿主先拦截(要记拖拽状态),
+    /// 选中、关闭、换位都在这里按页签 id 处理。
+    TabBar(byteui::interaction::tab_bar::TabBarEvent<TabKey>),
     /// 地址栏草稿变化(iced `text_input::on_input`,每次按键给全量当前
     /// 字符串)。
     AddrInput(String),
@@ -178,7 +186,36 @@ pub fn update(
         Message::ClearScopeConfirm => state.confirm_clear_scope(),
         Message::DismissMigrationNotice => state.dismiss_migration_notice(),
         Message::RetryEngine => {} // 宿主拦截;可用性由宿主经 `BrowserDisplay::availability` 给出
-        Message::DragHover(_) => {} // 拖拽换位在 `App::update` 翻译后处理,不落到这里
+        Message::TabBar(event) => {
+            use byteui::interaction::tab_bar::TabBarEvent;
+            let index_of = |state: &State, key: &TabKey| {
+                (key.scope == project_id)
+                    .then(|| state.tabs.tabs().iter().position(|t| t.id == key.tab_id))
+                    .flatten()
+            };
+            match event {
+                TabBarEvent::Select(key) => {
+                    if let Some(idx) = index_of(state, &key) {
+                        state.dismiss_addr_suggestions();
+                        state.tabs.select(idx);
+                        state.find_forget_result();
+                    }
+                }
+                TabBarEvent::Close(key) => {
+                    if let Some(idx) = index_of(state, &key) {
+                        state.dismiss_addr_suggestions();
+                        state.close_tab(idx);
+                        state.find_forget_result();
+                    }
+                }
+                TabBarEvent::Move { id, to } => {
+                    if let Some(from) = index_of(state, &id) {
+                        state.reorder_tab(from, to);
+                    }
+                }
+                TabBarEvent::DragStart | TabBarEvent::DragEnd | TabBarEvent::ContextMenu(_) => {}
+            }
+        }
         // 导航按钮:真正的 webview 历史导航/刷新由 main.rs `dispatch` 拦截
         // `Message::Browser(Nav(..))` 执行,这里不碰状态(no-op)。
         Message::Nav(_) => {}
@@ -189,10 +226,6 @@ pub fn update(
         }
         Message::Hover(idx, is_close, hovered) => {
             state.hover.entry((idx, is_close)).or_default().set(hovered);
-            // 标题 tooltip 计时:进入即记起点、离开即清(满 2s 由
-            // `hover_tooltip_ready` 判断,与关闭按钮的 hover 无关,只认页签
-            // 整体悬停)。
-            state.set_tab_tooltip(idx, hovered);
         }
         Message::AddressDataLoaded(scope, domains, history) => {
             state.apply_address_data(scope, domains, history)

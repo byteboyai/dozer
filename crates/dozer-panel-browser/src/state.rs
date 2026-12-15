@@ -72,14 +72,8 @@ pub struct State {
     pub(crate) error: Option<dozer_model::LocalizedText>,
     pub(crate) bookmarks: Vec<BookmarkInfo>,
     pub(crate) bookmarks_open: bool,
-    /// tab 标题/关闭按钮的 hover 进度,键 `(tab 序号, 是否关闭按钮)`。
+    /// 标签栏之外各按钮(新建标签/星标/导航/查找)的 hover 进度,键是哨兵键 + 是否第二态。
     pub(crate) hover: HashMap<(usize, bool), TabHover>,
-    /// 页签标题 tooltip 的悬停计时起点:键为 tab 序号(关闭按钮不计,只认
-    /// 页签整体悬停)。进入页签记 `Instant::now()`,离开即清除;悬停满 2s
-    /// 后视图层据此弹标题全称 tooltip(见 `hover_tooltip_ready`)。与顶栏/
-    /// 终端页签的计时分开存(`App::hover_tooltip_starts`),因为浏览器面板
-    /// 走自己这套 hover 状态机(`hover` 而非全局 `HoverId`)。
-    pub(crate) tooltip_starts: HashMap<usize, std::time::Instant>,
     /// 地址栏刚获得焦点时置位,请求内核在下一帧对地址栏做一次"全选"(
     /// `main.rs` 的 draw 循环用 `interface.operate` 跑 `text_input::
     /// select_all`)。一次性位,消费即复位(见 `take_addr_select_all_pending`)。
@@ -121,7 +115,6 @@ impl State {
             bookmarks: Vec::new(),
             bookmarks_open: false,
             hover: HashMap::new(),
-            tooltip_starts: HashMap::new(),
             addr_select_all_pending: false,
             find: None,
             find_requests: Vec::new(),
@@ -260,43 +253,6 @@ impl State {
         self.hover.values().any(TabHover::active)
     }
 
-    /// 维护某页签的 tooltip 悬停计时:进入记起点、离开清除(满 2s 由
-    /// `hover_tooltip_ready` 判断)。与 `hover` 动画进度同源触发,但计时是
-    /// 独立的一份(见 `tooltip_starts` 字段注释)。
-    pub(crate) fn set_tab_tooltip(&mut self, idx: usize, hovered: bool) {
-        if hovered {
-            self.tooltip_starts.insert(idx, std::time::Instant::now());
-        } else {
-            self.tooltip_starts.remove(&idx);
-        }
-    }
-
-    /// 某页签悬停是否已持续满 `HOVER_TOOLTIP_DELAY`(2s):满则视图层弹标题
-    /// 全称 tooltip(见 `panel_tab` 的 `show_tooltip` 参数)。
-    pub(crate) fn hover_tooltip_ready(&self, idx: usize) -> bool {
-        self.tooltip_starts
-            .get(&idx)
-            .is_some_and(|start| start.elapsed() >= crate::adapter::TAB_TOOLTIP_DELAY)
-    }
-
-    /// 距下一个 tooltip 计时满 2s 的最短剩余时间——内核 `App::next_tooltip_wake`
-    /// 据此排下次唤醒,做到"恰好满 2s 才重绘"。
-    pub fn next_tooltip_wake(&self) -> Option<std::time::Duration> {
-        self.tooltip_starts
-            .values()
-            .filter_map(|start| crate::adapter::TAB_TOOLTIP_DELAY.checked_sub(start.elapsed()))
-            .min()
-    }
-
-    /// 取某 tab 标题(idx, is_close=false)或关闭按钮(idx, is_close=true)的
-    /// 当前 hover 进度(0..=1),给 `view` 做颜色插值。
-    pub(crate) fn hover_progress(&self, idx: usize, is_close: bool) -> f32 {
-        self.hover
-            .get(&(idx, is_close))
-            .map(|h| h.progress)
-            .unwrap_or(0.0)
-    }
-
     /// 星标按钮(当前 tab 收藏/取消收藏)的 hover 进度。用哨兵键
     /// `(STAR_HOVER_KEY, false)` 区分于真实 tab(真实 tab 序号不可能
     /// 等于 `usize::MAX`)。
@@ -307,55 +263,12 @@ impl State {
             .unwrap_or(0.0)
     }
 
-    /// 拖拽换位:把 `from` 处的 tab 移到 `to`,并重排 index-keyed 的 hover 键
-    /// (键 `(idx, is_close)`)。哨兵键 `STAR_HOVER_KEY` 不受影响。
+    /// 拖拽换位:把 `from` 处的 tab 移到 `to`。页签栏(byteui `TabBar`)按页签 id 存悬停状态,
+    /// 这里不用再搬任何按序号索引的状态。
     pub fn reorder_tab(&mut self, from: usize, to: usize) {
         self.tabs.reorder(from, to);
-        // 源与目标之间所有条目顺移一位,把它们的 hover 键跟着挪。
-        let lo = from.min(to);
-        let hi = from.max(to);
-        if lo != hi {
-            let mut remap = Vec::new();
-            for i in lo..=hi {
-                for is_close in [false, true] {
-                    if let Some(h) = self.hover.remove(&(i, is_close)) {
-                        // 换位后:与 from 同侧锚定更直观——若 i==from 移到的
-                        // 是新位 to;否则若从右往左(hi<原次序)各 i 左移,反
-                        // 之右移。这里直接让"所在槽位的 hover"跟着槽位走最省心:
-                        let new_i = if i == from {
-                            to
-                        } else if from < to {
-                            i - 1
-                        } else {
-                            i + 1
-                        };
-                        remap.push((new_i, is_close, h));
-                    }
-                }
-            }
-            for (i, is_close, h) in remap {
-                self.hover.insert((i, is_close), h);
-            }
-            // tooltip 计时同样按页签序号索引,跟着槽位一起挪。
-            let mut starts = Vec::new();
-            for i in lo..=hi {
-                if let Some(t) = self.tooltip_starts.remove(&i) {
-                    let new_i = if i == from {
-                        to
-                    } else if from < to {
-                        i - 1
-                    } else {
-                        i + 1
-                    };
-                    starts.push((new_i, t));
-                }
-            }
-            self.tooltip_starts.extend(starts);
-        }
     }
 
-    /// 关闭页签:关掉 `idx` 的同时丢弃它的 hover / tooltip 状态,并把更高序号页签的
-    /// 按序号索引的状态整体前移一位(哨兵键不受影响)。
     /// 当前页签的 Agent 占用状态。
     pub fn agent_state(&self, tab_id: usize) -> AgentState {
         self.agent_states.get(&tab_id).copied().unwrap_or_default()
@@ -371,36 +284,10 @@ impl State {
     }
 
     pub fn close_tab(&mut self, idx: usize) {
-        let old_len = self.tabs.tabs().len();
         if let Some(tab) = self.tabs.tabs().get(idx) {
             self.agent_states.remove(&tab.id);
         }
         self.tabs.close(idx);
-        if idx >= old_len {
-            return;
-        }
-        let hover = std::mem::take(&mut self.hover);
-        self.hover = hover
-            .into_iter()
-            .filter_map(|((i, c), h)| {
-                if i >= old_len || i < idx {
-                    Some(((i, c), h))
-                } else if i == idx {
-                    None
-                } else {
-                    Some(((i - 1, c), h))
-                }
-            })
-            .collect();
-        let starts = std::mem::take(&mut self.tooltip_starts);
-        self.tooltip_starts = starts
-            .into_iter()
-            .filter_map(|(i, t)| match i.cmp(&idx) {
-                std::cmp::Ordering::Less => Some((i, t)),
-                std::cmp::Ordering::Equal => None,
-                std::cmp::Ordering::Greater => Some((i - 1, t)),
-            })
-            .collect();
     }
 
     /// 收藏夹下拉按钮的 hover 进度,哨兵键 `(STAR_HOVER_KEY, true)`。

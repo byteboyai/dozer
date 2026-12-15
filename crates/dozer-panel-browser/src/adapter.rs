@@ -37,9 +37,6 @@ pub struct TextInputTarget {
     pub secure: bool,
 }
 
-/// 页签标题悬停多久后弹全称 tooltip(与 Dozer 顶栏同一取值)。
-pub const TAB_TOOLTIP_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
-
 /// 浏览器面板区域样式:产品主题里 `browser_pane` 区域的投影(背景 / 内边距 / 行间距)。
 #[derive(Debug, Clone, Copy)]
 pub struct BrowserRegion {
@@ -48,19 +45,7 @@ pub struct BrowserRegion {
     pub gap: f32,
 }
 
-/// 单个页签交给宿主绘制时需要的展示数据。
-#[derive(Debug, Clone)]
-pub struct TabView {
-    pub title: String,
-    pub active: bool,
-    pub hover_t: f32,
-    pub close_hover_t: f32,
-    /// 悬停已满 [`TAB_TOOLTIP_DELAY`]:弹标题全称 tooltip。
-    pub show_tooltip: bool,
-}
-
-/// 视图向宿主要的展示能力:页签控件、分隔条、区域样式都是产品语义,由宿主注入,
-/// 库不重新手写一套(页签走产品的统一页签组件)。
+/// 视图向宿主要的展示能力:分隔条、区域样式都是产品语义,由宿主注入;页签栏用 byteui 的 `TabBar`。
 pub trait BrowserDisplay {
     /// 面板区域样式(Dozer:`theme::region::browser_pane()` 的投影)。
     fn region(&self) -> BrowserRegion;
@@ -71,15 +56,10 @@ pub trait BrowserDisplay {
     fn line_height_factor(&self) -> f32;
     /// 页签栏下方的分割线。
     fn tab_divider<'a, M: 'a>(&self) -> Element<'a, M, Theme, Renderer>;
-    /// 一个页签控件(Dozer:`chrome::tab_widget::panel_tab`)。
-    fn tab<'a, M: Clone + 'a>(
-        &self,
-        v: TabView,
-        on_select: M,
-        on_close: M,
-        title_hover: impl Fn(bool) -> M + 'a,
-        close_hover: impl Fn(bool) -> M + 'a,
-    ) -> Element<'a, M, Theme, Renderer>;
+    /// 宿主在别处(如原生网页视图上)收到松手时递增,页签栏据此结束拖拽。不接拖拽收尾的宿主用默认值。
+    fn tab_drag_epoch(&self) -> u64 {
+        0
+    }
     /// 浏览器引擎当前是否可用。默认 `Ready`:不接 CEF 的宿主(如 Digger)无需实现。
     fn availability(&self) -> BrowserAvailability {
         BrowserAvailability::Ready

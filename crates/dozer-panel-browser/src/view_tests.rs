@@ -1,7 +1,7 @@
 //! 视图构建测试:用一个测试用 `FakeDisplay` 实现 `BrowserDisplay`,断言各布局组合都能构建,
 //! 且收藏夹侧栏收起时根本不向宿主要分隔条。
 
-use crate::adapter::{BrowserAvailability, BrowserDisplay, BrowserRegion, TabView, chrome_top_px};
+use crate::adapter::{BrowserAvailability, BrowserDisplay, BrowserRegion, chrome_top_px};
 use crate::view::view;
 use crate::{AgentState, State, Tabs};
 use dozer_model::{BookmarkInfo, BookmarkScope};
@@ -14,7 +14,6 @@ type Renderer = iced_renderer::Renderer;
 #[derive(Default)]
 struct FakeDisplay {
     availability: BrowserAvailability,
-    tab_calls: Cell<usize>,
     tab_divider_calls: Cell<usize>,
     bookmarks_divider_calls: Cell<usize>,
 }
@@ -43,18 +42,6 @@ impl BrowserDisplay for FakeDisplay {
     fn tab_divider<'a, M: 'a>(&self) -> Element<'a, M, Theme, Renderer> {
         self.tab_divider_calls.set(self.tab_divider_calls.get() + 1);
         iced_widget::Space::new().into()
-    }
-
-    fn tab<'a, M: Clone + 'a>(
-        &self,
-        v: TabView,
-        on_select: M,
-        _on_close: M,
-        _title_hover: impl Fn(bool) -> M + 'a,
-        _close_hover: impl Fn(bool) -> M + 'a,
-    ) -> Element<'a, M, Theme, Renderer> {
-        self.tab_calls.set(self.tab_calls.get() + 1);
-        button(text(v.title)).on_press(on_select).into()
     }
 
     fn bookmarks_divider<'a, M: Clone + 'a>(&self, on_drag: M) -> Element<'a, M, Theme, Renderer> {
@@ -121,7 +108,6 @@ fn view_builds_for_every_bookmarks_and_mirror_combination() {
                     Border::default(),
                     mirror,
                 );
-                assert_eq!(display.tab_calls.get(), 2, "每个页签向宿主要一次页签控件");
                 assert_eq!(display.tab_divider_calls.get(), 1);
                 assert_eq!(
                     display.bookmarks_divider_calls.get(),
@@ -149,7 +135,6 @@ fn view_builds_with_no_tabs() {
         Border::default(),
         false,
     );
-    assert_eq!(display.tab_calls.get(), 0);
     assert_eq!(display.tab_divider_calls.get(), 1);
     assert_eq!(display.bookmarks_divider_calls.get(), 0);
 }
@@ -179,7 +164,6 @@ fn view_builds_with_the_find_bar_in_every_state() {
             Border::default(),
             false,
         );
-        assert_eq!(display.tab_calls.get(), 2, "{query:?} {matched:?}");
         assert_eq!(display.tab_divider_calls.get(), 1);
     }
 }

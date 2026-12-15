@@ -2,15 +2,16 @@
 //! 经 [`BrowserDisplay`] 由宿主注入;图标按钮直接用 byteui 的统一 `icon_button_entry`。
 //! 文字全部用系统默认字体(不给地址栏等 UI 上等宽代码字体)。
 
-use crate::adapter::{BrowserAvailability, BrowserDisplay, TabView, TextInputTarget};
+use crate::adapter::{BrowserAvailability, BrowserDisplay, TextInputTarget};
 use crate::find::{find_bar_bottom_pad, find_bar_height_px, find_field_id};
 use crate::i18n::t;
 use crate::state::{
     FIND_CLOSE_KEY, FIND_NEXT_KEY, FIND_PREV_KEY, NAV_BACK_KEY, NAV_FORWARD_KEY, NAV_REFRESH_KEY,
     NEW_TAB_KEY, STAR_HOVER_KEY,
 };
-use crate::{Message, NavAction, State, addr_field_id, bookmark_status};
+use crate::{Message, NavAction, State, TabKey, addr_field_id, bookmark_status};
 use byteui::interaction::icons;
+use byteui::interaction::tab_bar::{Tab, TabBar};
 use dozer_model::{BookmarkInfo, BookmarkScope};
 use iced_widget::core::text::LineHeight;
 use iced_widget::core::{Border, Element, Length};
@@ -327,35 +328,29 @@ pub fn view<'a>(
     let region = display.region();
     let locale = display.locale();
     let lh_factor = display.line_height_factor();
+    let key = |tab_id: usize| TabKey {
+        scope: project_id,
+        tab_id,
+    };
 
-    let items: Vec<El<'a>> = state
+    let tabs: Vec<Tab<'a, TabKey, Message>> = state
         .tabs
         .tabs()
         .iter()
-        .enumerate()
-        .map(|(idx, tab)| {
-            let active = idx == state.tabs.active_idx();
-            let tab = display.tab(
-                TabView {
-                    title: tab.title.clone(),
-                    active,
-                    hover_t: state.hover_progress(idx, false),
-                    close_hover_t: state.hover_progress(idx, true),
-                    show_tooltip: state.hover_tooltip_ready(idx),
-                },
-                Message::SelectTab(idx),
-                Message::CloseTab(idx),
-                move |h| Message::Hover(idx, false, h),
-                move |h| Message::Hover(idx, true, h),
-            );
-            // 拖拽换位:按住页签(宿主把 `tab_drag` 置位)后光标扫过哪个
-            // 页签,这个 `on_move` 发出 `DragHover(idx)`,再由宿主翻译成
-            // 自己的换位消息(组校验在那里做),完成换位。
-            MouseArea::new(tab)
-                .on_move(move |_| Message::DragHover(idx))
-                .into()
+        .map(|tab| Tab {
+            id: key(tab.id),
+            title: tab.title.clone(),
+            prefix: None,
+            suffix: None,
+            closable: true,
         })
         .collect();
+    let active = state
+        .tabs
+        .tabs()
+        .get(state.tabs.active_idx())
+        .map(|tab| key(tab.id));
+    let tab_strip = TabBar::new(tabs, active, Message::TabBar).drag_epoch(display.tab_drag_epoch());
     // "新标签页"(+)按钮紧跟最后一个页签,一起放进同一行、按内容宽度排布:
     // 它也位于页签最右端紧挨着,而不是被 `Length::Fill` 顶到 tab 栏最右缘。
     // 行整体横向溢出被 clip(页签/按钮一多会被裁出可视区,与页签同一待遇)。
@@ -372,13 +367,10 @@ pub fn view<'a>(
         |hovered| Message::Hover(NEW_TAB_KEY, false, hovered),
         t("tab.new", "New tab", locale),
     );
-    let tabs_row = row(items
-        .into_iter()
-        .chain(std::iter::once(new_tab_btn))
-        .collect::<Vec<_>>())
-    .spacing(4)
-    .align_y(iced_widget::core::Alignment::Center);
-    let tab_bar = container(tabs_row).width(Length::Shrink).clip(true);
+    // 标签栏占满剩余宽度,"新标签页"(+)按钮固定在最右端;页签放不下时栏内自己滚动。
+    let tab_bar = row![tab_strip, new_tab_btn]
+        .spacing(4)
+        .align_y(iced_widget::core::Alignment::Center);
 
     let editing = state.addr_focused();
     // 未聚焦时地址栏回显当前激活 tab 的完整网址(不再只显示"输入网址"
