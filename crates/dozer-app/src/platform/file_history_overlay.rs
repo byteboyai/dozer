@@ -371,12 +371,11 @@ impl FileHistoryOverlay {
         if let WindowEvent::ModifiersChanged(new_modifiers) = event {
             self.modifiers = new_modifiers.state();
         }
-        if let WindowEvent::CursorMoved { position, .. } = event {
-            self.cursor = mouse::Cursor::Available(conversion::cursor_position(
-                *position,
-                self.gpu.viewport.scale_factor(),
-            ));
-        }
+        crate::platform::cursor::track_cursor(
+            &mut self.cursor,
+            event,
+            self.gpu.viewport.scale_factor(),
+        );
         let Some(iced_event) = conversion::window_event(
             event.clone(),
             self.gpu.viewport.scale_factor(),

@@ -265,12 +265,11 @@ impl SearchOverlay {
         if let WindowEvent::ModifiersChanged(new_modifiers) = event {
             self.modifiers = new_modifiers.state();
         }
-        if let WindowEvent::CursorMoved { position, .. } = event {
-            self.cursor = mouse::Cursor::Available(conversion::cursor_position(
-                *position,
-                self.gpu.viewport.scale_factor(),
-            ));
-        }
+        crate::platform::cursor::track_cursor(
+            &mut self.cursor,
+            event,
+            self.gpu.viewport.scale_factor(),
+        );
         // 查询框右键(剪切/复制/粘贴菜单,`extensions::search::Message::
         // TextInputMenuOpen`)复用 `app.files.last_right_click` 这个全应用
         // 共享的坐标缓存定位原生菜单——不先在这里覆写,菜单会弹在主窗口

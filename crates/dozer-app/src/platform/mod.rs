@@ -3,6 +3,7 @@
 //! 选择。全部逻辑保持原样,只改模块归属。
 
 pub mod confirm_overlay;
+pub(crate) mod cursor;
 pub mod database_drivers_overlay;
 pub mod database_source_overlay;
 pub(crate) mod diff_webview;

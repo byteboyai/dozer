@@ -466,6 +466,8 @@ impl Runner {
                 // 才会"追上",观感上就是"划过没反应、点一下才变"。
                 window.request_redraw();
             }
+            // 离开窗口后要重绘一帧,把刚清掉的悬停高亮画出来。
+            WindowEvent::CursorLeft { .. } => window.request_redraw(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button,
@@ -3848,11 +3850,8 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 WindowEvent::RedrawRequested => {
                     // 绘制帧由 `redraw_frame` 在本块之前处理(见 `window_event`)。
                 }
-                WindowEvent::CursorMoved { position, .. } => {
-                    *cursor = mouse::Cursor::Available(conversion::cursor_position(
-                        position,
-                        viewport.scale_factor(),
-                    ));
+                WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. } => {
+                    crate::platform::cursor::track_cursor(cursor, &event, viewport.scale_factor());
                 }
                 WindowEvent::ModifiersChanged(new_modifiers) => {
                     *modifiers = new_modifiers.state();
