@@ -2,6 +2,7 @@
 use super::*;
 use dozer_model::{RuntimeCapabilities, StreamMode, TerminalEvent, TerminalState};
 use dozer_services::{SessionStream, StreamAck, StreamItem};
+use std::collections::VecDeque;
 use std::sync::{
     Arc, OnceLock,
     atomic::{AtomicU64, Ordering},
@@ -148,21 +149,14 @@ impl Client {
         let mut first = true;
         let mut next = from;
         let mut legacy = None;
+        // 上一批交付期间已经读到、还没处理的帧。
+        let mut queued = VecDeque::new();
         loop {
-            // 先等可读，静默连接不占全局帧预算。
-            if reader.pending.is_empty() && reader.reader.buffer().is_empty() {
-                if first {
-                    tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.reader.get_ref().readable())
-                        .await??;
-                } else {
-                    reader.reader.get_ref().readable().await?;
-                }
-            }
-            let frame_permit = tokio::select! {_=tx.closed()=>bail!("消费者已关闭"),p=frames().acquire_many_owned(MAX_FRAME as u32)=>p?};
-            let line = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.next_frame(MAX_FRAME))
-                .await??
-                .ok_or_else(|| anyhow!("daemon 断开"))?;
-            let event = match decode_line::<Reply>(&line)? {
+            let (reply, frame_permit) = match queued.pop_front() {
+                Some(read) => read?,
+                None => read_reply(&mut reader, tx, first).await?,
+            };
+            let event = match reply {
                 Reply::Terminal { event } => event,
                 Reply::Attached {
                     snapshot_b64,
@@ -295,15 +289,119 @@ impl Client {
                 TerminalEvent::ResyncRequired { .. } => bail!("终端落后，需要重新 attach"),
                 _ => bail!("非法服务端终端事件"),
             };
-            deliver_batched(tx, local, event, applied).await?;
+            let pacing = async {
+                deliver_batched(tx, local, event, applied).await?;
+                if !complete {
+                    tokio::time::sleep(Duration::from_millis(16)).await;
+                }
+                Ok(())
+            };
+            read_ahead(&mut reader, tx, pacing, &mut queued).await?;
             drop(frame_permit);
             first = false;
             if complete {
                 return Ok(());
             }
-            tokio::time::sleep(Duration::from_millis(16)).await;
         }
     }
+}
+type SocketReader = FrameReader<BufReader<tokio::net::unix::OwnedReadHalf>>;
+type ReadReply = (Reply, tokio::sync::OwnedSemaphorePermit);
+/// 读一帧并解码。取消安全(半帧留在 `FrameReader::pending`)。返回的帧预算
+/// 许可已缩到这一帧的实际大小。
+async fn read_reply(
+    reader: &mut SocketReader,
+    tx: &mpsc::Sender<StreamItem>,
+    first: bool,
+) -> Result<ReadReply> {
+    // 先等可读，静默连接不占全局帧预算。
+    if reader.pending.is_empty() && reader.reader.buffer().is_empty() {
+        if first {
+            tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.reader.get_ref().readable()).await??;
+        } else {
+            reader.reader.get_ref().readable().await?;
+        }
+    }
+    let mut permit = tokio::select! {_=tx.closed()=>bail!("消费者已关闭"),p=frames().acquire_many_owned(MAX_FRAME as u32)=>p?};
+    let line = tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.next_frame(MAX_FRAME))
+        .await??
+        .ok_or_else(|| anyhow!("daemon 断开"))?;
+    let reply = decode_line::<Reply>(&line)?;
+    let kept = permit
+        .split(line.len().min(MAX_FRAME))
+        .expect("frame within reserved budget");
+    Ok((reply, kept))
+}
+/// 等上一批交付和 UI 节拍走完,期间继续读 socket,把积压的连续输出并成一批
+/// (至多 `UI_BATCH`)。PTY 一次只读出约 1KiB,逐帧交付会把吞吐压到约
+/// 60KB/s,按键回显排在积压后面。读错误先入队:在途的交付必须先走完,否则
+/// 续接水位落后于 UI 已应用的字节。
+async fn read_ahead(
+    reader: &mut SocketReader,
+    tx: &mpsc::Sender<StreamItem>,
+    pacing: impl std::future::Future<Output = Result<()>>,
+    queued: &mut VecDeque<Result<ReadReply>>,
+) -> Result<()> {
+    tokio::pin!(pacing);
+    loop {
+        let room = match queued.front() {
+            None => true,
+            Some(Ok((
+                Reply::Terminal {
+                    event: TerminalEvent::Output { data, .. },
+                },
+                _,
+            ))) => queued.len() == 1 && data.len() < UI_BATCH,
+            Some(_) => false,
+        };
+        tokio::select! {
+            biased;
+            done = &mut pacing => return done,
+            read = read_reply(reader, tx, false), if room => match read {
+                Ok(read) => enqueue(queued, read),
+                Err(error) => queued.push_back(Err(error)),
+            },
+        }
+    }
+}
+/// 能无缝接上队尾就并进去,否则单独排队(由主循环照常校验)。
+fn enqueue(queued: &mut VecDeque<Result<ReadReply>>, (reply, permit): ReadReply) {
+    if let Some(Ok((
+        Reply::Terminal {
+            event:
+                TerminalEvent::Output {
+                    epoch,
+                    start_offset,
+                    end_offset,
+                    data,
+                    replay,
+                },
+        },
+        held,
+    ))) = queued.back_mut()
+        && let Reply::Terminal {
+            event:
+                TerminalEvent::Output {
+                    epoch: next_epoch,
+                    start_offset: next_start,
+                    end_offset: next_end,
+                    data: next_data,
+                    replay: next_replay,
+                },
+        } = &reply
+        && *epoch == *next_epoch
+        && *replay == *next_replay
+        && *end_offset == *next_start
+        && end_offset.checked_sub(*start_offset) == Some(data.len() as u64)
+        && next_end.checked_sub(*next_start) == Some(next_data.len() as u64)
+        && data.len() + next_data.len() <= UI_BATCH
+    {
+        data.extend_from_slice(next_data);
+        *end_offset = *next_end;
+        held.merge(permit);
+        return;
+    }
+    queued.push_back(Ok((reply, permit)));
 }
 async fn deliver(
     tx: &mpsc::Sender<StreamItem>,
@@ -745,6 +843,84 @@ mod tests {
         assert_eq!(batches, LOCAL_BYTES / UI_BATCH);
         assert_eq!(work.await.unwrap(), 10 + LOCAL_BYTES as u64);
         assert_eq!(local.available_permits(), LOCAL_BYTES);
+    }
+    /// macOS 的 PTY 单次 read 最多 1024 字节,daemon 每读一次发一帧。客户端若
+    /// 逐帧交付、每帧再等 16ms,输出上限只有约 60KB/s,全屏重绘型 TUI 一忙,
+    /// 按键回显就排在积压后面。积压的帧必须合并成批交付。
+    #[tokio::test]
+    async fn backlog_of_small_output_frames_is_delivered_in_batches() {
+        const FRAMES: u64 = 300;
+        const SIZE: u64 = 1024;
+        let dir = tempfile::Builder::new()
+            .prefix("dz-batch-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = dir.path().join("s");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let (r, mut w) = stream.into_split();
+            let mut r = BufReader::new(r);
+            let mut line = String::new();
+            r.read_line(&mut line).await.unwrap();
+            let mut events = vec![TerminalEvent::Snapshot {
+                epoch: 7,
+                mode: StreamMode::Reset,
+                start_offset: 0,
+                next_offset: 0,
+                data: Vec::new(),
+                state: state(false),
+                degraded: false,
+            }];
+            events.extend((0..FRAMES).map(|i| TerminalEvent::Output {
+                replay: false,
+                epoch: 7,
+                start_offset: i * SIZE,
+                end_offset: (i + 1) * SIZE,
+                data: vec![(i % 251) as u8; SIZE as usize],
+            }));
+            events.push(TerminalEvent::State {
+                epoch: 7,
+                state: state(true),
+            });
+            for event in events {
+                w.write_all(encode_line(&Reply::Terminal { event }).as_bytes())
+                    .await
+                    .unwrap();
+            }
+        });
+        let client = Client::new(socket);
+        let (tx, mut rx) = mpsc::channel(1);
+        let local = Arc::new(Semaphore::new(LOCAL_BYTES));
+        let work = tokio::spawn(async move {
+            let mut applied = 0;
+            let result = client
+                .pump_stream("s", 7, true, &tx, &local, &mut applied)
+                .await;
+            (result, applied)
+        });
+        let mut received = Vec::new();
+        let mut deliveries = 0;
+        while let Some(item) = tokio::time::timeout(Duration::from_secs(20), rx.recv())
+            .await
+            .unwrap()
+        {
+            if let TerminalEvent::Output { data, .. } = item.event.as_ref() {
+                assert!(data.len() <= UI_BATCH);
+                received.extend_from_slice(data);
+                deliveries += 1;
+            }
+            item.acknowledge();
+        }
+        let (result, applied) = work.await.unwrap();
+        result.unwrap();
+        server.await.unwrap();
+        let expected: Vec<u8> = (0..FRAMES)
+            .flat_map(|i| vec![(i % 251) as u8; SIZE as usize])
+            .collect();
+        assert!(received == expected, "合并后字节流必须原样、按序");
+        assert_eq!(applied, FRAMES * SIZE);
+        assert!(deliveries <= 20, "300 个小帧交付了 {deliveries} 次");
     }
     #[tokio::test]
     async fn invalid_epoch_gap_duplicate_and_length_do_not_advance_ui_watermark() {
