@@ -3361,10 +3361,12 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             ..
         } = self
         {
-            // 到点的控件请求已经由 `new_events` 重绘过,丢掉。
-            let next_widget = widget_redraw_at
-                .filter(|at| *at > std::time::Instant::now())
-                .map(|at| at.saturating_duration_since(std::time::Instant::now()));
+            // 控件请求已过点(这一帧画得比请求间隔还久)也要立刻唤醒重绘,
+            // 丢掉会让淡入停在半途;每帧重绘都会清掉它,不会空转。
+            let next_widget = crate::platform::redraw_schedule::wake_in(
+                *widget_redraw_at,
+                std::time::Instant::now(),
+            );
             // 页签标题 tooltip 的 3s 悬停计时:还没满 3s 的页签需要继续排
             // 唤醒,满 3s 那一刻靠 `next_tooltip_wake` 算出的剩余时间精确
             // 重绘出气泡;满 3s 后 `next_tooltip_wake` 返回 None,不再空转。

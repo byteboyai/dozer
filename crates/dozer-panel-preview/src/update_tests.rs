@@ -3086,7 +3086,7 @@ fn tab_bar_close_on_the_lone_blank_tab_only_selects_it() {
 }
 
 #[test]
-fn tab_bar_move_reorders_and_persists() {
+fn tab_bar_move_reorders_and_drag_end_persists_once() {
     let dir = tempfile::tempdir().unwrap();
     let caps = PreviewCapabilities::all();
     let c = ctx(&caps, None);
@@ -3101,7 +3101,11 @@ fn tab_bar_move_reorders_and_persists() {
         },
     );
     assert_eq!(tab_ids(&st), vec![blank, ids[0], ids[2], ids[1]]);
+    // 拖动途中不写盘:异步写盘落地顺序不定,可能存下中间顺序。
+    assert!(!fx.iter().any(|e| matches!(e, Effect::PersistTabs { .. })));
+    let fx = send(&mut st, &c, TabBarEvent::DragEnd);
     assert!(fx.iter().any(|e| matches!(e, Effect::PersistTabs { .. })));
+    assert!(fx.iter().any(|e| matches!(e, Effect::TabDragging(false))));
 }
 
 #[test]
@@ -3129,6 +3133,9 @@ fn tab_bar_drag_events_become_effects() {
         (TabBarEvent::DragEnd, false),
     ] {
         let fx = send(&mut st, &c, event);
-        assert!(matches!(fx.as_slice(), [Effect::TabDragging(v)] if *v == on));
+        assert!(
+            fx.iter()
+                .any(|e| matches!(e, Effect::TabDragging(v) if *v == on))
+        );
     }
 }

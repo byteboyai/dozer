@@ -446,12 +446,15 @@ fn tab_bar_event(
         }
         TabBarEvent::Move { id, to } => {
             if let Some(from) = find(state, id) {
+                // 只改顺序;松手时(DragEnd)再一次性写盘。
                 state.pane.reorder(from, to);
-                persist_and_context(state, ctx, fx, false);
             }
         }
         TabBarEvent::DragStart => fx.push(Effect::TabDragging(true)),
-        TabBarEvent::DragEnd => fx.push(Effect::TabDragging(false)),
+        TabBarEvent::DragEnd => {
+            fx.push(Effect::TabDragging(false));
+            persist_and_context(state, ctx, fx, true);
+        }
         TabBarEvent::ContextMenu(key) => {
             if let Some(idx) = find(state, key)
                 && let TabKind::File(path) = &state.pane.tabs()[idx].kind
