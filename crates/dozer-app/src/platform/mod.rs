@@ -20,6 +20,7 @@ pub mod picker;
 pub mod project_create_overlay;
 pub mod project_delete_overlay;
 pub mod project_scaffold_overlay;
+pub(crate) mod redraw_schedule;
 pub mod search_overlay;
 pub mod settings_overlay;
 pub mod ssh_host_overlay;

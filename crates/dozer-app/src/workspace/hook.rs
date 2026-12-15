@@ -10,7 +10,7 @@ use super::*;
 
 pub(crate) use dozer_panel_agent::launch::{attached_agent, should_answer_dynamic_color};
 pub(crate) use dozer_panel_agent::style::{agent_dot_color, agent_icon, dot_color};
-pub(crate) use dozer_panel_agent::tabs::{tab_display_width, tab_title, text_width_units};
+pub(crate) use dozer_panel_agent::tabs::{tab_display_width, tab_title};
 
 dozer_core::scope!(LOG, module, "shell");
 
@@ -128,14 +128,6 @@ pub(crate) fn ensure_mcp_installed(agent: AgentKind) {
             .unwrap_or_else(|| PathBuf::from("dozer-mcp"));
     let exe = exe.to_string_lossy();
     let _ = dozer_mcp::install::run_at_with_exe(&path, agent.label(), true, &exe);
-}
-
-/// 预览 tab 估算显示宽：同 `tab_display_width` 但无状态点。同按标题实际长度
-/// 估算,不设上限(与渲染侧 `panel_tab` 按内容伸缩对齐,翻页窗口数学按真实
-/// 宽度算,标题多宽估多宽)。
-pub(crate) fn preview_tab_display_width(title: &str) -> f32 {
-    // 名称 ≈ units * 半宽 8.0(14px), 关闭× ≈ 18, pill padding ≈ 12
-    text_width_units(title) * 8.0 + 18.0 + 12.0
 }
 
 /// 由(路径, 是否有选区, 0-indexed 光标位置, 0-indexed 选区范围, 当前时间)

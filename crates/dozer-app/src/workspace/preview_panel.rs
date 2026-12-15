@@ -43,13 +43,11 @@ impl Workspace {
             PanelKind::Project => PreviewPanelState {
                 pane: std::mem::take(&mut self.project_preview),
                 error: self.project_preview_error.take(),
-                tab_first: self.project_preview_tab_first,
                 overflow_anchor: self.project_preview_tab_overflow_anchor.take(),
             },
             _ => PreviewPanelState {
                 pane: std::mem::take(&mut self.preview),
                 error: self.preview_error.take(),
-                tab_first: self.preview_tab_first,
                 overflow_anchor: self.preview_tab_overflow_anchor.take(),
             },
         }
@@ -60,26 +58,23 @@ impl Workspace {
             PanelKind::Project => {
                 self.project_preview = state.pane;
                 self.project_preview_error = state.error;
-                self.project_preview_tab_first = state.tab_first;
                 self.project_preview_tab_overflow_anchor = state.overflow_anchor;
             }
             _ => {
                 self.preview = state.pane;
                 self.preview_error = state.error;
-                self.preview_tab_first = state.tab_first;
                 self.preview_tab_overflow_anchor = state.overflow_anchor;
             }
         }
     }
 
-    /// 跑一段库逻辑:打包状态 → `f` → 放回 → 执行效果。返回 App 级通知(`TabSelected` / `TabClosed`)。
-    /// `locale` 只影响库里写进状态的本地化文案;`avail_px` 是页签条的真实可用宽度(只有开 / 选页签用)。
+    /// 跑一段库逻辑:打包状态 → `f` → 放回 → 执行效果。返回 App 级通知(页签拖拽 / 右键 / 选区菜单)。
+    /// `locale` 只影响库里写进状态的本地化文案。
     pub(crate) fn preview_run(
         &mut self,
         kind: PanelKind,
         io: &ShellIo,
         locale: &str,
-        avail_px: f32,
         f: impl FnOnce(&mut PreviewPanelState, &UpdateCtx<'_>) -> Vec<Effect>,
     ) -> Vec<Effect> {
         let panel = crate::preview::viewer_panel(kind);
@@ -87,7 +82,6 @@ impl Workspace {
         let project_root = self.project.as_ref().map(|p| PathBuf::from(&p.path));
         let pool_id = self.active_preview_webview_id(kind);
         let caps = dozer_caps();
-        let width = |title: &str| preview_tab_display_width(title);
         let recovery_dir = crate::preview::recovery_dir();
         let failures_path = crate::preview::failures_path();
         let safe_startup = io.safe_startup;
@@ -99,8 +93,6 @@ impl Workspace {
                 project_root: project_root.as_deref(),
                 caps: &caps,
                 locale,
-                tab_bar_avail_px: avail_px,
-                tab_display_width: &width,
                 active_webview_pool_id: pool_id,
                 behavior: behavior_of(panel),
                 recovery_dir: Some(&recovery_dir),
@@ -120,9 +112,8 @@ impl Workspace {
         msg: PanelMessage,
         io: &ShellIo,
         locale: &str,
-        avail_px: f32,
     ) -> Vec<Effect> {
-        self.preview_run(kind, io, locale, avail_px, |st, ctx| {
+        self.preview_run(kind, io, locale, |st, ctx| {
             dozer_panel_preview::update(st, msg, ctx)
         })
     }
@@ -160,7 +151,7 @@ impl Workspace {
                         self.spawn_preview_context_push(io);
                     }
                 }
-                e @ (Effect::TabSelected { .. } | Effect::TabClosed { .. }) => app_level.push(e),
+                e @ (Effect::TabDragging(_) | Effect::TabContextMenu { .. }) => app_level.push(e),
                 other => {
                     let Some(project_id) = project_id else {
                         continue;
@@ -182,7 +173,7 @@ impl Workspace {
 
     /// 物化一个 `Suspended` 预览壳(重试 / 启动恢复 / 选中 / Agent 命令前)。
     pub(crate) fn load_preview_tab(&mut self, kind: PanelKind, tab_id: usize, io: &ShellIo) {
-        self.preview_run(kind, io, "en", 0.0, |st, ctx| {
+        self.preview_run(kind, io, "en", |st, ctx| {
             let mut fx = Vec::new();
             dozer_panel_preview::load_preview_tab(&mut st.pane, ctx, tab_id, &mut fx);
             fx
@@ -193,14 +184,14 @@ impl Workspace {
     pub(crate) fn restore_preview_state(&mut self, io: &ShellIo) {
         let safe_startup = io.safe_startup;
         let persistence = preview_state::persistence();
-        self.preview_run(PanelKind::Files, io, "en", 0.0, |st, ctx| {
+        self.preview_run(PanelKind::Files, io, "en", |st, ctx| {
             dozer_panel_preview::restore_tabs(st, &persistence, ctx, safe_startup)
         });
     }
 
     /// 把 `reload_webviews_for` 攒下的待重载 PlantUML tab 起授权读取。
     pub(crate) fn spawn_pending_plantuml_reloads(&mut self, kind: PanelKind, io: &ShellIo) {
-        self.preview_run(kind, io, "en", 0.0, |st, ctx| {
+        self.preview_run(kind, io, "en", |st, ctx| {
             let mut fx = Vec::new();
             dozer_panel_preview::update::drain_plantuml_reloads(&mut st.pane, ctx, &mut fx);
             fx

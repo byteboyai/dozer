@@ -350,11 +350,6 @@ pub struct Workspace {
     pub(crate) disk_refresh_inflight: bool,
     /// Project 信息面板 per-project 状态——见 `extensions::project::WorkspaceState`。
     pub(crate) project_panel: project::WorkspaceState,
-    /// 预览 tab 栏当前最左可见 tab 序号，语义同 `term_tab_first`。
-    pub(crate) preview_tab_first: usize,
-    /// Project 面板右配对预览 tab 栏当前最左可见 tab 序号,语义同
-    /// `preview_tab_first`。
-    pub(crate) project_preview_tab_first: usize,
     /// 文件预览 tab 栏溢出下拉锚点,语义同 `term_tab_overflow_anchor`。
     pub(crate) preview_tab_overflow_anchor: Option<(f32, f32)>,
     /// 项目预览 tab 栏溢出下拉锚点,语义同上。
@@ -647,9 +642,7 @@ impl Workspace {
             plain_watch: None,
             disk_refresh_at: None,
             disk_refresh_inflight: false,
-            preview_tab_first: 0,
             preview_tab_overflow_anchor: None,
-            project_preview_tab_first: 0,
             project_preview_tab_overflow_anchor: None,
             files: files::WorkspaceState::default(),
             pending_editor_unfocus: false,
@@ -807,7 +800,6 @@ impl Workspace {
         self.preview.clear_all();
         self.preview_error = None;
         self.term_tab_first = 0;
-        self.preview_tab_first = 0;
     }
 
     /// 让这份 `Workspace` 认领一个项目:项目相关的字段整体换成该项目的,
@@ -1535,15 +1527,6 @@ impl Workspace {
         match kind {
             PanelKind::Project => &mut self.project_preview,
             _ => &mut self.preview,
-        }
-    }
-
-    /// `kind` 对应预览 tab 条的翻页窗口起点(`preview_tab_first` / `project_preview_tab_first`)。
-    #[cfg(test)]
-    pub(crate) fn preview_tab_first_mut(&mut self, kind: PanelKind) -> &mut usize {
-        match kind {
-            PanelKind::Project => &mut self.project_preview_tab_first,
-            _ => &mut self.preview_tab_first,
         }
     }
 

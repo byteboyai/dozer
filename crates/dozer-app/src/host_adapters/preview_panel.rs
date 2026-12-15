@@ -6,35 +6,25 @@
 //! 靠 `panel: ViewerPanel` 参数区分。
 
 use dozer_panel_preview::display::{
-    ActionButtonStyle, Element, OverflowMenuArgs, PaneStyle, PanelDisplay, PreviewHover, TabArgs,
+    ActionButtonStyle, Element, OverflowMenuArgs, PaneStyle, PanelDisplay, PreviewHover,
 };
 use dozer_panel_preview::{Message as LibMessage, ViewerPanel};
-use iced_widget::MouseArea;
-use iced_widget::core::{Color, mouse};
+use iced_widget::core::Color;
 
-use crate::app::{App, HoverId, Message, PanelKind, TabGroup};
+use crate::app::{App, HoverId, Message, PanelKind};
 use crate::chrome::tab_widget::{
-    PanelTabArgs, TabOverflowEntry, TabOverflowMenuArgs, panel_tab, tab_json_mode_button,
-    tab_overflow_button, tab_overflow_menu, tab_render_mode_button, tab_tabular_mode_button,
+    TabOverflowEntry, TabOverflowMenuArgs, tab_json_mode_button, tab_overflow_button,
+    tab_overflow_menu, tab_render_mode_button, tab_tabular_mode_button,
 };
 
 fn kind_of(panel: ViewerPanel) -> PanelKind {
     PanelKind::from(panel)
 }
 
-fn tab_group_of(panel: ViewerPanel) -> TabGroup {
-    match panel {
-        ViewerPanel::Project => TabGroup::ProjectPreview,
-        _ => TabGroup::Preview,
-    }
-}
-
 /// 库的悬停部件 → Dozer 悬停动画表的键。
 pub(crate) fn hover_id_of(panel: ViewerPanel, hover: PreviewHover) -> HoverId {
     let kind = kind_of(panel);
     match hover {
-        PreviewHover::TabItem(i) => HoverId::tab_item(kind, i as u64),
-        PreviewHover::TabClose(i) => HoverId::tab_close(kind, i as u64),
         PreviewHover::TabOverflow => HoverId::tab_overflow(kind),
         PreviewHover::TabOverflowRow(i) => HoverId::TabOverflowRow(i),
         PreviewHover::RenderMode => HoverId::named(kind, "render_mode"),
@@ -86,69 +76,12 @@ impl PanelDisplay<Message> for App {
         Message::Hover(hover_id_of(panel, hover), hovered)
     }
 
-    fn tab_bar_avail_px(&self, panel: ViewerPanel) -> f32 {
-        self.preview_tab_bar_avail_px(kind_of(panel))
-    }
-
-    fn tab_display_width(&self, title: &str) -> f32 {
-        crate::workspace::preview_tab_display_width(title)
-    }
-
     fn tab_divider<'a>(&self) -> Element<'a, Message> {
         crate::app::tab_divider()
     }
 
-    fn panel_tab<'a>(&self, args: TabArgs<'a, Message>) -> Element<'a, Message> {
-        let TabArgs {
-            title,
-            active,
-            hover_t,
-            close_hover_t,
-            on_select,
-            on_close,
-            show_tooltip,
-            title_hover,
-            close_hover,
-        } = args;
-        panel_tab(PanelTabArgs {
-            title,
-            active,
-            hover_t,
-            close_hover_t,
-            prefix: None,
-            suffix: None,
-            on_select,
-            on_close,
-            show_tooltip,
-            title_hover,
-            close_hover,
-        })
-    }
-
-    fn tab_gestures<'a>(
-        &self,
-        panel: ViewerPanel,
-        index: usize,
-        tab: Element<'a, Message>,
-        path: Option<std::path::PathBuf>,
-    ) -> Element<'a, Message> {
-        // 拖拽换位:按住页签(选中处理已把 `app.tab_drag` 置位)后光标扫过哪个页签,这个 `on_move`
-        // 就按它发 `TabDragMove`,完成换位。
-        let group = tab_group_of(panel);
-        let mut area = MouseArea::new(tab).on_move(move |_| Message::TabDragMove { group, index });
-        // 页签右键菜单:仅对真实文件 tab 生效。
-        if let Some(path) = path {
-            area = area.on_right_press(Message::Files(
-                crate::extensions::files::Message::TabContextMenuOpen {
-                    kind: crate::extensions::files::state::preview_kind_of(kind_of(panel)),
-                    path,
-                },
-            ));
-        }
-        if self.dragging_group(group) {
-            area = area.interaction(mouse::Interaction::Grabbing);
-        }
-        area.into()
+    fn tab_drag_epoch(&self) -> u64 {
+        self.tab_drag_epoch
     }
 
     fn overflow_button<'a>(
@@ -295,9 +228,7 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    const ALL_HOVERS: [PreviewHover; 12] = [
-        PreviewHover::TabItem(3),
-        PreviewHover::TabClose(3),
+    const ALL_HOVERS: [PreviewHover; 10] = [
         PreviewHover::TabOverflow,
         PreviewHover::TabOverflowRow(3),
         PreviewHover::RenderMode,
@@ -313,9 +244,7 @@ mod tests {
     /// 穷举:`PreviewHover` 新增变体时这里编译即报错,提醒补 `hover_id_of`。
     fn assert_exhaustive(h: PreviewHover) {
         match h {
-            PreviewHover::TabItem(_)
-            | PreviewHover::TabClose(_)
-            | PreviewHover::TabOverflow
+            PreviewHover::TabOverflow
             | PreviewHover::TabOverflowRow(_)
             | PreviewHover::RenderMode
             | PreviewHover::TabularMode
@@ -338,14 +267,6 @@ mod tests {
             (ViewerPanel::Files, PanelKind::Files),
             (ViewerPanel::Project, PanelKind::Project),
         ] {
-            assert_eq!(
-                hover_id_of(panel, PreviewHover::TabItem(3)),
-                HoverId::tab_item(kind, 3)
-            );
-            assert_eq!(
-                hover_id_of(panel, PreviewHover::TabClose(3)),
-                HoverId::tab_close(kind, 3)
-            );
             assert_eq!(
                 hover_id_of(panel, PreviewHover::TabOverflow),
                 HoverId::tab_overflow(kind)
@@ -389,11 +310,5 @@ mod tests {
             ViewerPanel::from(PanelKind::Conversations),
             ViewerPanel::Files
         );
-    }
-
-    #[test]
-    fn tab_groups_follow_the_panel() {
-        assert_eq!(tab_group_of(ViewerPanel::Files), TabGroup::Preview);
-        assert_eq!(tab_group_of(ViewerPanel::Project), TabGroup::ProjectPreview);
     }
 }

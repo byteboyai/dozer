@@ -8,12 +8,14 @@ use std::path::{Path, PathBuf};
 
 use crate::capabilities::{PreviewCapabilities, backend_enabled};
 use crate::effects::Effect;
-use crate::message::Message;
+use crate::message::{Message, TabKey};
 use crate::panel::PreviewPanelState;
+use crate::view_model::tab_close_selects_instead;
 use crate::{
     PANEL_OWNER, PreviewBackend, PreviewKind, PreviewLoadStage, PreviewMode, PreviewPane,
     PreviewPersistence, RouteReason, TabKind, UnsupportedBackend, ViewerPanel,
 };
+use byteui::interaction::tab_bar::TabBarEvent;
 
 /// 面板级行为差异(Dozer 的 Files 与 Project 两个面板今天就不同)。
 #[derive(Debug, Clone, Copy)]
@@ -30,10 +32,6 @@ pub struct UpdateCtx<'a> {
     pub project_root: Option<&'a Path>,
     pub caps: &'a PreviewCapabilities,
     pub locale: &'a str,
-    /// 页签条的真实可用宽度(翻页窗口数学用,与视图用同一个值)。
-    pub tab_bar_avail_px: f32,
-    /// 页签标题的估算展示宽度(产品的字体度量)。
-    pub tab_display_width: &'a dyn Fn(&str) -> f32,
     /// 激活页签的 webview 池 key(webview 档查找用),没有则 `None`。
     pub active_webview_pool_id: Option<usize>,
     pub behavior: PanelBehavior,
@@ -54,6 +52,7 @@ pub fn update(state: &mut PreviewPanelState, msg: Message, ctx: &UpdateCtx<'_>) 
         }
         Message::SelectTab(idx) => select_tab(state, ctx, idx, &mut fx),
         Message::CloseTab(idx) => close_tab(state, ctx, idx, &mut fx),
+        Message::TabBar(event) => tab_bar_event(state, ctx, event, &mut fx),
         Message::ToggleRenderMode(idx) => toggle_render_mode(state, ctx, idx, &mut fx),
         Message::TabOverflowToggle { cursor } => {
             state.overflow_anchor = if state.overflow_anchor.is_some() {
@@ -328,22 +327,6 @@ fn persist_and_context(
     fx.push(Effect::ContextChanged { immediate: flush });
 }
 
-fn reveal_active(state: &mut PreviewPanelState, ctx: &UpdateCtx<'_>, idx: usize) {
-    let widths: Vec<f32> = state
-        .pane
-        .tabs()
-        .iter()
-        .map(|t| (ctx.tab_display_width)(&t.title))
-        .collect();
-    state.tab_first = byteui::interaction::tab_strip::tab_window_reveal(
-        &widths,
-        4.0,
-        ctx.tab_bar_avail_px,
-        state.tab_first,
-        idx,
-    );
-}
-
 fn open_path(
     state: &mut PreviewPanelState,
     ctx: &UpdateCtx<'_>,
@@ -398,8 +381,6 @@ fn open_path(
         }
     }
     drain_tabular_loads_into(&mut state.pane, fx);
-    let active = state.pane.active_idx();
-    reveal_active(state, ctx, active);
     persist_and_context(state, ctx, fx, false);
 }
 
@@ -409,7 +390,6 @@ fn select_tab(
     idx: usize,
     fx: &mut Vec<Effect>,
 ) {
-    let in_range = idx < state.pane.tabs().len();
     state.pane.select(idx);
     // 切到只恢复了壳的 tab 时物化它(其余 tab 保持 Suspended)。
     if ctx.behavior.materialize_suspended
@@ -419,14 +399,10 @@ fn select_tab(
         load_preview_tab(&mut state.pane, ctx, tab_id, fx);
     }
     if idx < state.pane.tabs().len() {
-        reveal_active(state, ctx, idx);
         state.overflow_anchor = None;
     }
     // 切换 tab:上下文立即变,flush 不等防抖。
     persist_and_context(state, ctx, fx, true);
-    if in_range {
-        fx.push(Effect::TabSelected { index: idx });
-    }
 }
 
 fn close_tab(state: &mut PreviewPanelState, ctx: &UpdateCtx<'_>, idx: usize, fx: &mut Vec<Effect>) {
@@ -435,15 +411,58 @@ fn close_tab(state: &mut PreviewPanelState, ctx: &UpdateCtx<'_>, idx: usize, fx:
     if state.pane.request_save_before_close_if_dirty(idx) {
         return;
     }
-    let old_len = state.pane.tabs().len();
     state.pane.close(idx);
-    // 关 tab 后位置全变,旧 first 可能越界——归零防御(P1L T5)。
-    state.tab_first = 0;
     persist_and_context(state, ctx, fx, true);
-    fx.push(Effect::TabClosed {
-        index: idx,
-        old_len,
-    });
+}
+
+/// 页签栏事件:按 key 找回页签下标,项目 / 面板不符或页签已不在就忽略。
+fn tab_bar_event(
+    state: &mut PreviewPanelState,
+    ctx: &UpdateCtx<'_>,
+    event: TabBarEvent<TabKey>,
+    fx: &mut Vec<Effect>,
+) {
+    let find = |state: &PreviewPanelState, key: TabKey| {
+        (ctx.project_id == Some(key.project) && ctx.panel == key.panel)
+            .then(|| state.pane.tabs().iter().position(|t| t.id == key.tab))
+            .flatten()
+    };
+    match event {
+        TabBarEvent::Select(key) => {
+            if let Some(idx) = find(state, key) {
+                select_tab(state, ctx, idx, fx);
+            }
+        }
+        TabBarEvent::Close(key) => {
+            if let Some(idx) = find(state, key) {
+                let tabs = state.pane.tabs();
+                // 只剩空白页时它的 × 等于选中,避免"列表瞬空再补"的跳动。
+                if tab_close_selects_instead(&tabs[idx], tabs.len()) {
+                    select_tab(state, ctx, idx, fx);
+                } else {
+                    close_tab(state, ctx, idx, fx);
+                }
+            }
+        }
+        TabBarEvent::Move { id, to } => {
+            if let Some(from) = find(state, id) {
+                // 只改顺序;松手时(DragEnd)再一次性写盘。
+                state.pane.reorder(from, to);
+            }
+        }
+        TabBarEvent::DragStart => fx.push(Effect::TabDragging(true)),
+        TabBarEvent::DragEnd => {
+            fx.push(Effect::TabDragging(false));
+            persist_and_context(state, ctx, fx, true);
+        }
+        TabBarEvent::ContextMenu(key) => {
+            if let Some(idx) = find(state, key)
+                && let TabKind::File(path) = &state.pane.tabs()[idx].kind
+            {
+                fx.push(Effect::TabContextMenu { path: path.clone() });
+            }
+        }
+    }
 }
 
 fn toggle_render_mode(

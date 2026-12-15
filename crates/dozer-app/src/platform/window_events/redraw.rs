@@ -23,6 +23,7 @@ impl Runner {
             clipboard,
             cache,
             resized,
+            widget_redraw_at,
             ..
         } = self
         else {
@@ -196,6 +197,7 @@ impl Runner {
                     renderer,
                 );
 
+                *widget_redraw_at = None;
                 let (state, _) = interface.update(
                     &[Event::Window(
                         window::Event::RedrawRequested(Instant::now()),
@@ -205,6 +207,11 @@ impl Runner {
                     clipboard,
                     &mut Vec::new(),
                 );
+                if let user_interface::State::Updated { redraw_request, .. } = &state
+                    && crate::platform::redraw_schedule::apply(widget_redraw_at, *redraw_request)
+                {
+                    window.request_redraw();
+                }
 
                 // 项目树行内编辑刚触发时程序化聚焦真正的
                 // `text_input`(一次性位,消费即复位)。

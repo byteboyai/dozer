@@ -350,7 +350,6 @@ pub(crate) fn preview_pane<'a>(
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     dozer_panel_preview::view::pane(
         &ws.preview,
-        ws.preview_tab_first,
         ws.preview_error.as_ref(),
         ViewerPanel::Files,
         app,
@@ -371,7 +370,6 @@ pub(crate) fn project_preview_pane<'a>(
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     dozer_panel_preview::view::pane(
         &ws.project_preview,
-        ws.project_preview_tab_first,
         ws.project_preview_error.as_ref(),
         ViewerPanel::Project,
         app,

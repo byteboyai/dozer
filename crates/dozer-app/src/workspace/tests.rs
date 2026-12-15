@@ -260,12 +260,6 @@ fn effective_cwd_prefers_osc_over_spawn() {
 }
 
 #[test]
-fn preview_tab_display_width_narrower_than_term_no_dot() {
-    // 同标题下预览版无状态点,应恒窄于终端版。
-    assert!(preview_tab_display_width("a.rs") < tab_display_width("a.rs"));
-}
-
-#[test]
 fn dot_color_states() {
     use dozer_core::protocol::AgentState::*;
     // 死会话恒为灰，不论 agent 状态。
@@ -1239,9 +1233,6 @@ fn preview_pane_mut_hits_the_same_pane_as_preview_pane() {
 #[test]
 fn per_pane_companion_slots_follow_the_same_selection() {
     let mut ws = Workspace::empty_for_project_placeholder();
-    *ws.preview_tab_first_mut(PanelKind::Project) = 3;
-    *ws.preview_tab_first_mut(PanelKind::Files) = 5;
-    assert_eq!((ws.project_preview_tab_first, ws.preview_tab_first), (3, 5));
     *ws.preview_error_mut(PanelKind::Project) = Some("p".into());
     *ws.preview_error_mut(PanelKind::Files) = Some("f".into());
     assert_eq!(

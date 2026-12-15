@@ -368,6 +368,10 @@ pub struct App {
     /// 正在拖拽的页签(换位);`None` 表示未在拖拽页签。与 `dragging` 分隔线
     /// 互斥(一次左键拖拽只能是一件事)。
     pub(crate) tab_drag: Option<TabDrag>,
+    /// 预览页签栏(控件自管拖拽)报告的"正在拖"。
+    pub(crate) preview_tab_dragging: bool,
+    /// 在别处收到松手时递增,预览页签栏据此结束拖拽。
+    pub(crate) tab_drag_epoch: u64,
     /// 正在进行的图标栏面板拖拽(同栏重排/跨栏移动);`None` 表示未在拖拽。
     /// 与 `tab_drag`/`dragging` 互斥(一次左键拖拽只能是一件事)。
     pub(crate) rail_drag: Option<rail::RailDrag>,
@@ -918,6 +922,8 @@ impl App {
             dragging: None,
             dragging_row: None,
             tab_drag: None,
+            preview_tab_dragging: false,
+            tab_drag_epoch: 0,
             rail_drag: None,
             files: files::AppState::default(),
             project_link_menu: None,
@@ -2480,56 +2486,6 @@ impl App {
                 });
                 self.rekey_hover_range(HoverId::TermTabItem, HoverId::TermTabClose, from, to);
             }
-            TabGroup::Preview => {
-                if from == to {
-                    return;
-                }
-                {
-                    let Some(ws) = self.active_workspace_mut() else {
-                        return;
-                    };
-                    if to >= ws.preview.tabs().len() {
-                        return;
-                    }
-                    ws.preview.reorder(from, to);
-                }
-                self.tab_drag = Some(TabDrag {
-                    group,
-                    source: to,
-                    press_pos: drag.press_pos,
-                });
-                self.rekey_hover_range(
-                    |i| HoverId::tab_item(PanelKind::Files, i as u64),
-                    |i| HoverId::tab_close(PanelKind::Files, i as u64),
-                    from,
-                    to,
-                );
-            }
-            TabGroup::ProjectPreview => {
-                if from == to {
-                    return;
-                }
-                {
-                    let Some(ws) = self.active_workspace_mut() else {
-                        return;
-                    };
-                    if to >= ws.project_preview.tabs().len() {
-                        return;
-                    }
-                    ws.project_preview.reorder(from, to);
-                }
-                self.tab_drag = Some(TabDrag {
-                    group,
-                    source: to,
-                    press_pos: drag.press_pos,
-                });
-                self.rekey_hover_range(
-                    |i| HoverId::tab_item(PanelKind::Project, i as u64),
-                    |i| HoverId::tab_close(PanelKind::Project, i as u64),
-                    from,
-                    to,
-                );
-            }
             TabGroup::Browser => {
                 if from == to {
                     return;
@@ -3617,6 +3573,11 @@ impl App {
         self.dragging_row
     }
 
+    /// 预览页签栏是否正在拖(main.rs 松手兜底用)。
+    pub fn preview_tab_dragging(&self) -> bool {
+        self.preview_tab_dragging
+    }
+
     /// 当前正在拖拽的页签(main.rs 拖拽追踪用,调用方同 `dragging_divider`)。
     pub fn dragging_tab(&self) -> Option<TabDrag> {
         self.tab_drag
@@ -3839,6 +3800,8 @@ impl App {
     /// 与子 webview 上 JS 上报的 `mouseup`(`WebViewMouseUp`)——保证拖拽态
     /// 在任何情况下都不会残留。
     pub(crate) fn end_tab_drag(&mut self) {
+        self.tab_drag_epoch = self.tab_drag_epoch.wrapping_add(1);
+        self.preview_tab_dragging = false;
         if let Some(drag) = self.tab_drag.take()
             && drag.group == TabGroup::Project
         {
@@ -4165,49 +4128,6 @@ impl App {
         let x = x0 + (col + preedit_cols) as f32 * cell_w;
         let y = y0 + (row as f32 + 1.0) * line_h; // 光标格底部,候选窗落其下方
         (x, y, line_h)
-    }
-
-    /// `kind`(`Files`/`Project`)预览面板当前**实际渲染宽度**(逻辑像素),
-    /// 供 tab 栏分页(`byteui::interaction::tab_strip::tab_window`)当可用宽度预算——复用 webview
-    /// 定位同源的 `content_pane_bounds_for`,不再用
-    /// `byteui::theme::geometry::tab_bar_avail_px()` 那个跟真实面板宽度
-    /// 完全无关的静态估算常量(2026-09-14 用户反馈:明明面板里还有大把
-    /// 空白,tab 栏却只显示第一个、其余全甩进溢出下拉——`tab_bar_avail_px`
-    /// 原本按"顶栏项目页签"这类窄场景标定,被预览/终端/数据库/SSH 好几处
-    /// tab 栏共用后,对通常宽得多的面板严重低估)。`kind` 当前不在左右任一
-    /// 栏(极短暂的过渡态)时退回旧的静态估算,不 panic。
-    ///
-    /// 返回值要再扣掉 tab 组右侧那几颗按钮(V 溢出 / 预览·代码切换 / 收起
-    /// 列表)——渲染侧 `tab_row` 容器只吃 `content_w` 剩下的那一份
-    /// `Length::Fill`(`preview_pane_for` 里 `row![overflow_button?,
-    /// clipped_tab_row, render_mode_button?, collapse]`),真正留给 tab
-    /// 组的宽度天然比整块内容区窄。不扣的话 `tab_window` 会算出比真实能
-    /// 放下的还多一点,多出来的量被 `clipped` 容器的 `.clip(true)` 硬裁
-    /// (2026-09-14 用户反馈:新开的文件 tab 标题被裁掉一截"bum"——就是
-    /// 这个偏差)。三颗按钮里"预览·代码切换"是可选的(只对 wry 可切换
-    /// 的文件类型出现),这里按恒出现的最坏情况扣,宁可窄一点提前进溢出
-    /// 下拉,也不能宽出来被裁字。
-    pub(crate) fn preview_tab_bar_avail_px(&self, kind: PanelKind) -> f32 {
-        /// 三颗按钮(V 溢出/预览切换/收起列表)的命中区宽度粗估,均出自
-        /// `byteui::theme::icon_size::row()` 驱动的 `icons::icon_button_entry`,
-        /// 跟 `rail_button_size`(32px)同量级;`tab_bar_row` 的
-        /// `.spacing(4)` 在按钮之间、以及按钮与 tab 组之间各占一份。
-        const CHROME_BUTTON_PX: f32 = 32.0;
-        const CHROME_RESERVE_PX: f32 = CHROME_BUTTON_PX * 3.0 + 4.0 * 3.0;
-        let side = if self.left_view == kind {
-            Side::Left
-        } else if self.right_view == kind {
-            Side::Right
-        } else {
-            return byteui::theme::geometry::tab_bar_avail_px();
-        };
-        let (_, _, w, _) = webview_geometry::content_pane_bounds_for(
-            side,
-            self.window_size.0,
-            self.window_size.1,
-            &self.shell_state(),
-        );
-        (w - CHROME_RESERVE_PX).max(0.0)
     }
 
     /// 终端 tab 栏当前**实际渲染宽度**(逻辑像素),同
@@ -4708,8 +4628,10 @@ impl App {
         // 起来。首页(`home_browser`)和工作区内(`ws.browser`)两条分支共用
         // 这一个判断。
         // 页签拖拽进行中也停放网页(规则与理由见 `browser_pages_hidden`)。
-        let app_modal_open =
-            browser_pages_hidden(self.text_input_menu.is_some(), self.tab_drag.is_some());
+        let app_modal_open = browser_pages_hidden(
+            self.text_input_menu.is_some(),
+            self.tab_drag.is_some() || self.preview_tab_dragging,
+        );
         // 首页右栏恒为全局浏览器(`home_browser`),与 `left_view` 无关——
         // 进首页就让它成为浏览器 webview 池的唯一来源,否则默认 URL 的 tab
         // 建了却永远等不到 webview(见 `sync_webview_pool`)。

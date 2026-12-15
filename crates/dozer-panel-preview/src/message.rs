@@ -1,6 +1,8 @@
 //! 预览面板的消息。路由信息(项目 / 面板)由产品适配层负责,库里的消息只描述「对这一个面板做什么」。
 //! 属于 webview 页面事件 / Agent 命令的消息(`*WebviewEvent`、`PreviewCommandsFetched`)不在这里。
 
+use byteui::interaction::tab_bar::TabBarEvent;
+use dozer_preview_core::resources::ViewerPanel;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,6 +10,15 @@ use crate::tabular::TabularView;
 use crate::{
     FileProfile, LineIndex, PlantUmlDocument, PlantUmlLoadError, PreviewLoadStage, SearchOutcome,
 };
+
+/// 页签的稳定身份:`tab` 是每个 pane 自己的计数,跨项目 / 跨面板会撞,
+/// 所以带上项目与面板。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TabKey {
+    pub project: i64,
+    pub panel: ViewerPanel,
+    pub tab: usize,
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -19,6 +30,8 @@ pub enum Message {
     },
     SelectTab(usize),
     CloseTab(usize),
+    /// 页签栏控件的事件(按 [`TabKey`] 认页签,过期的 key 直接忽略)。
+    TabBar(TabBarEvent<TabKey>),
     ToggleRenderMode(usize),
     TabOverflowToggle {
         /// 光标位置,作为溢出下拉的锚点。
