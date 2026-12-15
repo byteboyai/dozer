@@ -427,17 +427,13 @@ pub enum RowDivider {
     GitLogFileDiffSplit,
 }
 
-/// 参与拖拽换位的四种 tab 组：顶栏项目页签、终端会话页签、预览页签、浏览器
-/// 页签。`main.rs` 在拖拽中只知道"当前在拖哪个组"，据此转发光标位置；真正
+/// 由应用协调拖拽换位的 tab 组：顶栏项目页签、终端会话页签、浏览器页签
+/// (预览页签栏自管拖拽,见 `byteui::interaction::tab_bar`)。`main.rs` 在拖拽中只知道"当前在拖哪个组"，据此转发光标位置；真正
 /// 的换位发生在 `App::update`（持有各组的状态与纯函数算宽度的能力）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TabGroup {
     Project,
     Terminal,
-    Preview,
-    /// Project 面板右配对的预览 tab——与 `Preview`(Files 预览)是两套独立
-    /// 状态,拖拽换位不能混用,得单独一个组区分。
-    ProjectPreview,
     Browser,
 }
 

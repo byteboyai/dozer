@@ -174,6 +174,8 @@ pub(crate) enum Runner {
         /// 把光标控制权让给 WKWebView——否则 iced 每帧把窗口光标强制刷成
         /// 箭头,会盖掉 WKWebView 自己在超链接上显示的握手光标。
         webview_rects: Vec<(f32, f32, f32, f32)>,
+        /// 控件请求的下一次重绘时间(页签淡入、提示延时),见 `redraw_schedule`。
+        widget_redraw_at: Option<std::time::Instant>,
         /// 本次 `sync_previews` 中**被丢弃或替换原生实例**的池槽 id(来自两个
         /// 池的 `PoolSyncOutcome::dropped`:预算淘汰、host 种类切换、项目切换
         /// 整池清空后重建等)。单固定槽面板(Usage/CodeHealth)在紧随其后的
@@ -575,7 +577,7 @@ impl Runner {
                 state: ElementState::Released,
                 button: winit::event::MouseButton::Left,
                 ..
-            } if app.dragging_tab().is_some() => {
+            } if app.dragging_tab().is_some() || app.preview_tab_dragging() => {
                 app.update(Message::TabDragEnd);
                 window.request_redraw();
             }
@@ -3355,9 +3357,14 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         if let Self::Ready {
             app,
             browser_native,
+            widget_redraw_at,
             ..
         } = self
         {
+            // 到点的控件请求已经由 `new_events` 重绘过,丢掉。
+            let next_widget = widget_redraw_at
+                .filter(|at| *at > std::time::Instant::now())
+                .map(|at| at.saturating_duration_since(std::time::Instant::now()));
             // 页签标题 tooltip 的 3s 悬停计时:还没满 3s 的页签需要继续排
             // 唤醒,满 3s 那一刻靠 `next_tooltip_wake` 算出的剩余时间精确
             // 重绘出气泡;满 3s 后 `next_tooltip_wake` 返回 None,不再空转。
@@ -3375,7 +3382,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             // Browser Use 的条件等待/拖拽：事件环只在输入和 CEF 自己的调度时醒，
             // 这类定时操作要自己排下一拍。
             let next_browser_timed = browser_native.cef_timed_poll_interval();
-            let wakes: [(bool, Duration); 12] = [
+            let wakes: [(bool, Duration); 13] = [
                 (
                     app.any_hover_anim_active(),
                     crate::event::HOVER_ANIM_INTERVAL,
@@ -3404,6 +3411,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 // An in-flight fetch wakes us through its completion event;
                 // only schedule the next poll when no request is pending.
                 (next_locale.is_some(), next_locale.unwrap_or(Duration::ZERO)),
+                (next_widget.is_some(), next_widget.unwrap_or(Duration::ZERO)),
                 (
                     next_browser_timed.is_some(),
                     next_browser_timed.unwrap_or(Duration::ZERO),
@@ -3643,6 +3651,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 // 当前项目(清空空池是 no-op)。
                 webview_project: None,
                 webview_rects: Vec::new(),
+                widget_redraw_at: None,
                 pool_dropped_ids: std::collections::HashSet::new(),
                 cursor_phys: winit::dpi::PhysicalPosition::new(0.0, 0.0),
                 files_dragging: false,
@@ -3840,6 +3849,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 group_chat_create_overlay,
                 todo_detail_overlay,
                 toast_overlay,
+                widget_redraw_at,
                 ..
             } = self
             else {
@@ -4118,10 +4128,15 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 // 漏掉光标形状变化(代码编辑器的 I 形即由此丢失)。见
                 // `apply_mouse_cursor` 文档。
                 if let user_interface::State::Updated {
-                    mouse_interaction, ..
+                    mouse_interaction,
+                    redraw_request,
+                    ..
                 } = state
                 {
                     apply_mouse_cursor(window, app, webview_rects, mouse_interaction);
+                    if crate::platform::redraw_schedule::apply(widget_redraw_at, redraw_request) {
+                        window.request_redraw();
+                    }
                 }
 
                 events.clear();

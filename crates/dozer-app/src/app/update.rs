@@ -2340,16 +2340,14 @@ impl App {
             PM::TabOverflowToggle { .. } => PM::TabOverflowToggle { cursor },
             other => other,
         };
-        // 得在借用 `ws` 之前算好——`preview_tab_bar_avail_px` 要 `&self`。
-        let avail_px = self.preview_tab_bar_avail_px(kind);
         let locale = self.locale.active_locale().to_string();
         let mut app_level = Vec::new();
         match project_id {
             Some(project_id) => self.with_project(project_id, |ws, io| {
-                app_level = ws.preview_dispatch(kind, msg, io, &locale, avail_px);
+                app_level = ws.preview_dispatch(kind, msg, io, &locale);
             }),
             None => self.with_focused_project(|ws, io| {
-                app_level = ws.preview_dispatch(kind, msg, io, &locale, avail_px);
+                app_level = ws.preview_dispatch(kind, msg, io, &locale);
             }),
         }
         self.handle_preview_app_effects(kind, app_level);
@@ -2440,7 +2438,7 @@ impl App {
         let locale = self.locale.active_locale().to_string();
         let mut app_level = Vec::new();
         self.with_project(project_id, |ws, io| {
-            app_level = ws.preview_dispatch(kind, msg, io, &locale, 0.0);
+            app_level = ws.preview_dispatch(kind, msg, io, &locale);
         });
         self.handle_preview_app_effects(kind, app_level);
     }
@@ -2453,17 +2451,16 @@ impl App {
         use dozer_panel_preview::Effect;
         for effect in effects {
             match effect {
-                // 按住页签(选中处理)＝准备拖的来源。
-                Effect::TabSelected { index } => {
-                    let group = match kind {
-                        PanelKind::Project => TabGroup::ProjectPreview,
-                        _ => TabGroup::Preview,
-                    };
-                    self.tab_drag = Some(TabDrag {
-                        group,
-                        source: index,
-                        press_pos: self.last_cursor,
-                    });
+                // 页签拖拽进行中要停放原生网页。
+                Effect::TabDragging(dragging) => self.preview_tab_dragging = dragging,
+                // 文件页签右键:弹文件面板那份页签菜单。
+                Effect::TabContextMenu { path } => {
+                    self.update(Message::Files(
+                        crate::extensions::files::Message::TabContextMenuOpen {
+                            kind: crate::extensions::files::state::preview_kind_of(kind),
+                            path,
+                        },
+                    ));
                 }
                 // 预览内选区右键:库只报原始 webview 坐标,窗口坐标换算 /
                 // 原生菜单弹出仍在本 crate(需要几何与终端可见性)。
@@ -2488,24 +2485,6 @@ impl App {
                             range,
                             selected_text,
                         });
-                    }
-                }
-                // 关掉的 tab 若正被悬停,残留的 hover 记录会被将来复用同一下标的新 tab 继承。
-                Effect::TabClosed { index, old_len } => {
-                    if matches!(kind, PanelKind::Project) {
-                        self.dehover_after_tab_close(
-                            |i| HoverId::tab_item(PanelKind::Project, i as u64),
-                            |i| HoverId::tab_close(PanelKind::Project, i as u64),
-                            index,
-                            old_len,
-                        );
-                    } else {
-                        self.dehover_after_tab_close(
-                            |i| HoverId::tab_item(PanelKind::Files, i as u64),
-                            |i| HoverId::tab_close(PanelKind::Files, i as u64),
-                            index,
-                            old_len,
-                        );
                     }
                 }
                 _ => {}
