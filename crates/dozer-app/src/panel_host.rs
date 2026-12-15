@@ -38,8 +38,6 @@ pub struct CollapseButton<'a, M, H> {
 pub trait PanelHost {
     /// 某个按钮/页签的悬停动画进度 0.0..=1.0。
     fn hover_progress(&self, id: HoverId) -> f32;
-    /// 悬停是否已持续满 tooltip 延迟(该弹标题全称 tooltip 了)。
-    fn hover_tooltip_ready(&self, id: HoverId) -> bool;
     /// 两栏面板的列表列当前是否收起。
     fn list_collapsed(&self, kind: PanelKind) -> bool;
     /// 列表列的折叠/展开按钮(图标随面板所在栏位镜像)。
@@ -63,10 +61,6 @@ pub trait PanelHost {
 impl PanelHost for App {
     fn hover_progress(&self, id: HoverId) -> f32 {
         App::hover_progress(self, id)
-    }
-
-    fn hover_tooltip_ready(&self, id: HoverId) -> bool {
-        App::hover_tooltip_ready(self, id)
     }
 
     fn list_collapsed(&self, kind: PanelKind) -> bool {
@@ -154,9 +148,6 @@ mod tests {
     impl PanelHost for FakeHost {
         fn hover_progress(&self, _id: HoverId) -> f32 {
             0.0
-        }
-        fn hover_tooltip_ready(&self, _id: HoverId) -> bool {
-            false
         }
         fn list_collapsed(&self, _kind: PanelKind) -> bool {
             false

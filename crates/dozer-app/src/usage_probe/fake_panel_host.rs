@@ -20,9 +20,6 @@ impl PanelHost for FakePanelHost {
     fn hover_progress(&self, _id: HoverId) -> f32 {
         0.0
     }
-    fn hover_tooltip_ready(&self, _id: HoverId) -> bool {
-        false
-    }
     fn list_collapsed(&self, _kind: PanelKind) -> bool {
         false
     }

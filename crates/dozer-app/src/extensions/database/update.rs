@@ -75,7 +75,7 @@ pub fn update(
     repo_path: &Path,
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + Clone + 'static,
-    locale: &str,
+    _locale: &str,
 ) {
     match msg {
         // 这两个溢出开关由 `app.rs` 主级 `update` 拦截(需要 `App::last_cursor`),
@@ -459,11 +459,9 @@ pub fn update(
         }
         Message::SelectTab(idx) => {
             ws_state.content.select(idx);
-            reveal_tab_widths(ws_state, idx + 1, locale);
         }
         Message::SelectBlankTab => {
             ws_state.content.select_blank();
-            reveal_tab_widths(ws_state, 0, locale);
         }
         Message::CloseTab(idx) => ws_state.content.close(idx),
         Message::BrowseWhereChanged(tab_id, v) => {
@@ -578,9 +576,8 @@ pub fn update(
             }
             apply_query_result(q, result);
         }
-        Message::TabHover(..) => {
-            // 内容窗格 tab 悬停:由内核 `App::update` 的特化臂转发到
-            // `HoverId::tab_item`/`tab_close`(`PanelKind::Database`),吃不到这里。
+        Message::TabBar(..) => {
+            // 页签栏交互由内核 `App::update_database_ui` 拦截(要写拖拽标志),吃不到这里。
         }
     }
 }

@@ -123,6 +123,14 @@ pub enum SshTabKind {
     Sftp,
 }
 
+/// SSH 页签栏里一个页签的稳定身份:项目 + (主机, 种类);`tab` 为 `None` 是打头的"空白"占位页签。
+/// 带项目是为了切项目时页签栏控件里的悬停/滚动状态不串。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SshTabKey {
+    pub scope: i64,
+    pub tab: Option<(String, SshTabKind)>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum AuthMethod {
     Password,
@@ -647,6 +655,8 @@ pub enum Message {
     /// `app.rs::ssh_tab_bar`)。同上,内核拦截(需要 `&mut Workspace` 清
     /// `ssh_active`)。
     SelectBlankTab,
+    /// 页签栏(byteui `TabBar`)的交互;内核在 `update_ssh_ui` 里拦截,转成上面几条。
+    TabBar(byteui::interaction::tab_bar::TabBarEvent<SshTabKey>),
     /// tab 栏溢出下拉开关,语义同顶层 `Message::TermTabOverflowToggle`。
     TabOverflowToggle,
     /// tab 栏溢出下拉:点击外部关闭。同样由 `App::update` 拦截。
@@ -922,6 +932,7 @@ pub fn update(
         | Message::CloseSshTab(..)
         | Message::SelectSshTab(..)
         | Message::SelectBlankTab
+        | Message::TabBar(..)
         | Message::TabOverflowToggle
         | Message::TabOverflowDismiss
         | Message::Sftp(..)
