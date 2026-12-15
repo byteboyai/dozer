@@ -86,9 +86,9 @@ pub fn agent_icon(agent: AgentKind) -> IconKind {
             byteui::theme::color::ColorScheme::Light => IconKind::QoderLight,
             byteui::theme::color::ColorScheme::Dark => IconKind::QoderDark,
         },
-        // byteui 还没有豆包品牌图标(要加得在 byteui 仓库出图并发新 tag),
-        // 先跟 v8agent 一样用通用 Bot 剪影,不阻塞 L1 接入。
-        AgentKind::V8agent | AgentKind::Doubao | AgentKind::Unknown => IconKind::Bot,
+        AgentKind::Doubao => IconKind::Doubao,
+        // v8agent / Unknown 暂无品牌图标,沿用通用 Bot 剪影。
+        AgentKind::V8agent | AgentKind::Unknown => IconKind::Bot,
     }
 }
 
