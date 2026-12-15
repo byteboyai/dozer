@@ -857,7 +857,7 @@ dependencies = [
 [[package]]
 name = "bytehost-apps"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "bytes",
  "flate2",
@@ -879,7 +879,7 @@ dependencies = [
 [[package]]
 name = "bytehost-browser-cef"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "bytehost-browser-core",
  "cef",
@@ -890,7 +890,7 @@ dependencies = [
 [[package]]
 name = "bytehost-browser-core"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "serde",
  "serde_json",
@@ -899,7 +899,7 @@ dependencies = [
 [[package]]
 name = "bytehost-client"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "bytehost-apps",
  "tokio",
@@ -909,7 +909,7 @@ dependencies = [
 [[package]]
 name = "bytehost-core"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "serde",
  "serde_json",
@@ -918,7 +918,7 @@ dependencies = [
 [[package]]
 name = "bytehost-desktop"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "block2 0.6.2",
  "bytehost-core",
@@ -944,7 +944,7 @@ dependencies = [
 [[package]]
 name = "bytehost-git-accounts"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "keyring",
  "reqwest",
@@ -956,7 +956,7 @@ dependencies = [
 [[package]]
 name = "bytehost-panel"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "bytehost-apps",
  "bytehost-client",
@@ -965,7 +965,7 @@ dependencies = [
 [[package]]
 name = "bytehost-settings"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "bytehost-git-accounts",
  "serde",
@@ -974,7 +974,7 @@ dependencies = [
 [[package]]
 name = "bytehost-settings-ui"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "bytehost-apps",
  "bytehost-git-accounts",
@@ -987,7 +987,7 @@ dependencies = [
 [[package]]
 name = "bytehost-webview"
 version = "0.1.0"
-source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.37#d6a21036bedcf80672810dd9e7c993de7b3f1511"
+source = "git+https://github.com/byteboyai/bytehost?tag=v0.4.38#f3326f277ca22c461230baab0fc71c87d1a298aa"
 dependencies = [
  "bytehost-apps",
  "serde",
@@ -1036,8 +1036,8 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
 name = "byteui"
-version = "0.5.4"
-source = "git+https://github.com/byteboyai/byteui?tag=v0.5.4#eb3de6ad4386d1bcfb2b0fc4b3efb613ab91c054"
+version = "0.5.5"
+source = "git+https://github.com/byteboyai/byteui?tag=v0.5.5#a69876e981176f2b1c61764a93134852e89b5273"
 dependencies = [
  "iced_futures",
  "iced_renderer",
@@ -3753,7 +3753,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 1.0.69",
- "windows 0.58.0",
+ "windows 0.57.0",
 ]
 
 [[package]]
@@ -10632,7 +10632,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.48.0",
 ]
 
 [[package]]
