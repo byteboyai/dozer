@@ -35,9 +35,7 @@ mod view;
 pub const WEB_OWNER: &str = "dozer.web";
 
 #[cfg(feature = "ui")]
-pub use adapter::{
-    BrowserAvailability, BrowserDisplay, BrowserRegion, TAB_TOOLTIP_DELAY, TabView, chrome_top_px,
-};
+pub use adapter::{BrowserAvailability, BrowserDisplay, BrowserRegion, chrome_top_px};
 #[cfg(feature = "ui")]
 pub use addr_focus::{CaptureAddrFocus, addr_field_id, take_addr_focused};
 #[cfg(feature = "ui")]
@@ -52,7 +50,7 @@ pub use state::{AgentState, State};
 #[cfg(feature = "ui")]
 pub use tabs::{BrowserTab, Tabs};
 #[cfg(feature = "ui")]
-pub use update::{Message, NavAction, request_bookmarks_refresh, update};
+pub use update::{Message, NavAction, TabKey, request_bookmarks_refresh, update};
 #[cfg(feature = "ui")]
 pub use view::view;
 

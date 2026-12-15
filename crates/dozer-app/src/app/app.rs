@@ -2395,29 +2395,12 @@ impl App {
     }
 
     /// 距下一个 tooltip 计时满 2s 的最短剩余时间:main.rs 据此排下次唤醒,做到
-    /// "恰好满 2s 才重绘",不空转也不延迟。浏览器面板页签的计时一并纳入。
+    /// "恰好满 2s 才重绘",不空转也不延迟。
     pub fn next_tooltip_wake(&self) -> Option<std::time::Duration> {
-        let mut next = self
-            .hover_tooltip_starts
+        self.hover_tooltip_starts
             .values()
             .filter_map(|start| HOVER_TOOLTIP_DELAY.checked_sub(start.elapsed()))
-            .min();
-        let browser_next = self
-            .home_browser
-            .next_tooltip_wake()
-            .into_iter()
-            .chain(self.projects.values().filter_map(|s| match s {
-                WorkspaceSlot::Loaded(ws) => ws.browser.next_tooltip_wake(),
-                _ => None,
-            }))
-            .min();
-        next = match (next, browser_next) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        };
-        next
+            .min()
     }
 
     /// 拖拽换位:把当前拖起的源项(`self.tab_drag.source`)移到 `group` 组的
@@ -2464,25 +2447,6 @@ impl App {
                 // 下一帧鼠标移动会立刻重新点亮,观感上无感知。
                 self.hover_anims.retain(|k, _| {
                     !matches!(k, HoverId::ProjectTabItem(_) | HoverId::ProjectTabClose(_))
-                });
-            }
-            TabGroup::Browser => {
-                if from == to {
-                    return;
-                }
-                {
-                    let Some(ws) = self.active_workspace_mut() else {
-                        return;
-                    };
-                    if to >= ws.browser.tab_count() {
-                        return;
-                    }
-                    ws.browser.reorder_tab(from, to);
-                }
-                self.tab_drag = Some(TabDrag {
-                    group,
-                    source: to,
-                    press_pos: drag.press_pos,
                 });
             }
         }

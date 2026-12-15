@@ -11,9 +11,8 @@
 #[cfg(target_os = "macos")]
 pub(crate) use byteui::interaction::panel_tabs::tab_overflow_items;
 pub(crate) use byteui::interaction::panel_tabs::{
-    NO_TAB_W_LIMIT, PANEL_TAB_PAD_LEFT, PANEL_TAB_PAD_X, PANEL_TAB_PAD_Y, PanelTabArgs,
-    TabOverflowEntry, TabOverflowMenuArgs, panel_tab, tab_container_style, tab_label,
-    tab_overflow_button, tab_overflow_menu,
+    NO_TAB_W_LIMIT, PANEL_TAB_PAD_LEFT, PANEL_TAB_PAD_X, PANEL_TAB_PAD_Y, TabOverflowEntry,
+    TabOverflowMenuArgs, tab_container_style, tab_label, tab_overflow_button, tab_overflow_menu,
 };
 
 use byteui::interaction::icons;
