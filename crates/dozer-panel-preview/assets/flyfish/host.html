@@ -32,6 +32,19 @@
     background-color: var(--sb-thumb-hover);
   }
   ::-webkit-scrollbar-corner { background: transparent; }
+
+  /* Markdown 正文外层不做成卡片:去掉圆角边框与阴影,背景与面板底色一致。
+     用 !important 压过 flyfish text 渲染器在渲染时注入的 `.markdown-body`
+     样式(它晚于本静态样式注入,等特异性下会赢,必须靠 !important)。 */
+  .markdown-body {
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background: var(--preview-bg) !important;
+  }
+  .markdown-viewer {
+    background: var(--preview-bg) !important;
+  }
 </style>
 <script src="./flyfish-file-viewer-web-full.iife.js"></script>
 </head>
