@@ -3,6 +3,7 @@ use crate::adapter::PanelDisplay;
 use bytehost_desktop::HoverSlot;
 
 use byteui::interaction::icons;
+use byteui::interaction::panel_tabs::{PANEL_TAB_PAD_LEFT, PANEL_TAB_PAD_X, PANEL_TAB_PAD_Y};
 use iced_widget::core::mouse;
 use iced_widget::core::{Border, Color, Element, Length, Padding};
 use iced_widget::{MouseArea, button, column, container, row, space, text};
@@ -181,12 +182,23 @@ pub fn todo_view_tab<'a>(
     // (同 `panel_tab` 的标题染色)。之前误加 `.color(Color::TRANSPARENT)`
     // ——iced `Text::color()` 一旦调用就是固定值、不是"占位待继承",导致
     // 文字恒透明不可见(2026-09-04 用户反馈肉眼看不到 tab 文字)。
-    let content = text(label).size(byteui::theme::font::body());
+    // 字号/字体/内边距与 Agent PTY 页签(byteui `panel_tab`)一致:标题
+    // `top_bar_font()`(Medium)+ `body()`,横向内边距 `PANEL_TAB_PAD_*`,
+    // 高度钉 `tab_button_size()`(与 `panel_tab` 的关闭按钮同高)。
+    let content = text(label)
+        .font(byteui::theme::font::top_bar_font())
+        .size(byteui::theme::font::body())
+        .wrapping(iced_widget::core::text::Wrapping::None);
     let btn = button(content)
         .on_press(Message::SelectView(view))
         .width(Length::Shrink)
         .height(Length::Fixed(byteui::theme::geometry::tab_button_size()))
-        .padding([5, 14])
+        .padding(Padding {
+            top: PANEL_TAB_PAD_Y,
+            right: PANEL_TAB_PAD_X,
+            bottom: PANEL_TAB_PAD_Y,
+            left: PANEL_TAB_PAD_LEFT,
+        })
         .style(move |_t: &iced_widget::Theme, status| {
             if active {
                 // 选中 → 同 `panel_tab` 激活态:CARD 实底 + 1px `theme.border`。
