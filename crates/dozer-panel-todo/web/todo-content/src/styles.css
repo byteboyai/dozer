@@ -45,14 +45,16 @@ html, body {
 
 .todo-root { display: flex; flex-direction: column; height: 100%; position: relative;
   border-top: 1px solid var(--border); }
-.todo-scroll { flex: 1; overflow-y: auto; padding: 0 var(--content-inset) 8px; }
-.todo-scroll { scrollbar-width: thin; scrollbar-color: var(--sb-thumb) transparent; }
-.todo-scroll::-webkit-scrollbar { width: 10px; height: 10px; }
+/* 滚动条正好占掉右侧那段留白,卡片才能与搜索框、新增框左右对齐。`overflow-y: scroll`
+   让这段宽度在内容不溢出时也保留。不要再加标准属性 `scrollbar-width`/`scrollbar-color`:
+   加了 WebKit 会忽略下面的 `::-webkit-scrollbar`,改用更宽的系统滚动条。 */
+.todo-scroll { flex: 1; overflow-y: scroll; padding: 0 0 8px var(--content-inset); }
+.todo-scroll::-webkit-scrollbar { width: var(--content-inset); }
 .todo-scroll::-webkit-scrollbar-track { background: transparent; }
 .todo-scroll::-webkit-scrollbar-thumb {
   background-color: var(--sb-thumb);
   border-radius: 999px;
-  border: 3px solid transparent;
+  border: 2px solid transparent;
   background-clip: content-box;
 }
 .todo-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--sb-thumb-hover); }
@@ -106,10 +108,14 @@ html, body {
 .send-btn { color: var(--cream); }
 
 /* 新增框 */
-.add-box { padding: 4px var(--content-inset) 6px; border-top: 1px solid var(--border); }
+/* 底部不再留白:宿主为避开面板圆角,已把网页区域比面板底边缩进 8px(左栏原生的
+   「清空列表」按钮距底边 7px)。这里再加留白,间隙就成了两倍。 */
+.add-box { padding: 4px var(--content-inset) 0; border-top: 1px solid var(--border); }
 .add-resize-handle { height: 6px; margin: 0 auto 4px; width: 48px; border-radius: 3px; background: var(--border); cursor: ns-resize; }
 .add-row { position: relative; }
-.add-input { width: 100%; resize: none; padding: 8px 40px 8px 10px; font: inherit; color: var(--cream); background: var(--bg);
+/* `display: block`:textarea 默认按行内元素排版,下面会多出几像素基线留白,输入框到面板底部
+   的间隙就比左栏「清空列表」按钮的大。 */
+.add-input { display: block; overflow-x: hidden; width: 100%; resize: none; padding: 8px 40px 8px 10px; font: inherit; color: var(--cream); background: var(--bg);
   border: 1px solid var(--border); border-radius: 8px; outline: 0; }
 .add-input:hover, .add-input:focus { border-color: var(--gold); }
 .add-submit { position: absolute; right: 8px; bottom: 8px; width: 24px; height: 24px; border-radius: 12px; color: var(--dim); font-size: 14px; }

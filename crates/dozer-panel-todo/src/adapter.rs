@@ -44,7 +44,15 @@ pub trait PanelDisplay {
     }
 }
 
-/// 右区顶栏行的内高:`tab_button_size + 8`。**唯一来源**:视图和产品的 webview 让位几何都读它。
+/// 顶栏行在页签上方的留白,同 Agent PTY 面板的内边距(8,随全局缩放)。左栏标题行也用它。
+pub fn top_row_pad_top_px() -> f32 {
+    8.0 * byteui::theme::icon_size::scale()
+}
+
+/// 右区顶栏行的内高:上留白 8 + 页签高 + 到分割线的间距 4,分割线因此与 Agent PTY 等面板齐平。
+/// **唯一来源**:视图和产品的 webview 让位几何都读它。
 pub fn top_row_inner_h_px() -> f32 {
-    byteui::theme::geometry::tab_button_size() + 8.0
+    top_row_pad_top_px()
+        + byteui::theme::geometry::tab_button_size()
+        + 4.0 * byteui::theme::icon_size::scale()
 }

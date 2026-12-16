@@ -3,7 +3,7 @@ use crate::adapter::PanelDisplay;
 use bytehost_desktop::HoverSlot;
 
 use byteui::interaction::icons;
-use byteui::interaction::panel_tabs::{PANEL_TAB_PAD_LEFT, PANEL_TAB_PAD_X, PANEL_TAB_PAD_Y};
+use byteui::interaction::panel_tabs::PANEL_TAB_PAD_LEFT;
 use iced_widget::core::mouse;
 use iced_widget::core::{Border, Color, Element, Length, Padding};
 use iced_widget::{MouseArea, button, column, container, row, space, text};
@@ -49,11 +49,10 @@ pub fn view<'a>(
     } = geometry;
 
     // ---- header（挂在左栏，同 Project/Files 面板"头在列表侧"的既有惯例） ----
-    // 横向沿用面板内边距；顶部与右侧 tab 行的居中留白一致。
-    // panel_head 自带的 4px 线前间距对应 tab 行下半部的 4px 留白，
-    // 不能再叠加 project_pane 的顶部 padding，否则左侧分割线会偏低。
-    let header_top =
-        (crate::adapter::top_row_inner_h_px() - byteui::theme::geometry::tab_button_size()) / 2.0;
+    // 横向沿用面板内边距；顶部与右侧 tab 行的上留白一致。
+    // panel_head 自带的 4px 线前间距对应 tab 行下方的 4px 留白,
+    // 两侧分割线因此齐平。
+    let header_top = crate::adapter::top_row_pad_top_px();
     let header = container(app.panel_head(icons::IconKind::ListTodo, t(app, "title", "Todo")))
         .padding(Padding {
             top: header_top,
@@ -123,14 +122,14 @@ pub fn view<'a>(
         .align_y(iced_widget::core::Alignment::Center)
         .spacing(4)
         .padding(Padding {
+            top: crate::adapter::top_row_pad_top_px(),
+            bottom: top_row_pad_bottom_px(),
             left: app.header_padding().left,
             right: app.header_padding().right,
-            ..Padding::default()
         }),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(crate::adapter::top_row_inner_h_px()))
-    .align_y(iced_widget::core::alignment::Vertical::Center);
+    .height(Length::Fixed(crate::adapter::top_row_inner_h_px()));
     let body: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
         match ws_state.view() {
             TodoView::List => todo_content_slot(
@@ -160,6 +159,11 @@ pub fn view<'a>(
     (sidebar_pane, content_pane)
 }
 
+/// 页签下沿到分割线的间距,同 Agent PTY 面板(4,随全局缩放)。
+fn top_row_pad_bottom_px() -> f32 {
+    4.0 * byteui::theme::icon_size::scale()
+}
+
 /// 右区顶部一个视图模式切换 tab(纯文字 pill):选中态 cream 文字 + `card`
 /// 实底 + 1px `theme.border` 描边,未选中态静止为 `dim` 文字。
 ///
@@ -182,23 +186,22 @@ pub fn todo_view_tab<'a>(
     // (同 `panel_tab` 的标题染色)。之前误加 `.color(Color::TRANSPARENT)`
     // ——iced `Text::color()` 一旦调用就是固定值、不是"占位待继承",导致
     // 文字恒透明不可见(2026-09-04 用户反馈肉眼看不到 tab 文字)。
-    // 字号/字体/内边距与 Agent PTY 页签(byteui `panel_tab`)一致:标题
-    // `top_bar_font()`(Medium)+ `body()`,横向内边距 `PANEL_TAB_PAD_*`,
-    // 高度钉 `tab_button_size()`(与 `panel_tab` 的关闭按钮同高)。
-    let content = text(label)
-        .font(byteui::theme::font::top_bar_font())
-        .size(byteui::theme::font::body())
-        .wrapping(iced_widget::core::text::Wrapping::None);
+    // 字号/字体与 Agent PTY 页签(byteui `TabBar`)一致:标题 `top_bar_font()`
+    // (Medium)+ `body()`,高度钉 `tab_button_size()`(与 PTY 页签的关闭按钮
+    // 同高)。iced 的 `button` 不会把内容垂直居中,要自己套一层 `center_y`。
+    // PTY 页签右侧靠关闭按钮撑开,这里没有 ×,左右内边距取相同值。
+    let content = container(
+        text(label)
+            .font(byteui::theme::font::top_bar_font())
+            .size(byteui::theme::font::body())
+            .wrapping(iced_widget::core::text::Wrapping::None),
+    )
+    .center_y(Length::Fill);
     let btn = button(content)
         .on_press(Message::SelectView(view))
         .width(Length::Shrink)
         .height(Length::Fixed(byteui::theme::geometry::tab_button_size()))
-        .padding(Padding {
-            top: PANEL_TAB_PAD_Y,
-            right: PANEL_TAB_PAD_X,
-            bottom: PANEL_TAB_PAD_Y,
-            left: PANEL_TAB_PAD_LEFT,
-        })
+        .padding([0.0, PANEL_TAB_PAD_LEFT])
         .style(move |_t: &iced_widget::Theme, status| {
             if active {
                 // 选中 → 同 `panel_tab` 激活态:CARD 实底 + 1px `theme.border`。
@@ -818,9 +821,10 @@ mod top_row_tests {
     /// 评审关注点 4:视图用的顶栏行高就是 `adapter::top_row_inner_h_px`,没有第二份。
     #[test]
     fn top_row_height_has_one_source() {
+        let scale = byteui::theme::icon_size::scale();
         assert_eq!(
             crate::adapter::top_row_inner_h_px(),
-            byteui::theme::geometry::tab_button_size() + 8.0
+            byteui::theme::geometry::tab_button_size() + 12.0 * scale
         );
     }
 }

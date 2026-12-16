@@ -181,7 +181,12 @@ mod tests {
     #[test]
     fn todo_top_row_is_tab_height_plus_padding_plus_divider() {
         let inner = todo_top_row_inner_h_px();
-        assert_eq!(inner, byteui::theme::geometry::tab_button_size() + 8.0);
+        // 8(上留白) + 页签高 + 4(到分割线):分割线与 Agent PTY 面板齐平。
+        let scale = byteui::theme::icon_size::scale();
+        assert_eq!(
+            inner,
+            byteui::theme::geometry::tab_button_size() + 12.0 * scale
+        );
         assert_eq!(todo_top_row_h_px(), inner + 1.0);
     }
 }
