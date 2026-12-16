@@ -8,7 +8,6 @@ use super::{
     format_todo_month_day, is_active_todo, is_optimistic_id, parse_month_day, todo_display_state,
     visible_category_rows,
 };
-use crate::adapter::AgentIconData;
 use dozer_model::{AgentKind, LocaleStamp, LocalizedText, Stamped, TodoInfo};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -80,15 +79,6 @@ pub struct CategoryRowVm {
     pub depth: usize,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct AgentVm {
-    pub kind: AgentKind,
-    pub label: &'static str,
-    /// Rust 内嵌的 SVG 原文(可信来源,前端用 innerHTML 渲染)。
-    pub icon_svg: String,
-    pub preserves_color: bool,
-}
-
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 pub struct TodayVm {
     pub year: i32,
@@ -105,36 +95,12 @@ pub struct TodoViewPayload {
     pub items: Vec<TodoCardVm>,
     /// 全展开拍平,供分类选择器按 `depth` 缩进。
     pub categories: Vec<CategoryRowVm>,
-    pub agents: Vec<AgentVm>,
     pub add_height_px: f32,
     pub today: TodayVm,
     /// 新增后 2 秒高亮的任务 id(沿用 `Flash` 计时)。
     pub selected_id: Option<i64>,
     /// 每次要求"滚回顶部"时递增。
     pub scroll_nonce: u32,
-}
-
-/// 指派选择器里的四个 headless agent(与 `dispatch_items` 一致)。
-pub const DISPATCH_AGENTS: [AgentKind; 4] = [
-    AgentKind::Claude,
-    AgentKind::Codebuddy,
-    AgentKind::Opencode,
-    AgentKind::V8agent,
-];
-
-pub fn agent_vms(icon_of: &dyn Fn(AgentKind) -> AgentIconData) -> Vec<AgentVm> {
-    DISPATCH_AGENTS
-        .into_iter()
-        .map(|agent| {
-            let icon = icon_of(agent);
-            AgentVm {
-                kind: agent,
-                label: agent.display_label(),
-                icon_svg: String::from_utf8_lossy(&icon.bytes).into_owned(),
-                preserves_color: icon.preserves_color,
-            }
-        })
-        .collect()
 }
 
 /// 每张任务卡片的派生状态(需要看派发的目标 session 是否存活,所以除了 `WorkspaceState` 还要
@@ -162,15 +128,8 @@ pub fn current_view_payload(
     session_alive: &dyn Fn(&str) -> bool,
     project_id: i64,
     today: (i32, u32, u32),
-    icon_of: &dyn Fn(AgentKind) -> AgentIconData,
 ) -> TodoViewPayload {
-    build_payload(
-        todo,
-        &derive_states(todo, session_alive),
-        project_id,
-        today,
-        agent_vms(icon_of),
-    )
+    build_payload(todo, &derive_states(todo, session_alive), project_id, today)
 }
 
 /// 纯函数,便于不构造 `Workspace` 地测试。`states` 与 `todo.items` 等长。
@@ -179,7 +138,6 @@ pub fn build_payload(
     states: &[TodoState],
     project_id: i64,
     today: (i32, u32, u32),
-    agents: Vec<AgentVm>,
 ) -> TodoViewPayload {
     let allowed = filter_todos_by_category(&todo.items, &todo.categories, todo.category_selected);
     let category_name = |id: Option<i64>| {
@@ -245,7 +203,6 @@ pub fn build_payload(
         },
         items,
         categories,
-        agents,
         add_height_px: todo.add_input_height(),
         today: TodayVm {
             year: today.0,
@@ -317,7 +274,7 @@ pub enum TodoWebviewEvent {
     Reorder { id: i64, after_id: Option<i64> },
     SetStatus { id: i64, state: SetStatusTarget },
     SetPlanDate { id: i64, date: String },
-    AssignAgent { id: i64, agent: AgentKind },
+    SendToAgent { id: i64 },
     SetCategory { id: i64, category_id: Option<i64> },
     OpenDetail { id: i64 },
     AddHeight { px: f32 },
@@ -332,7 +289,7 @@ pub fn parse_todo_event(body: &str) -> Result<TodoWebviewEvent, String> {
 #[derive(Debug, Clone)]
 pub enum Routed {
     Message(Message),
-    AssignAgent { idx: usize, agent: AgentKind },
+    SendToAgent { id: i64 },
     OpenDetail { idx: usize },
 }
 
@@ -393,11 +350,9 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
                 format!("{m:02}-{d:02}"),
             )))
         }
-        Ev::AssignAgent { id, agent } => {
-            let idx = index_of(items, id)?;
-            DISPATCH_AGENTS
-                .contains(&agent)
-                .then_some(Routed::AssignAgent { idx, agent })
+        Ev::SendToAgent { id } => {
+            index_of(items, id)?;
+            Some(Routed::SendToAgent { id })
         }
         Ev::SetCategory { id, category_id } => {
             index_of(items, id)?;
@@ -549,7 +504,7 @@ mod tests {
         ws.categories = vec![category(10, None, "后端"), category(11, Some(10), "接口")];
         ws.category_selected = CategoryFilter::Node(10);
         let states = vec![TodoState::Pending; 3];
-        let p = build_payload(&ws, &states, 7, (2026, 10, 2), vec![]);
+        let p = build_payload(&ws, &states, 7, (2026, 10, 2));
         assert_eq!(p.project_id, 7);
         assert_eq!(p.category_key, "node:10");
         assert_eq!(p.items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![1, 3]);
@@ -565,7 +520,7 @@ mod tests {
         done.completed_at_ms = Some(0);
         let ws = state_with(vec![todo(1, "进行"), paused, done]);
         let states = vec![TodoState::InProgress, TodoState::Suspended, TodoState::Done];
-        let p = build_payload(&ws, &states, 1, (2026, 10, 2), vec![]);
+        let p = build_payload(&ws, &states, 1, (2026, 10, 2));
         assert_eq!(p.items[0].segment, SegmentKey::Active);
         assert_eq!(p.items[1].segment, SegmentKey::Paused);
         assert_eq!(p.items[2].segment, SegmentKey::Done);
@@ -577,8 +532,7 @@ mod tests {
     #[test]
     fn payload_category_key_covers_all_filters() {
         let mut ws = state_with(vec![]);
-        let key =
-            |ws: &WorkspaceState| build_payload(ws, &[], 1, (2026, 10, 2), vec![]).category_key;
+        let key = |ws: &WorkspaceState| build_payload(ws, &[], 1, (2026, 10, 2)).category_key;
         ws.category_selected = CategoryFilter::All;
         assert_eq!(key(&ws), "all");
         ws.category_selected = CategoryFilter::Uncategorized;
@@ -591,7 +545,7 @@ mod tests {
     fn payload_flattens_categories_with_depth_and_parent() {
         let mut ws = state_with(vec![]);
         ws.categories = vec![category(10, None, "后端"), category(11, Some(10), "接口")];
-        let p = build_payload(&ws, &[], 1, (2026, 10, 2), vec![]);
+        let p = build_payload(&ws, &[], 1, (2026, 10, 2));
         assert_eq!(p.categories.len(), 2);
         assert_eq!(
             (
@@ -607,7 +561,7 @@ mod tests {
     fn payload_carries_selected_id_scroll_nonce_and_height() {
         let mut ws = state_with(vec![todo(5, "新"), todo(6, "旧")]);
         ws.start_flash(0);
-        let p = build_payload(&ws, &[TodoState::Pending; 2], 1, (2026, 10, 2), vec![]);
+        let p = build_payload(&ws, &[TodoState::Pending; 2], 1, (2026, 10, 2));
         assert_eq!(p.selected_id, Some(5));
         assert_eq!(p.scroll_nonce, 1);
         assert!(p.add_height_px > 0.0);
@@ -619,7 +573,7 @@ mod tests {
         let mut item = todo(1, "写文档");
         item.plan_date = Some("10-05".into());
         let ws = state_with(vec![item]);
-        let p = build_payload(&ws, &[TodoState::Pending], 3, (2026, 10, 2), vec![]);
+        let p = build_payload(&ws, &[TodoState::Pending], 3, (2026, 10, 2));
         let v = serde_json::to_value(&p).unwrap();
         assert_eq!(v["project_id"], 3);
         assert_eq!(v["category_key"], "all");
@@ -633,13 +587,7 @@ mod tests {
                 "created_by": null, "updated_by": null
             })
         );
-        for key in [
-            "categories",
-            "agents",
-            "add_height_px",
-            "selected_id",
-            "scroll_nonce",
-        ] {
+        for key in ["categories", "add_height_px", "selected_id", "scroll_nonce"] {
             assert!(v.get(key).is_some(), "缺字段 {key}");
         }
     }
@@ -650,32 +598,9 @@ mod tests {
         item.created_by = Some("user".into());
         item.updated_by = Some("claude".into());
         let ws = state_with(vec![item]);
-        let p = build_payload(&ws, &[TodoState::Pending], 3, (2026, 10, 2), vec![]);
+        let p = build_payload(&ws, &[TodoState::Pending], 3, (2026, 10, 2));
         assert_eq!(p.items[0].created_by.as_deref(), Some("user"));
         assert_eq!(p.items[0].updated_by.as_deref(), Some("claude"));
-    }
-
-    fn stub_icon(_: AgentKind) -> AgentIconData {
-        AgentIconData {
-            bytes: b"<svg xmlns=\"http://www.w3.org/2000/svg\"/>".to_vec(),
-            preserves_color: false,
-        }
-    }
-
-    #[test]
-    fn agents_are_the_four_headless_kinds_with_inline_svg() {
-        let agents = agent_vms(&stub_icon);
-        let kinds: Vec<_> = agents.iter().map(|a| a.kind).collect();
-        assert_eq!(
-            kinds,
-            vec![
-                AgentKind::Claude,
-                AgentKind::Codebuddy,
-                AgentKind::Opencode,
-                AgentKind::V8agent
-            ]
-        );
-        assert!(agents.iter().all(|a| a.icon_svg.contains("<svg")));
     }
 
     // ---- events ----
@@ -732,11 +657,8 @@ mod tests {
                 },
             ),
             (
-                r#"{"kind":"assign_agent","id":3,"agent":"claude"}"#,
-                TodoWebviewEvent::AssignAgent {
-                    id: 3,
-                    agent: AgentKind::Claude,
-                },
+                r#"{"kind":"send_to_agent","id":3}"#,
+                TodoWebviewEvent::SendToAgent { id: 3 },
             ),
             (
                 r#"{"kind":"set_category","id":3,"category_id":null}"#,
@@ -797,10 +719,7 @@ mod tests {
                 id: 999,
                 date: "10-05".into(),
             },
-            TodoWebviewEvent::AssignAgent {
-                id: 999,
-                agent: AgentKind::Claude,
-            },
+            TodoWebviewEvent::SendToAgent { id: 999 },
             TodoWebviewEvent::SetCategory {
                 id: 999,
                 category_id: None,
@@ -886,32 +805,10 @@ mod tests {
     }
 
     #[test]
-    fn route_assign_agent_only_accepts_the_four_headless_kinds() {
+    fn route_send_to_agent_carries_the_task_id_not_its_index() {
         let items = items3();
-        let ok = route_event(
-            &items,
-            TodoWebviewEvent::AssignAgent {
-                id: 1,
-                agent: AgentKind::V8agent,
-            },
-        );
-        assert!(matches!(
-            ok,
-            Some(Routed::AssignAgent {
-                idx: 0,
-                agent: AgentKind::V8agent
-            })
-        ));
-        for bad in [
-            AgentKind::Codex,
-            AgentKind::Goose,
-            AgentKind::Aider,
-            AgentKind::Unknown,
-        ] {
-            assert!(
-                route_event(&items, TodoWebviewEvent::AssignAgent { id: 1, agent: bad }).is_none()
-            );
-        }
+        let routed = route_event(&items, TodoWebviewEvent::SendToAgent { id: 2 });
+        assert!(matches!(routed, Some(Routed::SendToAgent { id: 2 })));
     }
 
     #[test]
@@ -1030,10 +927,7 @@ mod tests {
                     id: temp,
                     date: "10-05".into(),
                 },
-                TodoWebviewEvent::AssignAgent {
-                    id: temp,
-                    agent: AgentKind::Claude,
-                },
+                TodoWebviewEvent::SendToAgent { id: temp },
                 TodoWebviewEvent::SetCategory {
                     id: temp,
                     category_id: None,
@@ -1089,7 +983,7 @@ mod tests {
     fn payload(project_id: i64) -> Stamped<TodoViewPayload> {
         Stamped::new(
             stamp(),
-            build_payload(&state_with(vec![]), &[], project_id, (2026, 10, 2), vec![]),
+            build_payload(&state_with(vec![]), &[], project_id, (2026, 10, 2)),
         )
     }
 

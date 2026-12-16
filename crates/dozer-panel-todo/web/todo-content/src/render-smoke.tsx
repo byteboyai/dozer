@@ -40,11 +40,12 @@ test('uncategorized cards show the placeholder, categorized show their name', ()
   assert.match(out, /后端/);
 });
 
-test('detail button appears only with an assignment or dispatch; assign button only for idle pending', () => {
+test('detail button appears only with an assignment or dispatch; send button on every unfinished card', () => {
   setLocale('en');
   const out = html(threeSegmentsFixture);
   assert.match(out, /Details/); // 任务 2 已派发
-  assert.match(out, /Assign/); // 任务 1 是待办且无派发
+  assert.match(out, /Send to Agent/);
+  assert.doesNotMatch(html(allDoneFixture), /Send to Agent/);
 });
 
 test('done cards show completion date and strikethrough class', () => {
@@ -79,7 +80,7 @@ test('chrome switches to zh-CN while user text stays verbatim', () => {
   assert.match(out, /已完成/);
   assert.match(out, /未分类/);
   assert.match(out, /详情/);
-  assert.match(out, /指派/);
+  assert.match(out, /发送给 Agent/);
   assert.match(out, /修复登录页闪烁/); // 用户任务正文不变
   setLocale('en');
 });

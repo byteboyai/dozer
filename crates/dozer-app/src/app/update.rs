@@ -1436,35 +1436,23 @@ impl App {
         });
     }
 
-    /// 指派任务给某个 agent 种类,纯记录,不触发任何执行。异步确认经
-    /// `Mutated` 刷新列表——与其它写操作同一条乐观更新链路。
-    pub(crate) fn todo_assign_agent(&mut self, idx: usize, agent: dozer_core::protocol::AgentKind) {
-        let Some(id) = self
-            .active_workspace()
-            .and_then(|ws| ws.todo.items().get(idx))
-            .map(|item| item.id)
-        else {
+    /// Todo 卡片“发送给 Agent”:只把任务 id 粘进当前激活的 agent 终端输入框,
+    /// 不回车,由用户确认后提交。
+    pub(crate) fn todo_send_to_agent(&mut self, id: i64) {
+        let has_terminal = self.terminal_visible()
+            && self
+                .active_workspace()
+                .is_some_and(|ws| ws.tabs.get(ws.active).is_some());
+        if !has_terminal {
+            self.push_toast(
+                LOG,
+                crate::extensions::toast::Level::Warning,
+                dozer_panel_todo::i18n::no_terminal_notice(),
+            );
             return;
-        };
-        let handle = self.handle.clone();
-        let client = self.client.clone();
-        let proxy = self.proxy.clone();
-        let Some(ws) = self.active_workspace() else {
-            return;
-        };
-        ws.todo.requests.invalidate("todos");
-        let request = ws.todo.requests.scope(self.active_project_id);
-        handle.spawn(async move {
-            let res = client
-                .assign_todo_agent(id, agent)
-                .await
-                .map(|_| ())
-                .map_err(|e| e.to_string());
-            let _ = proxy.send_event(Message::Todo(todo::Message::AsyncResult(
-                request,
-                Box::new(todo::Message::Mutated(res)),
-            )));
-        });
+        }
+        let text = dozer_panel_todo::i18n::agent_reference_text(id, self.locale.active_locale());
+        self.term_paste(terminal::TermTarget::Shared, text);
     }
 
     pub(crate) fn todo_message(&mut self, msg: todo::Message) {
@@ -1515,7 +1503,7 @@ impl App {
             .and_then(|ws| todo::route_event(ws.todo.items(), event));
         match routed {
             Some(todo::Routed::Message(msg)) => self.todo_message(msg),
-            Some(todo::Routed::AssignAgent { idx, agent }) => self.todo_assign_agent(idx, agent),
+            Some(todo::Routed::SendToAgent { id }) => self.todo_send_to_agent(id),
             Some(todo::Routed::OpenDetail { idx }) => self.todo_detail_open(idx),
             None => {}
         }

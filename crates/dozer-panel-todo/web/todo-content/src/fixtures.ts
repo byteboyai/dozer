@@ -1,12 +1,5 @@
 import type { TodoCard, ViewPayload } from './types.ts';
 
-const agents = [
-  { kind: 'claude', label: 'Claude', icon_svg: '<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>', preserves_color: false },
-  { kind: 'codebuddy', label: 'CodeBuddy', icon_svg: '<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>', preserves_color: false },
-  { kind: 'opencode', label: 'OpenCode', icon_svg: '<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>', preserves_color: false },
-  { kind: 'v8agent', label: 'v8agent', icon_svg: '<svg viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>', preserves_color: false },
-];
-
 export const card = (id: number, text: string, over: Partial<TodoCard> = {}): TodoCard => ({
   id, text, state: 'pending', segment: 'active', plan_date: null, completed_label: null,
   category_id: null, category_name: null, assigned_agent: null, has_dispatch: false,
@@ -22,7 +15,6 @@ const base = (items: TodoCard[]): ViewPayload => ({
     { id: 11, name: '接口', parent_id: 10, depth: 1 },
     { id: 12, name: '前端', parent_id: null, depth: 0 },
   ],
-  agents,
   add_height_px: 60,
   today: { year: 2026, month: 10, day: 2 },
   selected_id: null,

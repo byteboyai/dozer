@@ -2583,6 +2583,19 @@ impl Runner {
         ) {
             focus.set(FocusIntent::Terminal.target());
             app.blur_preview_editors();
+        } else if matches!(
+            message,
+            Message::TodoContentWebviewEvent(
+                crate::extensions::todo::TodoWebviewEvent::SendToAgent { .. }
+            )
+        ) {
+            // 点击发生在 Todo webview 里,键盘还在它手上:交回窗口,用户直接
+            // 回车就能提交刚粘进终端的那句话。
+            focus.set(FocusIntent::Terminal.target());
+            if let Some(entry) = webviews.get(&crate::app::TODO_CONTENT_ID_OFFSET) {
+                let _ = entry.view.focus_parent();
+            }
+            app.blur_preview_editors();
         } else if let Message::AppWebViewFocused(id) = &message {
             // 应用 webview 拿到焦点:意图是"那个应用面板的 webview"(池里的 id 由槽号决定,见
             // `app_webview::webview_id`);id 不在应用段(不会发生)就交回终端。

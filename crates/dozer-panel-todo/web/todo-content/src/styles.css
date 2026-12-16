@@ -64,12 +64,12 @@ html, body {
 .toolbar.is-highlight { border-color: var(--gold); }
 .search-input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--cream); font: inherit; }
 .search-input::placeholder { color: var(--dim); }
-.status-segment, .icon-btn, .chip, .date-badge, .status-btn, .detail-btn, .assign-btn, .menu-item, .add-submit, .checkbox {
+.status-segment, .icon-btn, .chip, .date-badge, .status-btn, .detail-btn, .send-btn, .menu-item, .add-submit, .checkbox {
   appearance: none; font: inherit; cursor: pointer; background: transparent; border: 0; color: inherit;
 }
 .status-segment { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--border);
   border-radius: 4px; background: var(--bg); }
-.status-segment:hover, .status-btn:hover, .detail-btn:hover, .assign-btn:hover { background: var(--card); border-color: var(--gold); }
+.status-segment:hover, .status-btn:hover, .detail-btn:hover, .send-btn:hover { background: var(--card); border-color: var(--gold); }
 .icon-btn { padding: 2px 6px; color: var(--dim); border-radius: 4px; }
 .icon-btn:hover { color: var(--gold); }
 .chevron { color: var(--dim); font-size: 10px; }
@@ -100,10 +100,10 @@ html, body {
 .edit-area { flex: 1; min-width: 0; resize: none; padding: 6px 8px; font: inherit; color: var(--cream); background: transparent;
   border: 1px solid var(--border); border-radius: 4px; outline: 0; field-sizing: content; min-height: 2.4em; }
 .card-bottom { display: flex; align-items: center; gap: 12px; }
-.status-btn, .detail-btn, .assign-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px;
+.status-btn, .detail-btn, .send-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px;
   border: 1px solid var(--border); border-radius: 4px; background: var(--bg); }
 .detail-btn { color: var(--gold); }
-.assign-btn { color: var(--cream); }
+.send-btn { color: var(--cream); }
 
 /* 新增框 */
 .add-box { padding: 4px var(--content-inset) 6px; border-top: 1px solid var(--border); }

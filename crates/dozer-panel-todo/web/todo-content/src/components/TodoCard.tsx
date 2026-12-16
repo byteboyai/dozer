@@ -1,6 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
-import type { AgentInfo, TodoCard as Card } from '../types.ts';
-import { assignedAgent } from '../assignLabel.ts';
+import type { TodoCard as Card } from '../types.ts';
 import { STATUS_META, statusLabel } from '../statusMeta.ts';
 import { formatNumber } from '../segments.ts';
 import { isCancel, isInlineCommit } from '../compose.ts';
@@ -10,7 +9,6 @@ import { attribution } from '../attribution.ts';
 
 export interface CardProps {
   item: Card;
-  agents: AgentInfo[];
   number: number;
   selected: boolean;
   draggable: boolean;
@@ -24,7 +22,7 @@ export interface CardProps {
   onOpenCategory(anchor: DOMRect): void;
   onOpenCalendar(anchor: DOMRect): void;
   onOpenStatus(anchor: DOMRect): void;
-  onOpenDispatch(anchor: DOMRect): void;
+  onSendToAgent(): void;
   onOpenDetail(): void;
   onPointerDown(e: PointerEvent): void;
 }
@@ -43,8 +41,6 @@ export function TodoCard(p: CardProps) {
   const meta = STATUS_META[item.state];
   const dateLabel = done ? item.completed_label ?? '-' : item.plan_date ?? '-';
   const showDetail = item.assigned_agent !== null || item.has_dispatch;
-  const showAssign = item.state === 'pending' && !item.has_dispatch;
-  const assignee = assignedAgent(item.assigned_agent, p.agents);
   const attr = attribution(item.created_by, item.updated_by);
   const attrText = attr
     ? attr.kind === 'edited'
@@ -131,18 +127,11 @@ export function TodoCard(p: CardProps) {
             {t('card.detail', 'Details')}
           </button>
         ) : null}
-        {showAssign ? (
-          <button type="button" class="assign-btn" onClick={(e) => p.onOpenDispatch(rectOf(e))}>
-            {assignee ? (
-              <span
-                class={`agent-icon${assignee.preserves_color ? ' keep-color' : ''}`}
-                dangerouslySetInnerHTML={{ __html: assignee.icon_svg }}
-              />
-            ) : null}
-            <span>{assignee ? assignee.label : t('card.assign', 'Assign')}</span>
-            <span aria-hidden="true">›</span>
+        {done ? null : (
+          <button type="button" class="send-btn" onClick={() => p.onSendToAgent()}>
+            {t('card.send_to_agent', 'Send to Agent')}
           </button>
-        ) : null}
+        )}
       </div>
     </div>
   );

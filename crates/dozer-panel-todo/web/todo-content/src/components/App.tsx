@@ -149,7 +149,6 @@ export function App({ payload }: { payload: ViewPayload }) {
       draggable={draggable}
       dragging={!!drag && drag.active && drag.id === it.id}
       editing={editingId === it.id}
-      agents={payload.agents}
       onToggle={() => send({ kind: 'toggle', id: it.id })}
       onSelect={() => {
         ui.selectedId = it.id;
@@ -169,24 +168,16 @@ export function App({ payload }: { payload: ViewPayload }) {
       onOpenCategory={(a) => openPopover({ kind: 'category', id: it.id, anchor: rect(a), currentId: it.category_id })}
       onOpenCalendar={(a) => openPopover({ kind: 'calendar', id: it.id, anchor: rect(a), planDate: it.plan_date })}
       onOpenStatus={(a) => openPopover({ kind: 'status', id: it.id, anchor: rect(a), current: it.state })}
-      onOpenDispatch={(a) => openPopover({ kind: 'dispatch', id: it.id, anchor: rect(a) })}
+      onSendToAgent={() => {
+        setPopover(null);
+        send({ kind: 'send_to_agent', id: it.id });
+      }}
       onOpenDetail={() => send({ kind: 'open_detail', id: it.id })}
       onPointerDown={onCardPointerDown(it.id)}
     />
   );
 
-  const pickStatus = (id: number, target: SetStatusTarget | 'in_progress') => {
-    const card = payload.items.find((i) => i.id === id);
-    if (target === 'in_progress') {
-      // 「进行中」不可直接写入:搁置 → 恢复为待办;否则打开派发弹层。
-      if (card?.state === 'suspended') {
-        send({ kind: 'set_status', id, state: 'pending' });
-        setPopover(null);
-      } else {
-        setPopover((cur) => (cur ? { kind: 'dispatch', id, anchor: cur.anchor } : cur));
-      }
-      return;
-    }
+  const pickStatus = (id: number, target: SetStatusTarget) => {
     send({ kind: 'set_status', id, state: target });
     setPopover(null);
   };
@@ -245,16 +236,11 @@ export function App({ payload }: { payload: ViewPayload }) {
       {popover ? (
         <Popover
           state={popover}
-          agents={payload.agents}
           categories={payload.categories}
           today={payload.today}
           statusFilter={ui.status as StatusFilter}
           onClose={() => setPopover(null)}
           onPickStatus={pickStatus}
-          onPickAgent={(id, agent) => {
-            send({ kind: 'assign_agent', id, agent });
-            setPopover(null);
-          }}
           onPickDate={(id, date) => {
             send({ kind: 'set_plan_date', id, date });
             setPopover(null);

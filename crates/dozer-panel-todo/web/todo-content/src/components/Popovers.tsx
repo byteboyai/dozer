@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import type { AgentInfo, CategoryRow, StatusFilter, SetStatusTarget } from '../types.ts';
+import type { CategoryRow, StatusFilter, SetStatusTarget } from '../types.ts';
 import { STATUS_META, STATUS_FILTER_OPTIONS, statusFilterLabel, statusLabel } from '../statusMeta.ts';
 import { t } from '../i18n.ts';
 import { placePopover, type Rect } from '../popover.ts';
@@ -7,20 +7,17 @@ import { formatMonthDay, monthGrid, parseMonthDay, shiftMonth } from '../calenda
 
 export type PopoverState =
   | { kind: 'status'; id: number; anchor: Rect; current: string }
-  | { kind: 'dispatch'; id: number; anchor: Rect }
   | { kind: 'calendar'; id: number; anchor: Rect; planDate: string | null }
   | { kind: 'statusFilter'; anchor: Rect }
   | { kind: 'category'; id: number; anchor: Rect; currentId: number | null };
 
 interface Props {
   state: PopoverState;
-  agents: AgentInfo[];
   categories: CategoryRow[];
   today: { year: number; month: number; day: number };
   statusFilter: StatusFilter;
   onClose(): void;
   onPickStatus(id: number, target: SetStatusTarget | 'in_progress'): void;
-  onPickAgent(id: number, agent: string): void;
   onPickDate(id: number, date: string): void;
   onPickStatusFilter(f: StatusFilter): void;
   onPickCategory(id: number, categoryId: number | null): void;
@@ -72,7 +69,7 @@ function renderBody(p: Props) {
   const s = p.state;
   switch (s.kind) {
     case 'status':
-      return (['pending', 'in_progress', 'suspended', 'done'] as const).map((st) => (
+      return (['pending', 'suspended', 'done'] as const).map((st) => (
         <button
           type="button"
           class="menu-item"
@@ -80,16 +77,6 @@ function renderBody(p: Props) {
           onClick={() => p.onPickStatus(s.id, st)}
         >
           {statusLabel(st)}
-        </button>
-      ));
-    case 'dispatch':
-      return p.agents.map((a) => (
-        <button type="button" class="menu-item" onClick={() => p.onPickAgent(s.id, a.kind)}>
-          <span
-            class={`agent-icon${a.preserves_color ? ' keep-color' : ''}`}
-            dangerouslySetInnerHTML={{ __html: a.icon_svg }}
-          />
-          <span>{a.label}</span>
         </button>
       ));
     case 'statusFilter':

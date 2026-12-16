@@ -30,14 +30,6 @@ export interface CategoryRow {
   depth: number;
 }
 
-export interface AgentInfo {
-  kind: string;
-  label: string;
-  /** Rust 内嵌的 SVG 原文(可信来源) */
-  icon_svg: string;
-  preserves_color: boolean;
-}
-
 export interface TodayInfo {
   year: number;
   month: number;
@@ -50,7 +42,6 @@ export interface ViewPayload {
   category_key: string;
   items: TodoCard[];
   categories: CategoryRow[];
-  agents: AgentInfo[];
   add_height_px: number;
   today: TodayInfo;
   /** Rust 在新增后高亮的卡片 id(沿用 Flash 计时),否则 null */
@@ -70,7 +61,7 @@ export type OutEvent =
   | { kind: 'reorder'; id: number; after_id: number | null }
   | { kind: 'set_status'; id: number; state: SetStatusTarget }
   | { kind: 'set_plan_date'; id: number; date: string }
-  | { kind: 'assign_agent'; id: number; agent: string }
+  | { kind: 'send_to_agent'; id: number }
   | { kind: 'set_category'; id: number; category_id: number | null }
   | { kind: 'open_detail'; id: number }
   | { kind: 'add_height'; px: number };

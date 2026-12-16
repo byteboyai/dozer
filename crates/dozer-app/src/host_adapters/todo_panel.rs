@@ -81,25 +81,14 @@ pub(crate) fn text_target_of(
     }
 }
 
-/// agent 图标:库不认识 `workspace::agent_icon`,在这里取字节交给它。
-pub(crate) fn agent_icon_data(
-    agent: dozer_model::AgentKind,
-) -> dozer_panel_todo::adapter::AgentIconData {
-    let icon = crate::workspace::agent_icon(agent);
-    dozer_panel_todo::adapter::AgentIconData {
-        bytes: icon.bytes().to_vec(),
-        preserves_color: icon.preserves_original_color(),
-    }
-}
-
-/// 同库的 `current_view_payload`,但图标取自 Dozer 的 `workspace::agent_icon`,调用点不用改。
+/// 转调库的 `current_view_payload`,调用点不用改。
 pub(crate) fn current_view_payload(
     todo: &dozer_panel_todo::WorkspaceState,
     session_alive: &dyn Fn(&str) -> bool,
     project_id: i64,
     today: (i32, u32, u32),
 ) -> dozer_panel_todo::TodoViewPayload {
-    dozer_panel_todo::current_view_payload(todo, session_alive, project_id, today, &agent_icon_data)
+    dozer_panel_todo::current_view_payload(todo, session_alive, project_id, today)
 }
 
 #[cfg(test)]
@@ -123,13 +112,5 @@ mod tests {
             hover_id_of(HoverSlot::Choice(3)),
             HoverId::choice(PanelKind::Todo, 3)
         );
-    }
-
-    /// 库里的 `agents_are_the_four_headless_kinds_with_inline_svg` 用桩图标;这里用 Dozer 的真图标验证同一件事。
-    #[test]
-    fn the_real_agent_icons_are_inline_svg() {
-        let agents = dozer_panel_todo::agent_vms(&agent_icon_data);
-        assert_eq!(agents.len(), 4);
-        assert!(agents.iter().all(|a| a.icon_svg.contains("<svg")));
     }
 }

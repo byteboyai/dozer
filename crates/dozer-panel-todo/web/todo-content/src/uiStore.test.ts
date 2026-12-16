@@ -4,7 +4,7 @@ import { UiStore } from './uiStore.ts';
 import type { ViewPayload } from './types.ts';
 
 const p = (over: Partial<ViewPayload>): ViewPayload => ({
-  project_id: 1, category_key: 'all', items: [], categories: [], agents: [],
+  project_id: 1, category_key: 'all', items: [], categories: [],
   add_height_px: 60, today: { year: 2026, month: 10, day: 2 },
   selected_id: null, scroll_nonce: 0, ...over,
 });

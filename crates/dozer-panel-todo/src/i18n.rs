@@ -46,6 +46,25 @@ pub fn t_args(key: &str, fallback: &str, locale: &str, args: &[(&str, &str)]) ->
     resolver().resolve(&text, locale).text
 }
 
+/// “发送给 Agent”粘进终端输入框的那句话:只带任务 id,正文由 agent 经 MCP 读取。
+pub fn agent_reference_text(id: i64, locale: &str) -> String {
+    t_args(
+        "send.reference",
+        "Please handle Dozer todo id={id} (read it with the list_todos tool of the dozer MCP).",
+        locale,
+        &[("id", &id.to_string())],
+    )
+}
+
+/// 没有可见的 agent 终端时给用户的提示。
+pub fn no_terminal_notice() -> LocalizedText {
+    LocalizedText::keyed(
+        TODO_OWNER,
+        "send.no_terminal",
+        "No visible agent terminal to send the task to",
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

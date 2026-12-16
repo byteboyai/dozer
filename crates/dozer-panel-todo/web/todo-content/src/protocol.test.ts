@@ -7,7 +7,6 @@ const payload = (project_id: number) => ({
   category_key: 'all',
   items: [],
   categories: [],
-  agents: [],
   add_height_px: 60,
   today: { year: 2026, month: 10, day: 2 },
   selected_id: null,

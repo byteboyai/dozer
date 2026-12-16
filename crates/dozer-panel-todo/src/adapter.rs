@@ -11,13 +11,6 @@ pub struct TextInputTarget {
     pub secure: bool,
 }
 
-/// agent 图标的数据(原来 `protocol.rs` 直接调 `workspace::agent_icon` 取字节与"保留原色"标记)。
-#[derive(Debug, Clone)]
-pub struct AgentIconData {
-    pub bytes: Vec<u8>,
-    pub preserves_color: bool,
-}
-
 /// 产品给 Todo 视图的展示能力(同 `dozer-panel-usage` 的同名 trait,形状沿用,只加 todo 确实需要的)。
 /// 视图写 `app: &impl PanelDisplay`,不 import 宿主的 `App`。
 pub trait PanelDisplay {
