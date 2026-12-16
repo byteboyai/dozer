@@ -9,9 +9,9 @@
   <key>CFBundleIdentifier</key>
   <string>com.byteboy.dozer</string>
 	<key>CFBundleVersion</key>
-<string>434</string>
+<string>435</string>
 	<key>CFBundleShortVersionString</key>
-<string>0.5.404</string>
+<string>0.5.405</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleExecutable</key>
