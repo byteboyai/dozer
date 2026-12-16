@@ -33,18 +33,6 @@
   }
   ::-webkit-scrollbar-corner { background: transparent; }
 
-  /* Markdown 正文外层不做成卡片:去掉圆角边框与阴影,背景与面板底色一致。
-     用 !important 压过 flyfish text 渲染器在渲染时注入的 `.markdown-body`
-     样式(它晚于本静态样式注入,等特异性下会赢,必须靠 !important)。 */
-  .markdown-body {
-    border: none !important;
-    border-radius: 0 !important;
-    box-shadow: none !important;
-    background: var(--preview-bg) !important;
-  }
-  .markdown-viewer {
-    background: var(--preview-bg) !important;
-  }
 </style>
 <script src="./flyfish-file-viewer-web-full.iife.js"></script>
 </head>
@@ -82,6 +70,19 @@
     }
   }
   document.body.appendChild(el);
+  // Markdown 正文不做成卡片:去掉圆角边框与阴影,各层背景与面板底色一致。渲染器
+  // 把内容放在 shadow DOM 里,页面级样式进不去,必须注入到 shadow root;它自己的
+  // 样式注入得更晚,所以要 !important。外层容器用 :has 限定,不影响图片/PDF。
+  if (el.shadowRoot) {
+    const mdStyle = document.createElement('style');
+    mdStyle.textContent =
+      '.markdown-body{border:none !important;border-radius:0 !important;box-shadow:none !important;}' +
+      '.markdown-body,.markdown-viewer,' +
+      '.file-viewer-web-shell:has(.markdown-viewer),' +
+      '.file-viewer-web-content:has(.markdown-viewer)' +
+      '{background:var(--preview-bg) !important;}';
+    el.shadowRoot.appendChild(mdStyle);
+  }
 </script>
 <script>
   // T9:Flyfish host → Rust 的统一 envelope 桥。project/panel/tab/doc 由 Rust 写进
