@@ -1279,17 +1279,21 @@ impl Runner {
         app.forget_preview_hosts(pool_dropped_ids);
         app.apply_preview_pool_evictions(preview_pool_outcome);
         // 首页右栏浏览器(`home_browser`)占的是右面板区,不是工作区的左
-        // 面板预览区,所以单独算一套边界(见 `home_browser_bounds`);工作区
+        // 面板预览区,所以单独算一套边界(见 `webview_geometry::home_browser_rect`);工作区
         // 浏览器 2026-08-11 曾短暂迁到右面板,同日已按用户要求移回左面板区
         // (`PanelKind::Web`)。`browser_desired` 非首页时已按 `Web` 所在侧
-        // 算好矩形;首页分支带的是占位 `(0,0,0,0)`,这里用 `home_browser_bounds`
+        // 算好矩形;首页分支带的是占位 `(0,0,0,0)`,这里用 `home_browser_rect`
         // 整体覆盖。
         let (browser_specs, browser_rect): (
             Vec<crate::preview::WebviewSpec>,
             (f32, f32, f32, f32),
         ) = if app.is_home() {
-            let (r, _) =
-                Self::home_browser_bounds(logical_w, logical_h, app.home_browser_find_extra_px());
+            let r = crate::webview_geometry::home_browser_rect(
+                logical_w,
+                logical_h,
+                app.home_browser_find_extra_px(),
+                app.home_browser_bookmarks_reserved(),
+            );
             webview_rects.push(r);
             (
                 app.browser_desired(logical_w, logical_h)
@@ -2439,42 +2443,6 @@ impl Runner {
         if let Some(overlay) = todo_detail_overlay {
             overlay.request_redraw();
         }
-    }
-
-    /// 首页右栏全局浏览器(`home_browser`)的 webview 像素边界:占满右侧
-    /// 面板区(左图标栏 + 首页侧栏 + 分隔线之后,到右侧图标栏之前),扣掉
-    /// right_zone 的 margin、顶栏/footbar 高度与浏览器地址栏高度。原生
-    /// 子视图不听 iced 布局,逐像素算(同 `content_pane_bounds` 的思路)。
-    /// 返回逻辑 `(x, y, w, h)`,并顺带给出 `wry::Rect` 供摆放。
-    fn home_browser_bounds(
-        window_width: f32,
-        window_height: f32,
-        find_extra: f32,
-    ) -> ((f32, f32, f32, f32), wry::Rect) {
-        let rail = byteui::theme::geometry::icon_rail_width();
-        let sidebar = byteui::theme::geometry::h0_sidebar_width();
-        let divider = byteui::theme::geometry::divider_width();
-        // 页内查找条打开时再让出它的高度(没打开为 0)。
-        let chrome = byteui::theme::geometry::browser_chrome_top_px() + find_extra;
-        let m = crate::theme::region::right_zone().margin;
-        let x = rail + sidebar + divider + m.left + 8.0;
-        let w = (window_width - rail - sidebar - divider - rail - m.left - m.right - 16.0).max(0.0);
-        let y = byteui::theme::geometry::top_bar_height() + m.top + chrome;
-        let h = (window_height
-            - byteui::theme::geometry::top_bar_height()
-            - byteui::theme::geometry::status_bar_height()
-            - m.top
-            - m.bottom
-            - chrome
-            - 8.0)
-            .max(0.0);
-        (
-            (x, y, w, h),
-            wry::Rect {
-                position: wry::dpi::LogicalPosition::new(x as f64, y as f64).into(),
-                size: wry::dpi::LogicalSize::new(w as f64, h as f64).into(),
-            },
-        )
     }
 
     /// 两个 `(x, y, w, h)` 逻辑矩形是否重叠(含恰好边贴边的情况)。用于

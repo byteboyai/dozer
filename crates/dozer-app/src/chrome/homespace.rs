@@ -281,7 +281,7 @@ fn home_right_zone(app: &App) -> Element<'_, Message, iced_widget::Theme, iced_r
         app,
         &app.home_browser,
         None,
-        byteui::theme::geometry::default_split_ratio(),
+        app.home_browser_bookmarks_width(),
         Length::Fill,
         zone_pane_border(zone, PaneCorner::All),
         false,

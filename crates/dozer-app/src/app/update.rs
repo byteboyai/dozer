@@ -2061,8 +2061,23 @@ impl App {
         )
     }
 
+    /// 拉一次首页全局浏览器的收藏(只有全局收藏),结果走 `HomeBrowser` 回来。
+    pub(crate) fn refresh_home_bookmarks(&self) {
+        let proxy = self.proxy.clone();
+        browser::request_bookmarks_refresh(
+            &self.home_browser.requests,
+            None,
+            &crate::host_adapters::services::services_for(&self.client).bookmark,
+            &self.handle,
+            move |m| {
+                let _ = proxy.send_event(Message::HomeBrowser(m));
+            },
+        );
+    }
+
     pub(crate) fn top_bar_home(&mut self) {
         self.current_page = AppPage::Home;
+        self.refresh_home_bookmarks();
         self.home_recents_loaded = false;
         self.home_left_view = homespace::HomeLeftView::default();
         self.home_project_pages = 1;

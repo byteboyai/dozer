@@ -938,6 +938,50 @@ pub(crate) fn bookmarks_width(pair_w: f32, preferred: f32) -> f32 {
     preferred.max(MIN_BOOKMARKS_WIDTH).min(max)
 }
 
+/// 首页右栏两栏(网页 + 收藏夹)的总宽,已扣掉中间分隔线。
+pub(crate) fn home_browser_pair_width(window_width: f32) -> f32 {
+    let rail = byteui::theme::geometry::icon_rail_width();
+    let sidebar = byteui::theme::geometry::h0_sidebar_width();
+    let m = crate::theme::region::right_zone().margin;
+    let zone = window_width
+        - rail
+        - sidebar
+        - byteui::theme::geometry::divider_width()
+        - rail
+        - m.left
+        - m.right;
+    pair_content_width(zone.max(0.0))
+}
+
+/// 首页全局浏览器的网页矩形 `(x, y, w, h)`(逻辑像素)。原生子视图盖在 iced 之上,
+/// 收藏夹侧栏打开时(`bookmarks` = 侧栏实际宽度)必须让出它和分隔线,否则侧栏看不见。
+pub(crate) fn home_browser_rect(
+    window_width: f32,
+    window_height: f32,
+    find_extra: f32,
+    bookmarks: Option<f32>,
+) -> (f32, f32, f32, f32) {
+    let rail = byteui::theme::geometry::icon_rail_width();
+    let sidebar = byteui::theme::geometry::h0_sidebar_width();
+    let divider = byteui::theme::geometry::divider_width();
+    let chrome = byteui::theme::geometry::browser_chrome_top_px() + find_extra;
+    let m = crate::theme::region::right_zone().margin;
+    let x = rail + sidebar + divider + m.left + 8.0;
+    let full = window_width - rail - sidebar - divider - rail - m.left - m.right - 16.0;
+    let reserved = bookmarks.map_or(0.0, |width| width + divider);
+    let w = (full - reserved).max(0.0);
+    let y = byteui::theme::geometry::top_bar_height() + m.top + chrome;
+    let h = (window_height
+        - byteui::theme::geometry::top_bar_height()
+        - byteui::theme::geometry::status_bar_height()
+        - m.top
+        - m.bottom
+        - chrome
+        - 8.0)
+        .max(0.0);
+    (x, y, w, h)
+}
+
 /// 浏览器面板两栏的左边界与总宽(扣过分隔线),放大态按放大盒子算。
 pub(crate) fn browser_columns_x0_and_width(
     side: Side,
@@ -1344,6 +1388,17 @@ mod tests {
         assert_eq!(x, x0 + 8.0);
         assert_eq!(w, (avail_w - 16.0).max(0.0));
         assert!(h > 100.0, "放大态应有高度: h={h}");
+    }
+
+    #[test]
+    fn home_browser_rect_leaves_room_for_the_bookmarks_sidebar() {
+        let closed = home_browser_rect(1600.0, 900.0, 0.0, None);
+        let open = home_browser_rect(1600.0, 900.0, 0.0, Some(280.0));
+        assert_eq!((open.0, open.1, open.3), (closed.0, closed.1, closed.3));
+        assert_eq!(
+            closed.2 - open.2,
+            280.0 + byteui::theme::geometry::divider_width()
+        );
     }
 
     #[test]

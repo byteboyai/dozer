@@ -983,6 +983,8 @@ impl App {
         // 启动 footbar 采样任务(fire-and-forget):runtime drop 时任务自然取消。
         let io = shell.shell_io();
         footbar::spawn_sampler(&io);
+        // 首页全局浏览器没有「打开项目」那一步,收藏夹要在这里自己拉。
+        shell.refresh_home_bookmarks();
         crate::workspace::spawn_gui_command_poller(
             &io,
             shell.gui_command_project.clone(),
@@ -2559,7 +2561,22 @@ impl App {
         }
     }
 
-    /// 首页全局浏览器的查找条额外高度(`home_browser_bounds` 用)。
+    /// 首页浏览器收藏夹侧栏应画多宽(视图与原生 webview 摆位同一算法)。
+    pub(crate) fn home_browser_bookmarks_width(&self) -> f32 {
+        crate::webview_geometry::bookmarks_width(
+            crate::webview_geometry::home_browser_pair_width(self.window_size.0),
+            self.dims.browser_bookmarks_width,
+        )
+    }
+
+    /// 首页浏览器网页要让给收藏夹的宽度;侧栏没开为 `None`。
+    pub(crate) fn home_browser_bookmarks_reserved(&self) -> Option<f32> {
+        self.home_browser
+            .bookmarks_open()
+            .then(|| self.home_browser_bookmarks_width())
+    }
+
+    /// 首页全局浏览器的查找条额外高度(`home_browser_rect` 用)。
     pub fn home_browser_find_extra_px(&self) -> f32 {
         Self::find_extra_px(&self.home_browser)
     }
