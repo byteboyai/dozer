@@ -5,6 +5,7 @@
   "addr.placeholder": "输入网址",
   "star.tooltip": "收藏",
   "bookmarks.tooltip": "收藏夹",
+  "scope.tooltip": "站点数据",
   "sidebar.global_group": "全局收藏",
   "sidebar.project_group": "本项目收藏",
   "sidebar.empty": "暂无收藏",

@@ -7,7 +7,7 @@ use crate::find::{find_bar_bottom_pad, find_bar_height_px, find_field_id};
 use crate::i18n::t;
 use crate::state::{
     FIND_CLOSE_KEY, FIND_NEXT_KEY, FIND_PREV_KEY, NAV_BACK_KEY, NAV_FORWARD_KEY, NAV_REFRESH_KEY,
-    NEW_TAB_KEY, STAR_HOVER_KEY,
+    NEW_TAB_KEY, SCOPE_MENU_KEY, STAR_HOVER_KEY,
 };
 use crate::{Message, NavAction, State, TabKey, addr_field_id, bookmark_status};
 use byteui::interaction::icons;
@@ -257,12 +257,27 @@ fn bookmark_group<'a>(title: String, items: &[&'a BookmarkInfo], lh_factor: f32)
     col.into()
 }
 
-/// 收藏夹侧栏:分"全局收藏"/"本项目收藏"两组文件夹分组,都为空时显示占位
-/// 文案。`width` 由调用方按配对布局里侧栏那一份宽度的 flex 权重传入,侧栏
+/// 项目收藏组的标题。首页(`page_project = None`)会同时列出多个项目,取不到
+/// 名字时用带 id 的项目标识,避免几组标题一模一样。
+pub(crate) fn project_group_title(
+    pid: i64,
+    page_project: Option<i64>,
+    name: Option<String>,
+    locale: &str,
+) -> String {
+    name.unwrap_or_else(|| match page_project {
+        Some(_) => t("sidebar.project_group", "Project bookmarks", locale),
+        None => scope_badge_text(Some(pid), None, locale),
+    })
+}
+
+/// 收藏夹侧栏:分"全局收藏"与各项目收藏(按 `project_id` 分组),都为空时显示
+/// 占位文案。`width` 由调用方按配对布局里侧栏那一份宽度的 flex 权重传入,侧栏
 /// 背景用列表侧一致的 `byteui::theme::color::current().bg`(结构性常驻侧栏,不再是盖在下方的
-/// 浮层卡片)。
+/// 浮层卡片)。项目组的标题用项目名(取不到名退回"本项目收藏"文案)。
 fn bookmarks_panel<'a>(
     state: &'a State,
+    display: &impl BrowserDisplay,
     project_id: Option<i64>,
     width: Length,
     locale: &str,
@@ -273,26 +288,48 @@ fn bookmarks_panel<'a>(
         .iter()
         .filter(|b| b.scope == BookmarkScope::Global)
         .collect();
-    let project: Vec<&BookmarkInfo> = state
-        .bookmarks
-        .iter()
-        .filter(|b| b.scope == BookmarkScope::Project && b.project_id == project_id)
-        .collect();
 
-    let both_empty = global.is_empty() && project.is_empty();
+    // 项目收藏按 `project_id` 分组:`Some(pid)` 只列该项目一组(空也显示标题,
+    // 沿用旧行为);`None`(首页全局浏览器)列出**所有**项目各自的收藏组,空项目跳过。
+    let project_ids: Vec<i64> = match project_id {
+        Some(pid) => vec![pid],
+        None => {
+            let mut ids: Vec<i64> = state
+                .bookmarks
+                .iter()
+                .filter(|b| b.scope == BookmarkScope::Project)
+                .filter_map(|b| b.project_id)
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        }
+    };
+
     let mut col = column![].spacing(6);
     col = col.push(bookmark_group(
         t("sidebar.global_group", "Global bookmarks", locale),
         &global,
         lh_factor,
     ));
-    if project_id.is_some() {
-        col = col.push(bookmark_group(
-            t("sidebar.project_group", "Project bookmarks", locale),
-            &project,
-            lh_factor,
-        ));
+    let project_group = |pid: i64| {
+        state
+            .bookmarks
+            .iter()
+            .filter(|b| b.scope == BookmarkScope::Project && b.project_id == Some(pid))
+            .collect::<Vec<&BookmarkInfo>>()
+    };
+    for pid in &project_ids {
+        let items = project_group(*pid);
+        if items.is_empty() && project_id.is_none() {
+            continue;
+        }
+        let title = project_group_title(*pid, project_id, display.project_name(*pid), locale);
+        col = col.push(bookmark_group(title, &items, lh_factor));
     }
+
+    let both_empty =
+        global.is_empty() && project_ids.iter().all(|pid| project_group(*pid).is_empty());
     if both_empty {
         col = col.push(lh(
             lh_factor,
@@ -416,44 +453,20 @@ pub fn view<'a>(
     // (弹加入/移出收藏夹菜单)。框高由按钮的方形尺寸撑起,文字垂直居中,
     // 视觉上按钮嵌在地址栏右侧。
     let content_h = byteui::theme::geometry::tab_button_size();
-    let active_tab_id = state
-        .tabs
-        .tabs()
-        .get(state.tabs.active_idx())
-        .map(|tab| tab.id);
-    let agent_state = active_tab_id
-        .map(|id| state.agent_state(id))
-        .unwrap_or_default();
-    let agent_chip: Option<El<'a>> = agent_state.is_active().then(|| {
-        let label = t(agent_state.key(), "Agent", locale);
-        if agent_state == crate::AgentState::Operating {
-            container(text(label).size(12)).padding([2, 6]).into()
-        } else {
-            let label = format!(
-                "{label} · {}",
-                t("agent.resume", "Hand back to Agent", locale)
-            );
-            button(text(label).size(12))
-                .padding([2, 6])
-                .on_press(Message::ResumeAgent)
-                .into()
-        }
-    });
-    let mut addr_items: Vec<El<'a>> = vec![
+    // 常驻的 Agent 占用状态不再塞进地址栏内部(移到地址栏下方的
+    // `agent_status_strip`),地址栏里只保留"网址文字 + 星标"两项。
+    let addr_items: Vec<El<'a>> = vec![
         container(addr_input)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(iced_widget::core::alignment::Vertical::Center)
             .align_x(iced_widget::core::alignment::Horizontal::Left)
             .into(),
-    ];
-    addr_items.extend(agent_chip);
-    addr_items.push(
         container(star_button(state, project_id, locale))
             .height(Length::Fill)
             .align_y(iced_widget::core::alignment::Vertical::Center)
             .into(),
-    );
+    ];
     let addr_box = container(
         row(addr_items)
             .width(Length::Fill)
@@ -493,10 +506,10 @@ pub fn view<'a>(
     let addr_row = container(
         container(
             row![
-                scope_badge(display, state, project_id, locale),
                 nav_buttons,
                 addr_box,
                 bookmarks_toggle_button(state, locale),
+                scope_menu_button(state, locale),
             ]
             .spacing(4)
             .align_y(iced_widget::core::alignment::Vertical::Center),
@@ -506,6 +519,12 @@ pub fn view<'a>(
     .padding(iced_widget::core::padding::bottom(8.0));
 
     let mut content = column![tab_bar, display.tab_divider(), addr_row].spacing(region.gap);
+
+    // 常驻的 Agent 占用状态提示:地址栏下方、网页内容顶部(一次性提示仍走
+    // Toast,这里只承载"常驻"状态,高度由 `State::agent_status_extra_px` 让出)。
+    if let Some(strip) = agent_status_strip(state, locale) {
+        content = content.push(strip);
+    }
 
     if state.addr_suggestions_open() {
         let mut suggestions = column![];
@@ -608,6 +627,7 @@ pub fn view<'a>(
         let content_box = container(body).width(Length::Fill);
         let bookmarks_box = bookmarks_panel(
             state,
+            display,
             project_id,
             Length::Fixed(bookmarks_width),
             locale,
@@ -654,46 +674,6 @@ pub(crate) fn scope_badge_text(
             )
         }
     }
-}
-
-/// 地址栏左侧的 scope 徽标:点击展开 / 收起菜单条(清理本范围站点数据、登录不共享的说明)。
-fn scope_badge<'a>(
-    display: &impl BrowserDisplay,
-    state: &State,
-    project_id: Option<i64>,
-    locale: &str,
-) -> El<'a> {
-    let label = scope_badge_text(
-        project_id,
-        project_id
-            .and_then(|id| display.project_name(id))
-            .as_deref(),
-        locale,
-    );
-    let open = state.scope_menu_open();
-    let badge = button(text(label).size(12))
-        .padding([2, 6])
-        .on_press(Message::ScopeMenuToggle)
-        .style(move |_theme: &iced_widget::Theme, status| {
-            let colors = byteui::theme::color::current();
-            let hot = open || matches!(status, button::Status::Hovered | button::Status::Pressed);
-            button::Style {
-                background: None,
-                text_color: if hot { colors.gold } else { colors.dim },
-                border: Border {
-                    color: if hot { colors.gold } else { colors.border },
-                    width: 1.0,
-                    radius: 2.0.into(),
-                },
-                ..button::Style::default()
-            }
-        });
-    container(badge)
-        .height(Length::Fixed(
-            byteui::theme::geometry::tab_button_size() + 4.0,
-        ))
-        .align_y(iced_widget::core::alignment::Vertical::Center)
-        .into()
 }
 
 /// 一次性「浏览器已升级」说明条(单行,固定高度,网页几何让出同样高度)。
@@ -763,6 +743,31 @@ fn scope_menu_strip<'a>(state: &State, scope_name: &str, locale: &str, lh_factor
         .clip(true),
         clear,
     ])
+}
+
+/// 常驻的 Agent 占用状态提示条(地址栏下方、网页内容顶部):当前激活页签
+/// 有 Agent 占用时显示,`None` = 无占用(不占高度,网页几何不额外让位)。
+/// 一次性提示仍走 Toast,这里只承载"常驻"状态,与 `State::agent_status_extra_px`
+/// 同一几何。
+fn agent_status_strip<'a>(state: &'a State, locale: &str) -> Option<El<'a>> {
+    let agent_state = state.active_agent_state();
+    if !agent_state.is_active() {
+        return None;
+    }
+    let label = t(agent_state.key(), "Agent", locale);
+    let chip: El<'a> = if agent_state == crate::AgentState::Operating {
+        container(text(label).size(12)).padding([2, 6]).into()
+    } else {
+        let label = format!(
+            "{label} · {}",
+            t("agent.resume", "Hand back to Agent", locale)
+        );
+        button(text(label).size(12))
+            .padding([2, 6])
+            .on_press(Message::ResumeAgent)
+            .into()
+    };
+    Some(strip_row(row![chip]))
 }
 
 /// 条带容器:固定行高 + 下留白,与 `scope_strips_extra_px` 同一几何。
@@ -860,6 +865,24 @@ pub(crate) fn unavailable_body<'a>(
             .align_x(iced_widget::core::alignment::Horizontal::Center)
             .align_y(iced_widget::core::alignment::Vertical::Center)
             .into(),
+    )
+}
+
+/// 地址栏最右的「站点数据」按钮:展开 / 收起菜单条(清理本范围站点数据、
+/// 登录不共享的说明)。菜单展开时为选中态。
+fn scope_menu_button<'a>(state: &'a State, locale: &str) -> El<'a> {
+    icons::icon_button_entry(
+        icons::IconKind::Ellipsis,
+        byteui::theme::icon_size::row(),
+        state.scope_menu_open(),
+        false,
+        state.scope_menu_hover(),
+        false,
+        byteui::theme::geometry::tab_button_size(),
+        true,
+        Message::ScopeMenuToggle,
+        |hovered| Message::Hover(SCOPE_MENU_KEY, false, hovered),
+        t("scope.tooltip", "Site data", locale),
     )
 }
 

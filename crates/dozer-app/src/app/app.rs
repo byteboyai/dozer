@@ -758,6 +758,26 @@ async fn join_pending_exit_tasks(
     }
 }
 
+/// 项目显示名:优先取已打开页签里的名字,没打开的项目查全部项目列表
+/// (首页浏览器的收藏夹分组要给未打开的项目命名)。
+fn project_name_in(
+    open: &HashMap<i64, WorkspaceSlot>,
+    known: &[ProjectInfo],
+    project_id: i64,
+) -> Option<String> {
+    match open.get(&project_id) {
+        Some(WorkspaceSlot::Loaded(ws)) => ws.project.as_ref().map(|p| p.name.clone()),
+        Some(WorkspaceSlot::Stub { info, .. }) => Some(info.name.clone()),
+        None => None,
+    }
+    .or_else(|| {
+        known
+            .iter()
+            .find(|p| p.id == project_id)
+            .map(|p| p.name.clone())
+    })
+}
+
 impl App {
     /// 启动序列成功路径:建好外壳态,再把上次退出时开着的**整份**项目页签
     /// 集合恢复出来。
@@ -2514,7 +2534,9 @@ impl App {
         } else {
             0.0
         };
-        find + state.addr_suggestions_extra_px(gap) + state.scope_strips_extra_px(gap)
+        find + state.addr_suggestions_extra_px(gap)
+            + state.scope_strips_extra_px(gap)
+            + state.agent_status_extra_px(gap)
     }
 
     /// 启动时判断一次性迁移说明条是否要显示;只有 CEF 构建才有「从 WebKit 升级」这回事。
@@ -2546,10 +2568,7 @@ impl App {
 
     /// 项目的显示名(浏览器 scope 徽标用):已加载的工作区或启动占位里的名字。
     pub(crate) fn project_display_name(&self, project_id: i64) -> Option<String> {
-        match self.projects.get(&project_id)? {
-            WorkspaceSlot::Loaded(ws) => ws.project.as_ref().map(|p| p.name.clone()),
-            WorkspaceSlot::Stub { info, .. } => Some(info.name.clone()),
-        }
+        project_name_in(&self.projects, &self.recent_projects, project_id)
     }
 
     /// 当前可见浏览器所属的 scope:首页 = Global(`None`),项目页 = 该项目 id。
@@ -4975,6 +4994,21 @@ mod tests {
             created_ms: 0,
             updated_ms: 0,
         }
+    }
+
+    #[test]
+    fn project_name_falls_back_to_known_projects_when_not_open() {
+        let open: HashMap<i64, WorkspaceSlot> = [(1, stub_slot(1))].into();
+        let known = vec![project_info(2)];
+        assert_eq!(
+            super::project_name_in(&open, &known, 1).as_deref(),
+            Some("p1")
+        );
+        assert_eq!(
+            super::project_name_in(&open, &known, 2).as_deref(),
+            Some("p2")
+        );
+        assert_eq!(super::project_name_in(&open, &known, 3), None);
     }
 
     fn stub_slot(id: i64) -> WorkspaceSlot {

@@ -5,6 +5,7 @@
   "addr.placeholder": "Enter a URL",
   "star.tooltip": "Bookmark",
   "bookmarks.tooltip": "Bookmarks",
+  "scope.tooltip": "Site data",
   "sidebar.global_group": "Global bookmarks",
   "sidebar.project_group": "Project bookmarks",
   "sidebar.empty": "No bookmarks yet",

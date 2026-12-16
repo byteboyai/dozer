@@ -315,6 +315,23 @@ fn scope_badge_shows_global_vs_project() {
 }
 
 #[test]
+fn home_bookmark_group_titles_stay_distinct_without_names() {
+    use crate::view::project_group_title;
+    let home = |pid| project_group_title(pid, None, None, "en");
+    assert_eq!(home(7), "Project: #7");
+    assert_ne!(home(7), home(8));
+    assert_eq!(
+        project_group_title(7, None, Some("Acme".into()), "en"),
+        "Acme"
+    );
+    // 项目页内只有一组,取不到名字沿用原文案。
+    assert_eq!(
+        project_group_title(7, Some(7), None, "en"),
+        "Project bookmarks"
+    );
+}
+
+#[test]
 fn view_builds_with_scope_menu_confirm_and_notice_open() {
     for (menu, confirm, notice) in [
         (true, false, false),

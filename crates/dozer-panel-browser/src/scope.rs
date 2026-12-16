@@ -56,6 +56,16 @@ impl State {
         rows as f32 * (strip_height_px() + STRIP_BOTTOM_PAD + region_gap.max(0.0))
     }
 
+    /// 常驻 Agent 占用状态提示条占用的额外高度(宿主的网页几何要让出,同查找条);
+    /// 无 Agent 占用时为 0。视图侧由 `agent_status_strip` 渲染同一几何。
+    pub fn agent_status_extra_px(&self, region_gap: f32) -> f32 {
+        if self.active_agent_state().is_active() {
+            strip_height_px() + STRIP_BOTTOM_PAD + region_gap.max(0.0)
+        } else {
+            0.0
+        }
+    }
+
     pub(crate) fn toggle_scope_menu(&mut self) {
         self.scope_menu_open = !self.scope_menu_open;
         // 关菜单即丢掉未完成的确认,避免残留的确认态被后来的点击误触发。

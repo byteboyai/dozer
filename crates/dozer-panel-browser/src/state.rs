@@ -274,6 +274,15 @@ impl State {
         self.agent_states.get(&tab_id).copied().unwrap_or_default()
     }
 
+    /// 当前**激活**页签的 Agent 占用状态(无激活页签时 `Idle`)。
+    pub fn active_agent_state(&self) -> AgentState {
+        self.tabs
+            .tabs()
+            .get(self.tabs.active_idx())
+            .map(|tab| self.agent_state(tab.id))
+            .unwrap_or_default()
+    }
+
     /// 宿主收到控制权变化时调用;`Idle` 从表中移除。
     pub fn set_agent_state(&mut self, tab_id: usize, state: AgentState) {
         if state.is_active() {
@@ -288,6 +297,14 @@ impl State {
             self.agent_states.remove(&tab.id);
         }
         self.tabs.close(idx);
+    }
+
+    /// 「站点数据」菜单按钮的 hover 进度。
+    pub(crate) fn scope_menu_hover(&self) -> f32 {
+        self.hover
+            .get(&(SCOPE_MENU_KEY, false))
+            .map(|h| h.progress)
+            .unwrap_or(0.0)
     }
 
     /// 收藏夹下拉按钮的 hover 进度,哨兵键 `(STAR_HOVER_KEY, true)`。
@@ -341,6 +358,8 @@ pub(crate) const NAV_REFRESH_KEY: usize = usize::MAX - 3;
 /// tab 栏末尾"新标签页"(+)按钮的 hover 哨兵键,继续沿用上面的哨兵键空间。
 pub(crate) const NEW_TAB_KEY: usize = usize::MAX - 4;
 /// 查找条上一个 / 下一个 / 关闭按钮的 hover 哨兵键。
+/// 地址栏「站点数据」菜单按钮的 hover 哨兵键。
+pub(crate) const SCOPE_MENU_KEY: usize = usize::MAX - 8;
 pub(crate) const FIND_PREV_KEY: usize = usize::MAX - 5;
 pub(crate) const FIND_NEXT_KEY: usize = usize::MAX - 6;
 pub(crate) const FIND_CLOSE_KEY: usize = usize::MAX - 7;

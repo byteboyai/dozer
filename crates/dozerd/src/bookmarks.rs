@@ -106,17 +106,28 @@ impl BookmarkStore {
         Ok(())
     }
 
-    /// 全局收藏 ∪(`project_id` 给定时)该项目的收藏,按加入时间升序。
-    /// `project_id = None` 时 `project_id IS ?1` 恒假,天然只剩全局收藏,
-    /// 不需要额外分支。
+    /// 收藏夹合集,按加入时间升序:
+    /// - `project_id = Some(pid)` → 全局收藏 ∪ 该项目的收藏;
+    /// - `project_id = None`(首页全局浏览器)→ **全部**收藏(全局 + 各项目的),
+    ///   由面板侧按 `project_id` 分组展示(见 `dozer-panel-browser::bookmarks_panel`)。
     pub fn list(&self, project_id: Option<i64>) -> Result<Vec<BookmarkInfo>> {
         let conn = self.conn.lock_recover("bookmarks.db");
-        let mut stmt = conn.prepare(
-            "SELECT id, scope, project_id, url, title, created_ms FROM bookmarks
-             WHERE scope = 'global' OR (scope = 'project' AND project_id IS ?1)
-             ORDER BY created_ms ASC",
-        )?;
-        let rows = stmt.query_map([project_id], row_to_bookmark)?;
+        let sql = match project_id {
+            Some(_) => {
+                "SELECT id, scope, project_id, url, title, created_ms FROM bookmarks
+                 WHERE scope = 'global' OR (scope = 'project' AND project_id IS ?1)
+                 ORDER BY created_ms ASC"
+            }
+            None => {
+                "SELECT id, scope, project_id, url, title, created_ms FROM bookmarks
+                 ORDER BY created_ms ASC"
+            }
+        };
+        let mut stmt = conn.prepare(sql)?;
+        let rows = match project_id {
+            Some(pid) => stmt.query_map([pid], row_to_bookmark)?,
+            None => stmt.query_map([], row_to_bookmark)?,
+        };
         Ok(dozer_services::query_budget::collect(
             rows,
             |row: &BookmarkInfo| row.url.len() + row.title.len(),
@@ -176,8 +187,10 @@ mod tests {
         );
 
         let none = store.list(None).unwrap();
-        assert_eq!(none.len(), 1, "未开项目只看到全局");
-        assert_eq!(none[0].url, "https://g.com");
+        assert_eq!(none.len(), 3, "未开项目看到全局 + 所有项目的收藏");
+        assert!(none.iter().any(|b| b.url == "https://g.com"));
+        assert!(none.iter().any(|b| b.url == "https://a.com"));
+        assert!(none.iter().any(|b| b.url == "https://b.com"));
     }
 
     #[test]
