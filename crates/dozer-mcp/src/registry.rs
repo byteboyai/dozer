@@ -1,4 +1,4 @@
-//! 现有 44 个 MCP 工具(41 个面板工具 + 3 个 git_log)的能力声明(spec `2026-12-11-panel-capability-mcp-design.md`
+//! 现有 47 个 MCP 工具(44 个面板工具 + 3 个 git_log)的能力声明(spec `2026-12-11-panel-capability-mcp-design.md`
 //! §4、§7、§7.5)。注册表是**唯一**的工具清单:`McpFeatures` 的开关分组从这里
 //! 派生,helper profile 的层次判定也从这里读。
 //!
@@ -22,6 +22,9 @@ pub const DECLS: &[CapabilityDecl] = &[
     dozer_panel_todo::capabilities::ADD_TODO.decl,
     dozer_panel_todo::capabilities::TOGGLE_TODO.decl,
     dozer_panel_todo::capabilities::EDIT_TODO_TEXT.decl,
+    dozer_panel_todo::capabilities::LIST_TODO_CATEGORIES.decl,
+    dozer_panel_todo::capabilities::ADD_TODO_CATEGORY.decl,
+    dozer_panel_todo::capabilities::SET_TODO_CATEGORY.decl,
     // preview:缓存读在 dozerd,GUI 动作转给界面;locate 已在 L1(声明在 dozer-panel-files)。
     dozer_panel_files::capabilities::GET_PREVIEW_CONTEXT.decl,
     dozer_panel_files::capabilities::PREVIEW_NAVIGATE.decl,

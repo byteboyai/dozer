@@ -1,7 +1,8 @@
 use dozer_client::{Client, NewSession};
 use dozer_core::protocol::AgentKind;
 use dozer_mcp::server::{
-    AddTodoParams, DozerMcpServer, EditTodoTextParams, NoParams, ToggleTodoParams,
+    AddTodoCategoryParams, AddTodoParams, DozerMcpServer, EditTodoTextParams, NoParams,
+    SetTodoCategoryParams, ToggleTodoParams,
 };
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
@@ -321,4 +322,112 @@ async fn todo_tools_record_the_calling_agent_and_the_person() {
     assert_eq!(edited_value["created_by"], "user");
     assert_eq!(edited_value["updated_by"], "claude");
     assert_eq!(edited_value["id"], id + 1);
+}
+
+fn category(name: &str, parent_id: Option<i64>) -> Parameters<AddTodoCategoryParams> {
+    Parameters(AddTodoCategoryParams {
+        name: name.into(),
+        parent_id,
+    })
+}
+
+#[tokio::test]
+async fn add_and_list_todo_categories_within_the_session_project() {
+    let (sock, _guard) = start_daemon().await;
+    let session_id = session_with_project(&sock, 1).await;
+    let server = DozerMcpServer::new(Client::new(sock.clone()), session_id);
+
+    let top = server
+        .add_todo_category(category("  UI调整 ", None))
+        .await
+        .unwrap()
+        .structured_content
+        .expect("结构化内容");
+    assert_eq!(top["name"], "UI调整");
+    assert_eq!(top["parent_id"], serde_json::Value::Null);
+    let top_id = top["id"].as_i64().unwrap();
+    // 不同父节点下允许同名。
+    server
+        .add_todo_category(category("UI调整", Some(top_id)))
+        .await
+        .unwrap();
+
+    let listed = server
+        .list_todo_categories(Parameters(NoParams {}))
+        .await
+        .unwrap()
+        .structured_content
+        .expect("结构化内容");
+    assert_eq!(listed["categories"].as_array().unwrap().len(), 2);
+    assert_eq!(Client::new(sock).list_categories(1).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn invalid_todo_categories_are_rejected_and_create_nothing() {
+    let (sock, _guard) = start_daemon().await;
+    let session_id = session_with_project(&sock, 1).await;
+    let server = DozerMcpServer::new(Client::new(sock.clone()), session_id);
+    server
+        .add_todo_category(category("已有", None))
+        .await
+        .unwrap();
+    let other = Client::new(sock.clone())
+        .add_category(2, None, "别的项目")
+        .await
+        .unwrap();
+
+    for (params, expected) in [
+        (category("  ", None), "不能为空"),
+        (category(" 已有", None), "已存在"),
+        (category("子", Some(other.id)), "不属于当前项目"),
+        (category("子", Some(9_999_999)), "不属于当前项目"),
+    ] {
+        let err = server.add_todo_category(params).await.unwrap_err();
+        assert!(err.message.contains(expected), "{}", err.message);
+    }
+    let client = Client::new(sock);
+    assert_eq!(client.list_categories(1).await.unwrap().len(), 1);
+    assert_eq!(client.list_categories(2).await.unwrap().len(), 1);
+}
+
+fn move_to(id: i64, category_id: Option<i64>) -> Parameters<SetTodoCategoryParams> {
+    Parameters(SetTodoCategoryParams { id, category_id })
+}
+
+#[tokio::test]
+async fn set_todo_category_moves_and_clears_and_rejects_other_projects() {
+    let (sock, _guard) = start_daemon().await;
+    let session_id = session_with_project(&sock, 1).await;
+    let server = DozerMcpServer::new(Client::new(sock.clone()), session_id);
+    let client = Client::new(sock);
+    let mine = client.add_category(1, None, "本项目").await.unwrap();
+    let theirs = client.add_category(2, None, "别的项目").await.unwrap();
+    let todo = client.add_todo(1, "任务").await.unwrap();
+    let foreign = client.add_todo(2, "别的任务").await.unwrap();
+
+    let moved = server
+        .set_todo_category(move_to(todo.id, Some(mine.id)))
+        .await
+        .unwrap();
+    assert_eq!(moved.structured_content.unwrap()["category_id"], mine.id);
+    assert_eq!(listed(&server).await[0]["category_id"], mine.id);
+
+    for params in [
+        move_to(todo.id, Some(theirs.id)),
+        move_to(todo.id, Some(9_999_999)),
+        move_to(foreign.id, Some(mine.id)),
+    ] {
+        assert!(server.set_todo_category(params).await.is_err());
+    }
+    assert_eq!(listed(&server).await[0]["category_id"], mine.id);
+    assert_eq!(client.list_todos(2).await.unwrap()[0].category_id, None);
+
+    let cleared = server
+        .set_todo_category(move_to(todo.id, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        cleared.structured_content.unwrap()["category_id"],
+        serde_json::Value::Null
+    );
 }

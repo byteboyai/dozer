@@ -115,7 +115,15 @@ fn daemon_respects_the_feature_switches() {
         ..McpFeatures::all()
     };
     let names = names(&daemon_in(dir.path(), None, features));
-    for todo in ["list_todos", "add_todo", "toggle_todo", "edit_todo_text"] {
+    for todo in [
+        "list_todos",
+        "add_todo",
+        "toggle_todo",
+        "edit_todo_text",
+        "list_todo_categories",
+        "add_todo_category",
+        "set_todo_category",
+    ] {
         assert!(
             !names.contains(&todo.to_string()),
             "关掉 todos 后不该有 {todo}"

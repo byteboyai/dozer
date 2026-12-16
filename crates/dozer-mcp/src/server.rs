@@ -45,7 +45,10 @@ pub use dozer_panel_files::capabilities::{
     ApplyPreciseEditParams, LocateInFileParams, PreviewNavigateParams,
 };
 pub use dozer_panel_project::capabilities::{GetMemoryParams, WriteMemoryParams};
-pub use dozer_panel_todo::capabilities::{AddTodoParams, EditTodoTextParams, ToggleTodoParams};
+pub use dozer_panel_todo::capabilities::{
+    AddTodoCategoryParams, AddTodoParams, EditTodoTextParams, SetTodoCategoryParams,
+    ToggleTodoParams,
+};
 
 const SUMMARY_TITLE_MAX_CHARS: usize = 200;
 const SUMMARY_TEXT_MAX_CHARS: usize = 200;
@@ -72,13 +75,22 @@ fn todo_json(todo: &dozer_core::protocol::TodoInfo) -> serde_json::Value {
         "id": todo.id,
         "text": todo.text,
         "done": todo.done,
+        "category_id": todo.category_id,
         "created_by": todo.created_by,
         "updated_by": todo.updated_by,
     })
 }
 
+fn category_json(category: &dozer_core::protocol::CategoryInfo) -> serde_json::Value {
+    json!({
+        "id": category.id,
+        "parent_id": category.parent_id,
+        "name": category.name,
+    })
+}
+
 impl DozerMcpServer {
-    /// 全部能力路由(声明驱动,P6):五个面板库的 41 个工具 + `git_log` 的 3 个。
+    /// 全部能力路由(声明驱动,P6):五个面板库的 44 个工具 + `git_log` 的 3 个。
     ///
     /// `with_profile` 在这份完整清单上按开关/profile 裁剪。
     pub fn tool_router() -> ToolRouter<Self> {
@@ -103,6 +115,21 @@ impl DozerMcpServer {
                 todo::EDIT_TODO_TEXT,
                 edit_todo_text,
                 todo::EditTodoTextParams
+            ));
+            router.add_route(route!(
+                todo::LIST_TODO_CATEGORIES,
+                list_todo_categories,
+                dozer_capability::NoParams
+            ));
+            router.add_route(route!(
+                todo::ADD_TODO_CATEGORY,
+                add_todo_category,
+                todo::AddTodoCategoryParams
+            ));
+            router.add_route(route!(
+                todo::SET_TODO_CATEGORY,
+                set_todo_category,
+                todo::SetTodoCategoryParams
             ));
         }
         {
@@ -2012,6 +2039,76 @@ impl DozerMcpServer {
             .add_todo_as(project_id, &text, &actor)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        Ok(CallToolResult::structured(todo_json(&todo)))
+    }
+
+    pub async fn list_todo_categories(
+        &self,
+        Parameters(NoParams {}): Parameters<NoParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let (project_id, _agent) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        let categories = self
+            .client
+            .list_categories(project_id)
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        let value = json!(categories.iter().map(category_json).collect::<Vec<_>>());
+        Ok(CallToolResult::structured(json!({ "categories": value })))
+    }
+
+    pub async fn add_todo_category(
+        &self,
+        Parameters(AddTodoCategoryParams { name, parent_id }): Parameters<AddTodoCategoryParams>,
+    ) -> Result<CallToolResult, McpError> {
+        require_text(&name)?;
+        let name = name.trim();
+        let (project_id, _agent) = self
+            .resolve_project_and_agent()
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        // daemon 不校验父节点归属与重名,在这里挡掉。
+        let existing = self
+            .client
+            .list_categories(project_id)
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        if let Some(parent) = parent_id.filter(|p| !existing.iter().any(|c| c.id == *p)) {
+            return Err(McpError::invalid_params(
+                format!("父分类 {parent} 不属于当前项目(或不存在);先用 list_todo_categories 查看"),
+                None,
+            ));
+        }
+        if let Some(same) = existing
+            .iter()
+            .find(|c| c.parent_id == parent_id && c.name == name)
+        {
+            return Err(McpError::invalid_params(
+                format!("同级分类「{name}」已存在(id {})", same.id),
+                None,
+            ));
+        }
+        let category = self
+            .client
+            .add_category(project_id, parent_id, name)
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        Ok(CallToolResult::structured(category_json(&category)))
+    }
+
+    pub async fn set_todo_category(
+        &self,
+        Parameters(SetTodoCategoryParams { id, category_id }): Parameters<SetTodoCategoryParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.require_own_todo(id).await?;
+        // 分类是否属于任务所在项目由 daemon 校验。
+        let todo = self
+            .client
+            .set_todo_category(id, category_id)
+            .await
+            .map_err(|e| McpError::invalid_params(format!("{e}"), None))?;
         Ok(CallToolResult::structured(todo_json(&todo)))
     }
 

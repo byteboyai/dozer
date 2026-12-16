@@ -43,7 +43,15 @@ fn each_feature_group_removes_exactly_its_tools() {
         ("summary", &["submit_session_summary"]),
         (
             "todos",
-            &["list_todos", "add_todo", "toggle_todo", "edit_todo_text"],
+            &[
+                "list_todos",
+                "add_todo",
+                "toggle_todo",
+                "edit_todo_text",
+                "list_todo_categories",
+                "add_todo_category",
+                "set_todo_category",
+            ],
         ),
         (
             "preview",
