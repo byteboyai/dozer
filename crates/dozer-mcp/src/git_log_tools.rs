@@ -1,10 +1,11 @@
 //! `git_log_*` 的工具路由(P5)。
 //!
 //! 名字、描述、参数 schema 来自 `dozer-git-log` 的声明,`dozer-mcp` 只把它们
-//! 注册成 `ToolRoute`。`list` /
-//! `files` 在所有 profile 下进程内执行(L1,不连 dozerd、不看会话)。
+//! 注册成 `ToolRoute`。`git_log_list` / `git_log_files` 在所有 profile 下进程内
+//! 执行(L1,不连 dozerd、不看会话);`git_log_selection` 是 L3,要经 dozerd 的
+//! 能力总线问 GUI,所以 helper / daemon profile 下不提供。
 
-use crate::capability_routes::tool;
+use crate::capability_routes::{ToolFuture, tool};
 use crate::server::DozerMcpServer;
 use dozer_git_log::history::HistoryError;
 use dozer_git_log::{FilesParams, ListParams};
@@ -12,10 +13,6 @@ use rmcp::ErrorData as McpError;
 use rmcp::handler::server::router::tool::ToolRoute;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
-use std::future::Future;
-use std::pin::Pin;
-
-type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, McpError>> + Send + 'a>>;
 
 /// 本次调用的工作目录。拿不到时明确报错,不猜。
 fn cwd(server: &DozerMcpServer) -> Result<std::path::PathBuf, McpError> {
@@ -87,7 +84,7 @@ pub fn git_log_selection<'a>(server: &'a DozerMcpServer) -> ToolFuture<'a> {
             .map_err(|error| McpError::internal_error(error.to_string(), None))?;
         let now = dozer_core::browser_use::now_ms();
         let request = CapabilityRequest {
-            request_id: format!("gitsel-{}-{now}", std::process::id()),
+            request_id: format!("gitsel-{}", uuid::Uuid::new_v4()),
             project_id,
             capability: dozer_git_log::SELECTION.decl.name.into(),
             args: serde_json::json!({}),
@@ -118,7 +115,7 @@ pub fn git_log_selection<'a>(server: &'a DozerMcpServer) -> ToolFuture<'a> {
     })
 }
 
-/// `git_log_list` / `git_log_files` 的动态路由。
+/// `git_log_list` / `git_log_files` / `git_log_selection` 的动态路由。
 pub fn routes() -> Vec<ToolRoute<DozerMcpServer>> {
     vec![
         ToolRoute::new(tool(&dozer_git_log::LIST), git_log_list),

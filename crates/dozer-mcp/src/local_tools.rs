@@ -2,6 +2,7 @@
 //! 直接在调用方进程里定位与编辑文件。工具名、描述、参数 schema 与 full profile
 //! 取自同一份面板声明,保证两个 profile 看到的是同一个工具定义。
 
+use crate::capability_routes::ToolFuture;
 use crate::server::{ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams};
 use dozer_file_edit::{ApplyEditInput, LocateError};
 use rmcp::ErrorData as McpError;
@@ -9,9 +10,7 @@ use rmcp::handler::server::router::tool::ToolRoute;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use serde_json::json;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 
 dozer_core::scope!(LOG, module, "local_tools");
 
@@ -34,8 +33,6 @@ fn project_root(server: &DozerMcpServer) -> Result<PathBuf, McpError> {
         .ok_or_else(|| McpError::internal_error("无法确定工作目录", None))?;
     Ok(project_root_from_cwd(cwd))
 }
-
-type ToolFuture<'a> = Pin<Box<dyn Future<Output = Result<CallToolResult, McpError>> + Send + 'a>>;
 
 /// `locate_in_file` 的进程内实现。回包与 full 路径同形。
 pub fn local_locate<'a>(

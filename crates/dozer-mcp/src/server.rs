@@ -1887,14 +1887,7 @@ impl DozerMcpServer {
                 column: p.column,
             },
         };
-        let request_id = format!(
-            "nav-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis())
-                .unwrap_or(0)
-        );
+        let request_id = format!("nav-{}", uuid::Uuid::new_v4());
         let command = PreviewCommand {
             request_id,
             project_id,

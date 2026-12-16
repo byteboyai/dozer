@@ -100,17 +100,16 @@ impl CapabilityBus {
     /// result (idempotent retry).
     pub fn enqueue(&self, request: CapabilityRequest) -> Result<Enqueue, String> {
         let id = request.request_id.clone();
-        {
-            let state = self.state.lock_recover("capability bus");
-            if let Some((_, _, result)) = state
-                .completed
-                .iter()
-                .find(|(done, _, _)| done == &request.request_id)
-            {
-                return Ok(Enqueue::Completed(Box::new(result.clone())));
-            }
-        }
+        // One lock for the idempotency check and the insert: with two separate
+        // acquisitions a request completing in between would be queued again.
         let mut state = self.state.lock_recover("capability bus");
+        if let Some((_, _, result)) = state
+            .completed
+            .iter()
+            .find(|(done, _, _)| done == &request.request_id)
+        {
+            return Ok(Enqueue::Completed(Box::new(result.clone())));
+        }
         if state.waiters.len() >= WAITERS_LIMIT {
             return Err(BUS_QUEUE_FULL.into());
         }

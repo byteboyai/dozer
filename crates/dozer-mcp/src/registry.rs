@@ -1,4 +1,4 @@
-//! 现有 41 个 MCP 工具的能力声明(spec `2026-12-11-panel-capability-mcp-design.md`
+//! 现有 44 个 MCP 工具(41 个面板工具 + 3 个 git_log)的能力声明(spec `2026-12-11-panel-capability-mcp-design.md`
 //! §4、§7、§7.5)。注册表是**唯一**的工具清单:`McpFeatures` 的开关分组从这里
 //! 派生,helper profile 的层次判定也从这里读。
 //!
