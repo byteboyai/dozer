@@ -13,8 +13,6 @@
   --red: #FF5C5C;
   --tab-hover: #277a85;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 4px 14px rgba(0, 0, 0, 0.25);
-  --sb-thumb: rgba(255, 229, 180, 0.30);
-  --sb-thumb-hover: rgba(255, 229, 180, 0.50);
 }
 :root[data-theme="light"] {
   --bg: #fffdf6;
@@ -31,8 +29,6 @@
   --red: #c0392b;
   --tab-hover: #cfe9ec;
   --shadow: 0 1px 2px rgba(22, 35, 46, 0.12), 0 4px 14px rgba(22, 35, 46, 0.08);
-  --sb-thumb: rgba(0, 0, 0, 0.24);
-  --sb-thumb-hover: rgba(0, 0, 0, 0.40);
 }
 :root { --content-inset: 8px; }
 * { box-sizing: border-box; }
@@ -50,15 +46,8 @@ html, body {
    加了 WebKit 会忽略下面的 `::-webkit-scrollbar`,改用更宽的系统滚动条。 */
 .todo-scroll { flex: 1; overflow-y: scroll; padding: 0 0 8px var(--content-inset); }
 .todo-scroll::-webkit-scrollbar { width: var(--content-inset); }
-.todo-scroll::-webkit-scrollbar-track { background: transparent; }
-.todo-scroll::-webkit-scrollbar-thumb {
-  background-color: var(--sb-thumb);
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-.todo-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--sb-thumb-hover); }
-.todo-scroll::-webkit-scrollbar-corner { background: transparent; }
+/* 与终端里的滚动条同款:细暗色轨道 + 强调色滑块(滑块色同 iced 侧 `scrollbar_style`)。
+   不溢出时(`:disabled`)不画轨道。 */
 
 /* 搜索条 */
 .toolbar { display: flex; align-items: center; gap: 8px; margin: 8px var(--content-inset); padding: 4px 8px;
@@ -143,3 +132,17 @@ html, body {
   padding: 4px 0; border-radius: 4px; color: var(--body); }
 .calendar-cell:not(.empty):hover { background: var(--card-hover); }
 .calendar-cell.is-selected { background: var(--tab-hover); color: var(--cream); }
+
+/* 全应用统一滚动条:细暗色轨道 + 强调色滑块。不要加标准属性 `scrollbar-width`/`scrollbar-color`,
+   加了 WebKit 会忽略下面的 `::-webkit-scrollbar`。 */
+:root { --sb-thumb: #dcc9a3; --sb-thumb-hover: #efe0bf; --sb-track: #1c3440; }
+:root[data-theme="light"] { --sb-thumb: #65889e; --sb-thumb-hover: #4f7286; --sb-track: #d7dfe5; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--sb-track); border: solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track:vertical { border-width: 0 1px; }
+::-webkit-scrollbar-track:horizontal { border-width: 1px 0; }
+::-webkit-scrollbar-track:disabled { background: transparent; }
+::-webkit-scrollbar-thumb { background-color: var(--sb-thumb); border: 2px solid transparent; border-radius: 999px;
+  background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--sb-thumb-hover); }
+::-webkit-scrollbar-corner { background: transparent; }

@@ -57,7 +57,7 @@ button { appearance: none; font: inherit; cursor: pointer; color: inherit; }
 
 /* 群切换条 */
 .gc-groupbar { display: flex; align-items: center; gap: 4px; padding: 8px 12px 0; border-bottom: 1px solid var(--border); }
-.gc-tabs { display: flex; gap: 4px; overflow-x: auto; flex: 1; min-width: 0; scrollbar-width: thin; }
+.gc-tabs { display: flex; gap: 4px; overflow-x: auto; flex: 1; min-width: 0; }
 .gc-tab { display: inline-flex; align-items: center; flex: none; max-width: 200px; border: 1px solid transparent;
   border-bottom: 0; border-radius: 8px 8px 0 0; padding: 0 2px 0 8px; }
 .gc-tab.is-selected { background: var(--panel); border-color: var(--border); }
@@ -141,3 +141,17 @@ button { appearance: none; font: inherit; cursor: pointer; color: inherit; }
 .gc-modal-actions .gc-primary { background: var(--gold); border-color: var(--gold); }
 .gc-modal-actions .gc-danger { background: transparent; border-color: var(--red); }
 .gc-left { margin-right: auto; }
+
+/* 全应用统一滚动条:细暗色轨道 + 强调色滑块。不要加标准属性 `scrollbar-width`/`scrollbar-color`,
+   加了 WebKit 会忽略下面的 `::-webkit-scrollbar`。 */
+:root { --sb-thumb: #dcc9a3; --sb-thumb-hover: #efe0bf; --sb-track: #1c3440; }
+:root[data-theme="light"] { --sb-thumb: #65889e; --sb-thumb-hover: #4f7286; --sb-track: #d7dfe5; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--sb-track); border: solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track:vertical { border-width: 0 1px; }
+::-webkit-scrollbar-track:horizontal { border-width: 1px 0; }
+::-webkit-scrollbar-track:disabled { background: transparent; }
+::-webkit-scrollbar-thumb { background-color: var(--sb-thumb); border: 2px solid transparent; border-radius: 999px;
+  background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--sb-thumb-hover); }
+::-webkit-scrollbar-corner { background: transparent; }

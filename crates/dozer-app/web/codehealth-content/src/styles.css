@@ -122,3 +122,17 @@ h3 { margin: 18px 0 8px; font-size: 14px; font-weight: 600; color: var(--cream);
 .detail dt { color: var(--dim); font-size: 11px; margin-top: 6px; }
 .detail dd { margin: 0; word-break: break-all; }
 .seg button:disabled { opacity: .4; cursor: default; }
+
+/* 全应用统一滚动条:细暗色轨道 + 强调色滑块。不要加标准属性 `scrollbar-width`/`scrollbar-color`,
+   加了 WebKit 会忽略下面的 `::-webkit-scrollbar`。 */
+:root { --sb-thumb: #dcc9a3; --sb-thumb-hover: #efe0bf; --sb-track: #1c3440; }
+:root[data-theme="light"] { --sb-thumb: #65889e; --sb-thumb-hover: #4f7286; --sb-track: #d7dfe5; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--sb-track); border: solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track:vertical { border-width: 0 1px; }
+::-webkit-scrollbar-track:horizontal { border-width: 1px 0; }
+::-webkit-scrollbar-track:disabled { background: transparent; }
+::-webkit-scrollbar-thumb { background-color: var(--sb-thumb); border: 2px solid transparent; border-radius: 999px;
+  background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--sb-thumb-hover); }
+::-webkit-scrollbar-corner { background: transparent; }
