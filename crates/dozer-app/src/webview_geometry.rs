@@ -168,11 +168,11 @@ pub fn content_pane_bounds_for(
     let y_top =
         |chrome_top: f32| -> f32 { byteui::theme::geometry::top_bar_height() + m.top + chrome_top };
     // 底部扣 footbar(`extensions::footbar::view` 的固定高度
-    // = `byteui::theme::geometry::status_bar_height()`)——wry webview 不听 iced
+    // = `byteui::theme::geometry::footbar_height()`)——wry webview 不听 iced
     // 布局,若不扣会把 footbar 文字盖在底下。不留额外 8px 间隙,让
     // webview 底部紧贴 footbar 顶部(只留 zone 的下 margin)。
     let h_for = |y: f32| -> f32 {
-        (window_height - y - m.bottom - byteui::theme::geometry::status_bar_height()).max(0.0)
+        (window_height - y - m.bottom - byteui::theme::geometry::footbar_height()).max(0.0)
     };
     match kind {
         PanelKind::Files => {
@@ -382,7 +382,7 @@ pub fn left_list_pane_bounds_for(
     let w = (cols.list_w - p.padding.left - p.padding.right).max(0.0);
     let y_pane = byteui::theme::geometry::top_bar_height() + m.top;
     let y = y_pane + p.padding.top + theme::geometry::tree_chrome_top_px();
-    let h = ((window_height - m.bottom - byteui::theme::geometry::status_bar_height())
+    let h = ((window_height - m.bottom - byteui::theme::geometry::footbar_height())
         - (y_pane + p.padding.top + theme::geometry::tree_chrome_top_px())
         - p.padding.bottom
         - theme::geometry::tree_chrome_bottom_px())
@@ -533,7 +533,7 @@ pub fn git_log_diff_pane_bounds_for(
     // 过 body 自己的 `padding.bottom`,这里只把 zone_pad 一并算进去。
     let inh = (window_height
         - byteui::theme::geometry::top_bar_height()
-        - byteui::theme::geometry::status_bar_height()
+        - byteui::theme::geometry::footbar_height()
         - m.top
         - m.bottom
         - zone_pad * 2.0)
@@ -814,7 +814,7 @@ fn pair_content_pane_bounds_for(
         - m.bottom
         - pad
         - corner_r
-        - byteui::theme::geometry::status_bar_height())
+        - byteui::theme::geometry::footbar_height())
     .max(0.0);
     // 顶部内缩:原生面板头(`chrome_top`)已占用顶部时由它兜底(用量/Todo 走
     // 这条);没有原生头(代码健康度内容列 / 群聊详情列,`chrome_top` 为 0)
@@ -973,7 +973,7 @@ pub(crate) fn home_browser_rect(
     let y = byteui::theme::geometry::top_bar_height() + m.top + chrome;
     let h = (window_height
         - byteui::theme::geometry::top_bar_height()
-        - byteui::theme::geometry::status_bar_height()
+        - byteui::theme::geometry::footbar_height()
         - m.top
         - m.bottom
         - chrome
@@ -1113,7 +1113,7 @@ mod tests {
         );
         assert_eq!(
             h,
-            900.0 - y - m.bottom - byteui::theme::geometry::status_bar_height(),
+            900.0 - y - m.bottom - byteui::theme::geometry::footbar_height(),
             "底部扣 footbar"
         );
     }
@@ -1490,7 +1490,7 @@ mod tests {
     /// avail_w=1440-2*44-2*40=1272,pair_w=1272-8=1264,
     /// list_w=1264*0.35=442.4,x=84+442.4+8+8=542.4,w=1264*0.65-16=805.6;
     /// y0=byteui::theme::geometry::top_bar_height()(40)+40=80,y=80+38(byteui::theme::geometry::preview_chrome_top_px(),地址栏已去)=118,
-    /// avail_h=900-40-80=780 - status_bar_height()(26,扣 footbar)=754,
+    /// avail_h=900-40-80=780 - status_bar_height()(26,放大态预留)=754,
     /// h=754-38-8=708。
     #[test]
     fn content_pane_bounds_left_maximized_files_matches_overlay_geometry() {
@@ -1883,7 +1883,7 @@ mod tests {
             x + w,
             zone_right - m.right - pad - p.padding.right
         );
-        let zone_bottom = 900.0 - byteui::theme::geometry::status_bar_height() - m.bottom;
+        let zone_bottom = 900.0 - byteui::theme::geometry::footbar_height() - m.bottom;
         assert!(
             y + h <= zone_bottom - pad + 0.01,
             "分栏态 diff 底边应在区内边距之上: {} vs {}",
@@ -1980,7 +1980,7 @@ mod tests {
         let zone_x0 = byteui::theme::geometry::icon_rail_width();
         assert!((x - (zone_x0 + m.left + pad)).abs() < 0.01);
         assert!((x + w - (zone_x0 + left_zone_width(1600.0, &state) - m.right - pad)).abs() < 0.01);
-        let zone_bottom = 900.0 - byteui::theme::geometry::status_bar_height() - m.bottom;
+        let zone_bottom = 900.0 - byteui::theme::geometry::footbar_height() - m.bottom;
         assert!(
             y + h <= zone_bottom - pad - r + 0.01,
             "底边应停在圆弧起点之上:{} vs {}",
@@ -2142,6 +2142,19 @@ mod tests {
         let (x0, avail_w) = maximized_box_x_range(1600.0);
         assert!(x >= x0 && x + w <= x0 + avail_w, "x={x} w={w}");
         assert!(y + h <= maximized_box_height(900.0) + 200.0);
+    }
+
+    #[test]
+    fn todo_content_bottom_clears_footbar_by_corner_inset_only() {
+        // 网页视图底边到窗口底栏只留区内缩(内边距 + 圆角余量 = 8),
+        // 扣减要用窗口底栏 `footbar_height`,不是面板内的 `status_bar_height`。
+        let state = ShellState {
+            left_view: PanelKind::Todo,
+            ..test_state()
+        };
+        let (_, y, _, h) = todo_content_pane_bounds_for(Side::Left, 1600.0, 900.0, &state, true);
+        let gap = 900.0 - byteui::theme::geometry::footbar_height() - (y + h);
+        assert!((gap - 8.0).abs() < 0.01, "gap={gap}");
     }
 
     #[test]
