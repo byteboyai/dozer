@@ -6,6 +6,7 @@
 //! 现在补搬过来,跟同一个 `Runner` 类型的另一半 `impl` 合并到一起。
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json;
@@ -34,6 +35,7 @@ use iced_winit::runtime::user_interface::{self, UserInterface};
 const OFFSCREEN_PARK_X: f32 = -100_000.0;
 
 use winit::platform::macos::WindowAttributesExtMacOS;
+use winit::window::CursorIcon;
 use winit::{
     dpi::LogicalSize,
     event::{ElementState, Ime, WindowEvent},
@@ -68,6 +70,30 @@ mod redraw;
 
 dozer_core::scope!(LOG, module, "platform");
 
+/// 主窗口上最后一次设下的光标是否不是默认箭头(见 [`host_cursor_update`])。
+static HOST_CURSOR_CUSTOM: AtomicBool = AtomicBool::new(false);
+
+/// 这一帧主窗口该设什么光标;`None` = 不碰。
+///
+/// 指针在 webview 里时光标归网页管,但刚从分隔线等处移进去时,窗口上还留着
+/// 宿主设的 resize 光标(winit 的 cursor rect 盖整个窗口,WebKit 不会替我们
+/// 撤掉),所以进入时复位成箭头一次。拖动分隔线途中指针扫过 webview 不复位。
+fn host_cursor_update(
+    icon: CursorIcon,
+    over_webview: bool,
+    divider_dragging: bool,
+    custom: &AtomicBool,
+) -> Option<CursorIcon> {
+    if !over_webview {
+        custom.store(icon != CursorIcon::Default, Ordering::Relaxed);
+        Some(icon)
+    } else if !divider_dragging && custom.swap(false, Ordering::Relaxed) {
+        Some(CursorIcon::Default)
+    } else {
+        None
+    }
+}
+
 /// 按 iced 本帧算出的 `mouse_interaction` 刷新窗口光标。
 ///
 /// 这套事件循环是手写的(不是 `iced_winit::program::run`),光标刷新必须
@@ -94,7 +120,13 @@ fn apply_mouse_cursor(
             let (cx, cy) = app.last_cursor;
             ww > 0.0 && wh > 0.0 && cx >= wx && cx <= wx + ww && cy >= wy && cy <= wy + wh
         });
-        if !cursor_over_webview {
+        let next = host_cursor_update(
+            icon,
+            cursor_over_webview,
+            app.dragging.is_some() || app.dragging_row.is_some(),
+            &HOST_CURSOR_CUSTOM,
+        );
+        if let Some(icon) = next {
             window.set_cursor(icon);
             window.set_cursor_visible(true);
         }
@@ -4267,3 +4299,46 @@ fn show_native_find(view: &wry::WebView) {
 
 #[cfg(not(target_os = "macos"))]
 fn show_native_find(_view: &wry::WebView) {}
+
+#[cfg(test)]
+mod host_cursor_tests {
+    use super::*;
+
+    #[test]
+    fn entering_a_webview_resets_a_leftover_resize_cursor_once() {
+        let custom = AtomicBool::new(false);
+        let resize = CursorIcon::EwResize;
+        assert_eq!(
+            host_cursor_update(resize, false, false, &custom),
+            Some(resize)
+        );
+        assert_eq!(
+            host_cursor_update(resize, true, false, &custom),
+            Some(CursorIcon::Default)
+        );
+        assert_eq!(host_cursor_update(resize, true, false, &custom), None);
+    }
+
+    #[test]
+    fn webview_keeps_its_own_cursor_when_host_left_the_arrow() {
+        let custom = AtomicBool::new(false);
+        host_cursor_update(CursorIcon::Default, false, false, &custom);
+        assert_eq!(
+            host_cursor_update(CursorIcon::Default, true, false, &custom),
+            None
+        );
+    }
+
+    #[test]
+    fn dragging_a_divider_over_a_webview_keeps_the_resize_cursor() {
+        let custom = AtomicBool::new(true);
+        assert_eq!(
+            host_cursor_update(CursorIcon::EwResize, true, true, &custom),
+            None
+        );
+        assert_eq!(
+            host_cursor_update(CursorIcon::EwResize, true, false, &custom),
+            Some(CursorIcon::Default)
+        );
+    }
+}
