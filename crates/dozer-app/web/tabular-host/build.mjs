@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const outdir = path.resolve(here, '../../assets/tabular-host');
+const outdir = path.resolve(here, '../../../dozer-panel-preview/assets/tabular-host');
 
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
