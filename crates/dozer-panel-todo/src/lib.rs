@@ -91,6 +91,29 @@ mod tests {
     }
 
     #[test]
+    fn opening_detail_parses_the_full_text_as_markdown_and_closing_clears_it() {
+        let mut ws = WorkspaceState {
+            items: vec![todo_info(1, "# 标题\n\n- **一**\n- 二", false)],
+            ..WorkspaceState::default()
+        };
+        ws.open_detail(0, Vec::new());
+        assert!(
+            ws.detail_markdown()
+                .iter()
+                .any(|i| matches!(i, iced_widget::markdown::Item::Heading(..))),
+            "{:?}",
+            ws.detail_markdown()
+        );
+        assert!(
+            ws.detail_markdown()
+                .iter()
+                .any(|i| matches!(i, iced_widget::markdown::Item::List { .. }))
+        );
+        ws.close_detail();
+        assert!(ws.detail_markdown().is_empty());
+    }
+
+    #[test]
     fn completed_at_for_toggle_reflects_done() {
         let now = std::time::SystemTime::now();
         assert_eq!(completed_at_for_toggle(true, now), Some(now));

@@ -666,10 +666,9 @@ pub fn category_pseudo_row<'a>(
 }
 
 /// 任务详情弹窗的卡片本体:由独立原生窗口宿主
-/// `platform::todo_detail_overlay` 渲染。原生 iced 渲染(不复用会话面板的
-/// webview trace——那套渲染实际内容在 `dozer://review-trace/host.html` 里,
-/// 任务详情只需要看人类/agent 往来文本,不需要工具调用折叠/trace 可视化,
-/// 塞进一个跟随光标定位、随时开合的原生弹窗里没有必要也不合适)。
+/// `platform::todo_detail_overlay` 渲染。上半部分是任务**全文**,按 Markdown
+/// 渲染(卡片上只显示去掉标记、截断后的纯文字);任务曾被指派给 agent、
+/// 或有过派发会话时,下半部分再显示往来回合与回复框。
 /// 宽度撑满宿主窗口(整窗逻辑尺寸由 `todo_detail_overlay::card_logical_size`
 /// 给定)。
 pub fn todo_detail_card<'a>(
@@ -683,22 +682,58 @@ pub fn todo_detail_card<'a>(
         return column![].into();
     };
 
-    let header = column![
-        text(item.text.clone()).size(byteui::theme::font::subtitle()),
-        text(
-            item.assigned_agent
-                .map(|a| crate::i18n::t_args(
+    let colors = byteui::theme::color::current();
+    let body = byteui::theme::font::body();
+    let mut md_style = iced_widget::markdown::Style::from(iced_widget::Theme::Dark);
+    md_style.link_color = colors.cyan;
+    md_style.inline_code_color = colors.cream;
+    md_style.inline_code_highlight = iced_widget::core::text::Highlight {
+        background: colors.panel.into(),
+        border: iced_widget::core::border::rounded(4),
+    };
+    let mut md_settings = iced_widget::markdown::Settings::with_text_size(body, md_style);
+    md_settings.h1_size = (body as f32 * 1.5).into();
+    md_settings.h2_size = (body as f32 * 1.35).into();
+    md_settings.h3_size = (body as f32 * 1.2).into();
+    md_settings.h4_size = (body as f32 * 1.1).into();
+    md_settings.spacing = (body as f32 * 0.6).into();
+    let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        iced_widget::markdown::view(todo.detail_markdown(), md_settings)
+            .map(Message::DetailLinkClicked);
+    let content_scroll = iced_widget::Scrollable::new(container(content).padding([0, 8]))
+        .width(Length::Fill)
+        .height(Length::Fixed(360.0))
+        .direction(iced_widget::scrollable::Direction::Vertical(
+            byteui::interaction::scrollbar::scrollbar(),
+        ))
+        .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
+
+    let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
+    if !has_conversation {
+        let card = container(column![content_scroll].padding(16).width(Length::Fill))
+            .style(byteui::feedback::dialog::card_style);
+        return container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced_widget::core::alignment::Horizontal::Center)
+            .align_y(iced_widget::core::alignment::Vertical::Center)
+            .into();
+    }
+
+    let header = text(
+        item.assigned_agent
+            .map(|a| {
+                crate::i18n::t_args(
                     "detail.assigned_to",
                     "Assigned to: {agent}",
                     locale,
-                    &[("agent", a.label())]
-                ))
-                .unwrap_or_else(|| crate::i18n::t("detail.unassigned", "Unassigned", locale))
-        )
-        .size(byteui::theme::font::body())
-        .color(byteui::theme::color::current().dim),
-    ]
-    .spacing(4);
+                    &[("agent", a.label())],
+                )
+            })
+            .unwrap_or_else(|| crate::i18n::t("detail.unassigned", "Unassigned", locale)),
+    )
+    .size(body)
+    .color(colors.dim);
 
     let mut turns_col = column![].spacing(8);
     for turn in todo.detail_turns() {
@@ -723,7 +758,7 @@ pub fn todo_detail_card<'a>(
     }
     let turns_scroll = iced_widget::Scrollable::new(turns_col)
         .width(Length::Fill)
-        .height(Length::Fixed(320.0))
+        .height(Length::Fixed(200.0))
         .direction(iced_widget::scrollable::Direction::Vertical(
             byteui::interaction::scrollbar::scrollbar(),
         ))
@@ -777,6 +812,7 @@ pub fn todo_detail_card<'a>(
         String::new()
     };
     let card = column![
+        content_scroll,
         header,
         text(status).size(byteui::theme::font::caption()),
         turns_scroll,

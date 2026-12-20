@@ -7,16 +7,26 @@ impl App {
     /// 落地——`todo::Message::Mutated` 那条通用刷新链路只刷 `items`/
     /// `categories`,不携带回合数据,不能复用。
     pub(crate) fn todo_detail_open(&mut self, idx: usize) {
-        let Some((id, project_id)) = self
+        let Some((id, project_id, has_conversation)) = self
             .active_workspace()
             .and_then(|ws| ws.todo.items().get(idx))
-            .map(|item| (item.id, item.project_id))
+            .map(|item| {
+                (
+                    item.id,
+                    item.project_id,
+                    item.assigned_agent.is_some() || item.dispatch_session_id.is_some(),
+                )
+            })
         else {
             return;
         };
         self.with_focused_project(|ws, _io| {
             ws.todo.open_detail(idx, Vec::new());
         });
+        // 没被指派过、也没有派发会话的任务,详情只是看全文,没有回合/执行状态可拉。
+        if !has_conversation {
+            return;
+        }
         let nonce = self.active_workspace().unwrap().todo.detail_nonce;
         let handle = self.handle.clone();
         let client = self.client.clone();

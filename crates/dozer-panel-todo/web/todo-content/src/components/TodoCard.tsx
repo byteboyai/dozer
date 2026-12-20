@@ -6,6 +6,7 @@ import { isCancel, isInlineCommit } from '../compose.ts';
 import { MAX_TEXT_CHARS } from '../limits.ts';
 import { t } from '../i18n.ts';
 import { attribution } from '../attribution.ts';
+import { cardPreview } from '../preview.ts';
 
 export interface CardProps {
   item: Card;
@@ -40,7 +41,6 @@ export function TodoCard(p: CardProps) {
   const done = item.state === 'done';
   const meta = STATUS_META[item.state];
   const dateLabel = done ? item.completed_label ?? '-' : item.plan_date ?? '-';
-  const showDetail = item.assigned_agent !== null || item.has_dispatch;
   const attr = attribution(item.created_by, item.updated_by);
   const attrText = attr
     ? attr.kind === 'edited'
@@ -108,7 +108,7 @@ export function TodoCard(p: CardProps) {
           />
         ) : (
           <div class="card-text" onClick={() => p.onBeginEdit()}>
-            {item.text}
+            {cardPreview(item.text)}
           </div>
         )}
       </div>
@@ -122,11 +122,9 @@ export function TodoCard(p: CardProps) {
           <span>{statusLabel(item.state)}</span>
           <span class="chevron" aria-hidden="true">▾</span>
         </button>
-        {showDetail ? (
-          <button type="button" class="detail-btn" onClick={() => p.onOpenDetail()}>
-            {t('card.detail', 'Details')}
-          </button>
-        ) : null}
+        <button type="button" class="detail-btn" onClick={() => p.onOpenDetail()}>
+          {t('card.detail', 'Details')}
+        </button>
         {done ? null : (
           <button type="button" class="send-btn" onClick={() => p.onSendToAgent()}>
             {t('card.send_to_agent', 'Send to Agent')}

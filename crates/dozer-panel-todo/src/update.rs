@@ -338,6 +338,7 @@ pub fn update(
             });
         }
         Message::DetailClose => ws_state.close_detail(),
+        Message::DetailLinkClicked(_) => {}
         Message::DetailReplyInput(text) => ws_state.detail_reply_draft = text,
         Message::DetailReplySubmit => {
             // 乐观插入 + 置处理中标记在这里做(纯本地状态);真正发
