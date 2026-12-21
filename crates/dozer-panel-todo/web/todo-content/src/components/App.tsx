@@ -147,7 +147,6 @@ export function App({ payload }: { payload: ViewPayload }) {
       draggable={draggable}
       dragging={!!drag && drag.active && drag.id === it.id}
       editing={editingId === it.id}
-      onToggle={() => send({ kind: 'toggle', id: it.id })}
       onSelect={() => {
         ui.selectedId = it.id;
         rerender();

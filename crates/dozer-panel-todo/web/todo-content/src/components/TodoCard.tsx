@@ -1,11 +1,11 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { TodoCard as Card } from '../types.ts';
-import { STATUS_META, statusLabel } from '../statusMeta.ts';
+import { statusLabel } from '../statusMeta.ts';
 import { formatNumber } from '../segments.ts';
 import { isCancel, isInlineCommit } from '../compose.ts';
 import { MAX_TEXT_CHARS } from '../limits.ts';
 import { t } from '../i18n.ts';
-import { attribution } from '../attribution.ts';
+import { ChevronDown } from './ChevronDown.tsx';
 import { cardPreview } from '../preview.ts';
 
 export interface CardProps {
@@ -14,7 +14,6 @@ export interface CardProps {
   draggable: boolean;
   dragging: boolean;
   editing: boolean;
-  onToggle(): void;
   onSelect(): void;
   onCommitEdit(text: string): void;
   onCancelEdit(): void;
@@ -28,23 +27,10 @@ export interface CardProps {
 
 const rectOf = (e: Event) => (e.currentTarget as HTMLElement).getBoundingClientRect();
 
-function actorLabel(actor: string): string {
-  return actor === 'external'
-    ? t('card.actor_external', 'an outside agent')
-    : actor;
-}
-
 export function TodoCard(p: CardProps) {
   const { item } = p;
   const done = item.state === 'done';
-  const meta = STATUS_META[item.state];
   const dateLabel = done ? item.completed_label ?? '-' : item.plan_date ?? '-';
-  const attr = attribution(item.created_by, item.updated_by);
-  const attrText = attr
-    ? attr.kind === 'edited'
-      ? t('card.edited_by', 'Changed by {actor}', { actor: actorLabel(attr.actor) })
-      : t('card.created_by', 'Added by {actor}', { actor: actorLabel(attr.actor) })
-    : '';
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -72,16 +58,7 @@ export function TodoCard(p: CardProps) {
           <span>{dateLabel}</span>
         </button>
       </div>
-      {attr ? <div class="attribution">{attrText}</div> : null}
       <div class="card-body">
-        <button
-          type="button"
-          class={`checkbox${done ? ' is-checked' : ''}`}
-          aria-label={t('card.toggle_done', 'Toggle done')}
-          onClick={() => p.onToggle()}
-        >
-          {done ? '✓' : ''}
-        </button>
         {p.editing ? (
           <textarea
             ref={taRef}
@@ -108,6 +85,24 @@ export function TodoCard(p: CardProps) {
         )}
       </div>
       <div class="card-bottom">
+        {done ? null : (
+          <button type="button" class="send-btn" onClick={() => p.onSendToAgent()}>
+            {t('card.send_to_agent', 'Send to Agent')}
+          </button>
+        )}
+        <span class="spacer" />
+        <button type="button" class="chip" onClick={(e) => p.onOpenCategory(rectOf(e))}>
+          <span>{item.category_name ?? t('category.uncategorized', 'Uncategorized')}</span>
+          <ChevronDown />
+        </button>
+        <button
+          type="button"
+          class="status-btn"
+          onClick={(e) => p.onOpenStatus(rectOf(e))}
+        >
+          <span>{statusLabel(item.state)}</span>
+          <ChevronDown />
+        </button>
         <button
           type="button"
           class="detail-btn"
@@ -116,24 +111,6 @@ export function TodoCard(p: CardProps) {
           onClick={() => p.onOpenDetail()}
         >
           ···
-        </button>
-        {done ? null : (
-          <button type="button" class="send-btn" onClick={() => p.onSendToAgent()}>
-            {t('card.send_to_agent', 'Send to Agent')}
-          </button>
-        )}
-        <span class="spacer" />
-        <button type="button" class="chip" onClick={(e) => p.onOpenCategory(rectOf(e))}>
-          {item.category_name ?? t('category.uncategorized', 'Uncategorized')}
-        </button>
-        <button
-          type="button"
-          class="status-btn"
-          style={{ color: meta.color }}
-          onClick={(e) => p.onOpenStatus(rectOf(e))}
-        >
-          <span>{statusLabel(item.state)}</span>
-          <span class="chevron" aria-hidden="true">▾</span>
         </button>
       </div>
     </div>

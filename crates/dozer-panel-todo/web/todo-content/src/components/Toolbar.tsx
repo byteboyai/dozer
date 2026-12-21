@@ -2,6 +2,7 @@ import type { StatusFilter } from '../types.ts';
 import { statusFilterLabel, STATUS_META } from '../statusMeta.ts';
 import { isInlineCommit } from '../compose.ts';
 import { t } from '../i18n.ts';
+import { ChevronDown } from './ChevronDown.tsx';
 
 interface Props {
   searchDraft: string;
@@ -23,7 +24,7 @@ export function Toolbar(p: Props) {
         onClick={(e) => p.onOpenStatusFilter((e.currentTarget as HTMLElement).getBoundingClientRect())}
       >
         <span>{statusFilterLabel(p.status)}</span>
-        <span class="chevron" aria-hidden="true">▾</span>
+        <ChevronDown />
       </button>
       <input
         class="search-input"
@@ -40,7 +41,20 @@ export function Toolbar(p: Props) {
         onBlur={() => p.onSubmit()}
       />
       <button type="button" class="icon-btn" aria-label={t('toolbar.search', 'Search')} onClick={() => p.onSubmit()}>
-        ⌕
+        <svg
+          aria-hidden="true"
+          width="18"
+          height="18"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
       </button>
     </div>
   );
