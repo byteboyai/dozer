@@ -186,9 +186,10 @@ fn browser_playbook_is_shipped_only_when_browser_tools_are() {
         "no-browser".into(),
     );
     let info = without_browser.get_info();
+    let instructions = info.instructions.unwrap_or_default();
     assert!(
-        info.instructions.is_none(),
-        "a server without browser tools must not advertise browser_: {:?}",
-        info.instructions
+        !instructions.contains("browser_"),
+        "a server without browser tools must not advertise browser_: {instructions:?}"
     );
+    assert!(instructions.contains("add_todo"));
 }

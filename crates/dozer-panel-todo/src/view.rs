@@ -66,11 +66,13 @@ pub fn view<'a>(
     // 改由左栏底部统一呈现——内容区底部只留「新增任务」输入框。
     // ---- 分类树导航:左栏唯一的多类别入口 ----
     let category_nav = category_tree_nav(app, ws_state);
+    let source_nav = source_nav(app, ws_state);
     let sidebar_pane: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
         container(
             column![
                 header,
                 category_nav,
+                source_nav,
                 space::Space::new().height(Length::Fill),
                 todo_clear_footer_bar(app, ws_state),
             ]
@@ -370,6 +372,45 @@ pub fn clear_confirm_spec(locale: &str) -> byteui::feedback::dialog::ConfirmDial
         // 是 8，这里原样保留 12，不随 `confirm()` 默认值归一。
         content_spacing: 12.0,
     }
+}
+
+/// 「来源」筛选区:与分类树并列,按任务创建者(我 / 各 agent / 外部)筛选,
+/// 与分类筛选取交集。来源行随当前任务动态生成(`source_rows`)。
+pub fn source_nav<'a>(
+    app: &impl PanelDisplay,
+    ws_state: &'a WorkspaceState,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let selected = ws_state.source_selected();
+    let mut col = column![
+        text(t(app, "source.title", "Source"))
+            .size(byteui::theme::font::caption())
+            .color(byteui::theme::color::current().dim)
+    ]
+    .spacing(2)
+    .padding([4, 8]);
+    col = col.push(category_pseudo_row(
+        icons::IconKind::CircleSmall,
+        t(app, "source.all", "All sources"),
+        *selected == SourceFilter::All,
+        Message::SourceSelect(SourceFilter::All),
+    ));
+    for (filter, count) in source_rows(ws_state.items()) {
+        let name = match &filter {
+            SourceFilter::Creator(who) if who == "user" => t(app, "source.user", "Me"),
+            SourceFilter::Creator(who) if who == "external" => {
+                t(app, "card.actor_external", "An outside agent")
+            }
+            SourceFilter::Creator(agent) => agent.clone(),
+            SourceFilter::Unknown | SourceFilter::All => t(app, "source.unknown", "Unknown"),
+        };
+        col = col.push(category_pseudo_row(
+            icons::IconKind::CircleSmall,
+            format!("{name} ({count})"),
+            *selected == filter,
+            Message::SourceSelect(filter),
+        ));
+    }
+    col.into()
 }
 
 /// 分类树导航区:钉顶的"全部"/"未分类"伪节点 + 用户自建分类节点(可
@@ -715,7 +756,7 @@ pub fn todo_detail_card<'a>(
     let state_key = match state {
         TodoState::Pending => ("status.pending", "Pending"),
         TodoState::InProgress => ("status.in_progress", "In progress"),
-        TodoState::Suspended => ("status.suspended", "Suspended"),
+        TodoState::Suspended => ("status.suspended", "Suggested"),
         TodoState::Done => ("status.done", "Done"),
     };
     let category_name = item
@@ -1008,7 +1049,7 @@ fn detail_menu_overlay<'a>(
             let mut col = column![].spacing(2).width(Length::Fixed(150.0));
             for (state, key, fallback) in [
                 (TodoState::Pending, "status.pending", "Pending"),
-                (TodoState::Suspended, "status.suspended", "Suspended"),
+                (TodoState::Suspended, "status.suspended", "Suggested"),
                 (TodoState::Done, "status.done", "Done"),
             ] {
                 let color = if current == state {

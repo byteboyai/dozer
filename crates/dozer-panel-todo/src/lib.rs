@@ -275,6 +275,61 @@ mod tests {
         assert_eq!(ids, std::collections::HashSet::from([2]));
     }
 
+    fn todo_by(id: i64, created_by: Option<&str>) -> TodoInfo {
+        TodoInfo {
+            created_by: created_by.map(str::to_string),
+            ..todo_with_category(id, None)
+        }
+    }
+
+    #[test]
+    fn source_rows_list_user_first_then_agents_sorted_then_external_then_unknown() {
+        let todos = vec![
+            todo_by(1, Some("opencode")),
+            todo_by(2, Some("claude")),
+            todo_by(3, Some("claude")),
+            todo_by(4, Some("external")),
+            todo_by(5, None),
+        ];
+        assert_eq!(
+            source_rows(&todos),
+            vec![
+                (SourceFilter::Creator("user".into()), 0),
+                (SourceFilter::Creator("claude".into()), 2),
+                (SourceFilter::Creator("opencode".into()), 1),
+                (SourceFilter::Creator("external".into()), 1),
+                (SourceFilter::Unknown, 1),
+            ]
+        );
+        assert_eq!(
+            source_rows(&[]),
+            vec![(SourceFilter::Creator("user".into()), 0)],
+            "没有任务时仍保留「我」这一行,external/unknown 不出现"
+        );
+    }
+
+    #[test]
+    fn filter_todos_by_source_matches_creator_and_unknown() {
+        let todos = vec![
+            todo_by(1, Some("user")),
+            todo_by(2, Some("claude")),
+            todo_by(3, None),
+        ];
+        let ids = |f: SourceFilter| filter_todos_by_source(&todos, &f);
+        assert_eq!(
+            ids(SourceFilter::All),
+            std::collections::HashSet::from([1, 2, 3])
+        );
+        assert_eq!(
+            ids(SourceFilter::Creator("claude".into())),
+            std::collections::HashSet::from([2])
+        );
+        assert_eq!(
+            ids(SourceFilter::Unknown),
+            std::collections::HashSet::from([3])
+        );
+    }
+
     fn todo_with_category(id: i64, category_id: Option<i64>) -> TodoInfo {
         TodoInfo {
             id,

@@ -579,9 +579,15 @@ fn helper_and_daemon_do_not_ship_the_browser_playbook() {
             profile,
         )
         .with_cwd(Some(dir.path().to_path_buf()));
+        let instructions = server.get_info().instructions.unwrap_or_default();
         assert!(
-            server.get_info().instructions.is_none(),
+            !instructions.contains("browser_"),
             "{profile:?} has no browser tools, so it must not ship the playbook"
+        );
+        assert_eq!(
+            instructions.contains("add_todo"),
+            profile == McpProfile::Daemon,
+            "only the profile that registers the todo tools ships the todo playbook"
         );
     }
     let full = DozerMcpServer::with_profile(

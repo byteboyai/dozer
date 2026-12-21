@@ -86,6 +86,18 @@ pub enum CategoryFilter {
     Node(i64),
 }
 
+/// 左侧「来源」筛选的选中态,与分类筛选并列、取交集。来源是任务的创建者
+/// (`TodoInfo.created_by`):`"user"`、`AgentKind::label()` 或 `"external"`。
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum SourceFilter {
+    #[default]
+    All,
+    /// 创建者恰为该取值(`"user"`/agent 标签/`"external"`)。
+    Creator(String),
+    /// 创建者未声明(旧数据/旧客户端)。
+    Unknown,
+}
+
 /// 分类树左侧面板一行的拍平展示(镜像 `project.rs::TreeRow` 的"扁平
 /// 存储 + 展开集 → 拍平成行"模式,只是节点数据源从文件系统换成
 /// `CategoryInfo`)。
@@ -153,6 +165,8 @@ pub struct WorkspaceState {
     pub category_expanded: std::collections::HashSet<i64>,
     /// 当前选中的分类过滤节点,默认"全部"。
     pub category_selected: CategoryFilter,
+    /// 当前选中的来源筛选,默认"全部来源";与分类取交集。
+    pub source_selected: SourceFilter,
     /// 分类树行内改名态(分类 id, 草稿字符串),镜像
     /// `files::TreeEdit`——单行文本,不用 `text_editor::Content`。
     pub category_renaming: Option<(i64, String)>,
@@ -291,6 +305,11 @@ impl WorkspaceState {
     /// 当前选中的分类过滤节点。
     pub fn category_selected(&self) -> CategoryFilter {
         self.category_selected
+    }
+
+    /// 当前选中的来源筛选。
+    pub fn source_selected(&self) -> &SourceFilter {
+        &self.source_selected
     }
 
     /// 右区当前视图模式(列表/看板),内容渲染与 tab 高亮共用。
@@ -600,6 +619,8 @@ pub enum Message {
     CategoryToggleExpand(i64),
     /// 点左侧树某一行(或"全部"/"未分类"伪节点),切换当前过滤。
     CategorySelect(CategoryFilter),
+    /// 点左侧「来源」区某一行,切换来源筛选(与分类筛选取交集)。
+    SourceSelect(SourceFilter),
     /// 切换右区视图模式(列表视图/看板视图)。看板暂占位(CategoryFilter 里
     /// 两个伪节点的空壳),仅记录选中态,列表内容仍正常渲染。
     SelectView(TodoView),

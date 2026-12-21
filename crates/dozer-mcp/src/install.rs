@@ -337,7 +337,17 @@ pub fn config_path_for(agent: &str) -> Option<ConfigTarget> {
 /// 按产品运行安装/卸载(S6e-1;条目名 = 产品名)。
 pub fn run_for(product: &dozer_core::paths::ProductId, agent: &str, install: bool) -> i32 {
     match config_path_for_product(agent, product) {
-        Some((path, handler)) => handler(&path, install, &exe_path(), product.name),
+        Some((path, handler)) => {
+            let code = handler(&path, install, &exe_path(), product.name);
+            if code != 0 {
+                return code;
+            }
+            // 显式命令行安装才写用户级规则文件(GUI 的静默自动注册不碰它)。
+            match crate::rules::rules_path_for(agent, &product.env_prefix()) {
+                Some(rules) => crate::rules::apply(&rules, product.name, install),
+                None => 0,
+            }
+        }
         None => {
             eprintln!("不支持的 agent: {agent}（支持 claude/codebuddy/qodercn/codex/opencode）");
             2

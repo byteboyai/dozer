@@ -280,7 +280,7 @@ export function App({ payload }: { payload: ViewPayload }) {
             <div class="segment segment-active">{activeOrdered.map((it) => renderCard(it, true))}</div>
             {segs.paused.length > 0 ? (
               <div class="segment segment-paused">
-                <SegmentDivider label={t('status.suspended', 'Suspended')} />
+                <SegmentDivider label={t('status.suspended', 'Suggested')} />
                 {segs.paused.map((it) => renderCard(it, false))}
               </div>
             ) : null}

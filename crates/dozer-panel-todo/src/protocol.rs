@@ -141,7 +141,12 @@ pub fn build_payload(
     project_id: i64,
     today: (i32, u32, u32),
 ) -> TodoViewPayload {
-    let allowed = filter_todos_by_category(&todo.items, &todo.categories, todo.category_selected);
+    let by_source = crate::filter_todos_by_source(&todo.items, &todo.source_selected);
+    let allowed: std::collections::HashSet<i64> =
+        filter_todos_by_category(&todo.items, &todo.categories, todo.category_selected)
+            .intersection(&by_source)
+            .copied()
+            .collect();
     let category_name = |id: Option<i64>| {
         id.and_then(|cid| todo.categories.iter().find(|c| c.id == cid))
             .map(|c| c.name.clone())
@@ -198,10 +203,19 @@ pub fn build_payload(
 
     TodoViewPayload {
         project_id,
-        category_key: match todo.category_selected {
-            CategoryFilter::All => "all".to_string(),
-            CategoryFilter::Uncategorized => "uncategorized".to_string(),
-            CategoryFilter::Node(id) => format!("node:{id}"),
+        // 前端靠这个 key 变化重置搜索词;来源筛选变化同样算"换了一批任务",
+        // 所以非默认来源拼在后面。
+        category_key: {
+            let category = match todo.category_selected {
+                CategoryFilter::All => "all".to_string(),
+                CategoryFilter::Uncategorized => "uncategorized".to_string(),
+                CategoryFilter::Node(id) => format!("node:{id}"),
+            };
+            match &todo.source_selected {
+                crate::SourceFilter::All => category,
+                crate::SourceFilter::Creator(who) => format!("{category}|source:{who}"),
+                crate::SourceFilter::Unknown => format!("{category}|source:?"),
+            }
         },
         items,
         categories,
@@ -498,6 +512,26 @@ mod tests {
     }
 
     // ---- payload ----
+
+    #[test]
+    fn payload_source_filter_intersects_category_and_changes_the_key() {
+        let mut a = todo(1, "A");
+        a.created_by = Some("claude".into());
+        a.category_id = Some(10);
+        let mut b = todo(2, "B");
+        b.created_by = Some("claude".into());
+        let mut c = todo(3, "C");
+        c.created_by = Some("user".into());
+        c.category_id = Some(10);
+        let mut ws = state_with(vec![a, b, c]);
+        ws.categories = vec![category(10, None, "前端")];
+        ws.category_selected = CategoryFilter::Node(10);
+        ws.source_selected = crate::SourceFilter::Creator("claude".into());
+        let p = build_payload(&ws, &[TodoState::Pending; 3], 1, (2026, 10, 2));
+        let ids: Vec<i64> = p.items.iter().map(|i| i.id).collect();
+        assert_eq!(ids, vec![1], "分类与来源取交集");
+        assert_eq!(p.category_key, "node:10|source:claude");
+    }
 
     #[test]
     fn payload_filters_by_selected_category_in_original_order() {

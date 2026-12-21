@@ -178,6 +178,10 @@ impl TodoStore {
 
     /// 新增即置顶:新 rank = 当前待办最小 rank - 1(表内该项目还没有待办
     /// 时从 0 开始)。
+    ///
+    /// agent(或外部渠道)创建的任务以「建议」状态入库(`paused = 1`),等用户
+    /// 在面板里接受(改成待办)或删除;`"user"` 与未声明写入方(`None`,旧客户端)
+    /// 照旧直接是待办。
     pub fn add(&self, project_id: i64, text: &str, actor: Option<&str>) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
         let min_rank: Option<i64> = conn.query_row(
@@ -188,12 +192,13 @@ impl TodoStore {
         let rank = min_rank.map(|r| r - 1).unwrap_or(0);
         let now = now_ms() as i64;
         let sql = format!(
-            "INSERT INTO todos (project_id, text, done, rank, created_ms, created_by, updated_by)
-             VALUES (?1, ?2, 0, ?3, ?4, ?5, ?5) RETURNING {TODO_COLUMNS}"
+            "INSERT INTO todos (project_id, text, done, paused, rank, created_ms, created_by, updated_by)
+             VALUES (?1, ?2, 0, ?6, ?3, ?4, ?5, ?5) RETURNING {TODO_COLUMNS}"
         );
+        let suggested = matches!(actor, Some(who) if who != "user");
         conn.query_row(
             &sql,
-            params![project_id, text, rank, now, actor],
+            params![project_id, text, rank, now, actor, suggested],
             row_to_todo,
         )
         .map_err(Into::into)
@@ -765,6 +770,15 @@ mod tests {
         let todo = store.add(1, "a", Some("claude")).unwrap();
         assert_eq!(todo.created_by.as_deref(), Some("claude"));
         assert_eq!(todo.updated_by.as_deref(), Some("claude"));
+    }
+
+    #[test]
+    fn agent_created_tasks_start_as_suggestions_but_the_users_do_not() {
+        let (_dir, store) = store();
+        assert!(store.add(1, "a", Some("claude")).unwrap().paused);
+        assert!(store.add(1, "b", Some("external")).unwrap().paused);
+        assert!(!store.add(1, "c", Some("user")).unwrap().paused);
+        assert!(!store.add(1, "d", None).unwrap().paused);
     }
 
     #[test]

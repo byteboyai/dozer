@@ -28,7 +28,7 @@ test('three segments show dividers, numbers and status labels', () => {
   const out = html(threeSegmentsFixture);
   assert.match(out, /#001/);
   assert.match(out, /#004/);
-  assert.match(out, /Suspended/);
+  assert.match(out, /Suggested/);
   assert.match(out, /Done/);
   assert.match(out, /In progress/);
   assert.match(out, /修复登录页闪烁/);
@@ -79,7 +79,7 @@ test('add box limits input length to the shared maximum', () => {
 test('chrome switches to zh-CN while user text stays verbatim', () => {
   setLocale('zh-CN');
   const out = html(threeSegmentsFixture);
-  assert.match(out, /搁置/);
+  assert.match(out, /建议/);
   assert.match(out, /已完成/);
   assert.match(out, /未分类/);
   assert.match(out, /详情/);

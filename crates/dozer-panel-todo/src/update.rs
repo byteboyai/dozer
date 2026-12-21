@@ -338,6 +338,7 @@ pub fn update(
         Message::CategoryToggleExpand(id) => ws_state.toggle_category_expanded(id),
         Message::SelectView(view) => ws_state.view = view,
         Message::CategorySelect(filter) => select_category(ws_state, filter),
+        Message::SourceSelect(filter) => ws_state.source_selected = filter,
         Message::CategoryContextMenuOpen(_) => {}
         // 分类行被按下(武装拖拽)由内核拦截以取 `last_cursor`,不进这里。
         Message::CategoryRowPress(_) => {}

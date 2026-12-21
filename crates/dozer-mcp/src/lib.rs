@@ -6,6 +6,7 @@ pub mod instructions;
 pub mod local_tools;
 pub mod profile;
 pub mod registry;
+pub mod rules;
 pub mod scope;
 pub mod server;
 

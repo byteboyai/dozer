@@ -11,7 +11,7 @@ export const STATUS_META: Record<TodoState, { labelKey: string; color: string }>
 const STATUS_FALLBACK: Record<TodoState, string> = {
   pending: 'To do',
   in_progress: 'In progress',
-  suspended: 'Suspended',
+  suspended: 'Suggested',
   done: 'Done',
 };
 

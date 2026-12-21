@@ -109,6 +109,52 @@ pub fn filter_todos_by_category(
     }
 }
 
+/// 当前列表里出现过的来源及各自的任务数,供左侧「来源」区渲染。顺序固定:
+/// 「我」永远在最前(即使一条都没有),其后 agent 按名字排序,「外部」其次,
+/// 「未知」(创建者未声明)最后,只在确有这类任务时出现。
+pub fn source_rows(todos: &[TodoInfo]) -> Vec<(SourceFilter, usize)> {
+    let mut agents: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+    let (mut user, mut external, mut unknown) = (0, 0, 0);
+    for t in todos {
+        match t.created_by.as_deref() {
+            Some("user") => user += 1,
+            Some("external") => external += 1,
+            Some(agent) => *agents.entry(agent).or_default() += 1,
+            None => unknown += 1,
+        }
+    }
+    let mut rows = vec![(SourceFilter::Creator("user".into()), user)];
+    rows.extend(
+        agents
+            .into_iter()
+            .map(|(name, n)| (SourceFilter::Creator(name.to_string()), n)),
+    );
+    if external > 0 {
+        rows.push((SourceFilter::Creator("external".into()), external));
+    }
+    if unknown > 0 {
+        rows.push((SourceFilter::Unknown, unknown));
+    }
+    rows
+}
+
+/// 按来源筛选,返回符合条件的任务 id 集合(与 `filter_todos_by_category` 同形,
+/// 调用方取交集)。
+pub fn filter_todos_by_source(
+    todos: &[TodoInfo],
+    filter: &SourceFilter,
+) -> std::collections::HashSet<i64> {
+    todos
+        .iter()
+        .filter(|t| match filter {
+            SourceFilter::All => true,
+            SourceFilter::Creator(who) => t.created_by.as_deref() == Some(who.as_str()),
+            SourceFilter::Unknown => t.created_by.is_none(),
+        })
+        .map(|t| t.id)
+        .collect()
+}
+
 /// `done` 翻转成 `completed_at` 该有的值：完成 → `Some(now)`，取消
 /// 完成 → `None`。抽成纯函数是为了能不起 GUI/不碰文件单测这条转换
 /// 规则本身。
