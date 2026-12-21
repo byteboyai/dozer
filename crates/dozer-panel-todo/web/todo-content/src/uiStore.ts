@@ -7,6 +7,8 @@ export interface ProjectUi {
   /** 搜索框草稿 */
   searchDraft: string;
   status: StatusFilter;
+  /** 列表 / 看板 */
+  view: 'list' | 'board';
   addDraft: string;
   /** 新增框当前高度(px);null = 用 payload.add_height_px */
   addHeight: number | null;
@@ -24,6 +26,7 @@ function fresh(): ProjectUi {
     search: '',
     searchDraft: '',
     status: 'all',
+    view: 'list',
     addDraft: '',
     addHeight: null,
     categoryKey: null,

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { render } from 'preact-render-to-string';
 import { App } from './components/App.tsx';
+import { Board } from './components/Board.tsx';
 import {
   emptyFixture,
   threeSegmentsFixture,
@@ -85,4 +86,20 @@ test('chrome switches to zh-CN while user text stays verbatim', () => {
   assert.match(out, /发送给 Agent/);
   assert.match(out, /修复登录页闪烁/); // 用户任务正文不变
   setLocale('en');
+});
+
+test('board renders one column per status with counts', () => {
+  setLocale('en');
+  const out = render(
+    <Board items={threeSegmentsFixture.items} dragId={null} overState={null} renderCard={(it) => <i>{it.id}</i>} />,
+  );
+  assert.equal((out.match(/data-state="/g) ?? []).length, 4);
+  for (const s of ['pending', 'in_progress', 'suspended', 'done']) assert.match(out, new RegExp(`data-state="${s}"`));
+});
+
+test('board marks the hovered in-progress column as blocked while dragging', () => {
+  setLocale('en');
+  const out = render(<Board items={[]} dragId={1} overState="in_progress" renderCard={() => null} />);
+  assert.match(out, /is-blocked/);
+  assert.doesNotMatch(out, /is-over/);
 });

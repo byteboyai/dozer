@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ViewPayload, StatusFilter, SetStatusTarget, TodoCard as CardData } from '../types.ts';
+import type { ViewPayload, StatusFilter, SetStatusTarget, TodoState, TodoCard as CardData } from '../types.ts';
 import { send } from '../ipc.ts';
 import { UiStore } from '../uiStore.ts';
 import { visibleItems } from '../filter.ts';
@@ -11,6 +11,9 @@ import { TodoCard } from './TodoCard.tsx';
 import { AddBox } from './AddBox.tsx';
 import { Popover, type PopoverState } from './Popovers.tsx';
 import { SegmentDivider, EmptyHint } from './Segment.tsx';
+import { Board } from './Board.tsx';
+import { dropTarget } from '../board.ts';
+import { formatNumber } from '../segments.ts';
 import { t } from '../i18n.ts';
 
 const DRAG_THRESHOLD = 4;
@@ -20,6 +23,17 @@ interface DragState {
   startY: number;
   active: boolean;
   slot: number;
+}
+
+interface BoardDrag {
+  id: number;
+  from: TodoState;
+  startX: number;
+  startY: number;
+  active: boolean;
+  x: number;
+  y: number;
+  over: TodoState | null;
 }
 
 export function App({ payload }: { payload: ViewPayload }) {
@@ -32,6 +46,9 @@ export function App({ payload }: { payload: ViewPayload }) {
   const [drag, setDrag] = useState<DragState | null>(null);
   // 放下后保持的预览顺序,直到权威推送到达(见 `reconcilePendingOrder`)。
   const [pendingOrder, setPendingOrder] = useState<number[] | null>(null);
+  const [bdrag, setBdrag] = useState<BoardDrag | null>(null);
+  const bdragRef = useRef<BoardDrag | null>(null);
+  bdragRef.current = bdrag;
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
 
@@ -54,12 +71,13 @@ export function App({ payload }: { payload: ViewPayload }) {
     setPopover(null);
     setEditingId(null);
     setDrag(null);
+    setBdrag(null);
     setPendingOrder(null);
   }, [payload.project_id]);
 
   const visible = useMemo(
-    () => visibleItems(payload.items, ui.search, ui.status),
-    [payload.items, ui.search, ui.status],
+    () => visibleItems(payload.items, ui.search, ui.view === 'board' ? 'all' : ui.status),
+    [payload.items, ui.search, ui.status, ui.view],
   );
   const segs = splitSegments(visible);
 
@@ -98,6 +116,13 @@ export function App({ payload }: { payload: ViewPayload }) {
   };
 
   const onCardPointerDown = (id: number) => (e: PointerEvent) => {
+    if (ui.view === 'board') {
+      const item = payload.items.find((i) => i.id === id);
+      const tg = e.target as HTMLElement;
+      if (!item || editingId !== null || e.button !== 0 || tg.closest('button, textarea, input')) return;
+      setBdrag({ id, from: item.state, startX: e.clientX, startY: e.clientY, active: false, x: e.clientX, y: e.clientY, over: null });
+      return;
+    }
     if (!activeById.has(id) || editingId !== null || e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest('button, textarea, input')) return; // 点按钮/输入不触发拖拽
@@ -140,6 +165,43 @@ export function App({ payload }: { payload: ViewPayload }) {
     };
   }, [drag?.id, activeIds.join(',')]);
 
+  // 看板拖动:越过阈值后跟随指针,悬停的列高亮;放下时换状态(「进行中」不收)。
+  useEffect(() => {
+    if (!bdrag) return;
+    const colAt = (x: number, y: number): TodoState | null => {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>('.board-col');
+      return (el?.dataset.state as TodoState | undefined) ?? null;
+    };
+    const onMove = (e: PointerEvent) => {
+      setBdrag((d) => {
+        if (!d) return d;
+        const moved = d.active || Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > DRAG_THRESHOLD;
+        if (!moved) return d;
+        return { ...d, active: true, x: e.clientX, y: e.clientY, over: colAt(e.clientX, e.clientY) };
+      });
+    };
+    const finish = (commit: boolean) => {
+      const d = bdragRef.current;
+      if (d && d.active && commit) {
+        const target = dropTarget(d.from, d.over);
+        if (target) send({ kind: 'set_status', id: d.id, state: target });
+      }
+      setBdrag(null);
+    };
+    const onUp = () => finish(true);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') finish(false);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [bdrag?.id]);
+
   const openPopover = (p: PopoverState) => {
     setEditingId(null);
     setPopover(p);
@@ -152,7 +214,7 @@ export function App({ payload }: { payload: ViewPayload }) {
       item={it}
       selected={ui.selectedId === it.id}
       draggable={draggable}
-      dragging={!!drag && drag.active && drag.id === it.id}
+      dragging={(!!drag && drag.active && drag.id === it.id) || (!!bdrag && bdrag.active && bdrag.id === it.id)}
       editing={editingId === it.id}
       onSelect={() => {
         ui.selectedId = it.id;
@@ -191,6 +253,13 @@ export function App({ payload }: { payload: ViewPayload }) {
         searchDraft={ui.searchDraft}
         highlight={ui.searchDraft !== '' || ui.search !== ''}
         status={ui.status}
+        view={ui.view}
+        onToggleView={() => {
+          setPopover(null);
+          setBdrag(null);
+          ui.view = ui.view === 'list' ? 'board' : 'list';
+          rerender();
+        }}
         onDraft={(v) => {
           ui.searchDraft = v;
           rerender();
@@ -198,6 +267,16 @@ export function App({ payload }: { payload: ViewPayload }) {
         onSubmit={submitSearch}
         onOpenStatusFilter={(a) => openPopover({ kind: 'statusFilter', anchor: rect(a) })}
       />
+      {ui.view === 'board' ? (
+        <div class="todo-board-wrap">
+          <Board
+            items={visible}
+            dragId={bdrag && bdrag.active ? bdrag.id : null}
+            overState={bdrag ? bdrag.over : null}
+            renderCard={(it) => renderCard(it, true)}
+          />
+        </div>
+      ) : (
       <div class="todo-scroll" ref={scrollRef} onScroll={(e) => (ui.scrollTop = (e.currentTarget as HTMLElement).scrollTop)}>
         {!hasAny ? (
           <EmptyHint>{t('empty.no_match', 'No matching tasks')}</EmptyHint>
@@ -219,6 +298,12 @@ export function App({ payload }: { payload: ViewPayload }) {
           </>
         )}
       </div>
+      )}
+      {bdrag && bdrag.active ? (
+        <div class="board-ghost" style={{ left: `${bdrag.x + 8}px`, top: `${bdrag.y + 8}px` }}>
+          {formatNumber(bdrag.id)}
+        </div>
+      ) : null}
       <AddBox
         draft={ui.addDraft}
         height={addHeight}

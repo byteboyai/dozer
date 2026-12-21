@@ -174,7 +174,8 @@ impl TodoDetailOverlay {
         if self.web.is_none() {
             self.web = self.build_web(bounds);
             self.web_rect = Some(rect);
-            self.web_visible = true;
+            // 创建时先藏着:页面还没渲染完就露出来会闪一下白,等 ready 并推过内容后再显示。
+            self.web_visible = false;
         }
         let Some(view) = &self.web else {
             return;
@@ -184,7 +185,7 @@ impl TodoDetailOverlay {
             self.web_rect = Some(rect);
         }
         // 分类/状态/日历菜单叠在正文区上,webview 恒在原生内容之上盖不住,菜单开着时先藏起来。
-        let visible = !menu_open;
+        let visible = !menu_open && self.web_pushed.is_some();
         if self.web_visible != visible {
             let _ = view.set_visible(visible);
             self.web_visible = visible;
@@ -204,6 +205,12 @@ impl TodoDetailOverlay {
             }
             self.web_pushed = Some(json);
         }
+        // 首次推完内容后立刻显示(页面已 ready,不会再露白底)。
+        let visible = !menu_open && self.web_pushed.is_some();
+        if self.web_visible != visible {
+            let _ = view.set_visible(visible);
+            self.web_visible = visible;
+        }
     }
 
     fn build_web(&self, bounds: wry::Rect) -> Option<wry::WebView> {
@@ -221,7 +228,7 @@ impl TodoDetailOverlay {
         let built = wry::WebViewBuilder::new()
             .with_html(DETAIL_HTML)
             .with_bounds(bounds)
-            .with_visible(true)
+            .with_visible(false)
             .with_background_color(bg)
             .with_devtools(false)
             .with_allow_link_preview(false)
