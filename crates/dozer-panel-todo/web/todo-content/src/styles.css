@@ -89,7 +89,7 @@ button:disabled, button:disabled * { cursor: default; }
 .is-done .card-text { color: var(--dim); text-decoration: line-through; }
 .edit-area { flex: 1; min-width: 0; resize: none; padding: 6px 8px; font: inherit; color: var(--cream); background: transparent;
   border: 1px solid var(--border); border-radius: 4px; outline: 0; field-sizing: content; min-height: 2.4em; }
-.card-bottom { display: flex; align-items: center; gap: 12px; }
+.card-bottom { display: flex; align-items: center; gap: 0; }
 .card-bottom .chip { padding: 4px 8px; }
 /* 分类 / 状态 / 详情三个按钮:无边框无底色,悬停只提亮 */
 .card-bottom .chip, .card-bottom .status-btn, .card-bottom .send-btn, .card-bottom .detail-btn { border: 0; background: transparent; }

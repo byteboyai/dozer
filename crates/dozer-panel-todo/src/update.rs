@@ -34,6 +34,35 @@ pub fn format_todo_date(ms: u64) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// 毫秒时间戳 → 本地时区的 "YYYY-MM-DD HH:MM"(详情弹窗的创建时间)。
+/// 取不到本地时区时按 UTC。
+pub fn format_todo_datetime(ms: u64) -> String {
+    let t = (ms / 1000) as libc::time_t;
+    // SAFETY: `localtime_r` 只写入我们传入的、已零初始化的 `tm`,线程安全。
+    let tm = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&t, &mut tm).is_null() {
+            let secs = ms / 1000;
+            let (y, m, d) = civil_from_days((secs / 86400) as i64);
+            let rem = secs % 86400;
+            return format!(
+                "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+                rem / 3600,
+                rem % 3600 / 60
+            );
+        }
+        tm
+    };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}",
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min
+    )
+}
+
 /// civil-from-days:把"自 1970-01-01 的天数"换算成 (年, 月, 日)。
 /// 用 Hinnant 经典公式,范围覆盖 1970..=2100,足够"完成于"提示用。
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {

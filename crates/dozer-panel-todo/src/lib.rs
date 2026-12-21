@@ -130,6 +130,28 @@ mod tests {
     }
 
     #[test]
+    fn send_to_agent_text_names_the_task_id_as_context() {
+        assert_eq!(
+            i18n::agent_reference_text(118, "zh-CN"),
+            "以dozer todo 任务#118为上下文(通过dozer mcp获取)。"
+        );
+        assert_eq!(
+            i18n::agent_reference_text(118, "en"),
+            "Use Dozer todo task #118 as context (fetch it via the dozer MCP)."
+        );
+    }
+
+    #[test]
+    fn datetime_is_minute_precision_in_the_local_zone() {
+        let s = format_todo_datetime(1_766_275_200_000);
+        // 形如 "2025-12-21 08:00";时区不同小时不同,只核对形状与日期范围。
+        assert_eq!(s.len(), 16, "{s}");
+        assert_eq!(&s[10..11], " ");
+        assert_eq!(&s[13..14], ":");
+        assert!(s.starts_with("2025-12-2"), "{s}");
+    }
+
+    #[test]
     fn format_date_from_ms_includes_the_year() {
         assert_eq!(format_todo_date(0), "1970-01-01");
         assert_eq!(format_todo_date(1_766_275_200_000), "2025-12-21");

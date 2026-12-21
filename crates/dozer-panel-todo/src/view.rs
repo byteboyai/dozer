@@ -711,7 +711,7 @@ pub fn todo_detail_card<'a>(
             }),
     )
     .width(Length::Fill)
-    .height(Length::Fixed(360.0))
+    .height(Length::Fill)
     .direction(iced_widget::scrollable::Direction::Vertical(
         byteui::interaction::scrollbar::scrollbar(),
     ))
@@ -742,7 +742,9 @@ pub fn todo_detail_card<'a>(
         },
         ..button::Style::default()
     });
-    // 头部:id、状态、分类 | 发送给 Agent、关闭;下一行是各个日期。
+    // 版式与任务卡一致:上方 id + 计划日期(+ 关闭),中间正文,最下面一行固定:
+    // 左边“创建者 @ 创建时间”,右边分类、状态、发送给 Agent。
+    // 状态与分类在这里只是展示,要改回卡片上改。
     let state_key = match state {
         TodoState::Pending => ("status.pending", "Pending"),
         TodoState::InProgress => ("status.in_progress", "In progress"),
@@ -791,54 +793,57 @@ pub fn todo_detail_card<'a>(
             .style(byteui::feedback::dialog::card_style),
         iced_widget::tooltip::Position::Bottom,
     );
-    let dash = || "-".to_string();
-    let mut date_parts = vec![format!(
+    let caption = byteui::theme::font::caption();
+    let created_at = crate::format_todo_datetime(item.created_ms);
+    let created_info = match item.created_by.as_deref() {
+        Some("user") => format!(
+            "{} @ {created_at}",
+            crate::i18n::t("detail.you", "You", locale)
+        ),
+        Some("external") => format!(
+            "{} @ {created_at}",
+            crate::i18n::t("card.actor_external", "an outside agent", locale)
+        ),
+        Some(agent) => format!("{agent} @ {created_at}"),
+        None => created_at,
+    };
+    let plan_date = format!(
         "{} {}",
         crate::i18n::t("detail.plan_date", "Planned", locale),
-        item.plan_date.clone().unwrap_or_else(dash)
-    )];
-    date_parts.push(format!(
-        "{} {}",
-        crate::i18n::t("detail.created", "Created", locale),
-        crate::format_todo_date(item.created_ms)
-    ));
-    if let Some(done_ms) = item.completed_at_ms.filter(|_| item.done) {
-        date_parts.push(format!(
-            "{} {}",
-            crate::i18n::t("detail.completed", "Completed", locale),
-            crate::format_todo_date(done_ms)
-        ));
-    }
-    let caption = byteui::theme::font::caption();
-    let header = row![
+        item.plan_date.clone().unwrap_or_else(|| "-".to_string())
+    );
+    let top_row = row![
         text(format!("#{:03}", item.id))
             .size(body)
             .color(colors.gold),
-        text(crate::i18n::t(state_key.0, state_key.1, locale))
-            .size(body)
-            .color(colors.cream),
-        text(category_name).size(body).color(colors.dim),
         iced_widget::Space::new().width(Length::Fill),
-        send_btn,
+        text(plan_date).size(caption).color(colors.dim),
         close_btn,
     ]
     .spacing(12)
     .align_y(iced_widget::core::Alignment::Center);
-    let close_row = column![
-        header,
-        text(date_parts.join("   ·   "))
-            .size(caption)
-            .color(colors.dim),
+    let bottom_row = row![
+        text(created_info).size(caption).color(colors.dim),
+        iced_widget::Space::new().width(Length::Fill),
+        text(category_name).size(body).color(colors.cream),
+        text(crate::i18n::t(state_key.0, state_key.1, locale))
+            .size(body)
+            .color(colors.cream),
+        send_btn,
     ]
-    .spacing(4);
+    .spacing(12)
+    .align_y(iced_widget::core::Alignment::Center);
     let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
     if !has_conversation {
         let card = container(
-            column![close_row, content_scroll]
+            column![top_row, content_scroll, bottom_row]
                 .spacing(12)
                 .padding(16)
-                .width(Length::Fill),
+                .width(Length::Fill)
+                .height(Length::Fill),
         )
+        .width(Length::Fill)
+        .height(Length::Fill)
         .style(byteui::feedback::dialog::card_style);
         return container(card)
             .width(Length::Fill)
@@ -886,7 +891,7 @@ pub fn todo_detail_card<'a>(
     }
     let turns_scroll = iced_widget::Scrollable::new(turns_col)
         .width(Length::Fill)
-        .height(Length::Fixed(200.0))
+        .height(Length::Fixed(140.0))
         .direction(iced_widget::scrollable::Direction::Vertical(
             byteui::interaction::scrollbar::scrollbar(),
         ))
@@ -940,17 +945,22 @@ pub fn todo_detail_card<'a>(
         String::new()
     };
     let card = column![
-        close_row,
+        top_row,
         content_scroll,
         header,
         text(status).size(byteui::theme::font::caption()),
         turns_scroll,
-        row![reply_box, submit].spacing(8)
+        row![reply_box, submit].spacing(8),
+        bottom_row,
     ]
     .spacing(12)
     .padding(16)
-    .width(Length::Fill);
-    let card = container(card).style(byteui::feedback::dialog::card_style);
+    .width(Length::Fill)
+    .height(Length::Fill);
+    let card = container(card)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .style(byteui::feedback::dialog::card_style);
 
     container(card)
         .width(Length::Fill)

@@ -35,6 +35,7 @@ byteui = { workspace = true, optional = true }
 bytehost-core = { workspace = true, optional = true }
 bytehost-desktop = { workspace = true, optional = true }
 serde.workspace = true
+libc.workspace = true
 serde_json.workspace = true
 schemars = { version = "1", optional = true }
 tokio = { workspace = true, optional = true }
