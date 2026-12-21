@@ -65,8 +65,8 @@ html, body {
 .icon-btn:hover { color: var(--gold); }
 .chevron { color: var(--dim); flex: none; }
 /* 任务列表里所有可点的东西(含按钮内的图标/文字)悬停时都是手型 */
-button, button *, [role="button"], .menu-item, .calendar-cell { cursor: pointer; }
-button:disabled, button:disabled * { cursor: default; }
+button, button *, [role="button"], .menu-item, .menu-item *, .calendar-cell { cursor: pointer !important; -webkit-user-select: none; user-select: none; }
+button:disabled, button:disabled * { cursor: default !important; }
 
 /* 分段 */
 .segment-divider { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; color: var(--dim); font-size: 12px; }
