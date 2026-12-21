@@ -1,7 +1,7 @@
 import type { TodoCard, TodoState, SetStatusTarget } from './types.ts';
 
 /** 看板的列顺序(一个状态一列)。 */
-export const BOARD_STATES: TodoState[] = ['pending', 'in_progress', 'suspended', 'done'];
+export const BOARD_STATES: TodoState[] = ['suspended', 'pending', 'in_progress', 'done'];
 
 export type BoardColumns = Record<TodoState, TodoCard[]>;
 

@@ -12,6 +12,8 @@ export interface CardProps {
   item: Card;
   selected: boolean;
   draggable: boolean;
+  /** 看板里列就是状态,卡片上不再显示状态按钮 */
+  hideStatus?: boolean;
   dragging: boolean;
   editing: boolean;
   onSelect(): void;
@@ -90,14 +92,16 @@ export function TodoCard(p: CardProps) {
           <span>{item.category_name ?? t('category.uncategorized', 'Uncategorized')}</span>
           <ChevronDown />
         </button>
-        <button
-          type="button"
-          class="status-btn"
-          onClick={(e) => p.onOpenStatus(rectOf(e))}
-        >
-          <span>{statusLabel(item.state)}</span>
-          <ChevronDown />
-        </button>
+        {p.hideStatus ? null : (
+          <button
+            type="button"
+            class="status-btn"
+            onClick={(e) => p.onOpenStatus(rectOf(e))}
+          >
+            <span>{statusLabel(item.state)}</span>
+            <ChevronDown />
+          </button>
+        )}
         <button
           type="button"
           class="send-btn"

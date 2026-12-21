@@ -214,6 +214,7 @@ export function App({ payload }: { payload: ViewPayload }) {
       item={it}
       selected={ui.selectedId === it.id}
       draggable={draggable}
+      hideStatus={payload.view === 'board'}
       dragging={(!!drag && drag.active && drag.id === it.id) || (!!bdrag && bdrag.active && bdrag.id === it.id)}
       editing={editingId === it.id}
       onSelect={() => {
