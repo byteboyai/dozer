@@ -3,7 +3,7 @@ import { useState, useEffect } from 'preact/hooks';
 import './styles.css';
 import { App } from './components/App.tsx';
 import { applyEnvelope, DEFAULT_LOCALE, type PushState } from './protocol.ts';
-import { send } from './ipc.ts';
+import { send, installCursorReporter } from './ipc.ts';
 import { shouldReportError } from './errors.ts';
 import { setLocale } from './i18n.ts';
 
@@ -48,4 +48,5 @@ function Root() {
 }
 
 applyThemeFromUrl();
+installCursorReporter();
 render(<Root />, document.getElementById('root')!);

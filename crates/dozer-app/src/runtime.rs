@@ -640,6 +640,22 @@ pub(crate) fn sync_webview_pool(
                     .with_initialization_script(script)
                     .with_ipc_handler(move |_req| {
                         use dozer_panel_preview::host_ipc::IpcMessage;
+                        // 网页上报"它想要的鼠标光标"(见 `host_cursor_update`):
+                        // 只记下来,事件环下一次刷新光标时按它设;不走消息分派。
+                        if webview_id == crate::app::TODO_CONTENT_ID_OFFSET
+                            && let Some(name) = _req
+                                .body()
+                                .as_str()
+                                .strip_prefix(r#"{"kind":"cursor","value":""#)
+                                .and_then(|rest| rest.strip_suffix(r#""}"#))
+                        {
+                            crate::platform::window_events::WEB_CURSOR_CODE.store(
+                                crate::platform::window_events::web_cursor_code(name),
+                                std::sync::atomic::Ordering::Relaxed,
+                            );
+                            let _ = ipc_proxy.send_event(Message::Noop);
+                            return;
+                        }
                         // 解析 + 归属校验都在库侧(`classify_ipc`),产品只把结论
                         // 翻译成消息。浏览器标题回报与免解析的页内命令不属于预览
                         // 面板,但共用这段闭包,所以也一并在这里转。

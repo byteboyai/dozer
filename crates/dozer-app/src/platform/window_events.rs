@@ -6,7 +6,7 @@
 //! 现在补搬过来,跟同一个 `Runner` 类型的另一半 `impl` 合并到一起。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::Duration;
 
 use serde_json;
@@ -73,24 +73,70 @@ dozer_core::scope!(LOG, module, "platform");
 /// 主窗口上最后一次设下的光标是否不是默认箭头(见 [`host_cursor_update`])。
 static HOST_CURSOR_CUSTOM: AtomicBool = AtomicBool::new(false);
 
+/// 网页内容(目前是 Todo 列表)上报的光标:0 = 默认(网页不管),其余见
+/// [`web_cursor_icon`]。IPC 回调线程写、事件环读。
+pub(crate) static WEB_CURSOR_CODE: AtomicU8 = AtomicU8::new(0);
+/// 事件环已经替网页设上的光标码;0 = 没替网页设过。
+static WEB_CURSOR_APPLIED: AtomicU8 = AtomicU8::new(0);
+
+/// 网页上报的光标名 → 码。不认识的名字一律当默认。
+pub(crate) fn web_cursor_code(name: &str) -> u8 {
+    match name {
+        "pointer" => 1,
+        "text" => 2,
+        "grab" => 3,
+        "grabbing" => 4,
+        "ns-resize" => 5,
+        _ => 0,
+    }
+}
+
+fn web_cursor_icon(code: u8) -> CursorIcon {
+    match code {
+        1 => CursorIcon::Pointer,
+        2 => CursorIcon::Text,
+        3 => CursorIcon::Grab,
+        4 => CursorIcon::Grabbing,
+        5 => CursorIcon::NsResize,
+        _ => CursorIcon::Default,
+    }
+}
+
 /// 这一帧主窗口该设什么光标;`None` = 不碰。
 ///
-/// 指针在 webview 里时光标归网页管,但刚从分隔线等处移进去时,窗口上还留着
-/// 宿主设的 resize 光标(winit 的 cursor rect 盖整个窗口,WebKit 不会替我们
-/// 撤掉),所以进入时复位成箭头一次。拖动分隔线途中指针扫过 webview 不复位。
+/// winit 在整个窗口上登记了一块 cursor rect,窗口光标以它为准:WebKit 自己
+/// 设的手型/文本光标,会在 webview 重设尺寸等触发 cursor rect 重算时被它盖回
+/// 箭头(实测任务列表按钮悬停一直是箭头)。所以网页把"它想要的光标"经 IPC
+/// 报上来(`web_code`),由宿主通过 winit 设,并在变化时才设一次。
+///
+/// 网页没报(`web_code == 0`)时:刚从分隔线等处移进去,窗口上还留着宿主设的
+/// resize 光标,进入时复位成箭头一次。拖动分隔线途中指针扫过 webview 不复位。
 fn host_cursor_update(
     icon: CursorIcon,
     over_webview: bool,
     divider_dragging: bool,
+    web_code: u8,
     custom: &AtomicBool,
+    applied: &AtomicU8,
 ) -> Option<CursorIcon> {
     if !over_webview {
+        applied.store(0, Ordering::Relaxed);
         custom.store(icon != CursorIcon::Default, Ordering::Relaxed);
         Some(icon)
-    } else if !divider_dragging && custom.swap(false, Ordering::Relaxed) {
-        Some(CursorIcon::Default)
-    } else {
+    } else if divider_dragging {
         None
+    } else if web_code != 0 {
+        if applied.swap(web_code, Ordering::Relaxed) == web_code {
+            None
+        } else {
+            custom.store(true, Ordering::Relaxed);
+            Some(web_cursor_icon(web_code))
+        }
+    } else {
+        // 两个标记都要清,不能短路。
+        let web_was_set = applied.swap(0, Ordering::Relaxed) != 0;
+        let host_was_set = custom.swap(false, Ordering::Relaxed);
+        (web_was_set || host_was_set).then_some(CursorIcon::Default)
     }
 }
 
@@ -120,11 +166,16 @@ fn apply_mouse_cursor(
             let (cx, cy) = app.last_cursor;
             ww > 0.0 && wh > 0.0 && cx >= wx && cx <= wx + ww && cy >= wy && cy <= wy + wh
         });
+        if !cursor_over_webview {
+            WEB_CURSOR_CODE.store(0, Ordering::Relaxed);
+        }
         let next = host_cursor_update(
             icon,
             cursor_over_webview,
             app.dragging.is_some() || app.dragging_row.is_some(),
+            WEB_CURSOR_CODE.load(Ordering::Relaxed),
             &HOST_CURSOR_CUSTOM,
+            &WEB_CURSOR_APPLIED,
         );
         if let Some(icon) = next {
             window.set_cursor(icon);
@@ -4307,24 +4358,29 @@ mod host_cursor_tests {
     #[test]
     fn entering_a_webview_resets_a_leftover_resize_cursor_once() {
         let custom = AtomicBool::new(false);
+        let applied = AtomicU8::new(0);
         let resize = CursorIcon::EwResize;
         assert_eq!(
-            host_cursor_update(resize, false, false, &custom),
+            host_cursor_update(resize, false, false, 0, &custom, &applied),
             Some(resize)
         );
         assert_eq!(
-            host_cursor_update(resize, true, false, &custom),
+            host_cursor_update(resize, true, false, 0, &custom, &applied),
             Some(CursorIcon::Default)
         );
-        assert_eq!(host_cursor_update(resize, true, false, &custom), None);
+        assert_eq!(
+            host_cursor_update(resize, true, false, 0, &custom, &applied),
+            None
+        );
     }
 
     #[test]
     fn webview_keeps_its_own_cursor_when_host_left_the_arrow() {
         let custom = AtomicBool::new(false);
-        host_cursor_update(CursorIcon::Default, false, false, &custom);
+        let applied = AtomicU8::new(0);
+        host_cursor_update(CursorIcon::Default, false, false, 0, &custom, &applied);
         assert_eq!(
-            host_cursor_update(CursorIcon::Default, true, false, &custom),
+            host_cursor_update(CursorIcon::Default, true, false, 0, &custom, &applied),
             None
         );
     }
@@ -4332,13 +4388,57 @@ mod host_cursor_tests {
     #[test]
     fn dragging_a_divider_over_a_webview_keeps_the_resize_cursor() {
         let custom = AtomicBool::new(true);
+        let applied = AtomicU8::new(0);
         assert_eq!(
-            host_cursor_update(CursorIcon::EwResize, true, true, &custom),
+            host_cursor_update(CursorIcon::EwResize, true, true, 0, &custom, &applied),
             None
         );
         assert_eq!(
-            host_cursor_update(CursorIcon::EwResize, true, false, &custom),
+            host_cursor_update(CursorIcon::EwResize, true, false, 0, &custom, &applied),
             Some(CursorIcon::Default)
         );
+    }
+
+    #[test]
+    fn the_cursor_a_page_reports_is_set_once_and_reset_on_default() {
+        let custom = AtomicBool::new(false);
+        let applied = AtomicU8::new(0);
+        let arrow = CursorIcon::Default;
+        let hand = web_cursor_code("pointer");
+        assert_eq!(
+            host_cursor_update(arrow, true, false, hand, &custom, &applied),
+            Some(CursorIcon::Pointer)
+        );
+        assert_eq!(
+            host_cursor_update(arrow, true, false, hand, &custom, &applied),
+            None
+        );
+        assert_eq!(
+            host_cursor_update(arrow, true, false, 0, &custom, &applied),
+            Some(arrow)
+        );
+        assert_eq!(
+            host_cursor_update(arrow, true, false, 0, &custom, &applied),
+            None
+        );
+    }
+
+    #[test]
+    fn leaving_the_webview_forgets_the_page_cursor() {
+        let custom = AtomicBool::new(false);
+        let applied = AtomicU8::new(0);
+        let hand = web_cursor_code("pointer");
+        host_cursor_update(CursorIcon::Default, true, false, hand, &custom, &applied);
+        host_cursor_update(CursorIcon::Default, false, false, 0, &custom, &applied);
+        assert_eq!(
+            host_cursor_update(CursorIcon::Default, true, false, hand, &custom, &applied),
+            Some(CursorIcon::Pointer)
+        );
+    }
+
+    #[test]
+    fn unknown_page_cursor_names_mean_default() {
+        assert_eq!(web_cursor_code("wait"), 0);
+        assert_eq!(web_cursor_code("pointer"), 1);
     }
 }
