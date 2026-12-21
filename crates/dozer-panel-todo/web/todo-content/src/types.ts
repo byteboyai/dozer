@@ -48,6 +48,8 @@ export interface ViewPayload {
   selected_id: number | null;
   /** 每次 Rust 要求"滚回顶部"时递增 */
   scroll_nonce: number;
+  /** 原生顶栏页签决定:list / board */
+  view: 'list' | 'board';
 }
 
 export type SetStatusTarget = 'pending' | 'suspended' | 'done';

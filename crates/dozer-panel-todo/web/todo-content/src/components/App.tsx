@@ -76,8 +76,8 @@ export function App({ payload }: { payload: ViewPayload }) {
   }, [payload.project_id]);
 
   const visible = useMemo(
-    () => visibleItems(payload.items, ui.search, ui.view === 'board' ? 'all' : ui.status),
-    [payload.items, ui.search, ui.status, ui.view],
+    () => visibleItems(payload.items, ui.search, payload.view === 'board' ? 'all' : ui.status),
+    [payload.items, ui.search, ui.status, payload.view],
   );
   const segs = splitSegments(visible);
 
@@ -116,7 +116,7 @@ export function App({ payload }: { payload: ViewPayload }) {
   };
 
   const onCardPointerDown = (id: number) => (e: PointerEvent) => {
-    if (ui.view === 'board') {
+    if (payload.view === 'board') {
       const item = payload.items.find((i) => i.id === id);
       const tg = e.target as HTMLElement;
       if (!item || editingId !== null || e.button !== 0 || tg.closest('button, textarea, input')) return;
@@ -253,13 +253,7 @@ export function App({ payload }: { payload: ViewPayload }) {
         searchDraft={ui.searchDraft}
         highlight={ui.searchDraft !== '' || ui.search !== ''}
         status={ui.status}
-        view={ui.view}
-        onToggleView={() => {
-          setPopover(null);
-          setBdrag(null);
-          ui.view = ui.view === 'list' ? 'board' : 'list';
-          rerender();
-        }}
+        showStatusFilter={payload.view !== 'board'}
         onDraft={(v) => {
           ui.searchDraft = v;
           rerender();
@@ -267,7 +261,7 @@ export function App({ payload }: { payload: ViewPayload }) {
         onSubmit={submitSearch}
         onOpenStatusFilter={(a) => openPopover({ kind: 'statusFilter', anchor: rect(a) })}
       />
-      {ui.view === 'board' ? (
+      {payload.view === 'board' ? (
         <div class="todo-board-wrap">
           <Board
             items={visible}

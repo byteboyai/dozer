@@ -19,6 +19,7 @@ const base = (items: TodoCard[]): ViewPayload => ({
   today: { year: 2026, month: 10, day: 2 },
   selected_id: null,
   scroll_nonce: 0,
+  view: 'list',
 });
 
 export const emptyFixture = base([]);

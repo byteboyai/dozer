@@ -101,6 +101,8 @@ pub struct TodoViewPayload {
     pub selected_id: Option<i64>,
     /// 每次要求"滚回顶部"时递增。
     pub scroll_nonce: u32,
+    /// 右区视图:`list` / `board`(由原生顶栏页签决定,网页只负责渲染)。
+    pub view: &'static str,
 }
 
 /// 每张任务卡片的派生状态(需要看派发的目标 session 是否存活,所以除了 `WorkspaceState` 还要
@@ -211,6 +213,10 @@ pub fn build_payload(
         },
         selected_id: todo.selected_id(),
         scroll_nonce: todo.scroll_nonce,
+        view: match todo.view() {
+            crate::state::TodoView::List => "list",
+            crate::state::TodoView::Kanban => "board",
+        },
     }
 }
 

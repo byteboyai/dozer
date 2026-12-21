@@ -130,21 +130,12 @@ pub fn view<'a>(
     )
     .width(Length::Fill)
     .height(Length::Fixed(crate::adapter::top_row_inner_h_px()));
-    let body: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
-        match ws_state.view() {
-            TodoView::List => todo_content_slot(
-                webview_failed,
-                t(app, "content.load_failed", "Todo page failed to load"),
-                t(app, "retry", "Retry"),
-            ),
-            // 看板视图一期仅占位:此时 webview 不挂载(`preview_desired` 的
-            // `content_desired` 为假),原生占位可见。
-            TodoView::Kanban => kanban_placeholder(t(
-                app,
-                "view.kanban_placeholder",
-                "Board view is not implemented yet",
-            )),
-        };
+    // 列表与看板共用同一个网页(由推送里的 `view` 决定渲染哪种)。
+    let body: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = todo_content_slot(
+        webview_failed,
+        t(app, "content.load_failed", "Todo page failed to load"),
+        t(app, "retry", "Retry"),
+    );
     let content_pane: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
         container(column![top_row, app.tab_divider(), body].height(Length::Fill))
             .width(content_width)
@@ -235,24 +226,6 @@ pub fn todo_view_tab<'a>(
             }
         });
     btn.into()
-}
-
-/// 看板视图的一期占位:视觉几列状态分区我们不渲染任何任务(功能未实现),
-/// 只在内容区中央给一行淡淡的提示文字,说明该视图待实现。等接入了真正
-/// 的看板渲染(按状态分列的那批 `todo_card`)再替换这里。
-pub fn kanban_placeholder<'a>(
-    label: String,
-) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    container(
-        text(label)
-            .size(byteui::theme::font::body())
-            .color(byteui::theme::color::current().dim),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .align_x(iced_widget::core::alignment::Horizontal::Center)
-    .align_y(iced_widget::core::alignment::Vertical::Center)
-    .into()
 }
 
 /// 右栏内容区的占位槽:列表视图下 webview 作为原生子视图叠在这块区域之上,所以

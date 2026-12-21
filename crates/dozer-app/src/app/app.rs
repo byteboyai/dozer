@@ -4193,11 +4193,10 @@ impl App {
                 continue;
             }
             if kind == PanelKind::Todo {
-                // 已失败(加载超时/渲染异常)时不挂载,原生占位页接管;看板视图是
-                // 原生占位,同样不挂载。列表列收起时矩形由几何函数按
+                // 已失败(加载超时/渲染异常)时不挂载,原生占位页接管;列表与看板
+                // 视图共用同一个网页。列表列收起时矩形由几何函数按
                 // `todo_list_collapsed` 处理(内容独占整条配对宽),不在这里隐藏。
-                let content_desired = self.todo_webview.failed().is_none()
-                    && ws.todo.view() == crate::extensions::todo::TodoView::List;
+                let content_desired = self.todo_webview.failed().is_none();
                 let bounds = crate::webview_geometry::todo_content_pane_bounds_for(
                     side,
                     window_width,

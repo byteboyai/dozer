@@ -11,6 +11,7 @@ const payload = (project_id: number) => ({
   today: { year: 2026, month: 10, day: 2 },
   selected_id: null,
   scroll_nonce: 0,
+  view: 'list',
 });
 const env = (revision: number, project_id: number) =>
   JSON.stringify({ protocol_version: 1, revision, payload: payload(project_id) });
