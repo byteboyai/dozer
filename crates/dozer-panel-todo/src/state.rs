@@ -169,8 +169,6 @@ pub struct WorkspaceState {
     pub detail_menu: Option<DetailMenu>,
     /// 详情弹窗日历当前显示的 (年, 月)。
     pub detail_cal: (i32, u32),
-    /// 详情弹窗里任务全文的 Markdown 解析结果(打开时解析一次,关闭时清空)。
-    pub detail_markdown: Vec<iced_widget::markdown::Item>,
     /// 详情弹窗拉到的回合列表(`GetTodoDetail` 应答),弹窗关闭时清空。
     pub detail_turns: Vec<dozer_model::TurnRecord>,
     /// 回复框草稿(`text_input` 的 value)。
@@ -430,10 +428,6 @@ impl WorkspaceState {
         self.clear_confirm
     }
 
-    pub fn detail_markdown(&self) -> &[iced_widget::markdown::Item] {
-        &self.detail_markdown
-    }
-
     pub fn detail_turns(&self) -> &[dozer_model::TurnRecord] {
         &self.detail_turns
     }
@@ -481,11 +475,6 @@ impl WorkspaceState {
         self.detail_execution_error = None;
         self.detail_processing = false;
         self.detail_open = Some(idx);
-        self.detail_markdown = self
-            .items
-            .get(idx)
-            .map(|item| iced_widget::markdown::parse(&item.text).collect())
-            .unwrap_or_default();
         self.detail_turns = turns;
         self.detail_reply_draft.clear();
     }
@@ -497,7 +486,6 @@ impl WorkspaceState {
         self.detail_execution_error = None;
         self.detail_open = None;
         self.detail_menu = None;
-        self.detail_markdown.clear();
         self.detail_turns.clear();
         self.detail_reply_draft.clear();
         self.detail_processing = false;
@@ -553,9 +541,6 @@ pub enum Message {
     TextInputMenuOpen(crate::adapter::TextInputTarget),
     /// 关闭详情弹窗(Esc / 点外部 / 点关闭按钮)。
     DetailClose,
-    /// 点了详情正文里的链接。任务全文来自 agent/用户,不在应用内直接打开外部地址,
-    /// 所以这里只接住消息、什么都不做。
-    DetailLinkClicked(String),
     /// 详情弹窗里的“发送给 Agent”(带任务 id):内核拦截,转发到
     /// `App::todo_send_to_agent`,发完关闭弹窗。
     DetailSendToAgent(i64),

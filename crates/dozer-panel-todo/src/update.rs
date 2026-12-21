@@ -253,21 +253,15 @@ pub fn update(
         Message::ToggleListCollapse => {}
         Message::Loaded(todos) => {
             // 详情弹窗按下标指着某个任务:列表重载(改状态会重排)后按 id 找回,
-            // 任务没了就关弹窗,正文变了就重新解析。
-            let open = ws_state
+            // 任务没了就关弹窗。
+            let open_id = ws_state
                 .detail_open
                 .and_then(|i| ws_state.items.get(i))
-                .map(|item| (item.id, item.text.clone()));
+                .map(|item| item.id);
             ws_state.items = todos;
-            if let Some((id, old_text)) = open {
+            if let Some(id) = open_id {
                 match ws_state.items.iter().position(|i| i.id == id) {
-                    Some(pos) => {
-                        ws_state.detail_open = Some(pos);
-                        if ws_state.items[pos].text != old_text {
-                            ws_state.detail_markdown =
-                                iced_widget::markdown::parse(&ws_state.items[pos].text).collect();
-                        }
-                    }
+                    Some(pos) => ws_state.detail_open = Some(pos),
                     None => ws_state.close_detail(),
                 }
             }
@@ -440,7 +434,6 @@ pub fn update(
             });
         }
         Message::DetailClose => ws_state.close_detail(),
-        Message::DetailLinkClicked(_) => {}
         Message::DetailMenuClose => ws_state.detail_menu = None,
         Message::DetailMenuToggle(menu) => {
             if ws_state.detail_menu == Some(menu) {

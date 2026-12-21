@@ -91,7 +91,7 @@ pub(crate) fn web_cursor_code(name: &str) -> u8 {
     }
 }
 
-fn web_cursor_icon(code: u8) -> CursorIcon {
+pub(crate) fn web_cursor_icon(code: u8) -> CursorIcon {
     match code {
         1 => CursorIcon::Pointer,
         2 => CursorIcon::Text,
@@ -2511,13 +2511,20 @@ impl Runner {
                     device,
                     queue,
                     todo_detail_overlay,
+                    proxy,
                     ..
                 } = self
                 else {
                     return;
                 };
                 *todo_detail_overlay = Some(todo_detail_overlay::TodoDetailOverlay::open(
-                    window, adapter, device, queue, instance, el,
+                    window,
+                    adapter,
+                    device,
+                    queue,
+                    instance,
+                    el,
+                    proxy.clone(),
                 ));
             }
             todo_detail_overlay::SyncAction::Close => {

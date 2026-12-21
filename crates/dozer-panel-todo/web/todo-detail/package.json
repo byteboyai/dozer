@@ -1,0 +1,27 @@
+{
+  "name": "dozer-todo-detail",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dozer Todo 详情弹窗正文(todo-detail):Markdown 渲染(可选中复制)+ CodeMirror Markdown 编辑器。离线打包,无 CDN/无运行时 Node。",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test src/*.test.ts"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-markdown": "6.5.2",
+    "@codemirror/language": "6.12.4",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.13",
+    "@lezer/highlight": "1.2.3",
+    "dompurify": "3.4.16",
+    "marked": "18.0.14"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.6",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}

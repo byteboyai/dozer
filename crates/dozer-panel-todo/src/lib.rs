@@ -14,6 +14,8 @@ pub mod adapter;
 #[cfg(feature = "ui")]
 mod category_drag;
 #[cfg(feature = "ui")]
+pub mod detail_web;
+#[cfg(feature = "ui")]
 mod filter;
 #[cfg(feature = "ui")]
 pub mod i18n;
@@ -88,29 +90,6 @@ mod tests {
         assert_eq!(todo_display_state(&item, false), TodoState::Pending);
         item.dispatch_session_id = None;
         assert_eq!(todo_display_state(&item, true), TodoState::Pending);
-    }
-
-    #[test]
-    fn opening_detail_parses_the_full_text_as_markdown_and_closing_clears_it() {
-        let mut ws = WorkspaceState {
-            items: vec![todo_info(1, "# 标题\n\n- **一**\n- 二", false)],
-            ..WorkspaceState::default()
-        };
-        ws.open_detail(0, Vec::new());
-        assert!(
-            ws.detail_markdown()
-                .iter()
-                .any(|i| matches!(i, iced_widget::markdown::Item::Heading(..))),
-            "{:?}",
-            ws.detail_markdown()
-        );
-        assert!(
-            ws.detail_markdown()
-                .iter()
-                .any(|i| matches!(i, iced_widget::markdown::Item::List { .. }))
-        );
-        ws.close_detail();
-        assert!(ws.detail_markdown().is_empty());
     }
 
     #[test]

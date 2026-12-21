@@ -685,37 +685,16 @@ pub fn todo_detail_card<'a>(
 
     let colors = byteui::theme::color::current();
     let body = byteui::theme::font::body();
-    let mut md_style = iced_widget::markdown::Style::from(iced_widget::Theme::Dark);
-    md_style.link_color = colors.cyan;
-    md_style.inline_code_color = colors.cream;
-    md_style.inline_code_highlight = iced_widget::core::text::Highlight {
-        background: colors.panel.into(),
-        border: iced_widget::core::border::rounded(4),
-    };
-    let mut md_settings = iced_widget::markdown::Settings::with_text_size(body, md_style);
-    md_settings.h1_size = (body as f32 * 1.5).into();
-    md_settings.h2_size = (body as f32 * 1.35).into();
-    md_settings.h3_size = (body as f32 * 1.2).into();
-    md_settings.h4_size = (body as f32 * 1.1).into();
-    md_settings.spacing = (body as f32 * 0.6).into();
-    let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
-        iced_widget::markdown::view(todo.detail_markdown(), md_settings)
-            .map(Message::DetailLinkClicked);
-    let content_scroll = iced_widget::Scrollable::new(
-        container(content)
-            .padding([0, 8])
+    // 正文区只留一块空位:渲染后的 Markdown / 编辑器是叠在上面的 wry 子 webview
+    // (矩形见 `detail_web::web_rect`,与这里钉死的行高/间距逐项对应)。
+    let content_scroll: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        iced_widget::Space::new()
             .width(Length::Fill)
-            .style(move |_t| iced_widget::container::Style {
-                text_color: Some(colors.body),
-                ..Default::default()
-            }),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .direction(iced_widget::scrollable::Direction::Vertical(
-        byteui::interaction::scrollbar::scrollbar(),
-    ))
-    .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
+            .height(Length::Fill)
+            .into();
+    let row_h = crate::detail_web::chrome_row_h();
+    let gap = crate::detail_web::CARD_GAP;
+    let pad = crate::detail_web::CARD_PAD;
 
     // 图标按钮悬停时是图标线条变金色(dim → gold),不加底色,与系统其它图标按钮一致。
     let hover_icon = move |bytes: &'static [u8], size: f32, base: Color| {
@@ -835,6 +814,9 @@ pub fn todo_detail_card<'a>(
     ]
     .spacing(8)
     .align_y(iced_widget::core::Alignment::Center);
+    let top_row = container(top_row)
+        .height(Length::Fixed(row_h))
+        .align_y(iced_widget::core::alignment::Vertical::Center);
     let bottom_row = row![
         text(created_info).size(caption).color(colors.dim),
         iced_widget::Space::new().width(Length::Fill),
@@ -852,13 +834,16 @@ pub fn todo_detail_card<'a>(
     ]
     .spacing(0)
     .align_y(iced_widget::core::Alignment::Center);
+    let bottom_row = container(bottom_row)
+        .height(Length::Fixed(row_h))
+        .align_y(iced_widget::core::alignment::Vertical::Center);
     let menu_overlay = detail_menu_overlay(todo, item, locale);
     let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
     if !has_conversation {
         let card = container(with_menu_layer(
             column![top_row, content_scroll, bottom_row]
-                .spacing(12)
-                .padding(16)
+                .spacing(gap)
+                .padding(pad)
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into(),
@@ -913,7 +898,7 @@ pub fn todo_detail_card<'a>(
     }
     let turns_scroll = iced_widget::Scrollable::new(turns_col)
         .width(Length::Fill)
-        .height(Length::Fixed(140.0))
+        .height(Length::Fill)
         .direction(iced_widget::scrollable::Direction::Vertical(
             byteui::interaction::scrollbar::scrollbar(),
         ))
@@ -966,20 +951,25 @@ pub fn todo_detail_card<'a>(
     } else {
         String::new()
     };
-    let card: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = column![
-        top_row,
-        content_scroll,
-        header,
-        text(status).size(byteui::theme::font::caption()),
-        turns_scroll,
-        row![reply_box, submit].spacing(8),
-        bottom_row,
-    ]
-    .spacing(12)
-    .padding(16)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into();
+    // 对话区钉成固定高度(`detail_web::conv_block_h`),正文 webview 的高度据此反推。
+    let conversation = container(
+        column![
+            header,
+            text(status).size(byteui::theme::font::caption()),
+            turns_scroll,
+            row![reply_box, submit].spacing(8),
+        ]
+        .spacing(gap)
+        .height(Length::Fill),
+    )
+    .height(Length::Fixed(crate::detail_web::conv_block_h()));
+    let card: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        column![top_row, content_scroll, conversation, bottom_row,]
+            .spacing(gap)
+            .padding(pad)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into();
     let card = container(with_menu_layer(card, menu_overlay))
         .width(Length::Fill)
         .height(Length::Fill)
