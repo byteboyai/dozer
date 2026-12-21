@@ -92,9 +92,9 @@ button:disabled, button:disabled * { cursor: default; }
 .card-bottom { display: flex; align-items: center; gap: 12px; }
 .card-bottom .chip { padding: 4px 8px; }
 /* 分类 / 状态 / 详情三个按钮:无边框无底色,悬停只提亮 */
-.card-bottom .chip, .card-bottom .status-btn, .card-bottom .detail-btn { border: 0; background: transparent; }
-.card-bottom .chip, .card-bottom .status-btn, .card-bottom .detail-btn { color: var(--cream); }
-.card-bottom .chip:hover, .card-bottom .status-btn:hover, .card-bottom .detail-btn:hover { background: transparent; filter: brightness(1.3); }
+.card-bottom .chip, .card-bottom .status-btn, .card-bottom .send-btn, .card-bottom .detail-btn { border: 0; background: transparent; }
+.card-bottom .chip, .card-bottom .status-btn, .card-bottom .send-btn, .card-bottom .detail-btn { color: var(--cream); }
+.card-bottom .chip:hover, .card-bottom .status-btn:hover, .card-bottom .send-btn:hover, .card-bottom .detail-btn:hover { background: transparent; filter: brightness(1.3); }
 .card-bottom .spacer { flex: 1; }
 .status-btn, .detail-btn, .send-btn { display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px;
   border: 1px solid var(--border); border-radius: 4px; background: var(--bg); }

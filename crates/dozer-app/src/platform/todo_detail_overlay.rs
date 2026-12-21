@@ -21,6 +21,24 @@ use crate::platform::overlay_window::{
 };
 use bytehost_desktop::FocusTracker;
 
+/// 弹窗里要显示的任务状态:和卡片同一套派生(进行中取决于派发的会话是否还活着)。
+fn detail_state(ws: &crate::workspace::Workspace) -> todo::TodoState {
+    let Some(item) = ws
+        .todo
+        .detail_open_idx()
+        .and_then(|i| ws.todo.items().get(i))
+    else {
+        return todo::TodoState::Pending;
+    };
+    let alive = item.dispatch_session_id.as_deref().is_some_and(|sid| {
+        ws.tabs
+            .iter()
+            .chain(ws.ssh_tabs.iter())
+            .any(|t| t.alive && t.info.id == sid)
+    });
+    todo::todo_display_state(item, alive)
+}
+
 fn card_logical_size(window: &Window) -> LogicalSize<f32> {
     popup_card_size(window, 480.0)
 }
@@ -124,7 +142,8 @@ impl TodoDetailOverlay {
             &self.window,
             self.cursor,
             backdrop_card(
-                todo::todo_detail_card(&ws.todo, app.locale.active_locale()).map(Message::Todo),
+                todo::todo_detail_card(&ws.todo, app.locale.active_locale(), detail_state(ws))
+                    .map(Message::Todo),
                 card_logical_size(&self.window),
             ),
         );
@@ -155,7 +174,8 @@ impl TodoDetailOverlay {
             &self.window,
             self.cursor,
             backdrop_card(
-                todo::todo_detail_card(&ws.todo, app.locale.active_locale()).map(Message::Todo),
+                todo::todo_detail_card(&ws.todo, app.locale.active_locale(), detail_state(ws))
+                    .map(Message::Todo),
                 card_logical_size(&self.window),
             ),
             iced_event,

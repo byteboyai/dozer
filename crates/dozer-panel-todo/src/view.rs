@@ -674,6 +674,7 @@ pub fn category_pseudo_row<'a>(
 pub fn todo_detail_card<'a>(
     todo: &'a WorkspaceState,
     locale: &str,
+    state: TodoState,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let Some(idx) = todo.detail_open_idx() else {
         return column![].into();
@@ -716,13 +717,120 @@ pub fn todo_detail_card<'a>(
     ))
     .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
 
-    let close_row = row![
+    // 右上角 × 关闭按钮:与其它弹窗(如文件移动对话框)同一套样式。
+    let close_btn = button(icons::view(
+        icons::IconKind::X,
+        byteui::theme::icon_size::row(),
+        colors.dim,
+    ))
+    .on_press(Message::DetailClose)
+    .padding(4)
+    .style(move |_t, s| button::Style {
+        background: match s {
+            button::Status::Hovered | button::Status::Pressed => Some(
+                Color {
+                    a: 0.15,
+                    ..colors.gold
+                }
+                .into(),
+            ),
+            _ => None,
+        },
+        border: Border {
+            width: 0.0,
+            ..Border::default()
+        },
+        ..button::Style::default()
+    });
+    // 头部:id、状态、分类 | 发送给 Agent、关闭;下一行是各个日期。
+    let state_key = match state {
+        TodoState::Pending => ("status.pending", "Pending"),
+        TodoState::InProgress => ("status.in_progress", "In progress"),
+        TodoState::Suspended => ("status.suspended", "Suspended"),
+        TodoState::Done => ("status.done", "Done"),
+    };
+    let category_name = item
+        .category_id
+        .and_then(|cid| todo.categories().iter().find(|c| c.id == cid))
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| crate::i18n::t("category.uncategorized", "Uncategorized", locale));
+    let send_tip = crate::i18n::t("card.send_to_agent", "Send to Agent", locale);
+    let send_btn = button(
+        iced_widget::svg(iced_widget::svg::Handle::from_memory(include_bytes!(
+            "../assets/icons/send.svg"
+        )))
+        .width(Length::Fixed(byteui::theme::icon_size::row()))
+        .height(Length::Fixed(byteui::theme::icon_size::row()))
+        .style(move |_t: &iced_widget::Theme, _s| iced_widget::svg::Style {
+            color: Some(colors.cream),
+        }),
+    )
+    .on_press(Message::DetailSendToAgent(item.id))
+    .padding(4)
+    .style(move |_t, s| button::Style {
+        background: match s {
+            button::Status::Hovered | button::Status::Pressed => Some(
+                Color {
+                    a: 0.15,
+                    ..colors.gold
+                }
+                .into(),
+            ),
+            _ => None,
+        },
+        border: Border {
+            width: 0.0,
+            ..Border::default()
+        },
+        ..button::Style::default()
+    });
+    let send_btn = iced_widget::tooltip(
+        send_btn,
+        container(text(send_tip).size(byteui::theme::font::caption()))
+            .padding([4, 8])
+            .style(byteui::feedback::dialog::card_style),
+        iced_widget::tooltip::Position::Bottom,
+    );
+    let dash = || "-".to_string();
+    let mut date_parts = vec![format!(
+        "{} {}",
+        crate::i18n::t("detail.plan_date", "Planned", locale),
+        item.plan_date.clone().unwrap_or_else(dash)
+    )];
+    date_parts.push(format!(
+        "{} {}",
+        crate::i18n::t("detail.created", "Created", locale),
+        crate::format_todo_date(item.created_ms)
+    ));
+    if let Some(done_ms) = item.completed_at_ms.filter(|_| item.done) {
+        date_parts.push(format!(
+            "{} {}",
+            crate::i18n::t("detail.completed", "Completed", locale),
+            crate::format_todo_date(done_ms)
+        ));
+    }
+    let caption = byteui::theme::font::caption();
+    let header = row![
+        text(format!("#{:03}", item.id))
+            .size(body)
+            .color(colors.gold),
+        text(crate::i18n::t(state_key.0, state_key.1, locale))
+            .size(body)
+            .color(colors.cream),
+        text(category_name).size(body).color(colors.dim),
         iced_widget::Space::new().width(Length::Fill),
-        button(text(crate::i18n::t("detail.close", "Close", locale)))
-            .on_press(Message::DetailClose)
-            .padding([4, 12])
-            .style(byteui::feedback::dialog::action_button_style(colors.cream)),
-    ];
+        send_btn,
+        close_btn,
+    ]
+    .spacing(12)
+    .align_y(iced_widget::core::Alignment::Center);
+    let close_row = column![
+        header,
+        text(date_parts.join("   ·   "))
+            .size(caption)
+            .color(colors.dim),
+    ]
+    .spacing(4);
     let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
     if !has_conversation {
         let card = container(

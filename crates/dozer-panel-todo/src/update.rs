@@ -27,6 +27,13 @@ pub fn format_todo_month_day(ms: u64) -> String {
     format!("{m:02}-{d:02}")
 }
 
+/// 毫秒时间戳 → "YYYY-MM-DD"(详情弹窗的创建日期)。
+pub fn format_todo_date(ms: u64) -> String {
+    let days = (ms / 1000 / 86400) as i64;
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 /// civil-from-days:把"自 1970-01-01 的天数"换算成 (年, 月, 日)。
 /// 用 Hinnant 经典公式,范围覆盖 1970..=2100,足够"完成于"提示用。
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -339,6 +346,8 @@ pub fn update(
         }
         Message::DetailClose => ws_state.close_detail(),
         Message::DetailLinkClicked(_) => {}
+        // 内核拦截(`App::todo_send_to_agent`),走到这里说明没人接,忽略。
+        Message::DetailSendToAgent(_) => {}
         Message::DetailReplyInput(text) => ws_state.detail_reply_draft = text,
         Message::DetailReplySubmit => {
             // 乐观插入 + 置处理中标记在这里做(纯本地状态);真正发

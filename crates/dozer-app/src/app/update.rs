@@ -307,6 +307,10 @@ impl App {
             // 文档"结果经 `emit` 回传"一节)。特化分支必须排在通配
             // `Message::Database(msg)` **之前**,否则永远匹配不到。
             Message::Database(msg) => self.update_database_ui(msg),
+            Message::Todo(todo::Message::DetailSendToAgent(id)) => {
+                self.todo_send_to_agent(id);
+                self.update_todo_ui(todo::Message::DetailClose);
+            }
             Message::Todo(msg) => self.update_todo_ui(msg),
             Message::GroupChatContentWebviewEvent(event) => self.on_group_chat_webview_event(event),
             Message::GroupChatShell(crate::extensions::group_chat::ShellMessage::Retry) => {

@@ -85,11 +85,6 @@ export function TodoCard(p: CardProps) {
         )}
       </div>
       <div class="card-bottom">
-        {done ? null : (
-          <button type="button" class="send-btn" onClick={() => p.onSendToAgent()}>
-            {t('card.send_to_agent', 'Send to Agent')}
-          </button>
-        )}
         <span class="spacer" />
         <button type="button" class="chip" onClick={(e) => p.onOpenCategory(rectOf(e))}>
           <span>{item.category_name ?? t('category.uncategorized', 'Uncategorized')}</span>
@@ -102,6 +97,28 @@ export function TodoCard(p: CardProps) {
         >
           <span>{statusLabel(item.state)}</span>
           <ChevronDown />
+        </button>
+        <button
+          type="button"
+          class="send-btn"
+          title={t('card.send_to_agent', 'Send to Agent')}
+          aria-label={t('card.send_to_agent', 'Send to Agent')}
+          onClick={() => p.onSendToAgent()}
+        >
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" />
+            <path d="m21.854 2.147-10.94 10.939" />
+          </svg>
         </button>
         <button
           type="button"

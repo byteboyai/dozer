@@ -130,6 +130,12 @@ mod tests {
     }
 
     #[test]
+    fn format_date_from_ms_includes_the_year() {
+        assert_eq!(format_todo_date(0), "1970-01-01");
+        assert_eq!(format_todo_date(1_766_275_200_000), "2025-12-21");
+    }
+
+    #[test]
     fn format_month_day_from_ms() {
         // 1970-01-01 的毫秒。
         assert_eq!(format_todo_month_day(0), "01-01");

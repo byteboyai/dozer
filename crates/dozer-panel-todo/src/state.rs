@@ -543,6 +543,9 @@ pub enum Message {
     /// 点了详情正文里的链接。任务全文来自 agent/用户,不在应用内直接打开外部地址,
     /// 所以这里只接住消息、什么都不做。
     DetailLinkClicked(String),
+    /// 详情弹窗里的“发送给 Agent”(带任务 id):内核拦截,转发到
+    /// `App::todo_send_to_agent`,发完关闭弹窗。
+    DetailSendToAgent(i64),
     /// 详情弹窗回复框草稿变化(`text_input::on_input`,给全量当前字符串)。
     DetailReplyInput(String),
     /// 点"处理"按钮:内核拦截,转发到 `App::todo_detail_process`(乐观插入

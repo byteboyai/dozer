@@ -40,12 +40,14 @@ test('uncategorized cards show the placeholder, categorized show their name', ()
   assert.match(out, /后端/);
 });
 
-test('detail button appears only with an assignment or dispatch; send button on every unfinished card', () => {
+test('every card, finished or not, has a details button and an icon-only send button with a tooltip', () => {
   setLocale('en');
-  const out = html(threeSegmentsFixture);
-  assert.match(out, /Details/); // 任务 2 已派发
-  assert.match(out, /Send to Agent/);
-  assert.doesNotMatch(html(allDoneFixture), /Send to Agent/);
+  for (const fixture of [threeSegmentsFixture, allDoneFixture]) {
+    const out = html(fixture);
+    assert.match(out, /class="detail-btn"/);
+    assert.match(out, /class="send-btn" title="Send to Agent"/);
+    assert.doesNotMatch(out, /<\/svg><\/button>[^<]*Send to Agent/); // 只有图标,无可见文字
+  }
 });
 
 test('done cards show completion date and strikethrough class', () => {
