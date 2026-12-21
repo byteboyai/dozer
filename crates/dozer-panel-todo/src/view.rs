@@ -706,7 +706,7 @@ pub fn todo_detail_card<'a>(
             .padding([0, 8])
             .width(Length::Fill)
             .style(move |_t| iced_widget::container::Style {
-                text_color: Some(colors.cream),
+                text_color: Some(colors.body),
                 ..Default::default()
             }),
     )
@@ -717,31 +717,46 @@ pub fn todo_detail_card<'a>(
     ))
     .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
 
-    // 右上角 × 关闭按钮:与其它弹窗(如文件移动对话框)同一套样式。
-    let close_btn = button(icons::view(
-        icons::IconKind::X,
+    // 图标按钮悬停时是图标线条变金色(dim → gold),不加底色,与系统其它图标按钮一致。
+    let hover_icon = move |bytes: &'static [u8], size: f32, base: Color| {
+        iced_widget::svg(iced_widget::svg::Handle::from_memory(bytes))
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size))
+            .style(
+                move |_t: &iced_widget::Theme, status| iced_widget::svg::Style {
+                    color: Some(if status == iced_widget::svg::Status::Hovered {
+                        colors.gold
+                    } else {
+                        base
+                    }),
+                },
+            )
+    };
+    // 文字按钮同理:悬停文字变金色,无底色。
+    let ghost = move |base: Color| {
+        move |_t: &iced_widget::Theme, st: button::Status| button::Style {
+            background: None,
+            border: Border {
+                width: 0.0,
+                ..Border::default()
+            },
+            text_color: if matches!(st, button::Status::Hovered | button::Status::Pressed) {
+                colors.gold
+            } else {
+                base
+            },
+            ..button::Style::default()
+        }
+    };
+    // 右上角 × 关闭按钮。
+    let close_btn = button(hover_icon(
+        icons::IconKind::X.bytes(),
         byteui::theme::icon_size::row(),
         colors.dim,
     ))
     .on_press(Message::DetailClose)
     .padding(4)
-    .style(move |_t, s| button::Style {
-        background: match s {
-            button::Status::Hovered | button::Status::Pressed => Some(
-                Color {
-                    a: 0.15,
-                    ..colors.gold
-                }
-                .into(),
-            ),
-            _ => None,
-        },
-        border: Border {
-            width: 0.0,
-            ..Border::default()
-        },
-        ..button::Style::default()
-    });
+    .style(ghost(colors.dim));
     // 版式与任务卡一致:上方 id + 计划日期(+ 关闭),中间正文,最下面一行固定:
     // 左边“创建者 @ 创建时间”,右边分类、状态、发送给 Agent。
     // 状态与分类在这里只是展示,要改回卡片上改。
@@ -757,35 +772,14 @@ pub fn todo_detail_card<'a>(
         .map(|c| c.name.clone())
         .unwrap_or_else(|| crate::i18n::t("category.uncategorized", "Uncategorized", locale));
     let send_tip = crate::i18n::t("card.send_to_agent", "Send to Agent", locale);
-    let send_btn = button(
-        iced_widget::svg(iced_widget::svg::Handle::from_memory(include_bytes!(
-            "../assets/icons/send.svg"
-        )))
-        .width(Length::Fixed(byteui::theme::icon_size::row()))
-        .height(Length::Fixed(byteui::theme::icon_size::row()))
-        .style(move |_t: &iced_widget::Theme, _s| iced_widget::svg::Style {
-            color: Some(colors.cream),
-        }),
-    )
+    let send_btn = button(hover_icon(
+        include_bytes!("../assets/icons/send.svg"),
+        byteui::theme::icon_size::row(),
+        colors.cream,
+    ))
     .on_press(Message::DetailSendToAgent(item.id))
     .padding(4)
-    .style(move |_t, s| button::Style {
-        background: match s {
-            button::Status::Hovered | button::Status::Pressed => Some(
-                Color {
-                    a: 0.15,
-                    ..colors.gold
-                }
-                .into(),
-            ),
-            _ => None,
-        },
-        border: Border {
-            width: 0.0,
-            ..Border::default()
-        },
-        ..button::Style::default()
-    });
+    .style(ghost(colors.cream));
     let send_btn = iced_widget::tooltip(
         send_btn,
         container(text(send_tip).size(byteui::theme::font::caption()))
@@ -807,48 +801,30 @@ pub fn todo_detail_card<'a>(
         Some(agent) => format!("{agent} @ {created_at}"),
         None => created_at,
     };
-    let flat = move |_t: &iced_widget::Theme, st: button::Status| button::Style {
-        background: match st {
-            button::Status::Hovered | button::Status::Pressed => Some(
-                Color {
-                    a: 0.15,
-                    ..colors.gold
-                }
-                .into(),
-            ),
-            _ => None,
-        },
-        border: Border {
-            width: 0.0,
-            ..Border::default()
-        },
-        text_color: colors.cream,
-        ..button::Style::default()
-    };
     let menu_button = |label: String, color: Color, msg: Message| {
-        button(text(label).size(body).color(color))
+        button(text(label).size(body))
             .on_press(msg)
             .padding([4, 8])
-            .style(flat)
+            .style(ghost(color))
     };
     let with_chevron = |label: String, color: Color, msg: Message| {
         button(
             row![
-                text(label).size(body).color(color),
-                icons::view(icons::IconKind::ChevronDown, 14.0, colors.dim),
+                text(label).size(body),
+                hover_icon(icons::IconKind::ChevronDown.bytes(), 14.0, colors.dim),
             ]
             .spacing(4)
             .align_y(iced_widget::core::Alignment::Center),
         )
         .on_press(msg)
         .padding([4, 8])
-        .style(flat)
+        .style(ghost(color))
     };
     let plan_date_label = item.plan_date.clone().unwrap_or_else(|| "-".to_string());
     let top_row = row![
         text(format!("#{:03}", item.id))
             .size(body)
-            .color(colors.gold),
+            .color(colors.cream),
         iced_widget::Space::new().width(Length::Fill),
         menu_button(
             plan_date_label,
@@ -876,7 +852,7 @@ pub fn todo_detail_card<'a>(
     ]
     .spacing(0)
     .align_y(iced_widget::core::Alignment::Center);
-    let menu_overlay = detail_menu_overlay(todo, item, locale, flat);
+    let menu_overlay = detail_menu_overlay(todo, item, locale);
     let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
     if !has_conversation {
         let card = container(with_menu_layer(
@@ -1038,18 +1014,28 @@ fn detail_menu_overlay<'a>(
     todo: &'a WorkspaceState,
     item: &'a dozer_model::TodoInfo,
     locale: &str,
-    flat: impl Fn(&iced_widget::Theme, button::Status) -> button::Style + Copy + 'a,
 ) -> Option<DetailElement<'a>> {
     use iced_widget::core::alignment::{Horizontal, Vertical};
     let menu = todo.detail_menu?;
     let colors = byteui::theme::color::current();
     let body = byteui::theme::font::body();
+    // 菜单项/日历格的悬停与系统菜单一致:`tab_hover` 底 + 6px 圆角。
+    let menu_style = move |_t: &iced_widget::Theme, st: button::Status| button::Style {
+        background: matches!(st, button::Status::Hovered | button::Status::Pressed)
+            .then(|| colors.tab_hover.into()),
+        border: Border {
+            radius: 6.0.into(),
+            ..Border::default()
+        },
+        text_color: colors.cream,
+        ..button::Style::default()
+    };
     let entry = move |label: String, color: Color, msg: Message| -> DetailElement<'a> {
         button(text(label).size(body).color(color))
             .on_press(msg)
             .width(Length::Fill)
             .padding([6, 12])
-            .style(flat)
+            .style(menu_style)
             .into()
     };
 
@@ -1119,7 +1105,7 @@ fn detail_menu_overlay<'a>(
                 button(text(label).size(body).color(colors.cream))
                     .on_press(Message::DetailCalShift(delta))
                     .padding([2, 10])
-                    .style(flat)
+                    .style(menu_style)
             };
             let mut grid = column![
                 row![
@@ -1171,7 +1157,7 @@ fn detail_menu_overlay<'a>(
                     .on_press(Message::DetailSetDate(format!("{month:02}-{d:02}")))
                     .width(Length::Fill)
                     .padding([4, 0])
-                    .style(flat)
+                    .style(menu_style)
                     .into()
                 });
                 grid = grid.push(row(cells).spacing(2));
