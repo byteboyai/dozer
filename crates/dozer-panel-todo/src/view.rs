@@ -807,41 +807,87 @@ pub fn todo_detail_card<'a>(
         Some(agent) => format!("{agent} @ {created_at}"),
         None => created_at,
     };
-    let plan_date = format!(
-        "{} {}",
-        crate::i18n::t("detail.plan_date", "Planned", locale),
-        item.plan_date.clone().unwrap_or_else(|| "-".to_string())
-    );
+    let flat = move |_t: &iced_widget::Theme, st: button::Status| button::Style {
+        background: match st {
+            button::Status::Hovered | button::Status::Pressed => Some(
+                Color {
+                    a: 0.15,
+                    ..colors.gold
+                }
+                .into(),
+            ),
+            _ => None,
+        },
+        border: Border {
+            width: 0.0,
+            ..Border::default()
+        },
+        text_color: colors.cream,
+        ..button::Style::default()
+    };
+    let menu_button = |label: String, color: Color, msg: Message| {
+        button(text(label).size(body).color(color))
+            .on_press(msg)
+            .padding([4, 8])
+            .style(flat)
+    };
+    let with_chevron = |label: String, color: Color, msg: Message| {
+        button(
+            row![
+                text(label).size(body).color(color),
+                icons::view(icons::IconKind::ChevronDown, 14.0, colors.dim),
+            ]
+            .spacing(4)
+            .align_y(iced_widget::core::Alignment::Center),
+        )
+        .on_press(msg)
+        .padding([4, 8])
+        .style(flat)
+    };
+    let plan_date_label = item.plan_date.clone().unwrap_or_else(|| "-".to_string());
     let top_row = row![
         text(format!("#{:03}", item.id))
             .size(body)
             .color(colors.gold),
         iced_widget::Space::new().width(Length::Fill),
-        text(plan_date).size(caption).color(colors.dim),
+        menu_button(
+            plan_date_label,
+            colors.dim,
+            Message::DetailMenuToggle(DetailMenu::Calendar)
+        ),
         close_btn,
     ]
-    .spacing(12)
+    .spacing(8)
     .align_y(iced_widget::core::Alignment::Center);
     let bottom_row = row![
         text(created_info).size(caption).color(colors.dim),
         iced_widget::Space::new().width(Length::Fill),
-        text(category_name).size(body).color(colors.cream),
-        text(crate::i18n::t(state_key.0, state_key.1, locale))
-            .size(body)
-            .color(colors.cream),
+        with_chevron(
+            category_name,
+            colors.cream,
+            Message::DetailMenuToggle(DetailMenu::Category)
+        ),
+        with_chevron(
+            crate::i18n::t(state_key.0, state_key.1, locale),
+            colors.cream,
+            Message::DetailMenuToggle(DetailMenu::Status)
+        ),
         send_btn,
     ]
-    .spacing(12)
+    .spacing(0)
     .align_y(iced_widget::core::Alignment::Center);
+    let menu_overlay = detail_menu_overlay(todo, item, locale, flat);
     let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
     if !has_conversation {
-        let card = container(
+        let card = container(with_menu_layer(
             column![top_row, content_scroll, bottom_row]
                 .spacing(12)
                 .padding(16)
                 .width(Length::Fill)
-                .height(Length::Fill),
-        )
+                .height(Length::Fill)
+                .into(),
+            menu_overlay,
+        ))
         .width(Length::Fill)
         .height(Length::Fill)
         .style(byteui::feedback::dialog::card_style);
@@ -944,7 +990,7 @@ pub fn todo_detail_card<'a>(
     } else {
         String::new()
     };
-    let card = column![
+    let card: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = column![
         top_row,
         content_scroll,
         header,
@@ -956,8 +1002,9 @@ pub fn todo_detail_card<'a>(
     .spacing(12)
     .padding(16)
     .width(Length::Fill)
-    .height(Length::Fill);
-    let card = container(card)
+    .height(Length::Fill)
+    .into();
+    let card = container(with_menu_layer(card, menu_overlay))
         .width(Length::Fill)
         .height(Length::Fill)
         .style(byteui::feedback::dialog::card_style);
@@ -968,6 +1015,231 @@ pub fn todo_detail_card<'a>(
         .align_x(iced_widget::core::alignment::Horizontal::Center)
         .align_y(iced_widget::core::alignment::Vertical::Center)
         .into()
+}
+
+type DetailElement<'a> = Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>;
+
+/// 有展开的菜单时,在卡片内容上叠一层:整层透明、点一下收起菜单,上面放菜单本身。
+fn with_menu_layer<'a>(
+    base: DetailElement<'a>,
+    overlay: Option<DetailElement<'a>>,
+) -> DetailElement<'a> {
+    match overlay {
+        Some(layer) => iced_widget::Stack::with_children([base, layer])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+        None => base,
+    }
+}
+
+/// 详情弹窗里的分类 / 状态 / 日历菜单(没有展开的菜单时返回 `None`)。
+fn detail_menu_overlay<'a>(
+    todo: &'a WorkspaceState,
+    item: &'a dozer_model::TodoInfo,
+    locale: &str,
+    flat: impl Fn(&iced_widget::Theme, button::Status) -> button::Style + Copy + 'a,
+) -> Option<DetailElement<'a>> {
+    use iced_widget::core::alignment::{Horizontal, Vertical};
+    let menu = todo.detail_menu?;
+    let colors = byteui::theme::color::current();
+    let body = byteui::theme::font::body();
+    let entry = move |label: String, color: Color, msg: Message| -> DetailElement<'a> {
+        button(text(label).size(body).color(color))
+            .on_press(msg)
+            .width(Length::Fill)
+            .padding([6, 12])
+            .style(flat)
+            .into()
+    };
+
+    let (content, vertical, right_pad): (DetailElement<'a>, Vertical, f32) = match menu {
+        DetailMenu::Status => {
+            let current = state_of_item(item);
+            let mut col = column![].spacing(2).width(Length::Fixed(150.0));
+            for (state, key, fallback) in [
+                (TodoState::Pending, "status.pending", "Pending"),
+                (TodoState::Suspended, "status.suspended", "Suspended"),
+                (TodoState::Done, "status.done", "Done"),
+            ] {
+                let color = if current == state {
+                    colors.gold
+                } else {
+                    colors.cream
+                };
+                col = col.push(entry(
+                    crate::i18n::t(key, fallback, locale),
+                    color,
+                    Message::DetailSetStatus(state),
+                ));
+            }
+            (col.into(), Vertical::Bottom, 48.0)
+        }
+        DetailMenu::Category => {
+            let mut col = column![].spacing(2).width(Length::Fixed(200.0));
+            let uncategorized = item.category_id.is_none();
+            col = col.push(entry(
+                crate::i18n::t("category.uncategorized", "Uncategorized", locale),
+                if uncategorized {
+                    colors.gold
+                } else {
+                    colors.cream
+                },
+                Message::DetailSetCategory(None),
+            ));
+            for (depth, category) in category_rows(todo.categories()) {
+                let label = format!("{}{}", "    ".repeat(depth), category.name);
+                let current = item.category_id == Some(category.id);
+                col = col.push(entry(
+                    label,
+                    if current { colors.gold } else { colors.cream },
+                    Message::DetailSetCategory(Some(category.id)),
+                ));
+            }
+            let scroll = iced_widget::Scrollable::new(col)
+                .height(Length::Shrink)
+                .direction(iced_widget::scrollable::Direction::Vertical(
+                    byteui::interaction::scrollbar::scrollbar(),
+                ))
+                .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
+            (
+                container(scroll).max_height(260.0).into(),
+                Vertical::Bottom,
+                110.0,
+            )
+        }
+        DetailMenu::Calendar => {
+            let (year, month) = todo.detail_cal;
+            let selected = item
+                .plan_date
+                .as_deref()
+                .and_then(parse_month_day)
+                .filter(|(m, _)| *m == month);
+            let nav = |label: &'static str, delta: i32| {
+                button(text(label).size(body).color(colors.cream))
+                    .on_press(Message::DetailCalShift(delta))
+                    .padding([2, 10])
+                    .style(flat)
+            };
+            let mut grid = column![
+                row![
+                    nav("‹", -1),
+                    text(format!("{year:04}-{month:02}"))
+                        .size(body)
+                        .color(colors.cream)
+                        .width(Length::Fill)
+                        .align_x(Horizontal::Center),
+                    nav("›", 1),
+                ]
+                .align_y(iced_widget::core::Alignment::Center),
+                row((0..7).map(|w| {
+                    text(crate::i18n::t(&format!("weekday.{w}"), "", locale))
+                        .size(byteui::theme::font::caption())
+                        .color(colors.dim)
+                        .width(Length::Fill)
+                        .align_x(Horizontal::Center)
+                        .into()
+                })),
+            ]
+            .spacing(6);
+            let lead = first_weekday_of(year, month);
+            let days = days_in_month(year, month);
+            let mut day = 1u32;
+            for week in 0..6u32 {
+                if day > days {
+                    break;
+                }
+                let cells = (0..7u32).map(|w| -> DetailElement<'a> {
+                    let slot = week * 7 + w;
+                    if slot < lead || day > days {
+                        return iced_widget::Space::new().width(Length::Fill).into();
+                    }
+                    let d = day;
+                    day += 1;
+                    let is_selected = selected.is_some_and(|(_, sd)| sd == d);
+                    button(
+                        text(d.to_string())
+                            .size(body)
+                            .color(if is_selected {
+                                colors.gold
+                            } else {
+                                colors.cream
+                            })
+                            .width(Length::Fill)
+                            .align_x(Horizontal::Center),
+                    )
+                    .on_press(Message::DetailSetDate(format!("{month:02}-{d:02}")))
+                    .width(Length::Fill)
+                    .padding([4, 0])
+                    .style(flat)
+                    .into()
+                });
+                grid = grid.push(row(cells).spacing(2));
+            }
+            (
+                container(grid).width(Length::Fixed(260.0)).into(),
+                Vertical::Top,
+                40.0,
+            )
+        }
+    };
+
+    let dismiss = iced_widget::MouseArea::new(
+        iced_widget::Space::new()
+            .width(Length::Fill)
+            .height(Length::Fill),
+    )
+    .on_press(Message::DetailMenuClose);
+    let panel = container(content)
+        .padding(6)
+        .style(byteui::feedback::dialog::card_style);
+    let positioned = container(panel)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .align_x(Horizontal::Right)
+        .align_y(vertical)
+        .padding(Padding {
+            top: 52.0,
+            right: right_pad,
+            bottom: 52.0,
+            left: 0.0,
+        });
+    Some(
+        iced_widget::Stack::with_children([dismiss.into(), positioned.into()])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+    )
+}
+
+/// 分类按树先序展开成 (缩进层级, 分类)。
+fn category_rows(
+    categories: &[dozer_model::CategoryInfo],
+) -> Vec<(usize, &dozer_model::CategoryInfo)> {
+    fn walk<'c>(
+        all: &'c [dozer_model::CategoryInfo],
+        parent: Option<i64>,
+        depth: usize,
+        out: &mut Vec<(usize, &'c dozer_model::CategoryInfo)>,
+    ) {
+        let mut children: Vec<&dozer_model::CategoryInfo> =
+            all.iter().filter(|c| c.parent_id == parent).collect();
+        children.sort_by_key(|c| c.rank);
+        for child in children {
+            out.push((depth, child));
+            if depth < 8 {
+                walk(all, Some(child.id), depth + 1, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(categories, None, 0, &mut out);
+    out
+}
+
+/// 弹窗里高亮“当前状态”用:已完成 / 搁置 / 其余算待办(进行中只是待办的派生展示)。
+fn state_of_item(item: &dozer_model::TodoInfo) -> TodoState {
+    todo_display_state(item, false)
 }
 
 #[cfg(test)]

@@ -152,6 +152,19 @@ mod tests {
     }
 
     #[test]
+    fn calendar_math_matches_known_dates() {
+        // 2026-12-01 是周二;2024 年 2 月有 29 天;2026-01-01 是周四。
+        assert_eq!(first_weekday_of(2026, 12), 2);
+        assert_eq!(first_weekday_of(2026, 1), 4);
+        assert_eq!(days_in_month(2024, 2), 29);
+        assert_eq!(days_in_month(2026, 2), 28);
+        assert_eq!(days_in_month(2026, 12), 31);
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+        let (y, m, d) = civil_from_days(days_from_civil(2026, 12, 21));
+        assert_eq!((y, m, d), (2026, 12, 21));
+    }
+
+    #[test]
     fn format_date_from_ms_includes_the_year() {
         assert_eq!(format_todo_date(0), "1970-01-01");
         assert_eq!(format_todo_date(1_766_275_200_000), "2025-12-21");

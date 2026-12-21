@@ -27,6 +27,27 @@ pub fn format_todo_month_day(ms: u64) -> String {
     format!("{m:02}-{d:02}")
 }
 
+/// 公历 (年, 月, 日) → 自 1970-01-01 的天数(`civil_from_days` 的逆运算)。
+pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+/// 某月第一天是星期几(0 = 周日)。
+pub fn first_weekday_of(y: i32, m: u32) -> u32 {
+    (days_from_civil(y as i64, m, 1) + 4).rem_euclid(7) as u32
+}
+
+pub fn days_in_month(y: i32, m: u32) -> u32 {
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    (days_from_civil(ny as i64, nm, 1) - days_from_civil(y as i64, m, 1)) as u32
+}
+
 /// 毫秒时间戳 → "YYYY-MM-DD"(详情弹窗的创建日期)。
 pub fn format_todo_date(ms: u64) -> String {
     let days = (ms / 1000 / 86400) as i64;
@@ -164,6 +185,31 @@ pub fn update(
         }
         msg = *inner;
     }
+    // 详情弹窗里的菜单:选中项先收起菜单,再换成卡片上同一条写入消息往下走。
+    let msg = match msg {
+        Message::DetailSetStatus(target) => {
+            ws_state.detail_menu = None;
+            match ws_state.detail_open {
+                Some(idx) => Message::StatusPick(idx, target),
+                None => return,
+            }
+        }
+        Message::DetailSetCategory(category_id) => {
+            ws_state.detail_menu = None;
+            match ws_state.detail_open.and_then(|i| ws_state.items.get(i)) {
+                Some(item) => Message::SetCategory(item.id, category_id),
+                None => return,
+            }
+        }
+        Message::DetailSetDate(day) => {
+            ws_state.detail_menu = None;
+            match ws_state.detail_open {
+                Some(idx) => Message::CalendarPick(idx, day),
+                None => return,
+            }
+        }
+        other => other,
+    };
     if matches!(
         &msg,
         Message::CategoryDragRelease(_)
@@ -205,7 +251,27 @@ pub fn update(
         Message::TextInputMenuOpen(_) => {}
         // `ToggleListCollapse` 由内核拦截映射为列表列收起/展开,不进这里。
         Message::ToggleListCollapse => {}
-        Message::Loaded(todos) => ws_state.items = todos,
+        Message::Loaded(todos) => {
+            // 详情弹窗按下标指着某个任务:列表重载(改状态会重排)后按 id 找回,
+            // 任务没了就关弹窗,正文变了就重新解析。
+            let open = ws_state
+                .detail_open
+                .and_then(|i| ws_state.items.get(i))
+                .map(|item| (item.id, item.text.clone()));
+            ws_state.items = todos;
+            if let Some((id, old_text)) = open {
+                match ws_state.items.iter().position(|i| i.id == id) {
+                    Some(pos) => {
+                        ws_state.detail_open = Some(pos);
+                        if ws_state.items[pos].text != old_text {
+                            ws_state.detail_markdown =
+                                iced_widget::markdown::parse(&ws_state.items[pos].text).collect();
+                        }
+                    }
+                    None => ws_state.close_detail(),
+                }
+            }
+        }
         Message::Mutated(res) => {
             // 失败时列表随后会按磁盘状态刷新回旧样子,用户会以为没生效——Toast 说明。
             if let Err(e) = &res {
@@ -375,6 +441,33 @@ pub fn update(
         }
         Message::DetailClose => ws_state.close_detail(),
         Message::DetailLinkClicked(_) => {}
+        Message::DetailMenuClose => ws_state.detail_menu = None,
+        Message::DetailMenuToggle(menu) => {
+            if ws_state.detail_menu == Some(menu) {
+                ws_state.detail_menu = None;
+            } else {
+                if menu == DetailMenu::Calendar {
+                    let (this_year, this_month, _) = today_ymd();
+                    let month = ws_state
+                        .detail_open
+                        .and_then(|i| ws_state.items.get(i))
+                        .and_then(|item| item.plan_date.as_deref())
+                        .and_then(parse_month_day)
+                        .map(|(m, _)| m)
+                        .unwrap_or(this_month);
+                    ws_state.detail_cal = (this_year, month);
+                }
+                ws_state.detail_menu = Some(menu);
+            }
+        }
+        Message::DetailCalShift(delta) => {
+            let (y, m) = ws_state.detail_cal;
+            let index = y * 12 + (m as i32 - 1) + delta;
+            ws_state.detail_cal = (index.div_euclid(12), index.rem_euclid(12) as u32 + 1);
+        }
+        // 已在上面被换成 StatusPick / SetCategory / CalendarPick。
+        Message::DetailSetStatus(_) | Message::DetailSetCategory(_) | Message::DetailSetDate(_) => {
+        }
         // 内核拦截(`App::todo_send_to_agent`),走到这里说明没人接,忽略。
         Message::DetailSendToAgent(_) => {}
         Message::DetailReplyInput(text) => ws_state.detail_reply_draft = text,

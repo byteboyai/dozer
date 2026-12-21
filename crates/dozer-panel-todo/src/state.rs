@@ -19,6 +19,14 @@ use super::*;
 pub const ADD_INPUT_MIN_HEIGHT: f32 = 72.0;
 pub const ADD_INPUT_MAX_HEIGHT: f32 = 400.0;
 
+/// 详情弹窗里当前展开的菜单(同时只有一个)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailMenu {
+    Category,
+    Status,
+    Calendar,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TodoState {
     Pending,
@@ -157,6 +165,10 @@ pub struct WorkspaceState {
     /// 详情弹窗展开态(卡片下标),`None` = 未展开。跟 `dispatch_open`/
     /// `calendar_open` 同一种"同时只能有一个"模型。
     pub detail_open: Option<usize>,
+    /// 详情弹窗里展开的菜单(分类 / 状态 / 日历),关闭弹窗时清空。
+    pub detail_menu: Option<DetailMenu>,
+    /// 详情弹窗日历当前显示的 (年, 月)。
+    pub detail_cal: (i32, u32),
     /// 详情弹窗里任务全文的 Markdown 解析结果(打开时解析一次,关闭时清空)。
     pub detail_markdown: Vec<iced_widget::markdown::Item>,
     /// 详情弹窗拉到的回合列表(`GetTodoDetail` 应答),弹窗关闭时清空。
@@ -484,6 +496,7 @@ impl WorkspaceState {
         self.detail_execution = None;
         self.detail_execution_error = None;
         self.detail_open = None;
+        self.detail_menu = None;
         self.detail_markdown.clear();
         self.detail_turns.clear();
         self.detail_reply_draft.clear();
@@ -546,6 +559,15 @@ pub enum Message {
     /// 详情弹窗里的“发送给 Agent”(带任务 id):内核拦截,转发到
     /// `App::todo_send_to_agent`,发完关闭弹窗。
     DetailSendToAgent(i64),
+    /// 详情弹窗底部/顶部的菜单按钮:展开,再点一次收起。
+    DetailMenuToggle(DetailMenu),
+    DetailMenuClose,
+    /// 日历翻月(±1)。
+    DetailCalShift(i32),
+    /// 从详情弹窗里改状态 / 分类 / 计划日期(`MM-DD`):收起菜单并转成卡片上同样的写入。
+    DetailSetStatus(TodoState),
+    DetailSetCategory(Option<i64>),
+    DetailSetDate(String),
     /// 详情弹窗回复框草稿变化(`text_input::on_input`,给全量当前字符串)。
     DetailReplyInput(String),
     /// 点"处理"按钮:内核拦截,转发到 `App::todo_detail_process`(乐观插入
