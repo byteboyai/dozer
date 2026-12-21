@@ -42,6 +42,13 @@ export function App({ payload }: { payload: ViewPayload }) {
     if (scrollToTop && scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [scrollToTop, payload.scroll_nonce]);
 
+  // 宿主在原生区域被点击、或窗口失焦时发来:网页自己看不到这些点击,弹层要靠它收起。
+  useEffect(() => {
+    const dismiss = () => setPopover(null);
+    window.addEventListener('dozer-dismiss', dismiss);
+    return () => window.removeEventListener('dozer-dismiss', dismiss);
+  }, []);
+
   // 切换项目:收起弹层、取消编辑与拖拽(各项目的草稿与搜索由 UiStore 保留)。
   useEffect(() => {
     setPopover(null);

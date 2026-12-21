@@ -435,6 +435,7 @@ impl Runner {
             files_dragging,
             left_mouse_down,
             focus,
+            webviews,
             ..
         } = self
         else {
@@ -461,6 +462,21 @@ impl Runner {
         } = event
         {
             *left_mouse_down = *state == ElementState::Pressed;
+        }
+
+        // 点在原生区域(webview 自己的点击到不了这里)或窗口失焦:通知 Todo 网页
+        // 收起它的弹层(状态/分类菜单、日历)——网页看不到这些点击。
+        if matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } | WindowEvent::Focused(false)
+        ) && let Some(entry) = webviews.get(&crate::app::TODO_CONTENT_ID_OFFSET)
+        {
+            let _ = entry
+                .view
+                .evaluate_script("window.dispatchEvent(new Event('dozer-dismiss'))");
         }
 
         // 光标位置跟踪 + 点击焦点路由（验收反馈 2/失焦回正常态）:
