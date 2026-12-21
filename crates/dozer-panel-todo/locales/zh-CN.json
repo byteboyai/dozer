@@ -38,7 +38,7 @@
   "add.submit": "添加",
   "card.detail": "详情",
   "card.send_to_agent": "发送给 Agent",
-  "send.reference": "请处理 Dozer 待办 id={id}(用 dozer MCP 的 list_todos 读取内容)。",
+  "send.reference": "以dozer todo 任务#{id}为上下文(通过dozer mcp获取)。",
   "send.no_terminal": "没有可见的 Agent 终端,任务未发送",
   "card.toggle_done": "切换完成",
   "card.text_placeholder": "任务内容…",

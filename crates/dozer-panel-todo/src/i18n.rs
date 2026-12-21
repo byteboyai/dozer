@@ -46,11 +46,11 @@ pub fn t_args(key: &str, fallback: &str, locale: &str, args: &[(&str, &str)]) ->
     resolver().resolve(&text, locale).text
 }
 
-/// “发送给 Agent”粘进终端输入框的那句话:只带任务 id,正文由 agent 经 MCP 读取。
+/// “发送给 Agent”粘进终端输入框的那句话:只带任务 id 作为上下文引用,正文由 agent 经 dozer MCP 读取。
 pub fn agent_reference_text(id: i64, locale: &str) -> String {
     t_args(
         "send.reference",
-        "Please handle Dozer todo id={id} (read it with the list_todos tool of the dozer MCP).",
+        "Use Dozer todo task #{id} as context (fetch it via the dozer MCP).",
         locale,
         &[("id", &id.to_string())],
     )
