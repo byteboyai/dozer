@@ -10,14 +10,12 @@ import { cardPreview } from '../preview.ts';
 
 export interface CardProps {
   item: Card;
-  number: number;
   selected: boolean;
   draggable: boolean;
   dragging: boolean;
   editing: boolean;
   onToggle(): void;
   onSelect(): void;
-  onBeginEdit(): void;
   onCommitEdit(text: string): void;
   onCancelEdit(): void;
   onOpenCategory(anchor: DOMRect): void;
@@ -67,10 +65,7 @@ export function TodoCard(p: CardProps) {
       }}
     >
       <div class="card-top">
-        <span class="card-number">{formatNumber(p.number)}</span>
-        <button type="button" class="chip" onClick={(e) => p.onOpenCategory(rectOf(e))}>
-          {item.category_name ?? t('category.uncategorized', 'Uncategorized')}
-        </button>
+        <span class="card-number">{formatNumber(p.item.id)}</span>
         <span class="spacer" />
         <button type="button" class="date-badge" onClick={(e) => p.onOpenCalendar(rectOf(e))}>
           <span aria-hidden="true">▦</span>
@@ -107,12 +102,30 @@ export function TodoCard(p: CardProps) {
             onBlur={(e) => p.onCommitEdit((e.currentTarget as HTMLTextAreaElement).value)}
           />
         ) : (
-          <div class="card-text" onClick={() => p.onBeginEdit()}>
+          <div class="card-text">
             {cardPreview(item.text)}
           </div>
         )}
       </div>
       <div class="card-bottom">
+        <button
+          type="button"
+          class="detail-btn"
+          title={t('card.detail', 'Details')}
+          aria-label={t('card.detail', 'Details')}
+          onClick={() => p.onOpenDetail()}
+        >
+          ···
+        </button>
+        {done ? null : (
+          <button type="button" class="send-btn" onClick={() => p.onSendToAgent()}>
+            {t('card.send_to_agent', 'Send to Agent')}
+          </button>
+        )}
+        <span class="spacer" />
+        <button type="button" class="chip" onClick={(e) => p.onOpenCategory(rectOf(e))}>
+          {item.category_name ?? t('category.uncategorized', 'Uncategorized')}
+        </button>
         <button
           type="button"
           class="status-btn"
@@ -122,14 +135,6 @@ export function TodoCard(p: CardProps) {
           <span>{statusLabel(item.state)}</span>
           <span class="chevron" aria-hidden="true">▾</span>
         </button>
-        <button type="button" class="detail-btn" onClick={() => p.onOpenDetail()}>
-          {t('card.detail', 'Details')}
-        </button>
-        {done ? null : (
-          <button type="button" class="send-btn" onClick={() => p.onSendToAgent()}>
-            {t('card.send_to_agent', 'Send to Agent')}
-          </button>
-        )}
       </div>
     </div>
   );

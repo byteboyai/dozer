@@ -20,6 +20,7 @@
   "detail.ai": "AI",
   "detail.reply_placeholder": "回复...",
   "detail.processing": "处理中…",
+  "detail.close": "关闭",
   "detail.submit": "处理",
   "error.action_failed": "Todo 操作失败:{e}",
   "error.tasks_load_failed": "任务加载失败: {message}",

@@ -3,7 +3,7 @@ import type { ViewPayload, StatusFilter, SetStatusTarget, TodoCard as CardData }
 import { send } from '../ipc.ts';
 import { UiStore } from '../uiStore.ts';
 import { visibleItems } from '../filter.ts';
-import { splitSegments, displayNumbers } from '../segments.ts';
+import { splitSegments } from '../segments.ts';
 import { afterIdForSlot, isNoopMove, moveToSlot, reconcilePendingOrder, slotFromY } from '../reorder.ts';
 import { decideAdd, decideEdit } from '../limits.ts';
 import { Toolbar } from './Toolbar.tsx';
@@ -55,7 +55,6 @@ export function App({ payload }: { payload: ViewPayload }) {
     [payload.items, ui.search, ui.status],
   );
   const segs = splitSegments(visible);
-  const numbers = displayNumbers(segs);
 
   // 拖动期间的预览顺序(只在进行中段)
   const activeIds = segs.active.map((i) => i.id);
@@ -144,7 +143,6 @@ export function App({ payload }: { payload: ViewPayload }) {
     <TodoCard
       key={it.id}
       item={it}
-      number={numbers.get(it.id) ?? 0}
       selected={ui.selectedId === it.id}
       draggable={draggable}
       dragging={!!drag && drag.active && drag.id === it.id}
@@ -153,10 +151,6 @@ export function App({ payload }: { payload: ViewPayload }) {
       onSelect={() => {
         ui.selectedId = it.id;
         rerender();
-      }}
-      onBeginEdit={() => {
-        setPopover(null);
-        setEditingId(it.id);
       }}
       onCommitEdit={(text) => {
         const d = decideEdit(text, it.text);

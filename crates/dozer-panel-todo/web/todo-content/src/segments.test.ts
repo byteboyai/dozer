@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { splitSegments, displayNumbers, formatNumber } from './segments.ts';
+import { splitSegments, formatNumber } from './segments.ts';
 import type { TodoCard } from './types.ts';
 
 const c = (id: number, segment: TodoCard['segment']): TodoCard => ({
@@ -14,15 +14,6 @@ test('splitSegments groups by segment and keeps relative order', () => {
   assert.deepEqual(s.active.map((i) => i.id), [2, 4]);
   assert.deepEqual(s.paused.map((i) => i.id), [3]);
   assert.deepEqual(s.done.map((i) => i.id), [1, 5]);
-});
-
-test('numbers run continuously active -> paused -> done, 1-based', () => {
-  const s = splitSegments([c(1, 'done'), c(2, 'active'), c(3, 'paused'), c(4, 'active')]);
-  const n = displayNumbers(s);
-  assert.equal(n.get(2), 1);
-  assert.equal(n.get(4), 2);
-  assert.equal(n.get(3), 3);
-  assert.equal(n.get(1), 4);
 });
 
 test('formatNumber pads to three digits', () => {

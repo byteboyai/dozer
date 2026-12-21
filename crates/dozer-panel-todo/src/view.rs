@@ -700,18 +700,38 @@ pub fn todo_detail_card<'a>(
     let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
         iced_widget::markdown::view(todo.detail_markdown(), md_settings)
             .map(Message::DetailLinkClicked);
-    let content_scroll = iced_widget::Scrollable::new(container(content).padding([0, 8]))
-        .width(Length::Fill)
-        .height(Length::Fixed(360.0))
-        .direction(iced_widget::scrollable::Direction::Vertical(
-            byteui::interaction::scrollbar::scrollbar(),
-        ))
-        .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
+    let content_scroll = iced_widget::Scrollable::new(
+        container(content)
+            .padding([0, 8])
+            .width(Length::Fill)
+            .style(move |_t| iced_widget::container::Style {
+                text_color: Some(colors.cream),
+                ..Default::default()
+            }),
+    )
+    .width(Length::Fill)
+    .height(Length::Fixed(360.0))
+    .direction(iced_widget::scrollable::Direction::Vertical(
+        byteui::interaction::scrollbar::scrollbar(),
+    ))
+    .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
 
+    let close_row = row![
+        iced_widget::Space::new().width(Length::Fill),
+        button(text(crate::i18n::t("detail.close", "Close", locale)))
+            .on_press(Message::DetailClose)
+            .padding([4, 12])
+            .style(byteui::feedback::dialog::action_button_style(colors.cream)),
+    ];
     let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
     if !has_conversation {
-        let card = container(column![content_scroll].padding(16).width(Length::Fill))
-            .style(byteui::feedback::dialog::card_style);
+        let card = container(
+            column![close_row, content_scroll]
+                .spacing(12)
+                .padding(16)
+                .width(Length::Fill),
+        )
+        .style(byteui::feedback::dialog::card_style);
         return container(card)
             .width(Length::Fill)
             .height(Length::Fill)
@@ -812,6 +832,7 @@ pub fn todo_detail_card<'a>(
         String::new()
     };
     let card = column![
+        close_row,
         content_scroll,
         header,
         text(status).size(byteui::theme::font::caption()),
