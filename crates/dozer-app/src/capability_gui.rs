@@ -236,10 +236,29 @@ pub(crate) enum ResolutionStep {
     Report(CapabilityResult),
 }
 
+/// Whether `request_id` belongs to the debug-only demo approvals
+/// (`DOZER_APPROVAL_DEMO=1`, see `App::enqueue_demo_approvals`). Always false
+/// in release builds, so a real daemon request can never be mistaken for a
+/// demo one there; in debug builds a daemon request that happens to start
+/// with `demo-` is treated as a demo (nothing runs, nothing is reported).
+pub(crate) fn is_demo_request(request_id: &str) -> bool {
+    cfg!(debug_assertions) && request_id.starts_with("demo-")
+}
+
 /// The ordered steps for a resolved approval: the remember offer (only when
 /// the user chose approve-and-remember) goes before the request executes.
 pub(crate) fn resolution_steps(resolved: Resolved) -> Vec<ResolutionStep> {
     let Resolved { pending, outcome } = resolved;
+    if is_demo_request(&pending.request.request_id) {
+        // No real request stands behind a demo: keep the "remember" dispatch
+        // (so that button can be exercised) but never execute or report.
+        return match (outcome, pending.ask.remember) {
+            (ApprovalOutcome::Approved { remember: true }, Some(offer)) => {
+                vec![ResolutionStep::Dispatch(offer.on_remember)]
+            }
+            _ => Vec::new(),
+        };
+    }
     match next_step(&pending.request.request_id, &outcome) {
         Next::Execute => {
             let mut steps = Vec::new();
@@ -285,6 +304,8 @@ impl App {
         project_id: i64,
         requests: Vec<CapabilityRequest>,
     ) {
+        #[cfg(debug_assertions)]
+        self.enqueue_demo_approvals(project_id);
         let io = self.shell_io();
         let mut browser_requests = Vec::new();
         for request in requests {
@@ -851,6 +872,55 @@ mod tests {
             pending: pending(remember),
             outcome,
         })
+    }
+
+    fn demo_steps(
+        remember: Option<crate::approval::RememberOffer>,
+        outcome: ApprovalOutcome,
+    ) -> Vec<ResolutionStep> {
+        let mut pending = pending(remember);
+        pending.request.request_id = "demo-1".into();
+        resolution_steps(Resolved { pending, outcome })
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn is_demo_request_matches_only_the_demo_prefix() {
+        assert!(is_demo_request("demo-1"));
+        assert!(!is_demo_request("r1"));
+        assert!(!is_demo_request("a-demo-1"));
+        assert!(!is_demo_request(""));
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn demo_requests_are_never_reported_to_the_daemon() {
+        for outcome in [
+            ApprovalOutcome::Denied,
+            ApprovalOutcome::TimedOut,
+            ApprovalOutcome::Cancelled,
+            ApprovalOutcome::Approved { remember: false },
+            ApprovalOutcome::Approved { remember: true },
+        ] {
+            let steps = demo_steps(None, outcome);
+            assert!(
+                steps.is_empty(),
+                "a demo must neither execute nor report: {outcome:?}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_demo_remember_offer_is_still_dispatched_but_nothing_runs() {
+        let steps = demo_steps(Some(offer()), ApprovalOutcome::Approved { remember: true });
+        assert_eq!(steps.len(), 1);
+        assert!(matches!(
+            steps[0],
+            ResolutionStep::Dispatch(Message::ZoomIn)
+        ));
+        let once = demo_steps(Some(offer()), ApprovalOutcome::Approved { remember: false });
+        assert!(once.is_empty());
     }
 
     #[test]

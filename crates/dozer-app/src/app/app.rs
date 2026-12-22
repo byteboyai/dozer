@@ -3031,6 +3031,79 @@ impl App {
         self.approvals.next_wake(std::time::Instant::now())
     }
 
+    /// 仅 debug 构建:`DOZER_APPROVAL_DEMO=1` 时,在第一次拿到项目的能力轮询时
+    /// 入队两条 `demo-` 审批(一条普通、一条带 ESC/换行/超长行/RTL 覆盖符),
+    /// 走真实 `ApprovalQueue::enqueue`,供人工查看确认框。只入队一次。
+    #[cfg(debug_assertions)]
+    pub(crate) fn enqueue_demo_approvals(&mut self, project_id: i64) {
+        use crate::approval::{ApprovalAsk, ApprovalSummary, RememberOffer};
+        use dozer_core::protocol::{CapabilityConcurrency, CapabilityRequest};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static DONE: AtomicBool = AtomicBool::new(false);
+        if std::env::var("DOZER_APPROVAL_DEMO").as_deref() != Ok("1")
+            || DONE.swap(true, Ordering::SeqCst)
+        {
+            return;
+        }
+        let request = |id: &str| CapabilityRequest {
+            request_id: id.into(),
+            project_id,
+            capability: "demo_approval".into(),
+            args: serde_json::json!({}),
+            deadline_ms: u64::MAX,
+            concurrency: CapabilityConcurrency::Parallel,
+            mutating: false,
+            actor: None,
+        };
+        let nasty = "evil\u{1b}[31mred\nsecond line\u{202e}gnp.exe";
+        let long_line = "x".repeat(600);
+        let asks = [
+            (
+                "demo-1",
+                ApprovalAsk {
+                    panel: "ssh",
+                    summary: ApprovalSummary {
+                        title: "Run a command on demo-host".into(),
+                        fields: vec![
+                            ("Host".into(), "demo-host".into()),
+                            ("Command".into(), "ls -la /var/log".into()),
+                        ],
+                        detail: None,
+                    },
+                    remember: Some(RememberOffer {
+                        label: "Approve and remember demo-host".into(),
+                        on_remember: Message::Noop,
+                    }),
+                },
+            ),
+            (
+                "demo-2",
+                ApprovalAsk {
+                    panel: "ssh",
+                    summary: ApprovalSummary {
+                        title: format!("Hostile characters {nasty}"),
+                        fields: vec![("Command".into(), format!("echo {nasty}"))],
+                        detail: Some(format!("{nasty}\n{long_line}\n{nasty}")),
+                    },
+                    remember: None,
+                },
+            ),
+        ];
+        let now = std::time::Instant::now();
+        for (id, ask) in asks {
+            let queued = self
+                .approvals
+                .enqueue(now, project_id, request(id), ask)
+                .is_some();
+            dozer_core::log_info!(
+                crate::capability_gui::APPROVAL_LOG,
+                id,
+                queued,
+                "入队演示审批"
+            );
+        }
+    }
+
     /// 处理审批队列的时间:到期项按超时/取消处理;到了对账时间的项向 daemon
     /// 查一次请求是否还在等,已作废的发 `ApprovalGone` 撤掉。返回是否有项到期。
     pub fn advance_approvals(&mut self) -> bool {
@@ -3046,6 +3119,10 @@ impl App {
         if !due.is_empty() {
             let io = self.shell_io();
             for (id, project_id, request_id) in due {
+                // 演示请求在 daemon 里不存在,对账会把它们当作废请求撤掉。
+                if crate::capability_gui::is_demo_request(&request_id) {
+                    continue;
+                }
                 let client = io.client.clone();
                 let proxy = io.proxy.clone();
                 io.handle.spawn(async move {
