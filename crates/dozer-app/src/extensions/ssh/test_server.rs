@@ -174,6 +174,12 @@ impl server::Handler for Connection {
                 session.data(channel, &[0x66u8, 0x6f, 0xff, 0xfe, 0x6f][..])?;
                 finish(session, channel, 0)
             }
+            // 输出后直接关闭,不上报任何退出状态(有的服务器就是这样)。
+            b"nostatus" => {
+                session.data(channel, &b"quiet\n"[..])?;
+                session.eof(channel)?;
+                session.close(channel)
+            }
             b"killed" => {
                 session.exit_signal_request(channel, Sig::KILL, false, "", "")?;
                 session.eof(channel)?;

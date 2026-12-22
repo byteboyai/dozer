@@ -114,6 +114,23 @@ pub(crate) struct ExecOutcome {
     pub(crate) duration_ms: u64,
 }
 
+/// 把收到的退出信息归一成 agent 看到的组合:`exit_code` 与 `signal` 至多一个有值,
+/// 两个都是 `None` 表示"不知道"(超时、或服务器没有上报状态就关了 channel)。
+/// 超时时两者都丢掉:那是我们自己关的 channel,此后收到的任何状态都不是命令的结果。
+fn settle_status(
+    exit_code: Option<u32>,
+    signal: Option<String>,
+    timed_out: bool,
+) -> (Option<u32>, Option<String>) {
+    if timed_out {
+        return (None, None);
+    }
+    match signal {
+        Some(signal) => (None, Some(signal)),
+        None => (exit_code, None),
+    }
+}
+
 /// 在已连接的会话上执行一条命令:不申请 PTY,stdin 立即 EOF。
 ///
 /// `timeout_secs` 覆盖开 channel 到命令结束的全过程;到期只关闭 channel(连接留给
@@ -179,8 +196,9 @@ pub(crate) async fn run_exec<H: russh::client::Handler>(
     }
 
     let (stdout, stderr) = (stdout.finish(), stderr.finish());
+    let (exit_code, signal) = settle_status(exit_code, signal, timed_out);
     Ok(ExecOutcome {
-        exit_code: if timed_out { None } else { exit_code },
+        exit_code,
         signal,
         truncated: stdout.truncated || stderr.truncated,
         stdout: stdout.text,
@@ -367,6 +385,33 @@ mod tests {
         let out = run_exec(&handle, "killed", 5).await.unwrap();
         assert_eq!(out.signal.as_deref(), Some("KILL"));
         assert_eq!(out.exit_code, None);
+    }
+
+    #[test]
+    fn settle_status_never_reports_a_code_and_a_signal_together() {
+        let sig = || Some("KILL".to_string());
+        assert_eq!(settle_status(Some(0), None, false), (Some(0), None));
+        assert_eq!(settle_status(None, sig(), false), (None, sig()));
+        // 同时收到两种:信号说明命令不是正常退出,退出码不可信。
+        assert_eq!(settle_status(Some(0), sig(), false), (None, sig()));
+        assert_eq!(settle_status(None, None, false), (None, None));
+    }
+
+    #[test]
+    fn settle_status_drops_everything_after_a_timeout() {
+        let sig = || Some("TERM".to_string());
+        assert_eq!(settle_status(Some(0), sig(), true), (None, None));
+        assert_eq!(settle_status(Some(7), None, true), (None, None));
+        assert_eq!(settle_status(None, sig(), true), (None, None));
+    }
+
+    #[tokio::test]
+    async fn run_exec_with_a_close_but_no_status_reports_unknown_not_success() {
+        let (_port, handle) = start_and_connect().await;
+        let out = run_exec(&handle, "nostatus", 5).await.unwrap();
+        assert_eq!(out.stdout, "quiet\n");
+        assert_eq!((out.exit_code, out.signal.clone()), (None, None));
+        assert!(!out.timed_out);
     }
 
     #[tokio::test]
