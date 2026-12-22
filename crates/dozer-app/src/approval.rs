@@ -249,6 +249,13 @@ pub(crate) fn next_step(request_id: &str, outcome: &ApprovalOutcome) -> Next {
     }
 }
 
+/// Single-line variant of [`sanitize_detail`] for titles, field labels and
+/// values, agent names and button labels: newlines and carriage returns also
+/// become visible placeholders (`\n`, `\r`) so they cannot fake an extra row.
+pub(crate) fn sanitize_line(text: &str) -> String {
+    sanitize_detail(&text.replace('\r', "\\r")).replace('\n', "\\n")
+}
+
 /// Make agent-supplied text safe to show: control characters (other than
 /// newline and tab) and bidi overrides become visible escapes.
 pub(crate) fn sanitize_detail(text: &str) -> String {
@@ -492,6 +499,13 @@ mod tests {
             next_step("r", &ApprovalOutcome::Cancelled),
             Next::Drop
         ));
+    }
+
+    #[test]
+    fn sanitize_line_makes_newlines_visible_and_reuses_the_rules() {
+        assert_eq!(sanitize_line("a\nb\rc"), "a\\nb\\rc");
+        assert_eq!(sanitize_line("x\u{202e}y\u{1b}"), "x\\u{202e}y\\x1b");
+        assert_eq!(sanitize_line("plain"), "plain");
     }
 
     #[test]

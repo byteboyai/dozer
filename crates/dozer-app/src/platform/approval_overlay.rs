@@ -22,14 +22,73 @@ use winit::keyboard::ModifiersState;
 use winit::window::Window;
 
 use crate::app::{App, Message};
-use crate::approval::{ApprovalChoice, ApprovalId, PendingApproval, sanitize_detail};
+use crate::approval::{
+    ApprovalChoice, ApprovalId, PendingApproval, sanitize_detail, sanitize_line,
+};
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_host::{OverlayHost, OverlayParts};
 use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, popup_card_size};
 use byteui::feedback::dialog;
+use std::time::{Duration, Instant};
 
-/// detail 区域高度占窗口逻辑高度的比例。
-const DETAIL_HEIGHT_FRACTION: f32 = 0.4;
+/// 按钮行之上的全部内容(可滚动区域)的高度上限,占窗口逻辑高度的比例;
+/// 剩下的空间留给按钮行与卡片边距,保证按钮永远看得见。
+const CONTENT_HEIGHT_FRACTION: f32 = 0.6;
+
+/// 新请求首次显示后,这段时间内忽略"批准"类点击(拒绝/Esc 不受限),
+/// 防止对上一条的连击或"按下—松开跨越切换"批准一条没读过的请求。
+pub(crate) const APPROVAL_ARM_DELAY: Duration = Duration::from_millis(500);
+
+/// 窗口里显示的还是同一条请求吗(只有 `waiting` 变化时原地更新即可)。
+pub(crate) fn same_request(shown: Option<ApprovalId>, front: ApprovalId) -> bool {
+    shown == Some(front)
+}
+
+/// 新请求出现已满 `APPROVAL_ARM_DELAY`,批准类点击才生效。
+pub(crate) fn approve_armed(shown_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(shown_at) >= APPROVAL_ARM_DELAY
+}
+
+/// 丢掉还没到武装时间的"批准"类决定;拒绝永远放行,其它消息原样放行。
+pub(crate) fn filter_unarmed(messages: Vec<Message>, armed: bool) -> Vec<Message> {
+    messages
+        .into_iter()
+        .filter(|m| {
+            armed
+                || !matches!(
+                    m,
+                    Message::ApprovalDecide(_, ApprovalChoice::Approve)
+                        | Message::ApprovalDecide(_, ApprovalChoice::ApproveAndRemember)
+                )
+        })
+        .collect()
+}
+
+/// 当前显示的是哪条请求、从何时起。`show` 返回 `true` 表示换了请求,
+/// 调用方必须重建控件状态(按下态、滚动位置)。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Shown {
+    id: ApprovalId,
+    since: Instant,
+}
+
+impl Shown {
+    pub(crate) fn new(id: ApprovalId, now: Instant) -> Self {
+        Shown { id, since: now }
+    }
+
+    pub(crate) fn show(&mut self, id: ApprovalId, now: Instant) -> bool {
+        if same_request(Some(self.id), id) {
+            return false;
+        }
+        *self = Shown::new(id, now);
+        true
+    }
+
+    pub(crate) fn armed(&self, now: Instant) -> bool {
+        approve_armed(self.since, now)
+    }
+}
 
 /// 确认框要显示的全部内容(纯数据,可比较、可测试)。
 #[derive(Debug, Clone, PartialEq)]
@@ -56,12 +115,20 @@ pub(crate) fn view_spec(
     let summary = &pending.ask.summary;
     ApprovalViewSpec {
         id: pending.id,
-        title: summary.title.clone(),
-        fields: summary.fields.clone(),
+        title: sanitize_line(&summary.title),
+        fields: summary
+            .fields
+            .iter()
+            .map(|(k, v)| (sanitize_line(k), sanitize_line(v)))
+            .collect(),
         detail: summary.detail.as_deref().map(sanitize_detail),
         waiting: behind,
-        remember_label: pending.ask.remember.as_ref().map(|r| r.label.clone()),
-        agent: pending.request.actor.clone(),
+        remember_label: pending
+            .ask
+            .remember
+            .as_ref()
+            .map(|r| sanitize_line(&r.label)),
+        agent: pending.request.actor.as_deref().map(sanitize_line),
         locale: locale.to_string(),
     }
 }
@@ -113,26 +180,29 @@ fn card_logical_width(window: &Window) -> f32 {
 }
 
 fn detail_max_height(window: &Window) -> f32 {
-    window.inner_size().height as f32 / window.scale_factor() as f32 * DETAIL_HEIGHT_FRACTION
+    window.inner_size().height as f32 / window.scale_factor() as f32 * CONTENT_HEIGHT_FRACTION
 }
 
 type Card<'a> = Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>;
 
-fn approval_card<'a>(spec: &ApprovalViewSpec, detail_max: f32) -> Card<'a> {
+/// 卡片拆成两块:`content`(标题/排队数/发起方/字段/详情,放进同一个限高的
+/// 可滚动区域)与 `buttons`(永远在滚动区之外)。拆成两个独立元素就是为了让
+/// "按钮行不是滚动区的子节点"由构造保证。
+fn approval_parts<'a>(spec: &ApprovalViewSpec, content_max: f32) -> (Card<'a>, Card<'a>) {
     use crate::i18n::host_text_args;
     let colors = byteui::theme::color::current();
     let label = byteui::theme::font::label() as f32;
     let tr = |key: &str, fallback: &str| host_text_args(key, fallback, &spec.locale, &[]);
 
-    let mut title_row = row![
+    let mut content = column![
         text(spec.title.clone())
             .size(byteui::theme::font::subtitle() as f32)
             .color(colors.cream)
     ]
-    .spacing(8)
-    .align_y(iced_widget::core::Alignment::Center);
+    .spacing(10)
+    .width(Length::Fill);
     if spec.waiting > 0 {
-        title_row = title_row.push(iced_widget::space::horizontal()).push(
+        content = content.push(
             text(host_text_args(
                 "approval.waiting",
                 "{n} more waiting",
@@ -143,10 +213,8 @@ fn approval_card<'a>(spec: &ApprovalViewSpec, detail_max: f32) -> Card<'a> {
             .color(colors.dim),
         );
     }
-
-    let mut body = column![title_row].spacing(10);
     if let Some(agent) = &spec.agent {
-        body = body.push(
+        content = content.push(
             text(host_text_args(
                 "approval.from_agent",
                 "From: {agent}",
@@ -158,42 +226,44 @@ fn approval_card<'a>(spec: &ApprovalViewSpec, detail_max: f32) -> Card<'a> {
         );
     }
     for (name, value) in &spec.fields {
-        body = body.push(
+        content = content.push(
             row![
                 text(name.clone())
                     .size(label)
                     .color(colors.dim)
                     .width(Length::Fixed(96.0)),
-                text(value.clone()).size(label).color(colors.cream),
+                text(value.clone())
+                    .size(label)
+                    .color(colors.cream)
+                    .width(Length::Fill),
             ]
             .spacing(8),
         );
     }
     if let Some(detail) = &spec.detail {
-        body = body.push(
+        content = content.push(
             text(tr("approval.detail_title", "Details"))
                 .size(label)
                 .color(colors.dim),
         );
-        body = body.push(
-            container(
-                scrollable(
-                    container(text(detail.clone()).size(label).color(colors.cream)).padding(8),
-                )
-                .width(Length::Fill),
-            )
-            .max_height(detail_max)
-            .width(Length::Fill)
-            .style(move |_t: &iced_widget::Theme| container::Style {
-                border: iced_widget::core::Border {
-                    color: colors.border,
-                    width: 1.0,
-                    radius: 4.0.into(),
-                },
-                ..container::Style::default()
-            }),
+        content = content.push(
+            container(text(detail.clone()).size(label).color(colors.cream))
+                .padding(8)
+                .width(Length::Fill)
+                .style(move |_t: &iced_widget::Theme| container::Style {
+                    border: iced_widget::core::Border {
+                        color: colors.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                    ..container::Style::default()
+                }),
         );
     }
+    let content: Card<'a> = container(scrollable(content).width(Length::Fill))
+        .max_height(content_max)
+        .width(Length::Fill)
+        .into();
 
     let action = |text_label: String, color, msg: Message| {
         button(text(text_label).size(label).color(color))
@@ -215,15 +285,22 @@ fn approval_card<'a>(spec: &ApprovalViewSpec, detail_max: f32) -> Card<'a> {
     ]
     .spacing(8);
     if let Some(remember) = &spec.remember_label {
-        buttons = buttons.push(action(
-            remember.clone(),
-            colors.gold,
-            Message::ApprovalDecide(spec.id, ApprovalChoice::ApproveAndRemember),
-        ));
+        // 长文案在剩余宽度里换行,前两个按钮保持完整可见。
+        buttons = buttons.push(
+            action(
+                remember.clone(),
+                colors.gold,
+                Message::ApprovalDecide(spec.id, ApprovalChoice::ApproveAndRemember),
+            )
+            .width(Length::Fill),
+        );
     }
-    body = body.push(dialog::actions(buttons));
+    (content, buttons.width(Length::Fill).into())
+}
 
-    let card = container(body)
+fn approval_card<'a>(spec: &ApprovalViewSpec, content_max: f32) -> Card<'a> {
+    let (content, buttons) = approval_parts(spec, content_max);
+    let card = container(column![content, buttons].spacing(10))
         .width(Length::Fill)
         .padding(16)
         .style(dialog::card_style);
@@ -239,6 +316,7 @@ pub(crate) struct ApprovalOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
     spec: ApprovalViewSpec,
+    shown: Shown,
     cursor: mouse::Cursor,
     modifiers: ModifiersState,
 }
@@ -263,7 +341,12 @@ impl ApprovalOverlay {
         &self.spec
     }
 
+    /// 同一条请求只换内容(如排队数)就原地更新;换了请求必须重建 iced 控件
+    /// 状态(`OverlayGpu.cache` 里的按下态与滚动位置),并重新计时武装期。
     pub(crate) fn set_spec(&mut self, spec: ApprovalViewSpec) {
+        if self.shown.show(spec.id, Instant::now()) {
+            self.gpu.cache = iced_winit::runtime::user_interface::Cache::new();
+        }
         self.spec = spec;
     }
 
@@ -288,6 +371,7 @@ impl ApprovalOverlay {
         ApprovalOverlay {
             window,
             gpu,
+            shown: Shown::new(spec.id, Instant::now()),
             spec,
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
@@ -307,9 +391,11 @@ impl ApprovalOverlay {
         let spec = self.spec.clone();
         let width = card_logical_width(&self.window);
         let max = detail_max_height(&self.window);
-        self.overlay_input(event, Some(escape), move || {
+        let armed = self.shown.armed(Instant::now());
+        let messages = self.overlay_input(event, Some(escape), move || {
             Some(backdrop_card_shrink(approval_card(&spec, max), width))
-        })
+        });
+        filter_unarmed(messages, armed)
     }
 }
 
@@ -318,7 +404,6 @@ mod tests {
     use super::*;
     use crate::approval::{ApprovalAsk, ApprovalQueue, ApprovalSummary, RememberOffer};
     use dozer_core::protocol::{CapabilityConcurrency, CapabilityRequest};
-    use std::time::Instant;
 
     fn request(id: &str, actor: Option<&str>) -> CapabilityRequest {
         CapabilityRequest {
@@ -411,6 +496,109 @@ mod tests {
             window_close_decision(&WindowEvent::CloseRequested, 7),
             Some(Message::ApprovalDecide(7, ApprovalChoice::Deny))
         ));
+    }
+
+    #[test]
+    fn same_request_only_for_the_shown_id() {
+        assert!(same_request(Some(3), 3));
+        assert!(!same_request(Some(3), 4));
+        assert!(!same_request(None, 3));
+    }
+
+    #[test]
+    fn a_swap_resets_state_but_a_waiting_only_change_does_not() {
+        let t0 = Instant::now();
+        let mut shown = Shown::new(1, t0);
+        assert!(
+            !shown.show(1, t0 + Duration::from_secs(1)),
+            "same id keeps state"
+        );
+        // the arming clock was not restarted by the in-place update
+        assert!(shown.armed(t0 + APPROVAL_ARM_DELAY));
+        assert!(
+            shown.show(2, t0 + Duration::from_secs(2)),
+            "new id resets state"
+        );
+        assert!(!shown.armed(t0 + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn approve_is_ignored_at_499ms_and_honoured_at_500ms() {
+        let t0 = Instant::now();
+        assert!(!approve_armed(t0, t0 + Duration::from_millis(499)));
+        assert!(approve_armed(t0, t0 + Duration::from_millis(500)));
+        let approve = || vec![Message::ApprovalDecide(1, ApprovalChoice::Approve)];
+        let remember = || {
+            vec![Message::ApprovalDecide(
+                1,
+                ApprovalChoice::ApproveAndRemember,
+            )]
+        };
+        assert!(filter_unarmed(approve(), false).is_empty());
+        assert!(filter_unarmed(remember(), false).is_empty());
+        assert_eq!(filter_unarmed(approve(), true).len(), 1);
+        assert_eq!(filter_unarmed(remember(), true).len(), 1);
+    }
+
+    #[test]
+    fn deny_is_honoured_at_0ms() {
+        let deny = vec![Message::ApprovalDecide(1, ApprovalChoice::Deny)];
+        assert_eq!(filter_unarmed(deny, false).len(), 1);
+    }
+
+    #[test]
+    fn view_spec_sanitises_every_displayed_string() {
+        let mut ask = ask(Some("d"), Some("Rem\u{202e}ember\n"));
+        ask.summary.title = "T\u{202e}itle\u{1b}".into();
+        ask.summary.fields = vec![("La\u{1b}bel".into(), "ho\u{202e}st\nfake: row".into())];
+        let mut q = ApprovalQueue::default();
+        q.enqueue(
+            Instant::now(),
+            1,
+            request("a", Some("ag\u{202e}ent\u{1b}")),
+            ask,
+        )
+        .unwrap();
+        let spec = view_spec(q.front().unwrap(), 0, "en");
+        let all = [
+            spec.title.clone(),
+            spec.fields[0].0.clone(),
+            spec.fields[0].1.clone(),
+            spec.agent.clone().unwrap(),
+            spec.remember_label.clone().unwrap(),
+        ];
+        for text in all {
+            assert!(
+                !text.contains('\u{202e}') && !text.contains('\u{1b}') && !text.contains('\n'),
+                "{text:?}"
+            );
+        }
+        assert!(spec.fields[0].1.contains("\\nfake"));
+    }
+
+    #[test]
+    fn huge_content_and_labels_still_build_with_the_buttons_outside_the_scroll() {
+        let mut spec = view_spec(
+            queue(vec![(
+                "a",
+                ask(Some(&"d\n".repeat(500)), Some(&"remember ".repeat(80))),
+            )])
+            .front()
+            .unwrap(),
+            3,
+            "en",
+        );
+        spec.fields = (0..60)
+            .map(|i| (format!("k{i}"), "v".repeat(2000)))
+            .collect();
+        spec.title = "t".repeat(2000);
+        // Structural: `approval_parts` returns the scrolled content and the
+        // button row as two separate elements, so the buttons cannot be a
+        // child of the scrollable. iced elements are opaque, so this (plus
+        // building without panic) is as far as a unit test can go; visual
+        // confirmation of clipping is Task 5.
+        let (_content, _buttons) = approval_parts(&spec, 200.0);
+        let _ = approval_card(&spec, 200.0);
     }
 
     #[test]
