@@ -1,4 +1,5 @@
 use crate::ide_bridge::IdeBridgeRegistry;
+use crate::memory_mirror::HookWrite;
 use crate::preview_context::PreviewContextStore;
 use crate::registry::SessionRegistry;
 use crate::session::{SessionEvent, SessionSpec};
@@ -432,6 +433,8 @@ struct ConnectionContext {
     in_flight: crate::task_poller::InFlight,
     draining: Arc<AtomicBool>,
     shutdown_signal: Arc<Notify>,
+    /// 用户主目录(找 agent 记忆文件用);测试换成临时目录。
+    home: Arc<Path>,
 }
 async fn spawn_connection(
     mut stream: UnixStream,
@@ -513,6 +516,49 @@ pub async fn serve_with_startup(
     in_flight: crate::task_poller::InFlight,
     ide_bridge_enabled: bool,
     startup: Option<tokio::sync::watch::Sender<bool>>,
+) -> Result<()> {
+    serve_in_home(
+        socket,
+        ide_lock_dir,
+        stores,
+        in_flight,
+        ide_bridge_enabled,
+        startup,
+        dozer_core::agent_paths::home_dir().into(),
+    )
+    .await
+}
+
+/// 测试用:同 `serve`,但 agent 记忆目录在 `home` 下找,不碰真实主目录。
+#[doc(hidden)]
+pub async fn serve_with_home(
+    socket: &Path,
+    ide_lock_dir: PathBuf,
+    stores: Stores,
+    in_flight: crate::task_poller::InFlight,
+    home: PathBuf,
+) -> Result<()> {
+    serve_in_home(
+        socket,
+        ide_lock_dir,
+        stores,
+        in_flight,
+        false,
+        None,
+        home.into(),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)] // 私有;参数类型互不相同,传错顺序编译不过。
+async fn serve_in_home(
+    socket: &Path,
+    ide_lock_dir: PathBuf,
+    stores: Stores,
+    in_flight: crate::task_poller::InFlight,
+    ide_bridge_enabled: bool,
+    startup: Option<tokio::sync::watch::Sender<bool>>,
+    home: Arc<Path>,
 ) -> Result<()> {
     // 启动时就读并缓存所在 `.app` 的版本:之后包被替换了,握手仍要报"我是哪一版"。
     let _ = crate::release::start_release();
@@ -613,6 +659,7 @@ pub async fn serve_with_startup(
         capability_bus,
         ide_bridge: ide_bridge.clone(),
         in_flight,
+        home,
         draining,
         shutdown_signal: shutdown_signal.clone(),
     };
@@ -943,6 +990,7 @@ async fn handle_conn(
         in_flight,
         draining,
         shutdown_signal,
+        home,
     } = context;
     let request_stores = stores.clone();
     let Stores {
@@ -1027,10 +1075,11 @@ async fn handle_conn(
                             let stores = request_stores.clone();
                             let contexts = preview_contexts.clone();
                             let capabilities = capability_bus.clone();
+                            let home = home.clone();
                             let runtime = tokio::runtime::Handle::current();
                             match tokio::time::timeout_at(operation_deadline, dozer_services::blocking::run(move || {
                                 let _runtime = runtime.enter();
-                                Ok(crate::server_handlers::handle(request, stores, contexts, capabilities))
+                                Ok(crate::server_handlers::handle(request, stores, contexts, capabilities, &home))
                             })).await {
                                 Ok(Ok(reply)) => reply,
                                 Ok(Err(error)) => Reply::Error { message: error.to_string() },
@@ -1195,6 +1244,13 @@ async fn handle_conn(
                                 s.set_agent(agent);
                                 if let Some(path)=extract_transcript_path(&data){s.set_transcript_path(path);}
                                 if let Some(state)=agent_state_for(&event){s.set_agent_state(state,&event,ts_ms);}
+                                if let Some(path)=HookWrite::path_in(&event,&data){
+                                    let info=s.info();
+                                    if let Some(project_id)=info.project_id{
+                                        HookWrite{agent,path,cwd:info.cwd.into(),project_id,transcript_path:info.transcript_path.map(PathBuf::from)}
+                                            .spawn(request_stores.memories.clone(),request_stores.projects.clone(),home.clone());
+                                    }
+                                }
                                 match s.info().transcript_path {
                                     Some(path)=>match transcripts.ingestion().submit(agent,PathBuf::from(path)) {Ok(())=>Reply::Ok,Err(message)=>Reply::Error{message}},
                                     None=>Reply::Ok,

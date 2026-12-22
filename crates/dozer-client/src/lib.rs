@@ -971,6 +971,29 @@ impl Client {
         }
     }
 
+    /// 让 daemon 把项目的 agent 记忆文件导入共享记忆。
+    pub async fn import_agent_memories(
+        &self,
+        project_id: i64,
+    ) -> Result<dozer_core::protocol::MemoryImportSummary> {
+        match self
+            .roundtrip(&Request::ImportAgentMemories { project_id })
+            .await?
+        {
+            Reply::MemoryImport {
+                imported,
+                updated,
+                skipped,
+            } => Ok(dozer_core::protocol::MemoryImportSummary {
+                imported,
+                updated,
+                skipped,
+            }),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     pub async fn delete_memory(&self, project_id: i64, id: i64, actor: &str) -> Result<()> {
         match self
             .roundtrip(&Request::DeleteMemory {

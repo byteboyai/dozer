@@ -128,6 +128,15 @@ pub struct MemoryDetail {
     pub revision: Option<MemoryRevision>,
 }
 
+/// 一次记忆文件存量导入的结果。`updated` 含"记为待审修订";`skipped` 含内容
+/// 没变、`type: user` 与被拒的路径。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryImportSummary {
+    pub imported: u32,
+    pub updated: u32,
+    pub skipped: u32,
+}
+
 /// `memory_history` 表一行:某次改动后的完整快照。`change_kind` 是
 /// `"created"`/`"updated"`/`"proposed"`/`"deleted"` 之一的字符串(不用 Rust enum 是因为
 /// 这条记录被删除后仍要能反序列化出历史,不希望未来加新 kind 时旧数据的

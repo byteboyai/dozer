@@ -827,3 +827,145 @@ async fn aider_hook_sequence_drives_state_machine() {
     ));
     assert_eq!(list_state(&sock).await, AgentState::Idle);
 }
+
+#[tokio::test]
+async fn hook_post_tool_use_mirrors_a_claude_memory_file() {
+    use dozer_core::protocol::{AgentKind, MemorySource, ReviewState};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let home = tmp.path().join("home");
+    let root = tmp.path().join("repo");
+    std::fs::create_dir_all(&root).unwrap();
+    let memory_dir = dozer_core::agent_paths::claude_project_dir_in(&home, &root).join("memory");
+    std::fs::create_dir_all(&memory_dir).unwrap();
+
+    let sock = std::env::temp_dir().join(format!("dzmir-{}.sock", uuid::Uuid::new_v4()));
+    tokio::spawn({
+        let sock = sock.clone();
+        let home = home.clone();
+        let ide_lock_dir = tmp.path().join("ide");
+        async move {
+            dozerd::server::serve_with_home(
+                &sock,
+                ide_lock_dir,
+                dozerd::server::Stores {
+                    registry: Arc::new(SessionRegistry::new()),
+                    projects: test_projects(),
+                    bookmarks: test_bookmarks(),
+                    code_health: test_code_health(),
+                    transcripts: test_transcripts(),
+                    session_summaries: test_session_summaries(),
+                    summary_jobs: test_summary_jobs(),
+                    backfill_registry: test_backfill_registry(),
+                    todos: test_todos(),
+                    executions: test_executions(),
+                    categories: test_categories(),
+                    memories: test_memories(),
+                    file_edit_history: test_file_edit_history(),
+                    groups: test_group_service(),
+                    apps: bytehost_apps::service::AppService::unavailable("test"),
+                    locale: std::sync::Arc::new(
+                        dozerd::locale_settings::LocaleSettingsStore::open(
+                            &std::env::temp_dir()
+                                .join(format!("dz-locale-{}.json", uuid::Uuid::new_v4())),
+                        )
+                        .unwrap(),
+                    ),
+                },
+                dozerd::task_poller::new_in_flight(),
+                home,
+            )
+            .await
+        }
+    });
+    for _ in 0..100 {
+        if sock.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    let project = match send_req(
+        &sock,
+        &Request::OpenProject {
+            path: root.to_string_lossy().into_owned(),
+        },
+    )
+    .await
+    {
+        Reply::Project { project: Some(p) } => p,
+        other => panic!("{other:?}"),
+    };
+    let session = match send_req(
+        &sock,
+        &Request::CreateSession {
+            name: "t".into(),
+            command: "/bin/sh".into(),
+            args: vec!["-c".into(), "sleep 5".into()],
+            cwd: root.to_string_lossy().into_owned(),
+            cols: 80,
+            rows: 24,
+            project_id: project.id,
+            agent: AgentKind::Unknown,
+        },
+    )
+    .await
+    {
+        Reply::Created { session } => session,
+        other => panic!("{other:?}"),
+    };
+
+    let file = memory_dir.join("ship.md");
+    std::fs::write(&file, "---\nname: ship it\ntype: feedback\n---\nbody").unwrap();
+    let reply = send_req(
+        &sock,
+        &Request::HookEvent {
+            session_id: session.id,
+            agent: AgentKind::Claude,
+            event: "PostToolUse".into(),
+            ts_ms: 1,
+            data: serde_json::json!({"tool_name": "Write", "tool_input": {"file_path": file}}),
+        },
+    )
+    .await;
+    assert_eq!(reply, Reply::Ok);
+
+    let list = Request::ListMemories {
+        project_id: project.id,
+    };
+    let mut found = Vec::new();
+    for _ in 0..200 {
+        match send_req(&sock, &list).await {
+            Reply::Memories { memories } if !memories.is_empty() => {
+                found = memories;
+                break;
+            }
+            Reply::Memories { .. } => tokio::time::sleep(Duration::from_millis(20)).await,
+            other => panic!("{other:?}"),
+        }
+    }
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].title, "ship it");
+    assert_eq!(found[0].review_state, ReviewState::Pending);
+    assert_eq!(found[0].source, MemorySource::Mirror);
+
+    // 存量导入走同一个目录:刚同步过的计为 skipped,新文件计为 imported。
+    std::fs::write(memory_dir.join("old.md"), "old note").unwrap();
+    let reply = send_req(
+        &sock,
+        &Request::ImportAgentMemories {
+            project_id: project.id,
+        },
+    )
+    .await;
+    assert_eq!(
+        reply,
+        Reply::MemoryImport {
+            imported: 1,
+            updated: 0,
+            skipped: 1
+        }
+    );
+    let unknown = send_req(&sock, &Request::ImportAgentMemories { project_id: 9999 }).await;
+    assert!(matches!(unknown, Reply::Error { .. }), "{unknown:?}");
+}

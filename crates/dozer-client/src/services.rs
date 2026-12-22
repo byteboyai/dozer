@@ -665,6 +665,16 @@ impl MemoryService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn import_agent_memories(
+        &self,
+        project_id: i64,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::MemoryImportSummary, ServiceError>> {
+        Box::pin(async move {
+            Client::import_agent_memories(self, project_id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
     fn delete_memory(
         &self,
         project_id: i64,

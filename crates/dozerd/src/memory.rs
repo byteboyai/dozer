@@ -1,1 +1,1 @@
-pub use dozer_store_project::MemoryStore;
+pub use dozer_store_project::{MemoryStore, MirrorOutcome, MirrorWrite};

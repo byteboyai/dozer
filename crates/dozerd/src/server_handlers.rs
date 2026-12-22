@@ -39,6 +39,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::WriteMemory { .. }
             | Request::GetMemory { .. }
             | Request::ReviewMemory { .. }
+            | Request::ImportAgentMemories { .. }
             | Request::DeleteMemory { .. }
             | Request::CreateGroup { .. }
             | Request::ListGroups { .. }
@@ -99,6 +100,7 @@ pub(crate) fn handle(
     stores: Stores,
     preview_contexts: Arc<PreviewContextStore>,
     capability_bus: Arc<crate::capability_bus::CapabilityBus>,
+    home: &std::path::Path,
 ) -> Reply {
     let Stores {
         registry,
@@ -376,6 +378,22 @@ pub(crate) fn handle(
                 message: format!("review 共享记忆失败: {e}"),
             },
         },
+        Request::ImportAgentMemories { project_id } => {
+            let imported = projects.path_of(project_id).and_then(|root| {
+                let root = root.ok_or_else(|| anyhow::anyhow!("项目不存在: {project_id}"))?;
+                crate::memory_mirror::import(&memories, home, project_id, root.as_ref())
+            });
+            match imported {
+                Ok(s) => Reply::MemoryImport {
+                    imported: s.imported,
+                    updated: s.updated,
+                    skipped: s.skipped,
+                },
+                Err(e) => Reply::Error {
+                    message: format!("导入记忆文件失败: {e}"),
+                },
+            }
+        }
         Request::DeleteMemory {
             project_id,
             id,

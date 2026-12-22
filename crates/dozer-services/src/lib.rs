@@ -5,9 +5,9 @@ use dozer_model::{
     AgentKind, BackfillReport, BookmarkInfo, BookmarkScope, CategoryInfo, CategoryMoveDirection,
     CodeHealthReportInfo, ContextItemInfo, ConversationSummary, FileEditHistoryInfo,
     GroupCancelScope, GroupInfo, GroupMessageInfo, LocalePreference, LocaleSnapshot,
-    LocaleWriteOutcome, MemoryDetail, MemoryInfo, MutationOutcome, ProjectInfo, ReviewAction,
-    SessionEvent, SessionInfo, SessionSummaryPayload, SummaryBatchInfo, SummaryJobInfo,
-    TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord, UsagePayload,
+    LocaleWriteOutcome, MemoryDetail, MemoryImportSummary, MemoryInfo, MutationOutcome,
+    ProjectInfo, ReviewAction, SessionEvent, SessionInfo, SessionSummaryPayload, SummaryBatchInfo,
+    SummaryJobInfo, TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord, UsagePayload,
 };
 use std::fmt;
 use std::future::Future;
@@ -199,6 +199,19 @@ pub trait MemoryService: Send + Sync {
             Err(ServiceError::new(
                 ServiceErrorKind::Rejected,
                 "review_memory is not supported",
+            ))
+        })
+    }
+    /// 把项目根对应的 agent 记忆文件导入共享记忆。默认实现返回 `Rejected`
+    /// (实现者未提供导入)。
+    fn import_agent_memories(
+        &self,
+        _project_id: i64,
+    ) -> BoxFuture<'_, Result<MemoryImportSummary, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "import_agent_memories is not supported",
             ))
         })
     }
@@ -885,6 +898,8 @@ mod tests {
         let e = rt
             .block_on(empty.review_memory(1, 1, dozer_model::ReviewAction::Confirm, 0))
             .unwrap_err();
+        assert_eq!(e.kind, ServiceErrorKind::Rejected);
+        let e = rt.block_on(empty.import_agent_memories(1)).unwrap_err();
         assert_eq!(e.kind, ServiceErrorKind::Rejected);
         let down = MemMemory(Err(ServiceError::new(ServiceErrorKind::Unavailable, "x")));
         assert!(rt.block_on(empty.list_memories(1)).is_ok());

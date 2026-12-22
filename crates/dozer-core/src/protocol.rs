@@ -7,14 +7,15 @@ pub use dozer_model::{
     CodeHealthReportInfo, ContextItemInfo, ConversationSummary, ConversationSummaryResult,
     FileEditHistoryInfo, GroupAuthor, GroupCancelScope, GroupInfo, GroupMemberInfo,
     GroupMessageInfo, GroupMessageStatus, Locale, LocalePreference, LocaleSnapshot,
-    LocaleWriteOutcome, LocateMatch, LocateReport, MemoryDetail, MemoryHistoryEntry, MemoryInfo,
-    MemoryRevision, MemorySource, MutationOutcome, PREVIEW_COMMAND_TIMEOUT_MS,
-    PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand, PreviewCommandAction, PreviewCommandOutcome,
-    PreviewCommandTarget, PreviewContext, PreviewTabularContext, ProjectInfo, ReviewAction,
-    ReviewState, RuntimeCapabilities, SessionInfo, SessionSummaryPayload, StreamMode,
-    SummaryBatchInfo, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus, SummaryProviderInfo,
-    SummaryStatus, SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus, TerminalEvent,
-    TerminalState, TodoInfo, TodoStoredStatus, ToolCallInfo, TurnRecord, UsagePayload,
+    LocaleWriteOutcome, LocateMatch, LocateReport, MemoryDetail, MemoryHistoryEntry,
+    MemoryImportSummary, MemoryInfo, MemoryRevision, MemorySource, MutationOutcome,
+    PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
+    PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
+    PreviewTabularContext, ProjectInfo, ReviewAction, ReviewState, RuntimeCapabilities,
+    SessionInfo, SessionSummaryPayload, StreamMode, SummaryBatchInfo, SummaryErrorKind,
+    SummaryJobInfo, SummaryJobStatus, SummaryProviderInfo, SummaryStatus, SummaryTrigger,
+    TaskExecutionInfo, TaskExecutionStatus, TerminalEvent, TerminalState, TodoInfo,
+    TodoStoredStatus, ToolCallInfo, TurnRecord, UsagePayload,
 };
 
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
@@ -463,6 +464,11 @@ pub enum Request {
         action: ReviewAction,
         expected_ms: u64,
     },
+    /// 把项目根对应的 Claude/Codebuddy 记忆文件导入共享记忆(待确认)。
+    /// 应答 `Reply::MemoryImport`。
+    ImportAgentMemories {
+        project_id: i64,
+    },
     /// 在项目内某文本文件里搜索 `query`,返回全部匹配的坐标。只读。
     LocateInFile {
         project_id: i64,
@@ -836,6 +842,12 @@ pub enum Reply {
         memories: Vec<MemoryInfo>,
     },
     /// `WriteMemory`/`GetMemory` 应答。
+    /// `ImportAgentMemories` 的计数,含义见 `MemoryImportSummary`。
+    MemoryImport {
+        imported: u32,
+        updated: u32,
+        skipped: u32,
+    },
     MemoryDetail {
         detail: MemoryDetail,
     },
@@ -2488,6 +2500,18 @@ mod tests {
         };
         let line = encode_line(&review_req);
         assert_eq!(decode_line::<Request>(&line).unwrap(), review_req);
+
+        let import_req = Request::ImportAgentMemories { project_id: 1 };
+        let line = encode_line(&import_req);
+        assert_eq!(decode_line::<Request>(&line).unwrap(), import_req);
+
+        let import_reply = Reply::MemoryImport {
+            imported: 1,
+            updated: 2,
+            skipped: 3,
+        };
+        let line = encode_line(&import_reply);
+        assert_eq!(decode_line::<Reply>(&line).unwrap(), import_reply);
 
         let info = MemoryInfo {
             id: 1,
