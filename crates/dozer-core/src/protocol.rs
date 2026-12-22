@@ -453,6 +453,16 @@ pub enum Request {
         project_id: i64,
         id: i64,
     },
+    /// 人对一条记忆做 review(`dozer-mcp` 不暴露对应工具,只有 `dozer-app` UI
+    /// 会发)。应答 `Reply::MemoryDetail`。`expected_ms` 是用户看到的版本:
+    /// `AcceptRevision`/`DiscardRevision` 为待定修订的 `ms`,其余为条目的
+    /// `updated_ms`;对不上则应答 `Reply::Error`。
+    ReviewMemory {
+        project_id: i64,
+        id: i64,
+        action: ReviewAction,
+        expected_ms: u64,
+    },
     /// 在项目内某文本文件里搜索 `query`,返回全部匹配的坐标。只读。
     LocateInFile {
         project_id: i64,
@@ -2469,6 +2479,15 @@ mod tests {
         };
         let line = encode_line(&delete_req);
         assert_eq!(decode_line::<Request>(&line).unwrap(), delete_req);
+
+        let review_req = Request::ReviewMemory {
+            project_id: 1,
+            id: 5,
+            action: ReviewAction::AcceptRevision,
+            expected_ms: 1_700_000_002_000,
+        };
+        let line = encode_line(&review_req);
+        assert_eq!(decode_line::<Request>(&line).unwrap(), review_req);
 
         let info = MemoryInfo {
             id: 1,

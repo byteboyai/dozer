@@ -948,6 +948,29 @@ impl Client {
         }
     }
 
+    /// 人对记忆做 review;`expected_ms` 含义见 `Request::ReviewMemory`。
+    pub async fn review_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        action: dozer_core::protocol::ReviewAction,
+        expected_ms: u64,
+    ) -> Result<dozer_core::protocol::MemoryDetail> {
+        match self
+            .roundtrip(&Request::ReviewMemory {
+                project_id,
+                id,
+                action,
+                expected_ms,
+            })
+            .await?
+        {
+            Reply::MemoryDetail { detail } => Ok(detail),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     pub async fn delete_memory(&self, project_id: i64, id: i64, actor: &str) -> Result<()> {
         match self
             .roundtrip(&Request::DeleteMemory {

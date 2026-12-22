@@ -652,6 +652,19 @@ impl MemoryService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn review_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        action: dozer_core::protocol::ReviewAction,
+        expected_ms: u64,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::MemoryDetail, ServiceError>> {
+        Box::pin(async move {
+            Client::review_memory(self, project_id, id, action, expected_ms)
+                .await
+                .map_err(into_service_error)
+        })
+    }
     fn delete_memory(
         &self,
         project_id: i64,

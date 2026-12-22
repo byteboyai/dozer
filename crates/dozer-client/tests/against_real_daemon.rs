@@ -536,3 +536,34 @@ async fn code_health_report_history_roundtrip() {
     // 不同项目隔离。
     assert_eq!(client.get_code_health_report(2).await.unwrap(), None);
 }
+
+#[tokio::test]
+async fn review_memory_confirms_over_the_socket() {
+    use dozer_core::protocol::{ReviewAction, ReviewState};
+
+    let (sock, _registry, _guard) = start_daemon().await;
+    let c = Client::new(sock);
+    let written = c
+        .write_memory(1, "标题", "project", "摘要", "正文", "claude")
+        .await
+        .unwrap();
+    assert_eq!(written.review_state, ReviewState::Pending);
+
+    // 过期的 expected_ms 必须被拒,且不改状态。
+    let stale = written.updated_ms + 1;
+    assert!(
+        c.review_memory(1, written.id, ReviewAction::Confirm, stale)
+            .await
+            .is_err()
+    );
+
+    let entry = c.get_memory(1, written.id).await.unwrap();
+    assert_eq!(entry.review_state, ReviewState::Pending);
+    let reviewed = c
+        .review_memory(1, entry.id, ReviewAction::Confirm, entry.updated_ms)
+        .await
+        .unwrap();
+    assert_eq!(reviewed.review_state, ReviewState::Confirmed);
+    let got = c.get_memory(1, entry.id).await.unwrap();
+    assert_eq!(got.review_state, ReviewState::Confirmed);
+}

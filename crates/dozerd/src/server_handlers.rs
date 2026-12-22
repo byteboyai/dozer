@@ -38,6 +38,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::ListMemories { .. }
             | Request::WriteMemory { .. }
             | Request::GetMemory { .. }
+            | Request::ReviewMemory { .. }
             | Request::DeleteMemory { .. }
             | Request::CreateGroup { .. }
             | Request::ListGroups { .. }
@@ -362,6 +363,17 @@ pub(crate) fn handle(
             Ok(detail) => Reply::MemoryDetail { detail },
             Err(e) => Reply::Error {
                 message: format!("查共享记忆失败: {e}"),
+            },
+        },
+        Request::ReviewMemory {
+            project_id,
+            id,
+            action,
+            expected_ms,
+        } => match memories.review(project_id, id, action, expected_ms) {
+            Ok(detail) => Reply::MemoryDetail { detail },
+            Err(e) => Reply::Error {
+                message: format!("review 共享记忆失败: {e}"),
             },
         },
         Request::DeleteMemory {

@@ -3,7 +3,7 @@
 //! 同步存储经共享有界执行池运行；future 构造时不做文件/Git/SQLite IO。
 
 use crate::{MemoryStore, ProjectStore};
-use dozer_model::{MemoryDetail, MemoryInfo, ProjectInfo};
+use dozer_model::{MemoryDetail, MemoryInfo, ProjectInfo, ReviewAction};
 use dozer_services::{BoxFuture, MemoryService, ProjectService, ServiceError, ServiceErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -123,6 +123,21 @@ impl MemoryService for LocalMemoryService {
         })
     }
 
+    fn review_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        action: ReviewAction,
+        expected_ms: u64,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        let store = self.store.clone();
+        dozer_services::blocking::run(move || {
+            store
+                .review(project_id, id, action, expected_ms)
+                .map_err(rejected)
+        })
+    }
+
     fn delete_memory(
         &self,
         project_id: i64,
@@ -153,6 +168,29 @@ mod tests {
         let p = LocalProjectService::new(Arc::new(ProjectStore::new(&db).unwrap()));
         let m = LocalMemoryService::new(Arc::new(MemoryStore::new(&db).unwrap()));
         (dir, p, m)
+    }
+
+    #[test]
+    fn review_memory_goes_through_the_in_process_service() {
+        let (_dir, _, m) = services();
+        let m: &dyn MemoryService = &m;
+        let written = block_on(m.write_memory(
+            1,
+            "标题".into(),
+            "project".into(),
+            "摘要".into(),
+            "正文".into(),
+            "claude".into(),
+        ))
+        .unwrap();
+        let reviewed = block_on(m.review_memory(
+            1,
+            written.id,
+            dozer_model::ReviewAction::Confirm,
+            written.updated_ms,
+        ))
+        .unwrap();
+        assert_eq!(reviewed.review_state, dozer_model::ReviewState::Confirmed);
     }
 
     #[test]
