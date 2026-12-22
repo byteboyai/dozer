@@ -266,7 +266,21 @@ pub(crate) fn sanitize_line(text: &str) -> String {
 pub(crate) fn sanitize_detail(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        let bidi = matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        // Bidi overrides, paragraph/line separators (U+2029 makes cosmic-text
+        // assert on mixed-direction paragraphs) and invisible/reordering marks.
+        let bidi = matches!(
+            c,
+            '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{061c}'
+                | '\u{feff}'
+                | '\u{00ad}'
+                | '\u{e0000}'..='\u{e007f}'
+        );
         if bidi || (c.is_control() && c != '\n' && c != '\t') {
             let code = c as u32;
             // C0 controls and DEL as `\xNN`; C1 controls and bidi as `\u{..}`.
@@ -511,6 +525,51 @@ mod tests {
         assert_eq!(sanitize_line("a\nb\rc"), "a\\nb\\rc");
         assert_eq!(sanitize_line("x\u{202e}y\u{1b}"), "x\\u{202e}y\\x1b");
         assert_eq!(sanitize_line("plain"), "plain");
+    }
+
+    #[test]
+    fn invisible_and_reordering_chars_are_escaped_at_range_edges() {
+        let hidden = [
+            0x2028, 0x2029, 0x200b, 0x200f, 0x2060, 0x2064, 0x061c, 0xfeff, 0xad, 0xe0000, 0xe007f,
+        ];
+        for code in hidden {
+            let c = char::from_u32(code).unwrap();
+            let want = format!("\\u{{{code:x}}}");
+            assert_eq!(
+                sanitize_detail(&format!("a{c}b")),
+                format!("a{want}b"),
+                "{code:x}"
+            );
+            assert_eq!(
+                sanitize_line(&format!("a{c}b")),
+                format!("a{want}b"),
+                "{code:x}"
+            );
+        }
+        // One outside each range stays untouched.
+        for code in [
+            0x2027, 0x202f, 0x2010, 0x2065, 0x061b, 0x061d, 0xfefe, 0xac, 0xae, 0xdffff, 0xe0080,
+        ] {
+            let Some(c) = char::from_u32(code) else {
+                continue;
+            };
+            if c.is_control() {
+                continue;
+            }
+            let s = format!("a{c}b");
+            assert_eq!(sanitize_detail(&s), s, "{code:x}");
+        }
+    }
+
+    #[test]
+    fn paragraph_separator_never_reaches_the_text_layout() {
+        for s in [
+            sanitize_detail("ls\u{2029}אב"),
+            sanitize_line("ls\u{2029}אב"),
+        ] {
+            assert!(!s.contains('\u{2029}'));
+            assert!(s.contains("\\u{2029}"));
+        }
     }
 
     #[test]
