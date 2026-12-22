@@ -237,7 +237,7 @@ pub(crate) enum ResolutionStep {
 }
 
 /// Whether `request_id` belongs to the debug-only demo approvals
-/// (`DOZER_APPROVAL_DEMO=1`, see `App::enqueue_demo_approvals`). Always false
+/// (`DOZER_APPROVAL_DEMO=1`, see `App::advance_approvals`). Always false
 /// in release builds, so a real daemon request can never be mistaken for a
 /// demo one there; in debug builds a daemon request that happens to start
 /// with `demo-` is treated as a demo (nothing runs, nothing is reported).
@@ -304,8 +304,6 @@ impl App {
         project_id: i64,
         requests: Vec<CapabilityRequest>,
     ) {
-        #[cfg(debug_assertions)]
-        self.enqueue_demo_approvals(project_id);
         let io = self.shell_io();
         let mut browser_requests = Vec::new();
         for request in requests {
