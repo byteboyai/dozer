@@ -727,7 +727,7 @@ impl MemoryStore {
     }
 
     /// 状态置 `Rule`,标题与正文改为 `title`/`body`,记链接与历史。条目不在、
-    /// 版本不符、有待审修订或标题撞到别的条目时拒绝。
+    /// 版本不符、已驳回或过时、有待审修订或标题撞到别的条目时拒绝。
     pub fn set_rule(
         &self,
         project_id: i64,
@@ -892,6 +892,16 @@ fn check_rule_write(
     let entry = entry_by_id(conn, project_id, id)?;
     if entry.version_ms() != expected_ms {
         return Err(stale(&entry.title));
+    }
+    // 驳回/过时不换版本号,光比版本拦不住看旧界面的提升。
+    if matches!(
+        entry.review_state,
+        ReviewState::Rejected | ReviewState::Obsolete
+    ) {
+        return Err(anyhow::anyhow!(
+            "记忆已驳回或过时,不能提升为规则: {}",
+            entry.title
+        ));
     }
     if entry.revision.is_some() {
         return Err(anyhow::anyhow!(
@@ -1877,6 +1887,16 @@ mod tests {
         assert_refused(entry.id, seen, "t", "请重新加载");
         assert_refused(entry.id, revised.version_ms(), "t", "待审修订");
         assert!(store.check_set_rule(2, entry.id, seen, "t").is_err());
+
+        // 驳回与过时不动版本号,人在那之前看到的版本也不能把条目救回来。
+        review(&store, entry.id, ReviewAction::DiscardRevision).unwrap();
+        for action in [ReviewAction::Reject, ReviewAction::MarkObsolete] {
+            let before_review = store.get(1, entry.id).unwrap().version_ms();
+            let closed = review(&store, entry.id, action).unwrap();
+            assert_eq!(closed.version_ms(), before_review);
+            assert_refused(entry.id, before_review, "t", "已驳回或过时");
+            review(&store, entry.id, ReviewAction::Confirm).unwrap();
+        }
     }
 
     #[test]
