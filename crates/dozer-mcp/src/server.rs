@@ -75,10 +75,52 @@ fn todo_json(todo: &dozer_core::protocol::TodoInfo) -> serde_json::Value {
         "id": todo.id,
         "text": todo.text,
         "done": todo.done,
+        "suggested": todo.paused && !todo.done,
         "category_id": todo.category_id,
         "created_by": todo.created_by,
         "updated_by": todo.updated_by,
     })
+}
+
+/// `list_todos` 默认与上限条数。
+const LIST_TODOS_DEFAULT_LIMIT: usize = 50;
+const LIST_TODOS_MAX_LIMIT: usize = 200;
+
+/// 按参数筛选任务,返回 (本次返回的任务, 符合条件的总数)。纯函数,便于单测。
+/// 顺序沿用 dozerd 的展示顺序(未完成在前、按 rank);只有 `done` 筛选改成
+/// 最近完成的在前,因为这时关心的是"最近做完了什么"。
+fn select_todos<'a>(
+    todos: &'a [dozer_core::protocol::TodoInfo],
+    params: &dozer_panel_todo::capabilities::ListTodosParams,
+) -> (Vec<&'a dozer_core::protocol::TodoInfo>, usize) {
+    use dozer_panel_todo::capabilities::TodoStatusFilter as F;
+    let status = params.status.unwrap_or_default();
+    let mut matched: Vec<_> = todos
+        .iter()
+        .filter(|t| match status {
+            F::Open => !t.done,
+            F::Pending => !t.done && !t.paused,
+            F::Suggested => !t.done && t.paused,
+            F::Done => t.done,
+            F::All => true,
+        })
+        .filter(|t| {
+            params
+                .created_by
+                .as_deref()
+                .is_none_or(|who| t.created_by.as_deref() == Some(who))
+        })
+        .collect();
+    if status == F::Done {
+        matched.sort_by_key(|t| std::cmp::Reverse(t.completed_at_ms));
+    }
+    let total = matched.len();
+    let limit = params
+        .limit
+        .map_or(LIST_TODOS_DEFAULT_LIMIT, |n| n as usize)
+        .clamp(1, LIST_TODOS_MAX_LIMIT);
+    matched.truncate(limit);
+    (matched, total)
 }
 
 fn category_json(category: &dozer_core::protocol::CategoryInfo) -> serde_json::Value {
@@ -100,11 +142,7 @@ impl DozerMcpServer {
         }
         {
             use dozer_panel_todo::capabilities as todo;
-            router.add_route(route!(
-                todo::LIST_TODOS,
-                list_todos,
-                dozer_capability::NoParams
-            ));
+            router.add_route(route!(todo::LIST_TODOS, list_todos, todo::ListTodosParams));
             router.add_route(route!(todo::ADD_TODO, add_todo, todo::AddTodoParams));
             router.add_route(route!(
                 todo::TOGGLE_TODO,
@@ -2010,7 +2048,7 @@ impl DozerMcpServer {
 
     pub async fn list_todos(
         &self,
-        Parameters(NoParams {}): Parameters<NoParams>,
+        Parameters(params): Parameters<dozer_panel_todo::capabilities::ListTodosParams>,
     ) -> Result<CallToolResult, McpError> {
         let (project_id, _agent) = self
             .resolve_project_and_agent()
@@ -2021,8 +2059,14 @@ impl DozerMcpServer {
             .list_todos(project_id)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        let value = json!(todos.iter().map(todo_json).collect::<Vec<_>>());
-        Ok(CallToolResult::structured(json!({ "todos": value })))
+        let (selected, total) = select_todos(&todos, &params);
+        let returned = selected.len();
+        let value = json!(selected.into_iter().map(todo_json).collect::<Vec<_>>());
+        Ok(CallToolResult::structured(json!({
+            "todos": value,
+            "total": total,
+            "truncated": returned < total,
+        })))
     }
 
     pub async fn add_todo(
@@ -2927,6 +2971,111 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
 
 #[cfg(test)]
 mod tests {
+    use dozer_panel_todo::capabilities::{ListTodosParams, TodoStatusFilter};
+
+    fn todo(
+        id: i64,
+        done: bool,
+        paused: bool,
+        by: Option<&str>,
+        completed: Option<u64>,
+    ) -> dozer_core::protocol::TodoInfo {
+        dozer_core::protocol::TodoInfo {
+            id,
+            project_id: 1,
+            text: format!("t{id}"),
+            done,
+            paused,
+            rank: id,
+            created_ms: 0,
+            completed_at_ms: completed,
+            plan_date: None,
+            dispatch_session_id: None,
+            dispatch_at_ms: None,
+            category_id: None,
+            assigned_agent: None,
+            created_by: by.map(str::to_string),
+            updated_by: None,
+        }
+    }
+
+    fn ids(
+        params: &ListTodosParams,
+        todos: &[dozer_core::protocol::TodoInfo],
+    ) -> (Vec<i64>, usize) {
+        let (selected, total) = super::select_todos(todos, params);
+        (selected.iter().map(|t| t.id).collect(), total)
+    }
+
+    #[test]
+    fn list_todos_defaults_to_open_tasks_only() {
+        let todos = vec![
+            todo(1, false, false, Some("user"), None),
+            todo(2, false, true, Some("claude"), None),
+            todo(3, true, false, Some("user"), Some(10)),
+        ];
+        assert_eq!(ids(&ListTodosParams::default(), &todos), (vec![1, 2], 2));
+    }
+
+    #[test]
+    fn list_todos_status_filters() {
+        let todos = vec![
+            todo(1, false, false, None, None),
+            todo(2, false, true, None, None),
+            todo(3, true, false, None, Some(10)),
+            todo(4, true, false, None, Some(20)),
+        ];
+        let with = |status| ListTodosParams {
+            status: Some(status),
+            ..ListTodosParams::default()
+        };
+        assert_eq!(ids(&with(TodoStatusFilter::Pending), &todos).0, vec![1]);
+        assert_eq!(ids(&with(TodoStatusFilter::Suggested), &todos).0, vec![2]);
+        assert_eq!(
+            ids(&with(TodoStatusFilter::Done), &todos).0,
+            vec![4, 3],
+            "done 按最近完成在前"
+        );
+        assert_eq!(
+            ids(&with(TodoStatusFilter::All), &todos).0,
+            vec![1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn list_todos_filters_by_creator_and_limits_with_the_true_total() {
+        let todos: Vec<_> = (1..=5)
+            .map(|i| {
+                todo(
+                    i,
+                    false,
+                    false,
+                    Some(if i % 2 == 1 { "claude" } else { "user" }),
+                    None,
+                )
+            })
+            .collect();
+        let params = ListTodosParams {
+            created_by: Some("claude".into()),
+            limit: Some(2),
+            ..ListTodosParams::default()
+        };
+        assert_eq!(
+            ids(&params, &todos),
+            (vec![1, 3], 3),
+            "total 是截断前的数量"
+        );
+        let zero = ListTodosParams {
+            limit: Some(0),
+            ..ListTodosParams::default()
+        };
+        assert_eq!(ids(&zero, &todos).0.len(), 1, "limit 至少为 1");
+        let huge = ListTodosParams {
+            limit: Some(u32::MAX),
+            ..ListTodosParams::default()
+        };
+        assert_eq!(ids(&huge, &todos).0.len(), 5, "上限只是封顶,不会凭空多出来");
+    }
     use super::*;
 
     #[test]

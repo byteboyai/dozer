@@ -1,5 +1,6 @@
 use dozer_client::{Client, NewSession};
-use dozer_mcp::server::{AddTodoParams, DozerMcpServer, NoParams};
+use dozer_mcp::server::{AddTodoParams, DozerMcpServer};
+use dozer_panel_todo::capabilities::ListTodosParams;
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 use std::time::Duration;
@@ -133,7 +134,10 @@ async fn a_cwd_in_another_project_wins_over_a_stale_session_env() {
     // 同一个会话 id、工作目录在 A 里的 MCP,看不到 B 的待办。
     let in_a = DozerMcpServer::new(Client::new(sock), stale_session)
         .with_cwd(Some(dir_a.path().to_path_buf()));
-    let listed = in_a.list_todos(Parameters(NoParams {})).await.unwrap();
+    let listed = in_a
+        .list_todos(Parameters(ListTodosParams::default()))
+        .await
+        .unwrap();
     assert!(
         listed.structured_content.unwrap()["todos"]
             .as_array()

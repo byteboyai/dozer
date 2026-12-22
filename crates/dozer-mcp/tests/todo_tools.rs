@@ -4,6 +4,7 @@ use dozer_mcp::server::{
     AddTodoCategoryParams, AddTodoParams, DozerMcpServer, EditTodoTextParams, NoParams,
     SetTodoCategoryParams, ToggleTodoParams,
 };
+use dozer_panel_todo::capabilities::ListTodosParams;
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 use std::time::Duration;
@@ -125,7 +126,10 @@ async fn add_list_toggle_and_edit_todo_via_mcp_tools() {
     assert_eq!(added_value["done"], false);
     let id = added_value["id"].as_i64().unwrap();
 
-    let listed = server.list_todos(Parameters(NoParams {})).await.unwrap();
+    let listed = server
+        .list_todos(Parameters(ListTodosParams::default()))
+        .await
+        .unwrap();
     let listed_value = listed.structured_content.expect("结构化内容");
     assert_eq!(listed_value["todos"].as_array().unwrap().len(), 1);
 
@@ -156,7 +160,7 @@ async fn list_todos_errors_for_unknown_session() {
     let (sock, _guard) = start_daemon().await;
     let server = DozerMcpServer::new(Client::new(sock), "not-a-real-session".into());
     let err = server
-        .list_todos(Parameters(NoParams {}))
+        .list_todos(Parameters(ListTodosParams::default()))
         .await
         .unwrap_err();
     assert!(err.message.contains("会话不存在"));
@@ -164,7 +168,7 @@ async fn list_todos_errors_for_unknown_session() {
 
 async fn listed(server: &DozerMcpServer) -> Vec<serde_json::Value> {
     server
-        .list_todos(Parameters(NoParams {}))
+        .list_todos(Parameters(ListTodosParams::default()))
         .await
         .unwrap()
         .structured_content

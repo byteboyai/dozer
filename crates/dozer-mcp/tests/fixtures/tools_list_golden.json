@@ -2294,9 +2294,72 @@
   },
   {
     "name": "list_todos",
-    "description": "列出当前项目的任务列表(id/文字/是否完成/所在分类)。想知道当前有哪些待办任务时调用。",
+    "description": "列出当前项目的任务(id/文字/是否完成/是否建议/所在分类/创建者)。默认只返回未完成的前 50 条(待办 + 建议),不含已完成;可用 status(open/pending/suggested/done/all)、created_by、limit 筛选。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
     "inputSchema": {
+      "$defs": {
+        "TodoStatusFilter": {
+          "description": "`list_todos` 的状态筛选。",
+          "oneOf": [
+            {
+              "const": "open",
+              "description": "未完成:待办 + 建议(默认)。",
+              "type": "string"
+            },
+            {
+              "const": "pending",
+              "description": "只要待办(未完成且不是建议)。",
+              "type": "string"
+            },
+            {
+              "const": "suggested",
+              "description": "只要建议(agent 或外部渠道记下、用户还没接受的任务)。",
+              "type": "string"
+            },
+            {
+              "const": "done",
+              "description": "只要已完成,最近完成的在前。",
+              "type": "string"
+            },
+            {
+              "const": "all",
+              "description": "全部状态。",
+              "type": "string"
+            }
+          ]
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "created_by": {
+          "default": null,
+          "description": "只要某个创建者的任务:`user`、agent 名(如 `claude`)或 `external`。",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "default": null,
+          "description": "最多返回几条,默认 50,上限 200。返回里的 `total` 是符合条件的总数。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TodoStatusFilter"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "状态筛选,默认 `open`(待办 + 建议,不含已完成)。"
+        }
+      },
       "type": "object"
     }
   },

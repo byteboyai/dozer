@@ -7,6 +7,37 @@
 pub use dozer_capability::NoParams;
 use dozer_capability::{CapabilityDecl, CapabilityPolicy, CapabilityToolSpec, ExecLocation};
 
+/// `list_todos` 的状态筛选。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoStatusFilter {
+    /// 未完成:待办 + 建议(默认)。
+    #[default]
+    Open,
+    /// 只要待办(未完成且不是建议)。
+    Pending,
+    /// 只要建议(agent 或外部渠道记下、用户还没接受的任务)。
+    Suggested,
+    /// 只要已完成,最近完成的在前。
+    Done,
+    /// 全部状态。
+    All,
+}
+
+/// `list_todos` 的参数。全部可省略;省略即「未完成的前 50 条」。
+#[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
+pub struct ListTodosParams {
+    /// 状态筛选,默认 `open`(待办 + 建议,不含已完成)。
+    #[serde(default)]
+    pub status: Option<TodoStatusFilter>,
+    /// 只要某个创建者的任务:`user`、agent 名(如 `claude`)或 `external`。
+    #[serde(default)]
+    pub created_by: Option<String>,
+    /// 最多返回几条,默认 50,上限 200。返回里的 `total` 是符合条件的总数。
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
 /// `add_todo` 的参数。
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct AddTodoParams {
@@ -60,6 +91,10 @@ fn no_params_schema() -> serde_json::Value {
     dozer_capability::schema_of::<NoParams>()
 }
 
+fn list_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<ListTodosParams>()
+}
+
 fn add_schema() -> serde_json::Value {
     dozer_capability::schema_of::<AddTodoParams>()
 }
@@ -83,8 +118,8 @@ fn set_category_schema() -> serde_json::Value {
 /// 列出当前项目的任务列表。
 pub const LIST_TODOS: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("list_todos", CapabilityPolicy::ReadOnly),
-    description: "列出当前项目的任务列表(id/文字/是否完成/所在分类)。想知道当前有哪些待办任务时调用。",
-    params_schema: no_params_schema,
+    description: "列出当前项目的任务(id/文字/是否完成/是否建议/所在分类/创建者)。默认只返回未完成的前 50 条(待办 + 建议),不含已完成;可用 status(open/pending/suggested/done/all)、created_by、limit 筛选。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
+    params_schema: list_schema,
 };
 
 /// 新增一条任务。

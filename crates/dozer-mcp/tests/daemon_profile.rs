@@ -11,10 +11,10 @@ use dozer_mcp::McpFeatures;
 use dozer_mcp::local_tools::{local_apply, local_locate};
 use dozer_mcp::profile::McpProfile;
 use dozer_mcp::registry;
-use dozer_mcp::server::NoParams;
 use dozer_mcp::server::{
     AddTodoParams, ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams, WriteMemoryParams,
 };
+use dozer_panel_todo::capabilities::ListTodosParams;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::Tool;
 use std::sync::Arc;
@@ -224,7 +224,7 @@ async fn daemon_call_reports_dozerd_not_running() {
     let dir = tempfile::tempdir().unwrap();
     let server = daemon_in(dir.path(), None, McpFeatures::all());
     let err = server
-        .list_todos(Parameters(NoParams {}))
+        .list_todos(Parameters(ListTodosParams::default()))
         .await
         .expect_err("dozerd 不在时必须报错");
     assert!(
@@ -251,7 +251,7 @@ async fn full_without_session_keeps_the_old_error() {
     )
     .with_cwd(Some(dir.path().to_path_buf()));
     let err = server
-        .list_todos(Parameters(NoParams {}))
+        .list_todos(Parameters(ListTodosParams::default()))
         .await
         .expect_err("full 没有会话时应保持旧报错");
     assert!(
