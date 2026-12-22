@@ -114,6 +114,9 @@ pub(crate) fn terminal_error_channel(e: impl std::fmt::Display) -> dozer_model::
 /// 独立子模块避免 `ssh.rs` 继续膨胀(镜像 `extensions/project/links.rs`)。
 pub mod sftp;
 
+/// 外部 agent 操作 SSH 主机用的纯逻辑辅助(主机查找、输出截断、本地路径校验)。
+mod agent;
+
 /// SSH 面板自己 tab 条上的 tab 种类。同一台主机可以同时开一个 `Terminal`
 /// tab 和(阶段 3 起)一个 `Sftp` tab,两者独立存在、独立连接——`(host_id,
 /// SshTabKind)` 是一个 SSH 面板 tab 的完整身份。

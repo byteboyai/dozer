@@ -137,6 +137,14 @@ EXCLUDED_FILE_REASON = "测试/黄金值工具/诊断探针/内部常量;非面�
 # 个别 UI 文件里"不是 UI 文案"的具体字符串:面板清单构造器的自检不变量错误——
 # 只在产品组合根 `.expect(...)` 时以 panic 形式暴露,是开发者错误,不给最终用户看。
 NON_UI_STRINGS = {
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "id={id} 名称={name}"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "{head}:(该项目没有配置任何 SSH 主机)"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "项目目录不可用"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "本地路径不存在或无法访问"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "本地路径必须在项目目录内"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "本地路径必须是文件(暂不支持目录)"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "找不到这台主机。可用主机"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "有多台主机重名,请改用 id 指定。候选"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/approval.rs", "用户拒绝了这次操作"): "给 agent 的固定结果文案(spec §5.3 钉死的措辞),经 CapabilityResult 回给 agent,不是界面文案",
     ("crates/dozer-app/src/approval.rs", "超过 5 分钟无人审批,已按拒绝处理"): "给 agent 的固定结果文案(spec §5.3 钉死的措辞),经 CapabilityResult 回给 agent,不是界面文案",
     ("crates/dozer-panel-conversations/src/summary.rs", "提交总结任务失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",

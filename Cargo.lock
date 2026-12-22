@@ -2255,6 +2255,7 @@ dependencies = [
  "dozer-panel-host",
  "dozer-panel-preview",
  "dozer-panel-project",
+ "dozer-panel-ssh",
  "dozer-panel-term",
  "dozer-panel-todo",
  "dozer-panel-usage",
