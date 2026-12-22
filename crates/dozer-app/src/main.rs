@@ -1,5 +1,6 @@
 mod app;
 mod app_webview;
+mod approval;
 mod assets;
 mod browser_native;
 mod capabilities;

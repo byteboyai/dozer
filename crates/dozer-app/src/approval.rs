@@ -1,0 +1,454 @@
+//! Pure approval logic: the pending queue, outcome mapping and detail
+//! sanitiser. No `App` dependency; every clock is an injected parameter.
+
+// Later tasks wire these items into the GUI.
+#![allow(dead_code)]
+
+use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest, CapabilityResult};
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+pub(crate) type ApprovalId = u64;
+
+/// How long a request waits for a human before it is treated as denied.
+pub(crate) const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
+/// How often a pending request is checked against the daemon's view of it.
+pub(crate) const RECONCILE_EVERY: Duration = Duration::from_secs(2);
+
+/// What the approval card shows.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ApprovalSummary {
+    pub title: String,
+    pub fields: Vec<(String, String)>,
+    pub detail: Option<String>,
+}
+
+/// An optional "approve and remember" action offered with an ask.
+#[derive(Debug, Clone)]
+pub(crate) struct RememberOffer {
+    pub label: String,
+    pub on_remember: crate::app::Message,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ApprovalAsk {
+    pub panel: &'static str,
+    pub summary: ApprovalSummary,
+    pub remember: Option<RememberOffer>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum Decision {
+    Auto,
+    Ask(Box<ApprovalAsk>),
+    Fail(CapabilityErrorClass, String),
+}
+
+pub(crate) struct GateContext<'a> {
+    pub request: &'a CapabilityRequest,
+    pub workspace: Option<&'a crate::workspace::Workspace>,
+}
+
+pub(crate) struct Gate {
+    pub capability: &'static str,
+    pub decide: fn(&GateContext<'_>) -> Decision,
+}
+
+pub(crate) const GATES: &[Gate] = &[];
+
+pub(crate) fn gate_for(capability: &str) -> Option<&'static Gate> {
+    GATES.iter().find(|gate| gate.capability == capability)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApprovalChoice {
+    Approve,
+    ApproveAndRemember,
+    Deny,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApprovalOutcome {
+    Approved { remember: bool },
+    Denied,
+    TimedOut,
+    Cancelled,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingApproval {
+    pub id: ApprovalId,
+    pub project_id: i64,
+    pub request: CapabilityRequest,
+    pub ask: ApprovalAsk,
+    pub expires_at: Instant,
+    pub last_reconciled: Instant,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Resolved {
+    pub pending: PendingApproval,
+    pub outcome: ApprovalOutcome,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ApprovalQueue {
+    items: VecDeque<PendingApproval>,
+    next_id: ApprovalId,
+}
+
+impl ApprovalQueue {
+    /// Queue an ask. `None` when this `request_id` is already waiting (the
+    /// daemon may hand the same request out again).
+    pub(crate) fn enqueue(
+        &mut self,
+        now: Instant,
+        project_id: i64,
+        request: CapabilityRequest,
+        ask: ApprovalAsk,
+    ) -> Option<ApprovalId> {
+        if self
+            .items
+            .iter()
+            .any(|p| p.request.request_id == request.request_id)
+        {
+            return None;
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        self.items.push_back(PendingApproval {
+            id,
+            project_id,
+            request,
+            ask,
+            expires_at: now + APPROVAL_TIMEOUT,
+            last_reconciled: now,
+        });
+        Some(id)
+    }
+
+    pub(crate) fn front(&self) -> Option<&PendingApproval> {
+        self.items.front()
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub(crate) fn behind_front(&self) -> usize {
+        self.items.len().saturating_sub(1)
+    }
+
+    fn take(&mut self, id: ApprovalId) -> Option<PendingApproval> {
+        let index = self.items.iter().position(|p| p.id == id)?;
+        self.items.remove(index)
+    }
+
+    pub(crate) fn resolve(&mut self, id: ApprovalId, choice: ApprovalChoice) -> Option<Resolved> {
+        let pending = self.take(id)?;
+        let outcome = match choice {
+            ApprovalChoice::Approve => ApprovalOutcome::Approved { remember: false },
+            ApprovalChoice::ApproveAndRemember => ApprovalOutcome::Approved { remember: true },
+            ApprovalChoice::Deny => ApprovalOutcome::Denied,
+        };
+        Some(Resolved { pending, outcome })
+    }
+
+    pub(crate) fn cancel(&mut self, id: ApprovalId) -> Option<Resolved> {
+        let pending = self.take(id)?;
+        Some(Resolved {
+            pending,
+            outcome: ApprovalOutcome::Cancelled,
+        })
+    }
+
+    /// Remove entries whose approval window passed (`TimedOut`) or whose
+    /// request deadline passed (`Cancelled`).
+    pub(crate) fn expire(&mut self, now: Instant, now_ms: u64) -> Vec<Resolved> {
+        let mut resolved = Vec::new();
+        let mut kept = VecDeque::with_capacity(self.items.len());
+        for pending in self.items.drain(..) {
+            let outcome = if pending.request.deadline_ms <= now_ms {
+                Some(ApprovalOutcome::Cancelled)
+            } else if pending.expires_at <= now {
+                Some(ApprovalOutcome::TimedOut)
+            } else {
+                None
+            };
+            match outcome {
+                Some(outcome) => resolved.push(Resolved { pending, outcome }),
+                None => kept.push_back(pending),
+            }
+        }
+        self.items = kept;
+        resolved
+    }
+
+    /// Entries not reconciled for `RECONCILE_EVERY`; stamps them as done.
+    pub(crate) fn due_for_reconcile(&mut self, now: Instant) -> Vec<(ApprovalId, i64, String)> {
+        let mut due = Vec::new();
+        for pending in &mut self.items {
+            if now.saturating_duration_since(pending.last_reconciled) >= RECONCILE_EVERY {
+                pending.last_reconciled = now;
+                due.push((
+                    pending.id,
+                    pending.project_id,
+                    pending.request.request_id.clone(),
+                ));
+            }
+        }
+        due
+    }
+
+    /// Time until the nearest expiry or reconcile; zero when already due.
+    pub(crate) fn next_wake(&self, now: Instant) -> Option<Duration> {
+        self.items
+            .iter()
+            .map(|p| p.expires_at.min(p.last_reconciled + RECONCILE_EVERY))
+            .min()
+            .map(|at| at.saturating_duration_since(now))
+    }
+}
+
+/// What to do with a request once its approval resolved.
+#[derive(Debug)]
+pub(crate) enum Next {
+    Execute,
+    Report(CapabilityResult),
+    Drop,
+}
+
+pub(crate) fn next_step(request_id: &str, outcome: &ApprovalOutcome) -> Next {
+    match outcome {
+        ApprovalOutcome::Approved { .. } => Next::Execute,
+        ApprovalOutcome::Denied => Next::Report(CapabilityResult::failed(
+            request_id,
+            CapabilityErrorClass::Denied,
+            "用户拒绝了这次操作",
+        )),
+        ApprovalOutcome::TimedOut => Next::Report(CapabilityResult::failed(
+            request_id,
+            CapabilityErrorClass::ApprovalTimeout,
+            "超过 5 分钟无人审批,已按拒绝处理",
+        )),
+        ApprovalOutcome::Cancelled => Next::Drop,
+    }
+}
+
+/// Make agent-supplied text safe to show: control characters (other than
+/// newline and tab) and bidi overrides become visible escapes.
+pub(crate) fn sanitize_detail(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let bidi = matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+        if bidi || (c.is_control() && c != '\n' && c != '\t') {
+            let code = c as u32;
+            // C0 controls and DEL as `\xNN`; C1 controls and bidi as `\u{..}`.
+            if !bidi && (code < 0x20 || code == 0x7f) {
+                out.push_str(&format!("\\x{code:02x}"));
+            } else {
+                out.push_str(&format!("\\u{{{code:x}}}"));
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dozer_core::protocol::CapabilityConcurrency;
+
+    fn request(id: &str, deadline_ms: u64) -> CapabilityRequest {
+        CapabilityRequest {
+            request_id: id.into(),
+            project_id: 1,
+            capability: "x".into(),
+            args: serde_json::json!({}),
+            deadline_ms,
+            concurrency: CapabilityConcurrency::Parallel,
+            mutating: true,
+            actor: None,
+        }
+    }
+
+    fn ask() -> ApprovalAsk {
+        ApprovalAsk {
+            panel: "ssh",
+            summary: ApprovalSummary {
+                title: "t".into(),
+                fields: vec![],
+                detail: None,
+            },
+            remember: None,
+        }
+    }
+
+    fn queue_with(now: Instant, ids: &[&str]) -> (ApprovalQueue, Vec<ApprovalId>) {
+        let mut q = ApprovalQueue::default();
+        let ids = ids
+            .iter()
+            .map(|r| q.enqueue(now, 1, request(r, u64::MAX), ask()).unwrap())
+            .collect();
+        (q, ids)
+    }
+
+    #[test]
+    fn enqueue_assigns_increasing_ids_and_front_is_oldest() {
+        let (q, ids) = queue_with(Instant::now(), &["a", "b"]);
+        assert!(ids[0] < ids[1]);
+        assert_eq!(q.front().unwrap().request.request_id, "a");
+    }
+
+    #[test]
+    fn enqueue_same_request_id_twice_is_ignored() {
+        let now = Instant::now();
+        let (mut q, _) = queue_with(now, &["a"]);
+        assert!(q.enqueue(now, 1, request("a", u64::MAX), ask()).is_none());
+        assert_eq!(q.len(), 1);
+    }
+
+    #[test]
+    fn behind_front_counts_the_rest() {
+        let now = Instant::now();
+        assert_eq!(ApprovalQueue::default().behind_front(), 0);
+        let (q, _) = queue_with(now, &["a", "b", "c"]);
+        assert_eq!(q.len(), 3);
+        assert_eq!(q.behind_front(), 2);
+    }
+
+    #[test]
+    fn resolve_approve_removes_and_reports_approved_without_remember() {
+        let (mut q, ids) = queue_with(Instant::now(), &["a", "b"]);
+        let r = q.resolve(ids[0], ApprovalChoice::Approve).unwrap();
+        assert_eq!(r.outcome, ApprovalOutcome::Approved { remember: false });
+        assert_eq!(r.pending.request.request_id, "a");
+        assert_eq!(q.len(), 1);
+        let d = q.resolve(ids[1], ApprovalChoice::Deny).unwrap();
+        assert_eq!(d.outcome, ApprovalOutcome::Denied);
+    }
+
+    #[test]
+    fn resolve_approve_and_remember_sets_remember_true() {
+        let (mut q, ids) = queue_with(Instant::now(), &["a"]);
+        let r = q
+            .resolve(ids[0], ApprovalChoice::ApproveAndRemember)
+            .unwrap();
+        assert_eq!(r.outcome, ApprovalOutcome::Approved { remember: true });
+    }
+
+    #[test]
+    fn resolve_unknown_id_returns_none() {
+        let (mut q, _) = queue_with(Instant::now(), &["a"]);
+        assert!(q.resolve(999, ApprovalChoice::Approve).is_none());
+        assert_eq!(q.len(), 1);
+    }
+
+    #[test]
+    fn resolve_after_expire_returns_none() {
+        let now = Instant::now();
+        let (mut q, ids) = queue_with(now, &["a"]);
+        assert_eq!(q.expire(now + APPROVAL_TIMEOUT, 0).len(), 1);
+        assert!(q.resolve(ids[0], ApprovalChoice::Approve).is_none());
+    }
+
+    #[test]
+    fn expire_marks_timed_out_after_approval_timeout() {
+        let now = Instant::now();
+        let (mut q, _) = queue_with(now, &["a"]);
+        assert!(
+            q.expire(now + APPROVAL_TIMEOUT - Duration::from_secs(1), 0)
+                .is_empty()
+        );
+        let out = q.expire(now + APPROVAL_TIMEOUT, 0);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].outcome, ApprovalOutcome::TimedOut);
+        assert_eq!(q.len(), 0);
+    }
+
+    #[test]
+    fn expire_cancels_when_request_deadline_passed() {
+        let now = Instant::now();
+        let mut q = ApprovalQueue::default();
+        q.enqueue(now, 1, request("a", 1_000), ask()).unwrap();
+        q.enqueue(now, 1, request("b", 5_000), ask()).unwrap();
+        let out = q.expire(now, 1_000);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].outcome, ApprovalOutcome::Cancelled);
+        assert_eq!(out[0].pending.request.request_id, "a");
+        assert_eq!(q.len(), 1);
+    }
+
+    #[test]
+    fn cancel_removes_the_entry() {
+        let (mut q, ids) = queue_with(Instant::now(), &["a", "b"]);
+        let r = q.cancel(ids[0]).unwrap();
+        assert_eq!(r.outcome, ApprovalOutcome::Cancelled);
+        assert_eq!(q.len(), 1);
+        assert!(q.cancel(ids[0]).is_none());
+    }
+
+    #[test]
+    fn due_for_reconcile_throttles_to_every_two_seconds() {
+        let now = Instant::now();
+        let (mut q, ids) = queue_with(now, &["a"]);
+        assert!(q.due_for_reconcile(now + Duration::from_secs(1)).is_empty());
+        let t2 = now + Duration::from_secs(2);
+        assert_eq!(q.due_for_reconcile(t2), vec![(ids[0], 1, "a".to_string())]);
+        assert!(q.due_for_reconcile(t2 + Duration::from_secs(1)).is_empty());
+        assert_eq!(q.due_for_reconcile(t2 + Duration::from_secs(2)).len(), 1);
+    }
+
+    #[test]
+    fn next_wake_is_the_nearest_expiry_or_reconcile() {
+        let now = Instant::now();
+        assert_eq!(ApprovalQueue::default().next_wake(now), None);
+        let (mut q, _) = queue_with(now, &["a"]);
+        assert_eq!(q.next_wake(now), Some(RECONCILE_EVERY));
+        assert_eq!(
+            q.next_wake(now + Duration::from_secs(5)),
+            Some(Duration::ZERO)
+        );
+        // After reconciling late, the expiry becomes the nearest wake.
+        let late = now + APPROVAL_TIMEOUT - Duration::from_secs(1);
+        q.due_for_reconcile(late);
+        assert_eq!(q.next_wake(late), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn next_step_maps_outcomes() {
+        assert!(matches!(
+            next_step("r", &ApprovalOutcome::Approved { remember: true }),
+            Next::Execute
+        ));
+        let Next::Report(denied) = next_step("r", &ApprovalOutcome::Denied) else {
+            panic!("denied should report")
+        };
+        let err = denied.error.unwrap();
+        assert_eq!(err.class, CapabilityErrorClass::Denied);
+        assert_eq!(err.message, "用户拒绝了这次操作");
+        assert_eq!(denied.request_id, "r");
+        let Next::Report(timed_out) = next_step("r", &ApprovalOutcome::TimedOut) else {
+            panic!("timeout should report")
+        };
+        let err = timed_out.error.unwrap();
+        assert_eq!(err.class, CapabilityErrorClass::ApprovalTimeout);
+        assert_eq!(err.message, "超过 5 分钟无人审批,已按拒绝处理");
+        assert!(matches!(
+            next_step("r", &ApprovalOutcome::Cancelled),
+            Next::Drop
+        ));
+    }
+
+    #[test]
+    fn sanitize_detail_replaces_controls_and_bidi() {
+        assert_eq!(sanitize_detail("echo \u{1b}[31mhi"), "echo \\x1b[31mhi");
+        assert_eq!(sanitize_detail("a\nb\tc"), "a\nb\tc");
+        assert_eq!(sanitize_detail("\u{202e}evil"), "\\u{202e}evil");
+        assert_eq!(sanitize_detail("\u{7f}"), "\\x7f");
+        assert_eq!(sanitize_detail("\u{85}"), "\\u{85}");
+        assert_eq!(sanitize_detail("普通 text"), "普通 text");
+    }
+}
