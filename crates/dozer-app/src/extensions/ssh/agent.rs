@@ -496,11 +496,12 @@ pub(crate) fn prepare_exec(
     })
 }
 
-/// 执行一条已放行的命令:排到名额 → 核对请求仍在等待 → 读钥匙串 → 执行。
+/// 执行一条已放行的命令:排到名额 → 核对请求仍在等待 → 读钥匙串 → 再核对 → 执行。
 ///
-/// 核对放在排队之后、紧挨着执行:agent 取消后审批框最多 2 秒才撤掉,排队也可能很久,
-/// 不能执行一个已无人等待的请求。查询结果不是 `Running`(含查询失败)就返回 `None`:
-/// 不执行,也没有结果可报。
+/// 不能执行一个已无人等待的请求,而两处等待都可能很久:排队(以及 agent 取消后审批框
+/// 最多 2 秒才撤掉)之后核对一次,免得为作废的请求弹钥匙串授权框;授权框本身又可能
+/// 停留几分钟,所以拿到口令后、握手前再核对一次。任一次查询结果不是 `Running`(含
+/// 查询失败)就返回 `None`:不执行,也没有结果可报。
 pub(crate) async fn run_exec_job<Q, QF, QE, P, E, EF>(
     job: ExecJob,
     limiter: &HostLimiter,
@@ -509,21 +510,28 @@ pub(crate) async fn run_exec_job<Q, QF, QE, P, E, EF>(
     exec: E,
 ) -> Option<CapabilityResult>
 where
-    Q: FnOnce() -> QF,
+    Q: Fn() -> QF,
     QF: Future<Output = Result<CapabilityResult, QE>>,
     P: FnOnce() -> Option<String> + Send + 'static,
     E: FnOnce(SshHost, Option<String>, String, u32) -> EF,
     EF: Future<Output = Result<ExecOutcome, ExecError>>,
 {
     let _slot = limiter.acquire(&job.host.id).await;
-    let alive = matches!(query().await, Ok(answer) if answer.status == CapabilityStatus::Running);
-    if !alive {
+    if !is_running(query().await) {
         return None;
     }
     // 读钥匙串可能弹系统授权框并阻塞,不能占住异步线程。
     let password = tokio::task::spawn_blocking(password).await.ok().flatten();
+    if !is_running(query().await) {
+        drop(password);
+        return None;
+    }
     let outcome = exec(job.host, password, job.command, job.timeout_secs).await;
     Some(exec_result(&job.request_id, outcome))
+}
+
+fn is_running<E>(answer: Result<CapabilityResult, E>) -> bool {
+    matches!(answer, Ok(answer) if answer.status == CapabilityStatus::Running)
 }
 
 /// 执行结局 → 回给 agent 的结果。
@@ -1179,7 +1187,7 @@ mod tests {
             let result = run_exec_job(
                 job(None),
                 &HostLimiter::default(),
-                async || gone,
+                async || gone.clone(),
                 || panic!("the keychain must not be read for a dead request"),
                 async |_, _, _, _| {
                     ran.set(true);
@@ -1189,6 +1197,47 @@ mod tests {
             .await;
             assert!(result.is_none());
             assert!(!ran.get(), "a dead request must not execute");
+        }
+    }
+
+    /// 系统授权框可能停留几分钟,期间 agent 已取消:用户再点允许也不能执行。
+    #[tokio::test]
+    async fn liveness_is_rechecked_after_the_keychain_read() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let limiter = HostLimiter::default();
+        let keychain_reads = Arc::new(AtomicUsize::new(0));
+        let queries = Cell::new(0);
+        let executions = Cell::new(0);
+        let reads = keychain_reads.clone();
+        let result = run_exec_job(
+            job(None),
+            &limiter,
+            async || {
+                queries.set(queries.get() + 1);
+                answer(if queries.get() == 1 {
+                    CapabilityStatus::Running
+                } else {
+                    CapabilityStatus::Failed
+                })
+            },
+            move || {
+                reads.fetch_add(1, Ordering::SeqCst);
+                Some("s3cret".to_string())
+            },
+            async |_, _, _, _| {
+                executions.set(executions.get() + 1);
+                Ok(outcome())
+            },
+        )
+        .await;
+        assert_eq!(keychain_reads.load(Ordering::SeqCst), 1);
+        assert_eq!(queries.get(), 2);
+        assert_eq!(executions.get(), 0);
+        assert!(result.is_none());
+        // 名额已归还:三个都能立即拿到。
+        let mut held = Vec::new();
+        for _ in 0..PER_HOST_INFLIGHT {
+            held.push(acquires_soon(&limiter, "a1").await.expect("free slot"));
         }
     }
 
