@@ -28,6 +28,7 @@ const NEW_FILE_HEADING: &str = "# 项目规则\n";
 const REFS_BEGIN: &str = "<!-- dozer:rules:begin -->";
 const REFS_END: &str = "<!-- dozer:rules:end -->";
 const CLAUDE_REF: &str = "@docs/dozer-rules.md\n";
+const AGENTS_IMPORT: &str = "@AGENTS.md\n";
 const AGENTS_REF: &str = "开工前必须阅读 `docs/dozer-rules.md`(本项目的规则,由 Dozer 维护)。\n";
 
 const MAX_FILE_BYTES: usize = 256 * 1024;
@@ -82,7 +83,8 @@ fn find_spans(
         offset += line.len();
         let content = line.strip_suffix('\n').unwrap_or(line);
         let content = content.strip_suffix('\r').unwrap_or(content);
-        match (classify(content)?, open) {
+        // 编辑器/格式化工具可能在标记后留下空白;不容忍的话会当成没有标记而重复追加。
+        match (classify(content.trim_end_matches([' ', '\t']))?, open) {
             (None, _) => {}
             (Some((Edge::Begin, id)), None) => {
                 if !seen.insert(id) {
@@ -170,6 +172,21 @@ fn to_lf(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
+/// 去掉首尾的空白行和末尾换行;首行缩进与末行行尾空格保留。
+fn trim_blank_lines(mut text: &str) -> &str {
+    while let Some((line, rest)) = text.split_once('\n')
+        && line.trim().is_empty()
+    {
+        text = rest;
+    }
+    while let Some((rest, line)) = text.rsplit_once('\n')
+        && line.trim().is_empty()
+    {
+        text = rest;
+    }
+    if text.trim().is_empty() { "" } else { text }
+}
+
 fn sha256(text: &str) -> String {
     Sha256::digest(text.as_bytes())
         .iter()
@@ -183,15 +200,16 @@ pub fn parse(text: &str) -> Result<Vec<Section>, String> {
         .into_iter()
         .map(|span| {
             let inner = to_lf(&text[span.inner]);
-            let (title, body) = match inner.strip_prefix("## ") {
+            // 格式化工具会在标记旁加空行,不能因此认不出标题。
+            let content = trim_blank_lines(&inner);
+            let (title, body) = match content.strip_prefix("## ") {
                 Some(rest) => rest.split_once('\n').unwrap_or((rest, "")),
-                None => ("", inner.as_str()),
+                None => ("", content),
             };
-            let body = body.strip_prefix('\n').unwrap_or(body);
             Section {
                 uuid: span.id,
                 title: title.to_string(),
-                body: body.strip_suffix('\n').unwrap_or(body).to_string(),
+                body: trim_blank_lines(body).to_string(),
                 hash: sha256(&inner),
             }
         })
@@ -200,33 +218,50 @@ pub fn parse(text: &str) -> Result<Vec<Section>, String> {
 
 /// 一条规则在文件里的完整文本(含标记,以换行结尾)。
 pub fn render_section(uuid: &str, title: &str, body: &str) -> String {
-    managed_block::block(
-        &format!("<!-- dozer:rule:{uuid}:begin -->"),
-        &format!("<!-- dozer:rule:{uuid}:end -->"),
-        &format!("## {title}\n\n{}\n", to_lf(body)),
+    let (begin, end) = section_markers(uuid);
+    managed_block::block(&begin, &end, &section_inner(title, body))
+}
+
+fn section_markers(uuid: &str) -> (String, String) {
+    (
+        format!("<!-- dozer:rule:{uuid}:begin -->"),
+        format!("<!-- dozer:rule:{uuid}:end -->"),
     )
 }
 
-/// 用 `block` 替换 `span`,没有就追加到末尾;内容(不计换行符差异)一致时原样返回。
-fn put_block(text: &str, span: Option<&Span>, block: &str) -> String {
+fn section_inner(title: &str, body: &str) -> String {
+    format!("## {title}\n\n{}\n", to_lf(body))
+}
+
+/// 把 `begin`/`end` 之间写成 `inner`:已有(`span`)则原地替换,没有则追加到末尾;
+/// 标记之间的内容(不计换行符差异)一致时原样返回。
+fn put_block(text: &str, span: Option<&Span>, begin: &str, end: &str, inner: &str) -> String {
+    let block = managed_block::block(begin, end, inner);
     let Some(span) = span else {
-        return managed_block::append(text, block);
+        // `append` 只认 LF 的空行。
+        return if text.ends_with("\r\n\r\n") {
+            format!("{text}{block}")
+        } else {
+            managed_block::append(text, &block)
+        };
     };
-    let block = block.strip_suffix('\n').unwrap_or(block);
-    if to_lf(&text[span.start..span.marker_end]) == block {
+    if to_lf(&text[span.inner.clone()]) == inner {
         return text.to_string();
     }
+    let block = block.strip_suffix('\n').unwrap_or(&block);
     format!("{}{block}{}", &text[..span.start], &text[span.marker_end..])
 }
 
-/// 删掉一段,连同追加时加在它前面的空行;不会让前后两段文字粘到一起。
+/// 删掉一段,连同追加时加在它前面的那个空行。前面有两个以上空行时是用户自己的
+/// (追加最多凑成一个),不动;也不会让前后两段文字粘到一起。
 fn cut_block(text: &str, span: &Span) -> String {
+    // 我们加的空行总是 LF,`\r\n` 的空行一定不是我们的。
+    fn without_blank_line(head: &str) -> Option<&str> {
+        head.strip_suffix('\n').filter(|h| h.ends_with('\n'))
+    }
     let (mut head, tail) = (&text[..span.start], &text[span.stop..]);
-    let without_blank = head
-        .strip_suffix("\r\n")
-        .or_else(|| head.strip_suffix('\n'))
-        .filter(|h| h.ends_with('\n'));
-    if let Some(shorter) = without_blank
+    if let Some(shorter) = without_blank_line(head)
+        && without_blank_line(shorter).is_none()
         && (tail.is_empty() || tail.starts_with('\n') || tail.starts_with("\r\n"))
     {
         head = shorter;
@@ -339,6 +374,16 @@ impl Planned {
         self.text.as_deref().unwrap_or_default()
     }
 
+    /// 除 Dozer 的块之外还有没有内容。
+    fn has_own_content(&self) -> bool {
+        let text = self.text();
+        let (head, tail) = match self.spans.first() {
+            Some(span) => (&text[..span.start], &text[span.stop..]),
+            None => (text, ""),
+        };
+        !head.trim().is_empty() || !tail.trim().is_empty()
+    }
+
     /// 改成 `updated` 所需的改动;内容没变则没有。
     fn change_to(&self, updated: String) -> Result<Option<RuleFileChange>, String> {
         if self.text.as_deref() == Some(updated.as_str()) {
@@ -385,9 +430,20 @@ fn survey(root: &Path) -> Result<(Planned, Vec<(Planned, String)>), String> {
             format!("{CLAUDE_REF}{AGENTS_REF}"),
         )]
     } else {
+        let claude = read(CLAUDE_PATH, &claude)?;
+        let agents = read(AGENTS_PATH, &agents)?;
+        // 没有 CLAUDE.md 时 Claude 会读 AGENTS.md;我们一建 CLAUDE.md 就把它挡住了,
+        // 所以用户在 AGENTS.md 里有自己的内容时要引回来。已写下的这一行以后保留。
+        let import_agents = match claude.spans.first() {
+            Some(span) => claude.text()[span.inner.clone()]
+                .lines()
+                .any(|line| line.trim() == AGENTS_IMPORT.trim()),
+            None => claude.text.is_none() && agents.has_own_content(),
+        };
+        let import = if import_agents { AGENTS_IMPORT } else { "" };
         vec![
-            (read(CLAUDE_PATH, &claude)?, CLAUDE_REF.to_string()),
-            (read(AGENTS_PATH, &agents)?, AGENTS_REF.to_string()),
+            (claude, format!("{CLAUDE_REF}{import}")),
+            (agents, AGENTS_REF.to_string()),
         ]
     };
     Ok((read(RULES_PATH, &rules)?, references))
@@ -402,14 +458,16 @@ pub fn plan_upsert(
 ) -> Result<Vec<RuleFileChange>, String> {
     validate(uuid, title, body)?;
     let (rules, references) = survey(root)?;
-    let section = render_section(uuid, title, body);
+    let (begin, end) = section_markers(uuid);
+    let section = section_inner(title, body);
     let span = rules.spans.iter().find(|s| s.id == uuid);
     let current = rules.text.as_deref().unwrap_or(NEW_FILE_HEADING);
     let mut changes = Vec::new();
-    changes.extend(rules.change_to(put_block(current, span, &section))?);
+    changes.extend(rules.change_to(put_block(current, span, &begin, &end, &section))?);
     for (file, inner) in references {
-        let block = managed_block::block(REFS_BEGIN, REFS_END, &inner);
-        changes.extend(file.change_to(put_block(file.text(), file.spans.first(), &block))?);
+        let span = file.spans.first();
+        let updated = put_block(file.text(), span, REFS_BEGIN, REFS_END, &inner);
+        changes.extend(file.change_to(updated)?);
     }
     Ok(changes)
 }
@@ -955,5 +1013,72 @@ mod tests {
             parse("<!-- dozer:rule:u1:begin -->\n<!-- dozer:rule:u1:end -->\n").unwrap()[0].body,
             ""
         );
+    }
+
+    #[test]
+    fn blank_lines_a_formatter_adds_do_not_hide_the_title() {
+        let raw = "<!-- dozer:rule:u1:begin -->\n\n \n## 标题\n\n\n    缩进\n\n第二段\n\n\n<!-- dozer:rule:u1:end -->\n";
+        let section = &parse(raw).unwrap()[0];
+        assert_eq!(section.title, "标题");
+        assert_eq!(section.body, "    缩进\n\n第二段");
+        let tidy = render_section("u1", &section.title, &section.body);
+        assert_ne!(
+            section.hash,
+            parse(&tidy).unwrap()[0].hash,
+            "哈希按原始内容算"
+        );
+    }
+
+    #[test]
+    fn blank_lines_the_user_had_survive_promote_and_demote() {
+        for user in ["a\r\n\r\n", "a\n\n\n", "a\n\n\n\n", "a\r\n\r\n\r\n", "a\n"] {
+            let dir = project();
+            let root = dir.path();
+            put(root, RULES_PATH, user);
+            for _ in 0..2 {
+                promote(root, "u1", "t", "b").unwrap();
+                commit(root, &plan_remove(root, "u1").unwrap()).unwrap();
+                assert_eq!(get(root, RULES_PATH), user);
+            }
+        }
+    }
+
+    #[test]
+    fn trailing_spaces_after_a_marker_do_not_hide_it() {
+        let dir = project();
+        let root = dir.path();
+        promote(root, "u1", "t", "b").unwrap();
+        for rel in TARGETS {
+            put(root, rel, &get(root, rel).replace("-->\n", "--> \t\r\n"));
+        }
+        assert_eq!(read_sections(root).unwrap().len(), 1);
+        assert!(plan_upsert(root, "u1", "t", "b").unwrap().is_empty());
+        promote(root, "u1", "t", "新").unwrap();
+        assert_eq!(read_sections(root).unwrap().len(), 1);
+        assert_eq!(read_sections(root).unwrap()[0].body, "新");
+    }
+
+    #[test]
+    fn a_new_claude_file_imports_an_existing_agents_file() {
+        const BOTH: &str = "<!-- dozer:rules:begin -->\n@docs/dozer-rules.md\n@AGENTS.md\n<!-- dozer:rules:end -->\n";
+        let dir = project();
+        let root = dir.path();
+        put(root, "AGENTS.md", "# 我的约定\n");
+        promote(root, "u1", "t", "b").unwrap();
+        assert_eq!(get(root, "CLAUDE.md"), BOTH);
+        assert!(plan_upsert(root, "u1", "t", "b").unwrap().is_empty());
+        promote(root, "u2", "t", "b").unwrap();
+        assert_eq!(get(root, "CLAUDE.md"), BOTH);
+
+        // AGENTS.md 里只有 Dozer 的块,或 CLAUDE.md 本来就有:不加这一行。
+        fs::remove_file(root.join("CLAUDE.md")).unwrap();
+        let block = managed_block::block(REFS_BEGIN, REFS_END, AGENTS_REF);
+        put(root, "AGENTS.md", &format!("\n{block}\n"));
+        promote(root, "u1", "t", "c").unwrap();
+        assert!(!get(root, "CLAUDE.md").contains("@AGENTS.md"));
+        put(root, "AGENTS.md", "# 我的约定\n");
+        put(root, "CLAUDE.md", "# mine\n");
+        promote(root, "u1", "t", "d").unwrap();
+        assert!(!get(root, "CLAUDE.md").contains("@AGENTS.md"));
     }
 }
