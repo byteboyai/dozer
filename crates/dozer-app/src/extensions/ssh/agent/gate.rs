@@ -10,6 +10,9 @@ use crate::approval::{
 use crate::extensions::ssh::trust::host_fingerprint;
 use crate::extensions::ssh::{self, AuthMethod, SSH_OWNER, SshHost, t};
 
+/// 审批框里最多展示的待写入内容。
+const WRITE_PREVIEW_BYTES: usize = 4 * 1024;
+
 /// `ssh_*` 工具共用的审批门禁(登记在 `approval::GATES`)。
 pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
     let hosts = ctx.workspace.map(|ws| ws.ssh.hosts());
@@ -40,7 +43,6 @@ pub(in crate::extensions::ssh) fn decide_for(
         Ok(target) => target,
         Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
     };
-    let Action::Exec { command, .. } = action;
     let trust_available = trust_available && host.key_allows_trust();
     if trust_available && host.agent_auto_approve {
         return Decision::Auto;
@@ -71,13 +73,19 @@ pub(in crate::extensions::ssh) fn decide_for(
             None => fields.push((
                 t(
                     "agent.field_key_unresolved",
-                    "Private key file (not found, the command will fail)",
+                    "Private key file (not found, this will fail)",
                     locale,
                 ),
                 key_path.clone(),
             )),
         }
     }
+    let ActionSummary {
+        title,
+        fields: action_fields,
+        detail,
+    } = summarize(action, &host.name, locale);
+    fields.extend(action_fields);
     fields.push((
         t("agent.field_agent", "Agent", locale),
         actor_label(request, locale),
@@ -85,15 +93,9 @@ pub(in crate::extensions::ssh) fn decide_for(
     Decision::Ask(Box::new(ApprovalAsk {
         panel: "ssh",
         summary: ApprovalSummary {
-            title: crate::i18n::panel_text_args(
-                SSH_OWNER,
-                "agent.exec_title",
-                "Run a command on {host}",
-                locale,
-                &[("host", &host.name)],
-            ),
+            title,
             fields,
-            detail: Some(command),
+            detail,
         },
         remember: trust_available.then(|| RememberOffer {
             label: t(
@@ -111,6 +113,104 @@ pub(in crate::extensions::ssh) fn decide_for(
     }))
 }
 
+/// 审批框里与具体动作有关的部分。
+struct ActionSummary {
+    title: String,
+    fields: Vec<(String, String)>,
+    detail: Option<String>,
+}
+
+/// 只依据参数,不连接主机(所以不知道目标是否已存在)。
+fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
+    let args = |key: &str, fallback: &str, args: &[(&str, &str)]| {
+        crate::i18n::panel_text_args(SSH_OWNER, key, fallback, locale, args)
+    };
+    let path_field = |path: &str| {
+        let label = t("agent.field_path", "Remote path", locale);
+        (label, path.to_string())
+    };
+    match action {
+        Action::Exec { command, .. } => ActionSummary {
+            title: args(
+                "agent.exec_title",
+                "Run a command on {host}",
+                &[("host", host)],
+            ),
+            fields: Vec::new(),
+            detail: Some(command),
+        },
+        Action::List { path } => ActionSummary {
+            title: args(
+                "agent.list_title",
+                "List a directory on {host}: {path}",
+                &[("host", host), ("path", &path)],
+            ),
+            fields: vec![path_field(&path)],
+            detail: None,
+        },
+        Action::Read { path, .. } => ActionSummary {
+            title: args(
+                "agent.read_title",
+                "Read a file on {host}: {path}",
+                &[("host", host), ("path", &path)],
+            ),
+            fields: vec![path_field(&path)],
+            detail: None,
+        },
+        Action::Write {
+            path,
+            content,
+            overwrite,
+        } => {
+            let total = content.len();
+            let mut fields = vec![
+                path_field(&path),
+                (
+                    t("agent.field_size", "Size", locale),
+                    args(
+                        "agent.size_bytes",
+                        "{n} bytes",
+                        &[("n", &total.to_string())],
+                    ),
+                ),
+                (
+                    t("agent.field_overwrite", "Overwrite", locale),
+                    if overwrite {
+                        t(
+                            "agent.overwrite_yes",
+                            "Yes, replaces the file if it exists",
+                            locale,
+                        )
+                    } else {
+                        t("agent.overwrite_no", "No, fails if the file exists", locale)
+                    },
+                ),
+            ];
+            let shown = content.floor_char_boundary(WRITE_PREVIEW_BYTES);
+            if shown < total {
+                // 放在字段里而不是正文里:正文由 agent 提供,可以仿造一句说明。
+                fields.push((
+                    t("agent.field_preview", "Preview", locale),
+                    args(
+                        "agent.preview_cut",
+                        "Only the first {shown} of {total} bytes are shown below",
+                        &[("shown", &shown.to_string()), ("total", &total.to_string())],
+                    ),
+                ));
+            }
+            ActionSummary {
+                title: args(
+                    "agent.write_title",
+                    "Write a file on {host}: {path}",
+                    &[("host", host), ("path", &path)],
+                ),
+                fields,
+                detail: (shown > 0).then(|| content[..shown].to_string()),
+            }
+        }
+    }
+}
+
 fn actor_label(request: &CapabilityRequest, locale: &str) -> String {
     request
         .actor
@@ -118,38 +218,53 @@ fn actor_label(request: &CapabilityRequest, locale: &str) -> String {
         .unwrap_or_else(|| t("agent.unknown", "unknown", locale))
 }
 
-/// 免确认放行一条命令后给用户看的提示。
+/// 免确认放行一次调用后给用户看的提示。
 pub(crate) struct AutoRunNotice {
     pub(crate) host_id: String,
-    /// Toast 去重键:同一台主机合并成一条。
+    /// Toast 去重键:同一台主机的命令合并成一条,文件操作合并成另一条。
     pub(crate) key: String,
     pub(crate) text: dozer_model::LocalizedText,
 }
 
-/// 只说谁、在哪台主机上,不含命令文本。不是 `ssh_exec` 或主机解析不到时为 `None`。
+/// 只说谁、在哪台主机上、做了哪一类事,不含命令、路径或内容。不是要审批的 `ssh_*`
+/// 能力或主机解析不到时为 `None`。
 pub(crate) fn auto_run_notice(
     request: &CapabilityRequest,
     hosts: &[SshHost],
     locale: &str,
     bound: Option<&str>,
 ) -> Option<AutoRunNotice> {
-    if request.capability != dozer_panel_ssh::EXEC.decl.name {
-        return None;
-    }
-    let (key, _) = action::parse(request).ok()?;
+    let (key, action) = action::parse(request).ok()?;
     let host = target_host(hosts, &key, bound).ok()?;
+    let (actor, name) = (
+        sanitize_line(&actor_label(request, locale)),
+        sanitize_line(&host.name),
+    );
+    let args = [("agent", actor.as_str()), ("host", name.as_str())];
+    let (key, text) = match action {
+        Action::Exec { .. } => (
+            "ssh-agent-auto-run",
+            crate::i18n::panel_keyed_args(
+                SSH_OWNER,
+                "agent.auto_ran",
+                "{agent} ran a command on {host}",
+                &args,
+            ),
+        ),
+        Action::List { .. } | Action::Read { .. } | Action::Write { .. } => (
+            "ssh-agent-auto-files",
+            crate::i18n::panel_keyed_args(
+                SSH_OWNER,
+                "agent.auto_files",
+                "{agent} worked with files on {host}",
+                &args,
+            ),
+        ),
+    };
     Some(AutoRunNotice {
         host_id: host.id.clone(),
-        key: format!("ssh-agent-auto-run:{}", host.id),
-        text: crate::i18n::panel_keyed_args(
-            SSH_OWNER,
-            "agent.auto_ran",
-            "{agent} ran a command on {host}",
-            &[
-                ("agent", &sanitize_line(&actor_label(request, locale))),
-                ("host", &sanitize_line(&host.name)),
-            ],
-        ),
+        key: format!("{key}:{}", host.id),
+        text,
     })
 }
 
@@ -334,6 +449,127 @@ mod tests {
         let mut other = exec_request("web");
         other.capability = "git_log_selection".into();
         assert!(auto_run_notice(&other, &hosts, "zh-CN", None).is_none());
+    }
+
+    // ---- SFTP 工具 ----
+
+    fn sftp_ask(capability: &str, args: serde_json::Value) -> ApprovalSummary {
+        let request = sftp_request(capability, args);
+        let hosts = [host("a1", "web")];
+        expect_ask(decide_for(&request, Some(&hosts), true, "zh-CN", None)).summary
+    }
+
+    fn field<'a>(summary: &'a ApprovalSummary, label: &str) -> Option<&'a str> {
+        let found = summary.fields.iter().find(|(name, _)| name == label);
+        found.map(|(_, value)| value.as_str())
+    }
+
+    #[test]
+    fn list_summary_names_the_path() {
+        for (capability, title) in [
+            ("ssh_sftp_list", "在 web 上列目录:/var/log"),
+            ("ssh_sftp_read", "在 web 上读取文件:/var/log"),
+        ] {
+            let summary = sftp_ask(capability, serde_json::json!({ "path": "/var/log" }));
+            assert_eq!(summary.title, title);
+            assert_eq!(field(&summary, "远端路径"), Some("/var/log"));
+            assert_eq!(field(&summary, "地址"), Some("u@h:22"));
+            assert_eq!(field(&summary, "发起 agent"), Some("Claude"));
+            assert_eq!(summary.detail, None);
+        }
+    }
+
+    #[test]
+    fn write_summary_shows_size_and_overwrite_flag() {
+        let ask = |content: &str, overwrite: Option<bool>| {
+            let args = serde_json::json!({
+                "path": "/etc/motd", "content": content, "overwrite": overwrite,
+            });
+            sftp_ask("ssh_sftp_write", args)
+        };
+        let summary = ask("你好", None);
+        assert_eq!(summary.title, "在 web 上写入文件:/etc/motd");
+        assert_eq!(field(&summary, "大小"), Some("6 字节"));
+        assert_eq!(field(&summary, "覆盖"), Some("否,文件已存在则失败"));
+        assert_eq!(summary.detail.as_deref(), Some("你好"));
+        assert_eq!(field(&summary, "预览"), None);
+
+        let summary = ask("", Some(true));
+        assert_eq!(field(&summary, "大小"), Some("0 字节"));
+        assert_eq!(field(&summary, "覆盖"), Some("是,文件已存在则替换"));
+        assert_eq!(summary.detail, None);
+
+        // 正好 4 KiB 全部展示;再多就只展示开头,并停在字符边界上。
+        let exact = "x".repeat(4_096);
+        let summary = ask(&exact, None);
+        assert_eq!(summary.detail, Some(exact));
+        assert_eq!(field(&summary, "预览"), None);
+        let summary = ask(&"中".repeat(2_000), None);
+        assert_eq!(summary.detail, Some("中".repeat(1_365)));
+        assert_eq!(field(&summary, "大小"), Some("6000 字节"));
+        assert_eq!(
+            field(&summary, "预览"),
+            Some("下面只显示开头 4095 字节,共 6000 字节")
+        );
+    }
+
+    #[test]
+    fn sftp_tools_share_the_ssh_decide_gate() {
+        let request = exec_request("web");
+        let unloaded = GateContext {
+            request: &request,
+            workspace: None,
+            locale: "zh-CN",
+            bound: None,
+        };
+        for request in sftp_requests() {
+            let gate = crate::approval::gate_for(&request.capability).expect("a gate");
+            assert!(std::ptr::fn_addr_eq(
+                gate.decide,
+                decide as fn(&GateContext<'_>) -> Decision
+            ));
+            let context = GateContext {
+                request: &request,
+                ..unloaded
+            };
+            assert!(matches!(
+                (gate.decide)(&context),
+                Decision::Fail(CapabilityErrorClass::ProjectUnavailable, _)
+            ));
+
+            let decide =
+                |hosts: &[SshHost], trust| decide_for(&request, Some(hosts), trust, "zh-CN", None);
+            let auto = [auto_host("a1", "web")];
+            assert!(matches!(decide(&auto, true), Decision::Auto));
+            assert!(expect_ask(decide(&auto, false)).remember.is_none());
+            let ask = expect_ask(decide(&[host("a1", "web")], true));
+            assert!(ask.remember.is_some() && ask.bound.is_some());
+            for unresolved in [&[][..], &[host("a1", "web"), host("b2", "web")]] {
+                assert!(matches!(
+                    decide(unresolved, true),
+                    Decision::Fail(CapabilityErrorClass::InvalidParams, _)
+                ));
+            }
+        }
+    }
+
+    /// 自动放行时日志与 Toast 只用 [`AutoRunNotice`] 的字段。
+    #[test]
+    fn write_content_never_reaches_logs_or_toast_text() {
+        let hosts = [auto_host("a1", "web")];
+        for request in sftp_requests() {
+            let notice = auto_run_notice(&request, &hosts, "zh-CN", None).expect("notice");
+            assert_eq!(
+                crate::i18n::render_localized(&notice.text, "zh-CN"),
+                "Claude 在 web 上操作了文件"
+            );
+            let everything = format!("{:?} {} {}", notice.text, notice.key, notice.host_id);
+            assert!(!everything.contains("secret-content"), "{everything}");
+            assert!(!everything.contains("config.toml"), "{everything}");
+            // 不与「执行了一条命令」互相顶掉。
+            let exec = auto_run_notice(&exec_request("web"), &hosts, "zh-CN", None).unwrap();
+            assert_ne!(notice.key, exec.key);
+        }
     }
 
     // ---- 「批准并不再询问」之后重新判定其余待审请求 ----

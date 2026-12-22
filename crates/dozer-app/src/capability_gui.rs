@@ -39,6 +39,9 @@ pub const HANDLED: &[&str] = &[
     "git_log_selection",
     "ssh_list_hosts",
     "ssh_exec",
+    "ssh_sftp_list",
+    "ssh_sftp_read",
+    "ssh_sftp_write",
     // Every browser action, including the two without an MCP tool
     // (`browser_stop` / `browser_clear_scope_storage`) that only ride the
     // legacy wire. `handled_covers_every_browser_action` keeps this in sync
@@ -151,7 +154,7 @@ pub(crate) fn plan(request: &CapabilityRequest, project_loaded: bool) -> Plan {
                 }))
             }
         }
-        "ssh_list_hosts" | "ssh_exec" => {
+        "ssh_list_hosts" | "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write" => {
             if project_loaded {
                 Plan::Ssh
             } else {
@@ -535,7 +538,8 @@ impl App {
     }
 
     /// Leave a trace of a call that ran without asking: a log line, and a toast
-    /// merged per host. Neither contains the command.
+    /// merged per host. Neither contains the
+    /// command, a path or file content.
     fn note_auto_run(&mut self, project_id: i64, request: &CapabilityRequest, bound: Option<&str>) {
         let notice = ssh::agent::auto_run_notice(
             request,
@@ -634,17 +638,19 @@ impl App {
                 &request.request_id,
                 list_hosts_value(ws.ssh.hosts()),
             )),
-            "ssh_exec" => match ssh::agent::prepare_job(request, ws.ssh.hosts(), bound) {
-                Ok(job) => {
-                    spawn_ssh_job(io, project_id, job);
-                    None
+            "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write" => {
+                match ssh::agent::prepare_job(request, ws.ssh.hosts(), bound) {
+                    Ok(job) => {
+                        spawn_ssh_job(io, project_id, job);
+                        None
+                    }
+                    Err(message) => Some(CapabilityResult::failed(
+                        &request.request_id,
+                        CapabilityErrorClass::InvalidParams,
+                        message,
+                    )),
                 }
-                Err(message) => Some(CapabilityResult::failed(
-                    &request.request_id,
-                    CapabilityErrorClass::InvalidParams,
-                    message,
-                )),
-            },
+            }
             other => Some(CapabilityResult::failed(
                 &request.request_id,
                 CapabilityErrorClass::Internal,
@@ -1010,6 +1016,23 @@ mod tests {
         );
     }
 
+    /// Every gated capability takes the SSH path, never the browser fallback.
+    #[test]
+    fn gated_ssh_capabilities_plan_as_ssh() {
+        for gate in GATES {
+            let request = CapabilityRequest {
+                capability: gate.capability.into(),
+                args: json!({}),
+                ..preview_request("s1")
+            };
+            assert_eq!(plan(&request, true), Plan::Ssh, "{}", gate.capability);
+            assert!(matches!(
+                plan(&request, false),
+                Plan::Fail(CapabilityErrorClass::ProjectUnavailable, _)
+            ));
+        }
+    }
+
     #[test]
     fn handled_covers_every_browser_action() {
         let mut expected: Vec<&str> = vec![
@@ -1017,6 +1040,9 @@ mod tests {
             "git_log_selection",
             "ssh_list_hosts",
             "ssh_exec",
+            "ssh_sftp_list",
+            "ssh_sftp_read",
+            "ssh_sftp_write",
         ];
         expected.extend_from_slice(dozer_core::browser_capability::BROWSER_CAPABILITY_NAMES);
         expected.sort_unstable();

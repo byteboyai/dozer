@@ -68,6 +68,9 @@ pub const DECLS: &[CapabilityDecl] = &[
     // ssh:外部 agent 操作用户配置的 SSH 主机(声明在 dozer-panel-ssh,逐个任务登记)。
     dozer_panel_ssh::LIST_HOSTS.decl,
     dozer_panel_ssh::EXEC.decl,
+    dozer_panel_ssh::SFTP_LIST.decl,
+    dozer_panel_ssh::SFTP_READ.decl,
+    dozer_panel_ssh::SFTP_WRITE.decl,
 ];
 
 /// 某个执行位置属于哪一层;未声明过的名字返回 `None`。

@@ -61,9 +61,21 @@
   "agent.field_address": "地址",
   "agent.field_key_file": "私钥文件",
   "agent.field_key_configured": "配置的私钥路径",
-  "agent.field_key_unresolved": "私钥文件(找不到,命令会失败)",
+  "agent.field_key_unresolved": "私钥文件(找不到,操作会失败)",
   "agent.field_agent": "发起 agent",
   "agent.unknown": "未知",
   "agent.remember": "批准并对这台主机不再询问",
-  "agent.auto_ran": "{agent} 在 {host} 上执行了一条命令"
+  "agent.auto_ran": "{agent} 在 {host} 上执行了一条命令",
+  "agent.list_title": "在 {host} 上列目录:{path}",
+  "agent.read_title": "在 {host} 上读取文件:{path}",
+  "agent.write_title": "在 {host} 上写入文件:{path}",
+  "agent.field_path": "远端路径",
+  "agent.field_size": "大小",
+  "agent.size_bytes": "{n} 字节",
+  "agent.field_overwrite": "覆盖",
+  "agent.overwrite_yes": "是,文件已存在则替换",
+  "agent.overwrite_no": "否,文件已存在则失败",
+  "agent.field_preview": "预览",
+  "agent.preview_cut": "下面只显示开头 {shown} 字节,共 {total} 字节",
+  "agent.auto_files": "{agent} 在 {host} 上操作了文件"
 }

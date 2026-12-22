@@ -188,6 +188,9 @@ pub fn routes() -> Vec<ToolRoute<DozerMcpServer>> {
     vec![
         route_no_args(&dozer_panel_ssh::LIST_HOSTS),
         route_with_args::<dozer_panel_ssh::ExecParams>(&dozer_panel_ssh::EXEC, true),
+        route_with_args::<dozer_panel_ssh::SftpListParams>(&dozer_panel_ssh::SFTP_LIST, false),
+        route_with_args::<dozer_panel_ssh::SftpReadParams>(&dozer_panel_ssh::SFTP_READ, false),
+        route_with_args::<dozer_panel_ssh::SftpWriteParams>(&dozer_panel_ssh::SFTP_WRITE, true),
     ]
 }
 

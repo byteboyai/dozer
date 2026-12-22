@@ -29,6 +29,8 @@ pub(crate) enum JobError {
     /// 私钥文件已不是载入主机时解析到的那个;没有发起连接。
     HostChanged,
     Ssh(SshError),
+    /// 已连上但文件操作没成功;文案直接给 agent。
+    Sftp(String),
 }
 
 /// 握手(含主机密钥校验与认证)后执行一个动作;连接随返回关闭。`connect_timeout`
@@ -206,6 +208,7 @@ pub(in crate::extensions::ssh) fn job_result(
             CapabilityErrorClass::InvalidParams,
             HOST_CHANGED.to_string(),
         ),
+        Err(JobError::Sftp(message)) => (CapabilityErrorClass::Internal, message),
         Err(JobError::Ssh(error)) => {
             let message = host_key_message(&error).unwrap_or_else(|| match error {
                 SshError::AuthFailed => {
@@ -311,6 +314,68 @@ mod tests {
             prepare_error(&[key_host("/keys/admin")], Some(&bound)),
             "主机配置在等待审批期间被修改"
         );
+    }
+
+    /// 与命令同一条路:任务里只剩解析到的文件,配置的路径不再出现。
+    #[tokio::test]
+    async fn sftp_uses_the_resolved_key_path_never_the_configured_one() {
+        let mut target = key_host("/keys/resolved");
+        target.auth = AuthMethod::PrivateKey {
+            key_path: "/project/configured".into(),
+        };
+        for request in sftp_requests() {
+            let job = prepare_job(&request, &[target.clone()], None).expect("job");
+            let resolved = AuthMethod::PrivateKey {
+                key_path: "/keys/resolved".into(),
+            };
+            assert_eq!(job.host.auth, resolved, "{}", request.capability);
+
+            // 解析到的文件已不在:失败,而不是退回去试配置的路径或口令。
+            let limit = Duration::from_secs(5);
+            let result = connect_and_run(job.host, None, job.action, limit).await;
+            assert!(
+                matches!(result, Err(JobError::HostChanged)),
+                "{}: {result:?}",
+                request.capability
+            );
+
+            let mut unresolved = target.clone();
+            unresolved.resolved_key = None;
+            assert!(prepare_job(&request, &[unresolved], None).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn sftp_shares_the_liveness_checks_and_the_host_limit() {
+        for request in sftp_requests() {
+            let hosts = [host("a1", "web")];
+            let job = || prepare_job(&request, &hosts, None).expect("job");
+            let limiter = HostLimiter::default();
+            let dead = run_job(
+                job(),
+                &limiter,
+                async || answer(CapabilityStatus::Failed),
+                || panic!("the keychain must not be read for a dead request"),
+                async |_, _, _| panic!("a dead request must not run"),
+            )
+            .await;
+            assert!(dead.is_none());
+            let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
+            let done = run_job(
+                job(),
+                &limiter,
+                async || answer(CapabilityStatus::Running),
+                || None,
+                async |_, _, _| {
+                    assert!(acquires_soon(&limiter, "a1").await.is_none());
+                    Err(JobError::Sftp("文件操作失败".into()))
+                },
+            )
+            .await
+            .expect("a result");
+            assert_eq!(done.error.unwrap().message, "文件操作失败");
+            assert!(acquires_soon(&limiter, "a1").await.is_some());
+        }
     }
 
     #[test]
@@ -430,7 +495,10 @@ mod tests {
                 let Action::Exec {
                     command,
                     timeout_secs: secs,
-                } = action;
+                } = action
+                else {
+                    panic!("expected a command")
+                };
                 seen.borrow_mut().push((host.id, password, command, secs));
                 Ok(outcome())
             },
@@ -463,7 +531,10 @@ mod tests {
                 async |_, _, action| {
                     let Action::Exec {
                         timeout_secs: secs, ..
-                    } = action;
+                    } = action
+                    else {
+                        panic!("expected a command")
+                    };
                     used.set(secs);
                     Ok(outcome())
                 },

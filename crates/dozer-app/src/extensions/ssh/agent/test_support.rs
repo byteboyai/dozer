@@ -68,3 +68,27 @@ pub(super) fn key_host(key_path: &str) -> SshHost {
         ..host("a1", "web")
     }
 }
+
+/// 对主机 `web` 的 SFTP 请求;`args` 里不必带 `host`。
+pub(super) fn sftp_request(capability: &str, mut args: serde_json::Value) -> CapabilityRequest {
+    args["host"] = "web".into();
+    CapabilityRequest {
+        capability: capability.into(),
+        args,
+        mutating: capability == "ssh_sftp_write",
+        ..exec_request("web")
+    }
+}
+
+/// 每个 SFTP 工具一条合法的请求。
+pub(super) fn sftp_requests() -> [CapabilityRequest; 3] {
+    let path = "/srv/app/config.toml";
+    [
+        sftp_request("ssh_sftp_list", serde_json::json!({ "path": path })),
+        sftp_request("ssh_sftp_read", serde_json::json!({ "path": path })),
+        sftp_request(
+            "ssh_sftp_write",
+            serde_json::json!({ "path": path, "content": "secret-content" }),
+        ),
+    ]
+}

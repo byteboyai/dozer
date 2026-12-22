@@ -96,7 +96,16 @@ fn each_feature_group_removes_exactly_its_tools() {
             "git_log",
             &["git_log_list", "git_log_files", "git_log_selection"],
         ),
-        ("ssh", &["ssh_list_hosts", "ssh_exec"]),
+        (
+            "ssh",
+            &[
+                "ssh_list_hosts",
+                "ssh_exec",
+                "ssh_sftp_list",
+                "ssh_sftp_read",
+                "ssh_sftp_write",
+            ],
+        ),
     ];
     for (group, removed) in groups {
         let mut f = McpFeatures::all();
@@ -198,7 +207,13 @@ fn browser_playbook_is_shipped_only_when_browser_tools_are() {
 
 #[test]
 fn ssh_group_tools_appear_only_when_the_feature_is_on() {
-    for name in ["ssh_list_hosts", "ssh_exec"] {
+    for name in [
+        "ssh_list_hosts",
+        "ssh_exec",
+        "ssh_sftp_list",
+        "ssh_sftp_read",
+        "ssh_sftp_write",
+    ] {
         assert!(DozerMcpServer::has_tool(McpFeatures::all(), name));
         let off = McpFeatures {
             ssh: false,

@@ -2496,6 +2496,105 @@
     }
   },
   {
+    "name": "ssh_sftp_list",
+    "description": "通过 SFTP 列出用户配置的 SSH 主机上某个目录的内容(名称、类型、大小、修改时间),按名称排序,不递归;最多返回 2000 条,超出时 truncated 为 true,total 是实际条目数。host 是主机的 id 或精确 name(见 ssh_list_hosts)。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "host": {
+          "description": "主机的 `id` 或精确 `name`。",
+          "type": "string"
+        },
+        "path": {
+          "description": "远端目录路径。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "ssh_sftp_read",
+    "description": "通过 SFTP 读取用户配置的 SSH 主机上的一个 UTF-8 文本文件;二进制或非 UTF-8 内容会报错。host 是主机的 id 或精确 name(见 ssh_list_hosts)。offset 是字节偏移,默认 0;max_bytes 默认 262144、上限 1048576。返回 text、offset、bytes_read 与 eof;eof 为 false 时用 offset + bytes_read 续读。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "host": {
+          "description": "主机的 `id` 或精确 `name`。",
+          "type": "string"
+        },
+        "max_bytes": {
+          "default": null,
+          "description": "最多读多少字节,默认 262144,上限 1048576。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "offset": {
+          "default": null,
+          "description": "从第几个字节开始读,默认 0。",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "远端文件路径。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "ssh_sftp_write",
+    "description": "通过 SFTP 把文本内容写入用户配置的 SSH 主机上的一个文件。host 是主机的 id 或精确 name(见 ssh_list_hosts)。content 最多 1048576 字节。overwrite 默认 false:目标已存在时报错而不覆盖。不会创建上级目录。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "content": {
+          "description": "要写入的文本内容(UTF-8)。",
+          "type": "string"
+        },
+        "host": {
+          "description": "主机的 `id` 或精确 `name`。",
+          "type": "string"
+        },
+        "overwrite": {
+          "default": null,
+          "description": "目标已存在时是否覆盖,默认 false(已存在则报错)。",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "远端文件路径。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "path",
+        "content"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "submit_session_summary",
     "description": "提交本次会话的总结:一个简短标题和不超过 200 字的摘要；涉及多个事件时使用编号分项列出，语言保持简练明确。仅在被要求总结当前会话时调用一次,不要在其他场景主动调用。",
     "inputSchema": {

@@ -61,9 +61,21 @@
   "agent.field_address": "Address",
   "agent.field_key_file": "Private key file",
   "agent.field_key_configured": "Configured key path",
-  "agent.field_key_unresolved": "Private key file (not found, the command will fail)",
+  "agent.field_key_unresolved": "Private key file (not found, this will fail)",
   "agent.field_agent": "Agent",
   "agent.unknown": "unknown",
   "agent.remember": "Approve and stop asking for this host",
-  "agent.auto_ran": "{agent} ran a command on {host}"
+  "agent.auto_ran": "{agent} ran a command on {host}",
+  "agent.list_title": "List a directory on {host}: {path}",
+  "agent.read_title": "Read a file on {host}: {path}",
+  "agent.write_title": "Write a file on {host}: {path}",
+  "agent.field_path": "Remote path",
+  "agent.field_size": "Size",
+  "agent.size_bytes": "{n} bytes",
+  "agent.field_overwrite": "Overwrite",
+  "agent.overwrite_yes": "Yes, replaces the file if it exists",
+  "agent.overwrite_no": "No, fails if the file exists",
+  "agent.field_preview": "Preview",
+  "agent.preview_cut": "Only the first {shown} of {total} bytes are shown below",
+  "agent.auto_files": "{agent} worked with files on {host}"
 }
