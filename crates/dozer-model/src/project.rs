@@ -52,6 +52,48 @@ pub enum ReviewAction {
     DiscardRevision,
 }
 
+/// 规则文件里的小节与本机条目上次写入的内容相比。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleDrift {
+    None,
+    Edited,
+    Missing,
+}
+
+/// 人对一条漂移规则的处理。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleResolution {
+    UseFile,
+    UseEntry,
+    Demote,
+}
+
+/// 项目规则列表里的一条。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRule {
+    pub uuid: String,
+    /// `None` = 本机没有对应条目(规则经 git 带来)。
+    pub memory_id: Option<i64>,
+    pub title: String,
+    /// 文件里的正文与哈希;`drift` 为 `Missing` 时都是 `None`。
+    pub file_body: Option<String>,
+    pub file_hash: Option<String>,
+    pub drift: RuleDrift,
+}
+
+/// 一次规则操作将对某个文件做的改动。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RuleFileChange {
+    pub path: String,
+    pub create: bool,
+    pub text: String,
+    /// 算改动时文件内容的 sha256;`None` = 那时文件必须不存在。
+    #[serde(default)]
+    pub base_hash: Option<String>,
+}
+
 /// 已确认条目上的待审修订(每条最多一份,后来者覆盖先前的)。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MemoryRevision {

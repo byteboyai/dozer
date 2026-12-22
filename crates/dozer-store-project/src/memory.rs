@@ -32,6 +32,13 @@ fn id_not_found(id: i64) -> anyhow::Error {
     anyhow::anyhow!("记忆不存在: id={id}")
 }
 
+/// 规则条目与规则文件里那一段的对应:小节 uuid 和上次写入内容的哈希。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleLink {
+    pub uuid: String,
+    pub hash: String,
+}
+
 /// `write`/`mirror` 共用:一次写入的内容与署名。"内容" = kind + description + body。
 struct Content<'a> {
     kind: &'a str,
@@ -173,8 +180,8 @@ fn parse_source(s: &str) -> MemorySource {
     }
 }
 
-/// review 改动给 `memories` 追加的列。
-const ADDED_COLUMNS: [(&str, &str); 10] = [
+/// review 与项目规则改动给 `memories` 追加的列。
+const ADDED_COLUMNS: [(&str, &str); 12] = [
     ("review_state", "TEXT NOT NULL DEFAULT 'pending'"),
     ("source", "TEXT NOT NULL DEFAULT 'agent'"),
     ("source_agent", "TEXT"),
@@ -185,10 +192,14 @@ const ADDED_COLUMNS: [(&str, &str); 10] = [
     ("rev_body", "TEXT"),
     ("rev_by", "TEXT"),
     ("rev_ms", "INTEGER"),
+    ("rule_uuid", "TEXT"),
+    ("rule_hash", "TEXT"),
 ];
 
 const CLEAR_REVISION: &str = "rev_kind = NULL, rev_description = NULL, rev_body = NULL,
     rev_by = NULL, rev_ms = NULL";
+
+const CLEAR_RULE_LINK: &str = "rule_uuid = NULL, rule_hash = NULL";
 
 const SOURCE_INDEX: &str = "memories_project_source";
 
@@ -210,7 +221,7 @@ fn missing_schema(conn: &Connection) -> Result<(Vec<(&'static str, &'static str)
     Ok((missing, !has_index))
 }
 
-/// 给旧库补 review/来源/待审修订列。已是新结构时不开写事务。存量状态的初始化
+/// 给旧库补 review/来源/待审修订/规则链接列。已是新结构时不开写事务。存量状态的初始化
 /// 只在加 `review_state` 列的那一次执行,之后人改过的状态不会被覆盖。
 fn migrate(conn: &mut Connection) -> Result<()> {
     let (columns, index) = missing_schema(conn)?;
@@ -675,6 +686,103 @@ impl MemoryStore {
         Ok(outcome)
     }
 
+    pub fn rule_link(&self, project_id: i64, id: i64) -> Result<Option<RuleLink>> {
+        Ok(self
+            .rule_links(project_id)?
+            .into_iter()
+            .find_map(|(entry_id, link)| (entry_id == id).then_some(link)))
+    }
+
+    /// 本项目里链接着规则小节的条目,按 id 升序。
+    pub fn rule_links(&self, project_id: i64) -> Result<Vec<(i64, RuleLink)>> {
+        let conn = self.conn.lock().expect("db lock");
+        let mut stmt = conn.prepare(
+            "SELECT id, rule_uuid, rule_hash FROM memories
+             WHERE project_id = ?1 AND rule_uuid IS NOT NULL AND rule_hash IS NOT NULL
+             ORDER BY id",
+        )?;
+        let rows = stmt.query_map([project_id], |r| {
+            Ok((
+                r.get(0)?,
+                RuleLink {
+                    uuid: r.get(1)?,
+                    hash: r.get(2)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// `set_rule` 会不会拒绝,什么都不写。写规则文件之前先问。
+    pub fn check_set_rule(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        title: &str,
+    ) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock");
+        check_rule_write(&conn, project_id, id, expected_ms, title)?;
+        Ok(())
+    }
+
+    /// 状态置 `Rule`,标题与正文改为 `title`/`body`,记链接与历史。条目不在、
+    /// 版本不符、有待审修订或标题撞到别的条目时拒绝。
+    pub fn set_rule(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        title: &str,
+        body: &str,
+        link: &RuleLink,
+    ) -> Result<MemoryDetail> {
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = check_rule_write(&tx, project_id, id, expected_ms, title)?.next_ms();
+        tx.execute(
+            "UPDATE memories SET title = ?2, body = ?3, updated_ms = ?4, updated_by = 'user',
+                review_state = ?5, rule_uuid = ?6, rule_hash = ?7
+             WHERE id = ?1",
+            params![
+                id,
+                title,
+                body,
+                now,
+                state_str(ReviewState::Rule),
+                link.uuid,
+                link.hash
+            ],
+        )?;
+        let entry = entry_by_id(&tx, project_id, id)?;
+        let content = Content {
+            kind: &entry.kind,
+            description: &entry.description,
+            body: &entry.body,
+        };
+        record_history(&tx, &entry, &content, now, "user", "updated")?;
+        let promoted = detail(&tx, project_id, id)?;
+        tx.commit()?;
+        Ok(promoted)
+    }
+
+    /// `Rule` -> `Confirmed`,清链接。内容与待审修订不动,版本号不变。
+    pub fn clear_rule(&self, project_id: i64, id: i64, expected_ms: u64) -> Result<MemoryDetail> {
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let entry = entry_by_id(&tx, project_id, id)?;
+        if entry.version_ms() != expected_ms || entry.review_state != ReviewState::Rule {
+            return Err(stale(&entry.title));
+        }
+        tx.execute(
+            &format!("UPDATE memories SET review_state = ?2, {CLEAR_RULE_LINK} WHERE id = ?1"),
+            params![id, state_str(ReviewState::Confirmed)],
+        )?;
+        let demoted = detail(&tx, project_id, id)?;
+        tx.commit()?;
+        Ok(demoted)
+    }
+
     /// 人的裁示。只改状态/修订,不记历史;驳回与过时顺带丢掉待审修订。
     ///
     /// `expected_ms` 是人看到的版本,取法见 `Request::ReviewMemory`。对不上
@@ -702,8 +810,10 @@ impl MemoryStore {
         }
         match action {
             ReviewAction::Confirm => {
+                // 规则本就是确认过的;降级只走 `clear_rule`。
                 tx.execute(
-                    "UPDATE memories SET review_state = 'confirmed' WHERE id = ?1",
+                    "UPDATE memories SET review_state = 'confirmed'
+                     WHERE id = ?1 AND review_state != 'rule'",
                     [id],
                 )?;
             }
@@ -715,7 +825,9 @@ impl MemoryStore {
                 };
                 tx.execute(
                     &format!(
-                        "UPDATE memories SET review_state = ?2, {CLEAR_REVISION} WHERE id = ?1"
+                        "UPDATE memories SET review_state = ?2, {CLEAR_REVISION},
+                            {CLEAR_RULE_LINK}
+                         WHERE id = ?1"
                     ),
                     params![id, state_str(state)],
                 )?;
@@ -767,6 +879,30 @@ impl MemoryStore {
         let conn = self.conn.lock().expect("db lock");
         history_query(&conn, project_id, memory_id, limit)
     }
+}
+
+/// `check_set_rule`/`set_rule` 共用的拒绝条件,通过时返回现有条目。
+fn check_rule_write(
+    conn: &Connection,
+    project_id: i64,
+    id: i64,
+    expected_ms: u64,
+    title: &str,
+) -> Result<Entry> {
+    let entry = entry_by_id(conn, project_id, id)?;
+    if entry.version_ms() != expected_ms {
+        return Err(stale(&entry.title));
+    }
+    if entry.revision.is_some() {
+        return Err(anyhow::anyhow!(
+            "记忆有待审修订,请先处理修订: {}",
+            entry.title
+        ));
+    }
+    if entry_by_title(conn, project_id, title)?.is_some_and(|other| other.id != id) {
+        return Err(anyhow::anyhow!("标题已被另一条记忆占用: {title}"));
+    }
+    Ok(entry)
 }
 
 /// `get`(已持锁)和公开的 `history`(自己上锁)共用的查询体,避免
@@ -1627,6 +1763,197 @@ mod tests {
         let got = write(&store, "b", "codebuddy");
         assert_eq!(got.source, MemorySource::Agent);
         assert_eq!(store.get(1, got.id).unwrap().source, MemorySource::Agent);
+    }
+
+    fn link(uuid: &str) -> RuleLink {
+        RuleLink {
+            uuid: uuid.into(),
+            hash: format!("hash-{uuid}"),
+        }
+    }
+
+    fn promote(store: &MemoryStore, id: i64, title: &str, body: &str) -> Result<MemoryDetail> {
+        let seen = store.get(1, id)?.version_ms();
+        store.set_rule(1, id, seen, title, body, &link("u1"))
+    }
+
+    /// 整张表(含链接与历史行数),用来断言拒绝时什么都没写。
+    fn dump(store: &MemoryStore) -> Vec<String> {
+        let conn = store.conn.lock().unwrap();
+        let mut out = Vec::new();
+        for table in ["memories", "memory_history"] {
+            let mut stmt = conn
+                .prepare(&format!("SELECT * FROM {table} ORDER BY id"))
+                .unwrap();
+            let n = stmt.column_count();
+            let rows = stmt
+                .query_map([], |r| {
+                    let values = (0..n)
+                        .map(|i| r.get::<_, rusqlite::types::Value>(i))
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(format!("{values:?}"))
+                })
+                .unwrap();
+            out.extend(rows.map(|r| r.unwrap()));
+        }
+        out
+    }
+
+    #[test]
+    fn set_rule_from_confirmed_and_pending_links_and_marks_rule() {
+        for actor in ["user", "claude"] {
+            let (_dir, store) = store();
+            let before = write(&store, "v1", actor);
+            let seen = before.version_ms();
+            store
+                .check_set_rule(1, before.id, seen, "规则标题")
+                .unwrap();
+            assert_eq!(store.rule_link(1, before.id).unwrap(), None);
+
+            let got = promote(&store, before.id, "规则标题", "规则正文").unwrap();
+            assert_eq!(
+                (got.review_state, got.title.as_str(), got.body.as_str()),
+                (ReviewState::Rule, "规则标题", "规则正文"),
+                "{actor}"
+            );
+            assert_eq!(
+                (got.kind.as_str(), got.description.as_str()),
+                ("project", "d")
+            );
+            assert_eq!(got.updated_by, "user");
+            assert!(got.version_ms() > seen, "正文变了,版本号要跟着变");
+            assert_eq!(store.get(1, got.id).unwrap(), got);
+            assert_eq!(got.history[0].title, "规则标题");
+            assert_eq!(got.history[0].body, "规则正文");
+            assert_eq!(got.history.len(), 2);
+            assert_eq!(store.rule_link(1, got.id).unwrap(), Some(link("u1")));
+            assert_eq!(store.rule_links(1).unwrap(), [(got.id, link("u1"))]);
+            assert_eq!(store.rule_link(2, got.id).unwrap(), None);
+            assert!(store.rule_links(2).unwrap().is_empty());
+
+            // 已是规则的条目可以再次写入(处理漂移、人改规则)。
+            let again = store
+                .set_rule(
+                    1,
+                    got.id,
+                    got.version_ms(),
+                    "规则标题",
+                    "新正文",
+                    &link("u2"),
+                )
+                .unwrap();
+            assert_eq!(again.body, "新正文");
+            assert_eq!(store.rule_link(1, got.id).unwrap(), Some(link("u2")));
+        }
+    }
+
+    #[test]
+    fn set_rule_refuses_stale_version_pending_revision_and_title_collision() {
+        let (_dir, store) = store();
+        let entry = write(&store, "v1", "user");
+        let other = store
+            .write(1, "别人的", "project", "", "x", "user")
+            .unwrap();
+        let seen = entry.version_ms();
+
+        let assert_refused = |id: i64, expected_ms: u64, title: &str, needle: &str| {
+            let before = dump(&store);
+            let checked = store
+                .check_set_rule(1, id, expected_ms, title)
+                .unwrap_err()
+                .to_string();
+            let set = store
+                .set_rule(1, id, expected_ms, title, "body", &link("u1"))
+                .unwrap_err()
+                .to_string();
+            assert!(checked.contains(needle), "{checked}");
+            assert_eq!(checked, set);
+            assert_eq!(dump(&store), before, "{needle}");
+        };
+        assert_refused(entry.id, seen + 1, "t", "请重新加载");
+        assert_refused(entry.id, seen, &other.title, "已被另一条记忆占用");
+        assert_refused(999, seen, "t", "记忆不存在");
+        let revised = write(&store, "v2", "claude");
+        assert_refused(entry.id, seen, "t", "请重新加载");
+        assert_refused(entry.id, revised.version_ms(), "t", "待审修订");
+        assert!(store.check_set_rule(2, entry.id, seen, "t").is_err());
+    }
+
+    #[test]
+    fn clear_rule_returns_to_confirmed_without_link() {
+        let (_dir, store) = store();
+        let id = write(&store, "v1", "user").id;
+        let seen = store.get(1, id).unwrap().version_ms();
+        assert!(store.clear_rule(1, id, seen).is_err(), "不是规则");
+
+        let rule = promote(&store, id, "t", "v2").unwrap();
+        let before = dump(&store);
+        assert!(store.clear_rule(1, id, rule.version_ms() + 1).is_err());
+        assert!(store.clear_rule(2, id, rule.version_ms()).is_err());
+        assert_eq!(dump(&store), before);
+
+        // 带待审修订也能降级,修订原样留着。
+        let revised = write(&store, "v3", "claude");
+        let got = store.clear_rule(1, id, revised.version_ms()).unwrap();
+        assert_eq!(
+            (got.review_state, got.body.as_str()),
+            (ReviewState::Confirmed, "v2")
+        );
+        assert_eq!(got.revision.unwrap().body, "v3");
+        assert_eq!(store.rule_link(1, id).unwrap(), None);
+        assert!(store.rule_links(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn reject_and_obsolete_drop_the_link() {
+        for action in [ReviewAction::Reject, ReviewAction::MarkObsolete] {
+            let (_dir, store) = store();
+            let id = write(&store, "v1", "user").id;
+            promote(&store, id, "t", "v1").unwrap();
+            review(&store, id, action).unwrap();
+            assert_eq!(store.rule_link(1, id).unwrap(), None, "{action:?}");
+        }
+    }
+
+    #[test]
+    fn other_review_actions_keep_a_rule_and_its_link() {
+        let (_dir, store) = store();
+        let id = write(&store, "v1", "user").id;
+        promote(&store, id, "t", "v1").unwrap();
+        // 降级只能走 `clear_rule`:确认不能把规则悄悄变回已确认。
+        let got = review(&store, id, ReviewAction::Confirm).unwrap();
+        assert_eq!(got.review_state, ReviewState::Rule);
+        for action in [ReviewAction::AcceptRevision, ReviewAction::DiscardRevision] {
+            write(&store, &format!("{action:?}"), "claude");
+            let got = review(&store, id, action).unwrap();
+            assert_eq!(got.review_state, ReviewState::Rule);
+        }
+        assert_eq!(store.rule_link(1, id).unwrap(), Some(link("u1")));
+    }
+
+    #[test]
+    fn adding_rule_columns_keeps_existing_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("m.db");
+        let before = {
+            let store = MemoryStore::new(&db).unwrap();
+            let id = write(&store, "v1", "claude").id;
+            review(&store, id, ReviewAction::Confirm).unwrap();
+            write(&store, "v2", "claude");
+            store.get(1, id).unwrap()
+        };
+        // 造出一期结构的库。
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "ALTER TABLE memories DROP COLUMN rule_uuid;
+                 ALTER TABLE memories DROP COLUMN rule_hash;",
+            )
+            .unwrap();
+
+        let store = MemoryStore::new(&db).unwrap();
+        assert_eq!(store.get(1, before.id).unwrap(), before);
+        assert_eq!(store.rule_link(1, before.id).unwrap(), None);
     }
 
     #[test]
