@@ -14,16 +14,25 @@ use russh_sftp::client::{RawSftpSession, SftpSession};
 use russh_sftp::extensions::HardlinkExtension;
 use russh_sftp::protocol::{self, FileAttributes, FileType, OpenFlags, Packet, StatusCode};
 use serde::Serialize;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use super::sftp::open_raw_sftp_on;
+
+mod transfer;
+pub(super) use transfer::{TransferLimits, download_file, upload_file};
 
 /// 一次列目录、读或写内容的总时限;库只限制单个请求(10 秒),慢速或故意拖延的服务端
 /// 否则能长期占住这台主机的名额。
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// 失败后删除没用上的远端文件,最多等多久。
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// 一次读请求的长度;服务端可以返回得更短。
 const READ_CHUNK_BYTES: usize = 128 * 1024;
+
+/// 写文件时一次从来源取多少。
+const WRITE_CHUNK_BYTES: usize = 128 * 1024;
 
 /// 列目录时最多收多少字节的名字,与 `SFTP_LIST_SCAN_MAX_ENTRIES` 先到者为准。
 const SCAN_MAX_NAME_BYTES: usize = 4 * 1024 * 1024;
@@ -48,7 +57,7 @@ impl Default for WriteLimits {
         Self {
             transfer: TRANSFER_TIMEOUT,
             open: super::agent::CONNECT_TIMEOUT,
-            cleanup: Duration::from_secs(5),
+            cleanup: CLEANUP_TIMEOUT,
         }
     }
 }
@@ -204,20 +213,33 @@ pub(super) async fn read_text(
                 break;
             };
             let request = (wanted - bytes.len()).min(READ_CHUNK_BYTES);
-            match sftp.read(file.as_str(), position, request as u32).await {
-                Ok(reply) if reply.data.len() > request => {
-                    return Err("服务器返回的数据超出请求的长度".to_string());
-                }
-                Ok(reply) if reply.data.is_empty() => break,
-                Ok(reply) => bytes.extend_from_slice(&reply.data),
-                Err(error) if has_status(&error, StatusCode::Eof) => break,
-                Err(error) => return Err(describe(error)),
+            let data = read_chunk(sftp, &file, position, request).await?;
+            if data.is_empty() {
+                break;
             }
+            bytes.extend_from_slice(&data);
         }
         Ok(bytes)
     })
     .await?;
     decode_window(bytes, offset, max)
+}
+
+/// 读一次,最多 `request` 字节;到了文件末尾返回空。
+async fn read_chunk(
+    sftp: &RawSftpSession,
+    file: &str,
+    position: u64,
+    request: usize,
+) -> Result<Vec<u8>, String> {
+    match sftp.read(file, position, request as u32).await {
+        Ok(reply) if reply.data.len() > request => {
+            Err("服务器返回的数据超出请求的长度".to_string())
+        }
+        Ok(reply) => Ok(reply.data),
+        Err(error) if has_status(&error, StatusCode::Eof) => Ok(Vec::new()),
+        Err(error) => Err(describe(error)),
+    }
 }
 
 /// 把从 `offset` 读到的字节变成文本;`bytes` 比 `max` 长表示后面还有内容。窗口末尾切开
@@ -341,23 +363,46 @@ async fn create(
     };
     let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
     // 创建失败时 `path` 可能是别人的文件,不能清理。
-    let mut file = sftp
+    let file = sftp
         .open_with_flags_and_attributes(path, flags, attributes)
         .await
         .map_err(describe)?;
-    let written = within(limits.transfer, async {
-        let failed = |_| "写入远端文件失败(空间不足、没有权限或连接中断)".to_string();
-        file.write_all(content.as_bytes()).await.map_err(failed)?;
-        if let Some(like) = like {
-            copy_ownership(&file, like).await?;
-        }
-        file.shutdown().await.map_err(failed)
-    })
-    .await;
-    match written {
-        Ok(()) => Ok(()),
+    let source = content.as_bytes();
+    let written = write_all(file, source, content.len() as u64, like);
+    match within(limits.transfer, written).await {
+        Ok(_) => Ok(()),
         Err(message) => Err(clean_up(sftp, path, message, limits.cleanup).await),
     }
+}
+
+/// 把 `source` 逐块写进 `file` 并关闭它,返回写了多少字节;超过 `max_bytes` 就失败。
+/// 没有时限,失败时也不清理。
+async fn write_all(
+    mut file: File,
+    mut source: impl AsyncRead + Unpin,
+    max_bytes: u64,
+    like: Option<&Metadata>,
+) -> Result<u64, String> {
+    let failed = |_| "写入远端文件失败(空间不足、没有权限或连接中断)".to_string();
+    let mut buffer = vec![0; WRITE_CHUNK_BYTES];
+    let mut total = 0;
+    loop {
+        let read = source.read(&mut buffer).await;
+        let read = read.map_err(|_| "读取本地文件失败".to_string())?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        if total > max_bytes {
+            return Err(transfer::too_big(max_bytes));
+        }
+        file.write_all(&buffer[..read]).await.map_err(failed)?;
+    }
+    if let Some(like) = like {
+        copy_ownership(&file, like).await?;
+    }
+    file.shutdown().await.map_err(failed)?;
+    Ok(total)
 }
 
 /// 让新文件的权限与属主同 `like`。做不到就失败:悄悄改掉配置文件的属主或权限可能让
@@ -378,10 +423,19 @@ async fn copy_ownership(file: &File, like: &Metadata) -> Result<(), String> {
 
 /// 尽力删掉没用上的文件;在 `limit` 内删不掉就在 `message` 里说明。
 async fn clean_up(sftp: &SftpSession, path: &str, message: String, limit: Duration) -> String {
+    if remove_leftover(sftp, path, limit).await {
+        message
+    } else {
+        format!("{message};远端可能留下了不完整的文件或名字含 {TEMP_MARK} 的临时文件")
+    }
+}
+
+/// 在 `limit` 内删掉自己创建的文件;返回它是否确实不在了。
+async fn remove_leftover(sftp: &SftpSession, path: &str, limit: Duration) -> bool {
     match tokio::time::timeout(limit, sftp.remove_file(path)).await {
-        Ok(Ok(())) => message,
-        Ok(Err(error)) if has_status(&error, StatusCode::NoSuchFile) => message,
-        _ => format!("{message};远端可能留下了不完整的文件或名字含 {TEMP_MARK} 的临时文件"),
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => has_status(&error, StatusCode::NoSuchFile),
+        Err(_) => false,
     }
 }
 
@@ -470,24 +524,24 @@ mod tests {
         cleanup: Duration::from_millis(500),
     };
 
-    struct Remote {
+    pub(super) struct Remote {
         handle: russh::client::Handle<PermissiveHandler>,
-        sftp: SftpSession,
+        pub(super) sftp: SftpSession,
         /// 按需打开,免得占掉「第一条 channel」。
         raw: tokio::sync::OnceCell<RawSftpSession>,
-        root: PathBuf,
+        pub(super) root: PathBuf,
         _dir: tempfile::TempDir,
     }
 
     /// 退化成挂起时让测试失败,而不是一直等。
-    async fn soon<T>(work: impl Future<Output = T>) -> T {
+    pub(super) async fn soon<T>(work: impl Future<Output = T>) -> T {
         tokio::time::timeout(Duration::from_secs(8), work)
             .await
             .expect("must finish quickly")
     }
 
     impl Remote {
-        async fn raw(&self) -> &RawSftpSession {
+        pub(super) async fn raw(&self) -> &RawSftpSession {
             let open = async || open_raw_sftp_on(&self.handle).await.unwrap().0;
             self.raw.get_or_init(open).await
         }
@@ -496,11 +550,11 @@ mod tests {
             list_dir(self.raw().await, path.to_str().unwrap()).await
         }
 
-        async fn new() -> Self {
+        pub(super) async fn new() -> Self {
             Self::with(Quirks::default()).await
         }
 
-        async fn with(quirks: Quirks) -> Self {
+        pub(super) async fn with(quirks: Quirks) -> Self {
             let (_port, handle) = start_with(quirks).await;
             let dir = tempfile::tempdir().unwrap();
             Self {
@@ -512,7 +566,7 @@ mod tests {
             }
         }
 
-        fn file(&self, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
+        pub(super) fn file(&self, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
             let path = self.root.join(name);
             std::fs::write(&path, content).unwrap();
             path
@@ -535,7 +589,7 @@ mod tests {
             .map(|outcome| outcome.bytes_written)
         }
 
-        fn names(&self) -> Vec<String> {
+        pub(super) fn names(&self) -> Vec<String> {
             let entries = std::fs::read_dir(&self.root).unwrap();
             let mut names: Vec<_> = entries
                 .map(|e| e.unwrap().file_name().into_string().unwrap())

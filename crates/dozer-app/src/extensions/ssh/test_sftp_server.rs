@@ -18,6 +18,16 @@ pub(super) struct Quirks {
     pub(super) no_posix_rename: bool,
     /// 写入一律失败(磁盘已满)。
     pub(super) writes_fail: bool,
+    /// 写入请求永远不回应。
+    pub(super) writes_hang: bool,
+    /// `lstat` 一律说不存在(文件在查看之后才出现)。
+    pub(super) lstat_finds_nothing: bool,
+    /// `stat` 报告的大小,不管文件实际多大。
+    pub(super) claimed_size: Option<u64>,
+    /// `read` 总有数据,从不结束。
+    pub(super) endless_reads: bool,
+    /// 读取请求永远不回应。
+    pub(super) reads_hang: bool,
     /// `read` 返回的数据比请求的长。
     pub(super) over_reads: bool,
     pub(super) listing: Listing,
@@ -157,6 +167,13 @@ impl russh_sftp::server::Handler for SftpServer {
         offset: u64,
         len: u32,
     ) -> Result<Data, StatusCode> {
+        if self.quirks.reads_hang {
+            std::future::pending::<()>().await;
+        }
+        if self.quirks.endless_reads {
+            let data = vec![b'x'; len as usize];
+            return Ok(Data { id, data });
+        }
         let mut data = vec![0; len as usize];
         if self.quirks.over_reads {
             let data = vec![b'x'; len as usize + 10];
@@ -180,6 +197,9 @@ impl russh_sftp::server::Handler for SftpServer {
         offset: u64,
         data: Vec<u8>,
     ) -> Result<Status, StatusCode> {
+        if self.quirks.writes_hang {
+            std::future::pending::<()>().await;
+        }
         if self.quirks.writes_fail {
             return Err(StatusCode::Failure);
         }
@@ -190,12 +210,16 @@ impl russh_sftp::server::Handler for SftpServer {
     }
 
     async fn lstat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
+        if self.quirks.lstat_finds_nothing {
+            return Err(StatusCode::NoSuchFile);
+        }
         let attrs = attributes(Path::new(&path).symlink_metadata().map_err(code)?);
         Ok(Attrs { id, attrs })
     }
 
     async fn stat(&mut self, id: u32, path: String) -> Result<Attrs, StatusCode> {
-        let attrs = attributes(Path::new(&path).metadata().map_err(code)?);
+        let mut attrs = attributes(Path::new(&path).metadata().map_err(code)?);
+        attrs.size = self.quirks.claimed_size.or(attrs.size);
         Ok(Attrs { id, attrs })
     }
 

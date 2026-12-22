@@ -34,6 +34,8 @@ pub const SFTP_WRITE_MAX_BYTES: usize = 1_048_576;
 pub const SFTP_LIST_MAX_ENTRIES: usize = 2_000;
 /// `ssh_sftp_list` 最多扫描的目录条目数;到了就停,总数只是下限。
 pub const SFTP_LIST_SCAN_MAX_ENTRIES: usize = 20_000;
+/// 一次上传或下载的文件大小上限(字节,64 MiB)。
+pub const SFTP_TRANSFER_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// 同一主机同时进行的请求数上限。
 pub const PER_HOST_INFLIGHT: usize = 3;
 
@@ -92,7 +94,7 @@ pub struct SftpWriteParams {
 pub struct SftpRemoveParams {
     /// 主机的 `id` 或精确 `name`。
     pub host: String,
-    /// 要删除的远端文件路径。
+    /// 要删除的远端文件、符号链接或空目录的路径。
     pub path: String,
 }
 
@@ -101,7 +103,7 @@ pub struct SftpRemoveParams {
 pub struct SftpTransferParams {
     /// 主机的 `id` 或精确 `name`。
     pub host: String,
-    /// 本机文件路径。
+    /// 本机文件路径:绝对路径,或相对项目根;必须在当前项目目录内。
     pub local_path: String,
     /// 远端文件路径。
     pub remote_path: String,
@@ -183,21 +185,21 @@ pub const SFTP_WRITE: CapabilityToolSpec = CapabilityToolSpec {
 /// `ssh_sftp_remove`:删除远端文件。
 pub const SFTP_REMOVE: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_sftp_remove", CapabilityPolicy::NeedsApproval, true),
-    description: "通过 SFTP 删除用户配置的 SSH 主机上的一个文件(不删除目录)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。不可恢复,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    description: "通过 SFTP 删除用户配置的 SSH 主机上的一个文件或一个空目录;符号链接只删链接本身。不递归,目录不为空时报错;路径不存在也报错。host 是主机的 id 或精确 name(见 ssh_list_hosts)。不可恢复,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     params_schema: remove_schema,
 };
 
 /// `ssh_sftp_upload`:本机文件上传到远端。
 pub const SFTP_UPLOAD: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_sftp_upload", CapabilityPolicy::NeedsApproval, true),
-    description: "通过 SFTP 把本机的一个文件上传到用户配置的 SSH 主机上。host 是主机的 id 或精确 name(见 ssh_list_hosts);local_path 是本机文件,remote_path 是远端目标路径。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    description: "通过 SFTP 把当前项目里的一个文件(不支持目录,最多 67108864 字节)上传到用户配置的 SSH 主机上,成为一个新文件;内容不经过对话。从不覆盖:远端目标已存在时报错,需要先用 ssh_sftp_remove 删除。不会创建上级目录,最长传输 300 秒。host 是主机的 id 或精确 name(见 ssh_list_hosts);local_path 是项目目录内的本机文件,remote_path 是远端目标的完整文件路径。返回 bytes(传输的字节数)。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     params_schema: transfer_schema,
 };
 
 /// `ssh_sftp_download`:远端文件下载到本机。
 pub const SFTP_DOWNLOAD: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_sftp_download", CapabilityPolicy::NeedsApproval, true),
-    description: "通过 SFTP 把用户配置的 SSH 主机上的一个文件下载到本机。host 是主机的 id 或精确 name(见 ssh_list_hosts);remote_path 是远端文件,local_path 是本机目标路径。会写本机文件,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    description: "通过 SFTP 把用户配置的 SSH 主机上的一个文件(不支持目录,最多 67108864 字节)下载到当前项目里,成为一个新文件(权限 0600);内容不经过对话。从不覆盖:本机目标已存在时报错。上级目录必须已存在,最长传输 300 秒。host 是主机的 id 或精确 name(见 ssh_list_hosts);remote_path 是远端文件,local_path 是项目目录内的完整目标文件路径。返回 bytes(传输的字节数)。会写本机文件,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     params_schema: transfer_schema,
 };
 

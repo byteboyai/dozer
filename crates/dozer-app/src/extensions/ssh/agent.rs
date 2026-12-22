@@ -1,5 +1,6 @@
 //! 外部 agent 操作 SSH 主机:参数([`action`])、主机查找([`lookup`])、审批门禁([`gate`])、执行调度
-//! ([`dispatch`]:存活核对、同主机限流、连接超时),以及在已连接的会话上执行命令([`exec`])。
+//! ([`dispatch`]:存活核对、同主机限流、连接超时),在已连接的会话上执行命令([`exec`]),以及
+//! 上传下载在本机一端的文件([`local`])。
 //!
 //! 命令全文只出现在审批框的 `detail` 里;命令与凭据一律不进日志、Toast、错误消息。
 
@@ -7,6 +8,7 @@ mod action;
 mod dispatch;
 mod exec;
 mod gate;
+mod local;
 mod lookup;
 #[cfg(test)]
 mod test_support;
@@ -21,4 +23,8 @@ pub(super) use dispatch::{JobError, job_result};
 #[cfg(test)]
 pub(super) use gate::decide_for;
 pub(crate) use gate::{auto_run_notice, decide};
+#[cfg(test)]
+pub(super) use local::LocalFile;
+pub(crate) use local::LocalScope;
+pub(super) use local::{Destination, PartialFile};
 pub(crate) use lookup::request_host_id;
