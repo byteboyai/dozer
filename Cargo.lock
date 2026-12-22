@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "dozer-app"
-version = "0.5.426"
+version = "0.5.427"
 dependencies = [
  "alacritty_terminal",
  "arboard",
