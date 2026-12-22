@@ -7,8 +7,8 @@
 //! 用到。
 
 use dozer_model::{
-    AgentKind, MemoryDetail, MemoryImportSummary, MemoryInfo, ProjectInfo, ReviewAction,
-    SessionEvent, SessionInfo, SummaryBatchInfo,
+    AgentKind, MemoryDetail, MemoryImportSummary, MemoryInfo, MemoryWrite, ProjectInfo,
+    ReviewAction, ReviewState, SessionEvent, SessionInfo, SummaryBatchInfo,
 };
 use dozer_services::{
     BoxFuture, MemoryService, ProjectService, ServiceError, ServiceErrorKind, Services,
@@ -33,6 +33,7 @@ pub(crate) fn memory_detail(id: i64, title: &str) -> MemoryDetail {
         review_state: Default::default(),
         source: Default::default(),
         revision: None,
+        has_source_file: false,
     }
 }
 
@@ -69,6 +70,8 @@ struct MemoryState {
     write_error: Option<ServiceError>,
     review_error: Option<ServiceError>,
     import: Result<MemoryImportSummary, ServiceError>,
+    supports_import: bool,
+    written_state: ReviewState,
     calls: Vec<String>,
 }
 
@@ -106,6 +109,8 @@ impl FakeMemory {
                 write_error,
                 review_error: None,
                 import: Ok(Default::default()),
+                supports_import: false,
+                written_state: Default::default(),
                 calls: vec![],
             })),
         }
@@ -117,7 +122,16 @@ impl FakeMemory {
     }
     pub(crate) fn importing(result: Result<MemoryImportSummary, ServiceError>) -> Self {
         let fake = Self::default();
-        fake.state.lock().unwrap().import = result;
+        let mut s = fake.state.lock().unwrap();
+        s.import = result;
+        s.supports_import = true;
+        drop(s);
+        fake
+    }
+    /// 写入成功,写完的条目处于 `state`。
+    pub(crate) fn writing_as(state: ReviewState) -> Self {
+        let fake = Self::default();
+        fake.state.lock().unwrap().written_state = state;
         fake
     }
     pub(crate) fn calls(&self) -> Vec<String> {
@@ -157,17 +171,19 @@ impl MemoryService for FakeMemory {
     fn write_memory(
         &self,
         project_id: i64,
-        title: String,
-        _kind: String,
-        _description: String,
-        _body: String,
-        _actor: String,
+        write: MemoryWrite,
     ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
         let mut s = self.state.lock().unwrap();
-        s.calls.push(format!("write_memory({project_id},{title})"));
+        s.calls.push(format!(
+            "write_memory({project_id},{},{:?})",
+            write.title, write.expected_ms
+        ));
         let r = match &s.write_error {
             Some(e) => Err(e.clone()),
-            None => Ok(memory_detail(900, &title)),
+            None => Ok(MemoryDetail {
+                review_state: s.written_state,
+                ..memory_detail(900, &write.title)
+            }),
         };
         Box::pin(async move { r })
     }
@@ -187,6 +203,9 @@ impl MemoryService for FakeMemory {
             None => Ok(memory_detail(id, "t")),
         };
         Box::pin(async move { r })
+    }
+    fn supports_import(&self) -> bool {
+        self.state.lock().unwrap().supports_import
     }
     fn import_agent_memories(
         &self,

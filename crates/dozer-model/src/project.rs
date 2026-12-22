@@ -126,6 +126,32 @@ pub struct MemoryDetail {
     pub source: MemorySource,
     #[serde(default)]
     pub revision: Option<MemoryRevision>,
+    /// 有对应的 agent 记忆文件(来源被 agent 认领后仍为真):删掉后下次同步
+    /// 会再建出来。
+    #[serde(default)]
+    pub has_source_file: bool,
+}
+
+impl MemoryDetail {
+    /// 人眼前这一份的版本号:有待审修订时是修订的 `ms`(提出修订不改
+    /// `updated_ms`),否则是条目的 `updated_ms`。
+    pub fn version_ms(&self) -> u64 {
+        self.revision.as_ref().map_or(self.updated_ms, |r| r.ms)
+    }
+}
+
+/// 一次记忆写入的入参。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MemoryWrite {
+    pub title: String,
+    pub kind: String,
+    pub description: String,
+    pub body: String,
+    /// `AgentKind::as_str()` 的结果,或人工操作时的字面量 `"user"`。
+    pub actor: String,
+    /// 改已有条目时,动手改之前看到的版本(`MemoryDetail::version_ms`);对不上
+    /// 就拒绝写入。`None` = 不核对版本;人这样写入即新建,结果总是已确认。
+    pub expected_ms: Option<u64>,
 }
 
 /// 一次记忆文件存量导入的结果。`updated` 含"记为待审修订";`skipped` 含内容

@@ -621,7 +621,7 @@ impl MemoryService for Client {
         project_id: i64,
     ) -> BoxFuture<'_, Result<Vec<dozer_core::protocol::MemoryInfo>, ServiceError>> {
         Box::pin(async move {
-            Client::list_memories(self, project_id)
+            Client::list_memories(self, project_id, true)
                 .await
                 .map_err(into_service_error)
         })
@@ -632,7 +632,7 @@ impl MemoryService for Client {
         id: i64,
     ) -> BoxFuture<'_, Result<dozer_core::protocol::MemoryDetail, ServiceError>> {
         Box::pin(async move {
-            Client::get_memory(self, project_id, id)
+            Client::get_memory(self, project_id, id, true)
                 .await
                 .map_err(into_service_error)
         })
@@ -640,14 +640,10 @@ impl MemoryService for Client {
     fn write_memory(
         &self,
         project_id: i64,
-        title: String,
-        kind: String,
-        description: String,
-        body: String,
-        actor: String,
+        write: dozer_core::protocol::MemoryWrite,
     ) -> BoxFuture<'_, Result<dozer_core::protocol::MemoryDetail, ServiceError>> {
         Box::pin(async move {
-            Client::write_memory(self, project_id, &title, &kind, &description, &body, &actor)
+            Client::write_memory(self, project_id, write)
                 .await
                 .map_err(into_service_error)
         })
@@ -664,6 +660,9 @@ impl MemoryService for Client {
                 .await
                 .map_err(into_service_error)
         })
+    }
+    fn supports_import(&self) -> bool {
+        true
     }
     fn import_agent_memories(
         &self,
@@ -1456,6 +1455,77 @@ mod project_service_tests {
     use super::todo_service_tests::serve_once;
     use super::*;
     use dozer_services::{MemoryService, ProjectService, ServiceErrorKind, TranscriptService};
+
+    /// 跑一次调用,返回服务端收到的业务请求原文。
+    async fn capture_request(
+        reply: Reply,
+        call: impl AsyncFnOnce(&dyn MemoryService),
+    ) -> serde_json::Value {
+        use dozer_core::protocol::encode_line;
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let dir = tempfile::tempdir().unwrap();
+        let sock = dir.path().join("s");
+        let listener = tokio::net::UnixListener::bind(&sock).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let (tx, reply) = (tx.clone(), reply.clone());
+                tokio::spawn(async move {
+                    let (r, mut w) = stream.into_split();
+                    let mut lines = BufReader::new(r).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let frame: serde_json::Value = serde_json::from_str(&line).unwrap();
+                        let out = if frame["type"] == "hello" {
+                            Reply::Hello {
+                                protocol: dozer_core::protocol::PROTOCOL_VERSION,
+                                product: dozer_core::paths::product().name.to_string(),
+                                release: None,
+                            }
+                        } else {
+                            tx.send(frame).unwrap();
+                            reply.clone()
+                        };
+                        let _ = w.write_all(encode_line(&out).as_bytes()).await;
+                    }
+                });
+            }
+        });
+        call(&Client::new(sock)).await;
+        rx.recv().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_memory_service_asks_for_hidden_entries_and_carries_the_expected_version() {
+        let error = || Reply::Error {
+            message: "x".into(),
+        };
+        let list = capture_request(Reply::Memories { memories: vec![] }, async |m| {
+            m.list_memories(7).await.unwrap();
+        })
+        .await;
+        assert_eq!(list["include_hidden"], true, "{list}");
+        let get = capture_request(error(), async |m| {
+            m.get_memory(7, 3).await.unwrap_err();
+        })
+        .await;
+        assert_eq!(get["include_hidden"], true, "{get}");
+        let write = capture_request(error(), async |m| {
+            let write = dozer_core::protocol::MemoryWrite {
+                expected_ms: Some(42),
+                ..Default::default()
+            };
+            m.write_memory(7, write).await.unwrap_err();
+        })
+        .await;
+        assert_eq!(write["expected_ms"], 42, "{write}");
+    }
+
+    #[test]
+    fn the_daemon_backed_memory_service_can_import() {
+        let client: &dyn MemoryService = &Client::new("/nonexistent".into());
+        assert!(client.supports_import());
+    }
+
     #[tokio::test]
     async fn list_memories_comes_back_as_ok() {
         let sock = serve_once("mem-list", Some(Reply::Memories { memories: vec![] }));

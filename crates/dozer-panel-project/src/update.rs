@@ -39,6 +39,7 @@ pub fn update(
         }
         msg = *inner;
     }
+    ws_state.supports_import = services.memory.supports_import();
     match msg {
         Message::AsyncResult(..) => unreachable!("nested async result"),
         Message::Noop => {}
@@ -307,28 +308,35 @@ pub fn update(
             };
             let memory = services.memory.clone();
             handle.spawn(async move {
-                let res = memory
-                    .write_memory(
-                        project_id,
-                        draft.title,
-                        draft.kind,
-                        draft.description,
-                        draft.body,
-                        "user".to_string(),
-                    )
-                    .await
-                    .map(|_| ())
-                    .map_err(|e| e.message);
-                emit(Message::MemoryMutated(res));
+                let res = memory.write_memory(project_id, draft.into_write()).await;
+                emit(match res {
+                    Ok(detail) => Message::MemoryCreated(detail),
+                    Err(e) => Message::MemoryMutated(Err(e.message)),
+                });
             });
+        }
+        Message::MemoryCreated(detail) => {
+            ws_state.error = None;
+            ws_state.memory_filter = ws_state
+                .memory_filter
+                .showing(detail.review_state, detail.revision.is_some());
+            reload_memories(ws_state, project_id, services, handle, emit);
+        }
+        Message::MemoryEditFailed(draft, e) => {
+            ws_state.error = Some(save_failed(&e));
+            // 还停在这一条、也没重新开始编辑,才把草稿放回去。
+            let same_entry = ws_state
+                .memory_detail
+                .as_ref()
+                .is_some_and(|d| d.title == draft.title);
+            if same_entry && ws_state.memory_edit_draft.is_none() {
+                ws_state.memory_edit_draft = Some(draft);
+            }
+            reload_memories(ws_state, project_id, services, handle, emit);
         }
         Message::MemoryMutated(res) => {
             if let Err(e) = res {
-                ws_state.error = Some(i18n::keyed_args(
-                    "error.memory_save_failed",
-                    "Failed to save memory: {error}",
-                    &[("error", &e)],
-                ));
+                ws_state.error = Some(save_failed(&e));
             } else {
                 ws_state.error = None;
             }
@@ -386,21 +394,37 @@ pub fn update(
             ws_state.memory_delete_pending = None;
         }
         Message::MemoryEditStart => {
-            if let Some(detail) = &ws_state.memory_detail {
+            // 编辑中再点"编辑"不重填,免得冲掉没存的草稿。
+            if let Some(detail) = &ws_state.memory_detail
+                && ws_state.memory_edit_draft.is_none()
+            {
                 ws_state.memory_edit_draft = Some(MemoryDraft {
                     title: detail.title.clone(),
                     kind: detail.kind.clone(),
                     description: detail.description.clone(),
                     body: detail.body.clone(),
+                    expected_ms: Some(detail.version_ms()),
                 });
             }
         }
         Message::MemoryEditCancel => {
             ws_state.memory_edit_draft = None;
         }
-        Message::MemoryEditTitleInput(v) => {
-            if let Some(d) = &mut ws_state.memory_edit_draft {
-                d.title = v;
+        Message::MemoryEditOverwrite => {
+            if let (Some(draft), Some(detail)) =
+                (&mut ws_state.memory_edit_draft, &ws_state.memory_detail)
+            {
+                draft.expected_ms = Some(detail.version_ms());
+                update(
+                    ws_state,
+                    Message::MemoryEditSubmit,
+                    project_id,
+                    current_name,
+                    repo_path,
+                    services,
+                    handle,
+                    emit,
+                );
             }
         }
         Message::MemoryEditKindInput(v) => {
@@ -434,14 +458,7 @@ pub fn update(
             let memory = services.memory.clone();
             handle.spawn(async move {
                 match memory
-                    .write_memory(
-                        project_id,
-                        draft.title,
-                        draft.kind,
-                        draft.description,
-                        draft.body,
-                        "user".to_string(),
-                    )
+                    .write_memory(project_id, draft.clone().into_write())
                     .await
                 {
                     Ok(detail) => {
@@ -452,7 +469,7 @@ pub fn update(
                         detail_emit(memory_detail_message(fresh));
                         emit(Message::MemoryMutated(Ok(())));
                     }
-                    Err(e) => emit(Message::MemoryMutated(Err(e.message))),
+                    Err(e) => emit(Message::MemoryEditFailed(draft, e.message)),
                 }
             });
         }
@@ -475,7 +492,9 @@ pub fn update(
                         None => return,
                     }
                 }
-                _ => detail.updated_ms,
+                ReviewAction::Confirm => detail.updated_ms,
+                // 顺带丢掉修订,修订也得是眼前这一份。
+                ReviewAction::Reject | ReviewAction::MarkObsolete => detail.version_ms(),
             };
             let emit = ws_state
                 .requests
@@ -564,6 +583,14 @@ pub fn update(
             });
         }
     }
+}
+
+fn save_failed(error: &str) -> dozer_model::LocalizedText {
+    i18n::keyed_args(
+        "error.memory_save_failed",
+        "Failed to save memory: {error}",
+        &[("error", error)],
+    )
 }
 
 /// 读一条记忆的详情(含历史)。同一时刻只认最后一次请求。

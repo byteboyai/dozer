@@ -5,7 +5,7 @@
 //! [`RequestTrackers`],名字/描述编辑框的 `widget::Id` 改由 [`crate::adapter::TextInputTarget`]
 //! 上报给产品。
 
-use dozer_model::{LocalizedText, ReviewAction, ReviewState};
+use dozer_model::{LocalizedText, MemorySource, ReviewAction, ReviewState};
 use dozer_panel_host::{Notice, NoticeOutbox, RequestTrackers};
 use iced_widget::core::Rectangle;
 use iced_widget::core::widget::operation::Focusable;
@@ -96,6 +96,21 @@ pub struct MemoryDraft {
     pub kind: String,
     pub description: String,
     pub body: String,
+    /// 开始编辑时屏幕上那一份的版本;`None` = 新建。
+    pub expected_ms: Option<u64>,
+}
+
+impl MemoryDraft {
+    pub(crate) fn into_write(self) -> dozer_model::MemoryWrite {
+        dozer_model::MemoryWrite {
+            title: self.title,
+            kind: self.kind,
+            description: self.description,
+            body: self.body,
+            actor: "user".into(),
+            expected_ms: self.expected_ms,
+        }
+    }
 }
 
 /// 共享记忆列表的页签。默认停在待审,因为那是需要人处理的部分。
@@ -110,15 +125,31 @@ pub enum MemoryFilter {
 
 impl MemoryFilter {
     pub(crate) fn matches(self, m: &dozer_model::MemoryInfo) -> bool {
+        self.shows(m.review_state, m.has_revision)
+    }
+
+    pub(crate) fn shows(self, state: ReviewState, has_revision: bool) -> bool {
         match self {
             // 已确认条目上的待审修订同样等人处理。
-            Self::Pending => m.review_state == ReviewState::Pending || m.has_revision,
-            Self::Confirmed => {
-                matches!(m.review_state, ReviewState::Confirmed | ReviewState::Rule)
-            }
+            Self::Pending => state == ReviewState::Pending || has_revision,
+            Self::Confirmed => matches!(state, ReviewState::Confirmed | ReviewState::Rule),
             Self::All => true,
         }
     }
+
+    /// 看得到该条目的页签:当前页签看得到就不换。
+    pub(crate) fn showing(self, state: ReviewState, has_revision: bool) -> Self {
+        [self, Self::Confirmed, Self::Pending]
+            .into_iter()
+            .find(|f| f.shows(state, has_revision))
+            .unwrap_or(Self::All)
+    }
+}
+
+/// 删掉后下次同步还会建出来。
+pub(crate) fn comes_back_on_sync(detail: &dozer_model::MemoryDetail) -> bool {
+    // 旧版 dozerd 不带 `has_source_file`,只能看来源。
+    detail.has_source_file || detail.source == MemorySource::Mirror
 }
 
 /// 某状态下详情页给出的状态裁示(修订的采用/丢弃另算)。
@@ -170,6 +201,8 @@ pub struct WorkspaceState {
     pub selected_link: Option<PathBuf>,
     /// 共享记忆列表(不含正文),`RequestMemoriesRefresh` 拉取后写入。
     pub memories: Vec<dozer_model::MemoryInfo>,
+    /// 当前服务能否导入 agent 记忆文件;收到消息时从服务束取。
+    pub(crate) supports_import: bool,
     /// 共享记忆列表当前页签。
     pub memory_filter: MemoryFilter,
     /// 待发提示;产品每条消息后统一排空成自己的 Toast。
@@ -191,6 +224,14 @@ pub struct WorkspaceState {
 impl WorkspaceState {
     pub fn memories(&self) -> &[dozer_model::MemoryInfo] {
         &self.memories
+    }
+
+    /// 正在编辑的条目在开始编辑之后变过。
+    pub(crate) fn edit_conflicts(&self) -> bool {
+        match (&self.memory_edit_draft, &self.memory_detail) {
+            (Some(draft), Some(detail)) => draft.expected_ms != Some(detail.version_ms()),
+            _ => false,
+        }
     }
 
     pub fn take_outbox(&mut self) -> Vec<Notice> {
@@ -502,7 +543,11 @@ pub enum Message {
     MemoryCreateSubmit,
     /// 取消新建。
     MemoryCreateCancel,
-    /// 一次写操作(新建/编辑)完成后的结果——成功与否都触发一次列表刷新,
+    /// 新建成功,带写完的条目。
+    MemoryCreated(dozer_model::MemoryDetail),
+    /// 编辑没保存成:带回草稿与错误文本。
+    MemoryEditFailed(MemoryDraft, String),
+    /// 一次写操作(新建/编辑/删除)完成后的结果——成功与否都触发一次列表刷新,
     /// 同 Todo 面板 `Message::Mutated` 的既有先例。
     MemoryMutated(Result<(), String>),
     /// 点列表行,打开详情(先设 loading 态,再异步拉正文)。
@@ -516,11 +561,12 @@ pub enum Message {
     MemoryDetailClose,
     /// 进入编辑态(用当前详情内容预填草稿)。
     MemoryEditStart,
-    MemoryEditTitleInput(String),
     MemoryEditKindInput(String),
     MemoryEditDescriptionInput(String),
     MemoryEditBodyInput(String),
     MemoryEditSubmit,
+    /// 看过变化后的内容,仍用草稿覆盖它。
+    MemoryEditOverwrite,
     MemoryEditCancel,
     /// 点删除按钮,进入二次确认态。
     MemoryDeleteRequest(i64),

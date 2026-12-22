@@ -824,6 +824,7 @@ fn sample_memory_detail() -> dozer_model::MemoryDetail {
         review_state: Default::default(),
         source: Default::default(),
         revision: None,
+        has_source_file: false,
     }
 }
 
@@ -1039,7 +1040,7 @@ fn memory_write_failure_text_is_the_service_message_unchanged() {
         Message::MemoryMutated(Err(text)) => assert_eq!(text, "daemon 错误: boom"),
         other => panic!("意外消息: {other:?}"),
     }
-    assert_eq!(fake.calls(), vec!["write_memory(1,标题)".to_string()]);
+    assert_eq!(fake.calls(), vec!["write_memory(1,标题,None)".to_string()]);
 }
 
 #[test]
@@ -1468,8 +1469,8 @@ fn review_action_calls_service_then_refreshes_list_and_detail() {
     use dozer_model::ReviewAction as A;
     for (action, expected_ms) in [
         (A::Confirm, 5),
-        (A::Reject, 5),
-        (A::MarkObsolete, 5),
+        (A::Reject, 9),
+        (A::MarkObsolete, 9),
         (A::AcceptRevision, 9),
         (A::DiscardRevision, 9),
     ] {
@@ -1634,5 +1635,165 @@ fn review_buttons_follow_the_entry_state() {
     }
     for state in [S::Rejected, S::Obsolete] {
         assert_eq!(state_actions(state), [A::Confirm].as_slice());
+    }
+}
+
+/// 把发出的回包喂回 `update`,直到没有新回包。
+fn settle(
+    ws: &mut WorkspaceState,
+    msg: Message,
+    services: &dozer_services::Services,
+    rt: &tokio::runtime::Runtime,
+) {
+    let mut queue = vec![msg];
+    while let Some(msg) = queue.pop() {
+        let rx = run(ws, msg, 1, services, rt);
+        // 任务都结束后发送端随之丢弃,这里自然收完。
+        while let Ok(reply) = rx.recv_timeout(TIMEOUT) {
+            queue.push(reply);
+        }
+    }
+}
+
+#[test]
+fn saving_an_edit_sends_the_version_seen_when_editing_started() {
+    let rt = runtime();
+    let fake = FakeMemory::default();
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    ws.memory_detail = Some(reviewable_detail(3));
+    run(&mut ws, Message::MemoryEditStart, 1, &services, &rt);
+    // 编辑期间后台重读到了更新的一份:版本仍是开始编辑时看到的那份。
+    let mut newer = reviewable_detail(3);
+    newer.revision.as_mut().unwrap().ms = 20;
+    run(
+        &mut ws,
+        Message::MemoryDetailLoaded(newer),
+        1,
+        &services,
+        &rt,
+    );
+    settle(&mut ws, Message::MemoryEditSubmit, &services, &rt);
+    assert_eq!(fake.calls()[0], "write_memory(1,t,Some(9))");
+    assert!(ws.memory_edit_draft.is_none());
+    assert!(ws.error.is_none());
+}
+
+#[test]
+fn a_refused_edit_keeps_the_draft_and_can_be_saved_over_what_is_now_shown() {
+    let rt = runtime();
+    let fake = FakeMemory::failing_writes(ServiceErrorKind::Rejected, "请重新加载");
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    ws.memory_detail = Some(dozer_model::MemoryDetail {
+        updated_ms: 5,
+        ..sample_memory_detail()
+    });
+    run(&mut ws, Message::MemoryEditStart, 1, &services, &rt);
+    run(
+        &mut ws,
+        Message::MemoryEditBodyInput("typed".into()),
+        1,
+        &services,
+        &rt,
+    );
+    settle(&mut ws, Message::MemoryEditSubmit, &services, &rt);
+    let draft = ws.memory_edit_draft.as_ref().expect("草稿要留着");
+    assert_eq!((draft.body.as_str(), draft.expected_ms), ("typed", Some(5)));
+    assert!(stable(ws.error.as_ref().unwrap()).contains("请重新加载"));
+    // 重读到了现在的版本(假服务回的是 updated_ms = 0),界面据此显示冲突。
+    let calls = fake.calls();
+    assert!(calls.contains(&"get_memory(1,1)".to_string()), "{calls:?}");
+    assert!(calls.contains(&"list_memories(1)".to_string()), "{calls:?}");
+    assert!(ws.edit_conflicts());
+    run(&mut ws, Message::MemoryEditStart, 1, &services, &rt);
+    assert_eq!(ws.memory_edit_draft.as_ref().unwrap().body, "typed");
+
+    let before = calls.len();
+    settle(&mut ws, Message::MemoryEditOverwrite, &services, &rt);
+    assert_eq!(fake.calls()[before], "write_memory(1,t,Some(0))");
+}
+
+#[test]
+fn a_failed_edit_does_not_bring_its_draft_back_on_another_entry() {
+    let rt = runtime();
+    let fake = FakeMemory::failing_writes(ServiceErrorKind::Rejected, "boom");
+    let services = fake.into_services();
+    let mut ws = new_ws();
+    ws.memory_detail = Some(sample_memory_detail());
+    run(&mut ws, Message::MemoryEditStart, 1, &services, &rt);
+    let rx = run(&mut ws, Message::MemoryEditSubmit, 1, &services, &rt);
+    let reply = recv_n(&rx, 1).remove(0);
+    ws.memory_detail = Some(dozer_model::MemoryDetail {
+        title: "other".into(),
+        ..reviewable_detail(3)
+    });
+    settle(&mut ws, reply, &services, &rt);
+    assert!(ws.memory_edit_draft.is_none());
+    assert!(ws.error.is_some());
+}
+
+#[test]
+fn creating_a_memory_switches_to_a_tab_that_shows_it() {
+    use dozer_model::ReviewState as S;
+    for (filter, written, expected) in [
+        (MemoryFilter::Pending, S::Confirmed, MemoryFilter::Confirmed),
+        (MemoryFilter::Confirmed, S::Rule, MemoryFilter::Confirmed),
+        (MemoryFilter::All, S::Confirmed, MemoryFilter::All),
+        // 旧版 dozerd 撞上已有条目时不改状态。
+        (MemoryFilter::Pending, S::Rejected, MemoryFilter::All),
+        (MemoryFilter::Confirmed, S::Pending, MemoryFilter::Pending),
+    ] {
+        let rt = runtime();
+        let fake = FakeMemory::writing_as(written);
+        let services = fake.clone().into_services();
+        let mut ws = new_ws();
+        ws.memory_filter = filter;
+        run(&mut ws, Message::MemoryCreateStart, 1, &services, &rt);
+        settle(&mut ws, Message::MemoryCreateSubmit, &services, &rt);
+        assert_eq!(ws.memory_filter, expected, "{filter:?} {written:?}");
+        assert!(ws.memory_create_draft.is_none());
+        assert_eq!(fake.calls(), ["write_memory(1,,None)", "list_memories(1)"]);
+    }
+    // 失败时不动页签。
+    let rt = runtime();
+    let services = FakeMemory::failing_writes(ServiceErrorKind::Rejected, "boom").into_services();
+    let mut ws = new_ws();
+    run(&mut ws, Message::MemoryCreateStart, 1, &services, &rt);
+    settle(&mut ws, Message::MemoryCreateSubmit, &services, &rt);
+    assert_eq!(ws.memory_filter, MemoryFilter::Pending);
+}
+
+#[test]
+fn import_is_offered_only_when_the_service_supports_it() {
+    let rt = runtime();
+    for (fake, supported) in [
+        (FakeMemory::default(), false),
+        (FakeMemory::importing(Ok(Default::default())), true),
+    ] {
+        let mut ws = new_ws();
+        assert!(!ws.supports_import);
+        let loaded = Message::MemoriesLoaded(vec![]);
+        run(&mut ws, loaded, 1, &fake.into_services(), &rt);
+        assert_eq!(ws.supports_import, supported);
+    }
+}
+
+#[test]
+fn entries_with_a_source_file_are_known_to_come_back() {
+    use dozer_model::MemorySource as S;
+    for (source, has_source_file, back) in [
+        (S::Agent, false, false),
+        (S::User, false, false),
+        (S::Agent, true, true),
+        // 旧版 dozerd 不带 `has_source_file`。
+        (S::Mirror, false, true),
+    ] {
+        let detail = dozer_model::MemoryDetail {
+            source,
+            has_source_file,
+            ..sample_memory_detail()
+        };
+        assert_eq!(comes_back_on_sync(&detail), back, "{source:?}");
     }
 }

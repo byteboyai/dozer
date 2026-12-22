@@ -3,7 +3,7 @@
 //! 同步存储经共享有界执行池运行；future 构造时不做文件/Git/SQLite IO。
 
 use crate::{MemoryStore, ProjectStore};
-use dozer_model::{MemoryDetail, MemoryInfo, ProjectInfo, ReviewAction};
+use dozer_model::{MemoryDetail, MemoryInfo, MemoryWrite, ProjectInfo, ReviewAction};
 use dozer_services::{BoxFuture, MemoryService, ProjectService, ServiceError, ServiceErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -109,18 +109,10 @@ impl MemoryService for LocalMemoryService {
     fn write_memory(
         &self,
         project_id: i64,
-        title: String,
-        kind: String,
-        description: String,
-        body: String,
-        actor: String,
+        write: MemoryWrite,
     ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
         let store = self.store.clone();
-        dozer_services::blocking::run(move || {
-            store
-                .write(project_id, &title, &kind, &description, &body, &actor)
-                .map_err(rejected)
-        })
+        dozer_services::blocking::run(move || store.save(project_id, &write).map_err(rejected))
     }
 
     fn review_memory(
@@ -170,19 +162,21 @@ mod tests {
         (dir, p, m)
     }
 
+    fn write(title: &str, body: &str, actor: &str) -> MemoryWrite {
+        MemoryWrite {
+            title: title.into(),
+            kind: "project".into(),
+            body: body.into(),
+            actor: actor.into(),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn review_memory_goes_through_the_in_process_service() {
         let (_dir, _, m) = services();
         let m: &dyn MemoryService = &m;
-        let written = block_on(m.write_memory(
-            1,
-            "标题".into(),
-            "project".into(),
-            "摘要".into(),
-            "正文".into(),
-            "claude".into(),
-        ))
-        .unwrap();
+        let written = block_on(m.write_memory(1, write("标题", "正文", "claude"))).unwrap();
         let reviewed = block_on(m.review_memory(
             1,
             written.id,
@@ -191,6 +185,20 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(reviewed.review_state, dozer_model::ReviewState::Confirmed);
+    }
+
+    #[test]
+    fn the_in_process_service_shows_everything_but_cannot_import() {
+        let (_dir, _, m) = services();
+        let m: &dyn MemoryService = &m;
+        assert!(!m.supports_import());
+        let id = block_on(m.write_memory(1, write("t", "b", "claude")))
+            .unwrap()
+            .id;
+        let ms = block_on(m.get_memory(1, id)).unwrap().updated_ms;
+        block_on(m.review_memory(1, id, ReviewAction::Reject, ms)).unwrap();
+        assert_eq!(block_on(m.list_memories(1)).unwrap().len(), 1);
+        assert_eq!(block_on(m.get_memory(1, id)).unwrap().body, "b");
     }
 
     #[test]
@@ -313,24 +321,8 @@ mod tests {
     #[test]
     fn memory_write_is_an_upsert_by_title_and_keeps_history() {
         let (_dir, _, m) = services();
-        let first = block_on(m.write_memory(
-            1,
-            "标题".into(),
-            "project".into(),
-            "d".into(),
-            "正文一".into(),
-            "user".into(),
-        ))
-        .unwrap();
-        let second = block_on(m.write_memory(
-            1,
-            "标题".into(),
-            "project".into(),
-            "d".into(),
-            "正文二".into(),
-            "user".into(),
-        ))
-        .unwrap();
+        let first = block_on(m.write_memory(1, write("标题", "正文一", "user"))).unwrap();
+        let second = block_on(m.write_memory(1, write("标题", "正文二", "user"))).unwrap();
         assert_eq!(first.id, second.id);
         let listed = block_on(m.list_memories(1)).unwrap();
         assert_eq!(listed.len(), 1);
@@ -344,24 +336,8 @@ mod tests {
     #[test]
     fn memories_of_different_projects_do_not_mix() {
         let (_dir, _, m) = services();
-        block_on(m.write_memory(
-            1,
-            "t".into(),
-            "user".into(),
-            "".into(),
-            "a".into(),
-            "u".into(),
-        ))
-        .unwrap();
-        block_on(m.write_memory(
-            2,
-            "t".into(),
-            "user".into(),
-            "".into(),
-            "b".into(),
-            "u".into(),
-        ))
-        .unwrap();
+        block_on(m.write_memory(1, write("t", "a", "u"))).unwrap();
+        block_on(m.write_memory(2, write("t", "b", "u"))).unwrap();
         assert_eq!(block_on(m.list_memories(1)).unwrap().len(), 1);
         assert_eq!(block_on(m.list_memories(2)).unwrap().len(), 1);
     }

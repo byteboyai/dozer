@@ -45,11 +45,19 @@ pub fn parse_memory_file(file_stem: &str, text: &str) -> Option<ParsedMemory> {
         if line.trim_start().starts_with('#') {
             continue;
         }
+        let has_brace = line.contains('{');
         let Some((raw_key, raw_value)) = line.split_once(':') else {
+            // 跨行流式映射的开头,后面行里的键读不出来。
+            if has_brace && mentions_type {
+                return None;
+            }
             continue;
         };
-        // 流式映射(`{type: user}`)里的键读不出来。
-        if raw_key.contains('{') && mentions_type {
+        // 流式映射(`{type: user}`,可以跨行)里的键读不出来。普通标量里的花括号
+        // (`description: uses {x}`)不算。
+        let flow = raw_key.contains('{')
+            || raw_value.trim_start().starts_with(['{', '[', '&', '!']) && has_brace;
+        if flow && mentions_type {
             return None;
         }
         let value = scalar(raw_value.trim());
@@ -88,8 +96,8 @@ pub fn parse_memory_file(file_stem: &str, text: &str) -> Option<ParsedMemory> {
     })
 }
 
-/// `(frontmatter, 正文)`。开头(忽略空行)不是 `---` 时整个文件都是正文;
-/// 开了头却没有闭合行时 `None`。
+/// `(frontmatter, 正文)`。第一个非空行不以 `---` 开头时整个文件都是正文;
+/// 以它开头却不是单独的 `---`(缩进、带注释),或没有闭合行时 `None`。
 fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
     let mut lines = text.split_inclusive('\n');
     let mut start = 0;
@@ -99,9 +107,12 @@ fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
             other => break other,
         }
     };
-    let Some(opening) = opening.filter(|l| l.trim_end() == "---") else {
+    let Some(opening) = opening.filter(|l| l.trim_start().starts_with("---")) else {
         return Some(("", text));
     };
+    if opening.trim_end() != "---" {
+        return None;
+    }
     let rest = &text[start + opening.len()..];
     let mut offset = 0;
     for line in rest.split_inclusive('\n') {
@@ -514,6 +525,15 @@ mod tests {
             "---\ntype: !!str user\n---\nprivate",
             "---\nType: User\n---\nprivate",
             "---\nitems:\n  - {type: user}\n---\nprivate",
+            "--- # comment\ntype: user\n---\nprivate",
+            "  ---\ntype: user\n---\nprivate",
+            "\n\t--- \ntype: user\n---\nprivate",
+            "--- {type: user}\n---\nprivate",
+            "----\nprivate",
+            "---\n{\n  a: 1, type: user\n}\n---\nprivate",
+            "---\nmetadata:\n  {\n    a: 1, type: user\n  }\n---\nprivate",
+            "---\ndescription: {\n  a: 1, type: user }\n---\nprivate",
+            "---\ndescription: &x {\n  a: 1, type: user }\n---\nprivate",
         ] {
             assert_eq!(parse_memory_file("me", text), None, "{text:?}");
         }

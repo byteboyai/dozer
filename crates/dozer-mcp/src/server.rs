@@ -2213,7 +2213,17 @@ impl DozerMcpServer {
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         let detail = self
             .client
-            .write_memory(project_id, &title, &kind, &description, &body, &actor)
+            .write_memory(
+                project_id,
+                dozer_model::MemoryWrite {
+                    title,
+                    kind: kind.clone(),
+                    description: description.clone(),
+                    body: body.clone(),
+                    actor,
+                    expected_ms: None,
+                },
+            )
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         // 改已确认条目时正文不动,提交的内容落在待审修订里。只看有没有修订
@@ -2246,7 +2256,7 @@ impl DozerMcpServer {
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         let memories = self
             .client
-            .list_memories(project_id)
+            .list_memories(project_id, false)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         let value = json!(
@@ -2285,7 +2295,7 @@ impl DozerMcpServer {
         };
         let id = self
             .client
-            .list_memories(project_id)
+            .list_memories(project_id, false)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?
             .into_iter()
@@ -2298,7 +2308,7 @@ impl DozerMcpServer {
             .id;
         let detail = self
             .client
-            .get_memory(project_id, id)
+            .get_memory(project_id, id, false)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         // 列出与读取之间状态可能变了。

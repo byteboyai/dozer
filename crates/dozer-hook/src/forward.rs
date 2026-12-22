@@ -60,7 +60,8 @@ fn read_reply_line(stream: &mut UnixStream, deadline: Instant) -> Option<String>
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .filter(|d| !d.is_zero())?;
-        stream.set_read_timeout(Some(remaining)).ok()?;
+        // 对端已关闭时 macOS 报 EINVAL;此时 `read` 不会阻塞,缓冲里可能还有应答。
+        let _ = stream.set_read_timeout(Some(remaining));
         let n = match stream.read(&mut chunk) {
             Ok(0) | Err(_) => return None,
             Ok(n) => n,
@@ -137,5 +138,24 @@ fn hello_handshake_ok(stream: &mut UnixStream, deadline: Instant) -> bool {
             );
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// macOS 上对端关闭后 `set_read_timeout` 报 `EINVAL`,但缓冲里的应答还在。
+    #[test]
+    fn a_reply_buffered_before_the_peer_closed_is_still_read() {
+        let (mut hook_side, mut daemon_side) = UnixStream::pair().unwrap();
+        let line = "x".repeat(6000);
+        daemon_side
+            .write_all(format!("{line}\n").as_bytes())
+            .unwrap();
+        drop(daemon_side);
+        let deadline = Instant::now() + HELLO_TIMEOUT;
+        assert_eq!(read_reply_line(&mut hook_side, deadline), Some(line));
+        assert_eq!(read_reply_line(&mut hook_side, deadline), None);
     }
 }

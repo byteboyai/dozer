@@ -312,7 +312,10 @@ pub fn view<'a, M: 'a>(
             Some(detail) => memory_detail_view(
                 locale,
                 detail,
-                ws_state.memory_edit_draft.as_ref(),
+                ws_state
+                    .memory_edit_draft
+                    .as_ref()
+                    .map(|draft| (draft, ws_state.edit_conflicts())),
                 ws_state.memory_delete_pending.is_some(),
                 now_ms(),
             ),
@@ -320,6 +323,7 @@ pub fn view<'a, M: 'a>(
                 locale,
                 MemoryList {
                     memories: &ws_state.memories,
+                    supports_import: ws_state.supports_import,
                     filter: ws_state.memory_filter,
                     draft: ws_state.memory_create_draft.as_ref(),
                 },
@@ -912,10 +916,22 @@ fn memory_section<'a>(
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let MemoryList {
         memories,
+        supports_import,
         filter,
         draft,
     } = list;
     let mut col = column![].spacing(6).width(Length::Fill);
+    let import = supports_import.then(|| {
+        button(
+            text(t("memory.import", "Import existing", locale))
+                .size(byteui::theme::font::caption()),
+        )
+        .on_press(Message::MemoryImport)
+        .padding([2, 8])
+        .style(byteui::feedback::dialog::action_button_style(
+            byteui::theme::color::current().dim,
+        ))
+    });
     col = col.push(
         row![
             icons::view(
@@ -927,15 +943,7 @@ fn memory_section<'a>(
                 .size(byteui::theme::font::label())
                 .color(byteui::theme::color::current().cream),
             iced_widget::space::horizontal(),
-            button(
-                text(t("memory.import", "Import existing", locale))
-                    .size(byteui::theme::font::caption()),
-            )
-            .on_press(Message::MemoryImport)
-            .padding([2, 8])
-            .style(byteui::feedback::dialog::action_button_style(
-                byteui::theme::color::current().dim,
-            )),
+            import,
             icons::icon_button_entry(
                 icons::IconKind::Plus,
                 byteui::theme::icon_size::row(),
@@ -1112,6 +1120,7 @@ fn memory_section<'a>(
 /// 记忆列表区要画的数据。
 struct MemoryList<'a> {
     memories: &'a [dozer_model::MemoryInfo],
+    supports_import: bool,
     filter: MemoryFilter,
     draft: Option<&'a MemoryDraft>,
 }
@@ -1187,12 +1196,52 @@ fn memory_content<'a>(
     .into()
 }
 
+/// 现文,有待审修订时下面接着排修订。
+fn push_versions<'a>(
+    mut col: iced_widget::Column<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
+    locale: &str,
+    detail: &dozer_model::MemoryDetail,
+    now_ms: u64,
+) -> iced_widget::Column<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    if detail.revision.is_some() {
+        col = col.push(
+            text(t("memory.revision.current", "Current version", locale))
+                .color(byteui::theme::color::current().cream),
+        );
+    }
+    col = col.push(memory_content(
+        &detail.kind,
+        &detail.description,
+        &detail.body,
+    ));
+    if let Some(revision) = &detail.revision {
+        col = col.push(
+            text(t_args(
+                "memory.revision.proposed",
+                "Proposed revision by {author} at {time}",
+                locale,
+                &[
+                    ("author", &revision.by),
+                    ("time", &relative_time_text(locale, revision.ms, now_ms)),
+                ],
+            ))
+            .color(byteui::theme::color::current().cream),
+        );
+        col = col.push(memory_content(
+            &revision.kind,
+            &revision.description,
+            &revision.body,
+        ));
+    }
+    col
+}
+
 /// 共享记忆详情面板:返回/编辑/删除 + 裁示按钮 + 可选编辑表单/删除二次
 /// 确认 + 现文与待审修订上下并排 + 历史时间线。
 fn memory_detail_view<'a>(
     locale: &'a str,
     detail: &'a dozer_model::MemoryDetail,
-    edit_draft: Option<&'a MemoryDraft>,
+    edit: Option<(&'a MemoryDraft, bool)>,
     delete_pending: bool,
     now_ms: u64,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
@@ -1222,7 +1271,7 @@ fn memory_detail_view<'a>(
             .color(byteui::theme::color::current().body),
         );
         // 同步来的记忆删不掉:下次同步又会建出来。
-        if detail.source == MemorySource::Mirror {
+        if comes_back_on_sync(detail) {
             col = col.push(
                 text(t(
                     "memory.delete.mirror_hint",
@@ -1244,19 +1293,11 @@ fn memory_detail_view<'a>(
         );
     }
 
-    if let Some(draft) = edit_draft {
+    if let Some((draft, conflicts)) = edit {
         col = col.push(
             column![
-                byteui::form::input_text::view(
-                    &t("memory.field.title", "Title", locale),
-                    &draft.title,
-                    false,
-                    None,
-                    false,
-                    None,
-                    false,
-                    Message::MemoryEditTitleInput,
-                ),
+                // 标题是条目的键(按标题写入),改标题会另建一条,所以只读。
+                text(draft.title.clone()).size(byteui::theme::font::title()),
                 byteui::form::input_text::view(
                     &t("memory.detail.kind", "Category", locale),
                     &draft.kind,
@@ -1297,6 +1338,26 @@ fn memory_detail_view<'a>(
             ]
             .spacing(4),
         );
+        if conflicts {
+            col = col.push(
+                text(t(
+                    "memory.edit.conflict",
+                    "This memory changed after you started editing. The version stored now is \
+                     shown below; your draft is kept.",
+                    locale,
+                ))
+                .color(byteui::theme::color::current().body),
+            );
+            col = col.push(
+                button(text(t(
+                    "memory.edit.overwrite",
+                    "Overwrite it with my draft",
+                    locale,
+                )))
+                .on_press(Message::MemoryEditOverwrite),
+            );
+            col = push_versions(col, locale, detail, now_ms);
+        }
     } else {
         col = col.push(text(detail.title.clone()).size(byteui::theme::font::title()));
         col = col.push(
@@ -1326,36 +1387,7 @@ fn memory_detail_view<'a>(
         }
         col = col.push(actions.wrap());
 
-        if detail.revision.is_some() {
-            col = col.push(
-                text(t("memory.revision.current", "Current version", locale))
-                    .color(byteui::theme::color::current().cream),
-            );
-        }
-        col = col.push(memory_content(
-            &detail.kind,
-            &detail.description,
-            &detail.body,
-        ));
-        if let Some(revision) = &detail.revision {
-            col = col.push(
-                text(t_args(
-                    "memory.revision.proposed",
-                    "Proposed revision by {author} at {time}",
-                    locale,
-                    &[
-                        ("author", &revision.by),
-                        ("time", &relative_time_text(locale, revision.ms, now_ms)),
-                    ],
-                ))
-                .color(byteui::theme::color::current().cream),
-            );
-            col = col.push(memory_content(
-                &revision.kind,
-                &revision.description,
-                &revision.body,
-            ));
-        }
+        col = push_versions(col, locale, detail, now_ms);
     }
 
     col = col.push(

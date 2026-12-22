@@ -3,8 +3,8 @@ use dozer_model::{
     AgentKind, AgentState, BookmarkInfo, BookmarkScope, CategoryInfo, CategoryMoveDirection,
     CodeHealthReportInfo, ContextItemInfo, FileEditHistoryInfo, GroupAuthor, GroupCancelScope,
     GroupInfo, GroupMessageInfo, LocalePreference, LocaleSnapshot, LocaleWriteOutcome,
-    MemoryDetail, MemoryInfo, MutationOutcome, ProjectInfo, SessionInfo, SummaryBatchInfo,
-    SummaryJobInfo, TodoInfo, TodoStoredStatus, TurnRecord,
+    MemoryDetail, MemoryInfo, MemoryWrite, MutationOutcome, ProjectInfo, SessionInfo,
+    SummaryBatchInfo, SummaryJobInfo, TodoInfo, TodoStoredStatus, TurnRecord,
 };
 use dozer_services::{
     BookmarkService, BoxFuture, CodeHealthService, ContextService, ConversationRows,
@@ -219,6 +219,7 @@ pub(crate) fn memory_detail(id: i64, title: &str) -> MemoryDetail {
         review_state: Default::default(),
         source: Default::default(),
         revision: None,
+        has_source_file: false,
     }
 }
 
@@ -289,17 +290,14 @@ impl MemoryService for FakeMemory {
     fn write_memory(
         &self,
         project_id: i64,
-        title: String,
-        _kind: String,
-        _description: String,
-        _body: String,
-        _actor: String,
+        write: MemoryWrite,
     ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
         let mut s = self.state.lock().unwrap();
-        s.calls.push(format!("write_memory({project_id},{title})"));
+        s.calls
+            .push(format!("write_memory({project_id},{})", write.title));
         let r = match &s.write_error {
             Some(e) => Err(e.clone()),
-            None => Ok(memory_detail(900, &title)),
+            None => Ok(memory_detail(900, &write.title)),
         };
         Box::pin(async move { r })
     }

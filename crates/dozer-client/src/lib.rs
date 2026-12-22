@@ -893,12 +893,17 @@ impl Client {
         }
     }
 
+    /// `include_hidden` 只有给人看的界面才传真;agent 侧一律传假。
     pub async fn list_memories(
         &self,
         project_id: i64,
+        include_hidden: bool,
     ) -> Result<Vec<dozer_core::protocol::MemoryInfo>> {
         match self
-            .roundtrip(&Request::ListMemories { project_id })
+            .roundtrip(&Request::ListMemories {
+                project_id,
+                include_hidden,
+            })
             .await?
         {
             Reply::Memories { memories } => Ok(memories),
@@ -910,20 +915,17 @@ impl Client {
     pub async fn write_memory(
         &self,
         project_id: i64,
-        title: &str,
-        kind: &str,
-        description: &str,
-        body: &str,
-        actor: &str,
+        write: dozer_core::protocol::MemoryWrite,
     ) -> Result<dozer_core::protocol::MemoryDetail> {
         match self
             .roundtrip(&Request::WriteMemory {
                 project_id,
-                title: title.into(),
-                kind: kind.into(),
-                description: description.into(),
-                body: body.into(),
-                actor: actor.into(),
+                title: write.title,
+                kind: write.kind,
+                description: write.description,
+                body: write.body,
+                actor: write.actor,
+                expected_ms: write.expected_ms,
             })
             .await?
         {
@@ -933,13 +935,19 @@ impl Client {
         }
     }
 
+    /// `include_hidden` 同 [`Client::list_memories`]。
     pub async fn get_memory(
         &self,
         project_id: i64,
         id: i64,
+        include_hidden: bool,
     ) -> Result<dozer_core::protocol::MemoryDetail> {
         match self
-            .roundtrip(&Request::GetMemory { project_id, id })
+            .roundtrip(&Request::GetMemory {
+                project_id,
+                id,
+                include_hidden,
+            })
             .await?
         {
             Reply::MemoryDetail { detail } => Ok(detail),

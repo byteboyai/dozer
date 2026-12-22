@@ -31,6 +31,8 @@
   "memory.detail.delete": "删除",
   "memory.detail.edit": "编辑",
   "memory.detail.kind": "分类",
+  "memory.edit.conflict": "开始编辑之后这条记忆变了,下面是现在的版本;你的草稿还在。",
+  "memory.edit.overwrite": "用我的草稿覆盖",
   "memory.empty": "这里没有条目",
   "memory.field.body": "正文",
   "memory.field.description": "一句话摘要",

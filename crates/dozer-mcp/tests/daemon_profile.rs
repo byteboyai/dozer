@@ -408,13 +408,13 @@ async fn memory_detail(
     project_id: i64,
     title: &str,
 ) -> dozer_core::protocol::MemoryDetail {
-    let memories = client.list_memories(project_id).await.unwrap();
+    let memories = client.list_memories(project_id, false).await.unwrap();
     let id = memories
         .iter()
         .find(|m| m.title == title)
         .unwrap_or_else(|| panic!("{title} 未写入"))
         .id;
-    client.get_memory(project_id, id).await.unwrap()
+    client.get_memory(project_id, id, false).await.unwrap()
 }
 
 #[tokio::test]

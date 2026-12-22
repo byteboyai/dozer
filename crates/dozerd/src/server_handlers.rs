@@ -4,7 +4,7 @@ use crate::server::{
     Stores, conversation_id_for_session, enqueue_session_summary, locate_error_to_empty_with_log,
     schedule_post_edit_reveal,
 };
-use dozer_core::protocol::{CapabilityResult, Reply, Request};
+use dozer_core::protocol::{CapabilityResult, MemoryWrite, Reply, Request};
 use std::sync::Arc;
 dozer_core::scope!(LOG, module, "server");
 pub(crate) fn supports(request: &Request) -> bool {
@@ -346,26 +346,43 @@ pub(crate) fn handle(
         Request::SessionBriefing { session_id } => {
             let project_id = registry.get(&session_id).and_then(|s| s.info().project_id);
             let text = project_id.map_or_else(String::new, |project_id| {
-                // 读不出来就当没有:简报不该因为某一张表坏了而整份丢掉。
-                let memories = memories.list(project_id).unwrap_or_else(|error| {
-                    dozer_core::log_warn!(LOG, %error, "开工简报读取共享记忆失败");
-                    Vec::new()
-                });
-                let todos = todos.list(project_id).unwrap_or_else(|error| {
-                    dozer_core::log_warn!(LOG, %error, "开工简报读取任务失败");
-                    Vec::new()
-                });
-                let count = |paused| {
-                    todos
-                        .iter()
-                        .filter(|t| !t.done && t.paused == paused)
-                        .count()
-                };
-                crate::briefing::build_briefing(&memories, count(false), count(true))
+                // 某一张表读不出来时只缺那一部分,简报不整份丢掉。
+                let memories = memories
+                    .list(project_id)
+                    .inspect_err(|error| {
+                        dozer_core::log_warn!(LOG, %error, "开工简报读取共享记忆失败");
+                    })
+                    .ok();
+                let todos = todos
+                    .list(project_id)
+                    .inspect_err(|error| {
+                        dozer_core::log_warn!(LOG, %error, "开工简报读取任务失败");
+                    })
+                    .ok()
+                    .map(|todos| {
+                        let count = |paused| {
+                            todos
+                                .iter()
+                                .filter(|t| !t.done && t.paused == paused)
+                                .count()
+                        };
+                        crate::briefing::TodoCounts {
+                            open: count(false),
+                            suggested: count(true),
+                        }
+                    });
+                crate::briefing::build_briefing(memories.as_deref(), todos)
             });
             Reply::SessionBriefing { text }
         }
-        Request::ListMemories { project_id } => match memories.list(project_id) {
+        Request::ListMemories {
+            project_id,
+            include_hidden,
+        } => match if include_hidden {
+            memories.list(project_id)
+        } else {
+            memories.list_for_agents(project_id)
+        } {
             Ok(memories) => Reply::Memories { memories },
             Err(e) => Reply::Error {
                 message: format!("列共享记忆失败: {e}"),
@@ -378,13 +395,32 @@ pub(crate) fn handle(
             description,
             body,
             actor,
-        } => match memories.write(project_id, &title, &kind, &description, &body, &actor) {
+            expected_ms,
+        } => match memories.save(
+            project_id,
+            &MemoryWrite {
+                title,
+                kind,
+                description,
+                body,
+                actor,
+                expected_ms,
+            },
+        ) {
             Ok(detail) => Reply::MemoryDetail { detail },
             Err(e) => Reply::Error {
                 message: format!("写共享记忆失败: {e}"),
             },
         },
-        Request::GetMemory { project_id, id } => match memories.get(project_id, id) {
+        Request::GetMemory {
+            project_id,
+            id,
+            include_hidden,
+        } => match if include_hidden {
+            memories.get(project_id, id)
+        } else {
+            memories.get_for_agents(project_id, id)
+        } {
             Ok(detail) => Reply::MemoryDetail { detail },
             Err(e) => Reply::Error {
                 message: format!("查共享记忆失败: {e}"),

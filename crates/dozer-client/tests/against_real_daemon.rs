@@ -544,7 +544,17 @@ async fn review_memory_confirms_over_the_socket() {
     let (sock, _registry, _guard) = start_daemon().await;
     let c = Client::new(sock);
     let written = c
-        .write_memory(1, "标题", "project", "摘要", "正文", "claude")
+        .write_memory(
+            1,
+            dozer_core::protocol::MemoryWrite {
+                title: "标题".into(),
+                kind: "project".into(),
+                description: "摘要".into(),
+                body: "正文".into(),
+                actor: "claude".into(),
+                expected_ms: None,
+            },
+        )
         .await
         .unwrap();
     assert_eq!(written.review_state, ReviewState::Pending);
@@ -557,13 +567,13 @@ async fn review_memory_confirms_over_the_socket() {
             .is_err()
     );
 
-    let entry = c.get_memory(1, written.id).await.unwrap();
+    let entry = c.get_memory(1, written.id, false).await.unwrap();
     assert_eq!(entry.review_state, ReviewState::Pending);
     let reviewed = c
         .review_memory(1, entry.id, ReviewAction::Confirm, entry.updated_ms)
         .await
         .unwrap();
     assert_eq!(reviewed.review_state, ReviewState::Confirmed);
-    let got = c.get_memory(1, entry.id).await.unwrap();
+    let got = c.get_memory(1, entry.id, false).await.unwrap();
     assert_eq!(got.review_state, ReviewState::Confirmed);
 }

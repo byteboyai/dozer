@@ -388,13 +388,14 @@ fn project_group() {
                 by: "c".into(),
                 ms: 6,
             }),
+            has_source_file: true,
         },
         json!({"id":1,"project_id":2,"title":"t","kind":"note","description":"d","body":"b",
                "created_ms":3,"created_by":"a","updated_ms":4,"updated_by":"b",
                "history":[{"id":9,"memory_id":1,"changed_ms":5,"changed_by":"me","change_kind":"edit",
                            "title":"t","kind":"note","description":"d","body":"b"}],
                "review_state":"pending","source":"agent",
-               "revision":{"kind":"note","description":"d","body":"b2","by":"c","ms":6}}),
+               "revision":{"kind":"note","description":"d","body":"b2","by":"c","ms":6},"has_source_file":true}),
     );
 }
 
@@ -416,6 +417,7 @@ fn memory_frames_without_review_fields_still_decode() {
     .unwrap();
     assert_eq!(detail.review_state, ReviewState::Pending);
     assert_eq!(detail.revision, None);
+    assert!(!detail.has_source_file);
     golden(ReviewAction::MarkObsolete, json!("mark_obsolete"));
     golden(ReviewAction::AcceptRevision, json!("accept_revision"));
 }

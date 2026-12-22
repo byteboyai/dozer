@@ -8,7 +8,7 @@ pub use dozer_model::{
     FileEditHistoryInfo, GroupAuthor, GroupCancelScope, GroupInfo, GroupMemberInfo,
     GroupMessageInfo, GroupMessageStatus, Locale, LocalePreference, LocaleSnapshot,
     LocaleWriteOutcome, LocateMatch, LocateReport, MemoryDetail, MemoryHistoryEntry,
-    MemoryImportSummary, MemoryInfo, MemoryRevision, MemorySource, MutationOutcome,
+    MemoryImportSummary, MemoryInfo, MemoryRevision, MemorySource, MemoryWrite, MutationOutcome,
     PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
     PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
     PreviewTabularContext, ProjectInfo, ReviewAction, ReviewState, RuntimeCapabilities,
@@ -434,8 +434,11 @@ pub enum Request {
         id: i64,
     },
     /// 列出某项目全部共享记忆(不含正文,列表用)。按 `updated_ms` 倒序。
+    /// `include_hidden` 为假(旧客户端不带此字段)时不含 agent 不可见的条目。
     ListMemories {
         project_id: i64,
+        #[serde(default)]
+        include_hidden: bool,
     },
     /// 按 `(project_id, title)` upsert:标题已存在则更新,否则新建。
     /// `actor` 是 `AgentKind::as_str()` 或人工操作时的字面量 `"user"`,
@@ -447,17 +450,23 @@ pub enum Request {
         description: String,
         body: String,
         actor: String,
+        /// 见 `dozer_model::MemoryWrite::expected_ms`。
+        #[serde(default)]
+        expected_ms: Option<u64>,
     },
     /// 查一条记忆的完整正文 + 最近历史。`id` 不属于 `project_id` 时视同
-    /// 不存在(项目隔离)。
+    /// 不存在(项目隔离)。`include_hidden` 为假(旧客户端不带此字段)时,agent
+    /// 不可见的条目同样视同不存在,应答也不带待审修订与历史正文。
     GetMemory {
         project_id: i64,
         id: i64,
+        #[serde(default)]
+        include_hidden: bool,
     },
     /// 人对一条记忆做 review(`dozer-mcp` 不暴露对应工具,只有 `dozer-app` UI
-    /// 会发)。应答 `Reply::MemoryDetail`。`expected_ms` 是用户看到的版本:
-    /// `AcceptRevision`/`DiscardRevision` 为待定修订的 `ms`,其余为条目的
-    /// `updated_ms`;对不上则应答 `Reply::Error`。
+    /// 会发)。应答 `Reply::MemoryDetail`。`expected_ms` 是用户看到的版本:有待审
+    /// 修订时为修订的 `ms`,否则为条目的 `updated_ms`(`Confirm` 恒为后者);
+    /// 对不上则应答 `Reply::Error`。
     ReviewMemory {
         project_id: i64,
         id: i64,
@@ -2470,7 +2479,10 @@ mod tests {
 
     #[test]
     fn memory_protocol_types_roundtrip() {
-        let list_req = Request::ListMemories { project_id: 1 };
+        let list_req = Request::ListMemories {
+            project_id: 1,
+            include_hidden: true,
+        };
         let line = encode_line(&list_req);
         assert_eq!(decode_line::<Request>(&line).unwrap(), list_req);
 
@@ -2481,6 +2493,7 @@ mod tests {
             description: "一句话摘要".into(),
             body: "正文内容".into(),
             actor: "claude".into(),
+            expected_ms: Some(1_700_000_000_000),
         };
         let line = encode_line(&write_req);
         assert_eq!(decode_line::<Request>(&line).unwrap(), write_req);
@@ -2488,6 +2501,7 @@ mod tests {
         let get_req = Request::GetMemory {
             project_id: 1,
             id: 5,
+            include_hidden: true,
         };
         let line = encode_line(&get_req);
         assert_eq!(decode_line::<Request>(&line).unwrap(), get_req);
@@ -2571,6 +2585,7 @@ mod tests {
                 by: "claude".into(),
                 ms: 1_700_000_002_000,
             }),
+            has_source_file: true,
         };
         let detail_reply = Reply::MemoryDetail { detail };
         let line = encode_line(&detail_reply);

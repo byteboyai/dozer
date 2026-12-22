@@ -31,6 +31,8 @@
   "memory.detail.delete": "Delete",
   "memory.detail.edit": "Edit",
   "memory.detail.kind": "Category",
+  "memory.edit.conflict": "This memory changed after you started editing. The version stored now is shown below; your draft is kept.",
+  "memory.edit.overwrite": "Overwrite it with my draft",
   "memory.empty": "Nothing here",
   "memory.field.body": "Body",
   "memory.field.description": "One-line summary",

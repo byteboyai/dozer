@@ -5,9 +5,10 @@ use dozer_model::{
     AgentKind, BackfillReport, BookmarkInfo, BookmarkScope, CategoryInfo, CategoryMoveDirection,
     CodeHealthReportInfo, ContextItemInfo, ConversationSummary, FileEditHistoryInfo,
     GroupCancelScope, GroupInfo, GroupMessageInfo, LocalePreference, LocaleSnapshot,
-    LocaleWriteOutcome, MemoryDetail, MemoryImportSummary, MemoryInfo, MutationOutcome,
-    ProjectInfo, ReviewAction, SessionEvent, SessionInfo, SessionSummaryPayload, SummaryBatchInfo,
-    SummaryJobInfo, TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord, UsagePayload,
+    LocaleWriteOutcome, MemoryDetail, MemoryImportSummary, MemoryInfo, MemoryWrite,
+    MutationOutcome, ProjectInfo, ReviewAction, SessionEvent, SessionInfo, SessionSummaryPayload,
+    SummaryBatchInfo, SummaryJobInfo, TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord,
+    UsagePayload,
 };
 use std::fmt;
 use std::future::Future;
@@ -179,14 +180,10 @@ pub trait MemoryService: Send + Sync {
     fn write_memory(
         &self,
         project_id: i64,
-        title: String,
-        kind: String,
-        description: String,
-        body: String,
-        actor: String,
+        write: MemoryWrite,
     ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>>;
-    /// 人对记忆做 review。`expected_ms` 是用户看到的版本:`AcceptRevision`/
-    /// `DiscardRevision` 为待定修订的 `ms`,其余为条目的 `updated_ms`。
+    /// 人对记忆做 review。`expected_ms` 是用户看到的版本,取法见
+    /// `Request::ReviewMemory`。
     /// 默认实现返回 `Rejected`(实现者未提供 review)。
     fn review_memory(
         &self,
@@ -201,6 +198,10 @@ pub trait MemoryService: Send + Sync {
                 "review_memory is not supported",
             ))
         })
+    }
+    /// 能否导入 agent 记忆文件;为假时面板不给导入入口。
+    fn supports_import(&self) -> bool {
+        false
     }
     /// 把项目根对应的 agent 记忆文件导入共享记忆。默认实现返回 `Rejected`
     /// (实现者未提供导入)。
@@ -790,11 +791,7 @@ mod tests {
         fn write_memory(
             &self,
             _p: i64,
-            _t: String,
-            _k: String,
-            _d: String,
-            _b: String,
-            _a: String,
+            _w: MemoryWrite,
         ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
             Box::pin(async { Err(ServiceError::new(ServiceErrorKind::Protocol, "mem")) })
         }

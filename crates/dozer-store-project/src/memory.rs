@@ -4,8 +4,8 @@
 
 use anyhow::{Context, Result};
 use dozer_model::{
-    MemoryDetail, MemoryHistoryEntry, MemoryInfo, MemoryRevision, MemorySource, ReviewAction,
-    ReviewState,
+    MemoryDetail, MemoryHistoryEntry, MemoryInfo, MemoryRevision, MemorySource, MemoryWrite,
+    ReviewAction, ReviewState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -23,6 +23,11 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// 人看过之后条目变了(或没了)。
+fn stale(title: &str) -> anyhow::Error {
+    anyhow::anyhow!("记忆已变化,请重新加载后再操作: {title}")
+}
+
 fn id_not_found(id: i64) -> anyhow::Error {
     anyhow::anyhow!("记忆不存在: id={id}")
 }
@@ -36,7 +41,10 @@ struct Content<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Writer {
-    User,
+    /// 人新建:写下来就算确认,哪怕标题撞上已有条目。
+    UserCreate,
+    /// 人改眼前这一条:不改状态。
+    UserEdit,
     Agent,
     Mirror,
 }
@@ -73,9 +81,30 @@ struct Entry {
     review_state: ReviewState,
     source: MemorySource,
     revision: Option<MemoryRevision>,
+    has_source_file: bool,
 }
 
 impl Entry {
+    /// 同 `MemoryDetail::version_ms`。
+    fn version_ms(&self) -> u64 {
+        self.revision
+            .as_ref()
+            .map_or(self.updated_ms as u64, |r| r.ms)
+    }
+
+    /// 本次改动的时间戳,严格大于条目现有的版本号,同一毫秒内的两次改动
+    /// 也分得出先后。
+    fn next_ms(&self) -> i64 {
+        now_ms().max(self.version_ms() + 1) as i64
+    }
+
+    fn is_confirmed(&self) -> bool {
+        matches!(
+            self.review_state,
+            ReviewState::Confirmed | ReviewState::Rule
+        )
+    }
+
     fn same_content(&self, c: &Content<'_>) -> bool {
         self.kind == c.kind && self.description == c.description && self.body == c.body
     }
@@ -102,6 +131,7 @@ impl Entry {
             review_state: self.review_state,
             source: self.source,
             revision: self.revision,
+            has_source_file: self.has_source_file,
         }
     }
 }
@@ -157,6 +187,9 @@ const ADDED_COLUMNS: [(&str, &str); 10] = [
     ("rev_ms", "INTEGER"),
 ];
 
+const CLEAR_REVISION: &str = "rev_kind = NULL, rev_description = NULL, rev_body = NULL,
+    rev_by = NULL, rev_ms = NULL";
+
 const SOURCE_INDEX: &str = "memories_project_source";
 
 /// 还缺哪些列,以及唯一索引是否缺失。只读。
@@ -209,7 +242,8 @@ fn migrate(conn: &mut Connection) -> Result<()> {
 }
 
 const ENTRY_COLUMNS: &str = "id, project_id, title, kind, description, body, created_ms, created_by,
-    updated_ms, updated_by, review_state, source, rev_kind, rev_description, rev_body, rev_by, rev_ms";
+    updated_ms, updated_by, review_state, source, rev_kind, rev_description, rev_body, rev_by, rev_ms,
+    source_path IS NOT NULL";
 
 fn read_entry(r: &Row<'_>) -> rusqlite::Result<Entry> {
     let revision = match r.get::<_, Option<String>>(14)? {
@@ -236,6 +270,7 @@ fn read_entry(r: &Row<'_>) -> rusqlite::Result<Entry> {
         review_state: parse_state(&r.get::<_, String>(10)?),
         source: parse_source(&r.get::<_, String>(11)?),
         revision,
+        has_source_file: r.get(17)?,
     })
 }
 
@@ -297,7 +332,7 @@ fn insert(
     writer: Writer,
 ) -> Result<i64> {
     let (state, source) = match writer {
-        Writer::User => (ReviewState::Confirmed, MemorySource::User),
+        Writer::UserCreate | Writer::UserEdit => (ReviewState::Confirmed, MemorySource::User),
         Writer::Agent => (ReviewState::Pending, MemorySource::Agent),
         Writer::Mirror => (ReviewState::Pending, MemorySource::Mirror),
     };
@@ -334,10 +369,17 @@ fn apply(
 ) -> Result<MirrorOutcome> {
     let unchanged = match writer {
         // 人把修订原样写进正文是真实改动,只有与现文相同才算没改。
-        Writer::User => entry.same_content(content),
+        Writer::UserCreate | Writer::UserEdit => entry.same_content(content),
         Writer::Agent | Writer::Mirror => entry.same_content(content) || entry.revision_is(content),
     };
     if unchanged {
+        if writer == Writer::UserCreate && !entry.is_confirmed() {
+            conn.execute(
+                "UPDATE memories SET review_state = ?2 WHERE id = ?1",
+                params![entry.id, state_str(ReviewState::Confirmed)],
+            )?;
+            return Ok(MirrorOutcome::Updated);
+        }
         // agent 主动写出了与同步来的待确认条目相同的内容:它本来就知道这条,
         // 改记为 agent 来源使其可见;不记历史,别的都不动。
         if writer == Writer::Agent
@@ -352,12 +394,8 @@ fn apply(
         }
         return Ok(MirrorOutcome::Unchanged);
     }
-    let now = now_ms() as i64;
-    let confirmed = matches!(
-        entry.review_state,
-        ReviewState::Confirmed | ReviewState::Rule
-    );
-    if writer != Writer::User && confirmed {
+    let now = entry.next_ms();
+    if matches!(writer, Writer::Agent | Writer::Mirror) && entry.is_confirmed() {
         conn.execute(
             "UPDATE memories SET rev_kind = ?2, rev_description = ?3, rev_body = ?4,
                 rev_by = ?5, rev_ms = ?6 WHERE id = ?1",
@@ -374,7 +412,8 @@ fn apply(
         return Ok(MirrorOutcome::Proposed);
     }
     let state = match writer {
-        Writer::User => entry.review_state,
+        Writer::UserCreate if !entry.is_confirmed() => ReviewState::Confirmed,
+        Writer::UserCreate | Writer::UserEdit => entry.review_state,
         Writer::Agent | Writer::Mirror => ReviewState::Pending,
     };
     let source = match (writer, entry.source) {
@@ -383,11 +422,21 @@ fn apply(
         (Writer::Agent, MemorySource::Mirror) => MemorySource::Agent,
         (_, source) => source,
     };
+    // 新建撞上已有标题的人没见过挂着的修订,不能替他丢掉;修订跟着换版本号,
+    // 因为它对照的正文变了。
+    let unseen_revision =
+        writer == Writer::UserCreate && entry.revision.is_some() && !entry.revision_is(content);
+    let revision = if unseen_revision {
+        "rev_ms = ?5"
+    } else {
+        CLEAR_REVISION
+    };
     conn.execute(
-        "UPDATE memories SET kind = ?2, description = ?3, body = ?4, updated_ms = ?5,
-            updated_by = ?6, review_state = ?7, source = ?8, rev_kind = NULL,
-            rev_description = NULL, rev_body = NULL, rev_by = NULL, rev_ms = NULL
-         WHERE id = ?1",
+        &format!(
+            "UPDATE memories SET kind = ?2, description = ?3, body = ?4, updated_ms = ?5,
+                updated_by = ?6, review_state = ?7, source = ?8, {revision}
+             WHERE id = ?1"
+        ),
         params![
             entry.id,
             content.kind,
@@ -522,30 +571,53 @@ impl MemoryStore {
         detail(&conn, project_id, id)
     }
 
+    /// `list` 去掉 agent 不可见的条目。
+    pub fn list_for_agents(&self, project_id: i64) -> Result<Vec<MemoryInfo>> {
+        let mut memories = self.list(project_id)?;
+        memories.retain(MemoryInfo::visible_to_agents);
+        Ok(memories)
+    }
+
+    /// `get` 的 agent 视图:不可见的条目与不存在的报同一个错;不带待审修订,
+    /// 历史只留元数据(历史里可能有从没被人看过的内容)。
+    pub fn get_for_agents(&self, project_id: i64, id: i64) -> Result<MemoryDetail> {
+        let mut detail = self.get(project_id, id)?;
+        if !dozer_model::visible_to_agents(detail.review_state, detail.source) {
+            return Err(id_not_found(id));
+        }
+        detail.revision = None;
+        for h in &mut detail.history {
+            h.kind.clear();
+            h.description.clear();
+            h.body.clear();
+        }
+        Ok(detail)
+    }
+
     /// 按标题 upsert。`actor == "user"` 是人,直接改;其余是 agent,改到已确认/
-    /// 规则条目时只存待审修订,正文不动。
-    pub fn write(
-        &self,
-        project_id: i64,
-        title: &str,
-        kind: &str,
-        description: &str,
-        body: &str,
-        actor: &str,
-    ) -> Result<MemoryDetail> {
-        let writer = if actor == "user" {
-            Writer::User
-        } else {
-            Writer::Agent
+    /// 规则条目时只存待审修订,正文不动。带 `expected_ms` 是编辑:条目不在了
+    /// 或版本对不上就什么都不写。
+    pub fn save(&self, project_id: i64, write: &MemoryWrite) -> Result<MemoryDetail> {
+        let (title, actor) = (write.title.as_str(), write.actor.as_str());
+        let writer = match (actor, write.expected_ms) {
+            ("user", None) => Writer::UserCreate,
+            ("user", Some(_)) => Writer::UserEdit,
+            _ => Writer::Agent,
         };
         let content = Content {
-            kind,
-            description,
-            body,
+            kind: &write.kind,
+            description: &write.description,
+            body: &write.body,
         };
         let mut conn = self.conn.lock().expect("db lock");
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let id = match entry_by_title(&tx, project_id, title)? {
+        let existing = entry_by_title(&tx, project_id, title)?;
+        if let Some(expected_ms) = write.expected_ms
+            && existing.as_ref().map(Entry::version_ms) != Some(expected_ms)
+        {
+            return Err(stale(title));
+        }
+        let id = match existing {
             Some(entry) => {
                 apply(&tx, &entry, &content, actor, writer)?;
                 entry.id
@@ -605,8 +677,8 @@ impl MemoryStore {
 
     /// 人的裁示。只改状态/修订,不记历史;驳回与过时顺带丢掉待审修订。
     ///
-    /// `expected_ms` 是人看到的版本:采用/丢弃修订时为该修订的 `ms`,其余
-    /// 动作为条目的 `updated_ms`。对不上说明看过之后内容变了,什么都不改。
+    /// `expected_ms` 是人看到的版本,取法见 `Request::ReviewMemory`。对不上
+    /// 说明看过之后内容变了,什么都不改。
     pub fn review(
         &self,
         project_id: i64,
@@ -614,8 +686,6 @@ impl MemoryStore {
         action: ReviewAction,
         expected_ms: u64,
     ) -> Result<MemoryDetail> {
-        const CLEAR_REVISION: &str = "rev_kind = NULL, rev_description = NULL, rev_body = NULL,
-            rev_by = NULL, rev_ms = NULL";
         let mut conn = self.conn.lock().expect("db lock");
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let entry = entry_by_id(&tx, project_id, id)?;
@@ -623,12 +693,12 @@ impl MemoryStore {
             ReviewAction::AcceptRevision | ReviewAction::DiscardRevision => {
                 entry.revision.as_ref().map(|r| r.ms)
             }
-            ReviewAction::Confirm | ReviewAction::Reject | ReviewAction::MarkObsolete => {
-                Some(entry.updated_ms as u64)
-            }
+            ReviewAction::Confirm => Some(entry.updated_ms as u64),
+            // 顺带丢掉修订,所以修订也得是看过的那份。
+            ReviewAction::Reject | ReviewAction::MarkObsolete => Some(entry.version_ms()),
         };
         if current_ms != Some(expected_ms) {
-            anyhow::bail!("记忆已变化,请重新加载后再操作: id={id}");
+            return Err(stale(&entry.title));
         }
         match action {
             ReviewAction::Confirm => {
@@ -658,7 +728,7 @@ impl MemoryStore {
                             {CLEAR_REVISION}
                          WHERE id = ?1"
                     ),
-                    params![id, now_ms() as i64],
+                    params![id, entry.next_ms()],
                 )?;
             }
             ReviewAction::DiscardRevision => {
@@ -743,6 +813,31 @@ fn history_query(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl MemoryStore {
+        /// 不核对版本的写入。
+        fn write(
+            &self,
+            project_id: i64,
+            title: &str,
+            kind: &str,
+            description: &str,
+            body: &str,
+            actor: &str,
+        ) -> Result<MemoryDetail> {
+            self.save(
+                project_id,
+                &MemoryWrite {
+                    title: title.into(),
+                    kind: kind.into(),
+                    description: description.into(),
+                    body: body.into(),
+                    actor: actor.into(),
+                    expected_ms: None,
+                },
+            )
+        }
+    }
 
     fn store() -> (tempfile::TempDir, MemoryStore) {
         let dir = tempfile::tempdir().unwrap();
@@ -907,13 +1002,39 @@ mod tests {
     /// 以当前显示的版本做裁示(面板的正常路径)。
     fn review(store: &MemoryStore, id: i64, action: ReviewAction) -> Result<MemoryDetail> {
         let current = store.get(1, id)?;
-        let expected_ms = match action {
-            ReviewAction::AcceptRevision | ReviewAction::DiscardRevision => {
-                current.revision.map_or(0, |r| r.ms)
-            }
-            _ => current.updated_ms,
-        };
-        store.review(1, id, action, expected_ms)
+        store.review(1, id, action, current.version_ms())
+    }
+
+    fn save(
+        store: &MemoryStore,
+        body: &str,
+        actor: &str,
+        expected_ms: Option<u64>,
+    ) -> Result<MemoryDetail> {
+        store.save(
+            1,
+            &MemoryWrite {
+                title: "t".into(),
+                kind: "project".into(),
+                description: "d".into(),
+                body: body.into(),
+                actor: actor.into(),
+                expected_ms,
+            },
+        )
+    }
+
+    /// 人在详情页编辑标题为 `t` 的条目(面板的正常路径)。
+    fn edit(store: &MemoryStore, body: &str) -> MemoryDetail {
+        let id = store
+            .list(1)
+            .unwrap()
+            .iter()
+            .find(|m| m.title == "t")
+            .unwrap()
+            .id;
+        let seen = store.get(1, id).unwrap().version_ms();
+        save(store, body, "user", Some(seen)).unwrap()
     }
 
     fn write(store: &MemoryStore, body: &str, actor: &str) -> MemoryDetail {
@@ -1025,7 +1146,7 @@ mod tests {
         let (_dir, store) = store();
         let first = write(&store, "v1", "claude");
         write(&store, "v1", "codebuddy");
-        write(&store, "v1", "user");
+        edit(&store, "v1");
         assert_eq!(store.history(1, first.id, 10).unwrap().len(), 1);
         assert_eq!(info(&store, first.id).update_count, 0);
         assert_eq!(store.get(1, first.id).unwrap().updated_by, "claude");
@@ -1048,7 +1169,7 @@ mod tests {
         let id = write(&store, "v1", "user").id;
         write(&store, "v2", "claude");
         // 人把修订内容原样写进去:正文要真的换掉。
-        let got = write(&store, "v2", "user");
+        let got = edit(&store, "v2");
         assert_eq!(got.body, "v2");
         assert_eq!(got.review_state, ReviewState::Confirmed);
         assert_eq!(got.revision, None);
@@ -1168,12 +1289,12 @@ mod tests {
         let id = store.list(1).unwrap()[0].id;
 
         // 人改了待确认的同步条目。
-        write(&store, "human", "user");
+        edit(&store, "human");
         assert_sync_is_ignored(&store, id, "file v1");
 
         // 人确认后又改了正文。
         review(&store, id, ReviewAction::Confirm).unwrap();
-        write(&store, "human 2", "user");
+        edit(&store, "human 2");
         assert_sync_is_ignored(&store, id, "file v1");
 
         // 文件变了照常走修订;丢弃后同一文件不再提出。
@@ -1193,7 +1314,7 @@ mod tests {
         sync(&store, "v1");
         let id = store.list(1).unwrap()[0].id;
         assert_eq!(sync(&store, "v2"), MirrorOutcome::Updated);
-        write(&store, "human", "user");
+        edit(&store, "human");
         assert_sync_is_ignored(&store, id, "v2");
         // 改回旧内容也是一次变化。
         assert_eq!(sync(&store, "v1"), MirrorOutcome::Updated);
@@ -1208,7 +1329,7 @@ mod tests {
         let (before, before_info) = snapshot(&store, id);
 
         // 人原样保存、同一文件再同步,都不让它变成 agent 来源。
-        write(&store, "v1", "user");
+        edit(&store, "v1");
         sync(&store, "v1");
         assert_eq!(store.get(1, id).unwrap().source, MemorySource::Mirror);
 
@@ -1298,7 +1419,7 @@ mod tests {
     }
 
     #[test]
-    fn user_write_keeps_the_state_of_unconfirmed_entries() {
+    fn user_edit_keeps_the_state_of_unconfirmed_entries() {
         for (name, state) in [
             ("pending", ReviewState::Pending),
             ("rejected", ReviewState::Rejected),
@@ -1307,7 +1428,7 @@ mod tests {
             let (_dir, store) = store();
             let id = write(&store, "v1", "claude").id;
             set_state(&store, name);
-            let got = write(&store, "v2", "user");
+            let got = edit(&store, "v2");
             assert_eq!((got.review_state, got.body.as_str()), (state, "v2"));
             assert_eq!(got.source, MemorySource::Agent);
             assert_eq!(store.get(1, id).unwrap().review_state, state);
@@ -1370,6 +1491,133 @@ mod tests {
         assert_eq!(got.body, "v3");
         // 修订已经没了(别处处理过),同样算过期。
         assert_stale(&store, id, ReviewAction::DiscardRevision, now.ms);
+    }
+
+    #[test]
+    fn rejecting_needs_the_pending_revision_to_have_been_seen() {
+        for action in [ReviewAction::Reject, ReviewAction::MarkObsolete] {
+            let (_dir, store) = store();
+            let seen = write(&store, "v1", "user");
+            let proposed = write(&store, "v2", "claude");
+            assert_eq!(
+                proposed.updated_ms, seen.updated_ms,
+                "提出修订不动现文的时间"
+            );
+            assert_stale(&store, seen.id, action, seen.updated_ms);
+            let got = store
+                .review(1, seen.id, action, proposed.version_ms())
+                .unwrap();
+            assert_eq!(got.revision, None);
+        }
+    }
+
+    #[test]
+    fn a_stale_edit_is_refused_and_writes_nothing() {
+        let (_dir, store) = store();
+        let seen = write(&store, "v1", "claude");
+        let assert_refused = |expected: u64| {
+            let before = snapshot(&store, seen.id);
+            let err = save(&store, "human", "user", Some(expected)).unwrap_err();
+            assert!(err.to_string().contains("请重新加载"), "{err}");
+            assert_eq!(snapshot(&store, seen.id), before);
+        };
+        // 正文在编辑期间被改掉(同一毫秒内也要认得出来)。
+        let now = write(&store, "v2", "claude");
+        assert_refused(seen.updated_ms);
+        // 编辑期间来了一份没看过的修订。
+        review(&store, seen.id, ReviewAction::Confirm).unwrap();
+        let first = write(&store, "v3", "claude").version_ms();
+        assert_refused(now.updated_ms);
+        // 看过的修订又被换掉。
+        let second = write(&store, "v4", "claude").version_ms();
+        assert_refused(first);
+
+        let got = save(&store, "human", "user", Some(second)).unwrap();
+        assert_eq!((got.body.as_str(), got.revision), ("human", None));
+
+        // 条目已被删掉:编辑不会把它重新建出来。
+        store.delete(1, seen.id, "user").unwrap();
+        assert!(save(&store, "human 2", "user", Some(got.updated_ms)).is_err());
+        assert!(store.list(1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn creating_over_an_unconfirmed_title_confirms_it() {
+        for state in ["pending", "rejected", "obsolete"] {
+            for body in ["v1", "human"] {
+                let (_dir, store) = store();
+                let id = write(&store, "v1", "claude").id;
+                set_state(&store, state);
+                let got = save(&store, body, "user", None).unwrap();
+                assert_eq!(got.id, id);
+                assert_eq!(
+                    (got.review_state, got.body.as_str()),
+                    (ReviewState::Confirmed, body),
+                    "{state}"
+                );
+                assert_eq!(store.get(1, id).unwrap().review_state, got.review_state);
+            }
+        }
+        let (_dir, store) = store();
+        write(&store, "v1", "claude");
+        set_state(&store, "rule");
+        let got = save(&store, "human", "user", None).unwrap();
+        assert_eq!(got.review_state, ReviewState::Rule);
+    }
+
+    #[test]
+    fn creating_over_a_title_keeps_a_revision_the_human_never_saw() {
+        let (_dir, store) = store();
+        write(&store, "v1", "user");
+        write(&store, "proposed", "claude");
+        let got = save(&store, "human", "user", None).unwrap();
+        assert_eq!(got.body, "human");
+        assert_eq!(got.revision.unwrap().body, "proposed");
+        // 写的就是修订的内容:修订已经落实,不必再留。
+        assert_eq!(
+            save(&store, "proposed", "user", None).unwrap().revision,
+            None
+        );
+    }
+
+    #[test]
+    fn a_claimed_entry_still_knows_it_has_a_source_file() {
+        let (_dir, store) = store();
+        sync(&store, "v1");
+        let claimed = write(&store, "v1", "codebuddy");
+        assert_eq!(claimed.source, MemorySource::Agent);
+        assert!(claimed.has_source_file);
+        assert!(store.get(1, claimed.id).unwrap().has_source_file);
+        let own = store.write(1, "own", "project", "", "x", "claude").unwrap();
+        assert!(!own.has_source_file);
+    }
+
+    #[test]
+    fn agent_view_drops_hidden_entries_revisions_and_history_content() {
+        let (_dir, store) = store();
+        sync(&store, "secret v1");
+        let id = store.list(1).unwrap()[0].id;
+        assert!(store.list_for_agents(1).unwrap().is_empty());
+        let hidden = store.get_for_agents(1, id).unwrap_err().to_string();
+        let missing = store.get_for_agents(1, 999).unwrap_err().to_string();
+        assert_eq!(hidden, missing.replace("999", &id.to_string()));
+
+        // 人改写后确认,再来一份修订:正文可见,没被看过的内容都不带。
+        edit(&store, "public");
+        review(&store, id, ReviewAction::Confirm).unwrap();
+        sync(&store, "secret v2");
+        assert_eq!(store.list_for_agents(1).unwrap().len(), 1);
+        let got = store.get_for_agents(1, id).unwrap();
+        assert_eq!((got.body.as_str(), &got.revision), ("public", &None));
+        assert!(!format!("{got:?}").contains("secret"), "{got:?}");
+        let kinds: Vec<_> = got.history.iter().map(|h| h.change_kind.as_str()).collect();
+        assert_eq!(kinds, ["proposed", "updated", "created"]);
+        assert!(
+            got.history
+                .iter()
+                .all(|h| h.changed_ms > 0 && !h.changed_by.is_empty())
+        );
+        assert!(format!("{:?}", store.get(1, id).unwrap()).contains("secret v2"));
     }
 
     #[test]

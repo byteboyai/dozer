@@ -955,6 +955,7 @@ async fn hook_post_tool_use_mirrors_a_claude_memory_file() {
 
     let list = Request::ListMemories {
         project_id: project.id,
+        include_hidden: true,
     };
     let mut found = Vec::new();
     for _ in 0..200 {
