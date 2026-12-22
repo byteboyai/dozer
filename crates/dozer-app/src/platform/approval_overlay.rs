@@ -76,6 +76,27 @@ pub(crate) fn desired_approval(app: &App) -> Option<ApprovalViewSpec> {
     ))
 }
 
+/// 审批窗口此刻该做什么。审批框从不抢占别的弹窗:有别的弹窗开着时不开,
+/// 已开着又来了别的弹窗就静默摘掉(不发任何消息,请求留在队列里)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApprovalWindowAction {
+    Open,
+    Keep,
+    Close,
+}
+
+pub(crate) fn approval_window_action(
+    has_pending: bool,
+    other_overlay_open: bool,
+    approval_open: bool,
+) -> ApprovalWindowAction {
+    match (has_pending && !other_overlay_open, approval_open) {
+        (true, false) => ApprovalWindowAction::Open,
+        (false, true) => ApprovalWindowAction::Close,
+        _ => ApprovalWindowAction::Keep,
+    }
+}
+
 /// Esc 的语义:拒绝。
 pub(crate) fn escape_message(id: ApprovalId) -> Message {
     Message::ApprovalDecide(id, ApprovalChoice::Deny)
@@ -361,6 +382,17 @@ mod tests {
         assert_eq!(spec.remember_label.as_deref(), Some("Approve and remember"));
         let q = queue(vec![("a", ask(None, None))]);
         assert_eq!(view_spec(q.front().unwrap(), 0, "en").remember_label, None);
+    }
+
+    #[test]
+    fn window_action_never_preempts_other_overlays() {
+        use ApprovalWindowAction::*;
+        assert_eq!(approval_window_action(true, false, false), Open);
+        assert_eq!(approval_window_action(true, false, true), Keep);
+        assert_eq!(approval_window_action(true, true, true), Close);
+        assert_eq!(approval_window_action(true, true, false), Keep);
+        assert_eq!(approval_window_action(false, false, true), Close);
+        assert_eq!(approval_window_action(false, false, false), Keep);
     }
 
     #[test]

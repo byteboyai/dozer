@@ -1543,9 +1543,9 @@ impl Runner {
             {
                 cancels.push(overlay.cancel_message());
             }
-            // 审批框被别的弹窗抢占时只摘窗口、不发消息:请求仍在队列里,
-            // 下一轮 `sync_approval_overlay` 会把它重新开出来(并反过来摘掉
-            // 别的弹窗),所以审批框总会回到最上面,不会被悄悄吞掉。
+            // 审批框从不抢占别的弹窗:用户打开别的弹窗时,审批框只被摘掉窗口、
+            // 不发任何消息,请求仍留在队列里(计时照走)。别的弹窗全部关掉后,
+            // `sync_approval_overlay` 会把它重新开出来。
             if keep != OverlayKind::Approval {
                 *approval_overlay = None;
             }
@@ -2031,34 +2031,19 @@ impl Runner {
     /// 按 `approval_overlay::desired_approval`(审批队首)驱动确认框开/关。
     /// 队首换人或排队数变了就原地换 spec(窗口不重建)。
     fn sync_approval_overlay(&mut self, el: &winit::event_loop::ActiveEventLoop) {
-        let desired = {
+        let (desired, other_open, is_open) = {
             let Self::Ready { app, .. } = self else {
                 return;
             };
-            approval_overlay::desired_approval(app)
+            (
+                approval_overlay::desired_approval(app),
+                self.other_overlay_open(),
+                self.approval_open(),
+            )
         };
-        let is_open = match self {
-            Self::Ready {
-                approval_overlay, ..
-            } => approval_overlay.is_some(),
-            _ => return,
-        };
-        match (desired, is_open) {
-            (Some(spec), true) => {
-                let Self::Ready {
-                    approval_overlay, ..
-                } = self
-                else {
-                    return;
-                };
-                if let Some(overlay) = approval_overlay
-                    && overlay.spec() != &spec
-                {
-                    overlay.set_spec(spec);
-                }
-            }
-            (Some(spec), false) => {
-                self.close_other_overlays(OverlayKind::Approval);
+        match approval_overlay::approval_window_action(desired.is_some(), other_open, is_open) {
+            approval_overlay::ApprovalWindowAction::Open => {
+                let Some(spec) = desired else { return };
                 let Self::Ready {
                     window,
                     instance,
@@ -2075,7 +2060,7 @@ impl Runner {
                     window, adapter, device, queue, instance, spec, el,
                 ));
             }
-            (None, true) => {
+            approval_overlay::ApprovalWindowAction::Close => {
                 let Self::Ready {
                     approval_overlay, ..
                 } = self
@@ -2084,7 +2069,20 @@ impl Runner {
                 };
                 *approval_overlay = None;
             }
-            (None, false) => {}
+            approval_overlay::ApprovalWindowAction::Keep => {
+                // 已开且内容变了(队首换人/排队数变化)就原地换 spec。
+                if let (
+                    Some(spec),
+                    Self::Ready {
+                        approval_overlay, ..
+                    },
+                ) = (desired, &mut *self)
+                    && let Some(overlay) = approval_overlay
+                    && overlay.spec() != &spec
+                {
+                    overlay.set_spec(spec);
+                }
+            }
         }
         let Self::Ready {
             approval_overlay, ..
@@ -2095,6 +2093,55 @@ impl Runner {
         if let Some(overlay) = approval_overlay {
             overlay.request_redraw();
         }
+    }
+
+    fn approval_open(&self) -> bool {
+        matches!(
+            self,
+            Self::Ready {
+                approval_overlay: Some(_),
+                ..
+            }
+        )
+    }
+
+    /// 除审批框与 Toast 外,是否有任何其它弹窗窗口开着(14 个槽位里的 13 个,
+    /// 审批框自己除外;Toast 不是模态,不算)。
+    fn other_overlay_open(&self) -> bool {
+        let Self::Ready {
+            search_overlay,
+            file_history_overlay,
+            edit_history_overlay,
+            project_create_overlay,
+            settings_overlay,
+            confirm_overlay,
+            database_drivers_overlay,
+            database_source_overlay,
+            files_move_overlay,
+            project_scaffold_overlay,
+            project_delete_overlay,
+            ssh_host_overlay,
+            todo_detail_overlay,
+            group_chat_create_overlay,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        search_overlay.is_some()
+            || file_history_overlay.is_some()
+            || edit_history_overlay.is_some()
+            || project_create_overlay.is_some()
+            || settings_overlay.is_some()
+            || confirm_overlay.is_some()
+            || database_drivers_overlay.is_some()
+            || database_source_overlay.is_some()
+            || files_move_overlay.is_some()
+            || project_scaffold_overlay.is_some()
+            || project_delete_overlay.is_some()
+            || ssh_host_overlay.is_some()
+            || todo_detail_overlay.is_some()
+            || group_chat_create_overlay.is_some()
     }
 
     /// 按 `app.toast` 驱动 Toast 窗口:空 → 销毁;有 → 开窗或(指纹变了时)
