@@ -73,7 +73,7 @@
   - `struct ApprovalQueue`,`Default`:
     `enqueue(&mut self, now: Instant, project_id: i64, request: CapabilityRequest, ask: ApprovalAsk) -> Option<ApprovalId>`(同 `request_id` 已在队列返回 `None`);
     `front(&self) -> Option<&PendingApproval>`;`len(&self) -> usize`;`behind_front(&self) -> usize`;
-    `resolve(&mut self, id: ApprovalId, choice: ApprovalChoice) -> Option<Resolved>`;
+    `resolve(&mut self, now: Instant, now_ms: u64, id: ApprovalId, choice: ApprovalChoice) -> Option<Resolved>`(**条目已失效时点击不得变成批准**:`expires_at <= now` → outcome `TimedOut`;请求自身 `deadline_ms <= now_ms` → `Cancelled`;两者都过期时 `Cancelled` 优先,与 `expire` 一致;条目照常移出队列);
     `cancel(&mut self, id: ApprovalId) -> Option<Resolved>`(outcome `Cancelled`);
     `expire(&mut self, now: Instant, now_ms: u64) -> Vec<Resolved>`(审批到期 → `TimedOut`;请求自身 `deadline_ms <= now_ms` → `Cancelled`);
     `due_for_reconcile(&mut self, now: Instant) -> Vec<(ApprovalId, i64, String)>`(距上次对账 ≥ `RECONCILE_EVERY = 2s` 的条目,返回后更新时间戳);
@@ -82,7 +82,7 @@
   - `fn sanitize_detail(text: &str) -> String`
 
 - [ ] **Step 1: 写失败的测试**(全在 `approval.rs` 内联,测试名即行为):
-  `enqueue_assigns_increasing_ids_and_front_is_oldest`;`enqueue_same_request_id_twice_is_ignored`(Review Focus 1);`behind_front_counts_the_rest`;`resolve_approve_removes_and_reports_approved_without_remember`;`resolve_approve_and_remember_sets_remember_true`;`resolve_unknown_id_returns_none`;`resolve_after_expire_returns_none`(Review Focus 2);`expire_marks_timed_out_after_approval_timeout`;`expire_cancels_when_request_deadline_passed`;`cancel_removes_the_entry`;`due_for_reconcile_throttles_to_every_two_seconds`;`next_wake_is_the_nearest_expiry_or_reconcile`;
+  `enqueue_assigns_increasing_ids_and_front_is_oldest`;`enqueue_same_request_id_twice_is_ignored`(Review Focus 1);`behind_front_counts_the_rest`;`resolve_approve_removes_and_reports_approved_without_remember`;`resolve_approve_and_remember_sets_remember_true`;`resolve_unknown_id_returns_none`;`resolve_after_expire_returns_none`(Review Focus 2);`resolve_after_the_window_lapsed_reports_timed_out_not_approved`;`resolve_after_the_request_deadline_reports_cancelled_not_approved`;`resolve_when_both_lapsed_reports_cancelled`;`expire_marks_timed_out_after_approval_timeout`;`expire_cancels_when_request_deadline_passed`;`cancel_removes_the_entry`;`due_for_reconcile_throttles_to_every_two_seconds`;`next_wake_is_the_nearest_expiry_or_reconcile`;
   `next_step_maps_outcomes`:`Approved` → `Next::Execute`;`Denied` → `Report` 且 `result.error.class == Denied`、消息 `用户拒绝了这次操作`;`TimedOut` → `Report`、`ApprovalTimeout`、消息 `超过 5 分钟无人审批,已按拒绝处理`;`Cancelled` → `Next::Drop`;
   `sanitize_detail_replaces_controls_and_bidi`:断言 `"echo \u{1b}[31mhi"` → `"echo \\x1b[31mhi"`,`"a\nb\tc"` 原样保留换行与制表,`"\u{202e}evil"` → `"\\u{202e}evil"`,`"\u{7f}"` → `"\\x7f"`,`"\u{85}"` → `"\\u{85}"`(Review Focus 3)。
 - [ ] **Step 2: 运行确认失败**:`cargo test -p dozer-app approval::` → 模块不存在。
@@ -94,7 +94,7 @@
 
 **Files:**
 - Create: `crates/dozer-app/src/platform/approval_overlay.rs`
-- Modify: `crates/dozer-app/src/platform/mod.rs`(登记模块)、`crates/dozer-app/src/platform/window_events.rs`(`OverlayKind::Approval`;`Ready` 里加 `approval_overlay: Option<ApprovalOverlay>`;`close_other_overlays`、初始化、销毁、`about_to_wait` 的 `sync_approval_overlay`、窗口事件分发各接一处——**照着 `confirm_overlay` 在该文件里的每一处引用逐个镜像**,约在 321、1505、1534、1962、3760、3798、3849、3931、4025、4139、4334 行附近)、`crates/dozer-app/src/platform/window_events/overlay_windows.rs`(`try_approval_overlay`,镜像 `try_confirm_overlay`)、`crates/dozer-app/src/app/message.rs`(`ApprovalDecide(ApprovalId, ApprovalChoice)`、`ApprovalGone(ApprovalId)`)、`crates/dozer-app/src/app/app.rs`(`App.approvals: ApprovalQueue`,在 `App` 结构体(约 226 行)加字段并在构造处初始化——`desired_approval` 要读它,所以放在本任务而不是 Task 4)、`crates/dozer-app/src/app/update.rs` 或 `update/` 下合适的文件(`Message` 的 `match` 若是穷尽的,补两个最小分支:`ApprovalDecide` → `self.approvals.resolve(id, choice)` 并写日志,`ApprovalGone` → `self.approvals.cancel(id)`;Task 4 把它们替换成真正的恢复/回报逻辑)
+- Modify: `crates/dozer-app/src/platform/mod.rs`(登记模块)、`crates/dozer-app/src/platform/window_events.rs`(`OverlayKind::Approval`;`Ready` 里加 `approval_overlay: Option<ApprovalOverlay>`;`close_other_overlays`、初始化、销毁、`about_to_wait` 的 `sync_approval_overlay`、窗口事件分发各接一处——**照着 `confirm_overlay` 在该文件里的每一处引用逐个镜像**,约在 321、1505、1534、1962、3760、3798、3849、3931、4025、4139、4334 行附近)、`crates/dozer-app/src/platform/window_events/overlay_windows.rs`(`try_approval_overlay`,镜像 `try_confirm_overlay`)、`crates/dozer-app/src/app/message.rs`(`ApprovalDecide(ApprovalId, ApprovalChoice)`、`ApprovalGone(ApprovalId)`)、`crates/dozer-app/src/app/app.rs`(`App.approvals: ApprovalQueue`,在 `App` 结构体(约 226 行)加字段并在构造处初始化——`desired_approval` 要读它,所以放在本任务而不是 Task 4)、`crates/dozer-app/src/app/update.rs` 或 `update/` 下合适的文件(`Message` 的 `match` 若是穷尽的,补两个最小分支:`ApprovalDecide` → `self.approvals.resolve(Instant::now(), now_ms(), id, choice)` 并写日志,`ApprovalGone` → `self.approvals.cancel(id)`;Task 4 把它们替换成真正的恢复/回报逻辑)
 - Modify: `crates/dozer-app/locales/host/en.json`、`zh-CN.json`
 - Test: `approval_overlay.rs` 内联测试
 
@@ -128,7 +128,7 @@
 - [ ] **Step 3: 实现**:
   1. 把 `capability_requests_fetched` 循环体里「`plan` → 执行 → 得到 `CapabilityResult`」拆成 `run_capability_request`,原函数调用它,**行为与现有测试保持不变**(先跑一遍确认)。
   2. 循环里,在 `plan` 之前先 `gate_decision`:`Auto`/`None` → 原路径;`Fail(class, msg)` → 直接回报失败;`Ask(ask)` → `self.approvals.enqueue(Instant::now(), project_id, request, *ask)`,**不回报、`continue`**,日志记 `capability/panel` 与「已入队」。
-  3. `Message::ApprovalDecide(id, choice)` → `approvals.resolve` → `approval_resolved`:`next_step` 为 `Execute` 时,若 `outcome` 带 `remember` 先 `update(on_remember)`,再对该请求调 `run_capability_request`(若结果是浏览器请求则立即发 `BrowserV2RequestsFetched`)并回报;`Report(result)` → 回报(`report_capability_result` 同现有写法);`Drop` → 不回报。每次都写 `approval` 日志(outcome、耗时,不含 detail)。
+  3. `Message::ApprovalDecide(id, choice)` → `approvals.resolve(Instant::now(), now_ms(), id, choice)`(带当前时间;过期的点击回报 `TimedOut`/`Cancelled`,不会变成批准)→ `approval_resolved`:`next_step` 为 `Execute` 时,若 `outcome` 带 `remember` 先 `update(on_remember)`,再对该请求调 `run_capability_request`(若结果是浏览器请求则立即发 `BrowserV2RequestsFetched`)并回报;`Report(result)` → 回报(`report_capability_result` 同现有写法);`Drop` → 不回报。每次都写 `approval` 日志(outcome、耗时,不含 detail)。
   4. `advance_approvals`:`approvals.expire(now, now_ms)` 逐个 `approval_resolved`;对 `due_for_reconcile` 返回的每项 `spawn` 一次 `client.query_capability(project_id, &request_id)`,结果为 `None` 或 `status != Running`(请求已作废)→ `Message::ApprovalGone(id)` → `approvals.cancel(id)`(Review Focus 5)。
   5. `desired_approval(app)` 取 `approvals.front()` 驱动 Task 3 的 `sync_approval_overlay`;队列清空即关窗。
 - [ ] **Step 4: 运行确认通过**:`cargo test -p dozer-app`(全量)、`cargo clippy -p dozer-app --all-targets`、`cargo test -p dozer-app --features cef-browser`(`capability_gui` 与 CEF 路径相邻)、`bash scripts/check-log-scope.sh`。
