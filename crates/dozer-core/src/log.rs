@@ -339,6 +339,25 @@ mod backend {
         _worker: Option<tracing_appender::non_blocking::WorkerGuard>,
     }
 
+    /// 日志过滤器的最后一步:无论 `RUST_LOG` 怎么设,都把会带出口令/命令的
+    /// 目标封顶在 `info`。`russh` 在 trace 级别会把发出的原始数据包(含口令、
+    /// 命令)写进日志,而日志会落盘。同样保护 SSH 面板对 russh 的既有使用。
+    /// 局限:`RUST_LOG=russh::client=trace` 这种更具体的指令仍比这里的前缀
+    /// 指令优先。
+    pub fn clamp_secret_bearing_targets(
+        filter: tracing_subscriber::EnvFilter,
+    ) -> tracing_subscriber::EnvFilter {
+        ["russh", "russh_sftp", "russh_keys"]
+            .into_iter()
+            .fold(filter, |filter, target| {
+                filter.add_directive(
+                    format!("{target}=info")
+                        .parse()
+                        .expect("固定的过滤指令一定合法"),
+                )
+            })
+    }
+
     /// `Daemon` 沿用 dozerd 现状输出到 stdout,`App` 输出到 stderr。
     pub fn init(component: Component, version: &'static str) -> Guard {
         let console = match component {
@@ -360,8 +379,9 @@ mod backend {
             matches!(component, Component::App | Component::Daemon),
             "log::init 只用于 App/Daemon;Hook/Mcp 用 plain_write"
         );
-        let filter =
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
+        let filter = clamp_secret_bearing_targets(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        );
         let dir_ok = std::fs::create_dir_all(dir).is_ok();
         if dir_ok {
             prune_old_logs(dir, SystemTime::now(), RETENTION_DAYS);
@@ -445,6 +465,30 @@ mod backend_tests {
             .finish();
         tracing::subscriber::with_default(sub, f);
         String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
+    }
+
+    #[cfg(feature = "logging")]
+    #[test]
+    fn russh_trace_is_never_enabled_even_with_rust_log_trace() {
+        let buf = Buf::default();
+        let sub = tracing_subscriber::fmt()
+            .with_writer(buf.clone())
+            .with_ansi(false)
+            .with_env_filter(super::backend::clamp_secret_bearing_targets(
+                tracing_subscriber::EnvFilter::new("trace"),
+            ))
+            .finish();
+        tracing::subscriber::with_default(sub, || {
+            tracing::trace!(target: "russh::client", "secret-packet");
+            tracing::trace!(target: "russh_sftp::client", "secret-sftp");
+            tracing::info!(target: "russh::client", "russh-info");
+            tracing::trace!(target: "dozer::module::x", "dozer-trace");
+        });
+        let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
+        assert!(!out.contains("secret-packet"), "{out}");
+        assert!(!out.contains("secret-sftp"), "{out}");
+        assert!(out.contains("russh-info"), "{out}");
+        assert!(out.contains("dozer-trace"), "{out}");
     }
 
     #[test]
