@@ -7,20 +7,31 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{AuthMethod, LOG, SshHost};
 
 const VERSION: u32 = 1;
 
 /// 主机配置的指纹:信任按它记录,审批框展示的是哪台主机也按它核对
-/// (`ApprovalAsk::bound`)。不含名称、凭据与私钥路径;用 JSON 数组编码,字段内容
-/// 不会互相串位。
+/// (`ApprovalAsk::bound`)。不含名称与凭据;私钥路径只以 SHA-256 摘要出现——换了钥匙
+/// 就是换了身份,但路径本身不进消息与日志。用 JSON 数组编码,字段内容不会互相串位。
 pub(crate) fn host_fingerprint(host: &SshHost) -> String {
-    let auth = match host.auth {
-        AuthMethod::Password => "password",
-        AuthMethod::PrivateKey { .. } => "private_key",
+    let (auth, key_digest) = match &host.auth {
+        AuthMethod::Password => ("password", String::new()),
+        AuthMethod::PrivateKey { key_path } => {
+            ("private_key", format!("{:x}", Sha256::digest(key_path)))
+        }
     };
-    serde_json::json!([host.id, host.host, host.port, host.username, auth]).to_string()
+    serde_json::json!([
+        host.id,
+        host.host,
+        host.port,
+        host.username,
+        auth,
+        key_digest
+    ])
+    .to_string()
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -57,6 +68,25 @@ impl TrustStore {
     /// 生产位置。测试一律用 [`TrustStore::at`] 指向临时目录。
     pub(crate) fn in_state_dir() -> Self {
         Self::at(dozer_core::paths::state_dir().join("ssh_agent_trust.json"))
+    }
+
+    /// 信任文件确定在项目目录之外才返回自己。落在里面(如把 `$HOME` 当项目打开)时,
+    /// 项目里的 agent 能伪造条目;任一路径无法规范化也按里面处理。
+    ///
+    /// 剩余风险:能写整个 `$HOME` 的 agent 仍可替**别的**项目伪造信任,或直接改
+    /// known_hosts 与 shell 启动文件,这里挡不住。
+    pub(super) fn outside_of(self, project_root: &Path) -> Option<Self> {
+        let root = project_root.canonicalize().ok()?;
+        // 文件可能尚不存在,取最近的已存在祖先。用 lstat 判断存在:悬空的符号链接算
+        // 存在,随后规范化失败而被拒。
+        let existing = self
+            .path
+            .ancestors()
+            .find(|path| {
+                !matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            })?;
+        let location = existing.canonicalize().ok()?;
+        (!location.starts_with(&root)).then_some(self)
     }
 
     fn load(&self) -> io::Result<Loaded> {

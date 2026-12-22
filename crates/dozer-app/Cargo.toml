@@ -93,6 +93,7 @@ trash = "5.2.6"
 arboard = "3"
 png = "0.17"
 uuid.workspace = true
+sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "any", "postgres", "mysql", "sqlite", "uuid", "chrono", "json", "rust_decimal"] }
 mongodb = { version = "3", default-features = false, features = ["rustls-tls", "compat-3-0-0"] }
 # keyring：数据库面板(extensions::database)与 SSH 面板(extensions::ssh)
@@ -139,7 +140,6 @@ memchr = "2"
 dozer-panel-preview = { path = "../dozer-panel-preview", features = ["tabular-loader"] }
 
 [dev-dependencies]
-sha2 = "0.10"
 tracing-subscriber.workspace = true
 tempfile = "3"
 # SSH 测试服务端生成一次性主机密钥;版本须与 russh 的 `rand_core` 0.10 一致。

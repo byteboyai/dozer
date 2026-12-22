@@ -22,7 +22,7 @@ use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::trust::host_fingerprint;
-use super::{SSH_OWNER, SshError, SshHost, handshake, t};
+use super::{AuthMethod, SSH_OWNER, SshError, SshHost, handshake, t};
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
 };
@@ -109,13 +109,18 @@ fn exec_params(request: &CapabilityRequest) -> Result<ExecParams, String> {
 /// `ssh_*` 工具共用的审批门禁(登记在 `approval::GATES`)。
 pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
     let hosts = ctx.workspace.map(|ws| ws.ssh.hosts());
-    decide_for(ctx.request, hosts, ctx.locale, ctx.bound)
+    let trust_available = ctx
+        .workspace
+        .is_some_and(|ws| ws.ssh.agent_trust_available());
+    decide_for(ctx.request, hosts, trust_available, ctx.locale, ctx.bound)
 }
 
-/// [`decide`] 的纯逻辑;`hosts` 为 `None` 表示项目尚未载入。
+/// [`decide`] 的纯逻辑;`hosts` 为 `None` 表示项目尚未载入;`trust_available`
+/// 为假(见 `WorkspaceState::agent_trust_available`)时从不放行,也不提供「不再询问」。
 pub(super) fn decide_for(
     request: &CapabilityRequest,
     hosts: Option<&[SshHost]>,
+    trust_available: bool,
     locale: &str,
     bound: Option<&str>,
 ) -> Decision {
@@ -131,10 +136,27 @@ pub(super) fn decide_for(
         Ok(target) => target,
         Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
     };
-    if host.agent_auto_approve {
+    if trust_available && host.agent_auto_approve {
         return Decision::Auto;
     }
     let fingerprint = host_fingerprint(host);
+    let mut fields = vec![
+        (t("agent.field_host", "Host", locale), host.name.clone()),
+        (
+            t("agent.field_address", "Address", locale),
+            format!("{}@{}:{}", host.username, host.host, host.port),
+        ),
+    ];
+    if let AuthMethod::PrivateKey { key_path } = &host.auth {
+        fields.push((
+            t("agent.field_key_file", "Private key file", locale),
+            key_path.clone(),
+        ));
+    }
+    fields.push((
+        t("agent.field_agent", "Agent", locale),
+        actor_label(request, locale),
+    ));
     Decision::Ask(Box::new(ApprovalAsk {
         panel: "ssh",
         summary: ApprovalSummary {
@@ -145,20 +167,10 @@ pub(super) fn decide_for(
                 locale,
                 &[("host", &host.name)],
             ),
-            fields: vec![
-                (t("agent.field_host", "Host", locale), host.name.clone()),
-                (
-                    t("agent.field_address", "Address", locale),
-                    format!("{}@{}:{}", host.username, host.host, host.port),
-                ),
-                (
-                    t("agent.field_agent", "Agent", locale),
-                    actor_label(request, locale),
-                ),
-            ],
+            fields,
             detail: Some(params.command),
         },
-        remember: Some(RememberOffer {
+        remember: trust_available.then(|| RememberOffer {
             label: t(
                 "agent.remember",
                 "Approve and stop asking for this host",
@@ -974,7 +986,13 @@ mod tests {
     }
 
     fn ask_for(hosts: &[SshHost], key: &str) -> ApprovalAsk {
-        expect_ask(decide_for(&exec_request(key), Some(hosts), "zh-CN", None))
+        expect_ask(decide_for(
+            &exec_request(key),
+            Some(hosts),
+            true,
+            "zh-CN",
+            None,
+        ))
     }
 
     #[test]
@@ -985,16 +1003,29 @@ mod tests {
     #[test]
     fn decide_auto_when_the_host_is_flagged() {
         let hosts = [auto_host("a1", "web"), host("b2", "db")];
-        let decide = |key| decide_for(&exec_request(key), Some(&hosts), "zh-CN", None);
+        let decide = |key| decide_for(&exec_request(key), Some(&hosts), true, "zh-CN", None);
         assert!(matches!(decide("web"), Decision::Auto));
         assert!(matches!(decide("db"), Decision::Ask(_)));
+    }
+
+    #[test]
+    fn decide_never_auto_approves_without_a_usable_trust_store() {
+        let hosts = [auto_host("a1", "web")];
+        let ask = expect_ask(decide_for(
+            &exec_request("web"),
+            Some(&hosts),
+            false,
+            "zh-CN",
+            None,
+        ));
+        assert!(ask.remember.is_none());
     }
 
     #[test]
     fn decide_fails_with_candidates_for_an_ambiguous_host() {
         // 即使重名的都已放行也不猜。
         let hosts = [auto_host("a1", "web"), auto_host("b2", "web")];
-        match decide_for(&exec_request("web"), Some(&hosts), "zh-CN", None) {
+        match decide_for(&exec_request("web"), Some(&hosts), true, "zh-CN", None) {
             Decision::Fail(CapabilityErrorClass::InvalidParams, message) => {
                 assert!(
                     message.contains("a1") && message.contains("b2"),
@@ -1025,7 +1056,13 @@ mod tests {
     fn decide_fails_on_malformed_args_without_echoing_them() {
         let mut request = exec_request("web");
         request.args = serde_json::json!({ "command": COMMAND });
-        match decide_for(&request, Some(&[auto_host("a1", "web")]), "zh-CN", None) {
+        match decide_for(
+            &request,
+            Some(&[auto_host("a1", "web")]),
+            true,
+            "zh-CN",
+            None,
+        ) {
             Decision::Fail(CapabilityErrorClass::InvalidParams, message) => {
                 assert!(!message.contains("done-marker"), "{message}")
             }
@@ -1039,7 +1076,7 @@ mod tests {
         let mut request = exec_request("web");
         request.args["command"] = long.clone().into();
         let hosts = [host("a1", "web")];
-        let ask = expect_ask(decide_for(&request, Some(&hosts), "zh-CN", None));
+        let ask = expect_ask(decide_for(&request, Some(&hosts), true, "zh-CN", None));
         assert_eq!(ask.panel, "ssh");
         assert_eq!(ask.summary.title, "在 web 上执行命令");
         let values: Vec<&str> = ask.summary.fields.iter().map(|(_, v)| v.as_str()).collect();
@@ -1047,7 +1084,7 @@ mod tests {
         assert_eq!(ask.summary.detail.as_deref(), Some(long.as_str()));
 
         request.actor = None;
-        let ask = expect_ask(decide_for(&request, Some(&hosts), "zh-CN", None));
+        let ask = expect_ask(decide_for(&request, Some(&hosts), true, "zh-CN", None));
         assert_eq!(ask.summary.fields[2].1, "未知");
     }
 
@@ -1103,6 +1140,43 @@ mod tests {
         assert_eq!(prepare_error(&[], Some(&bound)), CHANGED);
     }
 
+    fn key_host(key_path: &str) -> SshHost {
+        SshHost {
+            auth: AuthMethod::PrivateKey {
+                key_path: key_path.into(),
+            },
+            ..host("a1", "web")
+        }
+    }
+
+    #[test]
+    fn a_key_swapped_while_an_approval_waits_makes_the_execution_fail_as_changed() {
+        let bound = ask_for(&[key_host("/keys/deploy")], "web").bound.unwrap();
+        assert!(
+            prepare_exec(
+                &exec_request("web"),
+                &[key_host("/keys/deploy")],
+                Some(&bound)
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            prepare_error(&[key_host("/keys/admin")], Some(&bound)),
+            "主机配置在等待审批期间被修改"
+        );
+    }
+
+    #[test]
+    fn the_approval_dialog_lists_the_key_file_for_key_auth_hosts() {
+        let field = |h: SshHost| {
+            let fields = ask_for(&[h], "web").summary.fields;
+            fields.into_iter().find(|(label, _)| label == "私钥文件")
+        };
+        let (_, path) = field(key_host("/keys/deploy")).expect("key file field");
+        assert_eq!(path, "/keys/deploy");
+        assert!(field(host("a1", "web")).is_none());
+    }
+
     #[test]
     fn exec_follows_the_shown_host_not_the_name() {
         let bound = ask_for(&[host("a1", "web")], "web").bound.unwrap();
@@ -1117,7 +1191,13 @@ mod tests {
         let bound = ask_for(&[host("a1", "web")], "web").bound.unwrap();
         // 名字现在指向已放行的 b2,但用户看到的是 a1。
         let hosts = [auto_host("b2", "web"), host("a1", "renamed")];
-        let again = decide_for(&exec_request("web"), Some(&hosts), "zh-CN", Some(&bound));
+        let again = decide_for(
+            &exec_request("web"),
+            Some(&hosts),
+            true,
+            "zh-CN",
+            Some(&bound),
+        );
         assert!(matches!(again, Decision::Ask(_)), "{again:?}");
     }
 
@@ -1450,7 +1530,13 @@ mod tests {
         let released = |queue: &ApprovalQueue, hosts: &[SshHost]| {
             newly_auto(queue.iter(), |pending| {
                 let bound = pending.ask.bound.as_deref();
-                Some(decide_for(&pending.request, Some(hosts), "zh-CN", bound))
+                Some(decide_for(
+                    &pending.request,
+                    Some(hosts),
+                    true,
+                    "zh-CN",
+                    bound,
+                ))
             })
         };
         assert!(released(&queue, &hosts).is_empty());

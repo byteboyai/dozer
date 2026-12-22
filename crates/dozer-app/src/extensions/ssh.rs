@@ -211,7 +211,8 @@ pub struct WorkspaceState {
     /// 统一排空成 Toast,见 `extensions::toast::Outbox`。
     pub(crate) outbox: crate::extensions::toast::Outbox,
     hosts: Vec<SshHost>,
-    /// 自动放行的信任库;`None`(没经 [`state_for_project`] 构造)时谁都不信任。
+    /// 自动放行的信任库;`None` 时谁都不信任,也不能放行(见
+    /// [`Self::agent_trust_available`])。
     trust: Option<trust::TrustStore>,
     editing: Option<SshHostDraft>,
     test_status: HashMap<String, TestStatus>,
@@ -253,6 +254,11 @@ impl WorkspaceState {
 
     pub fn hosts(&self) -> &[SshHost] {
         &self.hosts
+    }
+    /// 这个项目能不能使用「允许 agent 自动执行」。信任文件落在项目目录之内时为假
+    /// (见 [`trust::TrustStore::outside_of`])。
+    pub(crate) fn agent_trust_available(&self) -> bool {
+        self.trust.is_some()
     }
     pub fn editing(&self) -> Option<&SshHostDraft> {
         self.editing.as_ref()
@@ -367,7 +373,7 @@ pub(crate) fn state_for_project(
     trust: trust::TrustStore,
 ) -> WorkspaceState {
     let mut state = WorkspaceState {
-        trust: Some(trust),
+        trust: trust.outside_of(repo),
         ..WorkspaceState::default()
     };
     reload_from_disk(&mut state, repo, project_id);
@@ -815,12 +821,16 @@ pub fn update(
         Message::DraftPortChanged(v) => set_draft_target(ws_state, |d| d.port = v),
         Message::DraftUsernameChanged(v) => set_draft_target(ws_state, |d| d.username = v),
         Message::DraftAuthMethodToggled(v) => set_draft_target(ws_state, |d| d.use_private_key = v),
-        Message::DraftKeyPathChanged(v) => set_draft(ws_state, |d| d.key_path = v),
+        Message::DraftKeyPathChanged(v) => set_draft_target(ws_state, |d| d.key_path = v),
         Message::DraftPasswordChanged(v) => set_draft(ws_state, |d| d.password = v),
-        Message::DraftAgentAutoApproveToggled(v) => set_draft(ws_state, |d| {
-            d.agent_auto_approve = v;
-            d.agent_auto_approve_chosen = true;
-        }),
+        Message::DraftAgentAutoApproveToggled(v) => {
+            if ws_state.agent_trust_available() {
+                set_draft(ws_state, |d| {
+                    d.agent_auto_approve = v;
+                    d.agent_auto_approve_chosen = true;
+                })
+            }
+        }
         Message::AgentAutoApprove {
             host_id,
             fingerprint,
@@ -1104,6 +1114,7 @@ fn set_draft_target(ws_state: &mut WorkspaceState, f: impl FnOnce(&mut SshHostDr
             d.port.clone(),
             d.username.clone(),
             d.use_private_key,
+            d.key_path.clone(),
         )
     };
     set_draft(ws_state, |draft| {
@@ -1262,7 +1273,7 @@ fn host_card<'a>(
 fn radio_dot<'a>(
     label: String,
     selected: bool,
-    on_select: Message,
+    on_select: Option<Message>,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let dot = container(iced_widget::Space::new())
         .width(iced_widget::core::Length::Fixed(10.0))
@@ -1291,19 +1302,44 @@ fn radio_dot<'a>(
         .height(iced_widget::core::Length::Fixed(16.0))
         .align_x(iced_widget::core::alignment::Horizontal::Center)
         .align_y(iced_widget::core::alignment::Vertical::Center);
-    iced_widget::MouseArea::new(
-        row![
-            ring,
-            text(label)
-                .size(byteui::theme::font::body())
-                .color(byteui::theme::color::current().cream),
-        ]
-        .spacing(6)
-        .align_y(iced_widget::core::alignment::Vertical::Center),
-    )
-    .interaction(iced_widget::core::mouse::Interaction::Pointer)
-    .on_press(on_select)
-    .into()
+    let colors = byteui::theme::color::current();
+    let label_color = if on_select.is_some() {
+        colors.cream
+    } else {
+        colors.dim
+    };
+    let content = row![
+        ring,
+        text(label)
+            .size(byteui::theme::font::body())
+            .color(label_color),
+    ]
+    .spacing(6)
+    .align_y(iced_widget::core::alignment::Vertical::Center);
+    match on_select {
+        Some(msg) => iced_widget::MouseArea::new(content)
+            .interaction(iced_widget::core::mouse::Interaction::Pointer)
+            .on_press(msg)
+            .into(),
+        None => content.into(),
+    }
+}
+
+/// 放行开关下面的说明;不可用时只说原因,不能再声称设置「不在项目里」。
+fn agent_auto_approve_hint(trust_available: bool, locale: &str) -> String {
+    if trust_available {
+        t(
+            "form.agent_auto_approve_hint",
+            "When on, an agent can run any command on this host unattended, with no confirmation each time. This setting is kept on this computer, outside the project, and does not travel with the repository.",
+            locale,
+        )
+    } else {
+        t(
+            "form.agent_auto_approve_unavailable",
+            "Unavailable for this project: it contains Dozer's own data folder (or its location could not be verified), so an agent working in the project could grant itself this permission.",
+            locale,
+        )
+    }
 }
 
 /// 给 SSH 表单输入框套统一右键菜单封装(同 database::wrap_form_input):外包
@@ -1393,6 +1429,7 @@ impl iced_widget::core::widget::Operation<()> for CaptureFormFocus {
 pub fn ssh_host_card<'a>(
     draft: &'a SshHostDraft,
     status: &'a TestStatus,
+    trust_available: bool,
     locale: &str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let title_text = if draft.id.is_some() {
@@ -1494,12 +1531,12 @@ pub fn ssh_host_card<'a>(
             radio_dot(
                 password_auth_label.clone(),
                 !draft.use_private_key,
-                Message::DraftAuthMethodToggled(false)
+                Some(Message::DraftAuthMethodToggled(false))
             ),
             radio_dot(
                 private_key_label.clone(),
                 draft.use_private_key,
-                Message::DraftAuthMethodToggled(true)
+                Some(Message::DraftAuthMethodToggled(true))
             ),
         ]
         .spacing(20),
@@ -1509,17 +1546,19 @@ pub fn ssh_host_card<'a>(
     col = col.push(
         column![
             radio_dot(
-                t("form.agent_auto_approve", "Allow agent to run without asking", locale),
+                t(
+                    "form.agent_auto_approve",
+                    "Allow agent to run without asking",
+                    locale
+                ),
                 draft.agent_auto_approve,
-                Message::DraftAgentAutoApproveToggled(!draft.agent_auto_approve)
+                trust_available.then_some(Message::DraftAgentAutoApproveToggled(
+                    !draft.agent_auto_approve
+                ))
             ),
-            text(t(
-                "form.agent_auto_approve_hint",
-                "When on, an agent can run any command on this host unattended, with no confirmation each time. This setting is kept on this computer, outside the project, and does not travel with the repository.",
-                locale
-            ))
-            .size(byteui::theme::font::caption_sm())
-            .color(byteui::theme::color::current().dim),
+            text(agent_auto_approve_hint(trust_available, locale))
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
         ]
         .spacing(4),
     );
@@ -2014,7 +2053,8 @@ mod tests {
     }
 
     fn decide(ws: &WorkspaceState, host: &str) -> crate::approval::Decision {
-        agent::decide_for(&exec_request(host), Some(&ws.hosts), "en", None)
+        let available = ws.agent_trust_available();
+        agent::decide_for(&exec_request(host), Some(&ws.hosts), available, "en", None)
     }
 
     #[test]
@@ -2185,6 +2225,155 @@ mod tests {
         assert!(agent::prepare_exec(&exec_request("h1"), &ws.hosts, bound).is_err());
     }
 
+    fn key_host(id: &str, key_path: &str) -> SshHost {
+        SshHost {
+            auth: AuthMethod::PrivateKey {
+                key_path: key_path.into(),
+            },
+            ..host(id)
+        }
+    }
+
+    /// 项目文件把已放行主机的私钥换成用户的另一把:那把没有被批准过。
+    #[test]
+    fn swapping_the_key_path_revokes_trust() {
+        let (fixture, mut ws) = TrustFixture::granted(&[key_host("h1", "/keys/deploy")]);
+        save_hosts(fixture.repo.path(), &[key_host("h1", "/keys/admin")]).unwrap();
+        reload_from_disk(&mut ws, fixture.repo.path(), 1);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        assert!(matches!(
+            decide(&ws, "h1"),
+            crate::approval::Decision::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn editing_only_the_key_path_in_the_form_revokes_trust() {
+        let (fixture, mut ws) = TrustFixture::granted(&[key_host("h1", "/keys/deploy")]);
+        fixture.run(&mut ws, Message::EditHostStart("h1".into()));
+        fixture.run(&mut ws, Message::DraftKeyPathChanged("/keys/admin".into()));
+        assert!(!ws.editing.as_ref().unwrap().agent_auto_approve);
+        fixture.run(&mut ws, Message::DraftSave);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        assert!(!fixture.load().hosts[0].agent_auto_approve);
+    }
+
+    // ---- 信任文件落在项目目录之内 ----
+
+    #[test]
+    fn the_unavailable_hint_does_not_claim_the_setting_is_outside_the_project() {
+        for (locale, claim) in [("en", "outside the project"), ("zh-CN", "不在项目里")] {
+            assert!(agent_auto_approve_hint(true, locale).contains(claim));
+            assert!(!agent_auto_approve_hint(false, locale).contains(claim));
+        }
+    }
+
+    /// 项目里的 agent 能写信任文件时会做的事:照着算好的指纹伪造一条。
+    fn forge_trust(repo: &Path, trust_file: &Path) -> trust::TrustStore {
+        save_hosts(repo, &[host("h1")]).unwrap();
+        let store = trust::TrustStore::at(trust_file.to_path_buf());
+        store
+            .set_trusted(1, "h1", &trust::host_fingerprint(&host("h1")), true)
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn a_project_containing_the_state_dir_trusts_nothing() {
+        let repo = tempfile::tempdir().unwrap();
+        let file = repo.path().join("Library/state/trust.json");
+        let store = forge_trust(repo.path(), &file);
+        let before = std::fs::read(&file).unwrap();
+        let mut ws = state_for_project(repo.path(), 1, store);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        for msg in [
+            grant(&host("h1")),
+            Message::EditHostStart("h1".into()),
+            Message::DraftAgentAutoApproveToggled(true),
+        ] {
+            run(&mut ws, msg, 1, repo.path());
+        }
+        assert!(!ws.editing.as_ref().unwrap().agent_auto_approve);
+        run(&mut ws, Message::DraftSave, 1, repo.path());
+        reload_from_disk(&mut ws, repo.path(), 1);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        assert!(matches!(
+            decide(&ws, "h1"),
+            crate::approval::Decision::Ask(_)
+        ));
+        assert_eq!(std::fs::read(&file).unwrap(), before, "store left alone");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn containment_through_a_symlinked_project_root_is_detected() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let link = dir.path().join("link");
+        std::fs::create_dir_all(&real).unwrap();
+        symlink(&real, &link).unwrap();
+        // 项目经符号链接打开,状态目录用真实路径;反过来也一样。
+        for (root, state) in [(&link, &real), (&real, &link)] {
+            let store = forge_trust(root, &state.join("state/trust.json"));
+            assert!(!state_for_project(root, 1, store).hosts[0].agent_auto_approve);
+        }
+    }
+
+    #[test]
+    fn a_sibling_directory_with_a_shared_name_prefix_does_not_count_as_containing() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path().join("p");
+        let store = forge_trust(&repo, &dir.path().join("p-evil/trust.json"));
+        assert!(state_for_project(&repo, 1, store).hosts[0].agent_auto_approve);
+        // 信任文件(连同它的目录)尚不存在时也能用。
+        let fresh = trust::TrustStore::at(dir.path().join("p-new/state/trust.json"));
+        let mut ws = state_for_project(&repo, 1, fresh);
+        run(&mut ws, grant(&host("h1")), 1, &repo);
+        assert!(ws.hosts[0].agent_auto_approve);
+    }
+
+    #[test]
+    fn no_remember_offer_when_the_trust_store_is_inside_the_project() {
+        use crate::approval::Decision;
+        let repo = tempfile::tempdir().unwrap();
+        let store = forge_trust(repo.path(), &repo.path().join("trust.json"));
+        let ws = state_for_project(repo.path(), 1, store);
+        let Decision::Ask(ask) = decide(&ws, "h1") else {
+            panic!("expected Ask");
+        };
+        assert!(ask.remember.is_none());
+        // 对照:信任库在外面时有。
+        let Decision::Ask(ask) = decide(&TrustFixture::new(&[host("h1")]).load(), "h1") else {
+            panic!("expected Ask");
+        };
+        assert!(ask.remember.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn uncanonicalisable_paths_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let trust = |name: &str| trust::TrustStore::at(dir.path().join(name));
+        let missing_root = dir.path().join("missing");
+        assert!(
+            state_for_project(&missing_root, 1, trust("t.json"))
+                .trust
+                .is_none()
+        );
+
+        // 悬空的符号链接:写进去会落到哪里说不准,不能当作「文件还不存在」。
+        let repo = dir.path().join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::os::unix::fs::symlink(repo.join("planted.json"), dir.path().join("t.json")).unwrap();
+        assert!(state_for_project(&repo, 1, trust("t.json")).trust.is_none());
+        assert!(
+            state_for_project(&repo, 1, trust("ok.json"))
+                .trust
+                .is_some()
+        );
+    }
+
     #[test]
     fn a_trust_save_failure_leaves_the_host_off_and_toasts() {
         let fixture = TrustFixture::new(&[host("h1")]);
@@ -2209,23 +2398,13 @@ mod tests {
 
     #[test]
     fn draft_toggle_flips_the_flag() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut ws = WorkspaceState::default();
-        run(&mut ws, Message::AddHostStart, 1, dir.path());
-        run(
-            &mut ws,
-            Message::DraftAgentAutoApproveToggled(true),
-            1,
-            dir.path(),
-        );
-        assert!(ws.editing.as_ref().unwrap().agent_auto_approve);
-        run(
-            &mut ws,
-            Message::DraftAgentAutoApproveToggled(false),
-            1,
-            dir.path(),
-        );
-        assert!(!ws.editing.as_ref().unwrap().agent_auto_approve);
+        let fixture = TrustFixture::new(&[]);
+        let mut ws = fixture.load();
+        fixture.run(&mut ws, Message::AddHostStart);
+        for on in [true, false] {
+            fixture.run(&mut ws, Message::DraftAgentAutoApproveToggled(on));
+            assert_eq!(ws.editing.as_ref().unwrap().agent_auto_approve, on);
+        }
     }
 
     #[test]

@@ -235,8 +235,9 @@ fn no_ssh_trust() -> crate::extensions::ssh::trust::TrustStore {
 #[test]
 fn a_new_workspace_applies_the_ssh_trust_store() {
     let dir = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
     write_hosts(dir.path(), "h1");
-    let trust = crate::extensions::ssh::trust::TrustStore::at(dir.path().join("trust.json"));
+    let trust = crate::extensions::ssh::trust::TrustStore::at(state.path().join("trust.json"));
     let info = ProjectInfo {
         id: 7,
         path: dir.path().to_string_lossy().into_owned(),

@@ -130,7 +130,12 @@ impl SshHostOverlay {
             .as_deref()
             .map(|id| ws.ssh.test_status(id))
             .unwrap_or(&ssh::TestStatus::Idle);
-        Some(ssh::ssh_host_card(draft, status, locale))
+        Some(ssh::ssh_host_card(
+            draft,
+            status,
+            ws.ssh.agent_trust_available(),
+            locale,
+        ))
     }
 
     pub(crate) fn redraw(&mut self, app: &mut App) {
