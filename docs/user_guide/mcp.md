@@ -31,6 +31,8 @@ dozer-mcp uninstall <agent>  # 撤销注册
 | Codex | `~/.codex/config.toml`(用无损编辑,保留你原有的注释和格式) |
 | OpenCode | `~/.config/opencode/opencode.json` |
 
+给 Codex 注册时,如果条目里没有 `tool_timeout_sec`,Dozer 会写入 1080 秒:Codex 默认只等 60 秒,而 SSH 工具要等你审批(最长 5 分钟)再执行(最长 600 秒);你自己设过的值不会被改。
+
 **v8agent** 不走这条注册路径,但一样能用到全部工具——`v8agent-cli` 检测到 `DOZER_SESSION_ID` 环境变量(Dozer 拉起的会话本来就有)就会自动把 `dozer-mcp serve` 接成自己的 MCP source,不需要改任何配置文件,`dozer-mcp install/uninstall` 对它是 no-op。
 
 Goose、Aider 目前没有对应的 MCP 支持(接入方式和其余几家不同,首期未覆盖)。
@@ -198,7 +200,7 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 SSH 面板有 8 个工具(只在 `full` profile 里,需要 Dozer 界面开着)。agent 只说"在哪台主机上做什么",**看不到**密码、私钥口令和私钥内容——这些始终留在 Dozer。除 `ssh_list_hosts` 外,**每次调用都会弹出确认框**,等你批准;怎么使用见 [面板参考 · SSH · 让 agent 使用主机](panels.md#让-agent-使用主机)。
 
 - **`ssh_list_hosts`**——只读,不需要审批,不连接任何主机。列出当前项目的主机(id、名称、地址、端口、用户名、认证方式、是否设为自动执行)。
-- **`ssh_exec(host, command, timeout_secs?)`**——在主机上执行一条命令,返回退出码、stdout、stderr。无终端、stdin 立即结束(会等待输入的命令会失败而不是挂住);默认 60 秒超时,上限 600 秒;每路输出最多 64 KiB,超出时保留开头 16 KiB 与结尾、中间标注省略的字节数。
+- **`ssh_exec(host, command, timeout_secs?)`**——在主机上执行一条命令,返回退出码、stdout、stderr。无终端、stdin 立即结束(会等待输入的命令会失败而不是挂住);Dozer 默认最多等 60 秒,上限 600 秒,`timed_out` 只表示 Dozer 不再等待,远端命令可能仍在运行,重试前先检查;每路输出最多 64 KiB,超出时保留开头 16 KiB 与结尾、中间标注省略的字节数。
 - **`ssh_sftp_list` / `ssh_sftp_read` / `ssh_sftp_write` / `ssh_sftp_remove`**——列目录(最多 2000 条)、读 UTF-8 文本(默认 256 KiB、最多 1 MiB)、写文本(最多 1 MiB,默认不覆盖已有文件)、删除一个文件或空目录(不递归)。
 - **`ssh_sftp_upload` / `ssh_sftp_download`**——在项目目录内的一个本地文件和远端之间传单个文件(最多 64 MiB),内容不经过 agent 上下文;**从不覆盖**已有的目标。
 

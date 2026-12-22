@@ -69,21 +69,59 @@ fn run_at_claude_like_entry(path: &Path, install: bool, exe: &str, entry: &str) 
     write_json(path, &root)
 }
 
-/// `[mcp_servers.<entry>]` 的内容（`command` + `args`）。父表是行内表时得
-/// 造行内表值，否则造独立表头，不然编码出来的 TOML 不合法。
-fn codex_dozer_entry(inline: bool, exe: &str) -> toml_edit::Item {
-    let mut args = toml_edit::Array::new();
-    args.push("serve");
+/// 写给 Codex 的工具调用时限（秒）：盖过等待审批加执行的最长时间，再留余量。
+/// Codex 默认只等 60 秒，之后当作失败并可能重试，而命令还在远端跑。
+const CODEX_TOOL_TIMEOUT_SECS: i64 =
+    dozer_panel_ssh::SSH_BUS_TIMEOUT_MS.div_ceil(1_000) as i64 + 60;
+
+/// 空的 `[mcp_servers.<entry>]`。父表是行内表时得造行内表值，否则造独立表头，
+/// 不然编码出来的 TOML 不合法。
+fn empty_codex_entry(inline: bool) -> toml_edit::Item {
     if inline {
-        let mut t = toml_edit::InlineTable::new();
-        t.insert("command", exe.into());
-        t.insert("args", toml_edit::Value::Array(args));
-        toml_edit::Item::Value(toml_edit::Value::InlineTable(t))
+        toml_edit::value(toml_edit::InlineTable::new())
     } else {
-        let mut t = toml_edit::Table::new();
-        t.insert("command", toml_edit::value(exe.to_string()));
-        t.insert("args", toml_edit::value(args));
-        toml_edit::Item::Table(t)
+        toml_edit::Item::Table(toml_edit::Table::new())
+    }
+}
+
+/// 就地更新条目：`command` 与 `args` 归我们所有；`tool_timeout_sec` 只在缺失时
+/// 补上，用户设过的值（哪怕更小）不动；其余键一概不碰。
+fn update_codex_entry(table: &mut dyn toml_edit::TableLike, exe: &str) {
+    if table.get("command").and_then(|item| item.as_str()) != Some(exe) {
+        set_keeping_comments(table, "command", exe.into());
+    }
+    let args_are_ours = table
+        .get("args")
+        .and_then(|item| item.as_array())
+        .is_some_and(|args| {
+            args.len() == 1 && args.get(0).and_then(|v| v.as_str()) == Some("serve")
+        });
+    if !args_are_ours {
+        set_keeping_comments(table, "args", toml_edit::Array::from_iter(["serve"]).into());
+    }
+    if !table.contains_key("tool_timeout_sec") {
+        table.insert(
+            "tool_timeout_sec",
+            toml_edit::value(CODEX_TOOL_TIMEOUT_SECS),
+        );
+    }
+}
+
+/// 换掉一个键的值。`insert` 会重置已有键的格式，把写在它上方的注释一起丢掉，
+/// 所以已有的值就地替换，行尾注释也搬过去。
+fn set_keeping_comments(
+    table: &mut dyn toml_edit::TableLike,
+    key: &str,
+    mut value: toml_edit::Value,
+) {
+    match table.get_mut(key).and_then(|item| item.as_value_mut()) {
+        Some(existing) => {
+            *value.decor_mut() = existing.decor().clone();
+            *existing = value;
+        }
+        None => {
+            table.insert(key, toml_edit::Item::Value(value));
+        }
     }
 }
 
@@ -141,7 +179,14 @@ fn run_at_codex_entry(path: &Path, install: bool, exe: &str, entry: &str) -> i32
         return 3;
     }
     if install {
-        servers.insert(entry, codex_dozer_entry(inline, exe));
+        if !servers.contains_key(entry) {
+            servers.insert(entry, empty_codex_entry(inline));
+        }
+        let table = servers
+            .get_mut(entry)
+            .and_then(|item| item.as_table_like_mut())
+            .expect("已有条目带 command 字段才算我们的，新建的也是表");
+        update_codex_entry(table, exe);
     } else {
         servers.remove(entry);
     }
@@ -522,6 +567,115 @@ mod tests {
         let servers = root["mcp_servers"].as_table().unwrap();
         assert_eq!(servers["other"]["command"].as_str().unwrap(), "foo");
         assert_eq!(servers["dozer"]["args"][0].as_str().unwrap(), "serve");
+    }
+
+    fn install_codex_over(original: &str) -> (i32, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, original).unwrap();
+        let code = run_at_codex(&path, true, "/new/dozer-mcp");
+        (code, std::fs::read_to_string(&path).unwrap())
+    }
+
+    fn codex_entry(text: &str) -> toml::Value {
+        let root: toml::Value = toml::from_str(text).unwrap();
+        root["mcp_servers"]["dozer"].clone()
+    }
+
+    #[test]
+    fn codex_install_sets_tool_timeout_when_absent() {
+        // 三种写法:没有条目、独立表头、行内表(两层)。
+        for original in [
+            "",
+            "[mcp_servers.dozer]\ncommand = \"/old/dozer-mcp\"\nargs = [\"serve\"]\n",
+            "[mcp_servers]\ndozer = { command = \"/old/dozer-mcp\" }\n",
+            "mcp_servers = { dozer = { command = \"/old/dozer-mcp\", args = [\"serve\"] } }\n",
+            "mcp_servers = { other = { command = \"foo\" } }\n",
+        ] {
+            let (code, text) = install_codex_over(original);
+            assert_eq!(code, 0, "{original}");
+            let entry = codex_entry(&text);
+            let secs = entry["tool_timeout_sec"].as_integer().unwrap();
+            assert_eq!(secs, 1_080, "{text}");
+            assert!(secs as u64 * 1_000 > dozer_panel_ssh::SSH_BUS_TIMEOUT_MS);
+            assert_eq!(entry["command"].as_str(), Some("/new/dozer-mcp"), "{text}");
+            assert_eq!(entry["args"][0].as_str(), Some("serve"), "{text}");
+        }
+    }
+
+    #[test]
+    fn codex_install_keeps_the_users_tool_timeout() {
+        for value in ["5", "7200", "90.5"] {
+            let original = format!(
+                "[mcp_servers.dozer]\ncommand = \"/old/dozer-mcp\"\ntool_timeout_sec = {value} # mine\n"
+            );
+            let (code, text) = install_codex_over(&original);
+            assert_eq!(code, 0);
+            let line = format!("tool_timeout_sec = {value} # mine\n");
+            assert!(text.contains(&line), "{text}");
+            assert_eq!(text.matches("tool_timeout_sec").count(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn codex_reinstall_updates_the_command_in_place_and_keeps_other_keys() {
+        let original = r#"# top
+[mcp_servers.dozer] # header note
+# above startup
+startup_timeout_sec = 20
+# above command
+command = "/old/dozer-mcp" # after command
+# above args
+args = [
+  "serve", # inside args
+]
+tool_timeout_sec = 900
+some_future_key = ["x"]
+
+[mcp_servers.dozer.env]
+# above env
+FOO = "bar"
+
+[mcp_servers.other]
+command = "foo"
+"#;
+        let (code, text) = install_codex_over(original);
+        assert_eq!(code, 0);
+        assert_eq!(text, original.replace("/old/dozer-mcp", "/new/dozer-mcp"));
+
+        // 被改过的 args 归安装器所有,改回来;其余仍原样。
+        let edited = original.replace("\"serve\", # inside args", "\"other\",");
+        let (code, text) = install_codex_over(&edited);
+        assert_eq!(code, 0);
+        let entry = codex_entry(&text);
+        assert_eq!(entry["args"].as_array().unwrap().len(), 1);
+        assert_eq!(entry["args"][0].as_str(), Some("serve"));
+        assert_eq!(entry["env"]["FOO"].as_str(), Some("bar"));
+        assert!(text.contains("# above args\n") && text.contains("# after command\n"));
+    }
+
+    #[test]
+    fn codex_uninstall_still_removes_the_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[mcp_servers.other]\ncommand = \"foo\"\n").unwrap();
+        assert_eq!(run_at_codex(&path, true, "/x/dozer-mcp"), 0);
+        assert_eq!(run_at_codex(&path, false, "/x/dozer-mcp"), 0);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "[mcp_servers.other]\ncommand = \"foo\"\n");
+    }
+
+    #[test]
+    fn a_foreign_codex_entry_is_still_refused() {
+        for original in [
+            "[mcp_servers.dozer]\ncommand = \"other-app\"\n",
+            "[mcp_servers.dozer]\nurl = \"https://example.com\"\n",
+            "[mcp_servers]\ndozer = 5\n",
+        ] {
+            let (code, text) = install_codex_over(original);
+            assert_eq!(code, 3, "{original}");
+            assert_eq!(text, original);
+        }
     }
 
     /// 安装器只碰自己的 `dozer` 条目：别家 MCP server 的注册必须原样还在。
