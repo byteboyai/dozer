@@ -76,6 +76,9 @@ struct Connection {
     quirks: Quirks,
     /// 已打开、还没有请求子系统的 channel。
     channels: HashMap<ChannelId, Channel<Msg>>,
+    opened: usize,
+    /// 故意不回应的打开请求;丢弃它会自动回绝。
+    unanswered: Vec<server::ChannelOpenHandle>,
     /// 正在"读 stdin"的 `cat`:收到客户端 EOF 才退出。
     waiting_for_eof: HashSet<ChannelId>,
 }
@@ -103,6 +106,11 @@ impl server::Handler for Connection {
         reply: server::ChannelOpenHandle,
         _session: &mut Session,
     ) -> Result<(), Self::Error> {
+        self.opened += 1;
+        if self.quirks.silent_after_first_channel && self.opened > 1 {
+            self.unanswered.push(reply);
+            return Ok(());
+        }
         self.channels.insert(channel.id(), channel);
         reply.accept().await;
         Ok(())

@@ -18,6 +18,23 @@ pub(super) struct Quirks {
     pub(super) no_posix_rename: bool,
     /// 写入一律失败(磁盘已满)。
     pub(super) writes_fail: bool,
+    /// `read` 返回的数据比请求的长。
+    pub(super) over_reads: bool,
+    pub(super) listing: Listing,
+    /// 第一条 channel 之后的打开请求永远不回应(连接照常)。
+    pub(super) silent_after_first_channel: bool,
+    /// 删除请求永远不回应。
+    pub(super) remove_hangs: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(super) enum Listing {
+    #[default]
+    Real,
+    /// 每次都有新条目,从不结束。
+    Endless,
+    /// 30 个条目,每个名字 300,000 字节。
+    HugeNames,
 }
 
 pub(super) struct SftpServer {
@@ -26,6 +43,8 @@ pub(super) struct SftpServer {
     /// 目录句柄 → 还没发出去的条目。
     dirs: HashMap<String, Vec<File>>,
     next_handle: u32,
+    /// 已编造的目录条目数。
+    made_up: usize,
 }
 
 impl SftpServer {
@@ -35,6 +54,7 @@ impl SftpServer {
             files: HashMap::new(),
             dirs: HashMap::new(),
             next_handle: 0,
+            made_up: 0,
         }
     }
 
@@ -138,6 +158,10 @@ impl russh_sftp::server::Handler for SftpServer {
         len: u32,
     ) -> Result<Data, StatusCode> {
         let mut data = vec![0; len as usize];
+        if self.quirks.over_reads {
+            let data = vec![b'x'; len as usize + 10];
+            return Ok(Data { id, data });
+        }
         let read = self
             .file(&handle)?
             .read_at(&mut data, offset)
@@ -214,6 +238,23 @@ impl russh_sftp::server::Handler for SftpServer {
     }
 
     async fn readdir(&mut self, id: u32, handle: String) -> Result<Name, StatusCode> {
+        let made_up = |name: String| File::new(name, FileAttributes::empty());
+        let sent = self.made_up;
+        match self.quirks.listing {
+            Listing::Real => {}
+            Listing::Endless => {
+                self.made_up += 100;
+                let files = (sent..self.made_up).map(|i| made_up(format!("{i:09}")));
+                let files = files.collect();
+                return Ok(Name { id, files });
+            }
+            Listing::HugeNames if sent == 30 => return Err(StatusCode::Eof),
+            Listing::HugeNames => {
+                self.made_up += 1;
+                let files = vec![made_up(format!("{sent:03}{}", "\u{4e2d}".repeat(99_999)))];
+                return Ok(Name { id, files });
+            }
+        }
         let left = self.dirs.get_mut(&handle).ok_or(StatusCode::Failure)?;
         if left.is_empty() {
             return Err(StatusCode::Eof);
@@ -223,6 +264,9 @@ impl russh_sftp::server::Handler for SftpServer {
     }
 
     async fn remove(&mut self, id: u32, filename: String) -> Result<Status, StatusCode> {
+        if self.quirks.remove_hangs {
+            std::future::pending::<()>().await;
+        }
         std::fs::remove_file(filename).map_err(code)?;
         Ok(ok(id))
     }

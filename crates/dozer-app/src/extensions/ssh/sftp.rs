@@ -149,8 +149,26 @@ pub(super) async fn open_sftp_on<H: russh::client::Handler>(
         .map_err(|e| super::SshError::Sftp(e.to_string()))
 }
 
+/// 同 [`open_sftp_on`],但返回逐个收发请求的底层会话,以及服务端报告的版本与扩展。
+pub(super) async fn open_raw_sftp_on<H: russh::client::Handler>(
+    handle: &russh::client::Handle<H>,
+) -> Result<
+    (
+        russh_sftp::client::RawSftpSession,
+        russh_sftp::protocol::Version,
+    ),
+    super::SshError,
+> {
+    let session = russh_sftp::client::RawSftpSession::new(sftp_stream(handle).await?);
+    let version = session
+        .init()
+        .await
+        .map_err(|e| super::SshError::Sftp(e.to_string()))?;
+    Ok((session, version))
+}
+
 /// 一条新 channel 上的 SFTP 子系统字节流,还没有做协议初始化。
-pub(super) async fn sftp_stream<H: russh::client::Handler>(
+async fn sftp_stream<H: russh::client::Handler>(
     handle: &russh::client::Handle<H>,
 ) -> Result<russh::ChannelStream<russh::client::Msg>, super::SshError> {
     let channel = handle.channel_open_session().await?;

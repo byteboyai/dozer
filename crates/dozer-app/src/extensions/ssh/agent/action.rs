@@ -1,19 +1,21 @@
 //! 一次调用具体做什么:从请求参数解析出 [`Action`],并在已连接的会话上执行它。
 
+use std::future::Future;
+
 use dozer_core::protocol::CapabilityRequest;
 use dozer_panel_ssh::{
     ExecParams, SFTP_READ_DEFAULT_BYTES, SFTP_READ_MAX_BYTES, SFTP_WRITE_MAX_BYTES, SftpListParams,
     SftpReadParams, SftpWriteParams,
 };
 use russh::client::{Handle, Handler};
-use russh_sftp::client::SftpSession;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::dispatch::{CONNECT_TIMEOUT, JobError};
 use super::exec::{clamp_timeout_secs, run_exec};
-use crate::extensions::ssh::sftp::open_sftp_on;
-use crate::extensions::ssh::sftp_ops::{list_dir, read_text, write_text};
+use crate::extensions::ssh::SshError;
+use crate::extensions::ssh::sftp::{open_raw_sftp_on, open_sftp_on};
+use crate::extensions::ssh::sftp_ops::{WriteLimits, list_dir, read_text, write_text};
 
 /// 参数已校验、数值已收进上下限的动作。含命令全文或文件内容,故不实现 `Debug`。
 #[derive(Clone)]
@@ -121,7 +123,7 @@ pub(super) async fn run_action<H: Handler>(
             .map(to_value)
             .map_err(JobError::Ssh),
         Action::List { path } => {
-            let sftp = open_sftp(handle).await?;
+            let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
             sftp_result(list_dir(&sftp, &path).await)
         }
         Action::Read {
@@ -129,7 +131,7 @@ pub(super) async fn run_action<H: Handler>(
             offset,
             max_bytes,
         } => {
-            let sftp = open_sftp(handle).await?;
+            let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
             sftp_result(read_text(&sftp, &path, offset, max_bytes).await)
         }
         Action::Write {
@@ -137,15 +139,18 @@ pub(super) async fn run_action<H: Handler>(
             content,
             overwrite,
         } => {
-            let sftp = open_sftp(handle).await?;
-            sftp_result(write_text(handle, &sftp, &path, &content, overwrite).await)
+            let sftp = open_within_limit(open_sftp_on(handle)).await?;
+            let limits = WriteLimits::default();
+            sftp_result(write_text(handle, &sftp, &path, &content, overwrite, limits).await)
         }
     }
 }
 
 /// 打开子系统仍算「连接」:不回应的服务端不能无限占住名额。
-async fn open_sftp<H: Handler>(handle: &Handle<H>) -> Result<SftpSession, JobError> {
-    tokio::time::timeout(CONNECT_TIMEOUT, open_sftp_on(handle))
+async fn open_within_limit<T>(
+    open: impl Future<Output = Result<T, SshError>>,
+) -> Result<T, JobError> {
+    tokio::time::timeout(CONNECT_TIMEOUT, open)
         .await
         .map_err(|_| JobError::ConnectTimeout)?
         .map_err(|_| JobError::Sftp("无法打开 SFTP:这台主机可能没有启用 SFTP 子系统".to_string()))

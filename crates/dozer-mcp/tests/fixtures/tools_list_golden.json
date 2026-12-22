@@ -2497,7 +2497,7 @@
   },
   {
     "name": "ssh_sftp_list",
-    "description": "通过 SFTP 列出用户配置的 SSH 主机上某个目录的内容(名称、类型、大小、修改时间),按名称排序,不递归;最多返回 2000 条,超出时 truncated 为 true,total 是实际条目数。host 是主机的 id 或精确 name(见 ssh_list_hosts)。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    "description": "通过 SFTP 列出用户配置的 SSH 主机上某个目录的内容(名称、类型、大小、修改时间),按名称排序,不递归;最多返回 2000 条,超出时 truncated 为 true,total 是条目总数。目录过大时只扫描前 20000 条(名字特别长时更少),此时 total_is_lower_bound 为 true,total 只是下限,更靠前的名称也可能没有列出。超过 512 字节的名字会被截断并带 name_truncated。host 是主机的 id 或精确 name(见 ssh_list_hosts)。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {

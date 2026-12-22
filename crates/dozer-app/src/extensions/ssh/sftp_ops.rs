@@ -3,44 +3,80 @@
 //!
 //! 错误文案给 agent 看:不带路径、文件内容,也不带服务端返回的原文。
 
+use std::collections::BinaryHeap;
 use std::future::Future;
-use std::io::SeekFrom;
 use std::time::Duration;
 
-use dozer_panel_ssh::SFTP_LIST_MAX_ENTRIES;
+use dozer_panel_ssh::{SFTP_LIST_MAX_ENTRIES, SFTP_LIST_SCAN_MAX_ENTRIES};
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::{File, Metadata};
 use russh_sftp::client::{RawSftpSession, SftpSession};
 use russh_sftp::extensions::HardlinkExtension;
-use russh_sftp::protocol::{FileAttributes, FileType, OpenFlags, Packet, StatusCode};
+use russh_sftp::protocol::{self, FileAttributes, FileType, OpenFlags, Packet, StatusCode};
 use serde::Serialize;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 
-use super::sftp::sftp_stream;
+use super::sftp::open_raw_sftp_on;
 
 /// 一次列目录、读或写内容的总时限;库只限制单个请求(10 秒),慢速或故意拖延的服务端
 /// 否则能长期占住这台主机的名额。
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// 一次读请求的长度;服务端可以返回得更短。
+const READ_CHUNK_BYTES: usize = 128 * 1024;
+
+/// 列目录时最多收多少字节的名字,与 `SFTP_LIST_SCAN_MAX_ENTRIES` 先到者为准。
+const SCAN_MAX_NAME_BYTES: usize = 4 * 1024 * 1024;
+
+/// 返回的单个名字的上限。常见文件系统的名字不超过 255 字节;2,000 个这么长的名字即使
+/// 每个字节都要转义(6 倍),也在客户端 12 MiB 的帧上限以内。
+const NAME_MAX_BYTES: usize = 512;
+
+/// 写文件各步的时限。其余的单个请求由库限制(10 秒)。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WriteLimits {
+    /// 写内容。
+    transfer: Duration,
+    /// 打开改名用的 channel 并初始化。
+    open: Duration,
+    /// 失败后删除没用上的文件。
+    cleanup: Duration,
+}
+
+impl Default for WriteLimits {
+    fn default() -> Self {
+        Self {
+            transfer: TRANSFER_TIMEOUT,
+            open: super::agent::CONNECT_TIMEOUT,
+            cleanup: Duration::from_secs(5),
+        }
+    }
+}
 
 const POSIX_RENAME: &str = "posix-rename@openssh.com";
 
 /// 临时文件名里的标记,出现在 `<目标>.dozer-tmp-<随机>`。
 const TEMP_MARK: &str = ".dozer-tmp-";
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// 字段顺序即排序依据:先按名称。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) struct RemoteEntryInfo {
     pub(super) name: String,
     /// `file` / `dir` / `symlink` / `other`;符号链接不跟随。
     pub(super) kind: &'static str,
     pub(super) size: u64,
     pub(super) modified_unix: Option<i64>,
+    /// `name` 太长,只保留了开头。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) name_truncated: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
 pub(super) struct ListOutcome {
     pub(super) entries: Vec<RemoteEntryInfo>,
-    /// 目录里实际的条目数。
+    /// 目录里的条目数;`total_is_lower_bound` 时只是已看到的数目。
     pub(super) total: usize,
+    pub(super) total_is_lower_bound: bool,
     pub(super) truncated: bool,
 }
 
@@ -58,65 +94,130 @@ pub(super) struct WriteOutcome {
     pub(super) bytes_written: u64,
 }
 
-pub(super) async fn list_dir(sftp: &SftpSession, path: &str) -> Result<ListOutcome, String> {
-    let entries = within_limit(async { sftp.read_dir(path).await.map_err(describe) }).await?;
-    let entries = entries
-        .map(|entry| {
-            let metadata = entry.metadata();
-            RemoteEntryInfo {
-                name: entry.file_name(),
-                kind: match metadata.file_type() {
-                    FileType::File => "file",
-                    FileType::Dir => "dir",
-                    FileType::Symlink => "symlink",
-                    FileType::Other => "other",
-                },
-                size: metadata.len(),
-                modified_unix: metadata.mtime.map(i64::from),
+/// 列目录,不递归。条目边收边丢,只留名称最小的一批,所以没完没了的目录也不会占满内存。
+pub(super) async fn list_dir(sftp: &RawSftpSession, path: &str) -> Result<ListOutcome, String> {
+    within(TRANSFER_TIMEOUT, async {
+        let directory = sftp.opendir(path).await.map_err(describe)?.handle;
+        let mut listing = Listing::default();
+        // 不等目录关闭:调用方随即断开连接。
+        loop {
+            match sftp.readdir(directory.as_str()).await {
+                Ok(reply) if reply.files.is_empty() => break,
+                Ok(reply) => {
+                    if !reply.files.into_iter().all(|file| listing.add(file)) {
+                        break;
+                    }
+                }
+                Err(error) if has_status(&error, StatusCode::Eof) => break,
+                Err(error) => return Err(describe(error)),
             }
-        })
-        .collect();
-    Ok(sort_and_cap(entries))
+        }
+        Ok(listing.finish())
+    })
+    .await
 }
 
-/// 按名称排序,只留前 `SFTP_LIST_MAX_ENTRIES` 条。
-fn sort_and_cap(mut entries: Vec<RemoteEntryInfo>) -> ListOutcome {
-    let total = entries.len();
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-    entries.truncate(SFTP_LIST_MAX_ENTRIES);
-    ListOutcome {
-        truncated: entries.len() < total,
-        entries,
-        total,
+/// 收到的目录条目,只保留名称最小的 `SFTP_LIST_MAX_ENTRIES` 条。
+#[derive(Default)]
+struct Listing {
+    /// 堆顶是保留下来的里面名称最大的。
+    smallest: BinaryHeap<RemoteEntryInfo>,
+    total: usize,
+    scanned: usize,
+    name_bytes: usize,
+    hit_ceiling: bool,
+}
+
+impl Listing {
+    /// `false`:到了上限,这一条没有计入,也不要再收。
+    fn add(&mut self, file: protocol::File) -> bool {
+        // `.` 与 `..` 也计入扫描量,免得服务端只发它们而永不结束。
+        self.scanned += 1;
+        self.name_bytes = self.name_bytes.saturating_add(file.filename.len());
+        if self.scanned > SFTP_LIST_SCAN_MAX_ENTRIES || self.name_bytes > SCAN_MAX_NAME_BYTES {
+            self.hit_ceiling = true;
+            return false;
+        }
+        if file.filename == "." || file.filename == ".." {
+            return true;
+        }
+        self.total += 1;
+        let mut name = file.filename;
+        let kept = name.floor_char_boundary(NAME_MAX_BYTES);
+        let name_truncated = kept < name.len();
+        if name_truncated {
+            name = name[..kept].to_string();
+        }
+        self.smallest.push(RemoteEntryInfo {
+            name,
+            kind: match file.attrs.file_type() {
+                FileType::File => "file",
+                FileType::Dir => "dir",
+                FileType::Symlink => "symlink",
+                FileType::Other => "other",
+            },
+            size: file.attrs.len(),
+            modified_unix: file.attrs.mtime.map(i64::from),
+            name_truncated,
+        });
+        if self.smallest.len() > SFTP_LIST_MAX_ENTRIES {
+            self.smallest.pop();
+        }
+        true
+    }
+
+    fn finish(self) -> ListOutcome {
+        let entries = self.smallest.into_sorted_vec();
+        ListOutcome {
+            truncated: self.hit_ceiling || entries.len() < self.total,
+            entries,
+            total: self.total,
+            total_is_lower_bound: self.hit_ceiling,
+        }
     }
 }
 
 /// 从 `offset` 起读最多 `max_bytes` 字节的 UTF-8 文本。
+///
+/// 自己循环而不用库的 `File`:服务端返回的数据比请求的长时,`File` 会 panic。
 pub(super) async fn read_text(
-    sftp: &SftpSession,
+    sftp: &RawSftpSession,
     path: &str,
     offset: u64,
     max_bytes: u32,
 ) -> Result<ReadOutcome, String> {
-    let bytes = within_limit(async {
-        if sftp.metadata(path).await.map_err(describe)?.is_dir() {
+    let max = max_bytes as usize;
+    // 多读一个字节,用来判断后面还有没有。
+    let wanted = max + 1;
+    let bytes = within(TRANSFER_TIMEOUT, async {
+        if sftp.stat(path).await.map_err(describe)?.attrs.is_dir() {
             return Err("远端路径是目录,不是文件".to_string());
         }
-        let mut file = sftp.open(path).await.map_err(describe)?;
-        let read = async {
-            file.seek(SeekFrom::Start(offset)).await?;
-            let mut bytes = Vec::new();
-            // 多读一个字节,用来判断后面还有没有。
-            file.take(u64::from(max_bytes) + 1)
-                .read_to_end(&mut bytes)
-                .await?;
-            std::io::Result::Ok(bytes)
-        };
-        read.await
-            .map_err(|_| "读取远端文件失败(没有权限或连接中断)".to_string())
+        let file = sftp
+            .open(path, OpenFlags::READ, FileAttributes::empty())
+            .await
+            .map_err(describe)?
+            .handle;
+        let mut bytes = Vec::new();
+        while bytes.len() < wanted {
+            let Some(position) = offset.checked_add(bytes.len() as u64) else {
+                break;
+            };
+            let request = (wanted - bytes.len()).min(READ_CHUNK_BYTES);
+            match sftp.read(file.as_str(), position, request as u32).await {
+                Ok(reply) if reply.data.len() > request => {
+                    return Err("服务器返回的数据超出请求的长度".to_string());
+                }
+                Ok(reply) if reply.data.is_empty() => break,
+                Ok(reply) => bytes.extend_from_slice(&reply.data),
+                Err(error) if has_status(&error, StatusCode::Eof) => break,
+                Err(error) => return Err(describe(error)),
+            }
+        }
+        Ok(bytes)
     })
     .await?;
-    decode_window(bytes, offset, max_bytes as usize)
+    decode_window(bytes, offset, max)
 }
 
 /// 把从 `offset` 读到的字节变成文本;`bytes` 比 `max` 长表示后面还有内容。窗口末尾切开
@@ -152,14 +253,15 @@ pub(super) async fn write_text<H: russh::client::Handler>(
     path: &str,
     content: &str,
     overwrite: bool,
+    limits: WriteLimits,
 ) -> Result<WriteOutcome, String> {
     match sftp.symlink_metadata(path).await {
         Ok(_) if !overwrite => {
             return Err("目标已存在,没有写入;要替换请把 overwrite 设为 true".to_string());
         }
-        Ok(_) => replace(handle, sftp, path, content).await?,
-        Err(error) if is_missing(&error) => {
-            create(sftp, path, content, FileAttributes::empty(), None).await?;
+        Ok(_) => replace(handle, sftp, path, content, limits).await?,
+        Err(error) if has_status(&error, StatusCode::NoSuchFile) => {
+            create(sftp, path, content, None, limits).await?;
         }
         Err(error) => return Err(describe(error)),
     }
@@ -173,6 +275,7 @@ async fn replace<H: russh::client::Handler>(
     sftp: &SftpSession,
     path: &str,
     content: &str,
+    limits: WriteLimits,
 ) -> Result<(), String> {
     // 改名会替换掉符号链接本身,所以先找到它指向的文件。
     let target = sftp.canonicalize(path).await.map_err(describe)?;
@@ -181,15 +284,10 @@ async fn replace<H: russh::client::Handler>(
         return Err("目标不是普通文件,没有写入".to_string());
     }
     let temp = format!("{target}{TEMP_MARK}{}", uuid::Uuid::new_v4().simple());
-    // 原文件可能只有属主能读:内容写进去之前就不能让别人读到。
-    let private = FileAttributes {
-        permissions: Some(0o600),
-        ..FileAttributes::empty()
-    };
-    create(sftp, &temp, content, private, Some(&original)).await?;
-    match rename_over(handle, sftp, &temp, &target).await {
+    create(sftp, &temp, content, Some(&original), limits).await?;
+    match rename_over(handle, sftp, &temp, &target, limits.open).await {
         Ok(()) => Ok(()),
-        Err(message) => Err(clean_up(sftp, &temp, message).await),
+        Err(message) => Err(clean_up(sftp, &temp, message, limits.cleanup).await),
     }
 }
 
@@ -199,16 +297,21 @@ async fn create(
     sftp: &SftpSession,
     path: &str,
     content: &str,
-    attributes: FileAttributes,
     like: Option<&Metadata>,
+    limits: WriteLimits,
 ) -> Result<(), String> {
+    // 原文件可能只有属主能读:替它写的内容从一开始就不能让别人读到。
+    let attributes = FileAttributes {
+        permissions: like.map(|_| 0o600),
+        ..FileAttributes::empty()
+    };
     let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
     // 创建失败时 `path` 可能是别人的文件,不能清理。
     let mut file = sftp
         .open_with_flags_and_attributes(path, flags, attributes)
         .await
         .map_err(describe)?;
-    let written = within_limit(async {
+    let written = within(limits.transfer, async {
         let failed = |_| "写入远端文件失败(空间不足、没有权限或连接中断)".to_string();
         file.write_all(content.as_bytes()).await.map_err(failed)?;
         if let Some(like) = like {
@@ -219,7 +322,7 @@ async fn create(
     .await;
     match written {
         Ok(()) => Ok(()),
-        Err(message) => Err(clean_up(sftp, path, message).await),
+        Err(message) => Err(clean_up(sftp, path, message, limits.cleanup).await),
     }
 }
 
@@ -239,12 +342,12 @@ async fn copy_ownership(file: &File, like: &Metadata) -> Result<(), String> {
         .map_err(|_| "无法保留原文件的权限或属主,没有替换它".to_string())
 }
 
-/// 删掉没用上的文件;删不掉就在 `message` 里说明。
-async fn clean_up(sftp: &SftpSession, path: &str, message: String) -> String {
-    match sftp.remove_file(path).await {
-        Ok(()) => message,
-        Err(error) if is_missing(&error) => message,
-        Err(_) => format!("{message};远端可能留下了不完整的文件或名字含 {TEMP_MARK} 的临时文件"),
+/// 尽力删掉没用上的文件;在 `limit` 内删不掉就在 `message` 里说明。
+async fn clean_up(sftp: &SftpSession, path: &str, message: String, limit: Duration) -> String {
+    match tokio::time::timeout(limit, sftp.remove_file(path)).await {
+        Ok(Ok(())) => message,
+        Ok(Err(error)) if has_status(&error, StatusCode::NoSuchFile) => message,
+        _ => format!("{message};远端可能留下了不完整的文件或名字含 {TEMP_MARK} 的临时文件"),
     }
 }
 
@@ -255,9 +358,13 @@ async fn rename_over<H: russh::client::Handler>(
     sftp: &SftpSession,
     from: &str,
     to: &str,
+    open_limit: Duration,
 ) -> Result<(), String> {
-    let renamed = match posix_rename(handle, from, to).await {
-        Some(result) => result,
+    let Ok(extension) = tokio::time::timeout(open_limit, posix_rename_session(handle)).await else {
+        return Err("服务器没有回应替换文件的请求,原文件没有改动".to_string());
+    };
+    let renamed = match extension {
+        Some(session) => posix_rename(&session, from, to).await,
         None => sftp.rename(from, to).await,
     };
     renamed.map_err(|error| match error {
@@ -266,38 +373,40 @@ async fn rename_over<H: russh::client::Handler>(
     })
 }
 
-/// `None`:服务端没有这个扩展,什么都没做。高层会话不提供扩展请求,所以另开一条
-/// channel。
-async fn posix_rename<H: russh::client::Handler>(
+/// 高层会话不提供扩展请求,所以另开一条 channel。打不开或服务端没有这个扩展时为 `None`;
+/// 自身没有时限,由调用方限制。
+async fn posix_rename_session<H: russh::client::Handler>(
     handle: &russh::client::Handle<H>,
-    from: &str,
-    to: &str,
-) -> Option<Result<(), SftpError>> {
-    let raw = RawSftpSession::new(sftp_stream(handle).await.ok()?);
-    let version = raw.init().await.ok()?;
+) -> Option<RawSftpSession> {
+    let (session, version) = open_raw_sftp_on(handle).await.ok()?;
     version.extensions.get(POSIX_RENAME)?;
+    Some(session)
+}
+
+async fn posix_rename(session: &RawSftpSession, from: &str, to: &str) -> Result<(), SftpError> {
     // 参数格式与 hardlink 扩展相同:旧路径、新路径两个字符串。
     let paths = HardlinkExtension {
         oldpath: from.to_string(),
         newpath: to.to_string(),
     };
-    let data: Vec<u8> = paths.try_into().ok()?;
-    Some(match raw.extended(POSIX_RENAME, data).await {
-        Ok(Packet::Status(status)) if status.status_code == StatusCode::Ok => Ok(()),
-        Ok(Packet::Status(status)) => Err(SftpError::Status(status)),
-        Ok(_) => Err(SftpError::UnexpectedPacket),
-        Err(error) => Err(error),
-    })
+    match session.extended(POSIX_RENAME, paths.try_into()?).await? {
+        Packet::Status(status) if status.status_code == StatusCode::Ok => Ok(()),
+        Packet::Status(status) => Err(SftpError::Status(status)),
+        _ => Err(SftpError::UnexpectedPacket),
+    }
 }
 
-async fn within_limit<T>(work: impl Future<Output = Result<T, String>>) -> Result<T, String> {
-    tokio::time::timeout(TRANSFER_TIMEOUT, work)
+async fn within<T>(
+    limit: Duration,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    tokio::time::timeout(limit, work)
         .await
         .unwrap_or_else(|_| Err("SFTP 传输超时".to_string()))
 }
 
-fn is_missing(error: &SftpError) -> bool {
-    matches!(error, SftpError::Status(status) if status.status_code == StatusCode::NoSuchFile)
+fn has_status(error: &SftpError, code: StatusCode) -> bool {
+    matches!(error, SftpError::Status(status) if status.status_code == code)
 }
 
 fn describe(error: SftpError) -> String {
@@ -316,18 +425,43 @@ mod tests {
     use super::*;
     use crate::extensions::ssh::sftp::open_sftp_on;
     use crate::extensions::ssh::test_server::{PermissiveHandler, start_with};
-    use crate::extensions::ssh::test_sftp_server::Quirks;
+    use crate::extensions::ssh::test_sftp_server::{self, Quirks};
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::path::{Path, PathBuf};
+
+    /// 不回应的服务端不必让测试等满真实时限。
+    const SHORT: WriteLimits = WriteLimits {
+        transfer: Duration::from_secs(5),
+        open: Duration::from_millis(500),
+        cleanup: Duration::from_millis(500),
+    };
 
     struct Remote {
         handle: russh::client::Handle<PermissiveHandler>,
         sftp: SftpSession,
+        /// 按需打开,免得占掉「第一条 channel」。
+        raw: tokio::sync::OnceCell<RawSftpSession>,
         root: PathBuf,
         _dir: tempfile::TempDir,
     }
 
+    /// 退化成挂起时让测试失败,而不是一直等。
+    async fn soon<T>(work: impl Future<Output = T>) -> T {
+        tokio::time::timeout(Duration::from_secs(8), work)
+            .await
+            .expect("must finish quickly")
+    }
+
     impl Remote {
+        async fn raw(&self) -> &RawSftpSession {
+            let open = async || open_raw_sftp_on(&self.handle).await.unwrap().0;
+            self.raw.get_or_init(open).await
+        }
+
+        async fn list(&self, path: &Path) -> Result<ListOutcome, String> {
+            list_dir(self.raw().await, path.to_str().unwrap()).await
+        }
+
         async fn new() -> Self {
             Self::with(Quirks::default()).await
         }
@@ -337,6 +471,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             Self {
                 sftp: open_sftp_on(&handle).await.unwrap(),
+                raw: tokio::sync::OnceCell::new(),
                 handle,
                 root: dir.path().canonicalize().unwrap(),
                 _dir: dir,
@@ -350,7 +485,7 @@ mod tests {
         }
 
         async fn read(&self, path: &Path, offset: u64, max: u32) -> Result<ReadOutcome, String> {
-            read_text(&self.sftp, path.to_str().unwrap(), offset, max).await
+            read_text(self.raw().await, path.to_str().unwrap(), offset, max).await
         }
 
         async fn write(&self, path: &Path, text: &str, overwrite: bool) -> Result<u64, String> {
@@ -360,6 +495,7 @@ mod tests {
                 path.to_str().unwrap(),
                 text,
                 overwrite,
+                SHORT,
             )
             .await
             .map(|outcome| outcome.bytes_written)
@@ -381,9 +517,7 @@ mod tests {
         let file = remote.file("b.txt", "12345");
         std::fs::create_dir(remote.root.join("c")).unwrap();
         symlink(&file, remote.root.join("a")).unwrap();
-        let list = list_dir(&remote.sftp, remote.root.to_str().unwrap())
-            .await
-            .unwrap();
+        let list = remote.list(&remote.root).await.unwrap();
         let kinds: Vec<_> = list
             .entries
             .iter()
@@ -398,27 +532,30 @@ mod tests {
         assert_eq!((list.total, list.truncated), (3, false));
 
         let missing = remote.root.join("missing");
-        let error = list_dir(&remote.sftp, missing.to_str().unwrap()).await;
+        let error = remote.list(&missing).await;
         assert_eq!(error.unwrap_err(), "远端文件或目录不存在");
     }
 
     #[test]
     fn list_is_capped_and_marks_truncated() {
-        let entries = |count: usize| -> Vec<_> {
-            let entry = |i| RemoteEntryInfo {
-                name: format!("{i:05}"),
-                kind: "file",
-                size: 0,
-                modified_unix: None,
-            };
-            (0..count).rev().map(entry).collect()
+        let list = |count: usize| {
+            let mut listing = Listing::default();
+            let names = [".".to_string(), "..".to_string()];
+            let names = names
+                .into_iter()
+                .chain((0..count).rev().map(|i| format!("{i:05}")));
+            for name in names {
+                assert!(listing.add(protocol::File::new(name, FileAttributes::empty())));
+                assert!(listing.smallest.len() <= 2_000);
+            }
+            listing.finish()
         };
-        let full = sort_and_cap(entries(2_000));
+        let full = list(2_000);
         assert_eq!((full.entries.len(), full.total), (2_000, 2_000));
         assert!(!full.truncated);
-        let capped = sort_and_cap(entries(2_001));
+        let capped = list(2_001);
         assert_eq!((capped.entries.len(), capped.total), (2_000, 2_001));
-        assert!(capped.truncated);
+        assert!(capped.truncated && !capped.total_is_lower_bound);
         assert_eq!(capped.entries[0].name, "00000");
         assert_eq!(capped.entries[1_999].name, "01999");
     }
@@ -590,5 +727,55 @@ mod tests {
         std::fs::create_dir(&dir).unwrap();
         assert!(remote.write(&dir, "x", true).await.is_err());
         assert_eq!(remote.names(), ["d"]);
+    }
+
+    #[tokio::test]
+    async fn an_endless_directory_listing_is_cut_at_the_ceiling() {
+        let remote = Remote::with(Quirks {
+            listing: test_sftp_server::Listing::Endless,
+            ..Quirks::default()
+        })
+        .await;
+        let list = soon(remote.list(&remote.root)).await.unwrap();
+        assert!(list.truncated && list.total_is_lower_bound);
+        assert_eq!((list.entries.len(), list.total), (2_000, 20_000));
+        assert_eq!(list.entries[0].name, "000000000");
+    }
+
+    #[tokio::test]
+    async fn huge_names_are_capped() {
+        let remote = Remote::with(Quirks {
+            listing: test_sftp_server::Listing::HugeNames,
+            ..Quirks::default()
+        })
+        .await;
+        let list = soon(remote.list(&remote.root)).await.unwrap();
+        // 4 MiB 名字总量先到顶:300,000 字节的名字只放得下 13 个。
+        assert_eq!((list.entries.len(), list.total), (13, 13));
+        assert!(list.truncated && list.total_is_lower_bound);
+        for entry in &list.entries {
+            assert!(entry.name_truncated);
+            assert!((510..=512).contains(&entry.name.len()));
+            assert!(entry.name.ends_with('中'));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_silent_server_on_the_rename_channel_times_out_and_cleans_up() {
+        for remove_hangs in [false, true] {
+            let remote = Remote::with(Quirks {
+                silent_after_first_channel: true,
+                remove_hangs,
+                ..Quirks::default()
+            })
+            .await;
+            let path = remote.file("f", "old");
+            let error = soon(remote.write(&path, "new", true)).await.unwrap_err();
+            assert!(error.contains("原文件没有改动"), "{error}");
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "old");
+            // 连删除也不回应时只能放弃清理,但要说明并照样按时返回。
+            assert_eq!(error.contains(TEMP_MARK), remove_hangs, "{error}");
+            assert_eq!(remote.names().len(), if remove_hangs { 2 } else { 1 });
+        }
     }
 }

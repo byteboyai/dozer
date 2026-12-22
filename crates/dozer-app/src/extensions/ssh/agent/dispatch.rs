@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use dozer_core::protocol::{
 };
 use dozer_core::sync::LockRecover;
 use dozer_panel_ssh::PER_HOST_INFLIGHT;
+use futures::FutureExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::action::{self, Action, run_action};
@@ -29,6 +31,8 @@ pub(crate) enum JobError {
     /// 私钥文件已不是载入主机时解析到的那个;没有发起连接。
     HostChanged,
     Ssh(SshError),
+    /// 执行途中 panic(多半来自 SSH/SFTP 库)。
+    Panicked,
     /// 已连上但文件操作没成功;文案直接给 agent。
     Sftp(String),
 }
@@ -186,8 +190,19 @@ where
         drop(password);
         return None;
     }
-    let outcome = run(job.host, password, job.action).await;
-    Some(job_result(&job.request_id, outcome))
+    let Job {
+        request_id,
+        host,
+        action,
+        ..
+    } = job;
+    // panic 只会结束这个后台任务,agent 就要一直等到总线超时;改成一条失败结果。连接归
+    // 这个 future 所有,随它丢弃。
+    let outcome = AssertUnwindSafe(async move { run(host, password, action).await })
+        .catch_unwind()
+        .await
+        .unwrap_or(Err(JobError::Panicked));
+    Some(job_result(&request_id, outcome))
 }
 
 fn is_running<E>(answer: Result<CapabilityResult, E>) -> bool {
@@ -207,6 +222,10 @@ pub(in crate::extensions::ssh) fn job_result(
         Err(JobError::HostChanged) => (
             CapabilityErrorClass::InvalidParams,
             HOST_CHANGED.to_string(),
+        ),
+        Err(JobError::Panicked) => (
+            CapabilityErrorClass::Internal,
+            "Dozer 内部错误,这次调用中止;操作可能已部分执行".to_string(),
         ),
         Err(JobError::Sftp(message)) => (CapabilityErrorClass::Internal, message),
         Err(JobError::Ssh(error)) => {
@@ -243,6 +262,8 @@ pub(crate) fn host_key_message(err: &SshError) -> Option<String> {
 mod tests {
     use super::super::test_support::*;
     use super::*;
+    use crate::extensions::ssh::test_server::start_with;
+    use crate::extensions::ssh::test_sftp_server::Quirks;
     use std::cell::{Cell, RefCell};
     use std::time::Instant;
 
@@ -376,6 +397,57 @@ mod tests {
             assert_eq!(done.error.unwrap().message, "文件操作失败");
             assert!(acquires_soon(&limiter, "a1").await.is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn a_panicking_job_reports_one_internal_failure_and_frees_the_slot() {
+        let mut requests = sftp_requests().to_vec();
+        requests.push(exec_request("web"));
+        for request in requests {
+            let limiter = HostLimiter::default();
+            let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
+            let result = run_job(
+                prepare_job(&request, &[host("a1", "web")], None).expect("job"),
+                &limiter,
+                async || answer(CapabilityStatus::Running),
+                || None,
+                async |_, _, _| {
+                    tokio::task::yield_now().await;
+                    panic!("payload with /secret/path")
+                },
+            )
+            .await
+            .expect("exactly one result");
+            assert_eq!(result.request_id, request.request_id);
+            let error = result.error.expect("a failure");
+            assert_eq!(error.class, CapabilityErrorClass::Internal);
+            assert!(!error.message.contains("payload"), "{}", error.message);
+            assert!(acquires_soon(&limiter, "a1").await.is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_over_returning_server_fails_the_read_with_one_result() {
+        let (_port, handle) = start_with(Quirks {
+            over_reads: true,
+            ..Quirks::default()
+        })
+        .await;
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let args = serde_json::json!({ "path": file.path(), "max_bytes": 100 });
+        let request = sftp_request("ssh_sftp_read", args);
+        let result = run_job(
+            prepare_job(&request, &[host("a1", "web")], None).expect("job"),
+            &HostLimiter::default(),
+            async || answer(CapabilityStatus::Running),
+            || None,
+            async |_, _, action| run_action(&handle, action).await,
+        )
+        .await
+        .expect("exactly one result");
+        let error = result.error.expect("a failure");
+        assert_eq!(error.class, CapabilityErrorClass::Internal);
+        assert_eq!(error.message, "服务器返回的数据超出请求的长度");
     }
 
     #[test]

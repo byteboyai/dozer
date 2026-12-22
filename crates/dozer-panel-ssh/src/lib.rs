@@ -32,6 +32,8 @@ pub const SFTP_READ_MAX_BYTES: u32 = 1_048_576;
 pub const SFTP_WRITE_MAX_BYTES: usize = 1_048_576;
 /// `ssh_sftp_list` 一次最多返回的条目数。
 pub const SFTP_LIST_MAX_ENTRIES: usize = 2_000;
+/// `ssh_sftp_list` 最多扫描的目录条目数;到了就停,总数只是下限。
+pub const SFTP_LIST_SCAN_MAX_ENTRIES: usize = 20_000;
 /// 同一主机同时进行的请求数上限。
 pub const PER_HOST_INFLIGHT: usize = 3;
 
@@ -160,7 +162,7 @@ pub const EXEC: CapabilityToolSpec = CapabilityToolSpec {
 /// `ssh_sftp_list`:列出远端目录。
 pub const SFTP_LIST: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_sftp_list", CapabilityPolicy::NeedsApproval, false),
-    description: "通过 SFTP 列出用户配置的 SSH 主机上某个目录的内容(名称、类型、大小、修改时间),按名称排序,不递归;最多返回 2000 条,超出时 truncated 为 true,total 是实际条目数。host 是主机的 id 或精确 name(见 ssh_list_hosts)。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    description: "通过 SFTP 列出用户配置的 SSH 主机上某个目录的内容(名称、类型、大小、修改时间),按名称排序,不递归;最多返回 2000 条,超出时 truncated 为 true,total 是条目总数。目录过大时只扫描前 20000 条(名字特别长时更少),此时 total_is_lower_bound 为 true,total 只是下限,更靠前的名称也可能没有列出。超过 512 字节的名字会被截断并带 name_truncated。host 是主机的 id 或精确 name(见 ssh_list_hosts)。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     params_schema: list_schema,
 };
 
