@@ -216,6 +216,9 @@ pub(crate) fn memory_detail(id: i64, title: &str) -> MemoryDetail {
         updated_ms: 0,
         updated_by: "user".into(),
         history: vec![],
+        review_state: Default::default(),
+        source: Default::default(),
+        revision: None,
     }
 }
 

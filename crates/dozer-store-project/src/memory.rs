@@ -3,8 +3,11 @@
 //! 详见设计 `docs/superpowers/specs/2026-09-23-agent-memory-sharing-design.md`。
 
 use anyhow::{Context, Result};
-use dozer_model::{MemoryDetail, MemoryHistoryEntry, MemoryInfo};
-use rusqlite::{Connection, OptionalExtension, params};
+use dozer_model::{
+    MemoryDetail, MemoryHistoryEntry, MemoryInfo, MemoryRevision, MemorySource, ReviewAction,
+    ReviewState,
+};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -23,16 +26,372 @@ fn id_not_found(id: i64) -> anyhow::Error {
     anyhow::anyhow!("记忆不存在: id={id}")
 }
 
-/// `get` 的行形状:(title, kind, description, body, created_ms, created_by,
-/// updated_ms, updated_by)。抽成别名避免 clippy `type_complexity`。
-type MemoryRow = (String, String, String, String, i64, String, i64, String);
+/// `write`/`mirror` 共用:一次写入的内容与署名。"内容" = kind + description + body。
+struct Content<'a> {
+    kind: &'a str,
+    description: &'a str,
+    body: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Writer {
+    User,
+    Agent,
+    Mirror,
+}
+
+/// 一条记忆的主表现状(不含历史)。
+struct Entry {
+    id: i64,
+    project_id: i64,
+    title: String,
+    kind: String,
+    description: String,
+    body: String,
+    created_ms: i64,
+    created_by: String,
+    updated_ms: i64,
+    updated_by: String,
+    review_state: ReviewState,
+    source: MemorySource,
+    revision: Option<MemoryRevision>,
+}
+
+impl Entry {
+    fn same_content(&self, c: &Content<'_>) -> bool {
+        self.kind == c.kind && self.description == c.description && self.body == c.body
+    }
+
+    fn revision_is(&self, c: &Content<'_>) -> bool {
+        self.revision
+            .as_ref()
+            .is_some_and(|r| r.kind == c.kind && r.description == c.description && r.body == c.body)
+    }
+
+    fn into_detail(self, history: Vec<MemoryHistoryEntry>) -> MemoryDetail {
+        MemoryDetail {
+            id: self.id,
+            project_id: self.project_id,
+            title: self.title,
+            kind: self.kind,
+            description: self.description,
+            body: self.body,
+            created_ms: self.created_ms as u64,
+            created_by: self.created_by,
+            updated_ms: self.updated_ms as u64,
+            updated_by: self.updated_by,
+            history,
+            review_state: self.review_state,
+            source: self.source,
+            revision: self.revision,
+        }
+    }
+}
+
+fn state_str(state: ReviewState) -> &'static str {
+    match state {
+        ReviewState::Pending => "pending",
+        ReviewState::Confirmed => "confirmed",
+        ReviewState::Rule => "rule",
+        ReviewState::Rejected => "rejected",
+        ReviewState::Obsolete => "obsolete",
+    }
+}
+
+/// 认不出的值按 `Pending` 处理:宁可让人再看一遍,也不当成已确认。
+fn parse_state(s: &str) -> ReviewState {
+    match s {
+        "confirmed" => ReviewState::Confirmed,
+        "rule" => ReviewState::Rule,
+        "rejected" => ReviewState::Rejected,
+        "obsolete" => ReviewState::Obsolete,
+        _ => ReviewState::Pending,
+    }
+}
+
+fn source_str(source: MemorySource) -> &'static str {
+    match source {
+        MemorySource::Agent => "agent",
+        MemorySource::Mirror => "mirror",
+        MemorySource::User => "user",
+    }
+}
+
+fn parse_source(s: &str) -> MemorySource {
+    match s {
+        "mirror" => MemorySource::Mirror,
+        "user" => MemorySource::User,
+        _ => MemorySource::Agent,
+    }
+}
+
+/// 给旧库补 review/来源/待审修订列。存量状态的初始化只在加 `review_state`
+/// 列的那一次执行,之后人改过的状态不会被覆盖;整段放在一个写事务里。
+fn migrate(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let columns: Vec<String> = tx
+        .prepare("PRAGMA table_info(memories)")?
+        .query_map([], |r| r.get(1))?
+        .collect::<rusqlite::Result<_>>()?;
+    let missing = |name: &str| !columns.iter().any(|c| c == name);
+    let first_review_migration = missing("review_state");
+    for (name, decl) in [
+        ("review_state", "TEXT NOT NULL DEFAULT 'pending'"),
+        ("source", "TEXT NOT NULL DEFAULT 'agent'"),
+        ("source_agent", "TEXT"),
+        ("source_path", "TEXT"),
+        ("rev_kind", "TEXT"),
+        ("rev_description", "TEXT"),
+        ("rev_body", "TEXT"),
+        ("rev_by", "TEXT"),
+        ("rev_ms", "INTEGER"),
+    ] {
+        if missing(name) {
+            tx.execute_batch(&format!("ALTER TABLE memories ADD COLUMN {name} {decl}"))?;
+        }
+    }
+    if first_review_migration {
+        tx.execute(
+            "UPDATE memories SET review_state = 'confirmed', source = 'user'
+             WHERE updated_by = 'user'",
+            [],
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS memories_project_source
+            ON memories(project_id, source_agent, source_path)
+            WHERE source_path IS NOT NULL",
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+const ENTRY_COLUMNS: &str = "id, project_id, title, kind, description, body, created_ms, created_by,
+    updated_ms, updated_by, review_state, source, rev_kind, rev_description, rev_body, rev_by, rev_ms";
+
+fn read_entry(r: &Row<'_>) -> rusqlite::Result<Entry> {
+    let revision = match r.get::<_, Option<String>>(14)? {
+        Some(body) => Some(MemoryRevision {
+            kind: r.get(12)?,
+            description: r.get(13)?,
+            body,
+            by: r.get(15)?,
+            ms: r.get::<_, i64>(16)? as u64,
+        }),
+        None => None,
+    };
+    Ok(Entry {
+        id: r.get(0)?,
+        project_id: r.get(1)?,
+        title: r.get(2)?,
+        kind: r.get(3)?,
+        description: r.get(4)?,
+        body: r.get(5)?,
+        created_ms: r.get(6)?,
+        created_by: r.get(7)?,
+        updated_ms: r.get(8)?,
+        updated_by: r.get(9)?,
+        review_state: parse_state(&r.get::<_, String>(10)?),
+        source: parse_source(&r.get::<_, String>(11)?),
+        revision,
+    })
+}
+
+fn entry_by_id(conn: &Connection, project_id: i64, id: i64) -> Result<Entry> {
+    conn.query_row(
+        &format!("SELECT {ENTRY_COLUMNS} FROM memories WHERE id = ?1 AND project_id = ?2"),
+        params![id, project_id],
+        read_entry,
+    )
+    .optional()?
+    .ok_or_else(|| id_not_found(id))
+}
+
+fn entry_by_title(conn: &Connection, project_id: i64, title: &str) -> Result<Option<Entry>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {ENTRY_COLUMNS} FROM memories WHERE project_id = ?1 AND title = ?2"),
+            params![project_id, title],
+            read_entry,
+        )
+        .optional()?)
+}
+
+fn record_history(
+    conn: &Connection,
+    entry: &Entry,
+    content: &Content<'_>,
+    changed_ms: i64,
+    changed_by: &str,
+    change_kind: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO memory_history
+            (memory_id, project_id, changed_ms, changed_by, change_kind,
+             title_snapshot, kind_snapshot, description_snapshot, body_snapshot)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            entry.id,
+            entry.project_id,
+            changed_ms,
+            changed_by,
+            change_kind,
+            entry.title,
+            content.kind,
+            content.description,
+            content.body
+        ],
+    )?;
+    Ok(())
+}
+
+/// 新建一条(状态与来源由写入者决定)并记 `created` 历史,返回新行 id。
+fn insert(
+    conn: &Connection,
+    project_id: i64,
+    title: &str,
+    content: &Content<'_>,
+    actor: &str,
+    writer: Writer,
+) -> Result<i64> {
+    let (state, source) = match writer {
+        Writer::User => (ReviewState::Confirmed, MemorySource::User),
+        Writer::Agent => (ReviewState::Pending, MemorySource::Agent),
+        Writer::Mirror => (ReviewState::Pending, MemorySource::Mirror),
+    };
+    let now = now_ms() as i64;
+    conn.execute(
+        "INSERT INTO memories
+            (project_id, title, kind, description, body, created_ms, created_by,
+             updated_ms, updated_by, review_state, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?7, ?8, ?9)",
+        params![
+            project_id,
+            title,
+            content.kind,
+            content.description,
+            content.body,
+            now,
+            actor,
+            state_str(state),
+            source_str(source)
+        ],
+    )?;
+    let entry = entry_by_id(conn, project_id, conn.last_insert_rowid())?;
+    record_history(conn, &entry, content, now, actor, "created")?;
+    Ok(entry.id)
+}
+
+/// 对已有条目施加一次写入。内容无变化时什么都不写。
+fn apply(
+    conn: &Connection,
+    entry: &Entry,
+    content: &Content<'_>,
+    actor: &str,
+    writer: Writer,
+) -> Result<MirrorOutcome> {
+    let unchanged = match writer {
+        // 人把修订原样写进正文是真实改动,只有与现文相同才算没改。
+        Writer::User => entry.same_content(content),
+        Writer::Agent | Writer::Mirror => entry.same_content(content) || entry.revision_is(content),
+    };
+    if unchanged {
+        return Ok(MirrorOutcome::Unchanged);
+    }
+    let now = now_ms() as i64;
+    let confirmed = matches!(
+        entry.review_state,
+        ReviewState::Confirmed | ReviewState::Rule
+    );
+    if writer != Writer::User && confirmed {
+        conn.execute(
+            "UPDATE memories SET rev_kind = ?2, rev_description = ?3, rev_body = ?4,
+                rev_by = ?5, rev_ms = ?6 WHERE id = ?1",
+            params![
+                entry.id,
+                content.kind,
+                content.description,
+                content.body,
+                actor,
+                now
+            ],
+        )?;
+        record_history(conn, entry, content, now, actor, "proposed")?;
+        return Ok(MirrorOutcome::Proposed);
+    }
+    let state = match writer {
+        Writer::User => entry.review_state,
+        Writer::Agent | Writer::Mirror => ReviewState::Pending,
+    };
+    let source = match (writer, entry.source) {
+        (Writer::Agent, MemorySource::Mirror) => MemorySource::Agent,
+        (_, source) => source,
+    };
+    conn.execute(
+        "UPDATE memories SET kind = ?2, description = ?3, body = ?4, updated_ms = ?5,
+            updated_by = ?6, review_state = ?7, source = ?8, rev_kind = NULL,
+            rev_description = NULL, rev_body = NULL, rev_by = NULL, rev_ms = NULL
+         WHERE id = ?1",
+        params![
+            entry.id,
+            content.kind,
+            content.description,
+            content.body,
+            now,
+            actor,
+            state_str(state),
+            source_str(source)
+        ],
+    )?;
+    record_history(conn, entry, content, now, actor, "updated")?;
+    Ok(MirrorOutcome::Updated)
+}
+
+/// 同步条目的标题撞名时依次尝试 `t`、`t (agent)`、`t (agent 2)`……
+fn free_title(conn: &Connection, project_id: i64, title: &str, agent: &str) -> Result<String> {
+    let mut candidate = title.to_string();
+    let mut n = 1u32;
+    while entry_by_title(conn, project_id, &candidate)?.is_some() {
+        candidate = match n {
+            1 => format!("{title} ({agent})"),
+            _ => format!("{title} ({agent} {n})"),
+        };
+        n += 1;
+    }
+    Ok(candidate)
+}
+
+fn detail(conn: &Connection, project_id: i64, id: i64) -> Result<MemoryDetail> {
+    let entry = entry_by_id(conn, project_id, id)?;
+    let history = history_query(conn, project_id, id, 20)?;
+    Ok(entry.into_detail(history))
+}
+
+/// 记忆文件同步的一次写入;按 `(project_id, agent, source_path)` 识别同一条。
+pub struct MirrorWrite<'a> {
+    pub project_id: i64,
+    pub agent: &'a str,
+    pub source_path: &'a str,
+    pub title: &'a str,
+    pub kind: &'a str,
+    pub description: &'a str,
+    pub body: &'a str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MirrorOutcome {
+    Created,
+    Updated,
+    Proposed,
+    Unchanged,
+}
 
 impl MemoryStore {
     pub fn new(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).context("建库目录")?;
         }
-        let conn = Connection::open(path).context("打开 SQLite")?;
+        let mut conn = Connection::open(path).context("打开 SQLite")?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS memories (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -64,6 +423,7 @@ impl MemoryStore {
                 ON memory_history(memory_id, changed_ms);",
         )
         .context("建表")?;
+        migrate(&mut conn).context("迁移记忆表")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -72,7 +432,10 @@ impl MemoryStore {
     pub fn list(&self, project_id: i64) -> Result<Vec<MemoryInfo>> {
         let conn = self.conn.lock().expect("db lock");
         let mut stmt = conn.prepare(
-            "SELECT id, project_id, title, kind, description, updated_ms, updated_by
+            "SELECT id, project_id, title, kind, description, updated_ms, updated_by,
+                    review_state, source, rev_body IS NOT NULL,
+                    (SELECT MAX(COUNT(*) - 1, 0) FROM memory_history h
+                     WHERE h.memory_id = memories.id)
              FROM memories WHERE project_id = ?1 ORDER BY updated_ms DESC",
         )?;
         let rows = stmt.query_map([project_id], |r| {
@@ -84,6 +447,10 @@ impl MemoryStore {
                 description: r.get(4)?,
                 updated_ms: r.get::<_, i64>(5)? as u64,
                 updated_by: r.get(6)?,
+                review_state: parse_state(&r.get::<_, String>(7)?),
+                source: parse_source(&r.get::<_, String>(8)?),
+                has_revision: r.get(9)?,
+                update_count: r.get(10)?,
             })
         })?;
         Ok(dozer_services::query_budget::collect(
@@ -96,35 +463,11 @@ impl MemoryStore {
 
     pub fn get(&self, project_id: i64, id: i64) -> Result<MemoryDetail> {
         let conn = self.conn.lock().expect("db lock");
-        let row: Option<MemoryRow> = conn
-            .query_row(
-                "SELECT title, kind, description, body, created_ms, created_by, updated_ms, updated_by
-                 FROM memories WHERE id = ?1 AND project_id = ?2",
-                params![id, project_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)),
-            )
-            .optional()?;
-        let Some((title, kind, description, body, created_ms, created_by, updated_ms, updated_by)) =
-            row
-        else {
-            return Err(id_not_found(id));
-        };
-        let history = history_query(&conn, project_id, id, 20)?;
-        Ok(MemoryDetail {
-            id,
-            project_id,
-            title,
-            kind,
-            description,
-            body,
-            created_ms: created_ms as u64,
-            created_by,
-            updated_ms: updated_ms as u64,
-            updated_by,
-            history,
-        })
+        detail(&conn, project_id, id)
     }
 
+    /// 按标题 upsert。`actor == "user"` 是人,直接改;其余是 agent,改到已确认/
+    /// 规则条目时只存待审修订,正文不动。
     pub fn write(
         &self,
         project_id: i64,
@@ -134,88 +477,134 @@ impl MemoryStore {
         body: &str,
         actor: &str,
     ) -> Result<MemoryDetail> {
-        let conn = self.conn.lock().expect("db lock");
-        let now = now_ms() as i64;
-        let existing_id: Option<i64> = conn
+        let writer = if actor == "user" {
+            Writer::User
+        } else {
+            Writer::Agent
+        };
+        let content = Content {
+            kind,
+            description,
+            body,
+        };
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let id = match entry_by_title(&tx, project_id, title)? {
+            Some(entry) => {
+                apply(&tx, &entry, &content, actor, writer)?;
+                entry.id
+            }
+            None => insert(&tx, project_id, title, &content, actor, writer)?,
+        };
+        let entry = entry_by_id(&tx, project_id, id)?;
+        tx.commit()?;
+        Ok(entry.into_detail(Vec::new()))
+    }
+
+    /// 记忆文件同步:按源文件路径找条目,从不按标题并进别人的条目。
+    pub fn mirror(&self, m: MirrorWrite<'_>) -> Result<MirrorOutcome> {
+        let content = Content {
+            kind: m.kind,
+            description: m.description,
+            body: m.body,
+        };
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let existing = tx
             .query_row(
-                "SELECT id FROM memories WHERE project_id = ?1 AND title = ?2",
-                params![project_id, title],
-                |r| r.get(0),
+                &format!(
+                    "SELECT {ENTRY_COLUMNS} FROM memories
+                     WHERE project_id = ?1 AND source_agent = ?2 AND source_path = ?3"
+                ),
+                params![m.project_id, m.agent, m.source_path],
+                read_entry,
             )
             .optional()?;
-        let change_kind = if existing_id.is_some() {
-            "updated"
-        } else {
-            "created"
+        let outcome = match existing {
+            Some(entry) => apply(&tx, &entry, &content, m.agent, Writer::Mirror)?,
+            None => {
+                let title = free_title(&tx, m.project_id, m.title, m.agent)?;
+                let id = insert(&tx, m.project_id, &title, &content, m.agent, Writer::Mirror)?;
+                tx.execute(
+                    "UPDATE memories SET source_agent = ?2, source_path = ?3 WHERE id = ?1",
+                    params![id, m.agent, m.source_path],
+                )?;
+                MirrorOutcome::Created
+            }
         };
-        let sql = "INSERT INTO memories
-                (project_id, title, kind, description, body, created_ms, created_by, updated_ms, updated_by)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?7)
-             ON CONFLICT(project_id, title) DO UPDATE SET
-                kind = excluded.kind,
-                description = excluded.description,
-                body = excluded.body,
-                updated_ms = excluded.updated_ms,
-                updated_by = excluded.updated_by
-             RETURNING id, created_ms, created_by";
-        let (id, created_ms, created_by): (i64, i64, String) = conn.query_row(
-            sql,
-            params![project_id, title, kind, description, body, now, actor],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )?;
-        conn.execute(
-            "INSERT INTO memory_history
-                (memory_id, project_id, changed_ms, changed_by, change_kind,
-                 title_snapshot, kind_snapshot, description_snapshot, body_snapshot)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                id,
-                project_id,
-                now,
-                actor,
-                change_kind,
-                title,
-                kind,
-                description,
-                body
-            ],
-        )?;
-        Ok(MemoryDetail {
-            id,
-            project_id,
-            title: title.to_string(),
-            kind: kind.to_string(),
-            description: description.to_string(),
-            body: body.to_string(),
-            created_ms: created_ms as u64,
-            created_by,
-            updated_ms: now as u64,
-            updated_by: actor.to_string(),
-            history: Vec::new(),
-        })
+        tx.commit()?;
+        Ok(outcome)
+    }
+
+    /// 人的裁示。只改状态/修订,不记历史;驳回与过时顺带丢掉待审修订。
+    pub fn review(&self, project_id: i64, id: i64, action: ReviewAction) -> Result<MemoryDetail> {
+        const CLEAR_REVISION: &str = "rev_kind = NULL, rev_description = NULL, rev_body = NULL,
+            rev_by = NULL, rev_ms = NULL";
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let entry = entry_by_id(&tx, project_id, id)?;
+        let needs_revision = matches!(
+            action,
+            ReviewAction::AcceptRevision | ReviewAction::DiscardRevision
+        );
+        if needs_revision && entry.revision.is_none() {
+            anyhow::bail!("记忆没有待审修订: id={id}");
+        }
+        match action {
+            ReviewAction::Confirm => {
+                tx.execute(
+                    "UPDATE memories SET review_state = 'confirmed' WHERE id = ?1",
+                    [id],
+                )?;
+            }
+            ReviewAction::Reject | ReviewAction::MarkObsolete => {
+                let state = if action == ReviewAction::Reject {
+                    ReviewState::Rejected
+                } else {
+                    ReviewState::Obsolete
+                };
+                tx.execute(
+                    &format!(
+                        "UPDATE memories SET review_state = ?2, {CLEAR_REVISION} WHERE id = ?1"
+                    ),
+                    params![id, state_str(state)],
+                )?;
+            }
+            ReviewAction::AcceptRevision => {
+                tx.execute(
+                    &format!(
+                        "UPDATE memories SET kind = rev_kind, description = rev_description,
+                            body = rev_body, updated_by = rev_by, updated_ms = ?2,
+                            {CLEAR_REVISION}
+                         WHERE id = ?1"
+                    ),
+                    params![id, now_ms() as i64],
+                )?;
+            }
+            ReviewAction::DiscardRevision => {
+                tx.execute(
+                    &format!("UPDATE memories SET {CLEAR_REVISION} WHERE id = ?1"),
+                    [id],
+                )?;
+            }
+        }
+        let reviewed = detail(&tx, project_id, id)?;
+        tx.commit()?;
+        Ok(reviewed)
     }
 
     pub fn delete(&self, project_id: i64, id: i64, actor: &str) -> Result<()> {
-        let conn = self.conn.lock().expect("db lock");
-        let now = now_ms() as i64;
-        let row: Option<(String, String, String, String)> = conn
-            .query_row(
-                "SELECT title, kind, description, body FROM memories WHERE id = ?1 AND project_id = ?2",
-                params![id, project_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
-            )
-            .optional()?;
-        let Some((title, kind, description, body)) = row else {
-            return Err(id_not_found(id));
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let entry = entry_by_id(&tx, project_id, id)?;
+        let content = Content {
+            kind: &entry.kind,
+            description: &entry.description,
+            body: &entry.body,
         };
-        conn.execute(
-            "INSERT INTO memory_history
-                (memory_id, project_id, changed_ms, changed_by, change_kind,
-                 title_snapshot, kind_snapshot, description_snapshot, body_snapshot)
-             VALUES (?1, ?2, ?3, ?4, 'deleted', ?5, ?6, ?7, ?8)",
-            params![id, project_id, now, actor, title, kind, description, body],
-        )?;
-        conn.execute("DELETE FROM memories WHERE id = ?1", [id])?;
+        record_history(&tx, &entry, &content, now_ms() as i64, actor, "deleted")?;
+        tx.execute("DELETE FROM memories WHERE id = ?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -404,5 +793,290 @@ mod tests {
         let listed = store.list(1).unwrap();
         assert_eq!(listed[0].id, b.id, "最近更新的排最前");
         assert_eq!(listed[1].id, a.id);
+    }
+
+    /// 本次改动之前的建表语句(没有 review/来源/修订列),用来造存量库。
+    const OLD_SCHEMA: &str = "CREATE TABLE memories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            body TEXT NOT NULL,
+            created_ms INTEGER NOT NULL,
+            created_by TEXT NOT NULL,
+            updated_ms INTEGER NOT NULL,
+            updated_by TEXT NOT NULL
+         );
+         CREATE UNIQUE INDEX memories_project_title ON memories(project_id, title);
+         INSERT INTO memories VALUES (1, 1, '人写的', 'project', 'd', 'b', 1, 'user', 1, 'user');
+         INSERT INTO memories VALUES (2, 1, 'agent 写的', 'project', 'd', 'b', 1, 'claude', 1, 'claude');";
+
+    fn mirror<'a>(agent: &'a str, path: &'a str, title: &'a str, body: &'a str) -> MirrorWrite<'a> {
+        MirrorWrite {
+            project_id: 1,
+            agent,
+            source_path: path,
+            title,
+            kind: "project",
+            description: "d",
+            body,
+        }
+    }
+
+    fn write(store: &MemoryStore, body: &str, actor: &str) -> MemoryDetail {
+        store.write(1, "t", "project", "d", body, actor).unwrap()
+    }
+
+    fn info(store: &MemoryStore, id: i64) -> MemoryInfo {
+        store
+            .list(1)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == id)
+            .unwrap()
+    }
+
+    #[test]
+    fn migration_marks_user_rows_confirmed_and_agent_rows_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("old.db");
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch(OLD_SCHEMA)
+            .unwrap();
+
+        {
+            let store = MemoryStore::new(&db).unwrap();
+            let user = store.get(1, 1).unwrap();
+            assert_eq!(user.review_state, ReviewState::Confirmed);
+            assert_eq!(user.source, MemorySource::User);
+            let agent = store.get(1, 2).unwrap();
+            assert_eq!(agent.review_state, ReviewState::Pending);
+            assert_eq!(agent.source, MemorySource::Agent);
+            store.review(1, 1, ReviewAction::MarkObsolete).unwrap();
+            store.review(1, 2, ReviewAction::Confirm).unwrap();
+        }
+
+        let store = MemoryStore::new(&db).unwrap();
+        assert_eq!(store.get(1, 1).unwrap().review_state, ReviewState::Obsolete);
+        assert_eq!(
+            store.get(1, 2).unwrap().review_state,
+            ReviewState::Confirmed
+        );
+    }
+
+    #[test]
+    fn new_entries_get_state_and_source_from_the_writer() {
+        let (_dir, store) = store();
+        let u = store.write(1, "u", "project", "", "v", "user").unwrap();
+        assert_eq!(
+            (u.review_state, u.source),
+            (ReviewState::Confirmed, MemorySource::User)
+        );
+        let a = store.write(1, "a", "project", "", "v", "claude").unwrap();
+        assert_eq!(
+            (a.review_state, a.source),
+            (ReviewState::Pending, MemorySource::Agent)
+        );
+        store.mirror(mirror("claude", "/m.md", "m", "v")).unwrap();
+        let m = store
+            .list(1)
+            .unwrap()
+            .into_iter()
+            .find(|x| x.title == "m")
+            .unwrap();
+        assert_eq!(
+            (m.review_state, m.source, m.updated_by.as_str()),
+            (ReviewState::Pending, MemorySource::Mirror, "claude")
+        );
+    }
+
+    #[test]
+    fn agent_write_over_confirmed_keeps_body_and_stores_revision() {
+        let (_dir, store) = store();
+        let id = write(&store, "v1", "user").id;
+        for state in [ReviewState::Confirmed, ReviewState::Rule] {
+            if state == ReviewState::Rule {
+                store
+                    .conn
+                    .lock()
+                    .unwrap()
+                    .execute("UPDATE memories SET review_state = 'rule'", [])
+                    .unwrap();
+            }
+            let body = format!("new {state:?}");
+            let got = write(&store, &body, "claude");
+            assert_eq!(got.body, "v1");
+            assert_eq!(got.updated_by, "user");
+            assert_eq!(got.review_state, state);
+            let revision = got.revision.expect("应有待审修订");
+            assert_eq!(
+                (revision.body.as_str(), revision.by.as_str()),
+                (&*body, "claude")
+            );
+            assert_eq!(store.get(1, id).unwrap().body, "v1");
+            assert_eq!(store.get(1, id).unwrap().revision.unwrap().body, body);
+            assert!(info(&store, id).has_revision);
+            let history = store.history(1, id, 10).unwrap();
+            assert!(
+                history
+                    .iter()
+                    .any(|h| h.change_kind == "proposed" && h.body == body)
+            );
+        }
+        assert_eq!(info(&store, id).update_count, 2);
+    }
+
+    #[test]
+    fn identical_write_adds_no_history() {
+        let (_dir, store) = store();
+        let first = write(&store, "v1", "claude");
+        write(&store, "v1", "codebuddy");
+        write(&store, "v1", "user");
+        assert_eq!(store.history(1, first.id, 10).unwrap().len(), 1);
+        assert_eq!(info(&store, first.id).update_count, 0);
+        assert_eq!(store.get(1, first.id).unwrap().updated_by, "claude");
+
+        // 与现有修订相同也不写。
+        store.review(1, first.id, ReviewAction::Confirm).unwrap();
+        write(&store, "v2", "claude");
+        write(&store, "v2", "codebuddy");
+        write(&store, "v1", "codebuddy");
+        assert_eq!(store.history(1, first.id, 10).unwrap().len(), 2);
+        assert_eq!(
+            store.get(1, first.id).unwrap().revision.unwrap().by,
+            "claude"
+        );
+    }
+
+    #[test]
+    fn user_write_edits_in_place_and_clears_revision() {
+        let (_dir, store) = store();
+        let id = write(&store, "v1", "user").id;
+        write(&store, "v2", "claude");
+        // 人把修订内容原样写进去:正文要真的换掉。
+        let got = write(&store, "v2", "user");
+        assert_eq!(got.body, "v2");
+        assert_eq!(got.review_state, ReviewState::Confirmed);
+        assert_eq!(got.revision, None);
+        assert!(!info(&store, id).has_revision);
+    }
+
+    #[test]
+    fn changed_write_reopens_rejected_entry_unchanged_write_does_not() {
+        let (_dir, store) = store();
+        let id = write(&store, "v1", "claude").id;
+        for action in [ReviewAction::Reject, ReviewAction::MarkObsolete] {
+            let closed = store.review(1, id, action).unwrap();
+            let same = write(&store, &closed.body, "claude");
+            assert_eq!(same.review_state, closed.review_state);
+            let changed = write(&store, &format!("{}+", closed.body), "claude");
+            assert_eq!(changed.review_state, ReviewState::Pending);
+            assert_eq!(store.get(1, id).unwrap().body, changed.body);
+        }
+    }
+
+    #[test]
+    fn accept_revision_replaces_body_discard_drops_it() {
+        let (_dir, store) = store();
+        let id = write(&store, "v1", "user").id;
+        assert!(store.review(1, id, ReviewAction::AcceptRevision).is_err());
+        assert!(store.review(1, id, ReviewAction::DiscardRevision).is_err());
+
+        store
+            .write(1, "t", "feedback", "d2", "v2", "claude")
+            .unwrap();
+        let got = store.review(1, id, ReviewAction::AcceptRevision).unwrap();
+        assert_eq!(
+            (&*got.kind, &*got.description, &*got.body, &*got.updated_by),
+            ("feedback", "d2", "v2", "claude")
+        );
+        assert_eq!(got.review_state, ReviewState::Confirmed);
+        assert_eq!(got.revision, None);
+
+        write(&store, "v3", "claude");
+        let got = store.review(1, id, ReviewAction::DiscardRevision).unwrap();
+        assert_eq!(got.body, "v2");
+        assert_eq!(got.revision, None);
+    }
+
+    #[test]
+    fn reject_and_obsolete_drop_the_revision_and_review_is_project_scoped() {
+        let (_dir, store) = store();
+        let id = write(&store, "v1", "user").id;
+        write(&store, "v2", "claude");
+        assert!(store.review(2, id, ReviewAction::Reject).is_err());
+        let got = store.review(1, id, ReviewAction::MarkObsolete).unwrap();
+        assert_eq!(got.revision, None);
+    }
+
+    #[test]
+    fn mirror_is_keyed_by_source_path_and_never_merges_by_title() {
+        let (_dir, store) = store();
+        let own = write(&store, "原文", "codebuddy");
+        let created = store.mirror(mirror("claude", "/a.md", "t", "a")).unwrap();
+        assert_eq!(created, MirrorOutcome::Created);
+        store.mirror(mirror("claude", "/b.md", "t", "b")).unwrap();
+        store.mirror(mirror("claude", "/c.md", "t", "c")).unwrap();
+        let mut titles: Vec<_> = store
+            .list(1)
+            .unwrap()
+            .into_iter()
+            .map(|m| m.title)
+            .collect();
+        titles.sort();
+        // 第一次撞名用不带序号的后缀,之后从 2 递增。
+        assert_eq!(titles, ["t", "t (claude 2)", "t (claude 3)", "t (claude)"]);
+        assert_eq!(store.get(1, own.id).unwrap().body, "原文");
+
+        // 同路径:按路径找,改名不新建。
+        let same = store.mirror(mirror("claude", "/a.md", "x", "a")).unwrap();
+        assert_eq!(same, MirrorOutcome::Unchanged);
+        let updated = store.mirror(mirror("claude", "/a.md", "t", "a2")).unwrap();
+        assert_eq!(updated, MirrorOutcome::Updated);
+        assert_eq!(store.list(1).unwrap().len(), 4);
+
+        let id = store
+            .list(1)
+            .unwrap()
+            .into_iter()
+            .find(|m| m.title == "t (claude)")
+            .unwrap()
+            .id;
+        assert_eq!(store.get(1, id).unwrap().body, "a2");
+        store.review(1, id, ReviewAction::Confirm).unwrap();
+        let proposed = store.mirror(mirror("claude", "/a.md", "t", "a3")).unwrap();
+        assert_eq!(proposed, MirrorOutcome::Proposed);
+        let again = store.mirror(mirror("claude", "/a.md", "t", "a3")).unwrap();
+        assert_eq!(again, MirrorOutcome::Unchanged);
+        assert_eq!(store.get(1, id).unwrap().body, "a2");
+    }
+
+    #[test]
+    fn agent_write_by_title_takes_over_a_mirrored_entry() {
+        let (_dir, store) = store();
+        store.mirror(mirror("claude", "/a.md", "t", "a")).unwrap();
+        let got = write(&store, "b", "codebuddy");
+        assert_eq!(got.source, MemorySource::Agent);
+        assert_eq!(store.get(1, got.id).unwrap().source, MemorySource::Agent);
+    }
+
+    #[test]
+    fn hidden_states_are_not_visible_to_agents() {
+        use MemorySource::{Agent, Mirror, User};
+        use ReviewState::{Confirmed, Obsolete, Pending, Rejected, Rule};
+        for source in [Agent, Mirror, User] {
+            assert!(!dozer_model::visible_to_agents(Rejected, source));
+            assert!(!dozer_model::visible_to_agents(Obsolete, source));
+            assert!(dozer_model::visible_to_agents(Confirmed, source));
+            assert!(dozer_model::visible_to_agents(Rule, source));
+        }
+        assert!(!dozer_model::visible_to_agents(Pending, Mirror));
+        assert!(dozer_model::visible_to_agents(Pending, Agent));
+
+        let (_dir, store) = store();
+        store.mirror(mirror("claude", "/a.md", "m", "a")).unwrap();
+        assert!(!store.list(1).unwrap()[0].visible_to_agents());
     }
 }

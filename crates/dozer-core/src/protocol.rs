@@ -8,13 +8,13 @@ pub use dozer_model::{
     FileEditHistoryInfo, GroupAuthor, GroupCancelScope, GroupInfo, GroupMemberInfo,
     GroupMessageInfo, GroupMessageStatus, Locale, LocalePreference, LocaleSnapshot,
     LocaleWriteOutcome, LocateMatch, LocateReport, MemoryDetail, MemoryHistoryEntry, MemoryInfo,
-    MutationOutcome, PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
-    PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
-    PreviewTabularContext, ProjectInfo, RuntimeCapabilities, SessionInfo, SessionSummaryPayload,
-    StreamMode, SummaryBatchInfo, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus,
-    SummaryProviderInfo, SummaryStatus, SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus,
-    TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, ToolCallInfo, TurnRecord,
-    UsagePayload,
+    MemoryRevision, MemorySource, MutationOutcome, PREVIEW_COMMAND_TIMEOUT_MS,
+    PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand, PreviewCommandAction, PreviewCommandOutcome,
+    PreviewCommandTarget, PreviewContext, PreviewTabularContext, ProjectInfo, ReviewAction,
+    ReviewState, RuntimeCapabilities, SessionInfo, SessionSummaryPayload, StreamMode,
+    SummaryBatchInfo, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus, SummaryProviderInfo,
+    SummaryStatus, SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus, TerminalEvent,
+    TerminalState, TodoInfo, TodoStoredStatus, ToolCallInfo, TurnRecord, UsagePayload,
 };
 
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
@@ -2478,6 +2478,10 @@ mod tests {
             description: "desc".into(),
             updated_ms: 1_700_000_000_000,
             updated_by: "claude".into(),
+            review_state: ReviewState::Confirmed,
+            source: MemorySource::Mirror,
+            has_revision: true,
+            update_count: 3,
         };
         let list_reply = Reply::Memories {
             memories: vec![info],
@@ -2507,6 +2511,15 @@ mod tests {
                 description: "desc".into(),
                 body: "正文".into(),
             }],
+            review_state: ReviewState::Rule,
+            source: MemorySource::User,
+            revision: Some(MemoryRevision {
+                kind: "project".into(),
+                description: "desc".into(),
+                body: "新正文".into(),
+                by: "claude".into(),
+                ms: 1_700_000_002_000,
+            }),
         };
         let detail_reply = Reply::MemoryDetail { detail };
         let line = encode_line(&detail_reply);

@@ -7,6 +7,6 @@ mod memory;
 mod projects;
 mod service;
 
-pub use memory::MemoryStore;
+pub use memory::{MemoryStore, MirrorOutcome, MirrorWrite};
 pub use projects::ProjectStore;
 pub use service::{LocalMemoryService, LocalProjectService};

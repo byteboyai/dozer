@@ -821,6 +821,9 @@ fn sample_memory_detail() -> dozer_model::MemoryDetail {
         updated_ms: 0,
         updated_by: "user".into(),
         history: Vec::new(),
+        review_state: Default::default(),
+        source: Default::default(),
+        revision: None,
     }
 }
 
@@ -897,6 +900,10 @@ fn memory_info(id: i64, title: &str) -> dozer_model::MemoryInfo {
         description: String::new(),
         updated_ms: 0,
         updated_by: "user".into(),
+        review_state: Default::default(),
+        source: Default::default(),
+        has_revision: false,
+        update_count: 0,
     }
 }
 

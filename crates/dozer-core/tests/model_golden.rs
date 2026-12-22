@@ -342,8 +342,13 @@ fn project_group() {
             description: "d".into(),
             updated_ms: 3,
             updated_by: "claude".into(),
+            review_state: ReviewState::Confirmed,
+            source: MemorySource::Mirror,
+            has_revision: true,
+            update_count: 5,
         },
-        json!({"id":1,"project_id":2,"title":"t","kind":"note","description":"d","updated_ms":3,"updated_by":"claude"}),
+        json!({"id":1,"project_id":2,"title":"t","kind":"note","description":"d","updated_ms":3,"updated_by":"claude",
+               "review_state":"confirmed","source":"mirror","has_revision":true,"update_count":5}),
     );
     let h = MemoryHistoryEntry {
         id: 9,
@@ -374,12 +379,45 @@ fn project_group() {
             updated_ms: 4,
             updated_by: "b".into(),
             history: vec![h],
+            review_state: ReviewState::Pending,
+            source: MemorySource::Agent,
+            revision: Some(MemoryRevision {
+                kind: "note".into(),
+                description: "d".into(),
+                body: "b2".into(),
+                by: "c".into(),
+                ms: 6,
+            }),
         },
         json!({"id":1,"project_id":2,"title":"t","kind":"note","description":"d","body":"b",
                "created_ms":3,"created_by":"a","updated_ms":4,"updated_by":"b",
                "history":[{"id":9,"memory_id":1,"changed_ms":5,"changed_by":"me","change_kind":"edit",
-                           "title":"t","kind":"note","description":"d","body":"b"}]}),
+                           "title":"t","kind":"note","description":"d","body":"b"}],
+               "review_state":"pending","source":"agent",
+               "revision":{"kind":"note","description":"d","body":"b2","by":"c","ms":6}}),
     );
+}
+
+#[test]
+fn memory_frames_without_review_fields_still_decode() {
+    let info: MemoryInfo = serde_json::from_value(json!({
+        "id":1,"project_id":2,"title":"t","kind":"note","description":"d",
+        "updated_ms":3,"updated_by":"claude"
+    }))
+    .unwrap();
+    assert_eq!(info.review_state, ReviewState::Pending);
+    assert_eq!(info.source, MemorySource::Agent);
+    assert!(!info.has_revision);
+    assert_eq!(info.update_count, 0);
+    let detail: MemoryDetail = serde_json::from_value(json!({
+        "id":1,"project_id":2,"title":"t","kind":"note","description":"d","body":"b",
+        "created_ms":3,"created_by":"a","updated_ms":4,"updated_by":"b","history":[]
+    }))
+    .unwrap();
+    assert_eq!(detail.review_state, ReviewState::Pending);
+    assert_eq!(detail.revision, None);
+    golden(ReviewAction::MarkObsolete, json!("mark_obsolete"));
+    golden(ReviewAction::AcceptRevision, json!("accept_revision"));
 }
 
 #[test]
