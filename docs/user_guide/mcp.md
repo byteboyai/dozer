@@ -125,7 +125,7 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 |---|---|---|---|---|---|
 | `helper` | L1:文件工具 `locate_in_file`、`apply_precise_edit` + Git Log 读取 `git_log_list`、`git_log_files`(全部进程内) | 任何 agent,包括完全不用 Dozer 的场景 | 只要工作目录 | 不受影响(根本不连 dozerd) | 不写 Dozer 数据,无来源可标 |
 | `daemon` | L1 + L2:文件工具 + 待办 4 个 + 记忆 3 个(+ 有会话时的 `submit_session_summary`) | 没有在 Dozer 里拉起、但想操作 Dozer 的外部 agent | 工作目录 + `dozerd`(Dozer 可以不开界面) | `tools/list` 正常;调用 L2 工具时报 `dozerd 未运行`,不会自动拉起 | 记忆的 `created_by`/`updated_by` 记 `external` |
-| `full` | 全部 44 个(L1 + L2 + L3 预览/浏览器/Git Log) | Dozer 内集成的 agent | `DOZER_SESSION_ID` + `dozerd` + GUI 里的面板 | L2 工具可用、L3 工具报错 | 与今天一致(会话的 agent 标签) |
+| `full` | 全部 55 个(L1 + L2 + L3 预览/浏览器/Git Log/SSH) | Dozer 内集成的 agent | `DOZER_SESSION_ID` + `dozerd` + GUI 里的面板 | L2 工具可用、L3 工具报错 | 与今天一致(会话的 agent 标签) |
 
 ## daemon 模式:给没有集成进 Dozer 的 agent 操作待办与记忆
 
@@ -193,11 +193,22 @@ Todo 的权威存储是 `dozerd` 的 SQLite(2026-09 已从早期的 `.dozer/todo
 
 不带 `--profile`(或显式 `--profile full`)就是原来的行为,仍然要求 `DOZER_SESSION_ID`。
 
+## SSH 面板:让 agent 使用你配置的主机
+
+SSH 面板有 8 个工具(只在 `full` profile 里,需要 Dozer 界面开着)。agent 只说"在哪台主机上做什么",**看不到**密码、私钥口令和私钥内容——这些始终留在 Dozer。除 `ssh_list_hosts` 外,**每次调用都会弹出确认框**,等你批准;怎么使用见 [面板参考 · SSH · 让 agent 使用主机](panels.md#让-agent-使用主机)。
+
+- **`ssh_list_hosts`**——只读,不需要审批,不连接任何主机。列出当前项目的主机(id、名称、地址、端口、用户名、认证方式、是否设为自动执行)。
+- **`ssh_exec(host, command, timeout_secs?)`**——在主机上执行一条命令,返回退出码、stdout、stderr。无终端、stdin 立即结束(会等待输入的命令会失败而不是挂住);默认 60 秒超时,上限 600 秒;每路输出最多 64 KiB,超出时保留开头 16 KiB 与结尾、中间标注省略的字节数。
+- **`ssh_sftp_list` / `ssh_sftp_read` / `ssh_sftp_write` / `ssh_sftp_remove`**——列目录(最多 2000 条)、读 UTF-8 文本(默认 256 KiB、最多 1 MiB)、写文本(最多 1 MiB,默认不覆盖已有文件)、删除一个文件或空目录(不递归)。
+- **`ssh_sftp_upload` / `ssh_sftp_download`**——在项目目录内的一个本地文件和远端之间传单个文件(最多 64 MiB),内容不经过 agent 上下文;**从不覆盖**已有的目标。
+
+`host` 参数可以是主机 id 或精确的名称。GUI 没开时这些工具返回 `provider_unavailable`。
+
 ## 没有对应 MCP 工具的面板
 
-Database、SSH、Usage 目前都没有专属 MCP 工具(Files 与 Git Log 面板已经有工具,见上面各节,不再算在这里)。原因不完全一样:
+Database、Usage 目前都没有专属 MCP 工具(Files、Git Log、SSH 面板已经有工具,见上面各节,不再算在这里)。原因不完全一样:
 
-- **Database / SSH**:面板里保存的是连接凭证(密码/私钥,存在钥匙串或加密配置里)。要把"查询这个已保存连接"开放给 agent,等于把凭证访问权也间接给了 agent,目前没有做,也还没有想清楚权限模型(比如按连接单独授权、还是整块面板级开关)。
+- **Database**:面板里保存的是连接凭证(密码,存在钥匙串或加密配置里)。要把"查询这个已保存连接"开放给 agent,等于把凭证访问权也间接给了 agent,目前没有做,也还没有想清楚权限模型。SSH 的做法(凭证留在 Dozer、每次操作经你批准)可以参考,但还没有为 Database 设计。
 - **Usage**:纯粹是还没做,不涉及凭证或"agent 自己就能做"这类边界问题。
 
 ## 下一步可以达到的能力(探索方向,不是承诺)
@@ -206,7 +217,7 @@ Database、SSH、Usage 目前都没有专属 MCP 工具(Files 与 Git Log 面板
 
 - **Usage 面板自查用量**:agent 查自己当前会话/项目的 token 用量,用来自我判断要不要收敛输出长度。只读,不涉及凭证。
 - **Todo 面板补齐删除/分类/到期日期**:`reorder`/`set_category`/`set_plan_date`/`assign_agent` 这些能力在 `dozerd` 的 `TodoStore` 里已经存在,只是还没接出对应的 MCP 工具;删除是否要开放给 agent 需要单独决定(参考共享记忆"删除只能人工做"的既有先例)。
-- **Database/SSH 面板的只读能力**(比如"列出已保存连接名"而不涉及凭证):比直接暴露查询能力风险低很多,但目前也还没有设计。
+- **Database 面板的只读能力**(比如"列出已保存连接名"而不涉及凭证):比直接暴露查询能力风险低很多,但目前也还没有设计。
 - **Files 面板 Phase 2-4**:上面"Files 面板(设计已定,尚未实现)"一节只是 Agent-native 文件编辑器的 Phase 1(纯文本、精确修改)。Phase 2(右键"发送到上下文")、Phase 3(agent 上下文列表 + 修改历史弹窗 UI)、Phase 4(表格/图片定位)都已经在 spec 里拆出来了,但都还没单独 brainstorm 出各自的设计,不算"探索方向"这种未定案的东西,是已经排好队、只是还没写的后续阶段。
 
 ## 运行前提

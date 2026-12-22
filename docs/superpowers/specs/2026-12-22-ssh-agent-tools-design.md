@@ -101,6 +101,7 @@ SFTP,但它完全在 GUI 进程里:`russh` 连接由 `dozer-app` 持有,dozerd �
 - **`ssh_sftp_read`**:默认 `max_bytes` 约 256 KiB;可用 `offset` 续读。
 - **`ssh_sftp_upload/download`** 的 `local_path` 必须落在**该项目的根目录内**(解析符号链接后
   比较),否则 `invalid_params`;理由:agent 本来就能读写项目内文件,这样不扩大它能碰的本地范围。
+  **实现补充(2026-12-22)**:只传单个普通文件(目录与链接数大于 1 的硬链接文件在审批前就以 `invalid_params` 拒绝),上传与下载**从不覆盖**已存在的目标,单次最大 64 MiB、最长 300 秒;批准绑定到解析后的本地路径(上传源另绑 (dev,inode)),批准后被替换则失败。
 - **交付分两批**:第一批 `ssh_list_hosts` + `ssh_exec` + `ssh_sftp_list/read/write`;
   第二批 `ssh_sftp_remove`、`upload`、`download`。第二批可以单独延后而不影响第一批价值。
 
@@ -115,7 +116,7 @@ SFTP,但它完全在 GUI 进程里:`russh` 连接由 `dozer-app` 持有,dozerd �
   - `ssh_sftp_*`:标题"在 {主机名} 上{列目录/读取/写入/删除}";字段含路径;
     `write` 另显示将写入的字节数与 `overwrite`;**不做预先 stat**(审批前不连接主机)。
   - upload/download:显示本地路径与远端路径。
-- `RememberOffer`:"批准并对这台主机不再询问"→ 发 `Message::SshHostAgentAutoApprove(host_id)`,
+- `RememberOffer`:"批准并对这台主机不再询问"→ 发 `Message::AgentAutoApprove { project_id, host_id, fingerprint }`(实现中的名字,带项目与指纹),
   SSH 模块把该主机的自动放行信任写进**信任库**(见下「数据」),**不写进项目目录**。
 - 主机表单里加一个开关"允许 agent 自动执行"(默认关),并写一句风险说明文案;
   主机卡片上有该开关时给一个小标记,让用户一眼看出哪些主机对 agent 免确认。
@@ -146,7 +147,7 @@ SFTP,但它完全在 GUI 进程里:`russh` 连接由 `dozer-app` 持有,dozerd �
 - `GuiExec.timeout_ms` 必须覆盖"审批等待(5 分钟)+ 命令上限(600 秒)+ 余量",
   约 16–17 分钟,定义成具名常量。`mutating: true`(已下发而 GUI 失联时记为
   `unknown_after_dispatch`,绝不重放——重放一条 `rm` 是事故)。
-- `cancellable: true`:agent 取消时关闭对应 channel 与确认框。
+- `cancellable: true`:agent 取消时关闭确认框,并阻止尚未开始的命令。**实现与此不同(2026-12-22 更正)**:已经开始执行的命令不会被中途取消(关闭无 PTY 的 exec channel 不能可靠停掉远端进程,且用户已批准过这条命令),会跑到结束或 `timeout_secs`。
 
 ### 5.5 代码位置
 
