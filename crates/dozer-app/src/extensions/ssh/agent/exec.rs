@@ -8,7 +8,7 @@ use dozer_panel_ssh::{
 use russh::ChannelMsg;
 use serde::Serialize;
 
-use crate::extensions::ssh::SshError;
+use super::dispatch::JobError;
 
 /// `exec` 超时秒数:缺省 60,限制在 1..=600。
 pub(crate) fn clamp_timeout_secs(requested: Option<u32>) -> u32 {
@@ -118,22 +118,24 @@ pub(crate) struct ExecOutcome {
 ///
 /// `timeout_secs` 覆盖开 channel 到命令结束的全过程;到期只关闭 channel(连接留给
 /// 调用方),返回已收到的输出与 `timed_out: true`。服务端拒绝执行、或连接在命令结束前
-/// 断开时返回 `Err`,不伪装成正常结束。
+/// 断开时返回 `Err`,不伪装成正常结束;命令可能已经发出时是 [`JobError::AfterExec`]。
 pub(crate) async fn run_exec<H: russh::client::Handler>(
     handle: &russh::client::Handle<H>,
     command: &str,
     timeout_secs: u32,
-) -> Result<ExecOutcome, SshError> {
+) -> Result<ExecOutcome, JobError> {
     let start = Instant::now();
     let mut stdout = StreamBuffer::default();
     let mut stderr = StreamBuffer::default();
     let mut exit_code = None;
     let mut signal = None;
+    let mut sent = false;
     // 放在计时块外面,超时后才能关闭它。
     let mut opened = None;
 
     let run = async {
         let channel = opened.insert(handle.channel_open_session().await?);
+        sent = true;
         channel.exec(true, command).await?;
         channel.eof().await?;
         loop {
@@ -167,7 +169,13 @@ pub(crate) async fn run_exec<H: russh::client::Handler>(
         let _ = tokio::time::timeout(Duration::from_secs(1), channel.close()).await;
     }
     if let Ok(result) = finished {
-        result?;
+        result.map_err(|error| {
+            if sent {
+                JobError::AfterExec(error.into())
+            } else {
+                JobError::Ssh(error.into())
+            }
+        })?;
     }
 
     let (stdout, stderr) = (stdout.finish(), stderr.finish());
@@ -185,6 +193,7 @@ pub(crate) async fn run_exec<H: russh::client::Handler>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extensions::ssh::SshError;
     use crate::extensions::ssh::test_server::start_and_connect;
 
     #[test]
@@ -366,7 +375,10 @@ mod tests {
         for command in ["refuse", "drop"] {
             let (_port, handle) = start_and_connect().await;
             let res = run_exec(&handle, command, 5).await;
-            assert!(matches!(res, Err(SshError::Russh(_))), "{command}: {res:?}");
+            assert!(
+                matches!(res, Err(JobError::AfterExec(SshError::Russh(_)))),
+                "{command}: {res:?}"
+            );
         }
     }
 

@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::ops::ControlFlow;
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
@@ -31,7 +32,10 @@ pub(crate) enum JobError {
     ConnectTimeout,
     /// 私钥文件已不是载入主机时解析到的那个;没有发起连接。
     HostChanged,
+    /// 连接、认证或打开 channel 失败;命令没有发出。
     Ssh(SshError),
+    /// 执行请求发出之后才失败;命令可能已在主机上执行。
+    AfterExec(SshError),
     /// 执行途中 panic(多半来自 SSH/SFTP 库)。
     Panicked,
     /// 已连上但文件操作没成功;文案直接给 agent。
@@ -167,8 +171,9 @@ pub(crate) fn prepare_job(
 ///
 /// 不能执行一个已无人等待的请求,而两处等待都可能很久:排队(以及 agent 取消后审批框
 /// 最多 2 秒才撤掉)之后核对一次,免得为作废的请求弹钥匙串授权框;授权框本身又可能
-/// 停留几分钟,所以拿到口令后、握手前再核对一次。任一次查询结果不是 `Running`(含
-/// 查询失败)就返回 `None`:不执行,也没有结果可报。
+/// 停留几分钟,所以拿到口令后、握手前再核对一次。任一次查询结果不是 `Running` 就返回
+/// `None`:不执行,也没有结果可报。查询本身失败时同样不执行,但 agent 可能还在等,
+/// 所以报一条失败。
 pub(crate) async fn run_job<Q, QF, QE, P, R, RF>(
     job: Job,
     limiter: &HostLimiter,
@@ -184,14 +189,13 @@ where
     RF: Future<Output = Result<serde_json::Value, JobError>>,
 {
     let _slot = limiter.acquire(&job.host.id).await;
-    if !is_running(query().await) {
-        return None;
+    if let ControlFlow::Break(result) = check_liveness(&job.request_id, query().await) {
+        return result;
     }
     // 读钥匙串可能弹系统授权框并阻塞,不能占住异步线程。
     let password = tokio::task::spawn_blocking(password).await.ok().flatten();
-    if !is_running(query().await) {
-        drop(password);
-        return None;
+    if let ControlFlow::Break(result) = check_liveness(&job.request_id, query().await) {
+        return result;
     }
     let Job {
         request_id,
@@ -208,8 +212,20 @@ where
     Some(job_result(&request_id, outcome))
 }
 
-fn is_running<E>(answer: Result<CapabilityResult, E>) -> bool {
-    matches!(answer, Ok(answer) if answer.status == CapabilityStatus::Running)
+/// 请求还有人等就继续;`Break` 里是 [`run_job`] 该返回的值。
+fn check_liveness<E>(
+    request_id: &str,
+    answer: Result<CapabilityResult, E>,
+) -> ControlFlow<Option<CapabilityResult>> {
+    match answer {
+        Ok(answer) if answer.status == CapabilityStatus::Running => ControlFlow::Continue(()),
+        Ok(_) => ControlFlow::Break(None),
+        Err(_) => ControlFlow::Break(Some(CapabilityResult::failed(
+            request_id,
+            CapabilityErrorClass::Internal,
+            "无法确认请求状态,这次操作没有执行",
+        ))),
+    }
 }
 
 /// 执行结局 → 回给 agent 的结果。
@@ -236,12 +252,14 @@ pub(in crate::extensions::ssh) fn job_result(
                 SshError::AuthFailed => {
                     "认证失败:请让用户在 Dozer 的 SSH 面板里检查这台主机的密码或私钥".to_string()
                 }
-                other => {
-                    format!("SSH 连接或执行出错({other});命令若已发出,可能已在主机上执行")
-                }
+                other => format!("SSH 连接出错({other}),这次操作没有执行"),
             });
             (CapabilityErrorClass::Internal, message)
         }
+        Err(JobError::AfterExec(error)) => (
+            CapabilityErrorClass::Internal,
+            format!("SSH 执行出错({error});命令若已发出,可能已在主机上执行"),
+        ),
     };
     CapabilityResult::failed(request_id, class, message)
 }
@@ -524,7 +542,6 @@ mod tests {
                 CapabilityErrorClass::InvalidParams,
                 "unknown capability request id",
             )),
-            Err("daemon 断开".to_string()),
         ];
         for gone in answers {
             let ran = Cell::new(false);
@@ -542,6 +559,91 @@ mod tests {
             assert!(result.is_none());
             assert!(!ran.get(), "a dead request must not execute");
         }
+    }
+
+    /// 查询失败不等于请求已结束:agent 可能还在等,必须告诉它没有执行。
+    #[tokio::test]
+    async fn a_failed_liveness_query_reports_not_executed_once() {
+        for failing_query in [1, 2] {
+            let limiter = HostLimiter::default();
+            let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
+            let queries = Cell::new(0);
+            let result = run_job(
+                job(None),
+                &limiter,
+                async || {
+                    queries.set(queries.get() + 1);
+                    if queries.get() == failing_query {
+                        Err("daemon 断开 /secret/socket".to_string())
+                    } else {
+                        answer(CapabilityStatus::Running)
+                    }
+                },
+                move || {
+                    assert_eq!(failing_query, 2, "the keychain must not be read");
+                    Some("s3cret".to_string())
+                },
+                async |_, _, _| panic!("an unconfirmed request must not run"),
+            )
+            .await
+            .expect("one result");
+            assert_eq!(queries.get(), failing_query);
+            assert_eq!(result.request_id, "req-web");
+            let error = result.error.expect("a failure");
+            assert_eq!(error.class, CapabilityErrorClass::Internal);
+            assert_eq!(error.message, "无法确认请求状态,这次操作没有执行");
+            assert!(acquires_soon(&limiter, "a1").await.is_some());
+        }
+    }
+
+    /// 只有命令可能已经发出时才提醒「可能已执行」。
+    #[tokio::test]
+    async fn only_failures_after_the_exec_request_say_the_command_may_have_run() {
+        const SUFFIX: &str = "可能已在主机上执行";
+        let message = |error| job_result("r", Err(error)).error.expect("error").message;
+        let exec = |command: &str| Action::Exec {
+            command: command.into(),
+            timeout_secs: 5,
+        };
+
+        // 刚释放的端口:连接被拒绝。
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let closed = SshHost {
+            host: "127.0.0.1".into(),
+            port,
+            ..host("a1", "web")
+        };
+        let refused = connect_and_run(closed, None, exec("echo hi"), Duration::from_secs(5))
+            .await
+            .expect_err("nobody is listening");
+        assert!(matches!(refused, JobError::Ssh(_)), "{refused:?}");
+        let before = [
+            refused,
+            JobError::ConnectTimeout,
+            JobError::Ssh(SshError::AuthFailed),
+            JobError::Ssh(SshError::UnknownHostKey {
+                fingerprint: "SHA256:abc".into(),
+                key_bytes: vec![1],
+            }),
+            JobError::Ssh(SshError::KeyChanged {
+                fingerprint: "SHA256:def".into(),
+            }),
+        ];
+        for error in before {
+            let message = message(error);
+            assert!(!message.contains(SUFFIX), "{message}");
+        }
+
+        let (_port, handle) = start_with(Quirks::default()).await;
+        let lost = run_action(&handle, exec("drop")).await;
+        let lost = message(lost.expect_err("the connection drops mid-command"));
+        assert!(lost.contains(SUFFIX), "{lost}");
+        // 连接已断,连 channel 都打不开:这一条没有发出。
+        let unsent = run_action(&handle, exec("echo hi")).await;
+        let unsent = message(unsent.expect_err("the connection is gone"));
+        assert!(!unsent.contains(SUFFIX), "{unsent}");
     }
 
     /// 系统授权框可能停留几分钟,期间 agent 已取消:用户再点允许也不能执行。

@@ -203,10 +203,7 @@ pub(super) async fn run_action<H: Handler>(
         Action::Exec {
             command,
             timeout_secs,
-        } => run_exec(handle, &command, timeout_secs)
-            .await
-            .map(to_value)
-            .map_err(JobError::Ssh),
+        } => run_exec(handle, &command, timeout_secs).await.map(to_value),
         Action::List { path } => {
             let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
             sftp_result(list_dir(&sftp, &path).await)
