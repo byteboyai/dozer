@@ -339,23 +339,21 @@ mod backend {
         _worker: Option<tracing_appender::non_blocking::WorkerGuard>,
     }
 
-    /// 日志过滤器的最后一步:无论 `RUST_LOG` 怎么设,都把会带出口令/命令的
-    /// 目标封顶在 `info`。`russh` 在 trace 级别会把发出的原始数据包(含口令、
-    /// 命令)写进日志,而日志会落盘。同样保护 SSH 面板对 russh 的既有使用。
-    /// 局限:`RUST_LOG=russh::client=trace` 这种更具体的指令仍比这里的前缀
-    /// 指令优先。
-    pub fn clamp_secret_bearing_targets(
-        filter: tracing_subscriber::EnvFilter,
-    ) -> tracing_subscriber::EnvFilter {
-        ["russh", "russh_sftp", "russh_keys"]
-            .into_iter()
-            .fold(filter, |filter, target| {
-                filter.add_directive(
-                    format!("{target}=info")
-                        .parse()
-                        .expect("固定的过滤指令一定合法"),
-                )
-            })
+    /// `russh` 系目标(`russh`/`russh_sftp`/`russh_keys`)只允许 INFO 及更重要的
+    /// 级别。`russh` 在 TRACE 会把发出的每个原始数据包(含命令、终端输入)写进
+    /// 日志,在 DEBUG 还会把刚写好的认证请求(口令密码认证时就是口令字节)
+    /// 整个打出来,而日志会落盘 14 天。同样保护 SSH 面板对 russh 的既有使用。
+    pub fn secret_bearing_event_allowed(target: &str, level: &tracing::Level) -> bool {
+        !target.starts_with("russh") || *level <= tracing::Level::INFO
+    }
+
+    /// 硬性守卫:不看 `RUST_LOG` 指令的具体程度(`russh::client=debug` 也挡得住),
+    /// 作为全局 layer 挂在 registry 上,对所有输出 layer(文件、控制台)生效。
+    /// 也不会提高任何详细程度:`RUST_LOG=off` 时 russh 的 INFO 依旧不出现。
+    pub fn secret_guard<S: tracing::Subscriber>() -> impl tracing_subscriber::Layer<S> {
+        tracing_subscriber::filter::filter_fn(|meta| {
+            secret_bearing_event_allowed(meta.target(), meta.level())
+        })
     }
 
     /// `Daemon` 沿用 dozerd 现状输出到 stdout,`App` 输出到 stderr。
@@ -379,9 +377,8 @@ mod backend {
             matches!(component, Component::App | Component::Daemon),
             "log::init 只用于 App/Daemon;Hook/Mcp 用 plain_write"
         );
-        let filter = clamp_secret_bearing_targets(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
-        );
+        let filter =
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
         let dir_ok = std::fs::create_dir_all(dir).is_ok();
         if dir_ok {
             prune_old_logs(dir, SystemTime::now(), RETENTION_DAYS);
@@ -404,6 +401,7 @@ mod backend {
         let stderr_layer = (console == Console::Stderr)
             .then(|| tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
         let _ = tracing_subscriber::registry()
+            .with(secret_guard())
             .with(filter)
             .with(stdout_layer)
             .with(stderr_layer)
@@ -467,28 +465,58 @@ mod backend_tests {
         String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
     }
 
-    #[cfg(feature = "logging")]
-    #[test]
-    fn russh_trace_is_never_enabled_even_with_rust_log_trace() {
+    /// Same composition as `init_at`: the guard sits on the registry in front of
+    /// the env filter and the output layer.
+    fn capture_guarded(directives: &str) -> String {
+        use tracing_subscriber::layer::SubscriberExt;
         let buf = Buf::default();
-        let sub = tracing_subscriber::fmt()
-            .with_writer(buf.clone())
-            .with_ansi(false)
-            .with_env_filter(super::backend::clamp_secret_bearing_targets(
-                tracing_subscriber::EnvFilter::new("trace"),
-            ))
-            .finish();
+        let sub = tracing_subscriber::registry()
+            .with(super::backend::secret_guard())
+            .with(tracing_subscriber::EnvFilter::new(directives))
+            .with(
+                tracing_subscriber::fmt::layer()
+                    .with_writer(buf.clone())
+                    .with_ansi(false),
+            );
         tracing::subscriber::with_default(sub, || {
-            tracing::trace!(target: "russh::client", "secret-packet");
+            tracing::trace!(target: "russh::client", "secret-trace");
+            tracing::debug!(target: "russh::client::encrypted", "secret-debug");
             tracing::trace!(target: "russh_sftp::client", "secret-sftp");
+            tracing::trace!(target: "russh_keys::agent", "secret-keys");
             tracing::info!(target: "russh::client", "russh-info");
+            tracing::warn!(target: "russh::client", "russh-warn");
             tracing::trace!(target: "dozer::module::x", "dozer-trace");
         });
-        let out = String::from_utf8(buf.0.lock().unwrap().clone()).unwrap();
-        assert!(!out.contains("secret-packet"), "{out}");
-        assert!(!out.contains("secret-sftp"), "{out}");
+        String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
+    }
+
+    #[test]
+    fn russh_trace_is_never_enabled_even_with_rust_log_trace() {
+        let out = capture_guarded("trace");
+        assert!(!out.contains("secret-"), "{out}");
         assert!(out.contains("russh-info"), "{out}");
+        assert!(out.contains("russh-warn"), "{out}");
         assert!(out.contains("dozer-trace"), "{out}");
+    }
+
+    #[test]
+    fn russh_debug_and_trace_are_blocked_even_with_a_specific_directive() {
+        for directives in [
+            "russh::session=trace",
+            "trace,russh::session=trace",
+            "russh::client=debug",
+            "russh=trace,russh_sftp=trace,russh_keys=trace,russh::client::encrypted=trace",
+        ] {
+            let out = capture_guarded(directives);
+            assert!(!out.contains("secret-"), "{directives}: {out}");
+        }
+        // The guard only removes events; it never raises verbosity.
+        let out = capture_guarded("off");
+        assert!(!out.contains("russh-info"), "{out}");
+        assert!(!out.contains("dozer-trace"), "{out}");
+        let out = capture_guarded("russh=warn");
+        assert!(!out.contains("russh-info"), "{out}");
+        assert!(out.contains("russh-warn"), "{out}");
     }
 
     #[test]
