@@ -35,6 +35,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::GetTodoExecution { .. }
             | Request::GetTodoDetail { .. }
             | Request::SetTodoStatus { .. }
+            | Request::SessionBriefing { .. }
             | Request::ListMemories { .. }
             | Request::WriteMemory { .. }
             | Request::GetMemory { .. }
@@ -341,6 +342,28 @@ pub(crate) fn handle(
                     message: format!("设置任务状态失败: {e}"),
                 },
             }
+        }
+        Request::SessionBriefing { session_id } => {
+            let project_id = registry.get(&session_id).and_then(|s| s.info().project_id);
+            let text = project_id.map_or_else(String::new, |project_id| {
+                // 读不出来就当没有:简报不该因为某一张表坏了而整份丢掉。
+                let memories = memories.list(project_id).unwrap_or_else(|error| {
+                    dozer_core::log_warn!(LOG, %error, "开工简报读取共享记忆失败");
+                    Vec::new()
+                });
+                let todos = todos.list(project_id).unwrap_or_else(|error| {
+                    dozer_core::log_warn!(LOG, %error, "开工简报读取任务失败");
+                    Vec::new()
+                });
+                let count = |paused| {
+                    todos
+                        .iter()
+                        .filter(|t| !t.done && t.paused == paused)
+                        .count()
+                };
+                crate::briefing::build_briefing(&memories, count(false), count(true))
+            });
+            Reply::SessionBriefing { text }
         }
         Request::ListMemories { project_id } => match memories.list(project_id) {
             Ok(memories) => Reply::Memories { memories },

@@ -114,3 +114,73 @@ fn old_daemon_that_replies_error_gets_no_hook_event() {
     drop(hook_side);
     server.join().unwrap();
 }
+
+/// 读掉 Hello 回版本一致,再读掉简报请求,然后交给 `answer` 自由发挥。
+fn briefing_daemon(
+    answer: impl FnOnce(&mut UnixStream) + Send + 'static,
+) -> (UnixStream, std::thread::JoinHandle<()>) {
+    let (hook_side, mut daemon_side) = UnixStream::pair().unwrap();
+    let server = std::thread::spawn(move || {
+        let mut raw = [0u8; 4096];
+        let _ = daemon_side.read(&mut raw).unwrap();
+        let hello = Reply::Hello {
+            protocol: PROTOCOL_VERSION,
+            product: "dozer".into(),
+            release: None,
+        };
+        daemon_side
+            .write_all(encode_line(&hello).as_bytes())
+            .unwrap();
+        let _ = daemon_side.read(&mut raw).unwrap();
+        answer(&mut daemon_side);
+    });
+    (hook_side, server)
+}
+
+fn fetch_bounded(answer: impl FnOnce(&mut UnixStream) + Send + 'static) -> Option<String> {
+    let (mut hook_side, server) = briefing_daemon(answer);
+    let start = std::time::Instant::now();
+    let text = dozer_hook::forward::fetch_session_briefing(&mut hook_side, "s");
+    assert!(start.elapsed() < std::time::Duration::from_millis(1500));
+    drop(hook_side);
+    server.join().unwrap();
+    text
+}
+
+#[test]
+fn briefing_fetch_is_bounded_against_partial_trickled_and_huge_replies() {
+    use std::time::Duration;
+    // 半行后不再发。
+    let partial = fetch_bounded(|s| {
+        s.write_all(b"{\"type\":\"session_").unwrap();
+        std::thread::sleep(Duration::from_millis(800));
+    });
+    assert_eq!(partial, None);
+    // 每个字节都赶在单次读超时之前到:总时限仍要生效。
+    let trickled = fetch_bounded(|s| {
+        for _ in 0..30 {
+            if s.write_all(b" ").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    assert_eq!(trickled, None);
+    // 超长且没有换行。
+    let huge = fetch_bounded(|s| {
+        let chunk = [b'x'; 64 * 1024];
+        for _ in 0..1024 {
+            if s.write_all(&chunk).is_err() {
+                break;
+            }
+        }
+    });
+    assert_eq!(huge, None);
+    let ok = fetch_bounded(|s| {
+        let reply = Reply::SessionBriefing {
+            text: "简报".into(),
+        };
+        s.write_all(encode_line(&reply).as_bytes()).unwrap();
+    });
+    assert_eq!(ok.as_deref(), Some("简报"));
+}

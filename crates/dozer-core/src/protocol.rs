@@ -643,6 +643,10 @@ pub enum Request {
         #[serde(default)]
         system_candidates: Vec<String>,
     },
+    /// 取一个会话的开工简报(`dozer-hook` 在 `SessionStart` 时调用)。
+    SessionBriefing {
+        session_id: String,
+    },
 }
 
 fn is_zero_u32(n: &u32) -> bool {
@@ -924,6 +928,10 @@ pub enum Reply {
     /// `SetLocale` 应答:Applied(已落盘)或 Conflict(带最新快照)。
     LocaleWrite {
         outcome: LocaleWriteOutcome,
+    },
+    /// `SessionBriefing` 应答;会话不存在或不属于任何项目时为空串。
+    SessionBriefing {
+        text: String,
     },
 }
 

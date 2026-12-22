@@ -943,7 +943,7 @@ async fn hook_post_tool_use_mirrors_a_claude_memory_file() {
     let reply = send_req(
         &sock,
         &Request::HookEvent {
-            session_id: session.id,
+            session_id: session.id.clone(),
             agent: AgentKind::Claude,
             event: "PostToolUse".into(),
             ts_ms: 1,
@@ -971,6 +971,22 @@ async fn hook_post_tool_use_mirrors_a_claude_memory_file() {
     assert_eq!(found[0].title, "ship it");
     assert_eq!(found[0].review_state, ReviewState::Pending);
     assert_eq!(found[0].source, MemorySource::Mirror);
+
+    // 开工简报:本会话的项目有内容;不存在的会话回空串。未审的同步条目不出现。
+    let briefing = |session_id: String| Request::SessionBriefing { session_id };
+    match send_req(&sock, &briefing(session.id.clone())).await {
+        Reply::SessionBriefing { text } => {
+            assert!(text.contains("list_todos"), "{text}");
+            assert!(!text.contains("ship it"), "{text}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        send_req(&sock, &briefing("nope".into())).await,
+        Reply::SessionBriefing {
+            text: String::new()
+        }
+    );
 
     // 存量导入走同一个目录:刚同步过的计为 skipped,新文件计为 imported。
     std::fs::write(memory_dir.join("old.md"), "old note").unwrap();

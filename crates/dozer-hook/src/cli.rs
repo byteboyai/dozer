@@ -125,6 +125,8 @@ fn resolve_event(agent: AgentKind, event_arg: Option<&str>) -> Option<String> {
 fn handle(
     env: &dyn Fn(&str) -> Option<String>,
     stdin: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    connect: &dyn Fn() -> Option<std::os::unix::net::UnixStream>,
     agent: AgentKind,
     event_arg: Option<&str>,
 ) -> std::process::ExitCode {
@@ -195,15 +197,49 @@ fn handle(
             );
         }
     }
-    crate::forward::send_hook_event(agent, &session_id, &event, ts_ms, &data);
+    if let Some(mut stream) = connect() {
+        crate::forward::send_hook_event_via(&mut stream, agent, &session_id, &event, ts_ms, &data);
+    }
+    if event == "SessionStart" && matches!(agent, AgentKind::Claude | AgentKind::Codebuddy) {
+        print_briefing(out, connect, &session_id);
+    }
     std::process::ExitCode::SUCCESS
+}
+
+/// 把开工简报按 SessionStart hook 的输出格式写到 `out`(会进 agent 上下文)。
+/// 任何一步拿不到非空正文就什么都不写。
+fn print_briefing(
+    out: &mut dyn std::io::Write,
+    connect: &dyn Fn() -> Option<std::os::unix::net::UnixStream>,
+    session_id: &str,
+) {
+    let Some(text) = connect()
+        .and_then(|mut s| crate::forward::fetch_session_briefing(&mut s, session_id))
+        .filter(|text| !text.is_empty())
+    else {
+        return;
+    };
+    let output = serde_json::json!({"hookSpecificOutput": {
+        "hookEventName": "SessionStart",
+        "additionalContext": text,
+    }});
+    // 不用 println!:stdout 已关时它会 panic 并写 stderr。
+    let _ = writeln!(out, "{output}");
 }
 
 /// 生产路径:真实环境变量 + 真实 stdin 走 handle。
 fn forward(agent: AgentKind, event_arg: Option<&str>) {
     let env = |k: &str| std::env::var(k).ok();
     let mut stdin = std::io::stdin();
-    let _ = handle(&env, &mut stdin, agent, event_arg);
+    let mut stdout = std::io::stdout();
+    let _ = handle(
+        &env,
+        &mut stdin,
+        &mut stdout,
+        &crate::forward::connect,
+        agent,
+        event_arg,
+    );
 }
 
 #[cfg(test)]
@@ -215,7 +251,16 @@ mod tests {
         // 环境里没有本产品的会话变量:静默成功,不碰 stdin 之后的世界。
         let env = |_: &str| None;
         let mut stdin = &b""[..];
-        let code = handle(&env, &mut stdin, AgentKind::Claude, Some("Stop"));
+        let mut out = Vec::new();
+        let code = handle(
+            &env,
+            &mut stdin,
+            &mut out,
+            &|| None,
+            AgentKind::Claude,
+            Some("Stop"),
+        );
+        assert!(out.is_empty());
         assert_eq!(code, std::process::ExitCode::SUCCESS);
     }
 
@@ -231,7 +276,16 @@ mod tests {
             }
         };
         let mut stdin = &b""[..];
-        let code = handle(&env, &mut stdin, AgentKind::Claude, Some("Stop"));
+        let mut out = Vec::new();
+        let code = handle(
+            &env,
+            &mut stdin,
+            &mut out,
+            &|| None,
+            AgentKind::Claude,
+            Some("Stop"),
+        );
+        assert!(out.is_empty());
         assert_eq!(code, std::process::ExitCode::SUCCESS);
     }
 
@@ -319,5 +373,123 @@ mod tests {
     #[test]
     fn resolve_event_drops_codex_compaction_events() {
         assert_eq!(resolve_event(AgentKind::Codex, Some("PreCompact")), None);
+    }
+
+    use dozer_core::protocol::{PROTOCOL_VERSION, Reply, Request, decode_line, encode_line};
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    #[derive(Clone, Copy)]
+    enum Daemon {
+        /// 认识简报请求,回给定正文。
+        Briefs(&'static str),
+        /// 旧 daemon:简报请求解码失败,回 Error。
+        Old,
+        /// 接了连接但永远不回话。
+        Silent,
+    }
+
+    /// 每次调用造一条新连接,对端线程扮演 daemon;收到的请求记进 channel。
+    fn fake_daemon(
+        kind: Daemon,
+    ) -> (
+        impl Fn() -> Option<UnixStream>,
+        std::sync::mpsc::Receiver<Request>,
+    ) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let connect = move || {
+            let (hook, daemon) = UnixStream::pair().ok()?;
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                let mut writer = daemon.try_clone().unwrap();
+                for line in BufReader::new(daemon).lines() {
+                    let Ok(line) = line else { break };
+                    let request: Request = decode_line(&line).unwrap();
+                    let reply = match (&request, kind) {
+                        (_, Daemon::Silent) => None,
+                        (Request::Hello { .. }, _) => Some(Reply::Hello {
+                            protocol: PROTOCOL_VERSION,
+                            product: "dozer".into(),
+                            release: None,
+                        }),
+                        (Request::SessionBriefing { .. }, Daemon::Briefs(text)) => {
+                            Some(Reply::SessionBriefing { text: text.into() })
+                        }
+                        (Request::SessionBriefing { .. }, _) => Some(Reply::Error {
+                            message: "协议错误".into(),
+                        }),
+                        _ => None,
+                    };
+                    let _ = tx.send(request);
+                    if let Some(reply) = reply {
+                        let _ = writer.write_all(encode_line(&reply).as_bytes());
+                    }
+                }
+            });
+            Some(hook)
+        };
+        (connect, rx)
+    }
+
+    fn run(connect: &dyn Fn() -> Option<UnixStream>, agent: AgentKind, event: &str) -> String {
+        let env = |_: &str| Some("sess-1".to_string());
+        let mut stdin = &b"{}"[..];
+        let mut out = Vec::new();
+        let code = handle(&env, &mut stdin, &mut out, connect, agent, Some(event));
+        assert_eq!(code, std::process::ExitCode::SUCCESS);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn session_start_prints_additional_context_for_claude() {
+        for agent in [AgentKind::Claude, AgentKind::Codebuddy] {
+            let (connect, requests) = fake_daemon(Daemon::Briefs("简报\n\"正文\""));
+            let out = run(&connect, agent, "SessionStart");
+            let value: serde_json::Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(
+                value,
+                serde_json::json!({"hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": "简报\n\"正文\"",
+                }})
+            );
+            let seen: Vec<Request> =
+                std::iter::from_fn(|| requests.recv_timeout(Duration::from_millis(200)).ok())
+                    .collect();
+            assert!(
+                seen.iter().any(|r| matches!(r, Request::HookEvent { .. })),
+                "事件照常上报: {seen:?}"
+            );
+            assert!(seen.contains(&Request::SessionBriefing {
+                session_id: "sess-1".into()
+            }));
+        }
+    }
+
+    #[test]
+    fn nothing_is_printed_when_the_daemon_is_old_silent_or_absent() {
+        for kind in [Daemon::Old, Daemon::Silent, Daemon::Briefs("")] {
+            let (connect, _requests) = fake_daemon(kind);
+            let start = Instant::now();
+            assert_eq!(run(&connect, AgentKind::Claude, "SessionStart"), "");
+            assert!(start.elapsed() < Duration::from_millis(1500));
+        }
+        assert_eq!(run(&|| None, AgentKind::Claude, "SessionStart"), "");
+    }
+
+    #[test]
+    fn other_events_and_agents_print_nothing() {
+        let (connect, requests) = fake_daemon(Daemon::Briefs("简报"));
+        assert_eq!(run(&connect, AgentKind::Claude, "Stop"), "");
+        for agent in [AgentKind::Codex, AgentKind::Qodercn, AgentKind::Unknown] {
+            assert_eq!(run(&connect, agent, "SessionStart"), "");
+        }
+        while let Ok(request) = requests.recv_timeout(Duration::from_millis(200)) {
+            assert!(
+                !matches!(request, Request::SessionBriefing { .. }),
+                "不该请求简报"
+            );
+        }
     }
 }
