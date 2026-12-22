@@ -201,6 +201,7 @@
 
 **Interfaces:**
 - Consumes: Task 3 的 `check_local_path`;Task 7。
+- **下载目标的本地检查(Task 6b 评审的提醒)**:`check_local_path` 要求路径已存在,下载目标通常还不存在,需要单独的 `check_local_destination`:规范化**父目录**(必须在项目根内)、拒绝最后一个路径分量是符号链接(否则 `ssh_sftp_download` 可借符号链接把内容写进信任文件或其他项目外文件)、拒绝目标是目录、拒绝目标路径等于信任文件。同样要有同前缀兄弟目录、`..`、符号链接最后分量、已存在目录的测试。
 - Produces:`async fn remove_path(sftp, path) -> Result<(), String>`(文件用 `remove_file`,目录用 `remove_dir`,非空目录报错,**不递归**);`async fn upload_file(sftp, local: &Path, remote_path: &str) -> Result<u64, String>`、`async fn download_file(sftp, remote_path: &str, local: &Path) -> Result<u64, String>`(**单文件**;现有 `upload`/`download` 的目录递归不暴露)。摘要:删除含路径;上传/下载同时显示本地路径与远端路径。`local_path` 先经 `check_local_path`,失败 → `Fail(InvalidParams, …)` **在审批之前**(`decide` 里做,不弹框)。
 
 - [ ] **Step 1: 写失败的测试**:`decide_rejects_a_local_path_outside_the_project_before_asking`(Review Focus 4);`decide_rejects_a_directory_local_path`;`remove_summary_names_the_path`;`transfer_summary_shows_both_paths`;`remove_refuses_a_non_empty_directory`(抽成纯判定函数测)。
