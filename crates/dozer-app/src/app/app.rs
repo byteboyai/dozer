@@ -3079,6 +3079,7 @@ impl App {
                         label: "Approve and remember demo-host".into(),
                         on_remember: Message::Noop,
                     }),
+                    bound: None,
                 },
             ),
             (
@@ -3092,6 +3093,7 @@ impl App {
                         detail: Some(format!("{nasty}\n{long_line}\n{nasty}")),
                     },
                     remember: None,
+                    bound: None,
                 },
             ),
         ];

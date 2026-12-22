@@ -431,6 +431,7 @@ mod tests {
                 label: label.into(),
                 on_remember: Message::ZoomReset,
             }),
+            bound: None,
         }
     }
 

@@ -291,7 +291,11 @@ pub(crate) fn enqueue_failure(request_id: &str, enqueued: Enqueued) -> Option<Ca
 pub(crate) enum ResolutionStep {
     /// Run a message through the normal update path (the "remember" offer).
     Dispatch(Message),
-    Execute(CapabilityRequest),
+    /// Run the request on what the user was shown (`ApprovalAsk::bound`).
+    Execute {
+        request: CapabilityRequest,
+        bound: Option<String>,
+    },
     Report(CapabilityResult),
 }
 
@@ -326,7 +330,10 @@ pub(crate) fn resolution_steps(resolved: Resolved) -> Vec<ResolutionStep> {
             {
                 steps.push(ResolutionStep::Dispatch(offer.on_remember));
             }
-            steps.push(ResolutionStep::Execute(pending.request));
+            steps.push(ResolutionStep::Execute {
+                request: pending.request,
+                bound: pending.ask.bound,
+            });
             steps
         }
         Next::Report(result) => vec![ResolutionStep::Report(result)],
@@ -567,7 +574,7 @@ impl App {
         for step in resolution_steps(Resolved { pending, outcome }) {
             match step {
                 ResolutionStep::Dispatch(message) => self.update(message),
-                ResolutionStep::Execute(request) => {
+                ResolutionStep::Execute { request, bound: _ } => {
                     let mut browser = Vec::new();
                     if let Some(result) =
                         self.run_capability_request(&io, project_id, request, &mut browser)
@@ -1063,6 +1070,7 @@ mod tests {
                     detail: None,
                 },
                 remember,
+                bound: None,
             },
             expires_at: now + APPROVAL_TIMEOUT,
             last_reconciled: now,
@@ -1143,21 +1151,41 @@ mod tests {
             steps[0],
             ResolutionStep::Dispatch(Message::ZoomIn)
         ));
-        assert!(matches!(&steps[1], ResolutionStep::Execute(r) if r.request_id == "r1"));
+        assert!(matches!(
+            &steps[1],
+            ResolutionStep::Execute { request, .. } if request.request_id == "r1"
+        ));
+    }
+
+    /// What the gate bound the ask to (the host shown in the dialog) must reach
+    /// the executor, or an approval could act on something else.
+    #[test]
+    fn execute_carries_what_the_ask_was_bound_to() {
+        let mut pending = pending(None);
+        pending.ask.bound = Some("fingerprint".into());
+        let steps = resolution_steps(Resolved {
+            pending,
+            outcome: ApprovalOutcome::Approved { remember: false },
+        });
+        assert_eq!(steps.len(), 1);
+        assert!(matches!(
+            &steps[0],
+            ResolutionStep::Execute { bound: Some(bound), .. } if bound == "fingerprint"
+        ));
     }
 
     #[test]
     fn remember_without_an_offer_just_executes() {
         let steps = steps(None, ApprovalOutcome::Approved { remember: true });
         assert_eq!(steps.len(), 1);
-        assert!(matches!(steps[0], ResolutionStep::Execute(_)));
+        assert!(matches!(steps[0], ResolutionStep::Execute { .. }));
     }
 
     #[test]
     fn approve_once_does_not_dispatch_the_offer() {
         let steps = steps(Some(offer()), ApprovalOutcome::Approved { remember: false });
         assert_eq!(steps.len(), 1);
-        assert!(matches!(steps[0], ResolutionStep::Execute(_)));
+        assert!(matches!(steps[0], ResolutionStep::Execute { .. }));
     }
 
     #[test]

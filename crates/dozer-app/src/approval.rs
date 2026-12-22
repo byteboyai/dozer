@@ -36,6 +36,9 @@ pub(crate) struct ApprovalAsk {
     pub panel: &'static str,
     pub summary: ApprovalSummary,
     pub remember: Option<RememberOffer>,
+    /// 门禁给出的不透明标记:审批框展示的是哪个对象(SSH 是主机指纹)。随条目原样
+    /// 交给执行方,由它核对对象没有在等待期间被改掉。不得包含凭据。
+    pub bound: Option<String>,
 }
 
 // Built only by gate functions; `GATES` is empty until the first gated capability lands.
@@ -347,6 +350,7 @@ mod tests {
                 detail: None,
             },
             remember: None,
+            bound: None,
         }
     }
 
