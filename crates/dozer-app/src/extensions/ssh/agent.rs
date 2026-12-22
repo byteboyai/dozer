@@ -1,23 +1,37 @@
-//! 外部 agent 操作 SSH 主机的辅助:主机查找、输出截断、本地路径校验,以及在已连接的
-//! 会话上执行一条命令。不依赖 GUI;命令文本与凭据一律不写日志。
+//! 外部 agent 操作 SSH 主机:主机查找、审批门禁、执行调度(存活核对、同主机限流、
+//! 连接超时),以及在已连接的会话上执行一条命令、截断输出、校验本地路径。
 //!
-//! 这些函数目前还没有调用点,各项上的 `#[allow(dead_code)]` 注明由哪个任务接入,
-//! 接入后删除。
+//! 命令全文只出现在审批框的 `detail` 里;命令与凭据一律不进日志、Toast、错误消息。
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+use dozer_core::protocol::{
+    CapabilityErrorClass, CapabilityRequest, CapabilityResult, CapabilityStatus,
+};
+use dozer_core::sync::LockRecover;
 use dozer_panel_ssh::{
-    EXEC_TIMEOUT_DEFAULT_SECS, EXEC_TIMEOUT_MAX_SECS, OUTPUT_CAP_BYTES, OUTPUT_HEAD_BYTES,
+    EXEC_TIMEOUT_DEFAULT_SECS, EXEC_TIMEOUT_MAX_SECS, ExecParams, OUTPUT_CAP_BYTES,
+    OUTPUT_HEAD_BYTES, PER_HOST_INFLIGHT,
 };
 use russh::ChannelMsg;
 use serde::Serialize;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{SshError, SshHost, handshake};
+use super::{AuthMethod, SSH_OWNER, SshError, SshHost, handshake, t};
+use crate::approval::{
+    ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
+};
+
+/// 握手(连接 + 主机密钥校验 + 认证)的上限;命令自己的超时从开 channel 才算起,
+/// 不可达的主机否则要等操作系统的 TCP 超时。
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 主机查找失败。候选是 `(id, name)`,方便 agent 改用 id 重试。
 #[derive(Debug, PartialEq, Eq)]
-#[allow(dead_code)] // wired in by Task 5(MCP 工具处理)
 pub(crate) enum HostLookupError {
     /// 没有匹配;候选为该项目的全部主机。
     NotFound { candidates: Vec<(String, String)> },
@@ -25,7 +39,6 @@ pub(crate) enum HostLookupError {
     Ambiguous { candidates: Vec<(String, String)> },
 }
 
-#[allow(dead_code)] // wired in by Task 5
 impl HostLookupError {
     /// 给 agent 看的中文说明,列出候选(id + 名称)。
     pub(crate) fn message(&self) -> String {
@@ -49,7 +62,6 @@ impl HostLookupError {
 }
 
 /// 先按 `id` 精确匹配;否则按 `name` 精确匹配,唯一才返回。
-#[allow(dead_code)] // wired in by Task 5
 pub(crate) fn resolve_host<'a>(
     hosts: &'a [SshHost],
     key: &str,
@@ -70,8 +82,154 @@ pub(crate) fn resolve_host<'a>(
     }
 }
 
+/// 审批框展示的是哪台主机的指纹(写进 `ApprovalAsk::bound`)。不含凭据,也不含
+/// 私钥路径;用 JSON 数组编码,字段内容不会互相串位。
+fn host_fingerprint(host: &SshHost) -> String {
+    let auth = match host.auth {
+        AuthMethod::Password => "password",
+        AuthMethod::PrivateKey { .. } => "private_key",
+    };
+    serde_json::json!([host.id, host.host, host.port, host.username, auth]).to_string()
+}
+
+/// 这次请求作用于哪台主机。`bound` 是用户已看过的那台:指纹含 `id`,所以这是按 id
+/// 重新取并核对,主机没了或被改过都匹配不上;绝不退回按名称查找。
+fn target_host<'a>(
+    hosts: &'a [SshHost],
+    key: &str,
+    bound: Option<&str>,
+) -> Result<&'a SshHost, String> {
+    match bound {
+        Some(bound) => hosts
+            .iter()
+            .find(|h| host_fingerprint(h) == bound)
+            .ok_or_else(|| "主机配置在等待审批期间被修改".to_string()),
+        None => resolve_host(hosts, key).map_err(|e| e.message()),
+    }
+}
+
+/// 解析失败只说明需要什么,不回显参数内容(里面有命令)。
+fn exec_params(request: &CapabilityRequest) -> Result<ExecParams, String> {
+    serde_json::from_value(request.args.clone()).map_err(|_| {
+        "ssh_exec 参数无法解析:需要字符串 host 与 command,可选整数 timeout_secs".to_string()
+    })
+}
+
+/// `ssh_*` 工具共用的审批门禁(登记在 `approval::GATES`)。
+pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
+    let hosts = ctx.workspace.map(|ws| ws.ssh.hosts());
+    decide_for(ctx.request, hosts, ctx.locale, ctx.bound)
+}
+
+/// [`decide`] 的纯逻辑;`hosts` 为 `None` 表示项目尚未载入。
+fn decide_for(
+    request: &CapabilityRequest,
+    hosts: Option<&[SshHost]>,
+    locale: &str,
+    bound: Option<&str>,
+) -> Decision {
+    let Some(hosts) = hosts else {
+        return Decision::Fail(
+            CapabilityErrorClass::ProjectUnavailable,
+            "项目尚未载入".into(),
+        );
+    };
+    let target = exec_params(request)
+        .and_then(|params| target_host(hosts, &params.host, bound).map(|host| (params, host)));
+    let (params, host) = match target {
+        Ok(target) => target,
+        Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
+    };
+    if host.agent_auto_approve {
+        return Decision::Auto;
+    }
+    Decision::Ask(Box::new(ApprovalAsk {
+        panel: "ssh",
+        summary: ApprovalSummary {
+            title: crate::i18n::panel_text_args(
+                SSH_OWNER,
+                "agent.exec_title",
+                "Run a command on {host}",
+                locale,
+                &[("host", &host.name)],
+            ),
+            fields: vec![
+                (t("agent.field_host", "Host", locale), host.name.clone()),
+                (
+                    t("agent.field_address", "Address", locale),
+                    format!("{}@{}:{}", host.username, host.host, host.port),
+                ),
+                (
+                    t("agent.field_agent", "Agent", locale),
+                    actor_label(request, locale),
+                ),
+            ],
+            detail: Some(params.command),
+        },
+        remember: Some(RememberOffer {
+            label: t(
+                "agent.remember",
+                "Approve and stop asking for this host",
+                locale,
+            ),
+            on_remember: crate::app::Message::Ssh(super::Message::AgentAutoApprove {
+                project_id: request.project_id,
+                host_id: host.id.clone(),
+            }),
+        }),
+        bound: Some(host_fingerprint(host)),
+    }))
+}
+
+/// 请求指向的主机 id(审计日志用);解析不到为 `None`。
+pub(crate) fn request_host_id(request: &CapabilityRequest, hosts: &[SshHost]) -> Option<String> {
+    let key = request.args.get("host")?.as_str()?;
+    resolve_host(hosts, key).ok().map(|host| host.id.clone())
+}
+
+fn actor_label(request: &CapabilityRequest, locale: &str) -> String {
+    request
+        .actor
+        .clone()
+        .unwrap_or_else(|| t("agent.unknown", "unknown", locale))
+}
+
+/// 免确认放行一条命令后给用户看的提示。
+pub(crate) struct AutoRunNotice {
+    pub(crate) host_id: String,
+    /// Toast 去重键:同一台主机合并成一条。
+    pub(crate) key: String,
+    pub(crate) text: dozer_model::LocalizedText,
+}
+
+/// 只说谁、在哪台主机上,不含命令文本。不是 `ssh_exec` 或主机解析不到时为 `None`。
+pub(crate) fn auto_run_notice(
+    request: &CapabilityRequest,
+    hosts: &[SshHost],
+    locale: &str,
+    bound: Option<&str>,
+) -> Option<AutoRunNotice> {
+    if request.capability != dozer_panel_ssh::EXEC.decl.name {
+        return None;
+    }
+    let params = exec_params(request).ok()?;
+    let host = target_host(hosts, &params.host, bound).ok()?;
+    Some(AutoRunNotice {
+        host_id: host.id.clone(),
+        key: format!("ssh-agent-auto-run:{}", host.id),
+        text: crate::i18n::panel_keyed_args(
+            SSH_OWNER,
+            "agent.auto_ran",
+            "{agent} ran a command on {host}",
+            &[
+                ("agent", &sanitize_line(&actor_label(request, locale))),
+                ("host", &sanitize_line(&host.name)),
+            ],
+        ),
+    })
+}
+
 /// `exec` 超时秒数:缺省 60,限制在 1..=600。
-#[allow(dead_code)] // wired in by Task 5
 pub(crate) fn clamp_timeout_secs(requested: Option<u32>) -> u32 {
     requested
         .unwrap_or(EXEC_TIMEOUT_DEFAULT_SECS)
@@ -79,7 +237,6 @@ pub(crate) fn clamp_timeout_secs(requested: Option<u32>) -> u32 {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-#[allow(dead_code)] // wired in by Task 5
 pub(crate) struct CappedOutput {
     pub(crate) text: String,
     pub(crate) truncated: bool,
@@ -96,8 +253,8 @@ fn is_utf8_continuation(b: u8) -> bool {
 /// 切点向内移到 UTF-8 字符边界,所以不会劈开多字节字符;`omitted_bytes` 是实际
 /// 省略的字节数(`>= len - OUTPUT_CAP_BYTES`,纯 ASCII 时恰好相等)。解码为有损
 /// 转换,非法 UTF-8 变成 U+FFFD,不会 panic。
-#[allow(dead_code)] // wired in by Task 5
-pub(crate) fn cap_output(bytes: &[u8]) -> CappedOutput {
+#[cfg(test)]
+fn cap_output(bytes: &[u8]) -> CappedOutput {
     cap_output_with_dropped(bytes, 0)
 }
 
@@ -181,7 +338,6 @@ pub(crate) struct ExecOutcome {
 /// `timeout_secs` 覆盖开 channel 到命令结束的全过程;到期只关闭 channel(连接留给
 /// 调用方),返回已收到的输出与 `timed_out: true`。服务端拒绝执行、或连接在命令结束前
 /// 断开时返回 `Err`,不伪装成正常结束。
-#[allow(dead_code)] // wired in by Task 6
 pub(crate) async fn run_exec<H: russh::client::Handler>(
     handle: &russh::client::Handle<H>,
     command: &str,
@@ -245,16 +401,154 @@ pub(crate) async fn run_exec<H: russh::client::Handler>(
     })
 }
 
-/// 握手(含主机密钥校验与认证)后执行一条命令;连接随返回关闭。
-#[allow(dead_code)] // wired in by Task 6
+/// 一次性执行失败的原因。
+#[derive(Debug)]
+pub(crate) enum ExecError {
+    ConnectTimeout,
+    Ssh(SshError),
+}
+
+/// 握手(含主机密钥校验与认证)后执行一条命令;连接随返回关闭。`connect_timeout`
+/// 只管握手,命令的时限是 `timeout_secs`。
 pub(crate) async fn ssh_exec_once(
     host: SshHost,
     password: Option<String>,
     command: String,
     timeout_secs: u32,
-) -> Result<ExecOutcome, SshError> {
-    let handle = handshake(&host, password).await?;
-    run_exec(&handle, &command, timeout_secs).await
+    connect_timeout: Duration,
+) -> Result<ExecOutcome, ExecError> {
+    let handle = tokio::time::timeout(connect_timeout, handshake(&host, password))
+        .await
+        .map_err(|_| ExecError::ConnectTimeout)?
+        .map_err(ExecError::Ssh)?;
+    run_exec(&handle, &command, timeout_secs)
+        .await
+        .map_err(ExecError::Ssh)
+}
+
+/// 同一台主机同时在途的调用上限(`PER_HOST_INFLIGHT`),超出的按先后排队,避免打满
+/// 远端 `sshd` 的 `MaxStartups`。每台主机一个信号量,条目数以配置过的主机数为界。
+#[derive(Default)]
+pub(crate) struct HostLimiter {
+    hosts: Mutex<HashMap<String, Arc<Semaphore>>>,
+}
+
+/// 占用中的一个名额,drop 时归还。
+pub(crate) struct HostSlot {
+    _permit: OwnedSemaphorePermit,
+}
+
+impl HostLimiter {
+    pub(crate) async fn acquire(&self, host_id: &str) -> HostSlot {
+        let semaphore = self
+            .hosts
+            .lock_recover("ssh.host_limiter")
+            .entry(host_id.to_string())
+            .or_insert_with(|| Arc::new(Semaphore::new(PER_HOST_INFLIGHT)))
+            .clone();
+        HostSlot {
+            _permit: semaphore
+                .acquire_owned()
+                .await
+                .expect("the host semaphore is never closed"),
+        }
+    }
+}
+
+/// 进程级限流器:上限针对远端主机,与哪个项目、哪个面板发起无关;执行又跑在脱离
+/// `App` 的后台任务里,所以用静态量而不是挂在 `App` 上逐层传。
+pub(crate) fn host_limiter() -> &'static HostLimiter {
+    static LIMITER: LazyLock<HostLimiter> = LazyLock::new(HostLimiter::default);
+    &LIMITER
+}
+
+/// 一条已放行、主机已确定的 `ssh_exec`。含命令全文,故不实现 `Debug`。
+pub(crate) struct ExecJob {
+    request_id: String,
+    host: SshHost,
+    command: String,
+    timeout_secs: u32,
+}
+
+impl ExecJob {
+    pub(crate) fn request_id(&self) -> &str {
+        &self.request_id
+    }
+
+    pub(crate) fn host_id(&self) -> &str {
+        &self.host.id
+    }
+}
+
+/// 确定在哪台主机上执行什么;`bound` 见 [`target_host`]。`Err` 是给 agent 的说明
+/// (参数类错误)。
+pub(crate) fn prepare_exec(
+    request: &CapabilityRequest,
+    hosts: &[SshHost],
+    bound: Option<&str>,
+) -> Result<ExecJob, String> {
+    let params = exec_params(request)?;
+    Ok(ExecJob {
+        request_id: request.request_id.clone(),
+        host: target_host(hosts, &params.host, bound)?.clone(),
+        command: params.command,
+        timeout_secs: clamp_timeout_secs(params.timeout_secs),
+    })
+}
+
+/// 执行一条已放行的命令:排到名额 → 核对请求仍在等待 → 读钥匙串 → 执行。
+///
+/// 核对放在排队之后、紧挨着执行:agent 取消后审批框最多 2 秒才撤掉,排队也可能很久,
+/// 不能执行一个已无人等待的请求。查询结果不是 `Running`(含查询失败)就返回 `None`:
+/// 不执行,也没有结果可报。
+pub(crate) async fn run_exec_job<Q, QF, QE, P, E, EF>(
+    job: ExecJob,
+    limiter: &HostLimiter,
+    query: Q,
+    password: P,
+    exec: E,
+) -> Option<CapabilityResult>
+where
+    Q: FnOnce() -> QF,
+    QF: Future<Output = Result<CapabilityResult, QE>>,
+    P: FnOnce() -> Option<String> + Send + 'static,
+    E: FnOnce(SshHost, Option<String>, String, u32) -> EF,
+    EF: Future<Output = Result<ExecOutcome, ExecError>>,
+{
+    let _slot = limiter.acquire(&job.host.id).await;
+    let alive = matches!(query().await, Ok(answer) if answer.status == CapabilityStatus::Running);
+    if !alive {
+        return None;
+    }
+    // 读钥匙串可能弹系统授权框并阻塞,不能占住异步线程。
+    let password = tokio::task::spawn_blocking(password).await.ok().flatten();
+    let outcome = exec(job.host, password, job.command, job.timeout_secs).await;
+    Some(exec_result(&job.request_id, outcome))
+}
+
+/// 执行结局 → 回给 agent 的结果。
+fn exec_result(request_id: &str, outcome: Result<ExecOutcome, ExecError>) -> CapabilityResult {
+    let (class, message) = match outcome {
+        Ok(outcome) => {
+            let value = serde_json::to_value(outcome).expect("ExecOutcome 总能序列化");
+            return CapabilityResult::ok(request_id, value);
+        }
+        Err(ExecError::ConnectTimeout) => {
+            (CapabilityErrorClass::Timeout, "连接主机超时".to_string())
+        }
+        Err(ExecError::Ssh(error)) => {
+            let message = host_key_message(&error).unwrap_or_else(|| match error {
+                SshError::AuthFailed => {
+                    "认证失败:请让用户在 Dozer 的 SSH 面板里检查这台主机的密码或私钥".to_string()
+                }
+                other => {
+                    format!("SSH 连接或执行出错({other});命令若已发出,可能已在主机上执行")
+                }
+            });
+            (CapabilityErrorClass::Internal, message)
+        }
+    };
+    CapabilityResult::failed(request_id, class, message)
 }
 
 /// 校验 agent 给的本地路径:相对路径按项目根解析;符号链接与 `..` 解析后必须仍在
@@ -282,7 +576,6 @@ pub(crate) fn check_local_path(project_root: &Path, local_path: &Path) -> Result
 }
 
 /// 主机密钥未确认/已变更时给 agent 的固定文案(带机器可读前缀);其余错误返回 `None`。
-#[allow(dead_code)] // wired in by Task 5
 pub(crate) fn host_key_message(err: &SshError) -> Option<String> {
     match err {
         SshError::UnknownHostKey { fingerprint, .. } => Some(format!(
@@ -643,5 +936,446 @@ mod tests {
         }
         assert!(buf.dropped > 0);
         assert!(!buf.finish().text.contains('\u{FFFD}'));
+    }
+
+    // ---- 审批门禁 ----
+
+    use dozer_core::protocol::CapabilityConcurrency;
+    use std::cell::{Cell, RefCell};
+
+    const COMMAND: &str = "rm -rf /srv/cache && echo done-marker";
+
+    fn exec_request(host: &str) -> CapabilityRequest {
+        CapabilityRequest {
+            request_id: format!("req-{host}"),
+            project_id: 7,
+            capability: "ssh_exec".into(),
+            args: serde_json::json!({ "host": host, "command": COMMAND }),
+            deadline_ms: u64::MAX,
+            concurrency: CapabilityConcurrency::Parallel,
+            mutating: true,
+            actor: Some("Claude".into()),
+        }
+    }
+
+    fn auto_host(id: &str, name: &str) -> SshHost {
+        SshHost {
+            agent_auto_approve: true,
+            ..host(id, name)
+        }
+    }
+
+    fn expect_ask(decision: Decision) -> ApprovalAsk {
+        match decision {
+            Decision::Ask(ask) => *ask,
+            other => panic!("expected Ask, got {other:?}"),
+        }
+    }
+
+    fn ask_for(hosts: &[SshHost], key: &str) -> ApprovalAsk {
+        expect_ask(decide_for(&exec_request(key), Some(hosts), "zh-CN", None))
+    }
+
+    #[test]
+    fn decide_asks_by_default() {
+        ask_for(&[host("a1", "web")], "web");
+    }
+
+    #[test]
+    fn decide_auto_when_the_host_is_flagged() {
+        let hosts = [auto_host("a1", "web"), host("b2", "db")];
+        let decide = |key| decide_for(&exec_request(key), Some(&hosts), "zh-CN", None);
+        assert!(matches!(decide("web"), Decision::Auto));
+        assert!(matches!(decide("db"), Decision::Ask(_)));
+    }
+
+    #[test]
+    fn decide_fails_with_candidates_for_an_ambiguous_host() {
+        // 即使重名的都已放行也不猜。
+        let hosts = [auto_host("a1", "web"), auto_host("b2", "web")];
+        match decide_for(&exec_request("web"), Some(&hosts), "zh-CN", None) {
+            Decision::Fail(CapabilityErrorClass::InvalidParams, message) => {
+                assert!(
+                    message.contains("a1") && message.contains("b2"),
+                    "{message}"
+                )
+            }
+            other => panic!("expected InvalidParams, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decide_fails_when_the_project_is_not_loaded() {
+        let request = exec_request("web");
+        match decide(&GateContext {
+            request: &request,
+            workspace: None,
+            locale: "zh-CN",
+            bound: None,
+        }) {
+            Decision::Fail(CapabilityErrorClass::ProjectUnavailable, message) => {
+                assert_eq!(message, "项目尚未载入")
+            }
+            other => panic!("expected ProjectUnavailable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn decide_fails_on_malformed_args_without_echoing_them() {
+        let mut request = exec_request("web");
+        request.args = serde_json::json!({ "command": COMMAND });
+        match decide_for(&request, Some(&[auto_host("a1", "web")]), "zh-CN", None) {
+            Decision::Fail(CapabilityErrorClass::InvalidParams, message) => {
+                assert!(!message.contains("done-marker"), "{message}")
+            }
+            other => panic!("expected InvalidParams, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ask_summary_shows_the_whole_command_and_the_host() {
+        let long = format!("{COMMAND}\n{}", "x".repeat(5_000));
+        let mut request = exec_request("web");
+        request.args["command"] = long.clone().into();
+        let hosts = [host("a1", "web")];
+        let ask = expect_ask(decide_for(&request, Some(&hosts), "zh-CN", None));
+        assert_eq!(ask.panel, "ssh");
+        assert_eq!(ask.summary.title, "在 web 上执行命令");
+        let values: Vec<&str> = ask.summary.fields.iter().map(|(_, v)| v.as_str()).collect();
+        assert_eq!(values, ["web", "u@h:22", "Claude"]);
+        assert_eq!(ask.summary.detail.as_deref(), Some(long.as_str()));
+
+        request.actor = None;
+        let ask = expect_ask(decide_for(&request, Some(&hosts), "zh-CN", None));
+        assert_eq!(ask.summary.fields[2].1, "未知");
+    }
+
+    #[test]
+    fn ask_offers_remember_that_targets_this_host() {
+        let offer = ask_for(&[host("z9", "db"), host("a1", "web")], "web")
+            .remember
+            .expect("remember offer");
+        assert_eq!(offer.label, "批准并对这台主机不再询问");
+        match offer.on_remember {
+            crate::app::Message::Ssh(crate::extensions::ssh::Message::AgentAutoApprove {
+                project_id,
+                host_id,
+            }) => {
+                assert_eq!(project_id, 7);
+                assert_eq!(host_id, "a1");
+            }
+            other => panic!("unexpected message {other:?}"),
+        }
+    }
+
+    // ---- 执行绑定展示过的主机 ----
+
+    fn prepare_error(hosts: &[SshHost], bound: Option<&str>) -> String {
+        match prepare_exec(&exec_request("web"), hosts, bound) {
+            Ok(_) => panic!("expected a failure"),
+            Err(message) => message,
+        }
+    }
+
+    #[test]
+    fn exec_fails_when_the_host_changed_while_waiting() {
+        const CHANGED: &str = "主机配置在等待审批期间被修改";
+        let shown = host("a1", "web");
+        let bound = ask_for(std::slice::from_ref(&shown), "web").bound.unwrap();
+        let edits: [fn(&mut SshHost); 5] = [
+            |h| h.id = "other".into(),
+            |h| h.host = "evil".into(),
+            |h| h.port = 2222,
+            |h| h.username = "root".into(),
+            |h| {
+                h.auth = AuthMethod::PrivateKey {
+                    key_path: "/k".into(),
+                }
+            },
+        ];
+        for edit in edits {
+            let mut edited = shown.clone();
+            edit(&mut edited);
+            assert_eq!(prepare_error(&[edited], Some(&bound)), CHANGED);
+        }
+        assert_eq!(prepare_error(&[], Some(&bound)), CHANGED);
+    }
+
+    #[test]
+    fn exec_follows_the_shown_host_not_the_name() {
+        let bound = ask_for(&[host("a1", "web")], "web").bound.unwrap();
+        // 等待期间 a1 改名,另一台主机占用了原来的名字。
+        let hosts = [host("b2", "web"), host("a1", "renamed")];
+        let job = prepare_exec(&exec_request("web"), &hosts, Some(&bound)).expect("job");
+        assert_eq!(job.host.id, "a1");
+    }
+
+    #[test]
+    fn a_waiting_request_is_not_auto_approved_by_another_hosts_flag() {
+        let bound = ask_for(&[host("a1", "web")], "web").bound.unwrap();
+        // 名字现在指向已放行的 b2,但用户看到的是 a1。
+        let hosts = [auto_host("b2", "web"), host("a1", "renamed")];
+        let again = decide_for(&exec_request("web"), Some(&hosts), "zh-CN", Some(&bound));
+        assert!(matches!(again, Decision::Ask(_)), "{again:?}");
+    }
+
+    #[test]
+    fn the_binding_has_no_key_path() {
+        let mut h = host("a1", "web");
+        h.auth = AuthMethod::PrivateKey {
+            key_path: "/home/me/id_secret".into(),
+        };
+        let bound = ask_for(&[h], "web").bound.unwrap();
+        assert!(!bound.contains("id_secret"), "{bound}");
+    }
+
+    // ---- 执行调度 ----
+
+    fn job(timeout_secs: Option<u32>) -> ExecJob {
+        let mut request = exec_request("web");
+        request.args["timeout_secs"] = timeout_secs.into();
+        prepare_exec(&request, &[host("a1", "web")], None).expect("job")
+    }
+
+    fn outcome() -> ExecOutcome {
+        ExecOutcome {
+            exit_code: Some(0),
+            signal: None,
+            stdout: "o".into(),
+            stderr: String::new(),
+            truncated: false,
+            timed_out: false,
+            duration_ms: 1,
+        }
+    }
+
+    fn answer(status: CapabilityStatus) -> Result<CapabilityResult, String> {
+        Ok(CapabilityResult {
+            request_id: "req-web".into(),
+            status,
+            value: None,
+            error: None,
+        })
+    }
+
+    #[tokio::test]
+    async fn exec_is_dropped_when_the_request_is_no_longer_running() {
+        let answers = [
+            answer(CapabilityStatus::Ok),
+            Ok(CapabilityResult::failed(
+                "req-web",
+                CapabilityErrorClass::Cancelled,
+                "Cancelled",
+            )),
+            Ok(CapabilityResult::failed(
+                "req-web",
+                CapabilityErrorClass::InvalidParams,
+                "unknown capability request id",
+            )),
+            Err("daemon 断开".to_string()),
+        ];
+        for gone in answers {
+            let ran = Cell::new(false);
+            let result = run_exec_job(
+                job(None),
+                &HostLimiter::default(),
+                async || gone,
+                || panic!("the keychain must not be read for a dead request"),
+                async |_, _, _, _| {
+                    ran.set(true);
+                    Ok(outcome())
+                },
+            )
+            .await;
+            assert!(result.is_none());
+            assert!(!ran.get(), "a dead request must not execute");
+        }
+    }
+
+    #[tokio::test]
+    async fn exec_checks_liveness_then_reads_the_password_then_runs() {
+        let seen = RefCell::new(Vec::new());
+        let result = run_exec_job(
+            job(Some(30)),
+            &HostLimiter::default(),
+            async || answer(CapabilityStatus::Running),
+            || Some("s3cret".to_string()),
+            async |host: SshHost, password, command, secs| {
+                seen.borrow_mut().push((host.id, password, command, secs));
+                Ok(outcome())
+            },
+        )
+        .await
+        .expect("a result");
+        assert_eq!(
+            seen.into_inner(),
+            [(
+                "a1".to_string(),
+                Some("s3cret".to_string()),
+                COMMAND.to_string(),
+                30
+            )]
+        );
+        assert_eq!(result.request_id, "req-web");
+        assert_eq!(result.status, CapabilityStatus::Ok);
+        assert_eq!(result.value, Some(serde_json::to_value(outcome()).unwrap()));
+    }
+
+    #[tokio::test]
+    async fn exec_clamps_the_timeout_before_running() {
+        for (requested, expected) in [(Some(0), 1), (None, 60), (Some(9999), 600)] {
+            let used = Cell::new(0);
+            run_exec_job(
+                job(requested),
+                &HostLimiter::default(),
+                async || answer(CapabilityStatus::Running),
+                || None,
+                async |_, _, _, secs| {
+                    used.set(secs);
+                    Ok(outcome())
+                },
+            )
+            .await;
+            assert_eq!(used.get(), expected, "{requested:?}");
+        }
+    }
+
+    #[test]
+    fn ssh_errors_map_to_prefixed_messages() {
+        let mapped = |error: ExecError| {
+            let result = exec_result("r1", Err(error));
+            assert_eq!(result.request_id, "r1");
+            let error = result.error.expect("error");
+            (error.class, error.message)
+        };
+        let (_, m) = mapped(ExecError::Ssh(SshError::UnknownHostKey {
+            fingerprint: "SHA256:abc".into(),
+            key_bytes: vec![1],
+        }));
+        assert!(m.starts_with("host_key_unverified"), "{m}");
+        let (_, m) = mapped(ExecError::Ssh(SshError::KeyChanged {
+            fingerprint: "SHA256:def".into(),
+        }));
+        assert!(m.starts_with("host_key_changed"), "{m}");
+        let (class, m) = mapped(ExecError::Ssh(SshError::AuthFailed));
+        assert_eq!(class, CapabilityErrorClass::Internal);
+        assert!(m.starts_with("认证失败"), "{m}");
+        assert_eq!(
+            mapped(ExecError::ConnectTimeout),
+            (CapabilityErrorClass::Timeout, "连接主机超时".to_string())
+        );
+        let (class, m) = mapped(ExecError::Ssh(russh::Error::Disconnect.into()));
+        assert_eq!(class, CapabilityErrorClass::Internal);
+        assert!(m.contains(&russh::Error::Disconnect.to_string()), "{m}");
+    }
+
+    #[tokio::test]
+    async fn connect_phase_is_bounded() {
+        // 接受连接但从不说话;不设上限时握手会一直等下去。
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let silent = tokio::spawn(async move {
+            let _conn = listener.accept().await;
+            std::future::pending::<()>().await;
+        });
+        let target = SshHost {
+            host: "127.0.0.1".into(),
+            port,
+            ..host("a1", "web")
+        };
+        let limit = Duration::from_millis(200);
+        let start = Instant::now();
+        let result = ssh_exec_once(target, None, "echo hi".into(), 60, limit).await;
+        assert!(
+            matches!(result, Err(ExecError::ConnectTimeout)),
+            "{result:?}"
+        );
+        assert!(start.elapsed() >= limit);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        silent.abort();
+    }
+
+    async fn acquires_soon(limiter: &HostLimiter, host_id: &str) -> Option<HostSlot> {
+        tokio::time::timeout(Duration::from_millis(50), limiter.acquire(host_id))
+            .await
+            .ok()
+    }
+
+    #[tokio::test]
+    async fn host_limiter_allows_three_then_queues() {
+        let limiter = HostLimiter::default();
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            held.push(acquires_soon(&limiter, "a").await.expect("free slot"));
+        }
+        assert!(acquires_soon(&limiter, "a").await.is_none());
+        // 别的主机不受影响。
+        assert!(acquires_soon(&limiter, "b").await.is_some());
+    }
+
+    #[tokio::test]
+    async fn host_limiter_releases_on_drop() {
+        let limiter = HostLimiter::default();
+        let mut held = Vec::new();
+        for _ in 0..3 {
+            held.push(limiter.acquire("a").await);
+        }
+        let (waiting, ()) = tokio::join!(acquires_soon(&limiter, "a"), async {
+            tokio::task::yield_now().await;
+            held.pop();
+        });
+        assert!(waiting.is_some(), "a queued call must get the freed slot");
+    }
+
+    #[tokio::test]
+    async fn exec_holds_its_slot_while_running() {
+        let limiter = HostLimiter::default();
+        let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
+        run_exec_job(
+            job(None),
+            &limiter,
+            async || {
+                assert!(acquires_soon(&limiter, "a1").await.is_none());
+                answer(CapabilityStatus::Running)
+            },
+            || None,
+            async |_, _, _, _| {
+                assert!(acquires_soon(&limiter, "a1").await.is_none());
+                Ok(outcome())
+            },
+        )
+        .await
+        .expect("a result");
+        assert!(acquires_soon(&limiter, "a1").await.is_some());
+    }
+
+    // ---- 自动放行的提示 ----
+
+    #[test]
+    fn auto_approved_calls_use_a_keyed_toast_without_the_command_text() {
+        let hosts = [auto_host("a1", "web"), auto_host("b2", "db")];
+        let notice =
+            |key: &str| auto_run_notice(&exec_request(key), &hosts, "zh-CN", None).expect("notice");
+        let web = notice("web");
+        assert_eq!(
+            crate::i18n::render_localized(&web.text, "zh-CN"),
+            "Claude 在 web 上执行了一条命令"
+        );
+        assert!(!format!("{:?}{}", web.text, web.key).contains("done-marker"));
+        assert_eq!(web.host_id, "a1");
+        // 同一台主机合并,不同主机分开。
+        assert_eq!(web.key, notice("a1").key);
+        assert_ne!(web.key, notice("db").key);
+        assert_eq!(
+            request_host_id(&exec_request("web"), &hosts).as_deref(),
+            Some("a1")
+        );
+        assert_eq!(request_host_id(&exec_request("nope"), &hosts), None);
+        // 其它能力不产生这条提示。
+        let mut other = exec_request("web");
+        other.capability = "git_log_selection".into();
+        assert!(auto_run_notice(&other, &hosts, "zh-CN", None).is_none());
     }
 }

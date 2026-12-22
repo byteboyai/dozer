@@ -149,7 +149,7 @@ pub const LIST_HOSTS: CapabilityToolSpec = CapabilityToolSpec {
 /// `ssh_exec`:在远端主机上执行一条命令。
 pub const EXEC: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_exec", CapabilityPolicy::NeedsApproval, true),
-    description: "在用户配置的 SSH 主机上执行一条命令,返回退出码与输出(stdout/stderr)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。timeout_secs 默认 60、上限 600;输出超过 65536 字节时保留开头 16384 字节与结尾,截断中间并标记。同一主机最多同时进行 3 个请求。",
+    description: "在用户配置的 SSH 主机上执行一条命令,返回退出码与输出(stdout/stderr)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。timeout_secs 默认 60、上限 600;输出超过 65536 字节时保留开头 16384 字节与结尾,截断中间并标记。同一主机最多同时进行 3 个请求。exit_code 为 null 表示退出状态未知(例如连接中断或超时),不代表成功;命令若在后台留下仍占用输出的子进程会一直等到超时,请把后台进程的输出重定向。",
     params_schema: exec_schema,
 };
 
@@ -288,6 +288,17 @@ mod tests {
             let has_host = required.is_some_and(|r| r.iter().any(|v| v == "host"));
             assert_eq!(has_host, s.decl.name != "ssh_list_hosts", "{}", s.decl.name);
         }
+    }
+
+    #[test]
+    fn exec_description_says_null_exit_code_means_unknown() {
+        let d = EXEC.description;
+        assert!(
+            d.contains("exit_code 为 null 表示退出状态未知") && d.contains("不代表成功"),
+            "{d}"
+        );
+        // 留在后台、仍占着输出的子进程会让调用一直等到超时。
+        assert!(d.contains("后台") && d.contains("重定向"), "{d}");
     }
 
     #[test]

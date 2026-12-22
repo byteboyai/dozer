@@ -41,8 +41,6 @@ pub(crate) struct ApprovalAsk {
     pub bound: Option<String>,
 }
 
-// Built only by gate functions; `GATES` is empty until the first gated capability lands.
-#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) enum Decision {
     Auto,
@@ -50,11 +48,15 @@ pub(crate) enum Decision {
     Fail(CapabilityErrorClass, String),
 }
 
-// Read only by gate functions; `GATES` is empty until the first gated capability lands.
-#[allow(dead_code)]
 pub(crate) struct GateContext<'a> {
     pub request: &'a CapabilityRequest,
     pub workspace: Option<&'a crate::workspace::Workspace>,
+    /// The UI language for the strings of an `Ask`.
+    pub locale: &'a str,
+    /// Set when a waiting request is decided again: the `ApprovalAsk::bound`
+    /// it was queued with. The gate must judge that same object, not whatever
+    /// the arguments resolve to by now.
+    pub bound: Option<&'a str>,
 }
 
 pub(crate) struct Gate {
@@ -62,10 +64,12 @@ pub(crate) struct Gate {
     pub decide: fn(&GateContext<'_>) -> Decision,
 }
 
-pub(crate) const GATES: &[Gate] = &[];
+pub(crate) const GATES: &[Gate] = &[Gate {
+    capability: "ssh_exec",
+    decide: crate::extensions::ssh::agent::decide,
+}];
 
-// Used by the consistency tests until the first gated capability lands.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(crate) fn gate_for(capability: &str) -> Option<&'static Gate> {
     GATES.iter().find(|gate| gate.capability == capability)
 }

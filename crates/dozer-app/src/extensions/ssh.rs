@@ -114,8 +114,8 @@ pub(crate) fn terminal_error_channel(e: impl std::fmt::Display) -> dozer_model::
 /// 独立子模块避免 `ssh.rs` 继续膨胀(镜像 `extensions/project/links.rs`)。
 pub mod sftp;
 
-/// 外部 agent 操作 SSH 主机用的辅助(主机查找、输出截断、本地路径校验、执行命令)。
-mod agent;
+/// 外部 agent 操作 SSH 主机:审批门禁与执行调度(主机查找、限流、输出截断等)。
+pub(crate) mod agent;
 
 #[cfg(test)]
 mod test_server;
@@ -636,8 +636,6 @@ pub enum Message {
     /// 审批弹窗「批准并不再询问」:把这台主机置为允许 agent 自动执行。带
     /// `project_id`——主机按项目存,消息必须路由到该项目的 workspace,不能落到
     /// 当前聚焦的项目(见 `message_project`)。
-    // 构造方是审批弹窗的「批准并不再询问」按钮,由后续任务接上;在此之前只有测试构造。
-    #[allow(dead_code)]
     AgentAutoApprove {
         project_id: i64,
         host_id: String,

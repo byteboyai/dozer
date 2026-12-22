@@ -2456,6 +2456,38 @@
     }
   },
   {
+    "name": "ssh_exec",
+    "description": "在用户配置的 SSH 主机上执行一条命令,返回退出码与输出(stdout/stderr)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。timeout_secs 默认 60、上限 600;输出超过 65536 字节时保留开头 16384 字节与结尾,截断中间并标记。同一主机最多同时进行 3 个请求。exit_code 为 null 表示退出状态未知(例如连接中断或超时),不代表成功;命令若在后台留下仍占用输出的子进程会一直等到超时,请把后台进程的输出重定向。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "command": {
+          "description": "要在远端执行的命令。",
+          "type": "string"
+        },
+        "host": {
+          "description": "主机的 `id` 或精确 `name`(见 `ssh_list_hosts`)。",
+          "type": "string"
+        },
+        "timeout_secs": {
+          "default": null,
+          "description": "超时秒数,默认 60,上限 600。",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "host",
+        "command"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "ssh_list_hosts",
     "description": "列出用户在 Dozer 里配置的 SSH 主机:id、name、地址与是否设为自动批准。其余 ssh_* 工具的 host 参数就用这里返回的 id 或精确 name。只读,不需要审批,不会连接任何主机。",
     "inputSchema": {

@@ -1,4 +1,4 @@
-//! 注册表就是"现有 47 个工具 + 它们的层次/组/策略"的唯一声明处。
+//! 注册表就是"现有 49 个工具 + 它们的层次/组/策略"的唯一声明处。
 //! 名字必须与 `tests/fixtures/tools_list_golden.json` 逐字一致。
 
 use dozer_capability::{CapabilityDecl, ExecLocation, Layer};
@@ -20,7 +20,7 @@ fn golden_names() -> Vec<String> {
 #[test]
 fn registry_names_equal_the_golden_tools_list() {
     let mut names: Vec<&str> = dozer_mcp::registry::DECLS.iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 48, "注册表应恰好声明 48 条能力");
+    assert_eq!(names.len(), 49, "注册表应恰好声明 49 条能力");
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
@@ -30,7 +30,7 @@ fn registry_names_equal_the_golden_tools_list() {
 
 #[test]
 fn registry_groups_match_the_feature_groups() {
-    let expected: [(&str, &[&str]); 7] = [
+    let expected: [(&str, &[&str]); 8] = [
         ("memory", &["write_memory", "list_memories", "get_memory"]),
         ("summary", &["submit_session_summary"]),
         (
@@ -88,6 +88,7 @@ fn registry_groups_match_the_feature_groups() {
             "git_log",
             &["git_log_list", "git_log_files", "git_log_selection"],
         ),
+        ("ssh", &["ssh_list_hosts", "ssh_exec"]),
     ];
     for (group, names) in expected {
         assert_eq!(
@@ -97,7 +98,7 @@ fn registry_groups_match_the_feature_groups() {
         );
     }
     let total: usize = expected.iter().map(|(_, names)| names.len()).sum();
-    assert_eq!(total, 47);
+    assert_eq!(total, 49);
 }
 
 #[test]
@@ -143,7 +144,7 @@ fn every_declared_tool_has_exactly_one_route_and_one_declaration() {
         dozer_panel_browser::capabilities::SPECS,
         &dozer_git_log::SPECS[..],
         // ssh 的工具逐个任务登记,这里同步追加(全部登记后换成 `dozer_panel_ssh::SPECS`)。
-        &[&dozer_panel_ssh::LIST_HOSTS][..],
+        &[&dozer_panel_ssh::LIST_HOSTS, &dozer_panel_ssh::EXEC][..],
     ] {
         from_specs.extend(specs.iter().map(|spec| spec.decl.name));
     }
@@ -222,6 +223,7 @@ const DECLARATIONS: &[&str] = &[
     "git_log_files git_log/git_log ReadOnly Local",
     "git_log_selection git_log/git_log ReadOnly Gui(Parallel,5000ms,read,uncancellable)",
     "ssh_list_hosts ssh/ssh ReadOnly Gui(Parallel,1020000ms,read,cancellable)",
+    "ssh_exec ssh/ssh NeedsApproval Gui(Parallel,1020000ms,mutating,cancellable)",
 ];
 
 fn render(decl: &CapabilityDecl) -> String {

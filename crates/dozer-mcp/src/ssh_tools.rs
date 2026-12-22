@@ -14,7 +14,8 @@ use dozer_core::protocol::{
 };
 use rmcp::ErrorData as McpError;
 use rmcp::handler::server::router::tool::ToolRoute;
-use rmcp::model::CallToolResult;
+use rmcp::model::{CallToolResult, JsonObject};
+use serde::de::DeserializeOwned;
 use std::future::Future;
 
 dozer_core::scope!(LOG, module, "ssh_tools");
@@ -147,9 +148,47 @@ fn route_no_args(spec: &'static CapabilityToolSpec) -> ToolRoute<DozerMcpServer>
     })
 }
 
+/// 一个带参数的 `ssh_*` 路由:先按 `P` 校验再原样转给 GUI。
+fn route_with_args<P: DeserializeOwned + 'static>(
+    spec: &'static CapabilityToolSpec,
+    mutating: bool,
+) -> ToolRoute<DozerMcpServer> {
+    ToolRoute::new_dyn(tool(spec), move |ctx| {
+        Box::pin(async move {
+            let args = checked_args::<P>(ctx.arguments)?;
+            let ct = ctx.request_context.ct.clone();
+            run_ssh_capability(ctx.service, spec, args, mutating, async move {
+                ct.cancelled().await
+            })
+            .await
+            .map(Into::into)
+        })
+    })
+}
+
+/// 参数不合 `P` 就在这里失败,不惊动 GUI 与用户。
+fn checked_args<P: DeserializeOwned>(
+    arguments: Option<JsonObject>,
+) -> Result<serde_json::Value, McpError> {
+    let args = serde_json::Value::Object(arguments.unwrap_or_default());
+    P::deserialize(&args).map_err(|error| {
+        McpError::invalid_params(
+            failure_message(
+                CapabilityErrorClass::InvalidParams,
+                &format!("参数无法解析: {error}"),
+            ),
+            None,
+        )
+    })?;
+    Ok(args)
+}
+
 /// 当前登记的 `ssh_*` 路由(随任务逐个增加)。
 pub fn routes() -> Vec<ToolRoute<DozerMcpServer>> {
-    vec![route_no_args(&dozer_panel_ssh::LIST_HOSTS)]
+    vec![
+        route_no_args(&dozer_panel_ssh::LIST_HOSTS),
+        route_with_args::<dozer_panel_ssh::ExecParams>(&dozer_panel_ssh::EXEC, true),
+    ]
 }
 
 #[cfg(test)]
@@ -177,6 +216,23 @@ mod tests {
                 failure_message(class, "用户拒绝了这次操作"),
                 format!("[{name}] 用户拒绝了这次操作")
             );
+        }
+    }
+
+    #[test]
+    fn exec_args_are_checked_before_reaching_the_gui() {
+        let object = |value: serde_json::Value| match value {
+            serde_json::Value::Object(map) => Some(map),
+            _ => None,
+        };
+        let good = serde_json::json!({"host": "web", "command": "ls", "timeout_secs": 5});
+        assert_eq!(
+            checked_args::<dozer_panel_ssh::ExecParams>(object(good.clone())).unwrap(),
+            good
+        );
+        for bad in [None, object(serde_json::json!({"host": "web"}))] {
+            let error = checked_args::<dozer_panel_ssh::ExecParams>(bad).unwrap_err();
+            assert!(error.message.starts_with("[invalid_params] "), "{error:?}");
         }
     }
 

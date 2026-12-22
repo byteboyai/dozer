@@ -311,7 +311,7 @@ async fn selection_round_trips_through_the_bus() {
     assert!(value["reason"].is_null());
 }
 
-/// `git_log_selection` 是 L3:helper 与 daemon 都不列出它。
+/// `git_log_selection` 与全部 `ssh_*` 是 L3:helper 与 daemon 都不列出它们。
 #[test]
 fn selection_is_only_in_the_full_profile() {
     use dozer_mcp::features::McpFeatures;
@@ -332,5 +332,17 @@ fn selection_is_only_in_the_full_profile() {
             "{profile:?} must not list git_log_selection: {names:?}"
         );
         assert!(names.contains(&"git_log_list".to_string()));
+        assert!(
+            !names.iter().any(|name| name.starts_with("ssh_")),
+            "{profile:?} must not list ssh tools: {names:?}"
+        );
     }
+    let full = DozerMcpServer::with_profile(
+        Client::new(PathBuf::from("/nonexistent/dozerd.sock")),
+        None,
+        McpFeatures::all(),
+        "t".into(),
+        McpProfile::Full,
+    );
+    assert!(tool_names(&full).contains(&"ssh_exec".to_string()));
 }

@@ -18,8 +18,10 @@ use crate::approval::{
     APPROVAL_TIMEOUT, ApprovalAsk, ApprovalOutcome, Decision, Enqueued, GATES, Gate, GateContext,
     Next, Resolved, next_step,
 };
-use crate::extensions::ssh::{AuthMethod, SshHost};
-use crate::workspace::{ShellIo, Workspace};
+use crate::extensions::ssh::{self, AuthMethod, SshHost};
+use crate::extensions::toast::Level;
+use crate::workspace::ShellIo;
+use dozer_client::Client;
 use dozer_core::browser_use::v2::BrowserRequestV2;
 use dozer_core::protocol::{
     CapabilityErrorClass, CapabilityRequest, CapabilityResult, CapabilityStatus, PreviewCommand,
@@ -36,6 +38,7 @@ pub const HANDLED: &[&str] = &[
     "preview_navigate",
     "git_log_selection",
     "ssh_list_hosts",
+    "ssh_exec",
     // Every browser action, including the two without an MCP tool
     // (`browser_stop` / `browser_clear_scope_storage`) that only ride the
     // legacy wire. `handled_covers_every_browser_action` keeps this in sync
@@ -148,7 +151,7 @@ pub(crate) fn plan(request: &CapabilityRequest, project_loaded: bool) -> Plan {
                 }))
             }
         }
-        "ssh_list_hosts" => {
+        "ssh_list_hosts" | "ssh_exec" => {
             if project_loaded {
                 Plan::Ssh
             } else {
@@ -228,32 +231,33 @@ pub(crate) fn list_hosts_value(hosts: &[SshHost]) -> serde_json::Value {
     json!({ "hosts": hosts })
 }
 
-/// The approval gate for `request`, `None` when its capability is ungated.
-pub(crate) fn gate_decision(
-    request: &CapabilityRequest,
-    workspace: Option<&Workspace>,
-) -> Option<Decision> {
-    gate_decision_in(GATES, request, workspace)
+/// The approval gate's decision, `None` when the capability is ungated.
+pub(crate) fn gate_decision(ctx: &GateContext<'_>) -> Option<Decision> {
+    gate_decision_in(GATES, ctx)
 }
 
 /// [`gate_decision`] over an explicit gate table (tests pass their own).
-fn gate_decision_in(
-    gates: &[Gate],
-    request: &CapabilityRequest,
-    workspace: Option<&Workspace>,
-) -> Option<Decision> {
+fn gate_decision_in(gates: &[Gate], ctx: &GateContext<'_>) -> Option<Decision> {
     let gate = gates
         .iter()
-        .find(|gate| gate.capability == request.capability)?;
-    Some((gate.decide)(&GateContext { request, workspace }))
+        .find(|gate| gate.capability == ctx.request.capability)?;
+    Some((gate.decide)(ctx))
+}
+
+/// The panel owning a gated capability, for the audit log. Only `ssh_*` is
+/// gated today.
+fn gated_panel(capability: &str) -> Option<&'static str> {
+    dozer_panel_ssh::SPECS
+        .iter()
+        .find(|spec| spec.decl.name == capability)
+        .map(|spec| spec.decl.panel)
 }
 
 /// What the gate says to do with a polled request.
 pub(crate) enum GateAction {
     /// Ungated (no gate registered for the capability): run it now.
     Run,
-    /// The gate auto-approved it: run it now, exactly like `Run`. Kept apart
-    /// so the call site can tell the two apart.
+    /// The gate auto-approved it: run it now, and tell the user it happened.
     RunAuto,
     /// Fail it without running.
     Report(CapabilityErrorClass, String),
@@ -397,17 +401,55 @@ where
 
 /// Report one terminal result to dozerd.
 fn report_capability(io: &ShellIo, result: CapabilityResult) {
+    io.handle.spawn(send_report(io.client.clone(), result));
+}
+
+async fn send_report(client: Client, result: CapabilityResult) {
+    report_with_fallback(result, |result| {
+        let client = client.clone();
+        async move {
+            client
+                .report_capability_result(result, Some(crate::workspace::gui_instance_id()))
+                .await
+        }
+    })
+    .await;
+}
+
+/// Run a cleared `ssh_exec` in the background; the task reports its own result,
+/// or nothing when the caller stopped waiting before the command started.
+fn spawn_ssh_exec(io: &ShellIo, project_id: i64, job: ssh::agent::ExecJob) {
     let client = io.client.clone();
     io.handle.spawn(async move {
-        report_with_fallback(result, |result| {
-            let client = client.clone();
-            async move {
-                client
-                    .report_capability_result(result, Some(crate::workspace::gui_instance_id()))
-                    .await
-            }
-        })
+        let request_id = job.request_id().to_string();
+        let host_id = job.host_id().to_string();
+        let keychain_host = host_id.clone();
+        let result = ssh::agent::run_exec_job(
+            job,
+            ssh::agent::host_limiter(),
+            || client.query_capability(project_id, &request_id),
+            move || ssh::keyring_password(project_id, &keychain_host),
+            |host, password, command, timeout_secs| {
+                ssh::agent::ssh_exec_once(
+                    host,
+                    password,
+                    command,
+                    timeout_secs,
+                    ssh::agent::CONNECT_TIMEOUT,
+                )
+            },
+        )
         .await;
+        match result {
+            Some(result) => send_report(client, result).await,
+            None => dozer_core::log_info!(
+                APPROVAL_LOG,
+                capability = "ssh_exec",
+                panel = "ssh",
+                host_id = host_id.as_str(),
+                "请求已不在等待,放弃执行"
+            ),
+        }
     });
 }
 
@@ -428,13 +470,25 @@ impl App {
                     Some(WorkspaceSlot::Loaded(ws)) => Some(&**ws),
                     _ => None,
                 };
-                gate_decision(&request, workspace)
+                gate_decision(&GateContext {
+                    request: &request,
+                    workspace,
+                    locale: self.locale.active_locale(),
+                    bound: None,
+                })
             };
             match gate_action(decision) {
                 GateAction::Run => {}
-                // Same as `Run` for now; a later task adds the auto-run toast/log here.
-                GateAction::RunAuto => {}
+                GateAction::RunAuto => self.note_auto_run(project_id, &request, None),
                 GateAction::Report(class, message) => {
+                    dozer_core::log_info!(
+                        APPROVAL_LOG,
+                        capability = request.capability.as_str(),
+                        panel = gated_panel(&request.capability),
+                        host_id = self.ssh_host_id(project_id, &request),
+                        class = ?class,
+                        "门禁拒绝了能力请求"
+                    );
                     report_capability(
                         &io,
                         CapabilityResult::failed(&request.request_id, class, message),
@@ -463,7 +517,7 @@ impl App {
                 }
             }
             if let Some(result) =
-                self.run_capability_request(&io, project_id, request, &mut browser_requests)
+                self.run_capability_request(&io, project_id, request, None, &mut browser_requests)
             {
                 report_capability(&io, result);
             }
@@ -471,14 +525,51 @@ impl App {
         send_browser_requests(&io, project_id, browser_requests);
     }
 
+    /// The project's configured SSH hosts; empty when it is not loaded.
+    fn ssh_hosts(&self, project_id: i64) -> &[SshHost] {
+        match self.projects.get(&project_id) {
+            Some(WorkspaceSlot::Loaded(ws)) => ws.ssh.hosts(),
+            _ => &[],
+        }
+    }
+
+    /// The host a gated request resolves to, for the audit log. `None` when it
+    /// does not resolve: the raw argument is agent text and is not logged.
+    fn ssh_host_id(&self, project_id: i64, request: &CapabilityRequest) -> Option<String> {
+        ssh::agent::request_host_id(request, self.ssh_hosts(project_id))
+    }
+
+    /// Leave a trace of a call that ran without asking: a log line, and a toast
+    /// merged per host. Neither contains the command.
+    fn note_auto_run(&mut self, project_id: i64, request: &CapabilityRequest, bound: Option<&str>) {
+        let notice = ssh::agent::auto_run_notice(
+            request,
+            self.ssh_hosts(project_id),
+            self.locale.active_locale(),
+            bound,
+        );
+        dozer_core::log_info!(
+            APPROVAL_LOG,
+            capability = request.capability.as_str(),
+            panel = gated_panel(&request.capability),
+            host_id = notice.as_ref().map(|notice| notice.host_id.as_str()),
+            "能力请求已自动放行"
+        );
+        if let Some(notice) = notice {
+            self.push_toast_keyed(APPROVAL_LOG, Level::Info, notice.text, &notice.key);
+        }
+    }
+
     /// Run one (already cleared) request. `None` when there is nothing to
     /// report yet: a browser request goes into `browser` and is reported by
-    /// the native layer.
+    /// the native layer, an `ssh_exec` reports from its own task. `bound` is
+    /// the approved `ApprovalAsk::bound`, `None` when nothing was asked.
     pub(crate) fn run_capability_request(
         &mut self,
         io: &ShellIo,
         project_id: i64,
         request: CapabilityRequest,
+        bound: Option<&str>,
         browser: &mut Vec<BrowserRequestV2>,
     ) -> Option<CapabilityResult> {
         let loaded = matches!(
@@ -514,7 +605,7 @@ impl App {
                 };
                 CapabilityResult::ok(&request.request_id, json!(selection))
             }
-            Plan::Ssh => self.run_ssh_capability(project_id, &request),
+            Plan::Ssh => return self.run_ssh_capability(io, project_id, &request, bound),
             Plan::Browser(request) => {
                 browser.push(*request);
                 return None;
@@ -528,27 +619,42 @@ impl App {
     }
 
     /// Serve one `ssh_*` capability from the project's loaded workspace.
+    /// `None` when a spawned task will report the result.
     fn run_ssh_capability(
         &mut self,
+        io: &ShellIo,
         project_id: i64,
         request: &CapabilityRequest,
-    ) -> CapabilityResult {
+        bound: Option<&str>,
+    ) -> Option<CapabilityResult> {
         let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id) else {
-            return CapabilityResult::failed(
+            return Some(CapabilityResult::failed(
                 &request.request_id,
                 CapabilityErrorClass::ProjectUnavailable,
                 "项目尚未载入",
-            );
+            ));
         };
         match request.capability.as_str() {
-            "ssh_list_hosts" => {
-                CapabilityResult::ok(&request.request_id, list_hosts_value(ws.ssh.hosts()))
-            }
-            other => CapabilityResult::failed(
+            "ssh_list_hosts" => Some(CapabilityResult::ok(
+                &request.request_id,
+                list_hosts_value(ws.ssh.hosts()),
+            )),
+            "ssh_exec" => match ssh::agent::prepare_exec(request, ws.ssh.hosts(), bound) {
+                Ok(job) => {
+                    spawn_ssh_exec(io, project_id, job);
+                    None
+                }
+                Err(message) => Some(CapabilityResult::failed(
+                    &request.request_id,
+                    CapabilityErrorClass::InvalidParams,
+                    message,
+                )),
+            },
+            other => Some(CapabilityResult::failed(
                 &request.request_id,
                 CapabilityErrorClass::Internal,
                 format!("unsupported ssh capability: {other}"),
-            ),
+            )),
         }
     }
 
@@ -574,11 +680,15 @@ impl App {
         for step in resolution_steps(Resolved { pending, outcome }) {
             match step {
                 ResolutionStep::Dispatch(message) => self.update(message),
-                ResolutionStep::Execute { request, bound: _ } => {
+                ResolutionStep::Execute { request, bound } => {
                     let mut browser = Vec::new();
-                    if let Some(result) =
-                        self.run_capability_request(&io, project_id, request, &mut browser)
-                    {
+                    if let Some(result) = self.run_capability_request(
+                        &io,
+                        project_id,
+                        request,
+                        bound.as_deref(),
+                        &mut browser,
+                    ) {
                         report_capability(&io, result);
                     }
                     send_browser_requests(&io, project_id, browser);
@@ -861,8 +971,12 @@ mod tests {
 
     #[test]
     fn handled_covers_every_browser_action() {
-        let mut expected: Vec<&str> =
-            vec!["preview_navigate", "git_log_selection", "ssh_list_hosts"];
+        let mut expected: Vec<&str> = vec![
+            "preview_navigate",
+            "git_log_selection",
+            "ssh_list_hosts",
+            "ssh_exec",
+        ];
         expected.extend_from_slice(dozer_core::browser_capability::BROWSER_CAPABILITY_NAMES);
         expected.sort_unstable();
         let mut handled = HANDLED.to_vec();
@@ -953,10 +1067,19 @@ mod tests {
         crate::approval::Decision::Fail(CapabilityErrorClass::Denied, "no".into())
     }
 
+    fn ctx(request: &CapabilityRequest) -> GateContext<'_> {
+        GateContext {
+            request,
+            workspace: None,
+            locale: "en",
+            bound: None,
+        }
+    }
+
     #[test]
     fn gate_decision_is_none_for_ungated_capabilities() {
-        assert!(gate_decision(&preview_request("r1"), None).is_none());
-        assert!(gate_decision_in(&[], &preview_request("r1"), None).is_none());
+        assert!(gate_decision(&ctx(&preview_request("r1"))).is_none());
+        assert!(gate_decision_in(&[], &ctx(&preview_request("r1"))).is_none());
     }
 
     #[test]
@@ -967,9 +1090,9 @@ mod tests {
             decide: test_gate,
         }];
         let mut request = preview_request("r1");
-        assert!(gate_decision_in(&gates, &request, None).is_none());
+        assert!(gate_decision_in(&gates, &ctx(&request)).is_none());
         request.capability = "test_gated".into();
-        match gate_decision_in(&gates, &request, None) {
+        match gate_decision_in(&gates, &ctx(&request)) {
             Some(Decision::Fail(CapabilityErrorClass::Denied, message)) => {
                 assert_eq!(message, "no")
             }
