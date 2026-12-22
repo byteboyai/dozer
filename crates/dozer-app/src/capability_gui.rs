@@ -425,7 +425,9 @@ async fn send_report(client: Client, result: CapabilityResult) {
 
 /// Run a cleared `ssh_*` call in the background; the task reports its own result,
 /// or nothing when the caller stopped waiting before the work started.
-fn spawn_ssh_job(io: &ShellIo, project_id: i64, job: ssh::agent::Job) {
+fn spawn_ssh_job(io: &ShellIo, project_id: i64, mut job: ssh::agent::Job) {
+    // 授权是对此刻的主机配置与信任给的;排队等名额期间它们变了就不执行。
+    job.pin_config_epoch(ssh::agent::host_limiter().config_epoch());
     let client = io.client.clone();
     io.handle.spawn(async move {
         let request_id = job.request_id().to_string();

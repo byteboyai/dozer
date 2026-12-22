@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::ops::ControlFlow;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -80,6 +81,8 @@ async fn load_credential(host: &SshHost, password: Option<String>) -> Result<Cre
 #[derive(Default)]
 pub(crate) struct HostLimiter {
     hosts: Mutex<HashMap<String, Arc<Semaphore>>>,
+    /// 主机配置或信任设置每变一次加一;排队等名额的调用用它发现"授权后配置变了"。
+    config_epoch: AtomicU64,
 }
 
 /// 占用中的一个名额,drop 时归还。
@@ -88,6 +91,14 @@ pub(crate) struct HostSlot {
 }
 
 impl HostLimiter {
+    pub(crate) fn config_epoch(&self) -> u64 {
+        self.config_epoch.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn note_config_changed(&self) {
+        self.config_epoch.fetch_add(1, Ordering::SeqCst);
+    }
+
     pub(crate) async fn acquire(&self, host_id: &str) -> HostSlot {
         let semaphore = self
             .hosts
@@ -104,6 +115,12 @@ impl HostLimiter {
     }
 }
 
+/// 主机配置(增删改、从磁盘重载)或信任设置变了:正在排队等名额的调用据此作废,
+/// 不会带着排队前的授权去连一台已经不是原样的主机。
+pub(crate) fn note_config_changed() {
+    host_limiter().note_config_changed();
+}
+
 /// 进程级限流器:上限针对远端主机,与哪个项目、哪个面板发起无关;执行又跑在脱离
 /// `App` 的后台任务里,所以用静态量而不是挂在 `App` 上逐层传。
 pub(crate) fn host_limiter() -> &'static HostLimiter {
@@ -111,15 +128,26 @@ pub(crate) fn host_limiter() -> &'static HostLimiter {
     &LIMITER
 }
 
+/// 排队等名额期间主机配置或信任设置变了。
+pub(crate) const CONFIG_CHANGED_WHILE_QUEUED: &str =
+    "主机配置或信任设置在排队等待期间变了,没有执行;请重新发起调用";
+
 /// 一次已放行、主机已确定的调用。含命令全文或文件内容,故不实现 `Debug`。
 pub(crate) struct Job {
     request_id: String,
     capability: String,
     host: SshHost,
     action: Action,
+    /// 放行那一刻的配置版本;`None` 表示不核对(只有测试用)。
+    pinned_epoch: Option<u64>,
 }
 
 impl Job {
+    /// 记下放行时的配置版本,[`run_job`] 拿到名额后核对。
+    pub(crate) fn pin_config_epoch(&mut self, epoch: u64) {
+        self.pinned_epoch = Some(epoch);
+    }
+
     pub(crate) fn request_id(&self) -> &str {
         &self.request_id
     }
@@ -164,6 +192,7 @@ pub(crate) fn prepare_job(
         capability: request.capability.clone(),
         host,
         action,
+        pinned_epoch: None,
     })
 }
 
@@ -189,6 +218,17 @@ where
     RF: Future<Output = Result<serde_json::Value, JobError>>,
 {
     let _slot = limiter.acquire(&job.host.id).await;
+    // 排队期间配置或信任变过:授权是对排队前那个状态给的,不带着它去连。
+    if job
+        .pinned_epoch
+        .is_some_and(|e| e != limiter.config_epoch())
+    {
+        return Some(CapabilityResult::failed(
+            &job.request_id,
+            CapabilityErrorClass::InvalidParams,
+            CONFIG_CHANGED_WHILE_QUEUED,
+        ));
+    }
     if let ControlFlow::Break(result) = check_liveness(&job.request_id, query().await) {
         return result;
     }
@@ -813,6 +853,55 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(50), limiter.acquire(host_id))
             .await
             .ok()
+    }
+
+    #[tokio::test]
+    async fn a_call_queued_across_a_config_change_fails_without_running() {
+        let limiter = Arc::new(HostLimiter::default());
+        let mut job = job(None);
+        job.pin_config_epoch(limiter.config_epoch());
+        let id = job.host_id().to_string();
+        let held = (
+            limiter.acquire(&id).await,
+            limiter.acquire(&id).await,
+            limiter.acquire(&id).await,
+        );
+        let queued = tokio::spawn({
+            let limiter = limiter.clone();
+            async move {
+                run_job(
+                    job,
+                    &limiter,
+                    || async { answer(CapabilityStatus::Running) },
+                    || None,
+                    |_, _, _| async { panic!("must not run") },
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        limiter.note_config_changed();
+        drop(held);
+        let result = queued.await.unwrap().expect("one failed result");
+        assert_eq!(result.status, CapabilityStatus::Failed);
+        assert!(result.error.unwrap().message.contains("排队等待期间"));
+    }
+
+    #[tokio::test]
+    async fn a_call_queued_without_a_config_change_still_runs() {
+        let limiter = HostLimiter::default();
+        let mut job = job(None);
+        job.pin_config_epoch(limiter.config_epoch());
+        let result = run_job(
+            job,
+            &limiter,
+            || async { answer(CapabilityStatus::Running) },
+            || None,
+            |_, _, _| async { Ok(outcome()) },
+        )
+        .await
+        .expect("a result");
+        assert_eq!(result.status, CapabilityStatus::Ok);
     }
 
     #[tokio::test]

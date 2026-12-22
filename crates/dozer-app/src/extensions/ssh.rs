@@ -377,6 +377,7 @@ pub fn hosts_path(repo: &Path) -> PathBuf {
 
 /// 重读项目的主机列表,重新解析私钥文件,并按信任库重设每台主机的自动放行状态。
 pub(crate) fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path, project_id: i64) {
+    agent::note_config_changed();
     let path = hosts_path(repo);
     ws_state.hosts = std::fs::read_to_string(&path)
         .ok()
@@ -389,6 +390,7 @@ pub(crate) fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path, proje
 }
 
 fn apply_trust(ws_state: &mut WorkspaceState, project_id: i64) {
+    agent::note_config_changed();
     if let Some(trust) = &ws_state.trust {
         trust.apply(project_id, &mut ws_state.hosts);
     }
@@ -961,6 +963,7 @@ pub fn update(
                 resolved_key,
             };
             let saved = host.clone();
+            agent::note_config_changed();
             if let Some(pos) = ws_state.hosts.iter().position(|h| h.id == id) {
                 ws_state.hosts[pos] = host;
             } else {
@@ -1173,6 +1176,7 @@ pub fn update(
 
 /// 从面板状态与信任库里去掉一台主机(钥匙串与项目文件由调用方处理)。
 fn remove_host(ws_state: &mut WorkspaceState, project_id: i64, id: &str) {
+    agent::note_config_changed();
     ws_state.hosts.retain(|h| h.id != id);
     ws_state.test_status.remove(id);
     ws_state.pending_unknown_keys.remove(id);

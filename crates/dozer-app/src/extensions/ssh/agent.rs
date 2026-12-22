@@ -18,7 +18,7 @@ mod test_support;
 #[cfg(test)]
 pub(super) use action::Action;
 pub(crate) use dispatch::{
-    CONNECT_TIMEOUT, Job, connect_and_run, host_limiter, prepare_job, run_job,
+    CONNECT_TIMEOUT, Job, connect_and_run, host_limiter, note_config_changed, prepare_job, run_job,
 };
 #[cfg(test)]
 pub(super) use dispatch::{JobError, job_result};
