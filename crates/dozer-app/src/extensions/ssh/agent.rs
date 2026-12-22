@@ -1378,4 +1378,46 @@ mod tests {
         other.capability = "git_log_selection".into();
         assert!(auto_run_notice(&other, &hosts, "zh-CN", None).is_none());
     }
+
+    // ---- 「批准并不再询问」之后重新判定其余待审请求 ----
+
+    #[test]
+    fn remembering_a_host_releases_its_other_waiting_requests_only() {
+        use crate::approval::{
+            ApprovalChoice, ApprovalOutcome, ApprovalQueue, Enqueued, newly_auto,
+        };
+        let mut hosts = vec![host("a1", "web"), host("b2", "db")];
+        let mut queue = ApprovalQueue::default();
+        let now = Instant::now();
+        // 同一台主机一条按名称、一条按 id;中间夹着另一台主机的请求。
+        let ids: Vec<_> = [("r1", "web"), ("r2", "db"), ("r3", "a1")]
+            .into_iter()
+            .map(|(request_id, key)| {
+                let request = CapabilityRequest {
+                    request_id: request_id.into(),
+                    ..exec_request(key)
+                };
+                let ask = ask_for(&hosts, key);
+                match queue.enqueue(now, 7, request, ask) {
+                    Enqueued::Queued(id) => id,
+                    other => panic!("not queued: {other:?}"),
+                }
+            })
+            .collect();
+        let released = |queue: &ApprovalQueue, hosts: &[SshHost]| {
+            newly_auto(queue.iter(), |pending| {
+                let bound = pending.ask.bound.as_deref();
+                Some(decide_for(&pending.request, Some(hosts), "zh-CN", bound))
+            })
+        };
+        assert!(released(&queue, &hosts).is_empty());
+
+        let first = queue
+            .resolve(now, 0, ids[0], ApprovalChoice::ApproveAndRemember)
+            .expect("resolved");
+        assert_eq!(first.outcome, ApprovalOutcome::Approved { remember: true });
+        hosts[0].agent_auto_approve = true; // `AgentAutoApprove` 的效果
+        assert_eq!(released(&queue, &hosts), [ids[2]]);
+        assert!(queue.iter().any(|pending| pending.id == ids[1]));
+    }
 }

@@ -165,6 +165,11 @@ impl ApprovalQueue {
         self.items.front()
     }
 
+    /// Waiting entries, oldest first.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &PendingApproval> {
+        self.items.iter()
+    }
+
     // Only the tests count entries.
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
@@ -258,6 +263,19 @@ fn lapsed_outcome(pending: &PendingApproval, now: Instant, now_ms: u64) -> Optio
     } else {
         None
     }
+}
+
+/// Which waiting entries need no human any more: those whose gate, asked again
+/// through `redecide`, now says `Auto`. Everything else keeps waiting, also a
+/// `Fail`: the user still decides, and the executor reports what is wrong.
+pub(crate) fn newly_auto<'a>(
+    pending: impl Iterator<Item = &'a PendingApproval>,
+    redecide: impl Fn(&PendingApproval) -> Option<Decision>,
+) -> Vec<ApprovalId> {
+    pending
+        .filter(|entry| matches!(redecide(entry), Some(Decision::Auto)))
+        .map(|entry| entry.id)
+        .collect()
 }
 
 /// What to do with a request once its approval resolved.
@@ -595,6 +613,18 @@ mod tests {
         let late = now + APPROVAL_TIMEOUT - Duration::from_secs(1);
         q.due_for_reconcile(late);
         assert_eq!(q.next_wake(late), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn newly_auto_picks_only_entries_whose_gate_says_auto() {
+        let (q, ids) = queue_with(Instant::now(), &["ungated", "auto", "ask", "fail"]);
+        let released = newly_auto(q.iter(), |p| match p.request.request_id.as_str() {
+            "auto" => Some(Decision::Auto),
+            "ask" => Some(Decision::Ask(Box::new(ask()))),
+            "fail" => Some(Decision::Fail(CapabilityErrorClass::Internal, "m".into())),
+            _ => None,
+        });
+        assert_eq!(released, [ids[1]]);
     }
 
     #[test]

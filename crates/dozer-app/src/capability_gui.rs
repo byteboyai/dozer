@@ -15,8 +15,8 @@
 
 use crate::app::{App, MaximizedPane, Message, PanelKind, WorkspaceSlot, loaded_workspace_mut};
 use crate::approval::{
-    APPROVAL_TIMEOUT, ApprovalAsk, ApprovalOutcome, Decision, Enqueued, GATES, Gate, GateContext,
-    Next, Resolved, next_step,
+    APPROVAL_TIMEOUT, ApprovalAsk, ApprovalChoice, ApprovalOutcome, Decision, Enqueued, GATES,
+    Gate, GateContext, Next, Resolved, newly_auto, next_step,
 };
 use crate::extensions::ssh::{self, AuthMethod, SshHost};
 use crate::extensions::toast::Level;
@@ -677,9 +677,13 @@ impl App {
         );
         let io = self.shell_io();
         let project_id = pending.project_id;
+        let mut remembered = false;
         for step in resolution_steps(Resolved { pending, outcome }) {
             match step {
-                ResolutionStep::Dispatch(message) => self.update(message),
+                ResolutionStep::Dispatch(message) => {
+                    self.update(message);
+                    remembered = true;
+                }
                 ResolutionStep::Execute { request, bound } => {
                     let mut browser = Vec::new();
                     if let Some(result) = self.run_capability_request(
@@ -695,6 +699,47 @@ impl App {
                 }
                 ResolutionStep::Report(result) => report_capability(&io, result),
             }
+        }
+        if remembered {
+            self.release_newly_auto_approvals();
+        }
+    }
+
+    /// After a "remember": waiting requests the new rule covers run now, or the
+    /// user would be asked again about what they just allowed. They run like
+    /// any auto-approved call, trace included. Does not recurse: these resolve
+    /// without a "remember".
+    fn release_newly_auto_approvals(&mut self) {
+        let released = newly_auto(self.approvals.iter(), |pending| {
+            let workspace = match self.projects.get(&pending.project_id) {
+                Some(WorkspaceSlot::Loaded(ws)) => Some(&**ws),
+                _ => None,
+            };
+            gate_decision(&GateContext {
+                request: &pending.request,
+                workspace,
+                locale: self.locale.active_locale(),
+                bound: pending.ask.bound.as_deref(),
+            })
+        });
+        for id in released {
+            let Some(resolved) = self.approvals.resolve(
+                Instant::now(),
+                dozer_core::browser_use::now_ms(),
+                id,
+                ApprovalChoice::Approve,
+            ) else {
+                continue;
+            };
+            // A lapsed entry resolves to TimedOut/Cancelled and does not run.
+            if matches!(resolved.outcome, ApprovalOutcome::Approved { .. }) {
+                self.note_auto_run(
+                    resolved.pending.project_id,
+                    &resolved.pending.request,
+                    resolved.pending.ask.bound.as_deref(),
+                );
+            }
+            self.approval_resolved(resolved);
         }
     }
 }
