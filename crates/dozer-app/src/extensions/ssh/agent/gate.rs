@@ -132,11 +132,11 @@ struct ActionSummary {
     detail: Option<String>,
 }
 
-/// 标题里的路径最多多少个字符。
+/// 标题里的路径、主机名各自最多多少个字符。
 const TITLE_PATH_CHARS: usize = 80;
 
-/// 标题用的路径:太长时省略中间,开头和文件名都还看得见;完整路径另有字段。先转义再
-/// 截断,否则不可见字符转义后又会变长。
+/// 标题用的路径或主机名:太长时省略中间,开头和文件名都还看得见;完整的值另有字段。
+/// 先转义再截断,否则不可见字符转义后又会变长。
 fn title_path(path: &str) -> String {
     let path = sanitize_line(path);
     let count = path.chars().count();
@@ -151,6 +151,8 @@ fn title_path(path: &str) -> String {
 
 /// 只依据参数与本机一端的文件,不连接主机(所以不知道远端目标是否已存在)。
 fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
+    let host = title_path(host);
+    let host = host.as_str();
     let args = |key: &str, fallback: &str, args: &[(&str, &str)]| {
         crate::i18n::panel_text_args(SSH_OWNER, key, fallback, locale, args)
     };
@@ -186,7 +188,7 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
             title: args(
                 "agent.list_title",
                 "List a directory on {host}: {path}",
-                &[("host", host), ("path", &path)],
+                &[("host", host), ("path", &title_path(&path))],
             ),
             fields: vec![path_field(&path)],
             detail: None,
@@ -195,7 +197,7 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
             title: args(
                 "agent.read_title",
                 "Read a file on {host}: {path}",
-                &[("host", host), ("path", &path)],
+                &[("host", host), ("path", &title_path(&path))],
             ),
             fields: vec![path_field(&path)],
             detail: None,
@@ -235,7 +237,7 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
                 title: args(
                     "agent.write_title",
                     "Write a file on {host}: {path}",
-                    &[("host", host), ("path", &path)],
+                    &[("host", host), ("path", &title_path(&path))],
                 ),
                 fields,
                 detail: (shown > 0).then(|| content[..shown].to_string()),
@@ -308,7 +310,8 @@ pub(crate) struct AutoRunNotice {
     pub(crate) text: dozer_model::LocalizedText,
 }
 
-/// 只说谁、在哪台主机上、做了哪一类事,不含命令、路径或内容。不是要审批的 `ssh_*`
+/// 只说放行了谁、在哪台主机上、哪一类事,不含命令、路径或内容;写在执行之前,所以
+/// 不能说成已经执行。不是要审批的 `ssh_*`
 /// 能力或主机解析不到时为 `None`。
 pub(crate) fn auto_run_notice(
     request: &CapabilityRequest,
@@ -333,7 +336,7 @@ pub(crate) fn auto_run_notice(
             crate::i18n::panel_keyed_args(
                 SSH_OWNER,
                 "agent.auto_ran",
-                "{agent} ran a command on {host}",
+                "Auto-approved a command call by {agent} on {host}",
                 &args,
             ),
         )
@@ -343,7 +346,7 @@ pub(crate) fn auto_run_notice(
             crate::i18n::panel_keyed_args(
                 SSH_OWNER,
                 "agent.auto_files",
-                "{agent} worked with files on {host}",
+                "Auto-approved a file operation by {agent} on {host}",
                 &args,
             ),
         )
@@ -553,7 +556,7 @@ mod tests {
         let web = notice("web");
         assert_eq!(
             crate::i18n::render_localized(&web.text, "zh-CN"),
-            "Claude 在 web 上执行了一条命令"
+            "已自动放行 Claude 在 web 上的一次命令调用"
         );
         assert!(!format!("{:?}{}", web.text, web.key).contains("done-marker"));
         assert_eq!(web.host_id, "a1");
@@ -829,6 +832,46 @@ mod tests {
         assert_eq!(title_path(&"x".repeat(80)), "x".repeat(80));
     }
 
+    /// 路径由 agent 提供,主机名来自项目里可写的文件:都不能把标题撑长,完整值在字段里。
+    #[test]
+    fn long_paths_and_host_names_never_stretch_a_title() {
+        let project = Project::new();
+        let path = format!("/{}", "p".repeat(4_999));
+        let name = "h".repeat(5_000);
+        let hosts = [host("a1", &name)];
+        let mut requests = sftp_requests().to_vec();
+        requests.push(exec_request("a1"));
+        // `ssh_list_hosts` 不审批,没有标题;其余工具一个不漏。
+        assert_eq!(requests.len(), dozer_panel_ssh::SPECS.len() - 1);
+        for mut request in requests {
+            request.args["host"] = "a1".into();
+            let has_path = ["path", "remote_path"].into_iter().any(|key| {
+                let found = request.args.get(key).is_some();
+                if found {
+                    request.args[key] = path.clone().into();
+                }
+                found
+            });
+            for locale in ["zh-CN", "en"] {
+                let scope = &project.scope;
+                let summary = expect_ask(decide_for(
+                    &request,
+                    Some(&hosts),
+                    true,
+                    scope,
+                    locale,
+                    None,
+                ))
+                .summary;
+                let length = summary.title.chars().count();
+                assert!(length < 200, "{} {locale}: {length}", request.capability);
+                let shown = |value: &str| summary.fields.iter().any(|(_, v)| v == value);
+                assert!(shown(&name), "{}", request.capability);
+                assert_eq!(shown(&path), has_path, "{}", request.capability);
+            }
+        }
+    }
+
     /// 自动放行时日志与 Toast 只用 [`AutoRunNotice`] 的字段。
     #[test]
     fn write_content_never_reaches_logs_or_toast_text() {
@@ -837,13 +880,13 @@ mod tests {
             let notice = auto_run_notice(&request, &hosts, "zh-CN", None).expect("notice");
             assert_eq!(
                 crate::i18n::render_localized(&notice.text, "zh-CN"),
-                "Claude 在 web 上操作了文件"
+                "已自动放行 Claude 在 web 上的一次文件操作"
             );
             let everything = format!("{:?} {} {}", notice.text, notice.key, notice.host_id);
             assert!(!everything.contains("secret-content"), "{everything}");
             assert!(!everything.contains("config.toml"), "{everything}");
             assert!(!everything.contains("load-"), "{everything}");
-            // 不与「执行了一条命令」互相顶掉。
+            // 不与命令的提示互相顶掉。
             let exec = auto_run_notice(&exec_request("web"), &hosts, "zh-CN", None).unwrap();
             assert_ne!(notice.key, exec.key);
         }
