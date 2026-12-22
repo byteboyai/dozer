@@ -356,6 +356,33 @@ mod backend {
         })
     }
 
+    /// 生产与测试共用的订阅器组装:守卫在最前面(对所有输出层生效),随后是
+    /// `RUST_LOG` 过滤器和各输出层。测试直接调用它而不是手工重建同样的组合,
+    /// 这样守卫被挪到别处或被拿掉时测试会真的失败。
+    pub(crate) fn assemble<W>(
+        filter: tracing_subscriber::EnvFilter,
+        file_writer: Option<W>,
+        console: Console,
+    ) -> impl tracing::Subscriber + Send + Sync
+    where
+        W: for<'a> tracing_subscriber::fmt::MakeWriter<'a> + Send + Sync + 'static,
+    {
+        let file_layer = file_writer.map(|writer| {
+            tracing_subscriber::fmt::layer()
+                .with_writer(writer)
+                .with_ansi(false)
+        });
+        let stdout_layer = (console == Console::Stdout).then(tracing_subscriber::fmt::layer);
+        let stderr_layer = (console == Console::Stderr)
+            .then(|| tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
+        tracing_subscriber::registry()
+            .with(secret_guard())
+            .with(filter)
+            .with(stdout_layer)
+            .with(stderr_layer)
+            .with(file_layer)
+    }
+
     /// `Daemon` 沿用 dozerd 现状输出到 stdout,`App` 输出到 stderr。
     pub fn init(component: Component, version: &'static str) -> Guard {
         let console = match component {
@@ -383,30 +410,14 @@ mod backend {
         if dir_ok {
             prune_old_logs(dir, SystemTime::now(), RETENTION_DAYS);
         }
-        let (file_layer, worker) = if dir_ok {
+        let (file_writer, worker) = if dir_ok {
             let appender = tracing_appender::rolling::daily(dir, &*component.current_file_prefix());
             let (writer, guard) = tracing_appender::non_blocking(appender);
-            (
-                Some(
-                    tracing_subscriber::fmt::layer()
-                        .with_writer(writer)
-                        .with_ansi(false),
-                ),
-                Some(guard),
-            )
+            (Some(writer), Some(guard))
         } else {
             (None, None)
         };
-        let stdout_layer = (console == Console::Stdout).then(tracing_subscriber::fmt::layer);
-        let stderr_layer = (console == Console::Stderr)
-            .then(|| tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
-        let _ = tracing_subscriber::registry()
-            .with(secret_guard())
-            .with(filter)
-            .with(stdout_layer)
-            .with(stderr_layer)
-            .with(file_layer)
-            .try_init();
+        let _ = assemble(filter, file_writer, console).try_init();
         if !dir_ok {
             tracing::warn!(target: "dozer::module::log", ?dir, "创建日志目录失败,本次运行只输出到控制台");
         }
@@ -465,19 +476,15 @@ mod backend_tests {
         String::from_utf8(buf.0.lock().unwrap().clone()).unwrap()
     }
 
-    /// Same composition as `init_at`: the guard sits on the registry in front of
-    /// the env filter and the output layer.
+    /// Built by the very function `init_at` uses, so the guard's position in the
+    /// real composition is what is under test.
     fn capture_guarded(directives: &str) -> String {
-        use tracing_subscriber::layer::SubscriberExt;
         let buf = Buf::default();
-        let sub = tracing_subscriber::registry()
-            .with(super::backend::secret_guard())
-            .with(tracing_subscriber::EnvFilter::new(directives))
-            .with(
-                tracing_subscriber::fmt::layer()
-                    .with_writer(buf.clone())
-                    .with_ansi(false),
-            );
+        let sub = super::backend::assemble(
+            tracing_subscriber::EnvFilter::new(directives),
+            Some(buf.clone()),
+            super::backend::Console::None,
+        );
         tracing::subscriber::with_default(sub, || {
             tracing::trace!(target: "russh::client", "secret-trace");
             tracing::debug!(target: "russh::client::encrypted", "secret-debug");
