@@ -1,9 +1,6 @@
 //! Pure approval logic: the pending queue, outcome mapping and detail
 //! sanitiser. No `App` dependency; every clock is an injected parameter.
 
-// Later tasks wire these items into the GUI.
-#![allow(dead_code)]
-
 use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest, CapabilityResult};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -37,6 +34,8 @@ pub(crate) struct ApprovalAsk {
     pub remember: Option<RememberOffer>,
 }
 
+// Built only by gate functions; `GATES` is empty until the first gated capability lands.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub(crate) enum Decision {
     Auto,
@@ -44,6 +43,8 @@ pub(crate) enum Decision {
     Fail(CapabilityErrorClass, String),
 }
 
+// Read only by gate functions; `GATES` is empty until the first gated capability lands.
+#[allow(dead_code)]
 pub(crate) struct GateContext<'a> {
     pub request: &'a CapabilityRequest,
     pub workspace: Option<&'a crate::workspace::Workspace>,
@@ -56,6 +57,8 @@ pub(crate) struct Gate {
 
 pub(crate) const GATES: &[Gate] = &[];
 
+// Used by the consistency tests until the first gated capability lands.
+#[allow(dead_code)]
 pub(crate) fn gate_for(capability: &str) -> Option<&'static Gate> {
     GATES.iter().find(|gate| gate.capability == capability)
 }
@@ -131,6 +134,8 @@ impl ApprovalQueue {
         self.items.front()
     }
 
+    // Only the tests count entries.
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.items.len()
     }

@@ -3025,6 +3025,40 @@ impl App {
         self.toast.expire(std::time::Instant::now())
     }
 
+    /// 距最近一次审批到期/对账的剩余时间(`about_to_wait` 据此排唤醒,
+    /// 队列为空返回 `None`)。
+    pub fn next_approval_wake(&self) -> Option<std::time::Duration> {
+        self.approvals.next_wake(std::time::Instant::now())
+    }
+
+    /// 处理审批队列的时间:到期项按超时/取消处理;到了对账时间的项向 daemon
+    /// 查一次请求是否还在等,已作废的发 `ApprovalGone` 撤掉。返回是否有项到期。
+    pub fn advance_approvals(&mut self) -> bool {
+        let now = std::time::Instant::now();
+        let expired = self
+            .approvals
+            .expire(now, dozer_core::browser_use::now_ms());
+        let any = !expired.is_empty();
+        for resolved in expired {
+            self.approval_resolved(resolved);
+        }
+        let due = self.approvals.due_for_reconcile(now);
+        if !due.is_empty() {
+            let io = self.shell_io();
+            for (id, project_id, request_id) in due {
+                let client = io.client.clone();
+                let proxy = io.proxy.clone();
+                io.handle.spawn(async move {
+                    let answer = client.query_capability(project_id, &request_id).await;
+                    if crate::capability_gui::request_is_gone(&answer) {
+                        let _ = proxy.send_event(Message::ApprovalGone(id));
+                    }
+                });
+            }
+        }
+        any
+    }
+
     /// 推进新增闪光倒计时(每帧 `new_events` 调用):到点且用户未手动改选则
     /// 自动清除选中高亮。
     pub fn advance_todo_flash(&mut self) {

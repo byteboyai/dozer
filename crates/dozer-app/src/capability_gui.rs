@@ -14,14 +14,21 @@
 //! already owns `browser_native.run_v2` and the navigation mirroring.
 
 use crate::app::{App, MaximizedPane, Message, PanelKind, WorkspaceSlot, loaded_workspace_mut};
+use crate::approval::{
+    APPROVAL_TIMEOUT, ApprovalOutcome, Decision, GATES, Gate, GateContext, Next, Resolved,
+    next_step,
+};
+use crate::workspace::{ShellIo, Workspace};
 use dozer_core::browser_use::v2::BrowserRequestV2;
 use dozer_core::protocol::{
-    CapabilityErrorClass, CapabilityRequest, CapabilityResult, PreviewCommand,
+    CapabilityErrorClass, CapabilityRequest, CapabilityResult, CapabilityStatus, PreviewCommand,
     PreviewCommandOutcome,
 };
 use serde_json::json;
+use std::time::Instant;
 
 dozer_core::scope!(LOG, module, "preview");
+dozer_core::scope!(pub(crate) APPROVAL_LOG, module, "approval");
 
 /// GUI capabilities this build executes.
 pub const HANDLED: &[&str] = &[
@@ -183,9 +190,50 @@ pub(crate) fn browser_result_report(
     )
 }
 
+/// The approval gate for `request`, `None` when its capability is ungated.
+pub(crate) fn gate_decision(
+    request: &CapabilityRequest,
+    workspace: Option<&Workspace>,
+) -> Option<Decision> {
+    gate_decision_in(GATES, request, workspace)
+}
+
+/// [`gate_decision`] over an explicit gate table (tests pass their own).
+fn gate_decision_in(
+    gates: &[Gate],
+    request: &CapabilityRequest,
+    workspace: Option<&Workspace>,
+) -> Option<Decision> {
+    let gate = gates
+        .iter()
+        .find(|gate| gate.capability == request.capability)?;
+    Some((gate.decide)(&GateContext { request, workspace }))
+}
+
+/// Whether the daemon's answer to `query_capability` says the request is over
+/// (finished, failed, or unknown) so a waiting approval is moot. A failed
+/// query says nothing about the request and keeps the entry.
+pub(crate) fn request_is_gone<E>(answer: &Result<CapabilityResult, E>) -> bool {
+    matches!(answer, Ok(result) if result.status != CapabilityStatus::Running)
+}
+
+/// Report one terminal result to dozerd.
+fn report_capability(io: &ShellIo, result: CapabilityResult) {
+    let client = io.client.clone();
+    io.handle.spawn(async move {
+        if let Err(error) = client
+            .report_capability_result(result, Some(crate::workspace::gui_instance_id()))
+            .await
+        {
+            dozer_core::log_warn!(LOG, %error, "回报能力结果失败");
+        }
+    });
+}
+
 impl App {
     /// Execute the capability requests polled for one open project and report
-    /// each terminal result to dozerd.
+    /// each terminal result to dozerd. Gated capabilities are queued for the
+    /// user instead and run (or fail) when the approval resolves.
     pub(crate) fn capability_requests_fetched(
         &mut self,
         project_id: i64,
@@ -194,67 +242,151 @@ impl App {
         let io = self.shell_io();
         let mut browser_requests = Vec::new();
         for request in requests {
-            let loaded = matches!(
-                self.projects.get(&project_id),
-                Some(WorkspaceSlot::Loaded(_))
-            );
-            let result = match plan(&request, loaded) {
-                Plan::Preview(command) => {
-                    let outcome = loaded_workspace_mut(&mut self.projects, project_id)
-                        .map(|ws| ws.apply_preview_command(&command, &io));
-                    let outcome = outcome.unwrap_or_else(|| PreviewCommandOutcome::NotFound {
-                        request_id: command.request_id.clone(),
-                        detail: "项目尚未载入".into(),
-                    });
-                    CapabilityResult::ok(&request.request_id, json!(outcome))
-                }
-                Plan::GitLogSelection => {
-                    let project = loaded_workspace_mut(&mut self.projects, project_id)
-                        .and_then(|ws| ws.active_project_path());
-                    let on_screen = git_log_on_screen(
-                        self.is_home(),
-                        (self.left_view, self.left_collapsed),
-                        (self.right_view, self.right_collapsed),
-                        self.maximized,
+            let decision = {
+                let workspace = match self.projects.get(&project_id) {
+                    Some(WorkspaceSlot::Loaded(ws)) => Some(&**ws),
+                    _ => None,
+                };
+                gate_decision(&request, workspace)
+            };
+            match decision {
+                None | Some(Decision::Auto) => {}
+                Some(Decision::Fail(class, message)) => {
+                    report_capability(
+                        &io,
+                        CapabilityResult::failed(&request.request_id, class, message),
                     );
-                    let selection = match project {
-                        Some(project) => self.git_log.selection(&project, on_screen),
-                        None => dozer_git_log::Selection {
-                            selected: None,
-                            selected_file: None,
-                            reason: Some("项目尚未载入".into()),
-                        },
-                    };
-                    CapabilityResult::ok(&request.request_id, json!(selection))
-                }
-                Plan::Browser(browser) => {
-                    browser_requests.push(*browser);
                     continue;
                 }
-                Plan::ReportOk(value) => CapabilityResult::ok(&request.request_id, value),
-                Plan::Fail(class, message) => {
-                    CapabilityResult::failed(&request.request_id, class, message)
+                Some(Decision::Ask(ask)) => {
+                    let capability = request.capability.clone();
+                    let panel = ask.panel;
+                    let queued = self
+                        .approvals
+                        .enqueue(Instant::now(), project_id, request, *ask)
+                        .is_some();
+                    dozer_core::log_info!(
+                        APPROVAL_LOG,
+                        capability,
+                        panel,
+                        queued,
+                        "能力请求等待审批"
+                    );
+                    continue;
                 }
-            };
-            let client = io.client.clone();
-            io.handle.spawn(async move {
-                if let Err(error) = client
-                    .report_capability_result(result, Some(crate::workspace::gui_instance_id()))
-                    .await
+            }
+            if let Some(result) =
+                self.run_capability_request(&io, project_id, request, &mut browser_requests)
+            {
+                report_capability(&io, result);
+            }
+        }
+        send_browser_requests(&io, project_id, browser_requests);
+    }
+
+    /// Run one (already cleared) request. `None` when there is nothing to
+    /// report yet: a browser request goes into `browser` and is reported by
+    /// the native layer.
+    pub(crate) fn run_capability_request(
+        &mut self,
+        io: &ShellIo,
+        project_id: i64,
+        request: CapabilityRequest,
+        browser: &mut Vec<BrowserRequestV2>,
+    ) -> Option<CapabilityResult> {
+        let loaded = matches!(
+            self.projects.get(&project_id),
+            Some(WorkspaceSlot::Loaded(_))
+        );
+        let result = match plan(&request, loaded) {
+            Plan::Preview(command) => {
+                let outcome = loaded_workspace_mut(&mut self.projects, project_id)
+                    .map(|ws| ws.apply_preview_command(&command, io));
+                let outcome = outcome.unwrap_or_else(|| PreviewCommandOutcome::NotFound {
+                    request_id: command.request_id.clone(),
+                    detail: "项目尚未载入".into(),
+                });
+                CapabilityResult::ok(&request.request_id, json!(outcome))
+            }
+            Plan::GitLogSelection => {
+                let project = loaded_workspace_mut(&mut self.projects, project_id)
+                    .and_then(|ws| ws.active_project_path());
+                let on_screen = git_log_on_screen(
+                    self.is_home(),
+                    (self.left_view, self.left_collapsed),
+                    (self.right_view, self.right_collapsed),
+                    self.maximized,
+                );
+                let selection = match project {
+                    Some(project) => self.git_log.selection(&project, on_screen),
+                    None => dozer_git_log::Selection {
+                        selected: None,
+                        selected_file: None,
+                        reason: Some("项目尚未载入".into()),
+                    },
+                };
+                CapabilityResult::ok(&request.request_id, json!(selection))
+            }
+            Plan::Browser(request) => {
+                browser.push(*request);
+                return None;
+            }
+            Plan::ReportOk(value) => CapabilityResult::ok(&request.request_id, value),
+            Plan::Fail(class, message) => {
+                CapabilityResult::failed(&request.request_id, class, message)
+            }
+        };
+        Some(result)
+    }
+
+    /// Act on a resolved approval: execute or report the request, after
+    /// dispatching the "remember" offer the user accepted (so the rule is in
+    /// place before the action runs).
+    pub(crate) fn approval_resolved(&mut self, resolved: Resolved) {
+        let Resolved { pending, outcome } = resolved;
+        let elapsed_ms = (pending.expires_at - APPROVAL_TIMEOUT)
+            .elapsed()
+            .as_millis() as u64;
+        // Never log `detail` or command content: only what and how it ended.
+        dozer_core::log_info!(
+            APPROVAL_LOG,
+            capability = %pending.request.capability,
+            panel = pending.ask.panel,
+            outcome = ?outcome,
+            elapsed_ms,
+            "审批已处理"
+        );
+        let io = self.shell_io();
+        let project_id = pending.project_id;
+        match next_step(&pending.request.request_id, &outcome) {
+            Next::Execute => {
+                if matches!(outcome, ApprovalOutcome::Approved { remember: true })
+                    && let Some(offer) = pending.ask.remember
                 {
-                    dozer_core::log_warn!(LOG, %error, "回报能力结果失败");
+                    self.update(offer.on_remember);
                 }
-            });
+                let mut browser = Vec::new();
+                if let Some(result) =
+                    self.run_capability_request(&io, project_id, pending.request, &mut browser)
+                {
+                    report_capability(&io, result);
+                }
+                send_browser_requests(&io, project_id, browser);
+            }
+            Next::Report(result) => report_capability(&io, result),
+            Next::Drop => {}
         }
-        if !browser_requests.is_empty() {
-            // The native browser layer is owned by `Runner`; route through the
-            // existing message so `browser_native.run_v2` and the navigation
-            // mirroring stay in one place.
-            let _ = io.proxy.send_event(Message::BrowserV2RequestsFetched(
-                project_id,
-                browser_requests,
-            ));
-        }
+    }
+}
+
+/// Hand browser requests to the native layer, which lives on `Runner`: go
+/// through the existing message so `browser_native.run_v2` and the navigation
+/// mirroring stay in one place.
+fn send_browser_requests(io: &ShellIo, project_id: i64, requests: Vec<BrowserRequestV2>) {
+    if !requests.is_empty() {
+        let _ = io
+            .proxy
+            .send_event(Message::BrowserV2RequestsFetched(project_id, requests));
     }
 }
 
@@ -533,5 +665,107 @@ mod tests {
             HANDLED.iter().all(|name| !ANSWERED_BY_BUS.contains(name)),
             "HANDLED and ANSWERED_BY_BUS must not overlap"
         );
+    }
+    fn test_gate(_: &crate::approval::GateContext<'_>) -> crate::approval::Decision {
+        crate::approval::Decision::Fail(CapabilityErrorClass::Denied, "no".into())
+    }
+
+    #[test]
+    fn gate_decision_is_none_for_ungated_capabilities() {
+        assert!(gate_decision(&preview_request("r1"), None).is_none());
+        assert!(gate_decision_in(&[], &preview_request("r1"), None).is_none());
+    }
+
+    #[test]
+    fn gate_decision_uses_the_registered_gate() {
+        use crate::approval::{Decision, Gate};
+        let gates = [Gate {
+            capability: "test_gated",
+            decide: test_gate,
+        }];
+        let mut request = preview_request("r1");
+        assert!(gate_decision_in(&gates, &request, None).is_none());
+        request.capability = "test_gated".into();
+        match gate_decision_in(&gates, &request, None) {
+            Some(Decision::Fail(CapabilityErrorClass::Denied, message)) => {
+                assert_eq!(message, "no")
+            }
+            other => panic!("expected the registered gate's decision, got {other:?}"),
+        }
+    }
+
+    /// Every GUI capability declared `NeedsApproval` must have a gate, or the
+    /// policy would be a label with nothing behind it.
+    #[test]
+    fn every_needs_approval_gui_capability_has_a_gate() {
+        use dozer_mcp::registry::{CapabilityPolicy, ExecLocation};
+        for decl in dozer_mcp::registry::DECLS.iter().filter(|decl| {
+            decl.policy == CapabilityPolicy::NeedsApproval
+                && matches!(decl.exec, ExecLocation::Gui(_))
+        }) {
+            assert!(
+                crate::approval::gate_for(decl.name).is_some(),
+                "{} is NeedsApproval but has no gate in approval::GATES",
+                decl.name
+            );
+        }
+    }
+
+    /// Reverse direction: a gate for a capability whose declaration does not
+    /// say `NeedsApproval` would scatter the policy over two places.
+    #[test]
+    fn every_gate_names_a_needs_approval_capability() {
+        use dozer_mcp::registry::{CapabilityPolicy, ExecLocation};
+        for gate in crate::approval::GATES {
+            let decl = dozer_mcp::registry::DECLS
+                .iter()
+                .find(|decl| decl.name == gate.capability)
+                .unwrap_or_else(|| panic!("gate {} names no declared capability", gate.capability));
+            assert_eq!(
+                decl.policy,
+                CapabilityPolicy::NeedsApproval,
+                "{} has a gate but is not NeedsApproval",
+                gate.capability
+            );
+            assert!(matches!(decl.exec, ExecLocation::Gui(_)));
+        }
+    }
+
+    /// Review Focus 4: an approval for a project that was closed meanwhile
+    /// re-plans like any request for an unloaded project: no panic, a report.
+    #[test]
+    fn approved_after_project_closed_reports_like_any_unloaded_project() {
+        assert!(matches!(
+            plan(&preview_request("r1"), false),
+            Plan::ReportOk(_)
+        ));
+        let mut git = preview_request("r2");
+        git.capability = "git_log_selection".into();
+        git.args = json!({});
+        assert!(matches!(plan(&git, false), Plan::ReportOk(_)));
+    }
+
+    /// Review Focus 5: only a definite answer that the request is no longer
+    /// running removes the entry; a failed query (transport) keeps it.
+    #[test]
+    fn reconcile_removes_the_entry_only_when_the_request_is_not_running() {
+        let running: Result<CapabilityResult, &str> = Ok(CapabilityResult {
+            request_id: "r".into(),
+            status: dozer_core::protocol::CapabilityStatus::Running,
+            value: None,
+            error: None,
+        });
+        assert!(!request_is_gone(&running));
+        let unknown: Result<CapabilityResult, &str> = Ok(CapabilityResult::failed(
+            "r",
+            CapabilityErrorClass::InvalidParams,
+            "unknown capability request id",
+        ));
+        assert!(request_is_gone(&unknown));
+        let finished: Result<CapabilityResult, &str> = Ok(CapabilityResult::ok("r", json!({})));
+        assert!(request_is_gone(&finished));
+        assert!(!request_is_gone(&Err::<CapabilityResult, &str>(
+            "daemon 断开"
+        )));
     }
 }

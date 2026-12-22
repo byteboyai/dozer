@@ -6,8 +6,8 @@
 //! todos、preview、file_edit、browser 排,组内顺序与此前手写的清单逐字一致),
 //! 现有测试与 `tests/fixtures/tools_list_golden.json` 兜住这一点。
 
-pub use dozer_capability::ExecLocation;
 use dozer_capability::{CapabilityDecl, Layer};
+pub use dozer_capability::{CapabilityPolicy, ExecLocation};
 
 /// 逐条声明。`names_in_group` 只按这张表过滤,不再另有一份名单。
 pub const DECLS: &[CapabilityDecl] = &[

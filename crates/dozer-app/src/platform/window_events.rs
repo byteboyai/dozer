@@ -3552,6 +3552,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             // 统一 Toast 到期清理:窗口宿主由 `about_to_wait` 里的
             // `sync_toast_overlay` 据 `app.toast` 销毁/收缩。
             app.advance_toasts();
+            app.advance_approvals();
             window.request_redraw();
         }
     }
@@ -3595,12 +3596,13 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             // 返回 `None` 不再空转。
             let next_drag_expand = app.next_drag_hover_expand_wake();
             let next_toast = app.next_toast_wake();
+            let next_approval = app.next_approval_wake();
             let store_wake = app.store_removal_wake();
             let next_locale = app.next_locale_wake();
             // Browser Use 的条件等待/拖拽：事件环只在输入和 CEF 自己的调度时醒，
             // 这类定时操作要自己排下一拍。
             let next_browser_timed = browser_native.cef_timed_poll_interval();
-            let wakes: [(bool, Duration); 13] = [
+            let wakes: [(bool, Duration); 14] = [
                 (
                     app.any_hover_anim_active(),
                     crate::event::HOVER_ANIM_INTERVAL,
@@ -3626,6 +3628,10 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     next_drag_expand.unwrap_or(extensions::files::DRAG_HOVER_EXPAND_DELAY),
                 ),
                 (next_toast.is_some(), next_toast.unwrap_or(Duration::ZERO)),
+                (
+                    next_approval.is_some(),
+                    next_approval.unwrap_or(Duration::ZERO),
+                ),
                 // An in-flight fetch wakes us through its completion event;
                 // only schedule the next poll when no request is pending.
                 (next_locale.is_some(), next_locale.unwrap_or(Duration::ZERO)),
