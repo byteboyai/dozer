@@ -882,10 +882,20 @@ impl MemoryStore {
         Ok(reviewed)
     }
 
-    pub fn delete(&self, project_id: i64, id: i64, actor: &str) -> Result<()> {
+    /// 带 `expected_ms`(`MemoryDetail::version_ms`)时版本对不上就不删。
+    pub fn delete(
+        &self,
+        project_id: i64,
+        id: i64,
+        actor: &str,
+        expected_ms: Option<u64>,
+    ) -> Result<()> {
         let mut conn = self.conn.lock().expect("db lock");
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let entry = entry_by_id(&tx, project_id, id)?;
+        if expected_ms.is_some_and(|ms| ms != entry.version_ms()) {
+            return Err(stale(&entry.title));
+        }
         let content = Content {
             kind: &entry.kind,
             description: &entry.description,
@@ -1089,7 +1099,13 @@ mod tests {
         let created = store
             .write(1, "标题A", "project", "d", "v1", "claude")
             .unwrap();
-        store.delete(1, created.id, "user").unwrap();
+        let version = store.get(1, created.id).unwrap().version_ms();
+        assert!(
+            store
+                .delete(1, created.id, "user", Some(version + 1))
+                .is_err()
+        );
+        store.delete(1, created.id, "user", Some(version)).unwrap();
 
         assert!(store.list(1).unwrap().is_empty());
         assert!(store.get(1, created.id).is_err(), "删除后 get 应该报不存在");
@@ -1114,7 +1130,7 @@ mod tests {
 
         assert!(store.get(2, a.id).is_err(), "不能跨项目读到别的项目的记忆");
         assert!(
-            store.delete(2, a.id, "user").is_err(),
+            store.delete(2, a.id, "user", None).is_err(),
             "不能跨项目删掉别的项目的记忆"
         );
 
@@ -1126,7 +1142,7 @@ mod tests {
     fn get_and_delete_unknown_id_error() {
         let (_dir, store) = store();
         assert!(store.get(1, 999).is_err());
-        assert!(store.delete(1, 999, "user").is_err());
+        assert!(store.delete(1, 999, "user", None).is_err());
     }
 
     #[test]
@@ -1709,7 +1725,7 @@ mod tests {
         assert_eq!((got.body.as_str(), got.revision), ("human", None));
 
         // 条目已被删掉:编辑不会把它重新建出来。
-        store.delete(1, seen.id, "user").unwrap();
+        store.delete(1, seen.id, "user", None).unwrap();
         assert!(save(&store, "human 2", "user", Some(got.updated_ms)).is_err());
         assert!(store.list(1).unwrap().is_empty());
     }

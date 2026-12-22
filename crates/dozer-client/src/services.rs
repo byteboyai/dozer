@@ -746,9 +746,10 @@ impl MemoryService for Client {
         project_id: i64,
         id: i64,
         actor: String,
+        expected_ms: Option<u64>,
     ) -> BoxFuture<'_, Result<(), ServiceError>> {
         Box::pin(async move {
-            Client::delete_memory(self, project_id, id, &actor)
+            Client::delete_memory(self, project_id, id, &actor, expected_ms)
                 .await
                 .map_err(into_service_error)
         })
@@ -1631,6 +1632,13 @@ mod project_service_tests {
             serde_json::json!({"type": "demote_memory", "project_id": 7, "id": 3,
                 "expected_ms": 42, "seen_hash": null})
         );
+        let delete = capture_request(Reply::Ok, async |m| {
+            m.delete_memory(7, 3, "user".into(), Some(42))
+                .await
+                .unwrap();
+        })
+        .await;
+        assert_eq!(delete["expected_ms"], 42, "{delete}");
         let resolve = capture_request(error(), async |m| {
             m.resolve_rule_drift(7, 3, 42, Some("h".into()), RuleResolution::UseEntry)
                 .await

@@ -20,6 +20,9 @@ const PREVIEW_UUID: &str = "new";
 const SEEN_CHANGED: &str = "里的这条规则与你看到的不同,请重新加载后再操作";
 /// 对规则条目的普通操作碰上不一致。
 const DRIFTED: &str = "里的这条规则被改动或删除过,请先在项目规则里处理";
+/// 同上,但条目还挂着修订:处理不一致又要求先没有修订,得把出路说清楚。
+const DRIFTED_WITH_REVISION: &str =
+    "里的这条规则被改动或删除过,不能接受修订;请先丢弃修订再处理规则,或把它移出规则";
 
 /// 规则操作与一切记忆写入共用的锁:核对条目之后、写文件之前,agent 若能插进一条
 /// 修订,文件写完库就改不了了。持锁期间不要再调用本模块的公开方法。
@@ -86,9 +89,10 @@ impl MemoryRules<'_> {
         self.memories
             .check_set_rule(project_id, id, version, title)
             .map_err(text)?;
-        let link = self.link(project_id, id)?;
-        let uuid = link.as_ref().map_or(PREVIEW_UUID, |link| &link.uuid);
-        project_rules::plan_upsert(&self.root(project_id)?, uuid, title, body)
+        let root = self.root(project_id)?;
+        let existing = self.existing_section(project_id, id, &root, title, body)?;
+        let uuid = existing.as_ref().map_or(PREVIEW_UUID, |link| &link.uuid);
+        project_rules::plan_upsert(&root, uuid, title, body)
     }
 
     /// 已是规则的条目则改写原来那一段,uuid 不变。
@@ -105,16 +109,52 @@ impl MemoryRules<'_> {
             .check_set_rule(project_id, id, expected_ms, title)
             .map_err(text)?;
         let root = self.root(project_id)?;
-        let link = self.link(project_id, id)?;
-        let seen = link.as_ref().map(|link| link.hash.as_str());
-        let uuid = match &link {
+        let existing = self.existing_section(project_id, id, &root, title, body)?;
+        let seen = existing.as_ref().map(|link| link.hash.as_str());
+        let uuid = match &existing {
             Some(link) => link.uuid.clone(),
             None => uuid::Uuid::new_v4().to_string(),
         };
         let link = write_section(&root, &uuid, title, body, seen, DRIFTED)?;
         self.memories
             .set_rule(project_id, id, expected_ms, title, body, &link)
-            .map_err(file_already_changed)
+            .map_err(|error| {
+                // 刚加的小节没有条目认领,留着就成了一条没人管的规则。
+                if existing.is_none()
+                    && remove_section(&root, &uuid, Some(&link.hash), SEEN_CHANGED).is_ok()
+                {
+                    return format!("记忆没能保存,已从 {RULES_PATH} 撤回这条规则: {error}");
+                }
+                file_already_changed(error)
+            })
+    }
+
+    /// 提升要写到的已有小节:条目自己的;没有则找内容一模一样、又不属于任何条目的
+    /// (上次提升写完文件就中断了),认领它而不是再追加一份。`None` = 要新建。
+    fn existing_section(
+        &self,
+        project_id: i64,
+        id: i64,
+        root: &Path,
+        title: &str,
+        body: &str,
+    ) -> Result<Option<RuleLink>, String> {
+        let links = self.memories.rule_links(project_id).map_err(text)?;
+        if let Some((_, link)) = links.iter().find(|(entry_id, _)| *entry_id == id) {
+            return Ok(Some(link.clone()));
+        }
+        let owned = |uuid: &str| links.iter().any(|(_, link)| link.uuid == uuid);
+        // 不合法的内容(比如带标记)交给 `plan_upsert` 报错。
+        let Ok(hash) = section_hash(title, body) else {
+            return Ok(None);
+        };
+        let orphan = project_rules::read_sections(root)?
+            .into_iter()
+            .find(|s| s.hash == hash && !owned(&s.uuid));
+        Ok(orphan.map(|s| RuleLink {
+            uuid: s.uuid,
+            hash: s.hash,
+        }))
     }
 
     pub fn demote(
@@ -155,6 +195,13 @@ impl MemoryRules<'_> {
         // 移出规则不换版本号,所以链接还在不在要单独看:否则旧界面上的处理会把
         // 已移出的条目又变回规则。
         let (entry, link) = self.rule(project_id, id)?;
+        check_version(&entry, expected_ms)?;
+        if choice != RuleResolution::Demote && entry.revision.is_some() {
+            return Err(format!(
+                "记忆有待审修订,请先丢弃修订,或把它移出规则: {}",
+                entry.title
+            ));
+        }
         let root = self.root(project_id)?;
         let (title, body, link, failed): (_, _, _, fn(anyhow::Error) -> String) = match choice {
             RuleResolution::Demote => {
@@ -197,7 +244,8 @@ impl MemoryRules<'_> {
             .map_err(failed)
     }
 
-    /// `MemoryStore::save`;人改到规则条目时同步小节。agent 的写入只产生修订,不碰文件。
+    /// `MemoryStore::save`;人编辑规则条目时同步小节,新建撞上规则的标题则拒绝:人没
+    /// 看着那条规则,不能替他改仓库里的文件。agent 的写入只产生修订,不碰文件。
     pub fn save(&self, project_id: i64, write: &MemoryWrite) -> Result<MemoryDetail, String> {
         let _serial = serial();
         let save = || self.memories.save(project_id, write);
@@ -208,11 +256,15 @@ impl MemoryRules<'_> {
         let Some(id) = rule.map_err(text)? else {
             return save().map_err(text);
         };
+        let Some(expected_ms) = write.expected_ms else {
+            return Err(format!(
+                "{RULES_PATH} 里已有同名规则,请打开那条规则进行编辑: {}",
+                write.title
+            ));
+        };
         let (entry, link) = self.rule(project_id, id)?;
-        if let Some(expected_ms) = write.expected_ms {
-            check_version(&entry, expected_ms)?;
-        }
-        self.rewrite(project_id, &entry, &link, &write.body, save)
+        check_version(&entry, expected_ms)?;
+        self.rewrite(project_id, &entry, &link, &write.body, DRIFTED, save)
     }
 
     /// `MemoryStore::review`;对规则条目接受修订时改写小节,驳回与过时时删小节。
@@ -236,7 +288,14 @@ impl MemoryRules<'_> {
                 let Some(revision) = &entry.revision else {
                     return Err(stale(&entry));
                 };
-                self.rewrite(project_id, &entry, &link, &revision.body, review)
+                self.rewrite(
+                    project_id,
+                    &entry,
+                    &link,
+                    &revision.body,
+                    DRIFTED_WITH_REVISION,
+                    review,
+                )
             }
             ReviewAction::Reject | ReviewAction::MarkObsolete => {
                 check_version(&entry, expected_ms)?;
@@ -246,28 +305,40 @@ impl MemoryRules<'_> {
     }
 
     /// `MemoryStore::delete`;规则条目连同小节一起删。
-    pub fn delete(&self, project_id: i64, id: i64, actor: &str) -> Result<(), String> {
+    pub fn delete(
+        &self,
+        project_id: i64,
+        id: i64,
+        actor: &str,
+        expected_ms: Option<u64>,
+    ) -> Result<(), String> {
         let _serial = serial();
-        let delete = || self.memories.delete(project_id, id, actor);
+        let delete = || self.memories.delete(project_id, id, actor, expected_ms);
         match self.link(project_id, id)? {
-            Some(link) => self.detach(project_id, &link, delete),
+            Some(link) => {
+                if let Some(expected_ms) = expected_ms {
+                    check_version(&self.entry(project_id, id)?, expected_ms)?;
+                }
+                self.detach(project_id, &link, delete)
+            }
             None => delete().map_err(text),
         }
     }
 
-    /// 把小节正文换成 `body`,再执行 `update` 并更新记下的哈希。`update` 之后可能仍
-    /// 挂着待审修订(人新建时撞上规则的标题),所以不能用 `set_rule`。
+    /// 把小节正文换成 `body`,再执行 `update` 并更新记下的哈希。`update` 自己会换
+    /// 版本号、记历史,所以不用 `set_rule`。
     fn rewrite(
         &self,
         project_id: i64,
         entry: &MemoryDetail,
         link: &RuleLink,
         body: &str,
+        mismatch: &str,
         update: impl FnOnce() -> anyhow::Result<MemoryDetail>,
     ) -> Result<MemoryDetail, String> {
         let root = self.root(project_id)?;
         let seen = Some(link.hash.as_str());
-        let link = write_section(&root, &link.uuid, &entry.title, body, seen, DRIFTED)?;
+        let link = write_section(&root, &link.uuid, &entry.title, body, seen, mismatch)?;
         update()
             .and_then(|detail| {
                 self.memories
@@ -368,6 +439,13 @@ fn check_seen(
     Ok(section)
 }
 
+/// 这份标题正文写进文件后的小节哈希,与 uuid 无关。
+fn section_hash(title: &str, body: &str) -> Result<String, String> {
+    let written = project_rules::parse(&project_rules::render_section(PREVIEW_UUID, title, body))?;
+    let section = written.into_iter().next().ok_or("规则内容无法解析")?;
+    Ok(section.hash)
+}
+
 /// 写入或替换小节,返回新的链接。
 ///
 /// 先算改动再核对 `seen`:`commit` 只保证文件与算改动时一致,先核对的话,核对与
@@ -381,8 +459,7 @@ fn write_section(
     mismatch: &str,
 ) -> Result<RuleLink, String> {
     let changes = project_rules::plan_upsert(root, uuid, title, body)?;
-    let written = project_rules::parse(&project_rules::render_section(uuid, title, body))?;
-    let hash = written.into_iter().next().ok_or("规则内容无法解析")?.hash;
+    let hash = section_hash(title, body)?;
     check_seen(root, uuid, seen, mismatch)?;
     project_rules::commit(root, &changes)?;
     Ok(RuleLink {

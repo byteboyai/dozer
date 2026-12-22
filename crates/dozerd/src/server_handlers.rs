@@ -512,7 +512,8 @@ pub(crate) fn handle(
             project_id,
             id,
             actor,
-        } => match rules.delete(project_id, id, &actor) {
+            expected_ms,
+        } => match rules.delete(project_id, id, &actor, expected_ms) {
             Ok(()) => Reply::Ok,
             Err(e) => Reply::Error {
                 message: format!("删共享记忆失败: {e}"),

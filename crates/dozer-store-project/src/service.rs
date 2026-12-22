@@ -135,10 +135,13 @@ impl MemoryService for LocalMemoryService {
         project_id: i64,
         id: i64,
         actor: String,
+        expected_ms: Option<u64>,
     ) -> BoxFuture<'_, Result<(), ServiceError>> {
         let store = self.store.clone();
         dozer_services::blocking::run(move || {
-            store.delete(project_id, id, &actor).map_err(rejected)
+            store
+                .delete(project_id, id, &actor, expected_ms)
+                .map_err(rejected)
         })
     }
 }
@@ -329,7 +332,7 @@ mod tests {
         let got = block_on(m.get_memory(1, first.id)).unwrap();
         assert_eq!(got.body, "正文二");
         assert!(got.history.len() >= 2, "created + updated 两条审计");
-        block_on(m.delete_memory(1, first.id, "user".into())).unwrap();
+        block_on(m.delete_memory(1, first.id, "user".into(), None)).unwrap();
         assert!(block_on(m.list_memories(1)).unwrap().is_empty());
     }
 

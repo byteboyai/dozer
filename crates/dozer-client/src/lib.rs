@@ -1113,12 +1113,19 @@ impl Client {
         }
     }
 
-    pub async fn delete_memory(&self, project_id: i64, id: i64, actor: &str) -> Result<()> {
+    pub async fn delete_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        actor: &str,
+        expected_ms: Option<u64>,
+    ) -> Result<()> {
         match self
             .roundtrip(&Request::DeleteMemory {
                 project_id,
                 id,
                 actor: actor.into(),
+                expected_ms,
             })
             .await?
         {

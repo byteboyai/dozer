@@ -295,11 +295,13 @@ pub trait MemoryService: Send + Sync {
             ))
         })
     }
+    /// `expected_ms` 见 `Request::DeleteMemory`。
     fn delete_memory(
         &self,
         project_id: i64,
         id: i64,
         actor: String,
+        expected_ms: Option<u64>,
     ) -> BoxFuture<'_, Result<(), ServiceError>>;
 }
 
@@ -879,6 +881,7 @@ mod tests {
             _p: i64,
             _i: i64,
             _a: String,
+            _e: Option<u64>,
         ) -> BoxFuture<'_, Result<(), ServiceError>> {
             unit()
         }

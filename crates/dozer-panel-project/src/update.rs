@@ -576,7 +576,7 @@ pub fn update(
             let memory = services.memory.clone();
             handle.spawn(async move {
                 let res = memory
-                    .delete_memory(project_id, id, "user".to_string())
+                    .delete_memory(project_id, id, "user".to_string(), None)
                     .await
                     .map_err(|e| e.message);
                 emit(Message::MemoryMutated(res));

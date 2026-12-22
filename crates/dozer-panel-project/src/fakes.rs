@@ -221,6 +221,7 @@ impl MemoryService for FakeMemory {
         project_id: i64,
         id: i64,
         actor: String,
+        _expected_ms: Option<u64>,
     ) -> BoxFuture<'_, Result<(), ServiceError>> {
         let mut s = self.state.lock().unwrap();
         s.calls

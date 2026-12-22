@@ -137,6 +137,7 @@ EXCLUDED_FILE_REASON = "测试/黄金值工具/诊断探针/内部常量;非面�
 # 个别 UI 文件里"不是 UI 文案"的具体字符串:面板清单构造器的自检不变量错误——
 # 只在产品组合根 `.expect(...)` 时以 panic 形式暴露,是开发者错误,不给最终用户看。
 NON_UI_STRINGS = {
+    ("crates/dozer-core/src/managed_block.rs", "规则文件里的 Dozer 标记不成对,拒绝改写"): "dozer-mcp install 与 dozerd 返回的错误文案,与 BACKEND_REASON 同类(从 dozer-mcp 移来)",
     ("crates/dozer-app/src/extensions/ssh/agent/lookup.rs", "id={id} 名称={name}"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/lookup.rs", "{head}:(该项目没有配置任何 SSH 主机)"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/lookup.rs", "项目目录不可用"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",

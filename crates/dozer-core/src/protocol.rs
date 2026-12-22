@@ -578,6 +578,10 @@ pub enum Request {
         project_id: i64,
         id: i64,
         actor: String,
+        /// 用户看到的 `MemoryDetail::version_ms`,对不上则拒绝;`None`(旧客户端
+        /// 不带此字段)不核对。
+        #[serde(default)]
+        expected_ms: Option<u64>,
     },
     /// 详情弹窗打开时一次性拿任务信息 + 关联会话的完整回合列表。
     /// `dispatch_session_id` 为 `None`(从未处理过)时 `turns` 返回空数组。
@@ -2561,9 +2565,19 @@ mod tests {
             project_id: 1,
             id: 5,
             actor: "user".into(),
+            expected_ms: Some(7),
         };
         let line = encode_line(&delete_req);
         assert_eq!(decode_line::<Request>(&line).unwrap(), delete_req);
+
+        let old = r#"{"type":"delete_memory","project_id":1,"id":5,"actor":"user"}"#;
+        assert!(matches!(
+            decode_line::<Request>(old).unwrap(),
+            Request::DeleteMemory {
+                expected_ms: None,
+                ..
+            }
+        ));
 
         let review_req = Request::ReviewMemory {
             project_id: 1,

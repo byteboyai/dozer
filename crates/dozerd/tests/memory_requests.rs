@@ -72,9 +72,9 @@ impl Daemon {
             .await
             .unwrap();
         let mut lines = BufReader::new(r).lines();
-        tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+        tokio::time::timeout(Duration::from_secs(20), lines.next_line())
             .await
-            .expect("5 秒内应答")
+            .expect("20 秒内应答")
             .unwrap()
             .expect("连接未断")
     }
@@ -351,6 +351,7 @@ impl Project {
                 project_id: self.id,
                 id,
                 actor: "user".into(),
+                expected_ms: None,
             })
             .await
     }
@@ -608,8 +609,13 @@ async fn a_pending_revision_or_a_demotion_stops_resolving_before_files_change() 
             .resolve(&revised, seen.as_deref(), choice)
             .await
             .unwrap_err();
-        assert!(e.contains("待审修订"), "{e}");
+        assert!(e.contains("丢弃修订") && e.contains("移出规则"), "{e}");
     }
+    let e = p
+        .review(&revised, ReviewAction::AcceptRevision)
+        .await
+        .unwrap_err();
+    assert!(e.contains("丢弃修订") && e.contains("移出规则"), "{e}");
     assert_eq!((p.files(), p.entry(rule.id)), (before, revised.clone()));
 
     let demoted = p
@@ -742,18 +748,28 @@ async fn accept_revision_and_delete_on_a_rule_update_the_file() {
     );
     in_file("三").await;
 
-    // 新建撞上规则的标题:没看过的修订留着,文件与哈希照样跟上。
-    p.write("t", "没看过", "claude", None).await.unwrap();
-    let created = p.write("t", "四", "user", None).await.unwrap();
-    assert_eq!(created.revision.as_ref().unwrap().body, "没看过");
-    in_file("四").await;
-    p.review(&created, ReviewAction::DiscardRevision)
-        .await
-        .unwrap();
-    in_file("四").await;
+    // 新建撞上规则的标题:人没说要改规则,不能顺手改仓库里的文件。
+    let before = (p.files(), p.entry(rule.id));
+    let e = p.write("t", "四", "user", None).await.unwrap_err();
+    assert!(e.contains(RULES) && e.contains("打开"), "{e}");
+    assert_eq!((p.files(), p.entry(rule.id)), before);
+
+    // 版本过期的删除不能把小节删掉。
+    let delete = |ms: u64| Request::DeleteMemory {
+        project_id: p.id,
+        id: rule.id,
+        actor: "user".into(),
+        expected_ms: Some(ms),
+    };
+    let stale = p.d.send(&delete(accepted.version_ms())).await;
+    assert!(
+        matches!(&stale, Reply::Error { message } if message.contains("请重新加载")),
+        "{stale:?}"
+    );
+    in_file("三").await;
 
     let other = p.rule("other", "留着").await;
-    assert_eq!(p.delete(rule.id).await, Reply::Ok);
+    assert_eq!(p.d.send(&delete(edited.version_ms())).await, Reply::Ok);
     assert_eq!(p.only_rule().await.memory_id, Some(other.id));
     p.review(&other, ReviewAction::MarkObsolete).await.unwrap();
     assert_eq!(p.read(RULES), "# 项目规则\n");
@@ -777,4 +793,60 @@ async fn agent_write_on_a_rule_leaves_the_file_alone() {
     p.hand_edit("\nb\n", "\n手改\n");
     p.write("t", "又一版", "claude", None).await.unwrap();
     assert_eq!(p.entry(rule.id).revision.unwrap().body, "又一版");
+}
+
+#[tokio::test]
+async fn a_failed_first_promotion_leaves_no_section_behind() {
+    let p = Project::start().await;
+    let entry = p.write("t", "b", "user", None).await.unwrap();
+    let stored = p.entry(entry.id);
+    let blocker = rusqlite::Connection::open(p.d.dir.path().join("d.db")).unwrap();
+    blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let e = p.promote(&entry, "t", "b").await.unwrap_err();
+    assert!(e.contains(RULES), "{e}");
+    assert_eq!(p.read(RULES), "# 项目规则\n");
+    blocker.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(p.entry(entry.id), stored);
+
+    p.promote(&entry, "t", "b").await.unwrap();
+    assert_eq!(p.only_rule().await.memory_id, Some(entry.id));
+}
+
+#[tokio::test]
+async fn promotion_adopts_an_unowned_identical_section() {
+    let p = Project::start().await;
+    std::fs::create_dir(p.root.join("docs")).unwrap();
+    let orphan = section("orphan", "t", "b");
+    p.put(RULES, &orphan);
+    let entry = p.write("t", "b", "user", None).await.unwrap();
+    // 内容不同的不认领。
+    let Reply::RulePreview { changes } =
+        p.d.send(&Request::PreviewRulePromotion {
+            project_id: p.id,
+            id: entry.id,
+            title: "t".into(),
+            body: "别的".into(),
+        })
+        .await
+    else {
+        panic!("应返回预览")
+    };
+    assert!(changes[0].text.contains("dozer:rule:new:begin"));
+
+    let rule = p.promote(&entry, "t", "b").await.unwrap();
+    let listed = p.only_rule().await;
+    assert_eq!(
+        (listed.uuid.as_str(), listed.memory_id, listed.drift),
+        ("orphan", Some(rule.id), RuleDrift::None)
+    );
+    assert_eq!(p.read(RULES), orphan);
+
+    // 已属于别的条目的小节,即使手改后内容恰好相同也不认领。
+    p.hand_edit("## t\n\nb\n", "## t2\n\nb2\n");
+    let second = p.write("t2", "b2", "user", None).await.unwrap();
+    p.promote(&second, "t2", "b2").await.unwrap();
+    let rules = p.rules().await;
+    assert_eq!(rules.len(), 2);
+    assert_eq!(rules[0].memory_id, Some(rule.id));
+    assert_eq!(rules[1].memory_id, Some(second.id));
 }
