@@ -15,8 +15,8 @@
 
 use crate::app::{App, MaximizedPane, Message, PanelKind, WorkspaceSlot, loaded_workspace_mut};
 use crate::approval::{
-    APPROVAL_TIMEOUT, ApprovalAsk, ApprovalOutcome, Decision, GATES, Gate, GateContext, Next,
-    Resolved, next_step,
+    APPROVAL_TIMEOUT, ApprovalAsk, ApprovalOutcome, Decision, Enqueued, GATES, Gate, GateContext,
+    Next, Resolved, next_step,
 };
 use crate::extensions::ssh::{AuthMethod, SshHost};
 use crate::workspace::{ShellIo, Workspace};
@@ -250,8 +250,11 @@ fn gate_decision_in(
 
 /// What the gate says to do with a polled request.
 pub(crate) enum GateAction {
-    /// Ungated or auto-approved: run it now.
+    /// Ungated (no gate registered for the capability): run it now.
     Run,
+    /// The gate auto-approved it: run it now, exactly like `Run`. Kept apart
+    /// so the call site can tell the two apart.
+    RunAuto,
     /// Fail it without running.
     Report(CapabilityErrorClass, String),
     /// Hold it in the approval queue; it must not run until approved.
@@ -260,9 +263,27 @@ pub(crate) enum GateAction {
 
 pub(crate) fn gate_action(decision: Option<Decision>) -> GateAction {
     match decision {
-        None | Some(Decision::Auto) => GateAction::Run,
+        None => GateAction::Run,
+        Some(Decision::Auto) => GateAction::RunAuto,
         Some(Decision::Fail(class, message)) => GateAction::Report(class, message),
         Some(Decision::Ask(ask)) => GateAction::Queue(ask),
+    }
+}
+
+/// Message for a request refused because its project already has
+/// `MAX_PENDING_PER_PROJECT` approvals waiting.
+const TOO_MANY_PENDING: &str = "待审批的请求过多,请先处理确认框";
+
+/// What to report right away for an `enqueue` result: only `TooMany` fails the
+/// request (a duplicate is answered by the original entry).
+pub(crate) fn enqueue_failure(request_id: &str, enqueued: Enqueued) -> Option<CapabilityResult> {
+    match enqueued {
+        Enqueued::TooMany => Some(CapabilityResult::failed(
+            request_id,
+            CapabilityErrorClass::InvalidParams,
+            TOO_MANY_PENDING,
+        )),
+        Enqueued::Queued(_) | Enqueued::Duplicate => None,
     }
 }
 
@@ -320,16 +341,66 @@ pub(crate) fn request_is_gone<E>(answer: &Result<CapabilityResult, E>) -> bool {
     matches!(answer, Ok(result) if result.status != CapabilityStatus::Running)
 }
 
+/// What to re-send when reporting `result` failed: a still-running older
+/// dozerd cannot deserialize the newer `denied` / `approval_timeout` error
+/// classes, so the report errors and the waiting agent would sit until the bus
+/// deadline. The same message under `cancelled` (which every daemon knows)
+/// gets the answer through. `None` for every other result.
+pub(crate) fn fallback_for_unreported(result: &CapabilityResult) -> Option<CapabilityResult> {
+    let error = result.error.as_ref()?;
+    if !matches!(
+        error.class,
+        CapabilityErrorClass::Denied | CapabilityErrorClass::ApprovalTimeout
+    ) {
+        return None;
+    }
+    Some(CapabilityResult::failed(
+        &result.request_id,
+        CapabilityErrorClass::Cancelled,
+        &error.message,
+    ))
+}
+
+/// Send `result` through `report`; if that errors and a fallback applies,
+/// send the fallback once (never a third attempt).
+async fn report_with_fallback<E, F, Fut>(result: CapabilityResult, mut report: F)
+where
+    E: std::fmt::Display,
+    F: FnMut(CapabilityResult) -> Fut,
+    Fut: std::future::Future<Output = Result<(), E>>,
+{
+    let fallback = fallback_for_unreported(&result);
+    let Err(error) = report(result).await else {
+        return;
+    };
+    dozer_core::log_warn!(LOG, %error, "回报能力结果失败");
+    let Some(fallback) = fallback else {
+        return;
+    };
+    // Only the capability-independent facts are logged: no message text.
+    dozer_core::log_warn!(
+        APPROVAL_LOG,
+        request_id = fallback.request_id.as_str(),
+        "守护进程不认识审批结果类别,改以 cancelled 重报一次"
+    );
+    if let Err(error) = report(fallback).await {
+        dozer_core::log_warn!(LOG, %error, "回报能力结果失败(重报)");
+    }
+}
+
 /// Report one terminal result to dozerd.
 fn report_capability(io: &ShellIo, result: CapabilityResult) {
     let client = io.client.clone();
     io.handle.spawn(async move {
-        if let Err(error) = client
-            .report_capability_result(result, Some(crate::workspace::gui_instance_id()))
-            .await
-        {
-            dozer_core::log_warn!(LOG, %error, "回报能力结果失败");
-        }
+        report_with_fallback(result, |result| {
+            let client = client.clone();
+            async move {
+                client
+                    .report_capability_result(result, Some(crate::workspace::gui_instance_id()))
+                    .await
+            }
+        })
+        .await;
     });
 }
 
@@ -354,6 +425,8 @@ impl App {
             };
             match gate_action(decision) {
                 GateAction::Run => {}
+                // Same as `Run` for now; a later task adds the auto-run toast/log here.
+                GateAction::RunAuto => {}
                 GateAction::Report(class, message) => {
                     report_capability(
                         &io,
@@ -364,10 +437,14 @@ impl App {
                 GateAction::Queue(ask) => {
                     let capability = request.capability.clone();
                     let panel = ask.panel;
-                    let queued = self
-                        .approvals
-                        .enqueue(Instant::now(), project_id, request, *ask)
-                        .is_some();
+                    let request_id = request.request_id.clone();
+                    let enqueued =
+                        self.approvals
+                            .enqueue(Instant::now(), project_id, request, *ask);
+                    let queued = matches!(enqueued, Enqueued::Queued(_));
+                    if let Some(result) = enqueue_failure(&request_id, enqueued) {
+                        report_capability(&io, result);
+                    }
                     dozer_core::log_info!(
                         APPROVAL_LOG,
                         capability,
@@ -1134,10 +1211,83 @@ mod tests {
         ));
     }
 
+    fn denied_result() -> CapabilityResult {
+        CapabilityResult::failed("r1", CapabilityErrorClass::Denied, "用户拒绝了这次操作")
+    }
+
+    /// Run `report_with_fallback` against a fake reporter that answers
+    /// `answers` in order (`true` = Ok); returns what it was sent.
+    fn run_fake_report(result: CapabilityResult, answers: &[bool]) -> Vec<CapabilityResult> {
+        let sent = std::cell::RefCell::new(Vec::new());
+        futures::executor::block_on(report_with_fallback(result, |result| {
+            let mut sent = sent.borrow_mut();
+            let ok = answers.get(sent.len()).copied().unwrap_or(false);
+            sent.push(result);
+            async move { if ok { Ok(()) } else { Err("decode failed") } }
+        }));
+        sent.into_inner()
+    }
+
     #[test]
-    fn auto_and_ungated_run() {
+    fn report_falls_back_to_cancelled_with_the_same_message_when_the_daemon_rejects_the_new_class()
+    {
+        let sent = run_fake_report(denied_result(), &[false, true]);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], denied_result());
+        let error = sent[1].error.as_ref().expect("error");
+        assert_eq!(sent[1].request_id, "r1");
+        assert_eq!(error.class, CapabilityErrorClass::Cancelled);
+        assert_eq!(error.message, "用户拒绝了这次操作");
+        // approval_timeout is covered too.
+        let timeout = CapabilityResult::failed("r2", CapabilityErrorClass::ApprovalTimeout, "m");
+        let sent = run_fake_report(timeout, &[false, true]);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(
+            sent[1].error.as_ref().unwrap().class,
+            CapabilityErrorClass::Cancelled
+        );
+    }
+
+    #[test]
+    fn a_successful_report_sends_no_fallback() {
+        assert_eq!(run_fake_report(denied_result(), &[true]).len(), 1);
+    }
+
+    #[test]
+    fn a_failing_fallback_is_not_retried() {
+        assert_eq!(
+            run_fake_report(denied_result(), &[false, false, true]).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn other_classes_and_ok_results_have_no_fallback() {
+        let internal = CapabilityResult::failed("r", CapabilityErrorClass::Internal, "m");
+        assert!(fallback_for_unreported(&internal).is_none());
+        assert_eq!(run_fake_report(internal, &[false]).len(), 1);
+        let ok = CapabilityResult::ok("r", serde_json::json!(1));
+        assert!(fallback_for_unreported(&ok).is_none());
+    }
+
+    #[test]
+    fn auto_decision_is_distinguishable_from_an_ungated_run() {
         assert!(matches!(gate_action(None), GateAction::Run));
-        assert!(matches!(gate_action(Some(Decision::Auto)), GateAction::Run));
+        assert!(matches!(
+            gate_action(Some(Decision::Auto)),
+            GateAction::RunAuto
+        ));
+    }
+
+    #[test]
+    fn too_many_pending_fails_with_invalid_params_and_the_others_do_not() {
+        let result = enqueue_failure("r1", Enqueued::TooMany).expect("fails");
+        assert_eq!(result.request_id, "r1");
+        let error = result.error.expect("error");
+        assert_eq!(error.class, CapabilityErrorClass::InvalidParams);
+        assert_eq!(error.message, "待审批的请求过多,请先处理确认框");
+        assert!(enqueue_failure("r1", Enqueued::Duplicate).is_none());
+        assert!(enqueue_failure("r1", Enqueued::Queued(1)).is_none());
     }
 
     #[test]

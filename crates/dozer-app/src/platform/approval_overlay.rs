@@ -438,7 +438,7 @@ mod tests {
         let mut q = ApprovalQueue::default();
         let now = Instant::now();
         for (id, ask) in asks {
-            q.enqueue(now, 1, request(id, Some("claude")), ask).unwrap();
+            q.enqueue(now, 1, request(id, Some("claude")), ask);
         }
         q
     }
@@ -558,8 +558,7 @@ mod tests {
             1,
             request("a", Some("ag\u{202e}ent\u{1b}")),
             ask,
-        )
-        .unwrap();
+        );
         let spec = view_spec(q.front().unwrap(), 0, "en");
         let all = [
             spec.title.clone(),

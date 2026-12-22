@@ -181,6 +181,7 @@ NON_UI_STRINGS = {
     ("crates/dozer-app/src/capability_gui.rs", "预览命令参数无法解析: {error}"): "能力请求的协议诊断(失败 message / NotFound detail),回传给外部 MCP 调用方,非 GUI 文案",
     ("crates/dozer-app/src/capability_gui.rs", "浏览器请求参数无法解析: {error}"): "能力请求的协议诊断(失败 message / NotFound detail),回传给外部 MCP 调用方,非 GUI 文案",
     ("crates/dozer-app/src/capability_gui.rs", "项目尚未载入"): "能力请求的协议诊断(失败 message / NotFound detail),回传给外部 MCP 调用方,非 GUI 文案",
+    ("crates/dozer-app/src/capability_gui.rs", "待审批的请求过多,请先处理确认框"): "给 agent 的固定失败文案(待审批数超过每项目上限),经 CapabilityResult 回给 agent,不是界面文案",
     ("crates/dozer-app/src/extensions/git_log.rs", "Git Log 面板没有打开"): "`git_log_selection` 应答里的 `reason`,回给外部 MCP 调用方(agent),非 GUI 文案",
     ("crates/dozer-app/src/extensions/git_log.rs", "Git Log 面板还没有加载提交列表"): "`git_log_selection` 应答里的 `reason`,回给外部 MCP 调用方(agent),非 GUI 文案",
     ("crates/dozer-app/src/extensions/git_log.rs", "Git Log 面板当前显示的不是这个项目"): "`git_log_selection` 应答里的 `reason`,回给外部 MCP 调用方(agent),非 GUI 文案",

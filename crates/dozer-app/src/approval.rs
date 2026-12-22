@@ -10,6 +10,10 @@ pub(crate) type ApprovalId = u64;
 /// How long a request waits for a human before it is treated as denied.
 pub(crate) const APPROVAL_TIMEOUT: Duration = Duration::from_secs(300);
 /// How often a pending request is checked against the daemon's view of it.
+/// 每个项目同时最多挂起的审批数。守护进程的等待槽(`WAITERS_LIMIT`)全局只有
+/// 32 个,挂起的审批加上长达 17 分钟的 SSH 调用会把它占满、挤掉浏览器与预览工具。
+pub(crate) const MAX_PENDING_PER_PROJECT: usize = 8;
+
 pub(crate) const RECONCILE_EVERY: Duration = Duration::from_secs(2);
 
 /// What the approval card shows.
@@ -94,6 +98,16 @@ pub(crate) struct Resolved {
     pub outcome: ApprovalOutcome,
 }
 
+/// `ApprovalQueue::enqueue` 的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Enqueued {
+    Queued(ApprovalId),
+    /// 这个 `request_id` 已在等待(守护进程可能把同一请求再发一次);原条目会作答。
+    Duplicate,
+    /// 该项目挂起的审批已达 `MAX_PENDING_PER_PROJECT`。
+    TooMany,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ApprovalQueue {
     items: VecDeque<PendingApproval>,
@@ -101,21 +115,31 @@ pub(crate) struct ApprovalQueue {
 }
 
 impl ApprovalQueue {
-    /// Queue an ask. `None` when this `request_id` is already waiting (the
-    /// daemon may hand the same request out again).
+    /// Queue an ask. A `request_id` that is already waiting is `Duplicate`
+    /// (the daemon may hand the same request out again); a project already at
+    /// `MAX_PENDING_PER_PROJECT` gets `TooMany`.
     pub(crate) fn enqueue(
         &mut self,
         now: Instant,
         project_id: i64,
         request: CapabilityRequest,
         ask: ApprovalAsk,
-    ) -> Option<ApprovalId> {
+    ) -> Enqueued {
         if self
             .items
             .iter()
             .any(|p| p.request.request_id == request.request_id)
         {
-            return None;
+            return Enqueued::Duplicate;
+        }
+        if self
+            .items
+            .iter()
+            .filter(|p| p.project_id == project_id)
+            .count()
+            >= MAX_PENDING_PER_PROJECT
+        {
+            return Enqueued::TooMany;
         }
         self.next_id += 1;
         let id = self.next_id;
@@ -127,7 +151,7 @@ impl ApprovalQueue {
             expires_at: now + APPROVAL_TIMEOUT,
             last_reconciled: now,
         });
-        Some(id)
+        Enqueued::Queued(id)
     }
 
     pub(crate) fn front(&self) -> Option<&PendingApproval> {
@@ -326,11 +350,18 @@ mod tests {
         }
     }
 
+    fn queued(result: Enqueued) -> ApprovalId {
+        match result {
+            Enqueued::Queued(id) => id,
+            other => panic!("expected Queued, got {other:?}"),
+        }
+    }
+
     fn queue_with(now: Instant, ids: &[&str]) -> (ApprovalQueue, Vec<ApprovalId>) {
         let mut q = ApprovalQueue::default();
         let ids = ids
             .iter()
-            .map(|r| q.enqueue(now, 1, request(r, u64::MAX), ask()).unwrap())
+            .map(|r| queued(q.enqueue(now, 1, request(r, u64::MAX), ask())))
             .collect();
         (q, ids)
     }
@@ -346,8 +377,71 @@ mod tests {
     fn enqueue_same_request_id_twice_is_ignored() {
         let now = Instant::now();
         let (mut q, _) = queue_with(now, &["a"]);
-        assert!(q.enqueue(now, 1, request("a", u64::MAX), ask()).is_none());
+        assert_eq!(
+            q.enqueue(now, 1, request("a", u64::MAX), ask()),
+            Enqueued::Duplicate
+        );
         assert_eq!(q.len(), 1);
+    }
+
+    #[test]
+    fn enqueue_beyond_the_per_project_cap_fails_the_request() {
+        let now = Instant::now();
+        let mut q = ApprovalQueue::default();
+        let ids: Vec<ApprovalId> = (0..MAX_PENDING_PER_PROJECT)
+            .map(|i| queued(q.enqueue(now, 1, request(&format!("p1-{i}"), u64::MAX), ask())))
+            .collect();
+        assert_eq!(
+            q.enqueue(now, 1, request("p1-over", u64::MAX), ask()),
+            Enqueued::TooMany
+        );
+        // The cap is per project.
+        assert!(matches!(
+            q.enqueue(now, 2, request("p2-0", u64::MAX), ask()),
+            Enqueued::Queued(_)
+        ));
+        // A duplicate of a waiting request is still a duplicate, not "too many".
+        assert_eq!(
+            q.enqueue(now, 1, request("p1-0", u64::MAX), ask()),
+            Enqueued::Duplicate
+        );
+        // Resolving frees a slot.
+        q.resolve(now, 0, ids[0], ApprovalChoice::Deny)
+            .expect("resolved");
+        assert!(matches!(
+            q.enqueue(now, 1, request("p1-next", u64::MAX), ask()),
+            Enqueued::Queued(_)
+        ));
+        // Cancelling frees one too.
+        assert_eq!(
+            q.enqueue(now, 1, request("p1-over2", u64::MAX), ask()),
+            Enqueued::TooMany
+        );
+        q.cancel(ids[1]).expect("cancelled");
+        assert!(matches!(
+            q.enqueue(now, 1, request("p1-after-cancel", u64::MAX), ask()),
+            Enqueued::Queued(_)
+        ));
+        // Expiry frees them all.
+        assert!(!q.expire(now + APPROVAL_TIMEOUT, 0).is_empty());
+        assert_eq!(q.len(), 0);
+        assert!(matches!(
+            q.enqueue(
+                now + APPROVAL_TIMEOUT,
+                1,
+                request("p1-late", u64::MAX),
+                ask()
+            ),
+            Enqueued::Queued(_)
+        ));
+    }
+
+    #[test]
+    fn ssh_approval_wait_equals_the_approval_timeout() {
+        assert_eq!(
+            dozer_panel_ssh::APPROVAL_WAIT_MS,
+            APPROVAL_TIMEOUT.as_millis() as u64
+        );
     }
 
     #[test]
@@ -400,7 +494,7 @@ mod tests {
     fn lapsed_resolve(deadline_ms: u64, at: Duration, now_ms: u64) -> ApprovalOutcome {
         let now = Instant::now();
         let mut q = ApprovalQueue::default();
-        let id = q.enqueue(now, 1, request("a", deadline_ms), ask()).unwrap();
+        let id = queued(q.enqueue(now, 1, request("a", deadline_ms), ask()));
         let r = q
             .resolve(now + at, now_ms, id, ApprovalChoice::Approve)
             .unwrap();
@@ -450,8 +544,8 @@ mod tests {
     fn expire_cancels_when_request_deadline_passed() {
         let now = Instant::now();
         let mut q = ApprovalQueue::default();
-        q.enqueue(now, 1, request("a", 1_000), ask()).unwrap();
-        q.enqueue(now, 1, request("b", 5_000), ask()).unwrap();
+        queued(q.enqueue(now, 1, request("a", 1_000), ask()));
+        queued(q.enqueue(now, 1, request("b", 5_000), ask()));
         let out = q.expire(now, 1_000);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].outcome, ApprovalOutcome::Cancelled);

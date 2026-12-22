@@ -3097,10 +3097,11 @@ impl App {
         ];
         let now = std::time::Instant::now();
         for (id, actor, ask) in asks {
-            let queued = self
-                .approvals
-                .enqueue(now, project_id, request(id, actor), ask)
-                .is_some();
+            let queued = matches!(
+                self.approvals
+                    .enqueue(now, project_id, request(id, actor), ask),
+                crate::approval::Enqueued::Queued(_)
+            );
             if queued {
                 DONE.store(true, Ordering::SeqCst);
             }
