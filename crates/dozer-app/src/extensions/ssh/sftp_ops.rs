@@ -243,6 +243,40 @@ fn decode_window(mut bytes: Vec<u8>, offset: u64, max: usize) -> Result<ReadOutc
     })
 }
 
+/// 删除一个文件、一个符号链接(只删链接本身)或一个空目录,不递归。
+///
+/// `path` 不能以 `/` 结尾:那样服务端会跟随符号链接(见 `agent::action`)。
+pub(super) async fn remove_path(sftp: &RawSftpSession, path: &str) -> Result<(), String> {
+    // 最多五个请求,库给每个请求 10 秒。
+    let kind = sftp.lstat(path).await.map_err(describe)?.attrs.file_type();
+    let removed = match kind {
+        FileType::File | FileType::Symlink => sftp.remove(path).await,
+        FileType::Dir => sftp.rmdir(path).await,
+        FileType::Other => return Err("目标不是文件、符号链接或目录,没有删除".to_string()),
+    };
+    match removed {
+        Ok(_) => Ok(()),
+        // SFTP 没有「目录不为空」这个状态,只能自己看一眼。
+        Err(SftpError::Status(_)) if kind == FileType::Dir && has_entries(sftp, path).await => {
+            Err("目录不为空,没有删除;这个工具不递归".to_string())
+        }
+        Err(error @ SftpError::Status(_)) => Err(describe(error)),
+        Err(_) => Err("删除时连接中断或超时,目标可能已被删除,也可能没有".to_string()),
+    }
+}
+
+/// 只看第一批条目;读不到时按没有处理。
+async fn has_entries(sftp: &RawSftpSession, path: &str) -> bool {
+    let Ok(directory) = sftp.opendir(path).await else {
+        return false;
+    };
+    let first = sftp.readdir(directory.handle).await;
+    first.is_ok_and(|reply| {
+        let mut names = reply.files.iter().map(|file| file.filename.as_str());
+        names.any(|name| name != "." && name != "..")
+    })
+}
+
 /// 写一个 UTF-8 文件。目标已存在时只有 `overwrite` 才替换;不创建上级目录。
 ///
 /// 新文件用独占创建,所以检查之后才冒出来的同名文件也不会被覆盖。替换则先写同目录的
@@ -718,6 +752,63 @@ mod tests {
         let new = remote.root.join("new");
         assert!(remote.write(&new, "x", false).await.is_err());
         assert!(remote.names().is_empty());
+    }
+
+    async fn remove(remote: &Remote, path: &Path) -> Result<(), String> {
+        soon(remove_path(remote.raw().await, path.to_str().unwrap())).await
+    }
+
+    #[tokio::test]
+    async fn remove_deletes_a_file_and_an_empty_directory() {
+        let remote = Remote::new().await;
+        let file = remote.file("f", "x");
+        let dir = remote.root.join("d");
+        std::fs::create_dir(&dir).unwrap();
+        remove(&remote, &file).await.unwrap();
+        remove(&remote, &dir).await.unwrap();
+        assert!(remote.names().is_empty());
+    }
+
+    #[tokio::test]
+    async fn remove_refuses_a_non_empty_directory() {
+        let remote = Remote::new().await;
+        let dir = remote.root.join("d");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("inner"), "x").unwrap();
+        let error = remove(&remote, &dir).await.unwrap_err();
+        assert!(error.contains("目录不为空"), "{error}");
+        assert!(dir.join("inner").exists());
+    }
+
+    #[tokio::test]
+    async fn remove_removes_a_symlink_itself_not_its_target() {
+        let remote = Remote::new().await;
+        let file = remote.file("f", "keep");
+        let dir = remote.root.join("d");
+        std::fs::create_dir(&dir).unwrap();
+        let link = remote.root.join("link");
+        for target in [&file, &dir, &remote.root.join("nowhere")] {
+            symlink(target, &link).unwrap();
+            remove(&remote, &link).await.unwrap();
+            assert_eq!(remote.names(), ["d", "f"]);
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");
+    }
+
+    #[tokio::test]
+    async fn remove_missing_path_is_an_error() {
+        let remote = Remote::new().await;
+        let error = remove(&remote, &remote.root.join("no")).await;
+        assert_eq!(error.unwrap_err(), "远端文件或目录不存在");
+    }
+
+    #[tokio::test]
+    async fn remove_refuses_a_special_file() {
+        let remote = Remote::new().await;
+        let socket = remote.root.join("s");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(remove(&remote, &socket).await.is_err());
+        assert_eq!(remote.names(), ["s"]);
     }
 
     #[tokio::test]
