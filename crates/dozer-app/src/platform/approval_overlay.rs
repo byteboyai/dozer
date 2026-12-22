@@ -12,9 +12,10 @@
 
 use std::sync::Arc;
 
+use crate::ui_text::text;
 use iced_wgpu::wgpu;
 use iced_widget::core::{Element, Length, alignment::Horizontal};
-use iced_widget::{button, column, container, row, scrollable, text};
+use iced_widget::{button, column, container, row, scrollable};
 use iced_winit::core::mouse;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
@@ -608,5 +609,28 @@ mod tests {
         let _ = approval_card(&full, 200.0);
         let q = queue(vec![("a", ask(None, None))]);
         let _ = approval_card(&view_spec(q.front().unwrap(), 0, "en"), 200.0);
+    }
+
+    /// 卡片里每个文本都必须能折行(无空格长串按字符断),否则命令的一部分会被
+    /// 挤出卡片右缘而用户看不见(规格 §5.5 "不截断")。iced 默认 `Wrapping::Word`
+    /// 不会断无空格长串,所以必须走 `crate::ui_text::text`。布局测试需要一个真实
+    /// 渲染器,这里不可行,改为扫描源码:生产部分不得出现 `iced_widget::text` 的导入。
+    #[test]
+    fn card_text_uses_the_wrapping_ui_text() {
+        let src = include_str!("approval_overlay.rs");
+        let prod = src.split("#[cfg(test)]").next().unwrap();
+        let import = prod
+            .lines()
+            .find(|l| l.trim_start().starts_with("use iced_widget::{"))
+            .unwrap();
+        let names: Vec<&str> = import
+            .split(|c: char| !c.is_alphanumeric() && c != '_')
+            .collect();
+        assert!(
+            !names.contains(&"text"),
+            "bare iced text imported: {import}"
+        );
+        assert!(prod.contains("crate::ui_text::text"), "ui_text not used");
+        assert!(!prod.contains("iced_widget::text("), "bare text call");
     }
 }
