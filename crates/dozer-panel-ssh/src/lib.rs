@@ -28,6 +28,10 @@ pub const OUTPUT_HEAD_BYTES: usize = 16_384;
 pub const SFTP_READ_DEFAULT_BYTES: u32 = 262_144;
 /// `ssh_sftp_read` 单次读取上限。
 pub const SFTP_READ_MAX_BYTES: u32 = 1_048_576;
+/// `ssh_sftp_write` 的内容上限(字节)。
+pub const SFTP_WRITE_MAX_BYTES: usize = 1_048_576;
+/// `ssh_sftp_list` 一次最多返回的条目数。
+pub const SFTP_LIST_MAX_ENTRIES: usize = 2_000;
 /// 同一主机同时进行的请求数上限。
 pub const PER_HOST_INFLIGHT: usize = 3;
 
@@ -156,21 +160,21 @@ pub const EXEC: CapabilityToolSpec = CapabilityToolSpec {
 /// `ssh_sftp_list`:列出远端目录。
 pub const SFTP_LIST: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_sftp_list", CapabilityPolicy::NeedsApproval, false),
-    description: "通过 SFTP 列出用户配置的 SSH 主机上某个目录的内容(名称、类型、大小、修改时间)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    description: "通过 SFTP 列出用户配置的 SSH 主机上某个目录的内容(名称、类型、大小、修改时间),按名称排序,不递归;最多返回 2000 条,超出时 truncated 为 true,total 是实际条目数。host 是主机的 id 或精确 name(见 ssh_list_hosts)。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     params_schema: list_schema,
 };
 
 /// `ssh_sftp_read`:读远端文件。
 pub const SFTP_READ: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_sftp_read", CapabilityPolicy::NeedsApproval, false),
-    description: "通过 SFTP 读取用户配置的 SSH 主机上的一个文件。host 是主机的 id 或精确 name(见 ssh_list_hosts)。offset 默认 0;max_bytes 默认 262144、上限 1048576,超出会截断并标记。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    description: "通过 SFTP 读取用户配置的 SSH 主机上的一个 UTF-8 文本文件;二进制或非 UTF-8 内容会报错。host 是主机的 id 或精确 name(见 ssh_list_hosts)。offset 是字节偏移,默认 0;max_bytes 默认 262144、上限 1048576。返回 text、offset、bytes_read 与 eof;eof 为 false 时用 offset + bytes_read 续读。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     params_schema: read_schema,
 };
 
 /// `ssh_sftp_write`:写远端文件。
 pub const SFTP_WRITE: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_sftp_write", CapabilityPolicy::NeedsApproval, true),
-    description: "通过 SFTP 把文本内容写入用户配置的 SSH 主机上的一个文件。host 是主机的 id 或精确 name(见 ssh_list_hosts)。overwrite 默认 false:目标已存在时报错而不覆盖。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    description: "通过 SFTP 把文本内容写入用户配置的 SSH 主机上的一个文件。host 是主机的 id 或精确 name(见 ssh_list_hosts)。content 最多 1048576 字节。overwrite 默认 false:目标已存在时报错而不覆盖。不会创建上级目录。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     params_schema: write_schema,
 };
 

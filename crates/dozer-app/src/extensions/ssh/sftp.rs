@@ -136,16 +136,26 @@ pub(crate) async fn open_sftp_session(
     super::SshError,
 > {
     let handle = super::handshake(host, password).await?;
-    let channel = handle.channel_open_session().await?;
-    channel
-        .request_subsystem(true, "sftp")
-        .await
-        .map_err(super::SshError::Russh)?;
-    let stream = channel.into_stream();
-    let sftp = russh_sftp::client::SftpSession::new(stream)
-        .await
-        .map_err(|e| super::SshError::Sftp(e.to_string()))?;
+    let sftp = open_sftp_on(&handle).await?;
     Ok((handle, sftp))
+}
+
+/// 在已认证的连接上打开 SFTP 子系统;`handle` 的存活要求同 [`open_sftp_session`]。
+pub(super) async fn open_sftp_on<H: russh::client::Handler>(
+    handle: &russh::client::Handle<H>,
+) -> Result<russh_sftp::client::SftpSession, super::SshError> {
+    russh_sftp::client::SftpSession::new(sftp_stream(handle).await?)
+        .await
+        .map_err(|e| super::SshError::Sftp(e.to_string()))
+}
+
+/// 一条新 channel 上的 SFTP 子系统字节流,还没有做协议初始化。
+pub(super) async fn sftp_stream<H: russh::client::Handler>(
+    handle: &russh::client::Handle<H>,
+) -> Result<russh::ChannelStream<russh::client::Msg>, super::SshError> {
+    let channel = handle.channel_open_session().await?;
+    channel.request_subsystem(true, "sftp").await?;
+    Ok(channel.into_stream())
 }
 
 /// 一个 SFTP tab 的完整状态。挂在 `Workspace.sftp_tabs`

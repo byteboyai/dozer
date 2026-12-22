@@ -113,6 +113,8 @@ pub(crate) fn terminal_error_channel(e: impl std::fmt::Display) -> dozer_model::
 /// 阶段 3:SFTP 文件传输(数据模型 + 连接生命周期 + 消息路由 + 渲染)。
 /// 独立子模块避免 `ssh.rs` 继续膨胀(镜像 `extensions/project/links.rs`)。
 pub mod sftp;
+/// agent 的 SFTP 工具:列目录、读、写单个文件。
+mod sftp_ops;
 
 /// 外部 agent 操作 SSH 主机:审批门禁与执行调度(主机查找、限流、输出截断等)。
 pub(crate) mod agent;
@@ -125,6 +127,8 @@ pub(crate) mod trust;
 mod key_trust_tests;
 #[cfg(test)]
 mod test_server;
+#[cfg(test)]
+mod test_sftp_server;
 
 /// SSH 面板自己 tab 条上的 tab 种类。同一台主机可以同时开一个 `Terminal`
 /// tab 和(阶段 3 起)一个 `Sftp` tab,两者独立存在、独立连接——`(host_id,
