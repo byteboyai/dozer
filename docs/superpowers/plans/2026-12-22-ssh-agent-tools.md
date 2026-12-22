@@ -161,6 +161,21 @@
 - [ ] **Step 4: 运行确认通过**:`cargo test -p dozer-mcp -p dozer-app`、`cargo clippy -p dozer-mcp -p dozer-app --all-targets`、`bash scripts/check-i18n.sh`、`bash scripts/check-log-scope.sh`。
 - [ ] **Step 5: 提交**:`feat(ssh): ssh_exec behind the approval gate`
 
+### Task 6b: 自动放行的信任移出项目目录(Task 6 评审的安全修订)
+
+**背景:** Task 6 的评审指出:自动放行标志存在 `<项目>/.dozer/ssh_hosts.json`,任何能改项目文件的 agent(或克隆来的仓库)都能写 `"agent_auto_approve": true`,下次 `reload_from_disk` 后该主机就成了 `Decision::Auto`——agent 自己批准自己。规格 §5.2「数据」已修订(信任存用户级信任库)。本任务落实它,**必须在 Task 7/8 之前完成**(它们复用同一个 `decide`)。
+
+**Files:** Create `crates/dozer-app/src/extensions/ssh/trust.rs`(`mod trust;` 登记);Modify `crates/dozer-app/src/extensions/ssh.rs`(`SshHost`、`WorkspaceState` 加载/保存、`AgentAutoApprove` 与表单开关)、`crates/dozer-app/src/extensions/ssh/agent.rs`(`decide`、`bound` 指纹复用)、`crates/dozer-app/locales/panels/ssh/{en,zh-CN}.json`(风险说明文案补一句「该设置保存在本机用户目录,不随项目」)、对应测试。
+
+**Interfaces:**
+- Produces:`struct TrustStore`(`TrustStore::at(path: PathBuf)`、`TrustStore::in_state_dir()`(= `dozer_core::paths::state_dir().join("ssh_agent_trust.json")`));`is_trusted(&self, project_id: i64, host_id: &str, fingerprint: &str) -> bool`;`set_trusted(&mut self, project_id, host_id, fingerprint, trusted: bool) -> std::io::Result<()>`(原子写:临时文件 + rename,权限 0600);`forget_host(&mut self, project_id, host_id) -> io::Result<()>`。`pub(crate) fn host_fingerprint(host: &SshHost) -> String`(Task 6 已有的指纹函数,搬到这里或复用,**一个定义**)。`SshHost.agent_auto_approve` 改为 `#[serde(skip)]`(只在内存里,加载主机列表后由信任库填充,从不写回项目文件)。`ssh::Message::AgentAutoApprove { project_id, host_id, fingerprint }`(新增 `fingerprint`)。
+
+- [ ] **Step 1: 写失败的测试**:`a_flag_written_into_ssh_hosts_json_is_ignored`(项目文件里 `"agent_auto_approve": true` 的主机加载后仍是关,`decide` 返回 `Ask`——这是本任务的核心回归测试);`saving_hosts_never_writes_the_flag_into_the_project_file`;`trust_survives_a_reload_when_the_fingerprint_matches`;`editing_the_host_address_revokes_trust`(改 host/port/username/认证方式任一项后 `is_trusted` 为假,主机显示为关);`renaming_the_host_keeps_trust`(只改 `name` 不撤销——指纹不含 `name`;如果现有指纹含 `name` 则按规格「id、host、port、username、认证方式」修正);`deleting_a_host_forgets_its_trust`;`trust_is_per_project`(同 host id 在两个项目里互不影响);`remember_with_a_stale_fingerprint_does_not_grant_trust`(Task 6 评审 Important 1:对话框展示的是旧地址、主机已被改成新地址时点「批准并不再询问」,信任库不得写入新配置;本次命令因 `bound` 不符被拒);`trust_file_is_written_atomically_with_private_permissions`(0600);`a_corrupt_trust_file_means_nothing_is_trusted`(解析失败按「全不信任」,不 panic、不覆盖用户文件之外的东西)。
+- [ ] **Step 2: 运行确认失败**:`cargo test -p dozer-app extensions::ssh` → 缺符号/行为不符。
+- [ ] **Step 3: 实现** 信任库、`serde(skip)`、加载时填充(`state_for_project`/`reload_from_disk` 之后统一应用信任库)、表单开关与 `AgentAutoApprove` 写信任库、`delete` 清除、`decide` 沿用 `host.agent_auto_approve`(现在来自信任库)。信任库路径可注入以便测试(不得在测试里碰真实用户目录)。
+- [ ] **Step 4: 运行确认通过**:`cargo test -p dozer-app -p dozer-mcp -p dozer-core -p dozerd -p dozer-model -p dozer-client`、`cargo test -p dozer-app --features cef-browser`、`cargo clippy --workspace --all-targets`、`bash scripts/check-i18n.sh`、`bash scripts/check-log-scope.sh`。
+- [ ] **Step 5: 提交**:`fix(ssh): keep the agent auto-approve trust out of the project directory`
+
 ### Task 7: SFTP 第一批(列目录、读、写)
 
 **Files:**

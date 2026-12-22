@@ -116,11 +116,17 @@ SFTP,但它完全在 GUI 进程里:`russh` 连接由 `dozer-app` 持有,dozerd �
     `write` 另显示将写入的字节数与 `overwrite`;**不做预先 stat**(审批前不连接主机)。
   - upload/download:显示本地路径与远端路径。
 - `RememberOffer`:"批准并对这台主机不再询问"→ 发 `Message::SshHostAgentAutoApprove(host_id)`,
-  SSH 模块把该主机的 `agent_auto_approve` 置真并写回 `ssh_hosts.json`。
+  SSH 模块把该主机的自动放行信任写进**信任库**(见下「数据」),**不写进项目目录**。
 - 主机表单里加一个开关"允许 agent 自动执行"(默认关),并写一句风险说明文案;
   主机卡片上有该开关时给一个小标记,让用户一眼看出哪些主机对 agent 免确认。
-- **数据**:`SshHost` 追加字段 `agent_auto_approve: bool`,`#[serde(default)]`,
-  旧 `ssh_hosts.json` 缺字段即为关。
+- **数据(2026-12-22 评审后修订)**:自动放行的信任**不得存在项目目录里**。`<项目>/.dozer/ssh_hosts.json`
+  能被任何可以改项目文件的 agent 写入(克隆来的仓库也能自带),若标志存在那里,agent 写一个
+  `"agent_auto_approve": true` 就能让下次重新加载时这台主机变成自动放行,等于自己批准自己,违背「agent 不能绕过审批」
+  的反目标。所以:信任存在**用户级状态目录**里的信任库(`<state_dir>/ssh_agent_trust.json`),
+  按「项目 id + 主机 id + 主机指纹(id、host、port、username、认证方式)」记录;`ssh_hosts.json` 里即使出现
+  `agent_auto_approve` 字段也**一律忽略**(`SshHost.agent_auto_approve` 变成运行期由信任库派生的字段,不序列化);
+  改动主机配置(指纹变化)会自动撤销信任,删除主机会清掉它的信任记录;「批准并不再询问」的回调消息带着指纹,
+  只有当前主机指纹仍与之相同才写入信任库。该标志只在这条未发布的分支上存在过,无需迁移。
 - 自动放行的调用也要留痕:弹一条 Info Toast"{agent} 在 {主机名} 上执行了一条命令"
   (**不含命令文本**,同主机短时间内合并为一条),并写日志。
 
