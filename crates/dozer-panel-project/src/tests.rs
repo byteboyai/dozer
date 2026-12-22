@@ -1037,7 +1037,10 @@ fn memory_write_failure_text_is_the_service_message_unchanged() {
         e,
     );
     match rx.recv_timeout(TIMEOUT).unwrap().result_payload() {
-        Message::MemoryMutated(Err(text)) => assert_eq!(text, "daemon 错误: boom"),
+        Message::MemoryCreateFailed(draft, text) => {
+            assert_eq!(text, "daemon 错误: boom");
+            assert_eq!(draft.title, "标题");
+        }
         other => panic!("意外消息: {other:?}"),
     }
     assert_eq!(fake.calls(), vec!["write_memory(1,标题,None)".to_string()]);
@@ -1795,5 +1798,510 @@ fn entries_with_a_source_file_are_known_to_come_back() {
             ..sample_memory_detail()
         };
         assert_eq!(comes_back_on_sync(&detail), back, "{source:?}");
+    }
+}
+
+// ---- 项目规则 ----
+
+use crate::rules::DetailActions;
+use dozer_model::{ProjectRule, ReviewAction, ReviewState, RuleDrift, RuleFileChange};
+
+/// 开着详情的面板,已从服务读到规则列表。
+struct RulePanel {
+    ws: WorkspaceState,
+    fake: FakeMemory,
+    services: dozer_services::Services,
+    rt: tokio::runtime::Runtime,
+}
+
+impl RulePanel {
+    fn open(detail: dozer_model::MemoryDetail, rules: Vec<ProjectRule>) -> Self {
+        Self::with(FakeMemory::with_rules(rules), detail)
+    }
+
+    fn with(fake: FakeMemory, detail: dozer_model::MemoryDetail) -> Self {
+        fake.set_detail(detail.clone());
+        let mut panel = Self {
+            ws: new_ws(),
+            services: fake.clone().into_services(),
+            fake,
+            rt: runtime(),
+        };
+        panel.send(Message::MemoryDetailOpen(detail.id));
+        panel
+    }
+
+    /// 发一条消息,处理完由它引出的全部回包。
+    fn send(&mut self, msg: Message) {
+        settle(&mut self.ws, msg, &self.services, &self.rt);
+    }
+
+    fn rule(&mut self, msg: RuleMessage) {
+        self.send(Message::Rule(msg));
+    }
+
+    /// 发一条消息,只收下第一条回包,不处理它。
+    fn reply_to(&mut self, msg: RuleMessage) -> Message {
+        let msg = Message::Rule(msg);
+        let rx = run(&mut self.ws, msg, 1, &self.services, &self.rt);
+        recv_n(&rx, 1).remove(0)
+    }
+
+    fn type_body(&mut self, typed: &str) {
+        for c in typed.chars() {
+            let edit = iced_widget::text_editor::Edit::Insert(c);
+            self.rule(RuleMessage::BodyAction(
+                iced_widget::text_editor::Action::Edit(edit),
+            ));
+        }
+    }
+
+    fn calls(&self, name: &str) -> Vec<String> {
+        let calls = self.fake.calls();
+        calls.into_iter().filter(|c| c.starts_with(name)).collect()
+    }
+
+    fn actions(&self) -> DetailActions {
+        self.ws.detail_actions().expect("详情应开着")
+    }
+}
+
+fn entry(state: ReviewState) -> dozer_model::MemoryDetail {
+    dozer_model::MemoryDetail {
+        review_state: state,
+        body: "body".into(),
+        revision: None,
+        ..reviewable_detail(3)
+    }
+}
+
+fn revised(state: ReviewState) -> dozer_model::MemoryDetail {
+    dozer_model::MemoryDetail {
+        review_state: state,
+        ..reviewable_detail(3)
+    }
+}
+
+/// 条目 3 对应的规则。
+fn project_rule(drift: RuleDrift) -> ProjectRule {
+    let present = drift != RuleDrift::Missing;
+    ProjectRule {
+        uuid: "u".into(),
+        memory_id: Some(3),
+        title: "t".into(),
+        file_body: present.then(|| "file body".into()),
+        file_hash: present.then(|| "h1".into()),
+        drift,
+    }
+}
+
+fn file_change(text: &str) -> RuleFileChange {
+    RuleFileChange {
+        path: "docs/dozer-rules.md".into(),
+        create: false,
+        text: text.into(),
+        base_hash: None,
+    }
+}
+
+#[test]
+fn promote_sends_the_shown_version_and_edited_text() {
+    let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+    p.fake.set_preview(Ok(vec![file_change("a")]));
+    p.rule(RuleMessage::PromoteStart);
+    assert_eq!(p.calls("preview("), ["preview(1,3,t,body)"]);
+    assert!(p.ws.rule_draft.as_ref().unwrap().preview.is_some());
+
+    // 输入让预览失效;没有与输入相符的预览就不能确认。
+    p.rule(RuleMessage::TitleInput("T2".into()));
+    p.type_body("X");
+    assert!(p.ws.rule_draft.as_ref().unwrap().preview.is_none());
+    p.rule(RuleMessage::Confirm);
+    assert!(p.calls("promote(").is_empty());
+
+    p.rule(RuleMessage::PreviewRequest);
+    p.rule(RuleMessage::Confirm);
+    assert_eq!(p.calls("preview(").len(), 3, "确认前要重新取一次");
+    assert_eq!(p.calls("preview(")[2], "preview(1,3,T2,Xbody)");
+    assert_eq!(p.calls("promote("), ["promote(1,3,5,T2,Xbody)"]);
+    assert!(p.ws.rule_draft.is_none());
+    assert!(p.ws.take_outbox().is_empty());
+}
+
+#[test]
+fn moving_the_cursor_keeps_the_preview() {
+    let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+    p.rule(RuleMessage::PromoteStart);
+    let motion = iced_widget::text_editor::Motion::Right;
+    p.rule(RuleMessage::BodyAction(
+        iced_widget::text_editor::Action::Move(motion),
+    ));
+    assert!(p.ws.rule_draft.as_ref().unwrap().preview.is_some());
+}
+
+#[test]
+fn files_that_changed_since_the_preview_are_shown_again_before_writing() {
+    let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+    p.fake.set_preview(Ok(vec![file_change("a")]));
+    p.rule(RuleMessage::PromoteStart);
+    p.fake.set_preview(Ok(vec![file_change("b")]));
+    p.rule(RuleMessage::Confirm);
+    assert!(p.calls("promote(").is_empty());
+    let shown = p.ws.rule_draft.as_ref().unwrap().preview.clone();
+    assert_eq!(shown, Some(vec![file_change("b")]));
+    assert_eq!(p.ws.take_outbox().len(), 1);
+    p.rule(RuleMessage::Confirm);
+    assert_eq!(p.calls("promote(").len(), 1);
+}
+
+#[test]
+fn typing_or_cancelling_while_confirming_stops_the_write() {
+    for interrupt in [RuleMessage::TitleInput("T2".into()), RuleMessage::Cancel] {
+        let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+        p.rule(RuleMessage::PromoteStart);
+        let checked = p.reply_to(RuleMessage::Confirm);
+        p.rule(interrupt);
+        p.send(checked);
+        assert!(p.calls("promote(").is_empty());
+    }
+}
+
+#[test]
+fn promote_is_not_offered_with_a_pending_revision_or_without_support() {
+    use ReviewState as S;
+    for (detail, offered) in [
+        (entry(S::Confirmed), true),
+        (entry(S::Pending), true),
+        (entry(S::Rule), false),
+        (entry(S::Rejected), false),
+        (entry(S::Obsolete), false),
+        (revised(S::Confirmed), false),
+        (revised(S::Pending), false),
+    ] {
+        let mut p = RulePanel::open(detail, vec![]);
+        assert_eq!(p.actions().promote, offered);
+        p.rule(RuleMessage::PromoteStart);
+        assert_eq!(p.ws.rule_draft.is_some(), offered);
+    }
+    // Digger:不支持规则时什么都不多出来,也不去读。
+    for state in [S::Confirmed, S::Rule] {
+        let mut p = RulePanel::with(FakeMemory::default(), entry(state));
+        let a = p.actions();
+        assert!(!(a.promote || a.demote || a.use_file || a.use_entry));
+        assert!(a.edit && a.delete);
+        assert_eq!(a.review, [ReviewAction::MarkObsolete]);
+        p.rule(RuleMessage::PromoteStart);
+        assert!(p.ws.rule_draft.is_none() && !p.ws.supports_rules);
+        assert_eq!(p.fake.calls(), ["get_memory(1,3)"]);
+    }
+}
+
+#[test]
+fn failed_promotion_keeps_the_draft() {
+    let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+    p.fake.fail_rule_writes("请重新加载");
+    p.rule(RuleMessage::PromoteStart);
+    p.type_body("X");
+    p.rule(RuleMessage::PreviewRequest);
+    // 存储里已经是更新的一份,失败后的重读会带回它。
+    p.fake.set_detail(dozer_model::MemoryDetail {
+        updated_ms: 8,
+        ..entry(ReviewState::Confirmed)
+    });
+    p.rule(RuleMessage::Confirm);
+    assert_eq!(p.calls("promote("), ["promote(1,3,5,t,Xbody)"]);
+    let draft = p.ws.rule_draft.as_ref().expect("草稿要留着");
+    assert_eq!(draft.body.text(), "Xbody");
+    let toasts = p.ws.take_outbox();
+    assert_eq!(toasts.len(), 1);
+    assert!(stable(&toasts[0].text).contains("请重新加载"));
+
+    // 条目变了:先看过现在的版本,再确认。
+    assert!(p.ws.rule_draft_conflicts());
+    p.rule(RuleMessage::PreviewRequest);
+    p.rule(RuleMessage::Confirm);
+    assert_eq!(p.calls("promote(").len(), 1);
+    p.rule(RuleMessage::Rebase);
+    p.rule(RuleMessage::Confirm);
+    assert_eq!(p.calls("promote(")[1], "promote(1,3,8,t,Xbody)");
+}
+
+#[test]
+fn failed_preview_keeps_the_draft_and_is_reported() {
+    let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+    let refused = ServiceError::new(ServiceErrorKind::Rejected, "标题已被占用");
+    p.fake.set_preview(Err(refused));
+    p.rule(RuleMessage::PromoteStart);
+    assert!(p.ws.rule_draft.as_ref().unwrap().preview.is_none());
+    assert!(stable(&p.ws.take_outbox()[0].text).contains("标题已被占用"));
+}
+
+#[test]
+fn drift_choice_sends_the_shown_hash() {
+    use dozer_model::RuleResolution as R;
+    for (drift, choice, call) in [
+        (
+            RuleDrift::Edited,
+            R::UseFile,
+            "resolve(1,3,5,Some(\"h1\"),UseFile)",
+        ),
+        (
+            RuleDrift::Edited,
+            R::UseEntry,
+            "resolve(1,3,5,Some(\"h1\"),UseEntry)",
+        ),
+        (RuleDrift::Edited, R::Demote, "demote(1,3,5,Some(\"h1\"))"),
+        (
+            RuleDrift::Missing,
+            R::UseEntry,
+            "resolve(1,3,5,None,UseEntry)",
+        ),
+        (RuleDrift::Missing, R::Demote, "demote(1,3,5,None)"),
+        (RuleDrift::None, R::Demote, "demote(1,3,5,Some(\"h1\"))"),
+    ] {
+        let mut p = RulePanel::open(entry(ReviewState::Rule), vec![project_rule(drift)]);
+        let before = p.fake.calls().len();
+        p.rule(RuleMessage::Resolve(choice));
+        let calls = p.fake.calls().split_off(before);
+        assert_eq!(calls[0], call);
+        // 写完重读列表、规则与详情。
+        for reload in [
+            "list_memories(1)",
+            "list_project_rules(1)",
+            "get_memory(1,3)",
+        ] {
+            assert!(calls.contains(&reload.to_string()), "{calls:?}");
+        }
+    }
+    // 没有的选择不发请求。
+    let mut p = RulePanel::open(
+        entry(ReviewState::Rule),
+        vec![project_rule(RuleDrift::Missing)],
+    );
+    p.rule(RuleMessage::Resolve(R::UseFile));
+    assert!(p.calls("resolve(").is_empty());
+}
+
+#[test]
+fn a_drifted_rule_offers_only_what_can_succeed() {
+    use ReviewAction as A;
+    let offered = |detail, drift| {
+        let p = RulePanel::open(detail, vec![project_rule(drift)]);
+        let a = p.actions();
+        (
+            [a.edit, a.delete, a.demote, a.use_file, a.use_entry],
+            a.review,
+        )
+    };
+    let rule = || entry(ReviewState::Rule);
+    assert_eq!(
+        offered(rule(), RuleDrift::None),
+        ([true, true, true, false, false], vec![A::MarkObsolete])
+    );
+    assert_eq!(
+        offered(rule(), RuleDrift::Edited),
+        ([false, false, true, true, true], vec![])
+    );
+    assert_eq!(
+        offered(rule(), RuleDrift::Missing),
+        ([false, true, true, false, true], vec![A::MarkObsolete])
+    );
+    for drift in [RuleDrift::Edited, RuleDrift::Missing] {
+        assert_eq!(
+            offered(revised(ReviewState::Rule), drift),
+            ([false, false, true, false, false], vec![A::DiscardRevision])
+        );
+    }
+    // 文件里只剩空小节:没有可采用的内容。
+    let mut empty = project_rule(RuleDrift::Edited);
+    empty.file_body = Some(String::new());
+    let p = RulePanel::open(rule(), vec![empty]);
+    assert!(!p.actions().use_file && p.actions().use_entry);
+}
+
+#[test]
+fn a_rule_write_in_flight_is_not_sent_twice() {
+    let mut p = RulePanel::open(
+        entry(ReviewState::Rule),
+        vec![project_rule(RuleDrift::None)],
+    );
+    let demote = || RuleMessage::Resolve(dozer_model::RuleResolution::Demote);
+    let reply = p.reply_to(demote());
+    assert!(!p.actions().demote);
+    p.rule(demote());
+    assert_eq!(p.calls("demote(").len(), 1);
+    p.send(reply);
+    assert!(p.actions().demote, "回包后恢复");
+}
+
+#[test]
+fn stale_rule_replies_after_project_switch_are_ignored() {
+    let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+    p.fake.fail_rule_writes("boom");
+    p.rule(RuleMessage::PromoteStart);
+    let checked = p.reply_to(RuleMessage::Confirm);
+    let before = p.fake.calls().len();
+    run(&mut p.ws, checked.clone(), 2, &p.services, &p.rt);
+    assert_eq!(p.fake.calls().len(), before, "不应写入");
+
+    let rx = run(&mut p.ws, checked, 1, &p.services, &p.rt);
+    let written = recv_n(&rx, 1).remove(0);
+    let before = p.fake.calls().len();
+    run(&mut p.ws, written, 2, &p.services, &p.rt);
+    assert!(p.ws.take_outbox().is_empty());
+    assert_eq!(p.fake.calls().len(), before, "不应触发刷新");
+
+    let (emit, rx) = collect();
+    request_rules_refresh(&p.ws.requests, 1, &p.services.memory, p.rt.handle(), emit);
+    let loaded = recv_n(&rx, 1).remove(0);
+    p.ws.rules = vec![project_rule(RuleDrift::None)];
+    run(&mut p.ws, loaded, 2, &p.services, &p.rt);
+    assert_eq!(p.ws.rules.len(), 1);
+}
+
+#[test]
+fn rule_replies_for_another_entry_do_not_touch_the_one_on_screen() {
+    let other = || dozer_model::MemoryDetail {
+        id: 4,
+        ..entry(ReviewState::Confirmed)
+    };
+    // 预览。
+    let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+    let preview = p.reply_to(RuleMessage::PromoteStart);
+    p.fake.set_detail(other());
+    p.send(Message::MemoryDetailOpen(4));
+    assert!(p.ws.rule_draft.is_none());
+    let next = p.reply_to(RuleMessage::PromoteStart);
+    p.send(preview);
+    assert!(p.ws.rule_draft.as_ref().unwrap().preview.is_none());
+    p.send(next);
+    assert!(p.ws.rule_draft.as_ref().unwrap().preview.is_some());
+
+    // 写入,成功与失败。
+    for fail in [false, true] {
+        let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+        if fail {
+            p.fake.fail_rule_writes("boom");
+        }
+        p.rule(RuleMessage::PromoteStart);
+        let checked = p.reply_to(RuleMessage::Confirm);
+        let rx = run(&mut p.ws, checked, 1, &p.services, &p.rt);
+        let written = recv_n(&rx, 1).remove(0);
+        p.fake.set_detail(other());
+        p.send(Message::MemoryDetailOpen(4));
+        p.rule(RuleMessage::PromoteStart);
+        let before = p.fake.calls().len();
+        p.send(written);
+        assert_eq!(p.ws.memory_detail.as_ref().unwrap().id, 4);
+        assert!(p.ws.rule_draft.as_ref().unwrap().preview.is_some());
+        assert!(p.ws.take_outbox().is_empty());
+        // 列表照样重读:规则与条目可能已经变了。
+        let calls = p.fake.calls().split_off(before);
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(calls.contains(&"list_project_rules(1)".to_string()));
+    }
+}
+
+#[test]
+fn deleting_sends_the_shown_version() {
+    let mut p = RulePanel::open(revised(ReviewState::Confirmed), vec![]);
+    p.send(Message::MemoryDeleteRequest(3));
+    p.send(Message::MemoryDeleteConfirm);
+    assert_eq!(
+        p.calls("delete_memory("),
+        ["delete_memory(1,3,user,Some(9))"]
+    );
+    assert!(p.ws.memory_detail.is_none() && p.ws.memory_delete_pending.is_none());
+}
+
+#[test]
+fn a_refused_new_memory_keeps_its_draft() {
+    let rt = runtime();
+    let fake = FakeMemory::failing_writes(ServiceErrorKind::Rejected, "已有同名规则");
+    let services = fake.into_services();
+    let mut ws = new_ws();
+    run(&mut ws, Message::MemoryCreateStart, 1, &services, &rt);
+    let typed = Message::MemoryCreateBodyInput("typed".into());
+    run(&mut ws, typed, 1, &services, &rt);
+    settle(&mut ws, Message::MemoryCreateSubmit, &services, &rt);
+    assert_eq!(ws.memory_create_draft.as_ref().unwrap().body, "typed");
+    assert!(stable(ws.error.as_ref().unwrap()).contains("已有同名规则"));
+
+    // 等回包时又开了一张新表单:不覆盖它。
+    let rx = run(&mut ws, Message::MemoryCreateSubmit, 1, &services, &rt);
+    let failed = recv_n(&rx, 1).remove(0);
+    run(&mut ws, Message::MemoryCreateStart, 1, &services, &rt);
+    settle(&mut ws, failed, &services, &rt);
+    assert_eq!(ws.memory_create_draft.as_ref().unwrap().body, "");
+}
+
+#[test]
+fn an_unreadable_rules_file_is_shown_until_it_reads_again() {
+    let mut p = RulePanel::open(
+        entry(ReviewState::Rule),
+        vec![project_rule(RuleDrift::None)],
+    );
+    assert!(p.actions().demote);
+    let broken = ServiceError::new(ServiceErrorKind::Rejected, "标记不成对");
+    p.fake.set_rules(Err(broken));
+    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    assert_eq!(p.ws.rules_error.as_deref(), Some("标记不成对"));
+    assert!(!p.actions().demote, "读不出文件时没有可核对的版本");
+    p.fake.set_rules(Ok(vec![project_rule(RuleDrift::None)]));
+    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    assert!(p.ws.rules_error.is_none() && p.actions().demote);
+}
+
+#[test]
+fn the_preview_shows_what_is_written_not_the_whole_file() {
+    let section = "<!-- dozer:rule:new:begin -->\n## T\n\nbody\n<!-- dozer:rule:new:end -->\n";
+    let appended = file_change(&format!("# 项目规则\n\nothers\n\n{section}"));
+    assert_eq!(rules::written_text(&appended), "## T\n\nbody");
+    let reference = RuleFileChange {
+        path: "CLAUDE.md".into(),
+        text: "long file\r\n\n<!-- dozer:rules:begin -->\n@docs/dozer-rules.md\n\
+               <!-- dozer:rules:end -->\nmore\n"
+            .into(),
+        ..file_change("")
+    };
+    assert_eq!(rules::written_text(&reference), "@docs/dozer-rules.md");
+    // 新建的文件显示全文(不含标记行)。
+    let created = RuleFileChange {
+        create: true,
+        text: format!("# 项目规则\n\n{section}"),
+        ..file_change("")
+    };
+    assert_eq!(rules::written_text(&created), "# 项目规则\n\n## T\n\nbody");
+    // 认不出块时宁可显示全文。
+    assert_eq!(rules::written_text(&file_change("plain\n")), "plain");
+}
+
+#[test]
+fn typing_in_the_rule_form_is_kept_out_of_the_terminal() {
+    use iced_widget::core::widget::operation::{Focusable, Operation};
+    struct Field(bool);
+    impl Focusable for Field {
+        fn is_focused(&self) -> bool {
+            self.0
+        }
+        fn focus(&mut self) {}
+        fn unfocus(&mut self) {}
+    }
+    for focused in [rules::title_field_id(), rules::body_field_id()] {
+        take_description_edit_focused();
+        for id in [
+            description_field_id(),
+            rules::title_field_id(),
+            rules::body_field_id(),
+        ] {
+            let mut field = Field(id == focused);
+            CaptureDescriptionEditFocus.focusable(
+                Some(&id),
+                iced_widget::core::Rectangle::default(),
+                &mut field,
+            );
+        }
+        assert!(take_description_edit_focused());
+        assert!(!take_description_edit_focused());
     }
 }

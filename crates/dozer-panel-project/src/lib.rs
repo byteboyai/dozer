@@ -23,6 +23,8 @@ pub mod links;
 #[cfg(feature = "ui")]
 pub mod meta;
 #[cfg(feature = "ui")]
+pub mod rules;
+#[cfg(feature = "ui")]
 pub mod scaffold;
 #[cfg(feature = "ui")]
 pub mod state;
@@ -36,6 +38,8 @@ mod fakes;
 #[cfg(all(test, feature = "ui"))]
 mod tests;
 
+#[cfg(feature = "ui")]
+pub use rules::{RuleDraft, RuleMessage, request_rules_refresh};
 #[cfg(feature = "ui")]
 pub use state::*;
 #[cfg(feature = "ui")]

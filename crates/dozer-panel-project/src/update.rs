@@ -40,6 +40,7 @@ pub fn update(
         msg = *inner;
     }
     ws_state.supports_import = services.memory.supports_import();
+    ws_state.supports_rules = services.memory.supports_rules();
     match msg {
         Message::AsyncResult(..) => unreachable!("nested async result"),
         Message::Noop => {}
@@ -308,12 +309,19 @@ pub fn update(
             };
             let memory = services.memory.clone();
             handle.spawn(async move {
-                let res = memory.write_memory(project_id, draft.into_write()).await;
+                let write = draft.clone().into_write();
+                let res = memory.write_memory(project_id, write).await;
                 emit(match res {
                     Ok(detail) => Message::MemoryCreated(detail),
-                    Err(e) => Message::MemoryMutated(Err(e.message)),
+                    Err(e) => Message::MemoryCreateFailed(draft, e.message),
                 });
             });
+        }
+        Message::MemoryCreateFailed(draft, e) => {
+            ws_state.error = Some(save_failed(&e));
+            // 没有另开一张新表单,才把草稿放回去。
+            ws_state.memory_create_draft.get_or_insert(draft);
+            refresh_lists(ws_state, project_id, services, handle, emit);
         }
         Message::MemoryCreated(detail) => {
             ws_state.error = None;
@@ -340,13 +348,7 @@ pub fn update(
             } else {
                 ws_state.error = None;
             }
-            request_memories_refresh(
-                &ws_state.requests,
-                project_id,
-                &services.memory,
-                handle,
-                emit,
-            );
+            refresh_lists(ws_state, project_id, services, handle, emit);
         }
         Message::MemoriesLoadFailed(kind, message) => {
             if kind == ServiceErrorKind::Unavailable {
@@ -365,13 +367,23 @@ pub fn update(
             }
         }
         Message::MemoryDetailOpen(id) => {
-            ws_state.memory_detail = None;
-            ws_state.memory_edit_draft = None;
-            ws_state.memory_delete_pending = None;
+            ws_state.leave_detail();
+            let emit = ws_state
+                .requests
+                .scope(Some(project_id))
+                .wrap(emit, Message::AsyncResult);
             request_memory_detail(
                 &ws_state.requests,
                 project_id,
                 id,
+                &services.memory,
+                handle,
+                emit.clone(),
+            );
+            // 规则文件随时可能被别处改动,打开时重读才看得到现在的不一致。
+            request_rules_refresh(
+                &ws_state.requests,
+                project_id,
                 &services.memory,
                 handle,
                 emit,
@@ -387,12 +399,7 @@ pub fn update(
                 &[("error", &e)],
             ));
         }
-        Message::MemoryDetailClose => {
-            ws_state.requests.invalidate("detail");
-            ws_state.memory_detail = None;
-            ws_state.memory_edit_draft = None;
-            ws_state.memory_delete_pending = None;
-        }
+        Message::MemoryDetailClose => ws_state.leave_detail(),
         Message::MemoryEditStart => {
             // 编辑中再点"编辑"不重填,免得冲掉没存的草稿。
             if let Some(detail) = &ws_state.memory_detail
@@ -479,7 +486,19 @@ pub fn update(
         Message::MemoryDeleteCancel => {
             ws_state.memory_delete_pending = None;
         }
-        Message::MemoryFilterSelect(filter) => ws_state.memory_filter = filter,
+        Message::MemoryFilterSelect(filter) => {
+            ws_state.memory_filter = filter;
+            if filter == MemoryFilter::Rules {
+                request_rules_refresh(
+                    &ws_state.requests,
+                    project_id,
+                    &services.memory,
+                    handle,
+                    emit,
+                );
+            }
+        }
+        Message::Rule(msg) => rules::update(ws_state, msg, project_id, services, handle, emit),
         Message::MemoryReview(id, action) => {
             // 版本必须是人眼前这一份的:此处不重读,过期由存储层拒绝。
             let Some(detail) = ws_state.memory_detail.as_ref().filter(|d| d.id == id) else {
@@ -568,15 +587,20 @@ pub fn update(
                 .requests
                 .scope(Some(project_id))
                 .wrap(emit, Message::AsyncResult);
-            ws_state.requests.invalidate("detail");
-            let Some(id) = ws_state.memory_delete_pending.take() else {
+            let pending = ws_state.memory_delete_pending.take();
+            // 同 `MemoryReview`:删的必须是人眼前这一份。
+            let Some(detail) = &ws_state.memory_detail else {
                 return;
             };
-            ws_state.memory_detail = None;
+            if pending != Some(detail.id) {
+                return;
+            }
+            let (id, expected_ms) = (detail.id, detail.version_ms());
+            ws_state.leave_detail();
             let memory = services.memory.clone();
             handle.spawn(async move {
                 let res = memory
-                    .delete_memory(project_id, id, "user".to_string(), None)
+                    .delete_memory(project_id, id, "user".to_string(), Some(expected_ms))
                     .await
                     .map_err(|e| e.message);
                 emit(Message::MemoryMutated(res));
@@ -614,8 +638,26 @@ fn request_memory_detail(
     });
 }
 
-/// 记忆在存储里变了(或可能变了):重读列表,以及正在展示的那条详情。
-fn reload_memories(
+/// 重读记忆列表与规则列表。
+pub(crate) fn refresh_lists(
+    ws_state: &WorkspaceState,
+    project_id: i64,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    let requests = &ws_state.requests;
+    // 包一层作用域令牌只为拿到可克隆的 emit。
+    let emit = requests
+        .scope(Some(project_id))
+        .wrap(emit, Message::AsyncResult);
+    let memory = &services.memory;
+    request_memories_refresh(requests, project_id, memory, handle, emit.clone());
+    request_rules_refresh(requests, project_id, memory, handle, emit);
+}
+
+/// 记忆在存储里变了(或可能变了):重读两个列表,以及正在展示的那条详情。
+pub(crate) fn reload_memories(
     ws_state: &WorkspaceState,
     project_id: i64,
     services: &Services,
@@ -637,13 +679,7 @@ fn reload_memories(
             emit.clone(),
         );
     }
-    request_memories_refresh(
-        &ws_state.requests,
-        project_id,
-        &services.memory,
-        handle,
-        emit,
-    );
+    refresh_lists(ws_state, project_id, services, handle, emit);
 }
 
 /// 静默 scaffold 跑(项目 tab 打开时触发,产品侧唯一调用点,不弹窗)。
@@ -699,9 +735,16 @@ pub fn request_memories_refresh(
     });
 }
 
-/// 面板切入:刷新共享记忆列表(README 的展开/定位是 host 的预览动作,不在这里)。
+/// 面板切入:刷新共享记忆与项目规则列表(README 的展开/定位是 host 的预览动作,不在这里)。
 pub fn on_activate(state: &WorkspaceState, ctx: &ActivationCtx<Message>) {
     request_memories_refresh(
+        &state.requests,
+        ctx.project_id,
+        &ctx.io.services().memory,
+        ctx.io.handle(),
+        ctx.io.emitter(),
+    );
+    request_rules_refresh(
         &state.requests,
         ctx.project_id,
         &ctx.io.services().memory,

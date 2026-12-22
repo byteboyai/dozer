@@ -4,7 +4,9 @@ use iced_widget::Text;
 
 /// 与 Dozer `ui_text::text` 同义:默认按词断行,词本身超宽时再按字符断
 /// (路径、URL 这类无空格长串才不会外溢)。
-fn text<'a, Theme, R>(content: impl iced_widget::core::text::IntoFragment<'a>) -> Text<'a, Theme, R>
+pub(crate) fn text<'a, Theme, R>(
+    content: impl iced_widget::core::text::IntoFragment<'a>,
+) -> Text<'a, Theme, R>
 where
     Theme: iced_widget::text::Catalog + 'a,
     R: iced_widget::core::text::Renderer,
@@ -20,7 +22,7 @@ use std::path::PathBuf;
 
 use crate::adapter::PanelDisplay;
 use crate::i18n::{t, t_args};
-use crate::{delete, links, scaffold, state::*};
+use crate::{delete, links, rules, scaffold, state::*};
 
 /// 面板头部两颗"＋"按钮(Git 远程仓库 / 项目文档)的 hover 动画
 /// 进度,由调用方(`app/view.rs`)从 `App::hover_progress` 取值后传入——本面板
@@ -309,27 +311,8 @@ pub fn view<'a, M: 'a>(
     );
     content = content.push(
         match &ws_state.memory_detail {
-            Some(detail) => memory_detail_view(
-                locale,
-                detail,
-                ws_state
-                    .memory_edit_draft
-                    .as_ref()
-                    .map(|draft| (draft, ws_state.edit_conflicts())),
-                ws_state.memory_delete_pending.is_some(),
-                now_ms(),
-            ),
-            None => memory_section(
-                locale,
-                MemoryList {
-                    memories: &ws_state.memories,
-                    supports_import: ws_state.supports_import,
-                    filter: ws_state.memory_filter,
-                    draft: ws_state.memory_create_draft.as_ref(),
-                },
-                hover.memory_add,
-                now_ms(),
-            ),
+            Some(detail) => memory_detail_view(locale, ws_state, detail, now_ms()),
+            None => memory_section(locale, ws_state, hover.memory_add, now_ms()),
         }
         .map(|m| display.wrap(m)),
     );
@@ -910,18 +893,14 @@ fn now_ms() -> u64 {
 /// 列表。列表行点击进详情(`Message::MemoryDetailOpen`)。
 fn memory_section<'a>(
     locale: &'a str,
-    list: MemoryList<'a>,
+    ws_state: &'a WorkspaceState,
     hover_t: f32,
     now_ms: u64,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let MemoryList {
-        memories,
-        supports_import,
-        filter,
-        draft,
-    } = list;
+    let memories = &ws_state.memories;
+    let filter = ws_state.memory_filter;
     let mut col = column![].spacing(6).width(Length::Fill);
-    let import = supports_import.then(|| {
+    let import = ws_state.supports_import.then(|| {
         button(
             text(t("memory.import", "Import existing", locale))
                 .size(byteui::theme::font::caption()),
@@ -962,7 +941,7 @@ fn memory_section<'a>(
         .align_y(iced_widget::core::Alignment::Center),
     );
 
-    if let Some(draft) = draft {
+    if let Some(draft) = &ws_state.memory_create_draft {
         col = col.push(
             column![
                 byteui::form::input_text::view(
@@ -1042,7 +1021,18 @@ fn memory_section<'a>(
             Message::MemoryFilterSelect(value),
         ));
     }
+    if ws_state.supports_rules {
+        filters = filters.push(filter_tab(
+            rules::view::tab_label(&ws_state.rules, locale),
+            filter == MemoryFilter::Rules,
+            Message::MemoryFilterSelect(MemoryFilter::Rules),
+        ));
+    }
     col = col.push(filters.wrap());
+
+    if filter == MemoryFilter::Rules {
+        return rules::view::rule_list(col, ws_state, locale).into();
+    }
 
     if !memories.iter().any(|m| filter.matches(m)) {
         col = col.push(
@@ -1117,14 +1107,6 @@ fn memory_section<'a>(
     col.into()
 }
 
-/// 记忆列表区要画的数据。
-struct MemoryList<'a> {
-    memories: &'a [dozer_model::MemoryInfo],
-    supports_import: bool,
-    filter: MemoryFilter,
-    draft: Option<&'a MemoryDraft>,
-}
-
 /// 一个列表页签,外观同面板页签(选中 = 卡片底 + 描边)。
 fn filter_tab<'a>(
     label: String,
@@ -1182,7 +1164,7 @@ fn review_label(action: ReviewAction, locale: &str) -> String {
 }
 
 /// 一版记忆内容(分类/摘要 + 正文)。
-fn memory_content<'a>(
+pub(crate) fn memory_content<'a>(
     kind: &str,
     description: &str,
     body: &str,
@@ -1197,7 +1179,7 @@ fn memory_content<'a>(
 }
 
 /// 现文,有待审修订时下面接着排修订。
-fn push_versions<'a>(
+pub(crate) fn push_versions<'a>(
     mut col: iced_widget::Column<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
     locale: &str,
     detail: &dozer_model::MemoryDetail,
@@ -1214,6 +1196,16 @@ fn push_versions<'a>(
         &detail.description,
         &detail.body,
     ));
+    push_revision(col, locale, detail, now_ms)
+}
+
+/// 待审修订(没有则什么都不加)。
+fn push_revision<'a>(
+    mut col: iced_widget::Column<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
+    locale: &str,
+    detail: &dozer_model::MemoryDetail,
+    now_ms: u64,
+) -> iced_widget::Column<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     if let Some(revision) = &detail.revision {
         col = col.push(
             text(t_args(
@@ -1237,31 +1229,40 @@ fn push_versions<'a>(
 }
 
 /// 共享记忆详情面板:返回/编辑/删除 + 裁示按钮 + 可选编辑表单/删除二次
-/// 确认 + 现文与待审修订上下并排 + 历史时间线。
+/// 确认 + 现文与待审修订上下并排 + 历史时间线。项目规则与文件不一致时多一段对照,
+/// 提升表单打开时占据正文的位置。
 fn memory_detail_view<'a>(
     locale: &'a str,
+    ws_state: &'a WorkspaceState,
     detail: &'a dozer_model::MemoryDetail,
-    edit: Option<(&'a MemoryDraft, bool)>,
-    delete_pending: bool,
     now_ms: u64,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let mut col = column![].spacing(8).padding(8).width(Length::Fill);
+    let offered = ws_state.detail_actions().unwrap_or_default();
+    let drifted = ws_state
+        .shown_rule()
+        .filter(|r| r.drift != dozer_model::RuleDrift::None);
 
+    let edit = (offered.edit && ws_state.rule_draft.is_none()).then(|| {
+        button(text(t("memory.detail.edit", "Edit", locale))).on_press(Message::MemoryEditStart)
+    });
+    let delete = offered.delete.then(|| {
+        button(text(t("memory.detail.delete", "Delete", locale)))
+            .on_press(Message::MemoryDeleteRequest(detail.id))
+    });
     col = col.push(
         row![
             button(text(t("memory.detail.back", "← Back", locale)))
                 .on_press(Message::MemoryDetailClose),
             iced_widget::Space::new().width(Length::Fill),
-            button(text(t("memory.detail.edit", "Edit", locale)))
-                .on_press(Message::MemoryEditStart),
-            button(text(t("memory.detail.delete", "Delete", locale)))
-                .on_press(Message::MemoryDeleteRequest(detail.id)),
+            edit,
+            delete,
         ]
         .spacing(8)
         .align_y(iced_widget::core::Alignment::Center),
     );
 
-    if delete_pending {
+    if offered.delete && ws_state.memory_delete_pending.is_some() {
         col = col.push(
             text(t(
                 "memory.delete.confirm_text",
@@ -1293,7 +1294,21 @@ fn memory_detail_view<'a>(
         );
     }
 
-    if let Some((draft, conflicts)) = edit {
+    if let Some(rule) = drifted {
+        col = col.push(rules::view::drift_section(detail, rule, &offered, locale));
+    } else if let (Some(error), ReviewState::Rule) = (&ws_state.rules_error, detail.review_state) {
+        col = col.push(rules::view::load_error(error, locale));
+    }
+
+    if let Some(draft) = &ws_state.rule_draft {
+        col = col.push(rules::view::promote_form(
+            ws_state, draft, detail, locale, now_ms,
+        ));
+    } else if let Some(draft) = &ws_state.memory_edit_draft {
+        // 规则与文件不一致时保存必然被拒:草稿留着,先处理上面的不一致。
+        let save = offered.edit.then(|| {
+            button(text(t("memory.save", "Save", locale))).on_press(Message::MemoryEditSubmit)
+        });
         col = col.push(
             column![
                 // 标题是条目的键(按标题写入),改标题会另建一条,所以只读。
@@ -1329,8 +1344,7 @@ fn memory_detail_view<'a>(
                     Message::MemoryEditBodyInput,
                 ),
                 row![
-                    button(text(t("memory.save", "Save", locale)))
-                        .on_press(Message::MemoryEditSubmit),
+                    save,
                     button(text(t("memory.cancel", "Cancel", locale)))
                         .on_press(Message::MemoryEditCancel),
                 ]
@@ -1338,7 +1352,7 @@ fn memory_detail_view<'a>(
             ]
             .spacing(4),
         );
-        if conflicts {
+        if ws_state.edit_conflicts() {
             col = col.push(
                 text(t(
                     "memory.edit.conflict",
@@ -1348,14 +1362,14 @@ fn memory_detail_view<'a>(
                 ))
                 .color(byteui::theme::color::current().body),
             );
-            col = col.push(
+            col = col.push(offered.edit.then(|| {
                 button(text(t(
                     "memory.edit.overwrite",
                     "Overwrite it with my draft",
                     locale,
                 )))
-                .on_press(Message::MemoryEditOverwrite),
-            );
+                .on_press(Message::MemoryEditOverwrite)
+            }));
             col = push_versions(col, locale, detail, now_ms);
         }
     } else {
@@ -1370,24 +1384,24 @@ fn memory_detail_view<'a>(
             .color(byteui::theme::color::current().dim),
         );
 
-        let revision_actions: &[ReviewAction] = if detail.revision.is_some() {
-            &[ReviewAction::AcceptRevision, ReviewAction::DiscardRevision]
-        } else {
-            &[]
-        };
         let mut actions = row![].spacing(8);
-        for &action in revision_actions
-            .iter()
-            .chain(state_actions(detail.review_state))
-        {
+        for &action in &offered.review {
             actions = actions.push(
                 button(text(review_label(action, locale)))
                     .on_press(Message::MemoryReview(detail.id, action)),
             );
         }
+        for action in rules::view::detail_buttons(&offered, drifted.is_some(), locale) {
+            actions = actions.push(action);
+        }
         col = col.push(actions.wrap());
 
-        col = push_versions(col, locale, detail, now_ms);
+        // 不一致时现文已在上面的对照里。
+        col = if drifted.is_some() {
+            push_revision(col, locale, detail, now_ms)
+        } else {
+            push_versions(col, locale, detail, now_ms)
+        };
     }
 
     col = col.push(

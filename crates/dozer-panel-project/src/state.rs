@@ -13,6 +13,7 @@ use iced_widget::core::widget::{Id, Operation};
 use std::path::PathBuf;
 
 use crate::adapter::TextInputTarget;
+use crate::rules::{self, RuleDraft, RuleMessage};
 use crate::{delete, links, scaffold};
 
 /// 单个同步 scaffold 步骤(缓存目录/README/git 仓库/项目文档)
@@ -121,6 +122,8 @@ pub enum MemoryFilter {
     /// 含 `Rule`。
     Confirmed,
     All,
+    /// 列的是规则文件里的规则,不是记忆条目;服务支持规则时才有这个页签。
+    Rules,
 }
 
 impl MemoryFilter {
@@ -134,6 +137,7 @@ impl MemoryFilter {
             Self::Pending => state == ReviewState::Pending || has_revision,
             Self::Confirmed => matches!(state, ReviewState::Confirmed | ReviewState::Rule),
             Self::All => true,
+            Self::Rules => false,
         }
     }
 
@@ -216,6 +220,16 @@ pub struct WorkspaceState {
     /// 待删除确认的记忆 id(`None` = 未在确认删除)。同 `delete_pending`
     /// 的既有先例(项目删除的二次确认),不用弹独立模态框。
     pub memory_delete_pending: Option<i64>,
+    /// 当前服务能否维护项目规则;取法同 `supports_import`。
+    pub(crate) supports_rules: bool,
+    /// 规则文件里的规则,含与本机条目不一致的情况。
+    pub(crate) rules: Vec<dozer_model::ProjectRule>,
+    /// 规则文件读不出来的原因;读成功即清除。
+    pub(crate) rules_error: Option<String>,
+    /// 详情页的"提升为规则"表单(`None` = 未打开)。
+    pub(crate) rule_draft: Option<RuleDraft>,
+    /// 规则写入还没回包的条目。
+    pub(crate) rule_pending: Option<i64>,
     pub error: Option<LocalizedText>,
     pub scaffold_run: Option<ScaffoldRunState>,
     pub delete_pending: Option<delete::DeleteScope>,
@@ -232,6 +246,16 @@ impl WorkspaceState {
             (Some(draft), Some(detail)) => draft.expected_ms != Some(detail.version_ms()),
             _ => false,
         }
+    }
+
+    /// 离开当前详情(关闭、换一条、删除):连同没提交的表单一起丢掉。
+    pub(crate) fn leave_detail(&mut self) {
+        self.requests.invalidate("detail");
+        self.requests.invalidate(rules::PREVIEW_LANE);
+        self.memory_detail = None;
+        self.memory_edit_draft = None;
+        self.memory_delete_pending = None;
+        self.rule_draft = None;
     }
 
     pub fn take_outbox(&mut self) -> Vec<Notice> {
@@ -388,7 +412,8 @@ pub fn take_description_edit_focused() -> bool {
 }
 
 /// 每帧 `interface.operate()` 跑一遍,把命中 `description_field_id` 的真
-/// `text_editor` 是否持有 iced 焦点写进 `DESCRIPTION_EDIT_FOCUSED`(同
+/// `text_editor`(以及规则表单的两个输入框,同样只需要"键盘别进终端"这一个信号)
+/// 是否持有 iced 焦点写进 `DESCRIPTION_EDIT_FOCUSED`(同
 /// `CaptureNameEditFocus`)。此前描述编辑框缺这道每帧查焦点的机制,产品键盘
 /// 路由闸门里查不到它的真实焦点态,导致键入被当作"未聚焦任何原生输入"
 /// 转发进了 PTY 终端而不是交给 `text_editor` 自己——这个 Operation 补上
@@ -396,8 +421,13 @@ pub fn take_description_edit_focused() -> bool {
 pub struct CaptureDescriptionEditFocus;
 impl Operation<()> for CaptureDescriptionEditFocus {
     fn focusable(&mut self, id: Option<&Id>, _bounds: Rectangle, state: &mut dyn Focusable) {
-        if id == Some(&description_field_id()) {
-            *DESCRIPTION_EDIT_FOCUSED.lock().unwrap() = state.is_focused();
+        let fields = [
+            description_field_id(),
+            rules::title_field_id(),
+            rules::body_field_id(),
+        ];
+        if state.is_focused() && id.is_some_and(|id| fields.contains(id)) {
+            *DESCRIPTION_EDIT_FOCUSED.lock().unwrap() = true;
         }
     }
 
@@ -545,6 +575,8 @@ pub enum Message {
     MemoryCreateCancel,
     /// 新建成功,带写完的条目。
     MemoryCreated(dozer_model::MemoryDetail),
+    /// 新建没保存成:带回草稿与错误文本。
+    MemoryCreateFailed(MemoryDraft, String),
     /// 编辑没保存成:带回草稿与错误文本。
     MemoryEditFailed(MemoryDraft, String),
     /// 一次写操作(新建/编辑/删除)完成后的结果——成功与否都触发一次列表刷新,
@@ -580,6 +612,8 @@ pub enum Message {
     /// 把 agent 已有的记忆文件导入共享记忆。
     MemoryImport,
     MemoryImported(Result<dozer_model::MemoryImportSummary, String>),
+    /// 项目规则:列表、提升、降级、处理不一致。
+    Rule(RuleMessage),
 }
 
 /// 把一次 `get_memory` 的结果变成要回给 `update` 的消息:成功 → `MemoryDetailLoaded`,

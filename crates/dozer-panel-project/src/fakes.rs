@@ -8,7 +8,8 @@
 
 use dozer_model::{
     AgentKind, MemoryDetail, MemoryImportSummary, MemoryInfo, MemoryWrite, ProjectInfo,
-    ReviewAction, ReviewState, SessionEvent, SessionInfo, SummaryBatchInfo,
+    ProjectRule, ReviewAction, ReviewState, RuleFileChange, RuleResolution, SessionEvent,
+    SessionInfo, SummaryBatchInfo,
 };
 use dozer_services::{
     BoxFuture, MemoryService, ProjectService, ServiceError, ServiceErrorKind, Services,
@@ -72,6 +73,12 @@ struct MemoryState {
     import: Result<MemoryImportSummary, ServiceError>,
     supports_import: bool,
     written_state: ReviewState,
+    /// `None` = 服务不支持项目规则。
+    rules: Option<Result<Vec<ProjectRule>, ServiceError>>,
+    preview: Result<Vec<RuleFileChange>, ServiceError>,
+    rule_error: Option<ServiceError>,
+    /// `get_memory` 返回的条目;`None` = 固定的那份。
+    detail: Option<MemoryDetail>,
     calls: Vec<String>,
 }
 
@@ -111,6 +118,10 @@ impl FakeMemory {
                 import: Ok(Default::default()),
                 supports_import: false,
                 written_state: Default::default(),
+                rules: None,
+                preview: Ok(vec![]),
+                rule_error: None,
+                detail: None,
                 calls: vec![],
             })),
         }
@@ -133,6 +144,43 @@ impl FakeMemory {
         let fake = Self::default();
         fake.state.lock().unwrap().written_state = state;
         fake
+    }
+    /// 支持项目规则,列表为 `rules`。
+    pub(crate) fn with_rules(rules: Vec<ProjectRule>) -> Self {
+        let fake = Self::default();
+        fake.set_rules(Ok(rules));
+        fake
+    }
+    pub(crate) fn set_rules(&self, rules: Result<Vec<ProjectRule>, ServiceError>) {
+        self.state.lock().unwrap().rules = Some(rules);
+    }
+    pub(crate) fn set_preview(&self, preview: Result<Vec<RuleFileChange>, ServiceError>) {
+        self.state.lock().unwrap().preview = preview;
+    }
+    pub(crate) fn fail_rule_writes(&self, message: &str) {
+        self.state.lock().unwrap().rule_error =
+            Some(ServiceError::new(ServiceErrorKind::Rejected, message));
+    }
+    pub(crate) fn set_detail(&self, detail: MemoryDetail) {
+        self.state.lock().unwrap().detail = Some(detail);
+    }
+    /// 记一次规则写入;成功时条目处于 `state`。
+    fn rule_write(
+        &self,
+        call: String,
+        id: i64,
+        state: ReviewState,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls.push(call);
+        let r = match &s.rule_error {
+            Some(e) => Err(e.clone()),
+            None => Ok(MemoryDetail {
+                review_state: state,
+                ..memory_detail(id, "t")
+            }),
+        };
+        Box::pin(async move { r })
     }
     pub(crate) fn calls(&self) -> Vec<String> {
         self.state.lock().unwrap().calls.clone()
@@ -164,7 +212,7 @@ impl MemoryService for FakeMemory {
         s.calls.push(format!("get_memory({project_id},{id})"));
         let r = match &s.get_error {
             Some(e) => Err(e.clone()),
-            None => Ok(memory_detail(id, "t")),
+            None => Ok(s.detail.clone().unwrap_or_else(|| memory_detail(id, "t"))),
         };
         Box::pin(async move { r })
     }
@@ -216,16 +264,74 @@ impl MemoryService for FakeMemory {
         let r = s.import.clone();
         Box::pin(async move { r })
     }
+    fn supports_rules(&self) -> bool {
+        self.state.lock().unwrap().rules.is_some()
+    }
+    fn list_project_rules(
+        &self,
+        project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<ProjectRule>, ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls.push(format!("list_project_rules({project_id})"));
+        let r = s.rules.clone().expect("不支持规则时不该来读");
+        Box::pin(async move { r })
+    }
+    fn preview_rule_promotion(
+        &self,
+        project_id: i64,
+        id: i64,
+        title: String,
+        body: String,
+    ) -> BoxFuture<'_, Result<Vec<RuleFileChange>, ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls
+            .push(format!("preview({project_id},{id},{title},{body})"));
+        let r = s.preview.clone();
+        Box::pin(async move { r })
+    }
+    fn promote_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        title: String,
+        body: String,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        let call = format!("promote({project_id},{id},{expected_ms},{title},{body})");
+        self.rule_write(call, id, ReviewState::Rule)
+    }
+    fn demote_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<String>,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        let call = format!("demote({project_id},{id},{expected_ms},{seen_hash:?})");
+        self.rule_write(call, id, ReviewState::Confirmed)
+    }
+    fn resolve_rule_drift(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<String>,
+        choice: RuleResolution,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        let call = format!("resolve({project_id},{id},{expected_ms},{seen_hash:?},{choice:?})");
+        self.rule_write(call, id, ReviewState::Rule)
+    }
     fn delete_memory(
         &self,
         project_id: i64,
         id: i64,
         actor: String,
-        _expected_ms: Option<u64>,
+        expected_ms: Option<u64>,
     ) -> BoxFuture<'_, Result<(), ServiceError>> {
         let mut s = self.state.lock().unwrap();
-        s.calls
-            .push(format!("delete_memory({project_id},{id},{actor})"));
+        s.calls.push(format!(
+            "delete_memory({project_id},{id},{actor},{expected_ms:?})"
+        ));
         let r = match &s.write_error {
             Some(e) => Err(e.clone()),
             None => Ok(()),

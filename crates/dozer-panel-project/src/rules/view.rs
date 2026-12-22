@@ -1,0 +1,347 @@
+//! 项目规则的视图:规则列表、提升表单、文件与条目不一致的处理。
+
+use byteui::theme::{color, font};
+use dozer_model::{MemoryDetail, ProjectRule, RuleDrift, RuleResolution};
+use iced_widget::core::{Element, Length};
+use iced_widget::{Column, button, column, row};
+
+use super::{DetailActions, RuleDraft, RuleMessage};
+use crate::i18n::{t, t_args};
+use crate::state::{Message, WorkspaceState};
+use crate::view::{memory_content, push_versions, text};
+
+type Col<'a> = Column<'a, Message, iced_widget::Theme, iced_renderer::Renderer>;
+type El<'a> = Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>;
+
+fn heading<'a>(label: String) -> El<'a> {
+    text(label).color(color::current().cream).into()
+}
+
+fn note<'a>(label: String) -> El<'a> {
+    text(label).color(color::current().body).into()
+}
+
+fn action<'a>(label: String, msg: RuleMessage) -> El<'a> {
+    button(text(label)).on_press(Message::Rule(msg)).into()
+}
+
+/// "规则"页签的文字,有不一致时带上条数。
+pub(crate) fn tab_label(rules: &[ProjectRule], locale: &str) -> String {
+    let drifted = rules.iter().filter(|r| r.drift != RuleDrift::None).count();
+    let count = rules.len().to_string();
+    if drifted == 0 {
+        return t_args(
+            "memory.filter.rules",
+            "Rules ({count})",
+            locale,
+            &[("count", &count)],
+        );
+    }
+    t_args(
+        "memory.filter.rules_drifted",
+        "Rules ({count}, {drifted} out of sync)",
+        locale,
+        &[("count", &count), ("drifted", &drifted.to_string())],
+    )
+}
+
+pub(crate) fn load_error<'a>(error: &str, locale: &str) -> El<'a> {
+    text(t_args(
+        "memory.rule.load_failed",
+        "Cannot read the project rules: {error}",
+        locale,
+        &[("error", error)],
+    ))
+    .size(font::caption())
+    .color(color::current().red)
+    .into()
+}
+
+pub(crate) fn rule_list<'a>(mut col: Col<'a>, ws: &'a WorkspaceState, locale: &str) -> Col<'a> {
+    if let Some(error) = &ws.rules_error {
+        return col.push(load_error(error, locale));
+    }
+    if ws.rules.is_empty() {
+        let empty = t("memory.empty", "Nothing here", locale);
+        col = col.push(
+            text(empty)
+                .size(font::caption())
+                .color(color::current().dim),
+        );
+    }
+    for rule in &ws.rules {
+        col = col.push(rule_row(rule, locale));
+    }
+    col
+}
+
+fn rule_row<'a>(rule: &'a ProjectRule, locale: &str) -> El<'a> {
+    let title = if rule.title.is_empty() {
+        t("memory.rule.untitled", "(untitled)", locale)
+    } else {
+        rule.title.clone()
+    };
+    let mut content = column![
+        text(title)
+            .size(font::body())
+            .color(color::current().body)
+            .width(Length::Fill)
+    ]
+    .spacing(2);
+    let drift = match rule.drift {
+        RuleDrift::None => None,
+        RuleDrift::Edited => Some(t("memory.rule.edited", "Edited in the file", locale)),
+        RuleDrift::Missing => Some(t("memory.rule.missing", "Removed from the file", locale)),
+    };
+    if let Some(drift) = drift {
+        content = content.push(
+            text(drift)
+                .size(font::caption_sm())
+                .color(color::current().red),
+        );
+    }
+    let Some(id) = rule.memory_id else {
+        // 本机没有对应条目,只能看:正文直接列在这里。
+        let body = rule.file_body.as_deref().unwrap_or_default();
+        content = content
+            .push(
+                text(t("memory.rule.foreign", "From the repository", locale))
+                    .size(font::caption_sm())
+                    .color(color::current().dim),
+            )
+            .push(text(body).size(font::caption()).color(color::current().dim));
+        // 与可点的行左对齐。
+        return iced_widget::container(content)
+            .padding(button::DEFAULT_PADDING)
+            .width(Length::Fill)
+            .into();
+    };
+    button(content)
+        .width(Length::Fill)
+        .on_press(Message::MemoryDetailOpen(id))
+        .style(|_t, _s| button::Style {
+            text_color: color::current().body,
+            ..button::Style::default()
+        })
+        .into()
+}
+
+/// 详情页的规则按钮(提升 / 降级);不一致时降级放在对照下面,这里不重复。
+pub(crate) fn detail_buttons<'a>(
+    actions: &DetailActions,
+    drifted: bool,
+    locale: &str,
+) -> Vec<El<'a>> {
+    let mut buttons = Vec::new();
+    if actions.promote {
+        buttons.push(action(
+            t("memory.rule.promote", "Promote to project rule", locale),
+            RuleMessage::PromoteStart,
+        ));
+    }
+    if actions.demote && !drifted {
+        buttons.push(demote_button(locale));
+    }
+    buttons
+}
+
+fn demote_button<'a>(locale: &str) -> El<'a> {
+    action(
+        t("memory.rule.demote", "Remove from project rules", locale),
+        RuleMessage::Resolve(RuleResolution::Demote),
+    )
+}
+
+/// 文件与条目不一致:说明、两版上下并排、可选的处理。
+pub(crate) fn drift_section<'a>(
+    detail: &MemoryDetail,
+    rule: &ProjectRule,
+    actions: &DetailActions,
+    locale: &str,
+) -> El<'a> {
+    let mut col = column![].spacing(8).width(Length::Fill);
+    col = col.push(note(if rule.drift == RuleDrift::Missing {
+        t(
+            "memory.rule.missing_notice",
+            "This rule is no longer in docs/dozer-rules.md. Choose how to settle it.",
+            locale,
+        )
+    } else {
+        t(
+            "memory.rule.edited_notice",
+            "This rule was edited in docs/dozer-rules.md outside Dozer. Choose which version \
+             to keep; editing and deleting are available again afterwards.",
+            locale,
+        )
+    }));
+    if detail.revision.is_some() {
+        col = col.push(note(t(
+            "memory.rule.drift_with_revision",
+            "It also has a proposed revision. Discard the revision first to choose a version, \
+             or remove it from the project rules.",
+            locale,
+        )));
+    }
+    col = col
+        .push(heading(t(
+            "memory.rule.entry_version",
+            "Entry version",
+            locale,
+        )))
+        .push(note(detail.title.clone()))
+        .push(memory_content(
+            &detail.kind,
+            &detail.description,
+            &detail.body,
+        ))
+        .push(heading(t(
+            "memory.rule.file_version",
+            "File version",
+            locale,
+        )));
+    col = match &rule.file_body {
+        Some(body) => col.push(note(rule.title.clone())).push(note(body.clone())),
+        None => col.push(
+            text(t("memory.rule.missing", "Removed from the file", locale))
+                .color(color::current().dim),
+        ),
+    };
+    let mut buttons = row![].spacing(8);
+    if actions.use_file {
+        buttons = buttons.push(action(
+            t("memory.rule.use_file", "Use the file version", locale),
+            RuleMessage::Resolve(RuleResolution::UseFile),
+        ));
+    }
+    if actions.use_entry {
+        buttons = buttons.push(action(
+            t(
+                "memory.rule.use_entry",
+                "Overwrite the file with the entry",
+                locale,
+            ),
+            RuleMessage::Resolve(RuleResolution::UseEntry),
+        ));
+    }
+    if actions.demote {
+        buttons = buttons.push(demote_button(locale));
+    }
+    col.push(buttons.wrap()).into()
+}
+
+/// 提升表单,内嵌在详情里。
+pub(crate) fn promote_form<'a>(
+    ws: &'a WorkspaceState,
+    draft: &'a RuleDraft,
+    detail: &'a MemoryDetail,
+    locale: &str,
+    now_ms: u64,
+) -> El<'a> {
+    let mut col = column![
+        heading(t("memory.rule.promote", "Promote to project rule", locale)),
+        note(t(
+            "memory.rule.warning",
+            "This goes into git, and every agent reads it before starting work. Do not write \
+             passwords or keys; only write where to get them.",
+            locale,
+        )),
+        byteui::form::input_text::view(
+            &t("memory.field.title", "Title", locale),
+            &draft.title,
+            false,
+            Some(super::title_field_id()),
+            false,
+            None,
+            false,
+            |title| Message::Rule(RuleMessage::TitleInput(title)),
+        ),
+        byteui::form::text_area::view(
+            &draft.body,
+            &t("memory.field.body", "Body", locale),
+            Some(super::body_field_id()),
+            false,
+            None,
+            |action| Message::Rule(RuleMessage::BodyAction(action)),
+        ),
+    ]
+    .spacing(8)
+    .width(Length::Fill);
+
+    if ws.rule_pending == Some(detail.id) {
+        return col
+            .push(note(t("memory.rule.writing", "Writing…", locale)))
+            .into();
+    }
+
+    if let Some(changes) = &draft.preview {
+        col = push_preview(col, changes, locale);
+    }
+
+    let cancel = action(t("memory.cancel", "Cancel", locale), RuleMessage::Cancel);
+    if !ws.detail_actions().is_some_and(|a| a.promote) {
+        col = col.push(note(t(
+            "memory.rule.not_promotable",
+            "This memory changed and cannot be promoted right now. The version stored now is \
+             shown below; your draft is kept until you cancel.",
+            locale,
+        )));
+        col = col.push(cancel);
+        return push_versions(col, locale, detail, now_ms).into();
+    }
+    if ws.rule_draft_conflicts() {
+        col = col.push(note(t(
+            "memory.edit.conflict",
+            "This memory changed after you started editing. The version stored now is \
+             shown below; your draft is kept.",
+            locale,
+        )));
+        let rebase = t("memory.rule.rebase", "Continue with my draft", locale);
+        col = col.push(row![action(rebase, RuleMessage::Rebase), cancel].spacing(8));
+        return push_versions(col, locale, detail, now_ms).into();
+    }
+    let next = if draft.preview.is_some() {
+        action(
+            t("memory.rule.confirm", "Write to project rules", locale),
+            RuleMessage::Confirm,
+        )
+    } else {
+        action(
+            t("memory.rule.preview", "Preview file changes", locale),
+            RuleMessage::PreviewRequest,
+        )
+    };
+    col.push(row![next, cancel].spacing(8)).into()
+}
+
+fn push_preview<'a>(
+    mut col: Col<'a>,
+    changes: &[dozer_model::RuleFileChange],
+    locale: &str,
+) -> Col<'a> {
+    if changes.is_empty() {
+        return col.push(note(t(
+            "memory.rule.no_changes",
+            "No file needs to change.",
+            locale,
+        )));
+    }
+    col = col.push(note(t(
+        "memory.rule.files",
+        "Files that will change (Dozer wraps its text in marker comments):",
+        locale,
+    )));
+    for change in changes {
+        let args = [("path", change.path.as_str())];
+        col = col.push(heading(if change.create {
+            t_args("memory.rule.file_create", "Create {path}", locale, &args)
+        } else {
+            t_args("memory.rule.file_update", "Update {path}", locale, &args)
+        }));
+        col = col.push(
+            text(super::written_text(change))
+                .size(font::caption())
+                .color(color::current().dim),
+        );
+    }
+    col
+}
