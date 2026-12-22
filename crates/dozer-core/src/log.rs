@@ -517,7 +517,13 @@ mod backend_tests {
             let out = capture_guarded(directives);
             assert!(!out.contains("secret-"), "{directives}: {out}");
         }
-        // The guard only removes events; it never raises verbosity.
+    }
+
+    /// Not a guard test: these hold whether or not the guard exists. They pin that
+    /// the env filter still applies in front of the guard (the guard must never
+    /// raise verbosity).
+    #[test]
+    fn the_env_filter_still_applies_in_front_of_the_guard() {
         let out = capture_guarded("off");
         assert!(!out.contains("russh-info"), "{out}");
         assert!(!out.contains("dozer-trace"), "{out}");
