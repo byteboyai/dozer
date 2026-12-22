@@ -184,7 +184,7 @@ fn loading_placeholder_always_knows_its_project() {
         created_ms: 0,
         updated_ms: 0,
     };
-    let ws = Workspace::loading_for_project(info.clone());
+    let ws = Workspace::loading_for_project(info.clone(), no_ssh_trust());
     assert_eq!(
         ws.project.as_ref().map(|p| p.id),
         Some(42),
@@ -222,9 +222,43 @@ fn hosts_are_loaded_with_the_workspace_not_only_when_the_ssh_panel_opens() {
         created_ms: 0,
         updated_ms: 0,
     };
-    let ws = Workspace::loading_for_project(info);
+    let ws = Workspace::loading_for_project(info, no_ssh_trust());
     assert_eq!(ws.ssh.hosts().len(), 1);
     assert_eq!(ws.ssh.hosts()[0].id, "h1");
+}
+
+/// 指向不存在的文件:测试不得读真实的用户状态目录。
+fn no_ssh_trust() -> crate::extensions::ssh::trust::TrustStore {
+    crate::extensions::ssh::trust::TrustStore::at("/nonexistent/ssh_agent_trust.json".into())
+}
+
+#[test]
+fn a_new_workspace_applies_the_ssh_trust_store() {
+    let dir = tempfile::tempdir().unwrap();
+    write_hosts(dir.path(), "h1");
+    let trust = crate::extensions::ssh::trust::TrustStore::at(dir.path().join("trust.json"));
+    let info = ProjectInfo {
+        id: 7,
+        path: dir.path().to_string_lossy().into_owned(),
+        name: "p".into(),
+        last_active_ms: 0,
+        created_ms: 0,
+        updated_ms: 0,
+    };
+    let ws = Workspace::loading_for_project(info.clone(), trust.clone());
+    let host = &ws.ssh.hosts()[0];
+    assert!(!host.agent_auto_approve);
+    let fingerprint = crate::extensions::ssh::trust::host_fingerprint(host);
+    trust.set_trusted(7, "h1", &fingerprint, true).unwrap();
+
+    let ws = Workspace::loading_for_project(info, trust.clone());
+    assert!(ws.ssh.hosts()[0].agent_auto_approve);
+    let mut ws = Workspace::empty_for_project_placeholder();
+    ws.reset_disk_backed_panels(dir.path(), 7, trust.clone());
+    assert!(ws.ssh.hosts()[0].agent_auto_approve);
+    // 就地换成另一个项目:信任不跟过去。
+    ws.reset_disk_backed_panels(dir.path(), 8, trust);
+    assert!(!ws.ssh.hosts()[0].agent_auto_approve);
 }
 
 /// 反过来:空壳占位(`retarget_active_slot` 在同一条消息内用完即改写的
@@ -1545,7 +1579,7 @@ fn adopting_a_project_into_a_placeholder_loads_its_ssh_hosts() {
     write_hosts(dir.path(), "h1");
     let mut ws = Workspace::empty_for_project_placeholder();
     assert!(ws.ssh.hosts().is_empty());
-    ws.reset_disk_backed_panels(dir.path());
+    ws.reset_disk_backed_panels(dir.path(), 1, no_ssh_trust());
     assert_eq!(ws.ssh.hosts().len(), 1);
     assert_eq!(ws.ssh.hosts()[0].id, "h1");
 }
@@ -1556,8 +1590,8 @@ fn adopting_another_project_drops_the_previous_projects_ssh_hosts() {
     let b = tempfile::tempdir().unwrap();
     write_hosts(a.path(), "from-a");
     let mut ws = Workspace::empty_for_project_placeholder();
-    ws.reset_disk_backed_panels(a.path());
+    ws.reset_disk_backed_panels(a.path(), 1, no_ssh_trust());
     assert_eq!(ws.ssh.hosts()[0].id, "from-a");
-    ws.reset_disk_backed_panels(b.path());
+    ws.reset_disk_backed_panels(b.path(), 2, no_ssh_trust());
     assert!(ws.ssh.hosts().is_empty(), "A 的主机不能带到 B");
 }

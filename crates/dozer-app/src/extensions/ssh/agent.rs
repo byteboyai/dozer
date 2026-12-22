@@ -21,7 +21,8 @@ use russh::ChannelMsg;
 use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::{AuthMethod, SSH_OWNER, SshError, SshHost, handshake, t};
+use super::trust::host_fingerprint;
+use super::{SSH_OWNER, SshError, SshHost, handshake, t};
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
 };
@@ -82,16 +83,6 @@ pub(crate) fn resolve_host<'a>(
     }
 }
 
-/// 审批框展示的是哪台主机的指纹(写进 `ApprovalAsk::bound`)。不含凭据,也不含
-/// 私钥路径;用 JSON 数组编码,字段内容不会互相串位。
-fn host_fingerprint(host: &SshHost) -> String {
-    let auth = match host.auth {
-        AuthMethod::Password => "password",
-        AuthMethod::PrivateKey { .. } => "private_key",
-    };
-    serde_json::json!([host.id, host.host, host.port, host.username, auth]).to_string()
-}
-
 /// 这次请求作用于哪台主机。`bound` 是用户已看过的那台:指纹含 `id`,所以这是按 id
 /// 重新取并核对,主机没了或被改过都匹配不上;绝不退回按名称查找。
 fn target_host<'a>(
@@ -122,7 +113,7 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
 }
 
 /// [`decide`] 的纯逻辑;`hosts` 为 `None` 表示项目尚未载入。
-fn decide_for(
+pub(super) fn decide_for(
     request: &CapabilityRequest,
     hosts: Option<&[SshHost]>,
     locale: &str,
@@ -143,6 +134,7 @@ fn decide_for(
     if host.agent_auto_approve {
         return Decision::Auto;
     }
+    let fingerprint = host_fingerprint(host);
     Decision::Ask(Box::new(ApprovalAsk {
         panel: "ssh",
         summary: ApprovalSummary {
@@ -175,9 +167,10 @@ fn decide_for(
             on_remember: crate::app::Message::Ssh(super::Message::AgentAutoApprove {
                 project_id: request.project_id,
                 host_id: host.id.clone(),
+                fingerprint: fingerprint.clone(),
             }),
         }),
-        bound: Some(host_fingerprint(host)),
+        bound: Some(fingerprint),
     }))
 }
 
@@ -1060,17 +1053,18 @@ mod tests {
 
     #[test]
     fn ask_offers_remember_that_targets_this_host() {
-        let offer = ask_for(&[host("z9", "db"), host("a1", "web")], "web")
-            .remember
-            .expect("remember offer");
+        let ask = ask_for(&[host("z9", "db"), host("a1", "web")], "web");
+        let offer = ask.remember.expect("remember offer");
         assert_eq!(offer.label, "批准并对这台主机不再询问");
         match offer.on_remember {
             crate::app::Message::Ssh(crate::extensions::ssh::Message::AgentAutoApprove {
                 project_id,
                 host_id,
+                fingerprint,
             }) => {
                 assert_eq!(project_id, 7);
                 assert_eq!(host_id, "a1");
+                assert_eq!(Some(fingerprint), ask.bound);
             }
             other => panic!("unexpected message {other:?}"),
         }

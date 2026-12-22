@@ -468,7 +468,11 @@ impl Workspace {
             project: Some(project),
             files,
             project_panel,
-            ssh: ssh::state_for_project(&repo_path),
+            ssh: ssh::state_for_project(
+                &repo_path,
+                project_id,
+                ssh::trust::TrustStore::in_state_dir(),
+            ),
             recent_projects,
             // 必须在 `restore_preview_state()` **之前**就位:那一步会把重开的
             // 预览文件写进白名单,写晚了就写到了一个没人看的 Arc 上。
@@ -660,14 +664,17 @@ impl Workspace {
     /// `spawn_new_tab` 的 `expect("Workspace 存在即已知归属项目")` 就重新变成
     /// 可达路径,用户在这段窗口里点一下终端 tab 栏的"＋"就会 panic 掉整个
     /// GUI。同步构造 + 恒有 `project` 是这条不变式的落地方式。
-    pub(crate) fn loading_for_project(project: ProjectInfo) -> Self {
+    pub(crate) fn loading_for_project(
+        project: ProjectInfo,
+        ssh_trust: ssh::trust::TrustStore,
+    ) -> Self {
         let files = files::WorkspaceState::new(FileTree::new(PathBuf::from(&project.path)));
         let repo_path = std::path::Path::new(&project.path);
         let project_panel = project::WorkspaceState::new(
             crate::project_meta::load_description(repo_path),
             project::links::load_or_discover(repo_path),
         );
-        let ssh = ssh::state_for_project(repo_path);
+        let ssh = ssh::state_for_project(repo_path, project.id, ssh_trust);
         Self {
             project: Some(project),
             files,
@@ -799,12 +806,17 @@ impl Workspace {
 
     /// 按项目目录重载"数据在磁盘上"的面板状态(项目面板、SSH 主机)。`adopt_project`
     /// 同步执行;就地复用的 `Workspace` 也靠它丢掉上一个项目的主机,不串项目。
-    pub(crate) fn reset_disk_backed_panels(&mut self, repo_path: &std::path::Path) {
+    pub(crate) fn reset_disk_backed_panels(
+        &mut self,
+        repo_path: &std::path::Path,
+        project_id: i64,
+        ssh_trust: ssh::trust::TrustStore,
+    ) {
         self.project_panel = project::WorkspaceState::new(
             crate::project_meta::load_description(repo_path),
             project::links::load_or_discover(repo_path),
         );
-        self.ssh = ssh::state_for_project(repo_path);
+        self.ssh = ssh::state_for_project(repo_path, project_id, ssh_trust);
     }
 
     /// 让这份 `Workspace` 认领一个项目:项目相关的字段整体换成该项目的,
@@ -835,7 +847,11 @@ impl Workspace {
         self.usage = usage::WorkspaceState::default();
         self.codehealth = codehealth::WorkspaceState::default();
         self.group_chat = crate::extensions::group_chat::WorkspaceState::default();
-        self.reset_disk_backed_panels(std::path::Path::new(&project.path));
+        self.reset_disk_backed_panels(
+            std::path::Path::new(&project.path),
+            project.id,
+            ssh::trust::TrustStore::in_state_dir(),
+        );
         self.project = Some(project);
         self.ensure_project_terminal(io);
         self.restore_preview_state(io);

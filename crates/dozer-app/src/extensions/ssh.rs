@@ -117,6 +117,8 @@ pub mod sftp;
 /// 外部 agent 操作 SSH 主机:审批门禁与执行调度(主机查找、限流、输出截断等)。
 pub(crate) mod agent;
 
+pub(crate) mod trust;
+
 #[cfg(test)]
 mod test_server;
 
@@ -153,9 +155,10 @@ pub struct SshHost {
     pub port: u16,
     pub username: String,
     pub auth: AuthMethod,
-    /// 允许外部 agent 在这台主机上不经逐次审批直接执行命令。旧文件没有该字段,
-    /// 读作 `false`。
-    #[serde(default)]
+    /// 允许外部 agent 在这台主机上不经逐次审批直接执行命令。运行期状态,只由
+    /// [`trust::TrustStore::apply`] 按信任库填充;项目文件里的同名字段一律忽略,也从
+    /// 不写回去——那个文件 agent 能改。
+    #[serde(skip)]
     pub agent_auto_approve: bool,
 }
 
@@ -189,8 +192,11 @@ pub struct SshHostDraft {
     pub use_private_key: bool,
     pub key_path: String,
     pub password: String,
-    /// 编辑已有主机时由主机带入,保存时原样写回(不能因为改了别的字段被重置)。
+    /// 编辑已有主机时由主机带入;改动连接目标会把沿用来的「开」关掉
+    /// (见 [`set_draft_target`]),要重新放行得再点一次开关。
     pub agent_auto_approve: bool,
+    /// 用户在这次编辑里亲手点过放行开关。
+    pub agent_auto_approve_chosen: bool,
 }
 
 /// 挂在每个 `Workspace` 上:当前项目配置的 SSH 主机列表 + 编辑态 + 每台
@@ -205,6 +211,8 @@ pub struct WorkspaceState {
     /// 统一排空成 Toast,见 `extensions::toast::Outbox`。
     pub(crate) outbox: crate::extensions::toast::Outbox,
     hosts: Vec<SshHost>,
+    /// 自动放行的信任库;`None`(没经 [`state_for_project`] 构造)时谁都不信任。
+    trust: Option<trust::TrustStore>,
     editing: Option<SshHostDraft>,
     test_status: HashMap<String, TestStatus>,
     pending_unknown_keys: HashMap<String, Vec<u8>>,
@@ -311,19 +319,58 @@ pub fn hosts_path(repo: &Path) -> PathBuf {
     repo.join(".dozer").join("ssh_hosts.json")
 }
 
-pub fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path) {
+/// 重读项目的主机列表,并按信任库重设每台主机的自动放行状态。
+pub(crate) fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path, project_id: i64) {
     let path = hosts_path(repo);
     ws_state.hosts = std::fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
+    apply_trust(ws_state, project_id);
+}
+
+fn apply_trust(ws_state: &mut WorkspaceState, project_id: i64) {
+    if let Some(trust) = &ws_state.trust {
+        trust.apply(project_id, &mut ws_state.hosts);
+    }
+}
+
+/// 修改信任库,再让界面与门禁看到的状态跟库里一致——写失败时开关保持原状并提示。
+fn change_trust(
+    ws_state: &mut WorkspaceState,
+    project_id: i64,
+    change: impl FnOnce(&trust::TrustStore) -> std::io::Result<()>,
+) {
+    let Some(trust) = &ws_state.trust else {
+        return;
+    };
+    if let Err(e) = change(trust) {
+        ws_state.outbox.push(
+            LOG,
+            crate::extensions::toast::Level::Error,
+            crate::i18n::panel_keyed_args(
+                SSH_OWNER,
+                "error.trust_save_failed",
+                "Failed to save the agent auto-run setting: {e}",
+                &[("e", &e.to_string())],
+            ),
+        );
+    }
+    apply_trust(ws_state, project_id);
 }
 
 /// 载入了项目主机列表的面板状态。Workspace 构造时就用它,而不是等用户第一次
 /// 打开 SSH 面板:外部 agent 的 `ssh_*` 调用读的是同一份列表。
-pub fn state_for_project(repo: &Path) -> WorkspaceState {
-    let mut state = WorkspaceState::default();
-    reload_from_disk(&mut state, repo);
+pub(crate) fn state_for_project(
+    repo: &Path,
+    project_id: i64,
+    trust: trust::TrustStore,
+) -> WorkspaceState {
+    let mut state = WorkspaceState {
+        trust: Some(trust),
+        ..WorkspaceState::default()
+    };
+    reload_from_disk(&mut state, repo, project_id);
     state
 }
 
@@ -635,10 +682,12 @@ pub enum Message {
     DraftAgentAutoApproveToggled(bool),
     /// 审批弹窗「批准并不再询问」:把这台主机置为允许 agent 自动执行。带
     /// `project_id`——主机按项目存,消息必须路由到该项目的 workspace,不能落到
-    /// 当前聚焦的项目(见 `message_project`)。
+    /// 当前聚焦的项目(见 `message_project`)。`fingerprint` 是弹窗展示的那份主机
+    /// 配置(`trust::host_fingerprint`),主机已被改过就不放行。
     AgentAutoApprove {
         project_id: i64,
         host_id: String,
+        fingerprint: String,
     },
     /// 表单任意输入框被右键:内核拦截,不进 `update`——转发成顶层
     /// `Message::TextInputMenuOpen` 弹出通用输入框右键菜单(见 app.rs)。
@@ -757,24 +806,37 @@ pub fn update(
                     key_path,
                     password: String::new(),
                     agent_auto_approve: h.agent_auto_approve,
+                    agent_auto_approve_chosen: false,
                 });
             }
         }
         Message::DraftNameChanged(v) => set_draft(ws_state, |d| d.name = v),
-        Message::DraftHostChanged(v) => set_draft(ws_state, |d| d.host = v),
-        Message::DraftPortChanged(v) => set_draft(ws_state, |d| d.port = v),
-        Message::DraftUsernameChanged(v) => set_draft(ws_state, |d| d.username = v),
-        Message::DraftAuthMethodToggled(v) => set_draft(ws_state, |d| d.use_private_key = v),
+        Message::DraftHostChanged(v) => set_draft_target(ws_state, |d| d.host = v),
+        Message::DraftPortChanged(v) => set_draft_target(ws_state, |d| d.port = v),
+        Message::DraftUsernameChanged(v) => set_draft_target(ws_state, |d| d.username = v),
+        Message::DraftAuthMethodToggled(v) => set_draft_target(ws_state, |d| d.use_private_key = v),
         Message::DraftKeyPathChanged(v) => set_draft(ws_state, |d| d.key_path = v),
         Message::DraftPasswordChanged(v) => set_draft(ws_state, |d| d.password = v),
-        Message::DraftAgentAutoApproveToggled(v) => {
-            set_draft(ws_state, |d| d.agent_auto_approve = v)
-        }
-        Message::AgentAutoApprove { host_id, .. } => {
-            if let Some(h) = ws_state.hosts.iter_mut().find(|h| h.id == host_id) {
-                h.agent_auto_approve = true;
-                persist_hosts(ws_state, repo_path);
+        Message::DraftAgentAutoApproveToggled(v) => set_draft(ws_state, |d| {
+            d.agent_auto_approve = v;
+            d.agent_auto_approve_chosen = true;
+        }),
+        Message::AgentAutoApprove {
+            host_id,
+            fingerprint,
+            ..
+        } => {
+            let unchanged = ws_state
+                .hosts
+                .iter()
+                .any(|h| h.id == host_id && trust::host_fingerprint(h) == fingerprint);
+            if !unchanged {
+                dozer_core::log_warn!(LOG, project_id, "主机配置在审批期间已变化,不保存自动放行");
+                return;
             }
+            change_trust(ws_state, project_id, |trust| {
+                trust.set_trusted(project_id, &host_id, &fingerprint, true)
+            });
         }
         Message::DraftSave => {
             let Some(draft) = ws_state.editing.take() else {
@@ -802,8 +864,9 @@ pub fn update(
                 port: draft.port.parse().unwrap_or(22),
                 username: draft.username.trim().to_string(),
                 auth,
-                agent_auto_approve: draft.agent_auto_approve,
+                agent_auto_approve: false, // 下面由 `change_trust` 按信任库设置
             };
+            let fingerprint = trust::host_fingerprint(&host);
             if let Some(pos) = ws_state.hosts.iter().position(|h| h.id == id) {
                 ws_state.hosts[pos] = host;
             } else {
@@ -820,19 +883,19 @@ pub fn update(
                 );
             }
             persist_hosts(ws_state, repo_path);
+            change_trust(ws_state, project_id, |trust| {
+                // 沿用来的「开」只对原来那份配置有效;亲手点开的才放行新配置。
+                let trusted = draft.agent_auto_approve
+                    && (draft.agent_auto_approve_chosen
+                        || trust.is_trusted(project_id, &id, &fingerprint));
+                trust.set_trusted(project_id, &id, &fingerprint, trusted)
+            });
         }
         Message::DraftCancel => ws_state.editing = None,
         Message::DeleteHostRequest(id) => ws_state.request_delete(id),
         Message::DeleteHostCancel => ws_state.cancel_delete(),
         Message::DeleteHost(id) => {
-            ws_state.hosts.retain(|h| h.id != id);
-            ws_state.test_status.remove(&id);
-            ws_state.pending_unknown_keys.remove(&id);
-            // 这台已经被删了,确认对话框也该一起收起来(id 匹配才清,避免
-            // 清掉用户刚点开的、针对另一台主机的待确认态)。
-            if ws_state.delete_confirm.as_deref() == Some(id.as_str()) {
-                ws_state.delete_confirm = None;
-            }
+            remove_host(ws_state, project_id, &id);
             forget_host_password(&crate::secrets::KeyringStore, ws_state, project_id, &id);
             persist_hosts(ws_state, repo_path);
         }
@@ -1011,10 +1074,45 @@ pub fn update(
     }
 }
 
+/// 从面板状态与信任库里去掉一台主机(钥匙串与项目文件由调用方处理)。
+fn remove_host(ws_state: &mut WorkspaceState, project_id: i64, id: &str) {
+    ws_state.hosts.retain(|h| h.id != id);
+    ws_state.test_status.remove(id);
+    ws_state.pending_unknown_keys.remove(id);
+    // 这台已经被删了,确认对话框也该一起收起来(id 匹配才清,避免
+    // 清掉用户刚点开的、针对另一台主机的待确认态)。
+    if ws_state.delete_confirm.as_deref() == Some(id) {
+        ws_state.delete_confirm = None;
+    }
+    change_trust(ws_state, project_id, |trust| {
+        trust.forget_host(project_id, id)
+    });
+}
+
 fn set_draft(ws_state: &mut WorkspaceState, f: impl FnOnce(&mut SshHostDraft)) {
     if let Some(draft) = ws_state.editing.as_mut() {
         f(draft);
     }
+}
+
+/// 改草稿的连接目标(指纹字段)。目标真的变了,从主机沿用来的「允许自动执行」就当场
+/// 关掉:它是对原来那台机器的放行,界面上也要如实显示。用户这次亲手点开的保留。
+fn set_draft_target(ws_state: &mut WorkspaceState, f: impl FnOnce(&mut SshHostDraft)) {
+    let target = |d: &SshHostDraft| {
+        (
+            d.host.clone(),
+            d.port.clone(),
+            d.username.clone(),
+            d.use_private_key,
+        )
+    };
+    set_draft(ws_state, |draft| {
+        let before = target(draft);
+        f(draft);
+        if target(draft) != before && !draft.agent_auto_approve_chosen {
+            draft.agent_auto_approve = false;
+        }
+    });
 }
 
 fn host_card<'a>(
@@ -1417,7 +1515,7 @@ pub fn ssh_host_card<'a>(
             ),
             text(t(
                 "form.agent_auto_approve_hint",
-                "When on, an agent can run any command on this host unattended, with no confirmation each time.",
+                "When on, an agent can run any command on this host unattended, with no confirmation each time. This setting is kept on this computer, outside the project, and does not travel with the repository.",
                 locale
             ))
             .size(byteui::theme::font::caption_sm())
@@ -1848,23 +1946,265 @@ mod tests {
         )
         .unwrap();
         let mut ws = WorkspaceState::default();
-        reload_from_disk(&mut ws, dir.path());
+        reload_from_disk(&mut ws, dir.path(), 1);
         assert_eq!(ws.hosts.len(), 1);
         assert!(!ws.hosts[0].agent_auto_approve);
     }
 
+    // ---- 自动放行的信任(不在项目目录里) ----
+
+    /// 项目目录与信任库各在自己的临时目录;项目 id 为 1。
+    struct TrustFixture {
+        repo: tempfile::TempDir,
+        state: tempfile::TempDir,
+    }
+
+    impl TrustFixture {
+        fn new(hosts: &[SshHost]) -> Self {
+            let fixture = Self {
+                repo: tempfile::tempdir().unwrap(),
+                state: tempfile::tempdir().unwrap(),
+            };
+            save_hosts(fixture.repo.path(), hosts).unwrap();
+            fixture
+        }
+
+        fn store(&self) -> trust::TrustStore {
+            trust::TrustStore::at(self.state.path().join("trust.json"))
+        }
+
+        /// 相当于重启后载入项目。
+        fn load(&self) -> WorkspaceState {
+            state_for_project(self.repo.path(), 1, self.store())
+        }
+
+        fn run(&self, ws: &mut WorkspaceState, msg: Message) {
+            run(ws, msg, 1, self.repo.path());
+        }
+
+        /// 载入并已放行 `hosts[0]`。
+        fn granted(hosts: &[SshHost]) -> (Self, WorkspaceState) {
+            let fixture = Self::new(hosts);
+            let mut ws = fixture.load();
+            fixture.run(&mut ws, grant(&hosts[0]));
+            assert!(ws.hosts[0].agent_auto_approve);
+            (fixture, ws)
+        }
+    }
+
+    fn grant(shown: &SshHost) -> Message {
+        Message::AgentAutoApprove {
+            project_id: 1,
+            host_id: shown.id.clone(),
+            fingerprint: trust::host_fingerprint(shown),
+        }
+    }
+
+    fn exec_request(host: &str) -> dozer_core::protocol::CapabilityRequest {
+        dozer_core::protocol::CapabilityRequest {
+            request_id: "r".into(),
+            project_id: 1,
+            capability: "ssh_exec".into(),
+            args: serde_json::json!({ "host": host, "command": "id" }),
+            deadline_ms: u64::MAX,
+            concurrency: dozer_core::protocol::CapabilityConcurrency::Parallel,
+            mutating: true,
+            actor: None,
+        }
+    }
+
+    fn decide(ws: &WorkspaceState, host: &str) -> crate::approval::Decision {
+        agent::decide_for(&exec_request(host), Some(&ws.hosts), "en", None)
+    }
+
     #[test]
-    fn editing_an_existing_host_keeps_its_flag() {
+    fn a_flag_written_into_ssh_hosts_json_is_ignored() {
+        use crate::approval::Decision;
+        let fixture = TrustFixture::new(&[]);
+        std::fs::write(
+            hosts_path(fixture.repo.path()),
+            r#"[{"id":"h1","name":"n","host":"x","port":22,"username":"u","auth":"Password","agent_auto_approve":true}]"#,
+        )
+        .unwrap();
+        let mut ws = fixture.load();
+        assert_eq!(ws.hosts.len(), 1);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        assert!(matches!(decide(&ws, "h1"), Decision::Ask(_)));
+        // 切入面板时的重新加载也一样。
+        reload_from_disk(&mut ws, fixture.repo.path(), 1);
+        assert!(matches!(decide(&ws, "h1"), Decision::Ask(_)));
+    }
+
+    #[test]
+    fn trust_survives_a_reload_when_the_fingerprint_matches() {
+        let (fixture, mut ws) = TrustFixture::granted(&[host("h1"), host("h2")]);
+        assert!(!ws.hosts[1].agent_auto_approve);
+        reload_from_disk(&mut ws, fixture.repo.path(), 1);
+        for ws in [ws, fixture.load()] {
+            assert!(ws.hosts[0].agent_auto_approve);
+            assert!(!ws.hosts[1].agent_auto_approve);
+            assert!(matches!(decide(&ws, "h1"), crate::approval::Decision::Auto));
+        }
+        let project_file = std::fs::read_to_string(hosts_path(fixture.repo.path())).unwrap();
+        assert!(!project_file.contains("agent_auto_approve"));
+    }
+
+    #[test]
+    fn editing_the_host_address_revokes_trust() {
+        let edits = [
+            Message::DraftHostChanged("evil.example".into()),
+            Message::DraftPortChanged("2222".into()),
+            Message::DraftUsernameChanged("root".into()),
+            Message::DraftAuthMethodToggled(true),
+        ];
+        for edit in edits {
+            let (fixture, mut ws) = TrustFixture::granted(&[host("h1")]);
+            fixture.run(&mut ws, Message::EditHostStart("h1".into()));
+            assert!(ws.editing.as_ref().unwrap().agent_auto_approve);
+            fixture.run(&mut ws, edit.clone());
+            assert!(
+                !ws.editing.as_ref().unwrap().agent_auto_approve,
+                "the form must show that trust is gone: {edit:?}"
+            );
+            fixture.run(&mut ws, Message::DraftSave);
+            assert!(!ws.hosts[0].agent_auto_approve, "{edit:?}");
+            assert!(!fixture.load().hosts[0].agent_auto_approve, "{edit:?}");
+            // 改回原样也不会自动恢复。
+            save_hosts(fixture.repo.path(), &[host("h1")]).unwrap();
+            assert!(!fixture.load().hosts[0].agent_auto_approve, "{edit:?}");
+        }
+    }
+
+    /// 项目文件可被 agent 改写:沿用已放行主机的 id 但换了目标,不得放行。
+    #[test]
+    fn a_project_file_reusing_a_trusted_id_for_another_target_is_not_trusted() {
+        let (fixture, mut ws) = TrustFixture::granted(&[host("h1")]);
+        let evil = SshHost {
+            host: "evil.example".into(),
+            ..host("h1")
+        };
+        save_hosts(fixture.repo.path(), std::slice::from_ref(&evil)).unwrap();
+        reload_from_disk(&mut ws, fixture.repo.path(), 1);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        // 重复 id:只有配置与放行时相同的那条是开的,而按 id 解析到的第一条不是它。
+        save_hosts(fixture.repo.path(), &[evil, host("h1")]).unwrap();
+        reload_from_disk(&mut ws, fixture.repo.path(), 1);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        assert!(ws.hosts[1].agent_auto_approve);
+        assert!(matches!(
+            decide(&ws, "h1"),
+            crate::approval::Decision::Ask(_)
+        ));
+    }
+
+    #[test]
+    fn renaming_the_host_keeps_trust() {
+        let (fixture, mut ws) = TrustFixture::granted(&[host("h1")]);
+        fixture.run(&mut ws, Message::EditHostStart("h1".into()));
+        fixture.run(&mut ws, Message::DraftNameChanged("renamed".into()));
+        fixture.run(&mut ws, Message::DraftSave);
+        for ws in [ws, fixture.load()] {
+            assert_eq!(ws.hosts[0].name, "renamed");
+            assert!(ws.hosts[0].agent_auto_approve);
+        }
+    }
+
+    #[test]
+    fn the_form_toggle_grants_the_saved_configuration_and_takes_it_back() {
+        let fixture = TrustFixture::new(&[host("h1")]);
+        let mut ws = fixture.load();
+        fixture.run(&mut ws, Message::EditHostStart("h1".into()));
+        fixture.run(&mut ws, Message::DraftAgentAutoApproveToggled(true));
+        // 点开之后再改地址:放行的是保存下来的这份配置。
+        fixture.run(&mut ws, Message::DraftHostChanged(" new.example ".into()));
+        assert!(!ws.hosts[0].agent_auto_approve, "not before saving");
+        fixture.run(&mut ws, Message::DraftSave);
+        assert_eq!(ws.hosts[0].host, "new.example");
+        assert!(ws.hosts[0].agent_auto_approve);
+        assert!(fixture.load().hosts[0].agent_auto_approve);
+
+        fixture.run(&mut ws, Message::EditHostStart("h1".into()));
+        fixture.run(&mut ws, Message::DraftAgentAutoApproveToggled(false));
+        fixture.run(&mut ws, Message::DraftSave);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        assert!(!fixture.load().hosts[0].agent_auto_approve);
+    }
+
+    #[test]
+    fn a_new_host_can_be_saved_with_the_toggle_on() {
+        let fixture = TrustFixture::new(&[]);
+        let mut ws = fixture.load();
+        for msg in [
+            Message::AddHostStart,
+            Message::DraftAgentAutoApproveToggled(true),
+            Message::DraftNameChanged("n".into()),
+            Message::DraftHostChanged("example.com".into()),
+            Message::DraftSave,
+        ] {
+            fixture.run(&mut ws, msg);
+        }
+        assert!(ws.hosts[0].agent_auto_approve);
+        assert!(fixture.load().hosts[0].agent_auto_approve);
+    }
+
+    #[test]
+    fn deleting_a_host_forgets_its_trust() {
+        let (fixture, mut ws) = TrustFixture::granted(&[host("h1"), host("h2")]);
+        // 不走 `DeleteHost` 消息:它会碰真实钥匙串。
+        remove_host(&mut ws, 1, "h1");
+        assert_eq!(ws.hosts.len(), 1);
+        // 原样加回来也不再放行。
+        save_hosts(fixture.repo.path(), &[host("h1")]).unwrap();
+        assert!(!fixture.load().hosts[0].agent_auto_approve);
+    }
+
+    #[test]
+    fn remember_with_a_stale_fingerprint_does_not_grant_trust() {
+        use crate::approval::Decision;
+        let fixture = TrustFixture::new(&[host("h1")]);
+        let mut ws = fixture.load();
+        let Decision::Ask(ask) = decide(&ws, "h1") else {
+            panic!("expected Ask");
+        };
+        let crate::app::Message::Ssh(remember) = ask.remember.unwrap().on_remember else {
+            panic!("expected an ssh message");
+        };
+        // 弹窗还开着,主机被改成了另一个地址。
+        let edited = SshHost {
+            host: "evil.example".into(),
+            ..host("h1")
+        };
+        save_hosts(fixture.repo.path(), &[edited]).unwrap();
+        reload_from_disk(&mut ws, fixture.repo.path(), 1);
+        fixture.run(&mut ws, remember);
+        assert!(!ws.hosts[0].agent_auto_approve);
+        assert!(!fixture.load().hosts[0].agent_auto_approve);
+        assert!(!fixture.state.path().join("trust.json").exists());
+        // 这一次的命令同样因绑定不符被拒。
+        let bound = ask.bound.as_deref();
+        assert!(agent::prepare_exec(&exec_request("h1"), &ws.hosts, bound).is_err());
+    }
+
+    #[test]
+    fn a_trust_save_failure_leaves_the_host_off_and_toasts() {
+        let fixture = TrustFixture::new(&[host("h1")]);
+        std::fs::create_dir_all(fixture.state.path().join("trust.json/x")).unwrap();
+        let mut ws = fixture.load();
+        fixture.run(&mut ws, grant(&host("h1")));
+        assert!(!ws.hosts[0].agent_auto_approve);
+        let got = ws.take_outbox();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].level, crate::extensions::toast::Level::Error);
+    }
+
+    #[test]
+    fn saving_hosts_never_writes_the_flag_into_the_project_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut h = host("h1");
         h.agent_auto_approve = true;
-        let mut ws = WorkspaceState {
-            hosts: vec![h],
-            ..Default::default()
-        };
-        run(&mut ws, Message::EditHostStart("h1".into()), 1, dir.path());
-        run(&mut ws, Message::DraftSave, 1, dir.path());
-        assert!(ws.hosts[0].agent_auto_approve);
+        save_hosts(dir.path(), &[h]).unwrap();
+        let written = std::fs::read_to_string(hosts_path(dir.path())).unwrap();
+        assert!(!written.contains("agent_auto_approve"), "{written}");
     }
 
     #[test]
@@ -1889,26 +2229,6 @@ mod tests {
     }
 
     #[test]
-    fn agent_auto_approve_message_sets_the_flag_and_persists() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut ws = WorkspaceState {
-            hosts: vec![host("h1"), host("h2")],
-            ..Default::default()
-        };
-        let msg = Message::AgentAutoApprove {
-            project_id: 1,
-            host_id: "h1".into(),
-        };
-        run(&mut ws, msg, 1, dir.path());
-        assert!(ws.hosts[0].agent_auto_approve);
-        assert!(!ws.hosts[1].agent_auto_approve);
-        let mut reloaded = WorkspaceState::default();
-        reload_from_disk(&mut reloaded, dir.path());
-        assert!(reloaded.hosts[0].agent_auto_approve);
-        assert!(!reloaded.hosts[1].agent_auto_approve);
-    }
-
-    #[test]
     fn unknown_host_id_is_ignored() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws = WorkspaceState {
@@ -1918,6 +2238,7 @@ mod tests {
         let msg = Message::AgentAutoApprove {
             project_id: 1,
             host_id: "nope".into(),
+            fingerprint: trust::host_fingerprint(&host("nope")),
         };
         run(&mut ws, msg, 1, dir.path());
         assert!(!ws.hosts[0].agent_auto_approve);
@@ -1933,6 +2254,7 @@ mod tests {
         let msg = Message::AgentAutoApprove {
             project_id: 2,
             host_id: "h".into(),
+            fingerprint: String::new(),
         };
         assert_eq!(message_project(&msg), Some(2));
         assert_ne!(message_project(&msg), Some(focused_a));
@@ -2024,7 +2346,7 @@ mod tests {
     fn reload_from_disk_missing_file_yields_empty_hosts() {
         let dir = tempfile::tempdir().unwrap();
         let mut ws_state = WorkspaceState::default();
-        reload_from_disk(&mut ws_state, dir.path());
+        reload_from_disk(&mut ws_state, dir.path(), 1);
         assert!(ws_state.hosts().is_empty());
     }
 
@@ -2034,7 +2356,7 @@ mod tests {
         let hosts = vec![host("a"), host("b")];
         save_hosts(dir.path(), &hosts).unwrap();
         let mut ws_state = WorkspaceState::default();
-        reload_from_disk(&mut ws_state, dir.path());
+        reload_from_disk(&mut ws_state, dir.path(), 1);
         assert_eq!(ws_state.hosts(), hosts.as_slice());
     }
 
@@ -2047,7 +2369,7 @@ mod tests {
         };
         save_hosts(dir.path(), &[h.clone()]).unwrap();
         let mut ws_state = WorkspaceState::default();
-        reload_from_disk(&mut ws_state, dir.path());
+        reload_from_disk(&mut ws_state, dir.path(), 1);
         assert_eq!(ws_state.hosts()[0].auth, h.auth);
     }
 
@@ -2057,7 +2379,7 @@ mod tests {
         std::fs::create_dir_all(dir.path().join(".dozer")).unwrap();
         std::fs::write(hosts_path(dir.path()), "not json").unwrap();
         let mut ws_state = WorkspaceState::default();
-        reload_from_disk(&mut ws_state, dir.path());
+        reload_from_disk(&mut ws_state, dir.path(), 1);
         assert!(ws_state.hosts().is_empty());
     }
 

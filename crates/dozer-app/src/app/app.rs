@@ -1603,7 +1603,10 @@ impl App {
         let proxy = self.proxy.clone();
         self.projects.insert(
             id,
-            WorkspaceSlot::Loaded(Box::new(Workspace::loading_for_project(info.clone()))),
+            WorkspaceSlot::Loaded(Box::new(Workspace::loading_for_project(
+                info.clone(),
+                crate::extensions::ssh::trust::TrustStore::in_state_dir(),
+            ))),
         );
         self.handle.spawn(async move {
             let restore = fetch_project_restore(&client, info).await;

@@ -1840,7 +1840,11 @@ impl App {
             }
             PanelKind::Ssh => self.with_focused_project(|ws, _io| {
                 if let Some(project) = ws.project.as_ref() {
-                    ssh::reload_from_disk(&mut ws.ssh, std::path::Path::new(&project.path));
+                    ssh::reload_from_disk(
+                        &mut ws.ssh,
+                        std::path::Path::new(&project.path),
+                        project.id,
+                    );
                 }
             }),
             PanelKind::Usage => self.with_focused_project(|ws, io| {
@@ -3152,14 +3156,17 @@ mod host_event_routing_tests {
 
     fn loading(id: i64) -> crate::app::WorkspaceSlot {
         // 促成期的"加载中"占位恒有 `project: Some(_)`,与真实的已加载工作区同形。
-        crate::app::WorkspaceSlot::Loaded(Box::new(Workspace::loading_for_project(ProjectInfo {
-            id,
-            path: format!("/tmp/p{id}"),
-            name: format!("p{id}"),
-            last_active_ms: 0,
-            created_ms: 0,
-            updated_ms: 0,
-        })))
+        crate::app::WorkspaceSlot::Loaded(Box::new(Workspace::loading_for_project(
+            ProjectInfo {
+                id,
+                path: format!("/tmp/p{id}"),
+                name: format!("p{id}"),
+                last_active_ms: 0,
+                created_ms: 0,
+                updated_ms: 0,
+            },
+            ssh::trust::TrustStore::at(format!("/tmp/p{id}/no-trust.json").into()),
+        )))
     }
 
     /// 页签 7 的图片 host 回 `ready` 会清掉 `web_error`,正好当作"这个工作区
