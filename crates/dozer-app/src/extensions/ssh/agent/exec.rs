@@ -234,6 +234,36 @@ mod tests {
     }
 
     #[test]
+    fn cap_output_at_the_edges_of_the_cap() {
+        let empty = cap_output(b"");
+        assert_eq!((empty.text.as_str(), empty.truncated), ("", false));
+        let mut bytes = vec![b'a'; 16_384];
+        bytes.push(b'm');
+        bytes.extend(vec![b'z'; 49_152]);
+        assert_eq!(bytes.len(), 65_536 + 1);
+        let out = cap_output(&bytes);
+        assert!(out.truncated);
+        assert_eq!(out.omitted_bytes, 1);
+        let (head, tail) = out.text.split_once("\n…省略 1 字节…\n").expect("marker");
+        assert_eq!((head.len(), tail.len()), (16_384, 49_152));
+        assert!(!head.contains('m') && !tail.contains('m'));
+    }
+
+    #[test]
+    fn cap_output_moves_a_tail_start_inside_a_character_forward() {
+        // 开头的切点正好在边界上,结尾的切点落在一个 3 字节字符的第二个字节。
+        let text = format!("{}{}x", "a".repeat(16_384), "中".repeat(20_000));
+        let out = cap_output(text.as_bytes());
+        assert!(!out.text.contains('\u{FFFD}'));
+        let (head, rest) = out.text.split_once("\n…").expect("marker");
+        let (_, tail) = rest.split_once("…\n").expect("marker end");
+        assert_eq!(head, "a".repeat(16_384));
+        assert_eq!(tail.len(), 49_152 - 2);
+        assert!(text.ends_with(tail));
+        assert_eq!(out.omitted_bytes, text.len() - head.len() - tail.len());
+    }
+
+    #[test]
     fn cap_output_replaces_invalid_utf8() {
         let mut bytes = vec![0xFF, 0xFE, b'a'];
         let out = cap_output(&bytes);

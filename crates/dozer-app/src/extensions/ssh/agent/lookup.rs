@@ -201,6 +201,18 @@ mod tests {
     }
 
     #[test]
+    fn local_path_in_a_sibling_sharing_the_name_prefix_is_rejected() {
+        let (d, root) = root_with_file();
+        let sibling = d.path().join("proj-evil");
+        std::fs::create_dir(&sibling).unwrap();
+        std::fs::write(sibling.join("x.txt"), "s").unwrap();
+        for path in [Path::new("../proj-evil/x.txt"), &sibling.join("x.txt")] {
+            let error = check_local_path(&root, path).unwrap_err();
+            assert_eq!(error, "本地路径必须在项目目录内");
+        }
+    }
+
+    #[test]
     fn local_path_directory_is_rejected() {
         let (_d, root) = root_with_file();
         assert!(check_local_path(&root, Path::new("sub")).is_err());
