@@ -1,15 +1,19 @@
-//! 外部 agent 操作 SSH 主机的纯逻辑辅助:不依赖网络与 GUI。
+//! 外部 agent 操作 SSH 主机的辅助:主机查找、输出截断、本地路径校验,以及在已连接的
+//! 会话上执行一条命令。不依赖 GUI;命令文本与凭据一律不写日志。
 //!
 //! 这些函数目前还没有调用点,各项上的 `#[allow(dead_code)]` 注明由哪个任务接入,
 //! 接入后删除。
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use dozer_panel_ssh::{
     EXEC_TIMEOUT_DEFAULT_SECS, EXEC_TIMEOUT_MAX_SECS, OUTPUT_CAP_BYTES, OUTPUT_HEAD_BYTES,
 };
+use russh::ChannelMsg;
+use serde::Serialize;
 
-use super::{SshError, SshHost};
+use super::{SshError, SshHost, handshake};
 
 /// 主机查找失败。候选是 `(id, name)`,方便 agent 改用 id 重试。
 #[derive(Debug, PartialEq, Eq)]
@@ -94,6 +98,12 @@ fn is_utf8_continuation(b: u8) -> bool {
 /// 转换,非法 UTF-8 变成 U+FFFD,不会 panic。
 #[allow(dead_code)] // wired in by Task 5
 pub(crate) fn cap_output(bytes: &[u8]) -> CappedOutput {
+    cap_output_with_dropped(bytes, 0)
+}
+
+/// 同 [`cap_output`],但收集阶段已从 `bytes` 中间(保留的头尾之间)丢掉了
+/// `already_dropped` 字节,一并计入省略数。
+fn cap_output_with_dropped(bytes: &[u8], already_dropped: usize) -> CappedOutput {
     if bytes.len() <= OUTPUT_CAP_BYTES {
         return CappedOutput {
             text: String::from_utf8_lossy(bytes).into_owned(),
@@ -109,7 +119,7 @@ pub(crate) fn cap_output(bytes: &[u8]) -> CappedOutput {
     while tail_start < bytes.len() && is_utf8_continuation(bytes[tail_start]) {
         tail_start += 1;
     }
-    let omitted_bytes = tail_start - head_end;
+    let omitted_bytes = tail_start - head_end + already_dropped;
     let text = format!(
         "{}\n…省略 {} 字节…\n{}",
         String::from_utf8_lossy(&bytes[..head_end]),
@@ -121,6 +131,130 @@ pub(crate) fn cap_output(bytes: &[u8]) -> CappedOutput {
         truncated: true,
         omitted_bytes,
     }
+}
+
+/// 单路输出在内存里的上限。
+const STREAM_BUFFER_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+/// 收集一路输出,内存有界。超过上限时丢弃中间部分而不是停止收集——日志类输出的结尾
+/// 往往更重要,所以头尾都必须是真实的头尾,省略字节数也保持精确。
+#[derive(Default)]
+struct StreamBuffer {
+    bytes: Vec<u8>,
+    dropped: usize,
+}
+
+impl StreamBuffer {
+    fn push(&mut self, data: &[u8]) {
+        self.bytes.extend_from_slice(data);
+        if self.bytes.len() > STREAM_BUFFER_MAX_BYTES {
+            // 头尾各留 `OUTPUT_CAP_BYTES`,都比 `cap_output` 最终要的多,因此它的
+            // 切点总落在连续的真实数据里,字符边界判断不受拼接影响。
+            let cut = OUTPUT_CAP_BYTES..self.bytes.len() - OUTPUT_CAP_BYTES;
+            self.dropped += cut.len();
+            self.bytes.drain(cut);
+        }
+    }
+
+    fn finish(&self) -> CappedOutput {
+        cap_output_with_dropped(&self.bytes, self.dropped)
+    }
+}
+
+/// 一次远端命令执行的结果;序列化后就是 `ssh_exec` 工具的返回值。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct ExecOutcome {
+    /// 超时、被信号终止或服务端没有上报时为 `None`。
+    pub(crate) exit_code: Option<u32>,
+    /// 终止命令的信号名,不带 `SIG` 前缀(如 `KILL`)。
+    pub(crate) signal: Option<String>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+    /// 任一路输出被截断即为真。
+    pub(crate) truncated: bool,
+    pub(crate) timed_out: bool,
+    pub(crate) duration_ms: u64,
+}
+
+/// 在已连接的会话上执行一条命令:不申请 PTY,stdin 立即 EOF。
+///
+/// `timeout_secs` 覆盖开 channel 到命令结束的全过程;到期只关闭 channel(连接留给
+/// 调用方),返回已收到的输出与 `timed_out: true`。服务端拒绝执行、或连接在命令结束前
+/// 断开时返回 `Err`,不伪装成正常结束。
+#[allow(dead_code)] // wired in by Task 6
+pub(crate) async fn run_exec<H: russh::client::Handler>(
+    handle: &russh::client::Handle<H>,
+    command: &str,
+    timeout_secs: u32,
+) -> Result<ExecOutcome, SshError> {
+    let start = Instant::now();
+    let mut stdout = StreamBuffer::default();
+    let mut stderr = StreamBuffer::default();
+    let mut exit_code = None;
+    let mut signal = None;
+    // 放在计时块外面,超时后才能关闭它。
+    let mut opened = None;
+
+    let run = async {
+        let channel = opened.insert(handle.channel_open_session().await?);
+        channel.exec(true, command).await?;
+        channel.eof().await?;
+        loop {
+            match channel.wait().await {
+                Some(ChannelMsg::Data { data }) => stdout.push(&data),
+                Some(ChannelMsg::ExtendedData { data, ext: 1 }) => stderr.push(&data),
+                Some(ChannelMsg::ExitStatus { exit_status }) => exit_code = Some(exit_status),
+                Some(ChannelMsg::ExitSignal { signal_name, .. }) => {
+                    signal = Some(match signal_name {
+                        russh::Sig::Custom(name) => name,
+                        known => format!("{known:?}"),
+                    });
+                }
+                Some(ChannelMsg::Failure) => return Err(russh::Error::RequestDenied),
+                Some(ChannelMsg::Close) => return Ok(()),
+                // 没有 Close 就断流 = 连接断了;已拿到退出结果的话仍算执行完。
+                None if exit_code.is_some() || signal.is_some() => return Ok(()),
+                None => return Err(russh::Error::Disconnect),
+                Some(_) => {}
+            }
+        }
+    };
+    let finished = tokio::time::timeout(Duration::from_secs(timeout_secs.into()), run).await;
+
+    let timed_out = finished.is_err();
+    // 正常收到 Close 时 russh 已回应关闭;超时与被拒绝都要主动关,否则远端 channel 会留着。
+    if !matches!(finished, Ok(Ok(())))
+        && let Some(channel) = &opened
+    {
+        // 会话任务可能正堵在往本 channel 投递数据上,关闭请求不能无限等。
+        let _ = tokio::time::timeout(Duration::from_secs(1), channel.close()).await;
+    }
+    if let Ok(result) = finished {
+        result?;
+    }
+
+    let (stdout, stderr) = (stdout.finish(), stderr.finish());
+    Ok(ExecOutcome {
+        exit_code: if timed_out { None } else { exit_code },
+        signal,
+        truncated: stdout.truncated || stderr.truncated,
+        stdout: stdout.text,
+        stderr: stderr.text,
+        timed_out,
+        duration_ms: start.elapsed().as_millis() as u64,
+    })
+}
+
+/// 握手(含主机密钥校验与认证)后执行一条命令;连接随返回关闭。
+#[allow(dead_code)] // wired in by Task 6
+pub(crate) async fn ssh_exec_once(
+    host: SshHost,
+    password: Option<String>,
+    command: String,
+    timeout_secs: u32,
+) -> Result<ExecOutcome, SshError> {
+    let handle = handshake(&host, password).await?;
+    run_exec(&handle, &command, timeout_secs).await
 }
 
 /// 校验 agent 给的本地路径:相对路径按项目根解析;符号链接与 `..` 解析后必须仍在
@@ -355,5 +489,159 @@ mod tests {
                 .starts_with("host_key_changed: ")
         );
         assert!(host_key_message(&SshError::AuthFailed).is_none());
+    }
+
+    use crate::extensions::ssh::test_server::start_and_connect;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn run_exec_returns_stdout_stderr_and_exit_code() {
+        let (_port, handle) = start_and_connect().await;
+        let out = run_exec(&handle, "echo hi", 5).await.unwrap();
+        assert_eq!(out.stdout, "hi\n");
+        assert_eq!(out.stderr, "");
+        assert_eq!(out.exit_code, Some(0));
+        assert_eq!(out.signal, None);
+        assert!(!out.truncated && !out.timed_out);
+
+        // 同一条连接上再执行一次:两路输出不能混在一起。
+        let out = run_exec(&handle, "both", 5).await.unwrap();
+        assert_eq!(out.stdout, "out\n");
+        assert_eq!(out.stderr, "err\n");
+        assert_eq!(out.exit_code, Some(0));
+    }
+
+    #[tokio::test]
+    async fn run_exec_reports_nonzero_exit_code() {
+        let (_port, handle) = start_and_connect().await;
+        let out = run_exec(&handle, "fail", 5).await.unwrap();
+        assert_eq!(out.exit_code, Some(3));
+        assert_eq!(out.stdout, "");
+        assert_eq!(out.stderr, "boom\n");
+    }
+
+    #[tokio::test]
+    async fn run_exec_closes_stdin_so_a_cat_does_not_hang() {
+        let (_port, handle) = start_and_connect().await;
+        let start = Instant::now();
+        let out = run_exec(&handle, "cat", 30).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(out.exit_code, Some(0));
+        assert!(!out.timed_out);
+    }
+
+    #[tokio::test]
+    async fn run_exec_times_out_and_marks_timed_out() {
+        let (_port, handle) = start_and_connect().await;
+        let start = Instant::now();
+        let out = run_exec(&handle, "sleep", 1).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(out.timed_out);
+        assert_eq!(out.exit_code, None);
+        assert!(out.duration_ms >= 1_000);
+        // 超时只关 channel,连接仍可用。
+        let again = run_exec(&handle, "echo hi", 5).await.unwrap();
+        assert_eq!(again.stdout, "hi\n");
+    }
+
+    #[tokio::test]
+    async fn run_exec_timeout_keeps_the_output_so_far() {
+        let (_port, handle) = start_and_connect().await;
+        let out = run_exec(&handle, "partial", 1).await.unwrap();
+        assert!(out.timed_out);
+        assert_eq!(out.stdout, "so far\n");
+        assert_eq!(out.exit_code, None);
+    }
+
+    #[tokio::test]
+    async fn run_exec_caps_huge_output_and_marks_truncated() {
+        let (_port, handle) = start_and_connect().await;
+        let out = run_exec(&handle, "big", 5).await.unwrap();
+        assert!(out.truncated);
+        assert_eq!(out.exit_code, Some(0));
+        let marker = format!("\n…省略 {} 字节…\n", 200_000 - OUTPUT_CAP_BYTES);
+        assert!(out.stdout.contains(&marker));
+        assert_eq!(out.stdout.len(), OUTPUT_CAP_BYTES + marker.len());
+    }
+
+    #[tokio::test]
+    async fn run_exec_survives_invalid_utf8_output() {
+        let (_port, handle) = start_and_connect().await;
+        let out = run_exec(&handle, "badutf8", 5).await.unwrap();
+        assert_eq!(out.stdout, "fo\u{FFFD}\u{FFFD}o");
+        assert_eq!(out.exit_code, Some(0));
+    }
+
+    #[tokio::test]
+    async fn run_exec_reports_the_signal_that_killed_the_command() {
+        let (_port, handle) = start_and_connect().await;
+        let out = run_exec(&handle, "killed", 5).await.unwrap();
+        assert_eq!(out.signal.as_deref(), Some("KILL"));
+        assert_eq!(out.exit_code, None);
+    }
+
+    #[tokio::test]
+    async fn run_exec_errors_when_refused_or_disconnected() {
+        // 这两种情况都不能伪装成"正常结束、没有输出"。
+        for command in ["refuse", "drop"] {
+            let (_port, handle) = start_and_connect().await;
+            let res = run_exec(&handle, command, 5).await;
+            assert!(matches!(res, Err(SshError::Russh(_))), "{command}: {res:?}");
+        }
+    }
+
+    #[test]
+    fn exec_outcome_serializes_with_the_agent_facing_field_names() {
+        let out = ExecOutcome {
+            exit_code: Some(0),
+            signal: None,
+            stdout: "o".into(),
+            stderr: "e".into(),
+            truncated: false,
+            timed_out: false,
+            duration_ms: 7,
+        };
+        assert_eq!(
+            serde_json::to_value(&out).unwrap(),
+            serde_json::json!({
+                "exit_code": 0, "signal": null, "stdout": "o", "stderr": "e",
+                "truncated": false, "timed_out": false, "duration_ms": 7
+            })
+        );
+    }
+
+    #[test]
+    fn stream_buffer_is_bounded_and_keeps_the_real_head_and_tail() {
+        let chunk = vec![b'm'; 32_768];
+        let mut buf = StreamBuffer::default();
+        buf.push(b"HEAD");
+        let mut total = 4;
+        for _ in 0..400 {
+            buf.push(&chunk);
+            total += chunk.len();
+            assert!(buf.bytes.len() <= STREAM_BUFFER_MAX_BYTES);
+        }
+        buf.push(b"TAIL");
+        total += 4;
+        assert!(total > 2 * STREAM_BUFFER_MAX_BYTES);
+        let out = buf.finish();
+        assert!(out.truncated);
+        assert!(out.text.starts_with("HEAD") && out.text.ends_with("TAIL"));
+        assert_eq!(out.omitted_bytes, total - OUTPUT_CAP_BYTES);
+        assert!(
+            out.text
+                .contains(&format!("…省略 {} 字节…", out.omitted_bytes))
+        );
+    }
+
+    #[test]
+    fn stream_buffer_never_splits_a_multibyte_char_when_dropping() {
+        let mut buf = StreamBuffer::default();
+        let chunk = "中".repeat(10_000);
+        for _ in 0..200 {
+            buf.push(chunk.as_bytes());
+        }
+        assert!(buf.dropped > 0);
+        assert!(!buf.finish().text.contains('\u{FFFD}'));
     }
 }

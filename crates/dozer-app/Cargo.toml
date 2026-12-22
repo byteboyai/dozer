@@ -142,6 +142,8 @@ dozer-panel-preview = { path = "../dozer-panel-preview", features = ["tabular-lo
 sha2 = "0.10"
 tracing-subscriber.workspace = true
 tempfile = "3"
+# SSH 测试服务端生成一次性主机密钥;版本须与 russh 的 `rand_core` 0.10 一致。
+rand = "0.10"
 # 面板单元测试用 `TempRepo` 造真实仓库。
 bytegit = { workspace = true, features = ["testutil"] }
 
