@@ -61,6 +61,8 @@
   "agent.field_address": "Address",
   "agent.field_key_file": "Private key file",
   "agent.field_key_configured": "Configured key path",
+  "agent.field_key_warning": "Key file warning",
+  "agent.key_in_project": "This key file is inside the project, so the agent can rewrite it. Approving this once does not stop that.",
   "agent.field_key_unresolved": "Private key file (not found, this will fail)",
   "agent.field_agent": "Agent",
   "agent.unknown": "unknown",

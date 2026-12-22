@@ -81,6 +81,18 @@ pub(in crate::extensions::ssh) fn decide_for(
                         key_path.clone(),
                     ));
                 }
+                // 项目里的钥匙 agent 能改写;这类主机从不被持久信任,但一次性批准时
+                // 用户也该知道文件不在他们的掌控之外。
+                if !key.outside_project {
+                    fields.push((
+                        t("agent.field_key_warning", "Key file warning", locale),
+                        t(
+                            "agent.key_in_project",
+                            "This key file is inside the project, so the agent can rewrite it. Approving this once does not stop that.",
+                            locale,
+                        ),
+                    ));
+                }
             }
             None => fields.push((
                 t(
@@ -518,6 +530,24 @@ mod tests {
         let (_, path) = field(key_host("/keys/deploy")).expect("key file field");
         assert_eq!(path, "/keys/deploy");
         assert!(field(host("a1", "web")).is_none());
+    }
+
+    #[test]
+    fn a_key_file_inside_the_project_is_flagged_in_the_dialog() {
+        let warning = |inside: bool| {
+            let mut host = key_host("/keys/deploy");
+            host.resolved_key.as_mut().unwrap().outside_project = !inside;
+            let fields = ask_for(&[host], "web").summary.fields;
+            fields
+                .into_iter()
+                .find(|(label, _)| label == "私钥文件提示")
+        };
+        let (_, text) = warning(true).expect("a warning for an in-project key");
+        assert!(text.contains("agent 可以改写"), "{text}");
+        assert!(warning(false).is_none(), "an outside key needs no warning");
+        // 口令认证的主机没有私钥文件,也没有这条提示。
+        let fields = ask_for(&[host("a1", "web")], "web").summary.fields;
+        assert!(fields.iter().all(|(label, _)| label != "私钥文件提示"));
     }
 
     #[test]

@@ -61,6 +61,8 @@
   "agent.field_address": "地址",
   "agent.field_key_file": "私钥文件",
   "agent.field_key_configured": "配置的私钥路径",
+  "agent.field_key_warning": "私钥文件提示",
+  "agent.key_in_project": "这个私钥文件在项目目录里,agent 可以改写它;这次批准不会改变这一点。",
   "agent.field_key_unresolved": "私钥文件(找不到,操作会失败)",
   "agent.field_agent": "发起 agent",
   "agent.unknown": "未知",
