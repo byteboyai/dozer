@@ -13,8 +13,8 @@ use dozer_core::sync::LockRecover;
 use dozer_panel_ssh::PER_HOST_INFLIGHT;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::exec::{ExecOutcome, clamp_timeout_secs, run_exec};
-use super::lookup::{HOST_CHANGED, exec_params, target_host};
+use super::action::{self, Action, run_action};
+use super::lookup::{HOST_CHANGED, target_host};
 use crate::extensions::ssh::key_file::KeyLoadError;
 use crate::extensions::ssh::{AuthMethod, Credential, SshError, SshHost, handshake_with};
 
@@ -22,51 +22,45 @@ use crate::extensions::ssh::{AuthMethod, Credential, SshError, SshHost, handshak
 /// 不可达的主机否则要等操作系统的 TCP 超时。
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// 一次性执行失败的原因。
+/// 一次调用失败的原因。
 #[derive(Debug)]
-pub(crate) enum ExecError {
+pub(crate) enum JobError {
     ConnectTimeout,
     /// 私钥文件已不是载入主机时解析到的那个;没有发起连接。
     HostChanged,
     Ssh(SshError),
 }
 
-/// 握手(含主机密钥校验与认证)后执行一条命令;连接随返回关闭。`connect_timeout`
-/// 只管握手,命令的时限是 `timeout_secs`。
-pub(crate) async fn ssh_exec_once(
+/// 握手(含主机密钥校验与认证)后执行一个动作;连接随返回关闭。`connect_timeout`
+/// 只管握手,动作自己有时限。
+pub(crate) async fn connect_and_run(
     host: SshHost,
     password: Option<String>,
-    command: String,
-    timeout_secs: u32,
+    action: Action,
     connect_timeout: Duration,
-) -> Result<ExecOutcome, ExecError> {
+) -> Result<serde_json::Value, JobError> {
     let connect = async {
         let credential = load_credential(&host, password).await?;
         handshake_with(&host, || Ok(credential))
             .await
-            .map_err(ExecError::Ssh)
+            .map_err(JobError::Ssh)
     };
     let handle = tokio::time::timeout(connect_timeout, connect)
         .await
-        .map_err(|_| ExecError::ConnectTimeout)??;
-    run_exec(&handle, &command, timeout_secs)
-        .await
-        .map_err(ExecError::Ssh)
+        .map_err(|_| JobError::ConnectTimeout)??;
+    run_action(&handle, action).await
 }
 
 /// 连接之前取好凭据。私钥只从载入主机时解析到的文件读,绝不按 `key_path` 重新找。
-async fn load_credential(
-    host: &SshHost,
-    password: Option<String>,
-) -> Result<Credential, ExecError> {
+async fn load_credential(host: &SshHost, password: Option<String>) -> Result<Credential, JobError> {
     if host.auth == AuthMethod::Password {
         return Ok(Credential::Password(password.unwrap_or_default()));
     }
-    let key = host.resolved_key.clone().ok_or(ExecError::HostChanged)?;
+    let key = host.resolved_key.clone().ok_or(JobError::HostChanged)?;
     match tokio::task::spawn_blocking(move || key.load(password.as_deref())).await {
         Ok(Ok(key)) => Ok(Credential::Key(key)),
-        Ok(Err(KeyLoadError::Ssh(error))) => Err(ExecError::Ssh(error)),
-        Ok(Err(KeyLoadError::Changed)) | Err(_) => Err(ExecError::HostChanged),
+        Ok(Err(KeyLoadError::Ssh(error))) => Err(JobError::Ssh(error)),
+        Ok(Err(KeyLoadError::Changed)) | Err(_) => Err(JobError::HostChanged),
     }
 }
 
@@ -106,17 +100,21 @@ pub(crate) fn host_limiter() -> &'static HostLimiter {
     &LIMITER
 }
 
-/// 一条已放行、主机已确定的 `ssh_exec`。含命令全文,故不实现 `Debug`。
-pub(crate) struct ExecJob {
+/// 一次已放行、主机已确定的调用。含命令全文或文件内容,故不实现 `Debug`。
+pub(crate) struct Job {
     request_id: String,
+    capability: String,
     host: SshHost,
-    command: String,
-    timeout_secs: u32,
+    action: Action,
 }
 
-impl ExecJob {
+impl Job {
     pub(crate) fn request_id(&self) -> &str {
         &self.request_id
+    }
+
+    pub(crate) fn capability(&self) -> &str {
+        &self.capability
     }
 
     pub(crate) fn host_id(&self) -> &str {
@@ -129,15 +127,15 @@ impl ExecJob {
     }
 }
 
-/// 确定在哪台主机上执行什么;`bound` 见 [`target_host`]。`Err` 是给 agent 的说明
+/// 确定在哪台主机上做什么;`bound` 见 [`target_host`]。`Err` 是给 agent 的说明
 /// (参数类错误)。
-pub(crate) fn prepare_exec(
+pub(crate) fn prepare_job(
     request: &CapabilityRequest,
     hosts: &[SshHost],
     bound: Option<&str>,
-) -> Result<ExecJob, String> {
-    let params = exec_params(request)?;
-    let mut host = target_host(hosts, &params.host, bound)?.clone();
+) -> Result<Job, String> {
+    let (host_key, action) = action::parse(request)?;
+    let mut host = target_host(hosts, &host_key, bound)?.clone();
     if let AuthMethod::PrivateKey { key_path } = &mut host.auth {
         let Some(key) = &host.resolved_key else {
             return Err(
@@ -148,33 +146,33 @@ pub(crate) fn prepare_exec(
         // 任务从此只认解析到的文件,配置的路径不再起作用。
         key_path.clone_from(&key.path);
     }
-    Ok(ExecJob {
+    Ok(Job {
         request_id: request.request_id.clone(),
+        capability: request.capability.clone(),
         host,
-        command: params.command,
-        timeout_secs: clamp_timeout_secs(params.timeout_secs),
+        action,
     })
 }
 
-/// 执行一条已放行的命令:排到名额 → 核对请求仍在等待 → 读钥匙串 → 再核对 → 执行。
+/// 执行一次已放行的调用(命令与文件操作共用):排到名额 → 核对请求仍在等待 → 读钥匙串 → 再核对 → 执行。
 ///
 /// 不能执行一个已无人等待的请求,而两处等待都可能很久:排队(以及 agent 取消后审批框
 /// 最多 2 秒才撤掉)之后核对一次,免得为作废的请求弹钥匙串授权框;授权框本身又可能
 /// 停留几分钟,所以拿到口令后、握手前再核对一次。任一次查询结果不是 `Running`(含
 /// 查询失败)就返回 `None`:不执行,也没有结果可报。
-pub(crate) async fn run_exec_job<Q, QF, QE, P, E, EF>(
-    job: ExecJob,
+pub(crate) async fn run_job<Q, QF, QE, P, R, RF>(
+    job: Job,
     limiter: &HostLimiter,
     query: Q,
     password: P,
-    exec: E,
+    run: R,
 ) -> Option<CapabilityResult>
 where
     Q: Fn() -> QF,
     QF: Future<Output = Result<CapabilityResult, QE>>,
     P: FnOnce() -> Option<String> + Send + 'static,
-    E: FnOnce(SshHost, Option<String>, String, u32) -> EF,
-    EF: Future<Output = Result<ExecOutcome, ExecError>>,
+    R: FnOnce(SshHost, Option<String>, Action) -> RF,
+    RF: Future<Output = Result<serde_json::Value, JobError>>,
 {
     let _slot = limiter.acquire(&job.host.id).await;
     if !is_running(query().await) {
@@ -186,8 +184,8 @@ where
         drop(password);
         return None;
     }
-    let outcome = exec(job.host, password, job.command, job.timeout_secs).await;
-    Some(exec_result(&job.request_id, outcome))
+    let outcome = run(job.host, password, job.action).await;
+    Some(job_result(&job.request_id, outcome))
 }
 
 fn is_running<E>(answer: Result<CapabilityResult, E>) -> bool {
@@ -195,23 +193,20 @@ fn is_running<E>(answer: Result<CapabilityResult, E>) -> bool {
 }
 
 /// 执行结局 → 回给 agent 的结果。
-pub(in crate::extensions::ssh) fn exec_result(
+pub(in crate::extensions::ssh) fn job_result(
     request_id: &str,
-    outcome: Result<ExecOutcome, ExecError>,
+    outcome: Result<serde_json::Value, JobError>,
 ) -> CapabilityResult {
     let (class, message) = match outcome {
-        Ok(outcome) => {
-            let value = serde_json::to_value(outcome).expect("ExecOutcome 总能序列化");
-            return CapabilityResult::ok(request_id, value);
-        }
-        Err(ExecError::ConnectTimeout) => {
+        Ok(value) => return CapabilityResult::ok(request_id, value),
+        Err(JobError::ConnectTimeout) => {
             (CapabilityErrorClass::Timeout, "连接主机超时".to_string())
         }
-        Err(ExecError::HostChanged) => (
+        Err(JobError::HostChanged) => (
             CapabilityErrorClass::InvalidParams,
             HOST_CHANGED.to_string(),
         ),
-        Err(ExecError::Ssh(error)) => {
+        Err(JobError::Ssh(error)) => {
             let message = host_key_message(&error).unwrap_or_else(|| match error {
                 SshError::AuthFailed => {
                     "认证失败:请让用户在 Dozer 的 SSH 面板里检查这台主机的密码或私钥".to_string()
@@ -271,7 +266,7 @@ mod tests {
     // ---- 执行绑定展示过的主机 ----
 
     fn prepare_error(hosts: &[SshHost], bound: Option<&str>) -> String {
-        match prepare_exec(&exec_request("web"), hosts, bound) {
+        match prepare_job(&exec_request("web"), hosts, bound) {
             Ok(_) => panic!("expected a failure"),
             Err(message) => message,
         }
@@ -305,7 +300,7 @@ mod tests {
     fn a_key_swapped_while_an_approval_waits_makes_the_execution_fail_as_changed() {
         let bound = ask_for(&[key_host("/keys/deploy")], "web").bound.unwrap();
         assert!(
-            prepare_exec(
+            prepare_job(
                 &exec_request("web"),
                 &[key_host("/keys/deploy")],
                 Some(&bound)
@@ -323,28 +318,20 @@ mod tests {
         let bound = ask_for(&[host("a1", "web")], "web").bound.unwrap();
         // 等待期间 a1 改名,另一台主机占用了原来的名字。
         let hosts = [host("b2", "web"), host("a1", "renamed")];
-        let job = prepare_exec(&exec_request("web"), &hosts, Some(&bound)).expect("job");
+        let job = prepare_job(&exec_request("web"), &hosts, Some(&bound)).expect("job");
         assert_eq!(job.host.id, "a1");
     }
 
     // ---- 执行调度 ----
 
-    fn job(timeout_secs: Option<u32>) -> ExecJob {
+    fn job(timeout_secs: Option<u32>) -> Job {
         let mut request = exec_request("web");
         request.args["timeout_secs"] = timeout_secs.into();
-        prepare_exec(&request, &[host("a1", "web")], None).expect("job")
+        prepare_job(&request, &[host("a1", "web")], None).expect("job")
     }
 
-    fn outcome() -> ExecOutcome {
-        ExecOutcome {
-            exit_code: Some(0),
-            signal: None,
-            stdout: "o".into(),
-            stderr: String::new(),
-            truncated: false,
-            timed_out: false,
-            duration_ms: 1,
-        }
+    fn outcome() -> serde_json::Value {
+        serde_json::json!({ "exit_code": 0, "stdout": "o" })
     }
 
     fn answer(status: CapabilityStatus) -> Result<CapabilityResult, String> {
@@ -374,12 +361,12 @@ mod tests {
         ];
         for gone in answers {
             let ran = Cell::new(false);
-            let result = run_exec_job(
+            let result = run_job(
                 job(None),
                 &HostLimiter::default(),
                 async || gone.clone(),
                 || panic!("the keychain must not be read for a dead request"),
-                async |_, _, _, _| {
+                async |_, _, _| {
                     ran.set(true);
                     Ok(outcome())
                 },
@@ -399,7 +386,7 @@ mod tests {
         let queries = Cell::new(0);
         let executions = Cell::new(0);
         let reads = keychain_reads.clone();
-        let result = run_exec_job(
+        let result = run_job(
             job(None),
             &limiter,
             async || {
@@ -414,7 +401,7 @@ mod tests {
                 reads.fetch_add(1, Ordering::SeqCst);
                 Some("s3cret".to_string())
             },
-            async |_, _, _, _| {
+            async |_, _, _| {
                 executions.set(executions.get() + 1);
                 Ok(outcome())
             },
@@ -434,12 +421,16 @@ mod tests {
     #[tokio::test]
     async fn exec_checks_liveness_then_reads_the_password_then_runs() {
         let seen = RefCell::new(Vec::new());
-        let result = run_exec_job(
+        let result = run_job(
             job(Some(30)),
             &HostLimiter::default(),
             async || answer(CapabilityStatus::Running),
             || Some("s3cret".to_string()),
-            async |host: SshHost, password, command, secs| {
+            async |host: SshHost, password, action| {
+                let Action::Exec {
+                    command,
+                    timeout_secs: secs,
+                } = action;
                 seen.borrow_mut().push((host.id, password, command, secs));
                 Ok(outcome())
             },
@@ -457,19 +448,22 @@ mod tests {
         );
         assert_eq!(result.request_id, "req-web");
         assert_eq!(result.status, CapabilityStatus::Ok);
-        assert_eq!(result.value, Some(serde_json::to_value(outcome()).unwrap()));
+        assert_eq!(result.value, Some(outcome()));
     }
 
     #[tokio::test]
     async fn exec_clamps_the_timeout_before_running() {
         for (requested, expected) in [(Some(0), 1), (None, 60), (Some(9999), 600)] {
             let used = Cell::new(0);
-            run_exec_job(
+            run_job(
                 job(requested),
                 &HostLimiter::default(),
                 async || answer(CapabilityStatus::Running),
                 || None,
-                async |_, _, _, secs| {
+                async |_, _, action| {
+                    let Action::Exec {
+                        timeout_secs: secs, ..
+                    } = action;
                     used.set(secs);
                     Ok(outcome())
                 },
@@ -481,29 +475,29 @@ mod tests {
 
     #[test]
     fn ssh_errors_map_to_prefixed_messages() {
-        let mapped = |error: ExecError| {
-            let result = exec_result("r1", Err(error));
+        let mapped = |error: JobError| {
+            let result = job_result("r1", Err(error));
             assert_eq!(result.request_id, "r1");
             let error = result.error.expect("error");
             (error.class, error.message)
         };
-        let (_, m) = mapped(ExecError::Ssh(SshError::UnknownHostKey {
+        let (_, m) = mapped(JobError::Ssh(SshError::UnknownHostKey {
             fingerprint: "SHA256:abc".into(),
             key_bytes: vec![1],
         }));
         assert!(m.starts_with("host_key_unverified"), "{m}");
-        let (_, m) = mapped(ExecError::Ssh(SshError::KeyChanged {
+        let (_, m) = mapped(JobError::Ssh(SshError::KeyChanged {
             fingerprint: "SHA256:def".into(),
         }));
         assert!(m.starts_with("host_key_changed"), "{m}");
-        let (class, m) = mapped(ExecError::Ssh(SshError::AuthFailed));
+        let (class, m) = mapped(JobError::Ssh(SshError::AuthFailed));
         assert_eq!(class, CapabilityErrorClass::Internal);
         assert!(m.starts_with("认证失败"), "{m}");
         assert_eq!(
-            mapped(ExecError::ConnectTimeout),
+            mapped(JobError::ConnectTimeout),
             (CapabilityErrorClass::Timeout, "连接主机超时".to_string())
         );
-        let (class, m) = mapped(ExecError::Ssh(russh::Error::Disconnect.into()));
+        let (class, m) = mapped(JobError::Ssh(russh::Error::Disconnect.into()));
         assert_eq!(class, CapabilityErrorClass::Internal);
         assert!(m.contains(&russh::Error::Disconnect.to_string()), "{m}");
     }
@@ -525,10 +519,14 @@ mod tests {
             ..host("a1", "web")
         };
         let limit = Duration::from_millis(200);
+        let echo = Action::Exec {
+            command: "echo hi".into(),
+            timeout_secs: 60,
+        };
         let start = Instant::now();
-        let result = ssh_exec_once(target, None, "echo hi".into(), 60, limit).await;
+        let result = connect_and_run(target, None, echo, limit).await;
         assert!(
-            matches!(result, Err(ExecError::ConnectTimeout)),
+            matches!(result, Err(JobError::ConnectTimeout)),
             "{result:?}"
         );
         assert!(start.elapsed() >= limit);
@@ -572,7 +570,7 @@ mod tests {
     async fn exec_holds_its_slot_while_running() {
         let limiter = HostLimiter::default();
         let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
-        run_exec_job(
+        run_job(
             job(None),
             &limiter,
             async || {
@@ -580,7 +578,7 @@ mod tests {
                 answer(CapabilityStatus::Running)
             },
             || None,
-            async |_, _, _, _| {
+            async |_, _, _| {
                 assert!(acquires_soon(&limiter, "a1").await.is_none());
                 Ok(outcome())
             },

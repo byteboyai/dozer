@@ -138,7 +138,7 @@ fn ask(ws: &WorkspaceState) -> ApprovalAsk {
 
 /// 现在执行会打开哪个私钥文件。
 fn exec_key(ws: &WorkspaceState, bound: Option<&str>) -> Result<PathBuf, String> {
-    let job = agent::prepare_exec(&request(), ws.hosts(), bound)?;
+    let job = agent::prepare_job(&request(), ws.hosts(), bound)?;
     match &job.host().auth {
         AuthMethod::PrivateKey { key_path } => Ok(key_path.into()),
         AuthMethod::Password => panic!("expected key auth"),
@@ -289,7 +289,7 @@ async fn an_in_project_key_replaced_by_a_symlink_after_approval_fails_as_changed
     std::fs::write(&key, "k").unwrap();
     let ws = f.load(&key);
     let bound = ask(&ws).bound.unwrap();
-    let job = agent::prepare_exec(&request(), ws.hosts(), Some(&bound)).unwrap();
+    let job = agent::prepare_job(&request(), ws.hosts(), Some(&bound)).unwrap();
     repoint(&key, &f.key("admin"));
 
     let (listener, port) = listener().await;
@@ -299,9 +299,13 @@ async fn an_in_project_key_replaced_by_a_symlink_after_approval_fails_as_changed
         ..job.host().clone()
     };
     let limit = std::time::Duration::from_secs(5);
-    let result = agent::ssh_exec_once(target, None, "id".into(), 5, limit).await;
+    let id = agent::Action::Exec {
+        command: "id".into(),
+        timeout_secs: 5,
+    };
+    let result = agent::connect_and_run(target, None, id, limit).await;
     assert!(
-        matches!(result, Err(agent::ExecError::HostChanged)),
+        matches!(result, Err(agent::JobError::HostChanged)),
         "{result:?}"
     );
     let connection = std::time::Duration::from_millis(100);
@@ -350,7 +354,7 @@ fn the_form_turns_the_toggle_off_for_a_key_that_cannot_be_trusted() {
 
 #[test]
 fn a_changed_key_file_is_reported_like_a_changed_host() {
-    let result = agent::exec_result("r", Err(agent::ExecError::HostChanged));
+    let result = agent::job_result("r", Err(agent::JobError::HostChanged));
     assert_eq!(result.error.unwrap().message, CHANGED);
 }
 

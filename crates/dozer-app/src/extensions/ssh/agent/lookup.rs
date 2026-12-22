@@ -1,9 +1,8 @@
-//! 请求指向哪台主机、哪个本地文件:参数解析、主机查找与本地路径检查。
+//! 请求指向哪台主机、哪个本地文件:主机查找与本地路径检查。
 
 use std::path::{Path, PathBuf};
 
 use dozer_core::protocol::CapabilityRequest;
-use dozer_panel_ssh::ExecParams;
 
 use crate::extensions::ssh::SshHost;
 use crate::extensions::ssh::trust::host_fingerprint;
@@ -77,13 +76,6 @@ pub(super) fn target_host<'a>(
             .ok_or_else(|| HOST_CHANGED.to_string()),
         None => resolve_host(hosts, key).map_err(|e| e.message()),
     }
-}
-
-/// 解析失败只说明需要什么,不回显参数内容(里面有命令)。
-pub(super) fn exec_params(request: &CapabilityRequest) -> Result<ExecParams, String> {
-    serde_json::from_value(request.args.clone()).map_err(|_| {
-        "ssh_exec 参数无法解析:需要字符串 host 与 command,可选整数 timeout_secs".to_string()
-    })
 }
 
 /// 请求指向的主机 id(审计日志用);解析不到为 `None`。

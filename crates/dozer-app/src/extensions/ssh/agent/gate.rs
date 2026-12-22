@@ -2,7 +2,8 @@
 
 use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest};
 
-use super::lookup::{exec_params, target_host};
+use super::action::{self, Action};
+use super::lookup::target_host;
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
 };
@@ -33,12 +34,13 @@ pub(in crate::extensions::ssh) fn decide_for(
             "项目尚未载入".into(),
         );
     };
-    let target = exec_params(request)
-        .and_then(|params| target_host(hosts, &params.host, bound).map(|host| (params, host)));
-    let (params, host) = match target {
+    let target = action::parse(request)
+        .and_then(|(key, action)| target_host(hosts, &key, bound).map(|host| (action, host)));
+    let (action, host) = match target {
         Ok(target) => target,
         Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
     };
+    let Action::Exec { command, .. } = action;
     let trust_available = trust_available && host.key_allows_trust();
     if trust_available && host.agent_auto_approve {
         return Decision::Auto;
@@ -91,7 +93,7 @@ pub(in crate::extensions::ssh) fn decide_for(
                 &[("host", &host.name)],
             ),
             fields,
-            detail: Some(params.command),
+            detail: Some(command),
         },
         remember: trust_available.then(|| RememberOffer {
             label: t(
@@ -134,8 +136,8 @@ pub(crate) fn auto_run_notice(
     if request.capability != dozer_panel_ssh::EXEC.decl.name {
         return None;
     }
-    let params = exec_params(request).ok()?;
-    let host = target_host(hosts, &params.host, bound).ok()?;
+    let (key, _) = action::parse(request).ok()?;
+    let host = target_host(hosts, &key, bound).ok()?;
     Some(AutoRunNotice {
         host_id: host.id.clone(),
         key: format!("ssh-agent-auto-run:{}", host.id),

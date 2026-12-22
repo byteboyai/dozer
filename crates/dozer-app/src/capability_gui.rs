@@ -416,27 +416,22 @@ async fn send_report(client: Client, result: CapabilityResult) {
     .await;
 }
 
-/// Run a cleared `ssh_exec` in the background; the task reports its own result,
-/// or nothing when the caller stopped waiting before the command started.
-fn spawn_ssh_exec(io: &ShellIo, project_id: i64, job: ssh::agent::ExecJob) {
+/// Run a cleared `ssh_*` call in the background; the task reports its own result,
+/// or nothing when the caller stopped waiting before the work started.
+fn spawn_ssh_job(io: &ShellIo, project_id: i64, job: ssh::agent::Job) {
     let client = io.client.clone();
     io.handle.spawn(async move {
         let request_id = job.request_id().to_string();
+        let capability = job.capability().to_string();
         let host_id = job.host_id().to_string();
         let keychain_host = host_id.clone();
-        let result = ssh::agent::run_exec_job(
+        let result = ssh::agent::run_job(
             job,
             ssh::agent::host_limiter(),
             || client.query_capability(project_id, &request_id),
             move || ssh::keyring_password(project_id, &keychain_host),
-            |host, password, command, timeout_secs| {
-                ssh::agent::ssh_exec_once(
-                    host,
-                    password,
-                    command,
-                    timeout_secs,
-                    ssh::agent::CONNECT_TIMEOUT,
-                )
+            |host, password, action| {
+                ssh::agent::connect_and_run(host, password, action, ssh::agent::CONNECT_TIMEOUT)
             },
         )
         .await;
@@ -444,7 +439,7 @@ fn spawn_ssh_exec(io: &ShellIo, project_id: i64, job: ssh::agent::ExecJob) {
             Some(result) => send_report(client, result).await,
             None => dozer_core::log_info!(
                 APPROVAL_LOG,
-                capability = "ssh_exec",
+                capability,
                 panel = "ssh",
                 host_id = host_id.as_str(),
                 "请求已不在等待,放弃执行"
@@ -562,7 +557,7 @@ impl App {
 
     /// Run one (already cleared) request. `None` when there is nothing to
     /// report yet: a browser request goes into `browser` and is reported by
-    /// the native layer, an `ssh_exec` reports from its own task. `bound` is
+    /// the native layer, an SSH call reports from its own task. `bound` is
     /// the approved `ApprovalAsk::bound`, `None` when nothing was asked.
     pub(crate) fn run_capability_request(
         &mut self,
@@ -639,9 +634,9 @@ impl App {
                 &request.request_id,
                 list_hosts_value(ws.ssh.hosts()),
             )),
-            "ssh_exec" => match ssh::agent::prepare_exec(request, ws.ssh.hosts(), bound) {
+            "ssh_exec" => match ssh::agent::prepare_job(request, ws.ssh.hosts(), bound) {
                 Ok(job) => {
-                    spawn_ssh_exec(io, project_id, job);
+                    spawn_ssh_job(io, project_id, job);
                     None
                 }
                 Err(message) => Some(CapabilityResult::failed(

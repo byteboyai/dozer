@@ -2314,7 +2314,7 @@ mod tests {
         assert!(!fixture.state.path().join("trust.json").exists());
         // 这一次的命令同样因绑定不符被拒。
         let bound = ask.bound.as_deref();
-        assert!(agent::prepare_exec(&exec_request("h1"), &ws.hosts, bound).is_err());
+        assert!(agent::prepare_job(&exec_request("h1"), &ws.hosts, bound).is_err());
     }
 
     /// 项目外的两把真实存在的私钥文件,各配一台主机 `h1`。
