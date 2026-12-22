@@ -202,12 +202,19 @@ async fn a_source_swapped_between_prepare_and_open_is_refused_by_the_fstat_ident
     let second_link = |case: &Case| {
         std::fs::hard_link(case.path("report.txt"), case.path("second")).unwrap();
     };
-    let swaps: [Swap; 4] = [to_symlink, to_other_file, to_hard_link, second_link];
-    for swap in swaps {
+    // 同一个 inode 多出一个链接:身份没变,只有链接数规则能拦住;其余都是身份变了。
+    const MULTI_LINK: &str = "本地文件有多个硬链接,不能直接上传;请先复制一份,再上传副本";
+    let swaps: [(Swap, &str); 4] = [
+        (to_symlink, CHANGED),
+        (to_other_file, CHANGED),
+        (to_hard_link, CHANGED),
+        (second_link, MULTI_LINK),
+    ];
+    for (swap, expected) in swaps {
         let case = Case::upload();
         let job = case.prepare(&case.approved()).unwrap();
         let result = case.run(job, swap).await;
-        assert!(result.error.is_some());
+        assert_eq!(result.error.expect("a failure").message, expected);
         assert_eq!(case.uploaded(), None);
     }
     let case = Case::upload();
@@ -313,4 +320,8 @@ fn the_original_local_path_string_is_never_resolved_again_after_decide() {
     assert_eq!(calls("= check_local_destination("), [("local", 1)]);
     assert_eq!(calls("parse_bound(request"), [("dispatch", 1), ("gate", 1)]);
     assert_eq!(calls("action::parse("), []);
+    // 绕开 `p.local_path` 的写法:按名字直接从请求参数里取,或把请求带进任务。
+    assert_eq!(calls("\"local_path\""), []);
+    assert_eq!(calls(".args"), [("action", 1), ("gate", 1), ("lookup", 1)]);
+    assert_eq!(calls("canonicalize("), [("local", 1), ("lookup", 5)]);
 }
