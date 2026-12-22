@@ -15,8 +15,8 @@
 
 use crate::app::{App, MaximizedPane, Message, PanelKind, WorkspaceSlot, loaded_workspace_mut};
 use crate::approval::{
-    APPROVAL_TIMEOUT, ApprovalOutcome, Decision, GATES, Gate, GateContext, Next, Resolved,
-    next_step,
+    APPROVAL_TIMEOUT, ApprovalAsk, ApprovalOutcome, Decision, GATES, Gate, GateContext, Next,
+    Resolved, next_step,
 };
 use crate::workspace::{ShellIo, Workspace};
 use dozer_core::browser_use::v2::BrowserRequestV2;
@@ -210,6 +210,52 @@ fn gate_decision_in(
     Some((gate.decide)(&GateContext { request, workspace }))
 }
 
+/// What the gate says to do with a polled request.
+pub(crate) enum GateAction {
+    /// Ungated or auto-approved: run it now.
+    Run,
+    /// Fail it without running.
+    Report(CapabilityErrorClass, String),
+    /// Hold it in the approval queue; it must not run until approved.
+    Queue(Box<ApprovalAsk>),
+}
+
+pub(crate) fn gate_action(decision: Option<Decision>) -> GateAction {
+    match decision {
+        None | Some(Decision::Auto) => GateAction::Run,
+        Some(Decision::Fail(class, message)) => GateAction::Report(class, message),
+        Some(Decision::Ask(ask)) => GateAction::Queue(ask),
+    }
+}
+
+/// One thing to do after an approval resolved, in order.
+pub(crate) enum ResolutionStep {
+    /// Run a message through the normal update path (the "remember" offer).
+    Dispatch(Message),
+    Execute(CapabilityRequest),
+    Report(CapabilityResult),
+}
+
+/// The ordered steps for a resolved approval: the remember offer (only when
+/// the user chose approve-and-remember) goes before the request executes.
+pub(crate) fn resolution_steps(resolved: Resolved) -> Vec<ResolutionStep> {
+    let Resolved { pending, outcome } = resolved;
+    match next_step(&pending.request.request_id, &outcome) {
+        Next::Execute => {
+            let mut steps = Vec::new();
+            if matches!(outcome, ApprovalOutcome::Approved { remember: true })
+                && let Some(offer) = pending.ask.remember
+            {
+                steps.push(ResolutionStep::Dispatch(offer.on_remember));
+            }
+            steps.push(ResolutionStep::Execute(pending.request));
+            steps
+        }
+        Next::Report(result) => vec![ResolutionStep::Report(result)],
+        Next::Drop => Vec::new(),
+    }
+}
+
 /// Whether the daemon's answer to `query_capability` says the request is over
 /// (finished, failed, or unknown) so a waiting approval is moot. A failed
 /// query says nothing about the request and keeps the entry.
@@ -249,16 +295,16 @@ impl App {
                 };
                 gate_decision(&request, workspace)
             };
-            match decision {
-                None | Some(Decision::Auto) => {}
-                Some(Decision::Fail(class, message)) => {
+            match gate_action(decision) {
+                GateAction::Run => {}
+                GateAction::Report(class, message) => {
                     report_capability(
                         &io,
                         CapabilityResult::failed(&request.request_id, class, message),
                     );
                     continue;
                 }
-                Some(Decision::Ask(ask)) => {
+                GateAction::Queue(ask) => {
                     let capability = request.capability.clone();
                     let panel = ask.panel;
                     let queued = self
@@ -358,23 +404,20 @@ impl App {
         );
         let io = self.shell_io();
         let project_id = pending.project_id;
-        match next_step(&pending.request.request_id, &outcome) {
-            Next::Execute => {
-                if matches!(outcome, ApprovalOutcome::Approved { remember: true })
-                    && let Some(offer) = pending.ask.remember
-                {
-                    self.update(offer.on_remember);
+        for step in resolution_steps(Resolved { pending, outcome }) {
+            match step {
+                ResolutionStep::Dispatch(message) => self.update(message),
+                ResolutionStep::Execute(request) => {
+                    let mut browser = Vec::new();
+                    if let Some(result) =
+                        self.run_capability_request(&io, project_id, request, &mut browser)
+                    {
+                        report_capability(&io, result);
+                    }
+                    send_browser_requests(&io, project_id, browser);
                 }
-                let mut browser = Vec::new();
-                if let Some(result) =
-                    self.run_capability_request(&io, project_id, pending.request, &mut browser)
-                {
-                    report_capability(&io, result);
-                }
-                send_browser_requests(&io, project_id, browser);
+                ResolutionStep::Report(result) => report_capability(&io, result),
             }
-            Next::Report(result) => report_capability(&io, result),
-            Next::Drop => {}
         }
     }
 }
@@ -767,5 +810,139 @@ mod tests {
         assert!(!request_is_gone(&Err::<CapabilityResult, &str>(
             "daemon 断开"
         )));
+    }
+
+    // ---- pure enforcement decisions ----
+
+    fn pending(
+        remember: Option<crate::approval::RememberOffer>,
+    ) -> crate::approval::PendingApproval {
+        let now = Instant::now();
+        crate::approval::PendingApproval {
+            id: 1,
+            project_id: 1,
+            request: preview_request("r1"),
+            ask: crate::approval::ApprovalAsk {
+                panel: "ssh",
+                summary: crate::approval::ApprovalSummary {
+                    title: "t".into(),
+                    fields: vec![],
+                    detail: None,
+                },
+                remember,
+            },
+            expires_at: now + APPROVAL_TIMEOUT,
+            last_reconciled: now,
+        }
+    }
+
+    fn offer() -> crate::approval::RememberOffer {
+        crate::approval::RememberOffer {
+            label: "remember".into(),
+            on_remember: Message::ZoomIn,
+        }
+    }
+
+    fn steps(
+        remember: Option<crate::approval::RememberOffer>,
+        outcome: ApprovalOutcome,
+    ) -> Vec<ResolutionStep> {
+        resolution_steps(Resolved {
+            pending: pending(remember),
+            outcome,
+        })
+    }
+
+    #[test]
+    fn remember_offer_is_dispatched_before_execute() {
+        let steps = steps(Some(offer()), ApprovalOutcome::Approved { remember: true });
+        assert_eq!(steps.len(), 2);
+        assert!(matches!(
+            steps[0],
+            ResolutionStep::Dispatch(Message::ZoomIn)
+        ));
+        assert!(matches!(&steps[1], ResolutionStep::Execute(r) if r.request_id == "r1"));
+    }
+
+    #[test]
+    fn remember_without_an_offer_just_executes() {
+        let steps = steps(None, ApprovalOutcome::Approved { remember: true });
+        assert_eq!(steps.len(), 1);
+        assert!(matches!(steps[0], ResolutionStep::Execute(_)));
+    }
+
+    #[test]
+    fn approve_once_does_not_dispatch_the_offer() {
+        let steps = steps(Some(offer()), ApprovalOutcome::Approved { remember: false });
+        assert_eq!(steps.len(), 1);
+        assert!(matches!(steps[0], ResolutionStep::Execute(_)));
+    }
+
+    #[test]
+    fn denied_reports_and_never_executes() {
+        let steps = steps(Some(offer()), ApprovalOutcome::Denied);
+        assert_eq!(steps.len(), 1);
+        let ResolutionStep::Report(result) = &steps[0] else {
+            panic!("denied must report")
+        };
+        assert_eq!(result.request_id, "r1");
+        assert_eq!(
+            result.error.as_ref().unwrap().class,
+            CapabilityErrorClass::Denied
+        );
+        assert_eq!(result.error.as_ref().unwrap().message, "用户拒绝了这次操作");
+    }
+
+    #[test]
+    fn timed_out_reports_and_never_executes() {
+        let steps = steps(Some(offer()), ApprovalOutcome::TimedOut);
+        assert_eq!(steps.len(), 1);
+        let ResolutionStep::Report(result) = &steps[0] else {
+            panic!("timeout must report")
+        };
+        assert_eq!(
+            result.error.as_ref().unwrap().class,
+            CapabilityErrorClass::ApprovalTimeout
+        );
+        assert_eq!(
+            result.error.as_ref().unwrap().message,
+            "超过 5 分钟无人审批,已按拒绝处理"
+        );
+    }
+
+    #[test]
+    fn cancelled_does_nothing() {
+        assert!(steps(Some(offer()), ApprovalOutcome::Cancelled).is_empty());
+    }
+
+    fn ask() -> Box<crate::approval::ApprovalAsk> {
+        Box::new(pending(None).ask)
+    }
+
+    /// The feature's main guarantee: an `Ask` decision queues the request and
+    /// never lets it run.
+    #[test]
+    fn ask_never_runs_the_request() {
+        assert!(matches!(
+            gate_action(Some(Decision::Ask(ask()))),
+            GateAction::Queue(_)
+        ));
+    }
+
+    #[test]
+    fn auto_and_ungated_run() {
+        assert!(matches!(gate_action(None), GateAction::Run));
+        assert!(matches!(gate_action(Some(Decision::Auto)), GateAction::Run));
+    }
+
+    #[test]
+    fn fail_reports_without_running() {
+        match gate_action(Some(Decision::Fail(
+            CapabilityErrorClass::Denied,
+            "m".into(),
+        ))) {
+            GateAction::Report(CapabilityErrorClass::Denied, message) => assert_eq!(message, "m"),
+            _ => panic!("Fail must report"),
+        }
     }
 }
