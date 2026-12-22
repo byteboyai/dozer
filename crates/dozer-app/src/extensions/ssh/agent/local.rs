@@ -4,17 +4,20 @@
 //! 拿到上级目录的句柄,核对**这个句柄**在项目内,此后只相对它操作。
 
 use std::ffi::{CStr, CString};
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use dozer_panel_ssh::SFTP_TRANSFER_MAX_BYTES;
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-use super::lookup::{LOCAL_TARGET_EXISTS, check_local_destination, check_local_path, is_trust_dir};
+use super::lookup::{
+    LOCAL_CHANGED, LOCAL_TARGET_EXISTS, check_local_destination, check_local_path, is_trust_dir,
+};
 use crate::extensions::ssh::key_file::contains;
 
 /// 下载时的临时文件名前缀。
@@ -31,77 +34,147 @@ pub(crate) struct LocalScope {
     pub(in crate::extensions::ssh) trust_file: PathBuf,
 }
 
-/// 请求里的一个 `local_path`,连同它的活动范围。
+/// (设备号, inode)。
+type Identity = (u64, u64);
+
+/// 上传的来源,已解析成一个确定的文件。agent 给的路径字符串到此为止:之后只认这里的
+/// 规范化路径与 inode,否则等待审批期间把名字换个指向,传走的就不是用户看到的文件。
+///
+/// 剩余风险:同一个 inode 的内容仍可能被原地改写,这里不防。
 #[derive(Clone)]
-pub(crate) struct LocalFile {
-    pub(in crate::extensions::ssh) scope: LocalScope,
-    pub(in crate::extensions::ssh) path: PathBuf,
+pub(crate) struct ResolvedSource {
+    root: PathBuf,
+    path: PathBuf,
+    identity: Identity,
+    /// 展示用;在项目根下时是相对路径。
+    pub(super) shown: String,
+    pub(super) size: u64,
 }
 
-/// 检查通过后用于展示的本地文件。
-pub(super) struct LocalView {
-    /// 解析后的路径;在项目根下时是相对路径。
-    pub(super) path: String,
-    /// 还不存在的下载目标没有大小。
-    pub(super) size: Option<u64>,
+/// 下载的目标,已解析成一个确定的目录加一个还不存在的文件名;理由同 [`ResolvedSource`]。
+#[derive(Clone)]
+pub(crate) struct ResolvedDestination {
+    root: PathBuf,
+    trust_file: PathBuf,
+    parent: PathBuf,
+    parent_identity: Identity,
+    name: CString,
+    pub(super) shown: String,
 }
 
-impl LocalFile {
-    /// 上传的来源:项目内已存在、大小在上限以内的普通文件。
-    pub(super) fn check_source(&self) -> Result<LocalView, String> {
-        let path = check_local_path(&self.scope.project_root, &self.path)?;
-        let size = path.metadata().map_err(|_| SOURCE_UNREADABLE)?.len();
-        check_size(size)?;
-        Ok(self.view(&path, Some(size)))
+impl LocalScope {
+    /// 上传的来源:项目内已存在、大小在上限以内、没有其它硬链接的普通文件。
+    pub(super) fn resolve_source(&self, requested: &Path) -> Result<ResolvedSource, String> {
+        let path = check_local_path(&self.project_root, requested)?;
+        // lstat:规范化之后才换成符号链接的,在这里就不是普通文件。
+        let metadata = path.symlink_metadata().map_err(|_| SOURCE_UNREADABLE)?;
+        check_source(&metadata)?;
+        Ok(ResolvedSource {
+            root: self.project_root.clone(),
+            shown: self.shown(&path),
+            identity: identity(&metadata),
+            size: metadata.len(),
+            path,
+        })
     }
 
     /// 下载的目标:项目内还不存在的文件。
-    pub(super) fn check_destination(&self) -> Result<LocalView, String> {
-        self.destination().map(|path| self.view(&path, None))
-    }
-
-    fn destination(&self) -> Result<PathBuf, String> {
-        let LocalScope {
-            project_root,
-            trust_file,
-        } = &self.scope;
-        check_local_destination(project_root, trust_file, &self.path)
-    }
-
-    fn view(&self, path: &Path, size: Option<u64>) -> LocalView {
-        let root = self.scope.project_root.canonicalize().ok();
-        let relative = root.and_then(|root| path.strip_prefix(root).ok());
-        let path = relative.unwrap_or(path).to_string_lossy().into_owned();
-        LocalView { path, size }
-    }
-
-    /// 重新检查并打开上传的来源。会阻塞。
-    pub(super) fn open_source(&self) -> Result<File, String> {
-        let path = check_local_path(&self.scope.project_root, &self.path)?;
-        let (dir, name) = split(&path).ok_or(SOURCE_UNREADABLE)?;
-        let opened = ProjectDir::open(&self.scope.project_root, dir)
-            .and_then(|dir| dir.open_at(&name, libc::O_RDONLY))
-            .and_then(|file| file.metadata().map(|metadata| (file, metadata)));
-        let (file, metadata) = opened.map_err(|_| SOURCE_UNREADABLE)?;
-        if !metadata.is_file() {
-            return Err(SOURCE_UNREADABLE.to_string());
+    pub(in crate::extensions::ssh) fn resolve_destination(
+        &self,
+        requested: &Path,
+    ) -> Result<ResolvedDestination, String> {
+        let path = check_local_destination(&self.project_root, &self.trust_file, requested)?;
+        let (parent, name) = split(&path).ok_or(TARGET_UNAVAILABLE)?;
+        let metadata = parent.symlink_metadata().map_err(|_| TARGET_UNAVAILABLE)?;
+        if !metadata.is_dir() {
+            return Err(TARGET_UNAVAILABLE.to_string());
         }
-        check_size(metadata.len())?;
+        Ok(ResolvedDestination {
+            root: self.project_root.clone(),
+            trust_file: self.trust_file.clone(),
+            parent: parent.to_path_buf(),
+            parent_identity: identity(&metadata),
+            name,
+            shown: self.shown(&path),
+        })
+    }
+
+    fn shown(&self, path: &Path) -> String {
+        let root = self.project_root.canonicalize().ok();
+        let relative = root.and_then(|root| path.strip_prefix(root).ok());
+        relative.unwrap_or(path).to_string_lossy().into_owned()
+    }
+}
+
+impl ResolvedSource {
+    /// 供审批绑定比较;路径只以摘要出现,不进消息与日志。
+    pub(super) fn binding(&self) -> String {
+        let path = digest(self.path.as_os_str().as_bytes());
+        serde_json::json!(["source", path, self.identity]).to_string()
+    }
+
+    /// 打开的必须正是解析到的那个文件,核对之前不读任何内容。会阻塞。
+    pub(super) fn open(&self) -> Result<File, String> {
+        let (dir, name) = split(&self.path).ok_or(SOURCE_UNREADABLE)?;
+        let file = ProjectDir::open(&self.root, dir)
+            .and_then(|dir| dir.open_at(&name, libc::O_RDONLY))
+            .map_err(|error| reopen_failed(error, SOURCE_UNREADABLE))?;
+        let metadata = file.metadata().map_err(|_| SOURCE_UNREADABLE)?;
+        if identity(&metadata) != self.identity {
+            return Err(LOCAL_CHANGED.to_string());
+        }
+        check_source(&metadata)?;
         Ok(file)
     }
+}
 
-    /// 重新检查下载的目标并打开它的上级目录;还没有创建任何文件。会阻塞。
-    pub(in crate::extensions::ssh) fn open_destination(&self) -> Result<Destination, String> {
-        let path = self.destination()?;
-        let (dir, name) = split(&path).ok_or(TARGET_UNAVAILABLE)?;
-        let dir = ProjectDir::open(&self.scope.project_root, dir)
-            .ok()
-            .filter(|dir| {
-                path_of(&dir.0).is_ok_and(|path| !is_trust_dir(&self.scope.trust_file, &path))
-            })
-            .ok_or(TARGET_UNAVAILABLE)?;
+impl ResolvedDestination {
+    /// 同 [`ResolvedSource::binding`]。
+    pub(super) fn binding(&self) -> String {
+        let parent = digest(self.parent.as_os_str().as_bytes());
+        let name = digest(self.name.as_bytes());
+        serde_json::json!(["destination", parent, self.parent_identity, name]).to_string()
+    }
+
+    /// 打开的必须正是解析到的那个目录;还没有创建任何文件。会阻塞。
+    pub(in crate::extensions::ssh) fn open(self) -> Result<Destination, String> {
+        let unavailable = |error| reopen_failed(error, TARGET_UNAVAILABLE);
+        let dir = ProjectDir::open(&self.root, &self.parent).map_err(unavailable)?;
+        let metadata = dir.0.metadata().map_err(unavailable)?;
+        if identity(&metadata) != self.parent_identity {
+            return Err(LOCAL_CHANGED.to_string());
+        }
+        if is_trust_dir(&self.trust_file, &path_of(&dir.0).map_err(unavailable)?) {
+            return Err(TARGET_UNAVAILABLE.to_string());
+        }
+        let name = self.name;
         Ok(Destination { dir, name })
     }
+}
+
+fn identity(metadata: &Metadata) -> Identity {
+    (metadata.dev(), metadata.ino())
+}
+
+fn digest(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+/// 解析时还在的东西现在打不开:没有权限就照实说,其余都是被换掉了。
+fn reopen_failed(error: io::Error, denied: &str) -> String {
+    let denied = (error.kind() == io::ErrorKind::PermissionDenied).then_some(denied);
+    denied.unwrap_or(LOCAL_CHANGED).to_string()
+}
+
+/// 有多个硬链接的文件不传:它可能是项目外或不该外传的文件换了个名字,而路径看不出来。
+fn check_source(metadata: &Metadata) -> Result<(), String> {
+    if !metadata.is_file() {
+        return Err(SOURCE_UNREADABLE.to_string());
+    }
+    if metadata.nlink() > 1 {
+        return Err("本地文件有多个硬链接,不能直接上传;请先复制一份,再上传副本".to_string());
+    }
+    check_size(metadata.len())
 }
 
 fn check_size(size: u64) -> Result<(), String> {
@@ -303,14 +376,19 @@ mod tests {
             Self { base, _dir: dir }
         }
 
-        fn local(&self, path: &str) -> LocalFile {
-            LocalFile {
-                scope: LocalScope {
-                    project_root: self.base.join("proj"),
-                    trust_file: self.base.join("state/trust.json"),
-                },
-                path: path.into(),
+        fn scope(&self) -> LocalScope {
+            LocalScope {
+                project_root: self.base.join("proj"),
+                trust_file: self.base.join("state/trust.json"),
             }
+        }
+
+        fn source(&self, path: &str) -> Result<ResolvedSource, String> {
+            self.scope().resolve_source(Path::new(path))
+        }
+
+        fn destination(&self, path: &str) -> ResolvedDestination {
+            self.scope().resolve_destination(Path::new(path)).unwrap()
         }
 
         fn names(&self, dir: &str) -> Vec<String> {
@@ -322,8 +400,8 @@ mod tests {
         }
     }
 
-    async fn partial(local: &LocalFile, content: &[u8]) -> PartialFile {
-        let mut partial = local.open_destination().unwrap().create().unwrap();
+    async fn partial(target: ResolvedDestination, content: &[u8]) -> PartialFile {
+        let mut partial = target.open().unwrap().create().unwrap();
         partial.write(content).await.unwrap();
         partial.sync().await.unwrap();
         partial
@@ -332,7 +410,7 @@ mod tests {
     #[tokio::test]
     async fn a_download_appears_under_its_name_only_when_placed() {
         let f = Fixture::new();
-        let partial = partial(&f.local("sub/new"), b"data").await;
+        let partial = partial(f.destination("sub/new"), b"data").await;
         let temp = f.names("proj/sub");
         assert_eq!(temp.len(), 1);
         assert!(temp[0].starts_with(TEMP_PREFIX), "{temp:?}");
@@ -347,8 +425,8 @@ mod tests {
     #[tokio::test]
     async fn an_abandoned_download_removes_its_temporary_file() {
         let f = Fixture::new();
-        drop(partial(&f.local("sub/new"), b"data").await);
-        let discarded = partial(&f.local("sub/new"), b"data").await;
+        drop(partial(f.destination("sub/new"), b"data").await);
+        let discarded = partial(f.destination("sub/new"), b"data").await;
         assert_eq!(discarded.discard("失败".into()), "失败");
         assert!(f.names("proj/sub").is_empty());
     }
@@ -367,7 +445,7 @@ mod tests {
             &|| std::fs::create_dir(&new).unwrap(),
         ];
         for appear in appear {
-            let partial = partial(&f.local("sub/new"), b"data").await;
+            let partial = partial(f.destination("sub/new"), b"data").await;
             appear();
             assert_eq!(partial.place().unwrap_err(), LOCAL_TARGET_EXISTS);
             assert_eq!(f.names("proj/sub"), ["new"]);
@@ -381,16 +459,16 @@ mod tests {
     #[tokio::test]
     async fn swapping_the_directory_does_not_redirect_a_download() {
         let f = Fixture::new();
-        let local = f.local("sub/new");
-        let partial = partial(&local, b"data").await;
+        let target = f.destination("sub/new");
+        let partial = partial(target.clone(), b"data").await;
         let sub = f.base.join("proj/sub");
         std::fs::rename(&sub, f.base.join("proj/moved")).unwrap();
         symlink(f.base.join("outside"), &sub).unwrap();
         partial.place().unwrap();
         assert!(f.names("outside").is_empty());
         assert_eq!(f.names("proj/moved"), ["new"]);
-        // 打开之前就换掉的:重新检查时拒绝。
-        assert!(local.open_destination().is_err());
+        // 打开之前就换掉的:拒绝。
+        assert_eq!(target.open().err().as_deref(), Some(LOCAL_CHANGED));
     }
 
     #[test]
@@ -413,14 +491,13 @@ mod tests {
         symlink(f.base.join("outside/secret"), f.base.join("proj/out")).unwrap();
         for path in ["a", "inner"] {
             let mut text = String::new();
-            let mut source = f.local(path).open_source().unwrap();
-            source.read_to_string(&mut text).unwrap();
+            let source = f.source(path).unwrap();
+            assert_eq!((source.shown.as_str(), source.size), ("a", 4));
+            source.open().unwrap().read_to_string(&mut text).unwrap();
             assert_eq!(text, "data");
-            let view = f.local(path).check_source().unwrap();
-            assert_eq!((view.path.as_str(), view.size), ("a", Some(4)));
         }
         for path in ["out", "../outside/secret", "sub", "missing"] {
-            assert!(f.local(path).open_source().is_err(), "{path}");
+            assert!(f.source(path).is_err(), "{path}");
         }
     }
 
@@ -429,11 +506,11 @@ mod tests {
         let f = Fixture::new();
         let file = File::create(f.base.join("proj/big")).unwrap();
         file.set_len(SFTP_TRANSFER_MAX_BYTES).unwrap();
-        assert!(f.local("big").check_source().is_ok());
-        assert!(f.local("big").open_source().is_ok());
+        let source = f.source("big").unwrap();
+        assert!(source.open().is_ok());
         file.set_len(SFTP_TRANSFER_MAX_BYTES + 1).unwrap();
-        assert!(f.local("big").check_source().is_err());
-        assert!(f.local("big").open_source().is_err());
+        assert!(f.source("big").is_err());
+        assert!(source.open().is_err());
     }
 
     #[test]
@@ -441,12 +518,8 @@ mod tests {
         let f = Fixture::new();
         std::fs::write(f.base.join("proj/a"), "x").unwrap();
         for path in [f.base.join("proj/a"), f.base.join("proj/new"), "a".into()] {
-            let local = LocalFile {
-                scope: LocalScope::default(),
-                path,
-            };
-            assert!(local.check_source().is_err());
-            assert!(local.check_destination().is_err());
+            assert!(LocalScope::default().resolve_source(&path).is_err());
+            assert!(LocalScope::default().resolve_destination(&path).is_err());
         }
     }
 }

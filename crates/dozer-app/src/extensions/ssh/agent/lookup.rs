@@ -11,6 +11,9 @@ use crate::extensions::ssh::trust::host_fingerprint;
 /// 用户批准的那台主机已不是现在这台(或它的私钥文件被换过)。
 pub(super) const HOST_CHANGED: &str = "主机配置在等待审批期间被修改";
 
+/// 用户批准的那个本地文件(或下载目录)已不是现在这个。
+pub(super) const LOCAL_CHANGED: &str = "本地文件在等待审批期间被替换或改动,没有传输";
+
 pub(super) const LOCAL_TARGET_EXISTS: &str = "本地目标已存在,没有覆盖;请先移走它,或换一个路径";
 
 /// 主机查找失败。候选是 `(id, name)`,方便 agent 改用 id 重试。
@@ -65,8 +68,26 @@ pub(crate) fn resolve_host<'a>(
     }
 }
 
-/// 这次请求作用于哪台主机。`bound` 是用户已看过的那台:指纹含 `id`,所以这是按 id
-/// 重新取并核对,主机没了或被改过都匹配不上;绝不退回按名称查找。
+/// 审批绑定(`ApprovalAsk::bound`):主机指纹,有本地文件时再加一行它的身份。两部分都是
+/// 单行 JSON,里面的换行总是转义的,所以按第一个换行就能精确拆开。
+pub(super) fn join_bound(host: &str, local: Option<&str>) -> String {
+    match local {
+        Some(local) => format!("{host}\n{local}"),
+        None => host.to_string(),
+    }
+}
+
+/// [`join_bound`] 的逆:主机指纹与本地文件的身份。
+pub(super) fn split_bound(bound: &str) -> (&str, Option<&str>) {
+    match bound.split_once('\n') {
+        Some((host, local)) => (host, Some(local)),
+        None => (bound, None),
+    }
+}
+
+/// 这次请求作用于哪台主机。`bound` 是审批绑定,只看其中的主机部分,即用户已看过的
+/// 那台:指纹含 `id`,所以这是按 id 重新取并核对,主机没了或被改过都匹配不上;绝不退回
+/// 按名称查找。
 pub(super) fn target_host<'a>(
     hosts: &'a [SshHost],
     key: &str,
@@ -75,7 +96,7 @@ pub(super) fn target_host<'a>(
     match bound {
         Some(bound) => hosts
             .iter()
-            .find(|h| host_fingerprint(h) == bound)
+            .find(|h| host_fingerprint(h) == split_bound(bound).0)
             .ok_or_else(|| HOST_CHANGED.to_string()),
         None => resolve_host(hosts, key).map_err(|e| e.message()),
     }

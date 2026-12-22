@@ -3,8 +3,8 @@
 use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest};
 
 use super::action::{self, Action};
-use super::local::{LocalScope, LocalView};
-use super::lookup::target_host;
+use super::local::LocalScope;
+use super::lookup::{join_bound, target_host};
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
 };
@@ -47,13 +47,10 @@ pub(in crate::extensions::ssh) fn decide_for(
             "项目尚未载入".into(),
         );
     };
-    let target = action::parse(request, scope).and_then(|(key, action)| {
-        let host = target_host(hosts, &key, bound)?;
-        // 不合格的本地路径在这里就失败,不拿去问用户,免确认的主机也一样。
-        let local = action.check_local()?;
-        Ok((action, local, host))
-    });
-    let (action, local, host) = match target {
+    // 不合格的本地路径在这里就失败,不拿去问用户,免确认的主机也一样。
+    let target = action::parse_bound(request, scope, bound)
+        .and_then(|(key, action)| target_host(hosts, &key, bound).map(|host| (action, host)));
+    let (action, host) = match target {
         Ok(target) => target,
         Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
     };
@@ -62,6 +59,7 @@ pub(in crate::extensions::ssh) fn decide_for(
         return Decision::Auto;
     }
     let fingerprint = host_fingerprint(host);
+    let bound = join_bound(&fingerprint, action.local_binding().as_deref());
     let mut fields = vec![
         (t("agent.field_host", "Host", locale), host.name.clone()),
         (
@@ -98,7 +96,7 @@ pub(in crate::extensions::ssh) fn decide_for(
         title,
         fields: action_fields,
         detail,
-    } = summarize(action, local, &host.name, locale);
+    } = summarize(action, &host.name, locale);
     fields.extend(action_fields);
     fields.push((
         t("agent.field_agent", "Agent", locale),
@@ -120,10 +118,10 @@ pub(in crate::extensions::ssh) fn decide_for(
             on_remember: crate::app::Message::Ssh(ssh::Message::AgentAutoApprove {
                 project_id: request.project_id,
                 host_id: host.id.clone(),
-                fingerprint: fingerprint.clone(),
+                fingerprint,
             }),
         }),
-        bound: Some(fingerprint),
+        bound: Some(bound),
     }))
 }
 
@@ -152,7 +150,7 @@ fn title_path(path: &str) -> String {
 }
 
 /// 只依据参数与本机一端的文件,不连接主机(所以不知道远端目标是否已存在)。
-fn summarize(action: Action, local: Option<LocalView>, host: &str, locale: &str) -> ActionSummary {
+fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
     let args = |key: &str, fallback: &str, args: &[(&str, &str)]| {
         crate::i18n::panel_text_args(SSH_OWNER, key, fallback, locale, args)
     };
@@ -262,43 +260,36 @@ fn summarize(action: Action, local: Option<LocalView>, host: &str, locale: &str)
             ],
             detail: None,
         },
-        Action::Upload { remote_path, .. } => {
-            let mut fields = Vec::new();
-            if let Some(local) = local {
-                fields.push((
+        Action::Upload { local, remote_path } => ActionSummary {
+            title: args(
+                "agent.upload_title",
+                "Upload a file to {host}: {path}",
+                &[("host", host), ("path", &title_path(&remote_path))],
+            ),
+            fields: vec![
+                (
                     t("agent.field_local_file", "Local file", locale),
-                    local.path,
-                ));
-                fields.extend(local.size.map(size_field));
-            }
-            fields.extend([path_field(&remote_path), never_overwrites()]);
-            ActionSummary {
-                title: args(
-                    "agent.upload_title",
-                    "Upload a file to {host}: {path}",
-                    &[("host", host), ("path", &title_path(&remote_path))],
+                    local.shown,
                 ),
-                fields,
-                detail: None,
-            }
-        }
-        Action::Download { remote_path, .. } => {
-            let mut fields = vec![path_field(&remote_path)];
-            fields.extend(local.map(|local| {
-                let label = t("agent.field_save_to", "Save to", locale);
-                (label, local.path)
-            }));
-            fields.push(never_overwrites());
-            ActionSummary {
-                title: args(
-                    "agent.download_title",
-                    "Download a file from {host}: {path}",
-                    &[("host", host), ("path", &title_path(&remote_path))],
-                ),
-                fields,
-                detail: None,
-            }
-        }
+                size_field(local.size),
+                path_field(&remote_path),
+                never_overwrites(),
+            ],
+            detail: None,
+        },
+        Action::Download { remote_path, local } => ActionSummary {
+            title: args(
+                "agent.download_title",
+                "Download a file from {host}: {path}",
+                &[("host", host), ("path", &title_path(&remote_path))],
+            ),
+            fields: vec![
+                path_field(&remote_path),
+                (t("agent.field_save_to", "Save to", locale), local.shown),
+                never_overwrites(),
+            ],
+            detail: None,
+        },
     }
 }
 
@@ -325,16 +316,19 @@ pub(crate) fn auto_run_notice(
     locale: &str,
     bound: Option<&str>,
 ) -> Option<AutoRunNotice> {
-    // 只看是哪一类动作,用不到本地文件。
-    let (key, action) = action::parse(request, &LocalScope::default()).ok()?;
-    let host = target_host(hosts, &key, bound).ok()?;
+    let is_command = match request.capability.as_str() {
+        "ssh_exec" => true,
+        name if name.starts_with("ssh_sftp_") => false,
+        _ => return None,
+    };
+    let host = target_host(hosts, request.args.get("host")?.as_str()?, bound).ok()?;
     let (actor, name) = (
         sanitize_line(&actor_label(request, locale)),
         sanitize_line(&host.name),
     );
     let args = [("agent", actor.as_str()), ("host", name.as_str())];
-    let (key, text) = match action {
-        Action::Exec { .. } => (
+    let (key, text) = if is_command {
+        (
             "ssh-agent-auto-run",
             crate::i18n::panel_keyed_args(
                 SSH_OWNER,
@@ -342,13 +336,9 @@ pub(crate) fn auto_run_notice(
                 "{agent} ran a command on {host}",
                 &args,
             ),
-        ),
-        Action::List { .. }
-        | Action::Read { .. }
-        | Action::Write { .. }
-        | Action::Remove { .. }
-        | Action::Upload { .. }
-        | Action::Download { .. } => (
+        )
+    } else {
+        (
             "ssh-agent-auto-files",
             crate::i18n::panel_keyed_args(
                 SSH_OWNER,
@@ -356,7 +346,7 @@ pub(crate) fn auto_run_notice(
                 "{agent} worked with files on {host}",
                 &args,
             ),
-        ),
+        )
     };
     Some(AutoRunNotice {
         host_id: host.id.clone(),

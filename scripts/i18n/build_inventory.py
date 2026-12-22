@@ -200,6 +200,8 @@ NON_UI_STRINGS = {
     ("crates/dozer-app/src/extensions/ssh/agent/action.rs", "上传/下载参数无法解析:需要字符串 host、local_path 与 remote_path"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/action.rs", "不能删除根目录,也不能删除以 . 或 .. 结尾的路径"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/action.rs", "本地磁盘没有响应"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent/lookup.rs", "本地文件在等待审批期间被替换或改动,没有传输"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent/local.rs", "本地文件有多个硬链接,不能直接上传;请先复制一份,再上传副本"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/action.rs", "不支持的 ssh 能力"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/gate.rs", "项目尚未载入"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/dispatch.rs", "连接主机超时"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",

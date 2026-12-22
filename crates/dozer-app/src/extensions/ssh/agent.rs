@@ -9,6 +9,8 @@ mod dispatch;
 mod exec;
 mod gate;
 mod local;
+#[cfg(test)]
+mod local_swap_tests;
 mod lookup;
 #[cfg(test)]
 mod test_support;
@@ -23,8 +25,6 @@ pub(super) use dispatch::{JobError, job_result};
 #[cfg(test)]
 pub(super) use gate::decide_for;
 pub(crate) use gate::{auto_run_notice, decide};
-#[cfg(test)]
-pub(super) use local::LocalFile;
 pub(crate) use local::LocalScope;
 pub(super) use local::{Destination, PartialFile};
 pub(crate) use lookup::request_host_id;

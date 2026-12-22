@@ -141,7 +141,7 @@ pub(super) fn too_big(max_bytes: u64) -> String {
 mod tests {
     use super::super::tests::{Remote, soon};
     use super::*;
-    use crate::extensions::ssh::agent::{LocalFile, LocalScope};
+    use crate::extensions::ssh::agent::LocalScope;
     use crate::extensions::ssh::test_sftp_server::Quirks;
     use std::os::unix::fs::symlink;
     use std::path::{Path, PathBuf};
@@ -175,8 +175,8 @@ mod tests {
                 project_root: self.root.clone(),
                 trust_file: self.dir.path().join("state/trust.json"),
             };
-            let path = path.into();
-            LocalFile { scope, path }.open_destination().unwrap()
+            let target = scope.resolve_destination(Path::new(path)).unwrap();
+            target.open().unwrap()
         }
 
         fn names(&self) -> Vec<String> {

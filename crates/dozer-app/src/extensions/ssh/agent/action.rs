@@ -1,6 +1,7 @@
 //! 一次调用具体做什么:从请求参数解析出 [`Action`],并在已连接的会话上执行它。
 
 use std::future::Future;
+use std::path::Path;
 
 use dozer_core::protocol::CapabilityRequest;
 use dozer_panel_ssh::{
@@ -13,7 +14,8 @@ use serde::de::DeserializeOwned;
 
 use super::dispatch::{CONNECT_TIMEOUT, JobError};
 use super::exec::{clamp_timeout_secs, run_exec};
-use super::local::{LocalFile, LocalScope, LocalView};
+use super::local::{LocalScope, ResolvedDestination, ResolvedSource};
+use super::lookup::{LOCAL_CHANGED, split_bound};
 use crate::extensions::ssh::SshError;
 use crate::extensions::ssh::sftp::{open_raw_sftp_on, open_sftp_on};
 use crate::extensions::ssh::sftp_ops::{
@@ -45,32 +47,48 @@ pub(crate) enum Action {
         path: String,
     },
     Upload {
-        local: LocalFile,
+        local: ResolvedSource,
         remote_path: String,
     },
     Download {
         remote_path: String,
-        local: LocalFile,
+        local: ResolvedDestination,
     },
 }
 
 impl Action {
-    /// 检查上传下载在本机一端的文件;其它动作没有这一端,为 `None`。
-    pub(super) fn check_local(&self) -> Result<Option<LocalView>, String> {
+    /// 本机一端那个文件的身份;没有这一端的动作为 `None`。
+    pub(super) fn local_binding(&self) -> Option<String> {
         match self {
-            Action::Upload { local, .. } => local.check_source().map(Some),
-            Action::Download { local, .. } => local.check_destination().map(Some),
-            _ => Ok(None),
+            Action::Upload { local, .. } => Some(local.binding()),
+            Action::Download { local, .. } => Some(local.binding()),
+            _ => None,
         }
     }
 }
 
-/// 请求里的 `host` 参数与要做的动作。`Err` 只说明需要什么,不回显参数内容。本地路径只记
-/// 下来,由 [`Action::check_local`] 检查。
-pub(super) fn parse(
+/// [`parse`],并要求本地文件仍是审批绑定 `bound` 里的那个;`bound` 为 `None` 时没有问过
+/// 用户,不比较。
+pub(super) fn parse_bound(
     request: &CapabilityRequest,
     scope: &LocalScope,
+    bound: Option<&str>,
 ) -> Result<(String, Action), String> {
+    let Some((_, approved)) = bound.map(split_bound) else {
+        return parse(request, scope);
+    };
+    match parse(request, scope) {
+        Ok(parsed) if parsed.1.local_binding().as_deref() == approved => Ok(parsed),
+        // 同样的参数在询问之前解析成功过,现在的失败只能来自本地文件。
+        Err(message) if approved.is_none() => Err(message),
+        _ => Err(LOCAL_CHANGED.to_string()),
+    }
+}
+
+/// 请求里的 `host` 参数与要做的动作。`Err` 只说明需要什么,不回显参数内容。
+///
+/// 本地路径在这里解析成确定的文件,不合格就失败;动作里不再有 agent 给的字符串。
+fn parse(request: &CapabilityRequest, scope: &LocalScope) -> Result<(String, Action), String> {
     match request.capability.as_str() {
         "ssh_exec" => {
             let p: ExecParams = params(
@@ -137,13 +155,12 @@ pub(super) fn parse(
                 "上传/下载参数无法解析:需要字符串 host、local_path 与 remote_path",
             )?;
             let remote_path = remote_path(p.remote_path)?;
-            let local = LocalFile {
-                scope: scope.clone(),
-                path: p.local_path.into(),
-            };
+            let requested = Path::new(&p.local_path);
             let action = if request.capability == "ssh_sftp_upload" {
+                let local = scope.resolve_source(requested)?;
                 Action::Upload { local, remote_path }
             } else {
+                let local = scope.resolve_destination(requested)?;
                 Action::Download { remote_path, local }
             };
             Ok((p.host, action))
@@ -218,13 +235,13 @@ pub(super) async fn run_action<H: Handler>(
         }
         // 本机一端先就位:审批之后它可能已经变了,那样就不必惊动远端。
         Action::Upload { local, remote_path } => {
-            let source = open_local(move || local.open_source()).await?;
+            let source = open_local(move || local.open()).await?;
             let sftp = open_within_limit(open_sftp_on(handle)).await?;
             let limits = TransferLimits::default();
             sftp_result(upload_file(&sftp, source, &remote_path, limits).await)
         }
         Action::Download { remote_path, local } => {
-            let target = open_local(move || local.open_destination()).await?;
+            let target = open_local(move || local.open()).await?;
             let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
             let limits = TransferLimits::default();
             sftp_result(download_file(&sftp, &remote_path, target, limits).await)
@@ -362,7 +379,7 @@ mod tests {
         let project = Project::new();
         let call = async |capability: &str, args: serde_json::Value| {
             let request = sftp_request(capability, args);
-            let (_, action) = parse(&request, &project.scope).expect("parses");
+            let (_, action) = parse(&request, &project.scope).map_err(JobError::Sftp)?;
             run_action(&handle, action).await
         };
         let write = json!({ "path": file, "content": "hello" });

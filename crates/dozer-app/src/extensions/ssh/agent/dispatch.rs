@@ -142,9 +142,8 @@ pub(crate) fn prepare_job(
     scope: &LocalScope,
     bound: Option<&str>,
 ) -> Result<Job, String> {
-    let (host_key, action) = action::parse(request, scope)?;
-    // 审批前查过,但等待期间文件可能变了;趁还没读凭据、没连接,再查一次。
-    action.check_local()?;
+    // 本地文件在这里最后一次解析,此后只认解析结果。
+    let (host_key, action) = action::parse_bound(request, scope, bound)?;
     let mut host = target_host(hosts, &host_key, bound)?.clone();
     if let AuthMethod::PrivateKey { key_path } = &mut host.auth {
         let Some(key) = &host.resolved_key else {
