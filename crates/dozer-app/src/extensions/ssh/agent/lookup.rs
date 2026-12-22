@@ -110,6 +110,13 @@ pub(crate) fn request_host_id(request: &CapabilityRequest, hosts: &[SshHost]) ->
 
 /// 校验 agent 给的本地路径:相对路径按项目根解析;符号链接与 `..` 解析后必须仍在
 /// 项目根内,且是已存在的普通文件(首版只传单个文件)。返回规范化后的路径。
+/// 来源不可用的统一说法:不存在、无法访问、在项目外都是这一句,不让 agent 借不同的
+/// 提示探测项目外的路径是否存在。
+pub(crate) const SOURCE_PATH_UNUSABLE: &str = "本地路径不可用:必须是项目目录内已存在的文件";
+/// 下载目标不可用的统一说法,理由同 [`SOURCE_PATH_UNUSABLE`]。
+pub(crate) const DESTINATION_PATH_UNUSABLE: &str =
+    "本地目标不可用:上级目录必须是项目目录内已存在的目录";
+
 pub(crate) fn check_local_path(project_root: &Path, local_path: &Path) -> Result<PathBuf, String> {
     let root = project_root
         .canonicalize()
@@ -121,9 +128,9 @@ pub(crate) fn check_local_path(project_root: &Path, local_path: &Path) -> Result
     };
     let canon = joined
         .canonicalize()
-        .map_err(|_| "本地路径不存在或无法访问".to_string())?;
+        .map_err(|_| SOURCE_PATH_UNUSABLE.to_string())?;
     if !canon.starts_with(&root) {
-        return Err("本地路径必须在项目目录内".to_string());
+        return Err(SOURCE_PATH_UNUSABLE.to_string());
     }
     if !canon.is_file() {
         return Err("本地路径必须是文件(暂不支持目录)".to_string());
@@ -148,10 +155,10 @@ pub(crate) fn check_local_destination(
     };
     let dir = dir
         .canonicalize()
-        .map_err(|_| "本地目标的上级目录不存在或无法访问".to_string())?;
+        .map_err(|_| DESTINATION_PATH_UNUSABLE.to_string())?;
     // 读不到元数据时按不在里面处理:这里放行才是危险的一边。
     if !contains(&root, &dir).unwrap_or(false) {
-        return Err("本地目标必须在项目目录内".to_string());
+        return Err(DESTINATION_PATH_UNUSABLE.to_string());
     }
     if is_trust_dir(trust_file, &dir) {
         return Err("不能写入 Dozer 自己的数据目录".to_string());
@@ -183,6 +190,32 @@ pub(super) fn is_trust_dir(trust_file: &Path, dir: &Path) -> bool {
 mod tests {
     use super::super::test_support::host;
     use super::*;
+
+    #[test]
+    fn a_missing_and_an_outside_source_give_the_same_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let existing = outside.path().join("secret.txt");
+        std::fs::write(&existing, "x").unwrap();
+        let missing = outside.path().join("nope.txt");
+        let a = check_local_path(root.path(), &existing).unwrap_err();
+        let b = check_local_path(root.path(), &missing).unwrap_err();
+        let c = check_local_path(root.path(), Path::new("nope-inside.txt")).unwrap_err();
+        assert_eq!(a, b);
+        assert_eq!(b, c);
+    }
+
+    #[test]
+    fn a_missing_and_an_outside_destination_directory_give_the_same_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let trust = root.path().join("never/trust.json");
+        let a =
+            check_local_destination(root.path(), &trust, &outside.path().join("f")).unwrap_err();
+        let b =
+            check_local_destination(root.path(), &trust, Path::new("missing-dir/f")).unwrap_err();
+        assert_eq!(a, b);
+    }
 
     #[test]
     fn resolve_by_id_wins_over_name() {
@@ -279,7 +312,7 @@ mod tests {
         std::fs::write(sibling.join("x.txt"), "s").unwrap();
         for path in [Path::new("../proj-evil/x.txt"), &sibling.join("x.txt")] {
             let error = check_local_path(&root, path).unwrap_err();
-            assert_eq!(error, "本地路径必须在项目目录内");
+            assert_eq!(error, SOURCE_PATH_UNUSABLE);
         }
     }
 
@@ -329,7 +362,7 @@ mod tests {
             d.path().join("new.txt"),
         ] {
             let error = destination(&root, &path).unwrap_err();
-            assert_eq!(error, "本地目标必须在项目目录内", "{path:?}");
+            assert_eq!(error, DESTINATION_PATH_UNUSABLE, "{path:?}");
         }
         for path in ["", ".", "..", "/", "sub/..", "missing/new.txt", "a\0b"] {
             assert!(destination(&root, path).is_err(), "{path:?}");
@@ -343,7 +376,7 @@ mod tests {
         std::fs::create_dir(&sibling).unwrap();
         for path in [Path::new("../proj-evil/x.txt"), &sibling.join("x.txt")] {
             let error = destination(&root, path).unwrap_err();
-            assert_eq!(error, "本地目标必须在项目目录内");
+            assert_eq!(error, DESTINATION_PATH_UNUSABLE);
         }
     }
 
