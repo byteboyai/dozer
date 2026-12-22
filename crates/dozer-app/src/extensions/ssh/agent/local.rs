@@ -25,6 +25,9 @@ const TEMP_PREFIX: &str = ".dozer-tmp-";
 
 const SOURCE_UNREADABLE: &str = "本地文件无法读取,或不是普通文件";
 const TARGET_UNAVAILABLE: &str = "无法在本地目标目录里新建文件";
+/// 目标所在的卷不能给文件加第二个名字(exFAT、FAT32、部分网络盘),而下载靠它保证
+/// 不覆盖已有文件。
+const LINK_UNSUPPORTED: &str = "目标所在的卷不支持硬链接(如 exFAT、FAT32、部分网络盘),无法保证不覆盖已有文件;请把下载目标改到项目里别的目录,或换一个文件系统";
 const WRITE_FAILED: &str = "写入本地文件失败(空间不足或没有权限)";
 
 /// agent 的本地文件只能在哪里:项目根以内,信任文件所在目录除外。默认值不允许任何文件。
@@ -202,12 +205,30 @@ impl Destination {
             .dir
             .open_at(&temp, flags)
             .map_err(|_| TARGET_UNAVAILABLE)?;
-        Ok(PartialFile {
+        let mut partial = PartialFile {
             target: self,
             temp,
             file: tokio::fs::File::from_std(file),
             temp_exists: true,
-        })
+        };
+        // 传输之前先确认能把它放到位,免得传完整个文件才发现不行。
+        if let Err(error) = partial.probe_link() {
+            return Err(partial.discard(link_failure(&error).to_string()));
+        }
+        Ok(partial)
+    }
+}
+
+/// 加硬链接失败的原因:卷不支持的单独说明,其余照旧。
+fn link_failure(error: &io::Error) -> &'static str {
+    let unsupported = matches!(
+        error.raw_os_error(),
+        Some(code) if code == libc::ENOTSUP || code == libc::EPERM || code == libc::EMLINK
+    );
+    if unsupported {
+        LINK_UNSUPPORTED
+    } else {
+        "无法把下载的内容放到本地目标位置"
     }
 }
 
@@ -237,6 +258,17 @@ impl PartialFile {
         synced.await.map_err(|_| WRITE_FAILED.into())
     }
 
+    /// 试着给临时文件加一个探测用的名字再删掉,验证这个卷支持放置所需的硬链接。
+    fn probe_link(&mut self) -> io::Result<()> {
+        let probe = CString::new(format!(
+            "{TEMP_PREFIX}probe-{}",
+            uuid::Uuid::new_v4().simple()
+        ))
+        .expect("名字里没有 NUL");
+        self.target.dir.link(&self.temp, &probe)?;
+        self.target.dir.unlink(&probe)
+    }
+
     /// 以目标名字出现。用硬链接而不是改名:目标名已被占用(包括符号链接)时系统调用直接
     /// 失败,没有「检查之后、改名之前」的空隙。
     pub(in crate::extensions::ssh) fn place(mut self) -> Result<(), String> {
@@ -244,7 +276,7 @@ impl PartialFile {
             let message = if error.kind() == io::ErrorKind::AlreadyExists {
                 LOCAL_TARGET_EXISTS
             } else {
-                "无法把下载的内容放到本地目标位置"
+                link_failure(&error)
             };
             return Err(self.discard(message.to_string()));
         }
@@ -405,6 +437,27 @@ mod tests {
         partial.write(content).await.unwrap();
         partial.sync().await.unwrap();
         partial
+    }
+
+    #[test]
+    fn a_volume_without_hard_links_is_named_as_the_cause() {
+        for code in [libc::ENOTSUP, libc::EPERM, libc::EMLINK] {
+            let error = io::Error::from_raw_os_error(code);
+            assert_eq!(link_failure(&error), LINK_UNSUPPORTED, "{code}");
+        }
+        let other = io::Error::from_raw_os_error(libc::EIO);
+        assert!(!link_failure(&other).contains("硬链接"));
+    }
+
+    #[tokio::test]
+    async fn the_link_probe_leaves_nothing_behind() {
+        let f = Fixture::new();
+        let partial = partial(f.destination("sub/new"), b"data").await;
+        let names = f.names("proj/sub");
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(!names[0].contains("probe"), "{names:?}");
+        drop(partial);
+        assert!(f.names("proj/sub").is_empty());
     }
 
     #[tokio::test]
