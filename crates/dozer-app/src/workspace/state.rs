@@ -797,6 +797,16 @@ impl Workspace {
         self.preview_error = None;
     }
 
+    /// 按项目目录重载"数据在磁盘上"的面板状态(项目面板、SSH 主机)。`adopt_project`
+    /// 同步执行;就地复用的 `Workspace` 也靠它丢掉上一个项目的主机,不串项目。
+    pub(crate) fn reset_disk_backed_panels(&mut self, repo_path: &std::path::Path) {
+        self.project_panel = project::WorkspaceState::new(
+            crate::project_meta::load_description(repo_path),
+            project::links::load_or_discover(repo_path),
+        );
+        self.ssh = ssh::state_for_project(repo_path);
+    }
+
     /// 让这份 `Workspace` 认领一个项目:项目相关的字段整体换成该项目的,
     /// 再把"要等 IO 才有结果"的部分(终端/git/对话)异步补上。
     ///
@@ -825,11 +835,7 @@ impl Workspace {
         self.usage = usage::WorkspaceState::default();
         self.codehealth = codehealth::WorkspaceState::default();
         self.group_chat = crate::extensions::group_chat::WorkspaceState::default();
-        let repo_path = PathBuf::from(&project.path);
-        self.project_panel = project::WorkspaceState::new(
-            crate::project_meta::load_description(&repo_path),
-            project::links::load_or_discover(&repo_path),
-        );
+        self.reset_disk_backed_panels(std::path::Path::new(&project.path));
         self.project = Some(project);
         self.ensure_project_terminal(io);
         self.restore_preview_state(io);

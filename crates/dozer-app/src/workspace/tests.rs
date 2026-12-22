@@ -204,8 +204,9 @@ fn loading_placeholder_always_knows_its_project() {
 
 #[test]
 fn hosts_are_loaded_with_the_workspace_not_only_when_the_ssh_panel_opens() {
-    // 粗粒度接缝:`loading_for_project` 与 `from_restore` 都经
-    // `ssh::state_for_project` 装配;这里测前者(同步、不需要 IO)。
+    // 三条构造路径都要装载主机:`loading_for_project`(促成占位)、`from_restore`
+    // (启动/促成落地)、`adopt_project`(新开页签,经 `reset_disk_backed_panels`)。
+    // 这里测第一条;后两条需要 IO 的部分见 `adopt_*` 测试与共用的 `state_for_project`。
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".dozer")).unwrap();
     std::fs::write(
@@ -1525,4 +1526,38 @@ fn card_model_matches_the_legacy_text_for_every_combination() {
     assert_eq!(m.work_line, "from todo  @main(Uncommitted)");
     assert_eq!(m.status, "空闲");
     assert!(m.active);
+}
+
+fn write_hosts(dir: &std::path::Path, id: &str) {
+    std::fs::create_dir_all(dir.join(".dozer")).unwrap();
+    std::fs::write(
+        dir.join(".dozer/ssh_hosts.json"),
+        format!(
+            r#"[{{"id":"{id}","name":"box","host":"example.com","port":22,"username":"me","auth":"Password"}}]"#
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn adopting_a_project_into_a_placeholder_loads_its_ssh_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    write_hosts(dir.path(), "h1");
+    let mut ws = Workspace::empty_for_project_placeholder();
+    assert!(ws.ssh.hosts().is_empty());
+    ws.reset_disk_backed_panels(dir.path());
+    assert_eq!(ws.ssh.hosts().len(), 1);
+    assert_eq!(ws.ssh.hosts()[0].id, "h1");
+}
+
+#[test]
+fn adopting_another_project_drops_the_previous_projects_ssh_hosts() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    write_hosts(a.path(), "from-a");
+    let mut ws = Workspace::empty_for_project_placeholder();
+    ws.reset_disk_backed_panels(a.path());
+    assert_eq!(ws.ssh.hosts()[0].id, "from-a");
+    ws.reset_disk_backed_panels(b.path());
+    assert!(ws.ssh.hosts().is_empty(), "A 的主机不能带到 B");
 }
