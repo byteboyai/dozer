@@ -775,6 +775,71 @@ async fn accept_revision_and_delete_on_a_rule_update_the_file() {
     assert_eq!(p.read(RULES), "# 项目规则\n");
 }
 
+/// 编辑、接受修订、用条目覆盖都没有预览,只能动规则文件;引用只由提升写。
+#[tokio::test]
+async fn changing_an_existing_rule_never_touches_the_reference_files() {
+    let references = [
+        // 用户删掉了。
+        None,
+        // 用户改了标记之间的内容。
+        Some("# 我的\n\n<!-- dozer:rules:begin -->\n我改过\n<!-- dozer:rules:end -->\n"),
+        // 标记坏了:这三个操作不碰它,所以也不该被它拦住。
+        Some("<!-- dozer:rules:begin -->\n"),
+    ];
+    for reference in references {
+        let p = Project::start().await;
+        let rule = p.rule("t", "一").await;
+        for rel in ["CLAUDE.md", "AGENTS.md"] {
+            match reference {
+                Some(text) => p.put(rel, text),
+                None => std::fs::remove_file(p.root.join(rel)).unwrap(),
+            }
+        }
+        let check = async |body: &str| {
+            let listed = p.only_rule().await;
+            assert_eq!(listed.drift, RuleDrift::None);
+            assert_eq!(listed.file_body.as_deref(), Some(body));
+            let expected = reference.map(String::from);
+            assert_eq!(p.files()[1..], [expected.clone(), expected], "{body}");
+        };
+
+        p.write("t", "二", "user", Some(rule.version_ms()))
+            .await
+            .unwrap();
+        check("二").await;
+
+        p.write("t", "三", "claude", None).await.unwrap();
+        let accepted = p
+            .review(&p.entry(rule.id), ReviewAction::AcceptRevision)
+            .await
+            .unwrap();
+        check("三").await;
+
+        p.hand_edit("三", "手改");
+        let hash = p.only_rule().await.file_hash;
+        let kept = p
+            .resolve(&accepted, hash.as_deref(), RuleResolution::UseEntry)
+            .await
+            .unwrap();
+        check("三").await;
+
+        // 整个规则文件没了也一样。
+        std::fs::remove_file(p.root.join(RULES)).unwrap();
+        let kept = p
+            .resolve(&kept, None, RuleResolution::UseEntry)
+            .await
+            .unwrap();
+        check("三").await;
+
+        // 再次提升有预览,照旧补回引用。
+        if reference.is_none() {
+            p.promote(&kept, "t", "四").await.unwrap();
+            assert!(p.read("CLAUDE.md").contains("@docs/dozer-rules.md"));
+            assert!(p.read("AGENTS.md").contains(RULES));
+        }
+    }
+}
+
 #[tokio::test]
 async fn agent_write_on_a_rule_leaves_the_file_alone() {
     let p = Project::start().await;

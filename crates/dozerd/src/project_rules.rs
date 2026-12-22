@@ -401,28 +401,32 @@ impl Planned {
     }
 }
 
+fn plan_read(root: &ProjectRoot, path: &'static str, target: &Target) -> Result<Planned, String> {
+    let text = load(root, path, target)?.map(|f| f.text);
+    let body = text.as_deref().unwrap_or_default();
+    let spans = if path == RULES_PATH {
+        find_spans(body, rule_marker)
+    } else {
+        find_spans(body, reference_marker)
+    }
+    .map_err(|e| format!("{path}: {e}"))?;
+    Ok(Planned { path, text, spans })
+}
+
+fn same_as_rules_file() -> String {
+    format!("{CLAUDE_PATH} 或 {AGENTS_PATH} 与 {RULES_PATH} 是同一个文件,拒绝写入")
+}
+
 /// 读并检查三个文件(任何一个有问题就不允许写)。返回规则文件,以及各引用文件和
 /// 它该有的引用内容;`CLAUDE.md` 与 `AGENTS.md` 是同一个文件时只有一项,含两行。
 fn survey(root: &Path) -> Result<(Planned, Vec<(Planned, String)>), String> {
     let root = open_root(root)?;
-    let read = |path: &'static str, target: &Target| -> Result<Planned, String> {
-        let text = load(&root, path, target)?.map(|f| f.text);
-        let body = text.as_deref().unwrap_or_default();
-        let spans = if path == RULES_PATH {
-            find_spans(body, rule_marker)
-        } else {
-            find_spans(body, reference_marker)
-        }
-        .map_err(|e| format!("{path}: {e}"))?;
-        Ok(Planned { path, text, spans })
-    };
+    let read = |path, target: &Target| plan_read(&root, path, target);
     let rules = resolve(&root, RULES_PATH)?;
     let claude = resolve(&root, CLAUDE_PATH)?;
     let agents = resolve(&root, AGENTS_PATH)?;
     if rules == claude || rules == agents {
-        return Err(format!(
-            "{CLAUDE_PATH} 或 {AGENTS_PATH} 与 {RULES_PATH} 是同一个文件,拒绝写入"
-        ));
+        return Err(same_as_rules_file());
     }
     let references = if claude == agents {
         vec![(
@@ -449,7 +453,22 @@ fn survey(root: &Path) -> Result<(Planned, Vec<(Planned, String)>), String> {
     Ok((read(RULES_PATH, &rules)?, references))
 }
 
+/// 规则文件里写入或更新一条规则所需的改动。
+fn upsert_section(
+    rules: &Planned,
+    uuid: &str,
+    title: &str,
+    body: &str,
+) -> Result<Option<RuleFileChange>, String> {
+    let (begin, end) = section_markers(uuid);
+    let section = section_inner(title, body);
+    let span = rules.spans.iter().find(|s| s.id == uuid);
+    let current = rules.text.as_deref().unwrap_or(NEW_FILE_HEADING);
+    rules.change_to(put_block(current, span, &begin, &end, &section))
+}
+
 /// 写入或更新一条规则所需的全部改动(含两处引用),只算不写。已经一致的文件不在其中。
+/// 会动到用户的 `CLAUDE.md`/`AGENTS.md`,只用于有预览的提升。
 pub fn plan_upsert(
     root: &Path,
     uuid: &str,
@@ -458,18 +477,36 @@ pub fn plan_upsert(
 ) -> Result<Vec<RuleFileChange>, String> {
     validate(uuid, title, body)?;
     let (rules, references) = survey(root)?;
-    let (begin, end) = section_markers(uuid);
-    let section = section_inner(title, body);
-    let span = rules.spans.iter().find(|s| s.id == uuid);
-    let current = rules.text.as_deref().unwrap_or(NEW_FILE_HEADING);
     let mut changes = Vec::new();
-    changes.extend(rules.change_to(put_block(current, span, &begin, &end, &section))?);
+    changes.extend(upsert_section(&rules, uuid, title, body)?);
     for (file, inner) in references {
         let span = file.spans.first();
         let updated = put_block(file.text(), span, REFS_BEGIN, REFS_END, &inner);
         changes.extend(file.change_to(updated)?);
     }
     Ok(changes)
+}
+
+/// 同 `plan_upsert`,但只动规则文件:没有预览的改写不能碰引用文件。它们有坏标记、
+/// 读不了或指向项目外都不影响;只有它们就是规则文件本身时才拒绝,否则会一起改掉。
+pub fn plan_section(
+    root: &Path,
+    uuid: &str,
+    title: &str,
+    body: &str,
+) -> Result<Vec<RuleFileChange>, String> {
+    validate(uuid, title, body)?;
+    let root = open_root(root)?;
+    let target = resolve(&root, RULES_PATH)?;
+    if [CLAUDE_PATH, AGENTS_PATH]
+        .iter()
+        .any(|rel| resolve(&root, rel).is_ok_and(|t| t == target))
+    {
+        return Err(same_as_rules_file());
+    }
+    let rules = plan_read(&root, RULES_PATH, &target)?;
+    let change = upsert_section(&rules, uuid, title, body)?;
+    Ok(change.into_iter().collect())
 }
 
 /// 删掉一条规则所需的改动,只算不写。引用与(可能变空的)规则文件保留;没有这条则为空。
@@ -772,6 +809,7 @@ mod tests {
             assert!(read_sections(dir.path()).is_err());
             for uuid in ["u1", "u2", "other"] {
                 assert!(plan_upsert(dir.path(), uuid, "t", "b").is_err());
+                assert!(plan_section(dir.path(), uuid, "t", "b").is_err());
                 assert!(plan_remove(dir.path(), uuid).is_err());
             }
             assert_eq!(snapshot(dir.path()), before);
@@ -822,6 +860,9 @@ mod tests {
                 let before = (snapshot(dir.path()), snapshot(outside.path()));
                 assert!(plan_upsert(dir.path(), "u1", "t", "b").is_err(), "{rel}");
                 assert!(plan_remove(dir.path(), "u1").is_err(), "{rel}");
+                // 只动规则文件的改写不受引用文件影响。
+                let section = plan_section(dir.path(), "u1", "t", "b");
+                assert_eq!(section.is_err(), rel == RULES_PATH, "{rel}");
                 // 绕过计划直接提交也一样。
                 let forged = RuleFileChange {
                     path: rel.into(),
@@ -897,6 +938,7 @@ mod tests {
         put(dir.path(), RULES_PATH, "x\n");
         symlink(RULES_PATH, dir.path().join("CLAUDE.md")).unwrap();
         assert!(plan_upsert(dir.path(), "u1", "t", "b").is_err());
+        assert!(plan_section(dir.path(), "u1", "t", "b").is_err());
     }
 
     #[test]

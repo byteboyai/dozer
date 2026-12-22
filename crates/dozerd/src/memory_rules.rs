@@ -115,7 +115,9 @@ impl MemoryRules<'_> {
             Some(link) => link.uuid.clone(),
             None => uuid::Uuid::new_v4().to_string(),
         };
-        let link = write_section(&root, &uuid, title, body, seen, DRIFTED)?;
+        let changes = project_rules::plan_upsert(&root, &uuid, title, body)?;
+        let link = new_link(&uuid, title, body)?;
+        commit_section(&root, &changes, &link, seen, DRIFTED)?;
         self.memories
             .set_rule(project_id, id, expected_ms, title, body, &link)
             .map_err(|error| {
@@ -446,10 +448,15 @@ fn section_hash(title: &str, body: &str) -> Result<String, String> {
     Ok(section.hash)
 }
 
-/// 写入或替换小节,返回新的链接。
-///
-/// 先算改动再核对 `seen`:`commit` 只保证文件与算改动时一致,先核对的话,核对与
-/// 计算之间的手工修改会被当成基准盖掉。`remove_section` 同理。
+fn new_link(uuid: &str, title: &str, body: &str) -> Result<RuleLink, String> {
+    Ok(RuleLink {
+        uuid: uuid.to_string(),
+        hash: section_hash(title, body)?,
+    })
+}
+
+/// 改写已是规则的条目的小节,返回新的链接。人没有看过预览,所以只动规则文件,
+/// 不补写也不改 `CLAUDE.md`/`AGENTS.md` 里的引用;那是提升的事。
 fn write_section(
     root: &Path,
     uuid: &str,
@@ -458,14 +465,25 @@ fn write_section(
     seen: Option<&str>,
     mismatch: &str,
 ) -> Result<RuleLink, String> {
-    let changes = project_rules::plan_upsert(root, uuid, title, body)?;
-    let hash = section_hash(title, body)?;
-    check_seen(root, uuid, seen, mismatch)?;
-    project_rules::commit(root, &changes)?;
-    Ok(RuleLink {
-        uuid: uuid.to_string(),
-        hash,
-    })
+    let changes = project_rules::plan_section(root, uuid, title, body)?;
+    let link = new_link(uuid, title, body)?;
+    commit_section(root, &changes, &link, seen, mismatch)?;
+    Ok(link)
+}
+
+/// 核对小节仍是 `seen` 那一版,再落盘。
+///
+/// 改动要先算好再传进来:`commit` 只保证文件与算改动时一致,先核对的话,核对与
+/// 计算之间的手工修改会被当成基准盖掉。`remove_section` 同理。
+fn commit_section(
+    root: &Path,
+    changes: &[RuleFileChange],
+    link: &RuleLink,
+    seen: Option<&str>,
+    mismatch: &str,
+) -> Result<(), String> {
+    check_seen(root, &link.uuid, seen, mismatch)?;
+    project_rules::commit(root, changes)
 }
 
 fn remove_section(
