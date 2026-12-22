@@ -12,6 +12,8 @@ pub struct McpFeatures {
     pub browser: bool,
     /// Git Log 面板能力(P5):`git_log_list` / `git_log_files` / `git_log_selection`。
     pub git_log: bool,
+    /// SSH 面板能力(spec `2026-12-22-ssh-agent-tools-design.md`):`ssh_*`。
+    pub ssh: bool,
 }
 
 impl McpFeatures {
@@ -24,6 +26,7 @@ impl McpFeatures {
             file_edit: true,
             browser: true,
             git_log: true,
+            ssh: true,
         }
     }
 
@@ -44,6 +47,7 @@ impl McpFeatures {
             (self.file_edit, "file_edit"),
             (self.browser, "browser"),
             (self.git_log, "git_log"),
+            (self.ssh, "ssh"),
         ];
         let mut names = Vec::new();
         for (enabled, group) in groups {

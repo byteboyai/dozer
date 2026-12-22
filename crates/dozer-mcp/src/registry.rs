@@ -1,4 +1,4 @@
-//! 现有 47 个 MCP 工具(44 个面板工具 + 3 个 git_log)的能力声明(spec `2026-12-11-panel-capability-mcp-design.md`
+//! 现有 48 个 MCP 工具(44 个面板工具 + 3 个 git_log + ssh 组逐个登记)的能力声明(spec `2026-12-11-panel-capability-mcp-design.md`
 //! §4、§7、§7.5)。注册表是**唯一**的工具清单:`McpFeatures` 的开关分组从这里
 //! 派生,helper profile 的层次判定也从这里读。
 //!
@@ -65,6 +65,8 @@ pub const DECLS: &[CapabilityDecl] = &[
     dozer_git_log::LIST.decl,
     dozer_git_log::FILES.decl,
     dozer_git_log::SELECTION.decl,
+    // ssh:外部 agent 操作用户配置的 SSH 主机(声明在 dozer-panel-ssh,逐个任务登记)。
+    dozer_panel_ssh::LIST_HOSTS.decl,
 ];
 
 /// 某个执行位置属于哪一层;未声明过的名字返回 `None`。

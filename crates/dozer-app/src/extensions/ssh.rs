@@ -319,6 +319,14 @@ pub fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path) {
         .unwrap_or_default();
 }
 
+/// 载入了项目主机列表的面板状态。Workspace 构造时就用它,而不是等用户第一次
+/// 打开 SSH 面板:外部 agent 的 `ssh_*` 调用读的是同一份列表。
+pub fn state_for_project(repo: &Path) -> WorkspaceState {
+    let mut state = WorkspaceState::default();
+    reload_from_disk(&mut state, repo);
+    state
+}
+
 fn save_hosts(repo: &Path, hosts: &[SshHost]) -> std::io::Result<()> {
     let dir = repo.join(".dozer");
     std::fs::create_dir_all(&dir)?;

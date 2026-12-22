@@ -2449,6 +2449,7 @@ dependencies = [
  "dozer-panel-conversations",
  "dozer-panel-files",
  "dozer-panel-project",
+ "dozer-panel-ssh",
  "dozer-panel-todo",
  "dozerd",
  "rmcp",

@@ -9,5 +9,6 @@ pub mod registry;
 pub mod rules;
 pub mod scope;
 pub mod server;
+pub mod ssh_tools;
 
 pub use features::McpFeatures;

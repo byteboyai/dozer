@@ -140,6 +140,9 @@ impl DozerMcpServer {
         for r in crate::git_log_tools::routes() {
             router.add_route(r);
         }
+        for r in crate::ssh_tools::routes() {
+            router.add_route(r);
+        }
         {
             use dozer_panel_todo::capabilities as todo;
             router.add_route(route!(todo::LIST_TODOS, list_todos, todo::ListTodosParams));
@@ -2491,7 +2494,7 @@ impl DozerMcpServer {
 
     /// session_id → (project_id, 写入的 actor)。外部渠道(进程里没有会话)
     /// 标成 `"external"`,内部渠道与今天一致(spec §7.6)。
-    async fn resolve_project_and_actor(&self) -> anyhow::Result<(i64, String)> {
+    pub(crate) async fn resolve_project_and_actor(&self) -> anyhow::Result<(i64, String)> {
         let scope = self.resolve_scope().await?;
         let actor = if scope.channel == crate::scope::Channel::External {
             "external".to_string()

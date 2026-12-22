@@ -202,6 +202,30 @@ fn loading_placeholder_always_knows_its_project() {
     assert!(ws.tabs.is_empty(), "会话要等 IO,占位阶段不该有 tab");
 }
 
+#[test]
+fn hosts_are_loaded_with_the_workspace_not_only_when_the_ssh_panel_opens() {
+    // 粗粒度接缝:`loading_for_project` 与 `from_restore` 都经
+    // `ssh::state_for_project` 装配;这里测前者(同步、不需要 IO)。
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".dozer")).unwrap();
+    std::fs::write(
+        dir.path().join(".dozer/ssh_hosts.json"),
+        r#"[{"id":"h1","name":"box","host":"example.com","port":22,"username":"me","auth":"Password"}]"#,
+    )
+    .unwrap();
+    let info = ProjectInfo {
+        id: 7,
+        path: dir.path().to_string_lossy().into_owned(),
+        name: "p".into(),
+        last_active_ms: 0,
+        created_ms: 0,
+        updated_ms: 0,
+    };
+    let ws = Workspace::loading_for_project(info);
+    assert_eq!(ws.ssh.hosts().len(), 1);
+    assert_eq!(ws.ssh.hosts()[0].id, "h1");
+}
+
 /// 反过来:空壳占位(`retarget_active_slot` 在同一条消息内用完即改写的
 /// 那种)不带项目也不带 `loading` 标记——它的安全性靠"同步内改写完",
 /// 与促成占位是两码事,不能互相顶替。

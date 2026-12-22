@@ -38,7 +38,7 @@ fn tool_names_cover_exactly_the_known_tools_once() {
 #[test]
 fn each_feature_group_removes_exactly_its_tools() {
     let all = golden_names();
-    let groups: [(&str, &[&str]); 7] = [
+    let groups: [(&str, &[&str]); 8] = [
         ("memory", &["write_memory", "list_memories", "get_memory"]),
         ("summary", &["submit_session_summary"]),
         (
@@ -96,6 +96,7 @@ fn each_feature_group_removes_exactly_its_tools() {
             "git_log",
             &["git_log_list", "git_log_files", "git_log_selection"],
         ),
+        ("ssh", &["ssh_list_hosts"]),
     ];
     for (group, removed) in groups {
         let mut f = McpFeatures::all();
@@ -107,6 +108,7 @@ fn each_feature_group_removes_exactly_its_tools() {
             "file_edit" => f.file_edit = false,
             "browser" => f.browser = false,
             "git_log" => f.git_log = false,
+            "ssh" => f.ssh = false,
             _ => unreachable!(),
         }
         let mut names = f.tool_names();
@@ -192,4 +194,18 @@ fn browser_playbook_is_shipped_only_when_browser_tools_are() {
         "a server without browser tools must not advertise browser_: {instructions:?}"
     );
     assert!(instructions.contains("add_todo"));
+}
+
+#[test]
+fn ssh_group_tools_appear_only_when_the_feature_is_on() {
+    assert!(DozerMcpServer::has_tool(
+        McpFeatures::all(),
+        "ssh_list_hosts"
+    ));
+    let off = McpFeatures {
+        ssh: false,
+        ..McpFeatures::all()
+    };
+    assert!(!DozerMcpServer::has_tool(off, "ssh_list_hosts"));
+    assert!(!McpFeatures::none().tool_names().contains(&"ssh_list_hosts"));
 }

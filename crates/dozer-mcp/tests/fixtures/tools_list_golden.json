@@ -2456,6 +2456,14 @@
     }
   },
   {
+    "name": "ssh_list_hosts",
+    "description": "列出用户在 Dozer 里配置的 SSH 主机:id、name、地址与是否设为自动批准。其余 ssh_* 工具的 host 参数就用这里返回的 id 或精确 name。只读,不需要审批,不会连接任何主机。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object"
+    }
+  },
+  {
     "name": "submit_session_summary",
     "description": "提交本次会话的总结:一个简短标题和不超过 200 字的摘要；涉及多个事件时使用编号分项列出，语言保持简练明确。仅在被要求总结当前会话时调用一次,不要在其他场景主动调用。",
     "inputSchema": {

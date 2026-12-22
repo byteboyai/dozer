@@ -468,6 +468,7 @@ impl Workspace {
             project: Some(project),
             files,
             project_panel,
+            ssh: ssh::state_for_project(&repo_path),
             recent_projects,
             // 必须在 `restore_preview_state()` **之前**就位:那一步会把重开的
             // 预览文件写进白名单,写晚了就写到了一个没人看的 Arc 上。
@@ -666,10 +667,12 @@ impl Workspace {
             crate::project_meta::load_description(repo_path),
             project::links::load_or_discover(repo_path),
         );
+        let ssh = ssh::state_for_project(repo_path);
         Self {
             project: Some(project),
             files,
             project_panel,
+            ssh,
             loading: true,
             ..Self::empty_for_project_placeholder()
         }

@@ -18,6 +18,7 @@ use crate::approval::{
     APPROVAL_TIMEOUT, ApprovalAsk, ApprovalOutcome, Decision, GATES, Gate, GateContext, Next,
     Resolved, next_step,
 };
+use crate::extensions::ssh::{AuthMethod, SshHost};
 use crate::workspace::{ShellIo, Workspace};
 use dozer_core::browser_use::v2::BrowserRequestV2;
 use dozer_core::protocol::{
@@ -34,6 +35,7 @@ dozer_core::scope!(pub(crate) APPROVAL_LOG, module, "approval");
 pub const HANDLED: &[&str] = &[
     "preview_navigate",
     "git_log_selection",
+    "ssh_list_hosts",
     // Every browser action, including the two without an MCP tool
     // (`browser_stop` / `browser_clear_scope_storage`) that only ride the
     // legacy wire. `handled_covers_every_browser_action` keeps this in sync
@@ -81,6 +83,8 @@ pub(crate) enum Plan {
     Preview(PreviewCommand),
     /// Answer which commit the Git Log panel has selected for this project.
     GitLogSelection,
+    /// An `ssh_*` capability, served from the project's loaded SSH hosts.
+    Ssh,
     /// Hand a browser request to the native browser layer (needs `Runner`).
     /// Boxed: the request is the largest thing this short-lived enum carries.
     Browser(Box<BrowserRequestV2>),
@@ -144,6 +148,16 @@ pub(crate) fn plan(request: &CapabilityRequest, project_loaded: bool) -> Plan {
                 }))
             }
         }
+        "ssh_list_hosts" => {
+            if project_loaded {
+                Plan::Ssh
+            } else {
+                Plan::Fail(
+                    CapabilityErrorClass::ProjectUnavailable,
+                    "项目尚未载入".into(),
+                )
+            }
+        }
         // Browser state is independent of the project's `Workspace`: a
         // `Stub` tab still has its engine/browser panel state, so no
         // `project_loaded` gate here.
@@ -188,6 +202,30 @@ pub(crate) fn browser_result_report(
         String::from(result.request_id.clone()),
         serde_json::to_value(result).unwrap_or(serde_json::Value::Null),
     )
+}
+
+/// The `ssh_list_hosts` result: what an agent may know about the configured
+/// hosts. Deliberately a whitelist of fields — never the key path, a password
+/// or anything from the keychain.
+pub(crate) fn list_hosts_value(hosts: &[SshHost]) -> serde_json::Value {
+    let hosts: Vec<_> = hosts
+        .iter()
+        .map(|host| {
+            json!({
+                "id": host.id,
+                "name": host.name,
+                "host": host.host,
+                "port": host.port,
+                "username": host.username,
+                "auth": match host.auth {
+                    AuthMethod::Password => "password",
+                    AuthMethod::PrivateKey { .. } => "private_key",
+                },
+                "agent_auto_approve": host.agent_auto_approve,
+            })
+        })
+        .collect();
+    json!({ "hosts": hosts })
 }
 
 /// The approval gate for `request`, `None` when its capability is ungated.
@@ -392,6 +430,7 @@ impl App {
                 };
                 CapabilityResult::ok(&request.request_id, json!(selection))
             }
+            Plan::Ssh => self.run_ssh_capability(project_id, &request),
             Plan::Browser(request) => {
                 browser.push(*request);
                 return None;
@@ -402,6 +441,31 @@ impl App {
             }
         };
         Some(result)
+    }
+
+    /// Serve one `ssh_*` capability from the project's loaded workspace.
+    fn run_ssh_capability(
+        &mut self,
+        project_id: i64,
+        request: &CapabilityRequest,
+    ) -> CapabilityResult {
+        let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id) else {
+            return CapabilityResult::failed(
+                &request.request_id,
+                CapabilityErrorClass::ProjectUnavailable,
+                "项目尚未载入",
+            );
+        };
+        match request.capability.as_str() {
+            "ssh_list_hosts" => {
+                CapabilityResult::ok(&request.request_id, list_hosts_value(ws.ssh.hosts()))
+            }
+            other => CapabilityResult::failed(
+                &request.request_id,
+                CapabilityErrorClass::Internal,
+                format!("unsupported ssh capability: {other}"),
+            ),
+        }
     }
 
     /// Act on a resolved approval: execute or report the request, after
@@ -639,9 +703,82 @@ mod tests {
         ));
     }
 
+    fn host(id: &str, auth: AuthMethod, auto: bool) -> SshHost {
+        SshHost {
+            id: id.into(),
+            name: format!("name-{id}"),
+            host: "example.com".into(),
+            port: 2222,
+            username: "deploy".into(),
+            auth,
+            agent_auto_approve: auto,
+        }
+    }
+
+    #[test]
+    fn list_hosts_value_has_no_credentials_or_key_path() {
+        let hosts = [
+            host(
+                "a",
+                AuthMethod::PrivateKey {
+                    key_path: "/home/me/.ssh/id_secret".into(),
+                },
+                false,
+            ),
+            host("b", AuthMethod::Password, true),
+        ];
+        let text = serde_json::to_string(&list_hosts_value(&hosts)).unwrap();
+        assert!(!text.contains("key_path"), "{text}");
+        assert!(!text.contains("id_secret"), "{text}");
+        assert!(!text.contains("password\":"), "{text}");
+    }
+
+    #[test]
+    fn list_hosts_value_reports_auth_kind_and_flag() {
+        let hosts = [
+            host(
+                "a",
+                AuthMethod::PrivateKey {
+                    key_path: "/k".into(),
+                },
+                false,
+            ),
+            host("b", AuthMethod::Password, true),
+        ];
+        let value = list_hosts_value(&hosts);
+        assert_eq!(
+            value,
+            json!({"hosts": [
+                {"id": "a", "name": "name-a", "host": "example.com", "port": 2222,
+                 "username": "deploy", "auth": "private_key", "agent_auto_approve": false},
+                {"id": "b", "name": "name-b", "host": "example.com", "port": 2222,
+                 "username": "deploy", "auth": "password", "agent_auto_approve": true},
+            ]})
+        );
+    }
+
+    #[test]
+    fn handled_covers_ssh_list_hosts() {
+        assert!(HANDLED.contains(&"ssh_list_hosts"));
+        let request = CapabilityRequest {
+            capability: "ssh_list_hosts".into(),
+            args: json!({}),
+            ..preview_request("s1")
+        };
+        assert_eq!(plan(&request, true), Plan::Ssh);
+        assert_eq!(
+            plan(&request, false),
+            Plan::Fail(
+                CapabilityErrorClass::ProjectUnavailable,
+                "项目尚未载入".into()
+            )
+        );
+    }
+
     #[test]
     fn handled_covers_every_browser_action() {
-        let mut expected: Vec<&str> = vec!["preview_navigate", "git_log_selection"];
+        let mut expected: Vec<&str> =
+            vec!["preview_navigate", "git_log_selection", "ssh_list_hosts"];
         expected.extend_from_slice(dozer_core::browser_capability::BROWSER_CAPABILITY_NAMES);
         expected.sort_unstable();
         let mut handled = HANDLED.to_vec();
