@@ -6,6 +6,7 @@
 //! - 转录服务入参是 `Option<Arc<dyn TranscriptService>>`——产品没有转录能力
 //!   (Digger)时跳过补录/总结批次/转录删除,其余步骤照常。
 
+use dozer_model::ReviewAction;
 use dozer_panel_host::ActivationCtx;
 use dozer_panel_host::RequestTokenWrapExt;
 use dozer_services::{
@@ -356,19 +357,17 @@ pub fn update(
             }
         }
         Message::MemoryDetailOpen(id) => {
-            let emit = ws_state
-                .requests
-                .begin(Some(project_id), "detail")
-                .wrap(emit, Message::AsyncResult);
             ws_state.memory_detail = None;
             ws_state.memory_edit_draft = None;
-            let memory = services.memory.clone();
-            handle.spawn(async move {
-                // 先 await 再调用 `emit`:`emit` 是 `Fn + Send`(非 `Sync`),
-                // 写成 `emit(f(x.await))` 会让 `&emit` 横跨 await,future 就不是 `Send` 了。
-                let res = memory.get_memory(project_id, id).await;
-                emit(memory_detail_message(res));
-            });
+            ws_state.memory_delete_pending = None;
+            request_memory_detail(
+                &ws_state.requests,
+                project_id,
+                id,
+                &services.memory,
+                handle,
+                emit,
+            );
         }
         Message::MemoryDetailLoaded(detail) => {
             ws_state.memory_detail = Some(detail);
@@ -463,6 +462,87 @@ pub fn update(
         Message::MemoryDeleteCancel => {
             ws_state.memory_delete_pending = None;
         }
+        Message::MemoryFilterSelect(filter) => ws_state.memory_filter = filter,
+        Message::MemoryReview(id, action) => {
+            // 版本必须是人眼前这一份的:此处不重读,过期由存储层拒绝。
+            let Some(detail) = ws_state.memory_detail.as_ref().filter(|d| d.id == id) else {
+                return;
+            };
+            let expected_ms = match action {
+                ReviewAction::AcceptRevision | ReviewAction::DiscardRevision => {
+                    match &detail.revision {
+                        Some(revision) => revision.ms,
+                        None => return,
+                    }
+                }
+                _ => detail.updated_ms,
+            };
+            let emit = ws_state
+                .requests
+                .scope(Some(project_id))
+                .wrap(emit, Message::AsyncResult);
+            let memory = services.memory.clone();
+            handle.spawn(async move {
+                let res = memory
+                    .review_memory(project_id, id, action, expected_ms)
+                    .await
+                    .map_err(|e| e.message);
+                emit(Message::MemoryReviewed(res));
+            });
+        }
+        Message::MemoryReviewed(res) => {
+            // 任何错误类别都提示:这是人主动点的动作,不能静默。
+            if let Err(e) = res {
+                ws_state.outbox.push(
+                    dozer_panel_host::NoticeLevel::Error,
+                    i18n::keyed_args(
+                        "error.memory_review_failed",
+                        "Failed to review memory: {error}",
+                        &[("error", &e)],
+                    ),
+                );
+            }
+            reload_memories(ws_state, project_id, services, handle, emit);
+        }
+        Message::MemoryImport => {
+            let emit = ws_state
+                .requests
+                .scope(Some(project_id))
+                .wrap(emit, Message::AsyncResult);
+            let memory = services.memory.clone();
+            handle.spawn(async move {
+                let res = memory
+                    .import_agent_memories(project_id)
+                    .await
+                    .map_err(|e| e.message);
+                emit(Message::MemoryImported(res));
+            });
+        }
+        Message::MemoryImported(res) => {
+            match res {
+                Ok(summary) => ws_state.outbox.push(
+                    dozer_panel_host::NoticeLevel::Success,
+                    i18n::keyed_args(
+                        "memory.import.done",
+                        "Imported {imported}, updated {updated}, skipped {skipped}",
+                        &[
+                            ("imported", &summary.imported.to_string()),
+                            ("updated", &summary.updated.to_string()),
+                            ("skipped", &summary.skipped.to_string()),
+                        ],
+                    ),
+                ),
+                Err(e) => ws_state.outbox.push(
+                    dozer_panel_host::NoticeLevel::Error,
+                    i18n::keyed_args(
+                        "error.memory_import_failed",
+                        "Failed to import memories: {error}",
+                        &[("error", &e)],
+                    ),
+                ),
+            }
+            reload_memories(ws_state, project_id, services, handle, emit);
+        }
         Message::MemoryDeleteConfirm => {
             ws_state.requests.invalidate("memories");
             let emit = ws_state
@@ -484,6 +564,59 @@ pub fn update(
             });
         }
     }
+}
+
+/// 读一条记忆的详情(含历史)。同一时刻只认最后一次请求。
+fn request_memory_detail(
+    requests: &dozer_panel_host::RequestTrackers,
+    project_id: i64,
+    id: i64,
+    memory: &Arc<dyn MemoryService>,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    let emit = requests
+        .begin(Some(project_id), "detail")
+        .wrap(emit, Message::AsyncResult);
+    let memory = memory.clone();
+    handle.spawn(async move {
+        // 先 await 再调用 `emit`:`emit` 是 `Fn + Send`(非 `Sync`),
+        // 写成 `emit(f(x.await))` 会让 `&emit` 横跨 await,future 就不是 `Send` 了。
+        let res = memory.get_memory(project_id, id).await;
+        emit(memory_detail_message(res));
+    });
+}
+
+/// 记忆在存储里变了(或可能变了):重读列表,以及正在展示的那条详情。
+fn reload_memories(
+    ws_state: &WorkspaceState,
+    project_id: i64,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    // 包一层作用域令牌只为拿到可克隆的 emit。
+    let emit = ws_state
+        .requests
+        .scope(Some(project_id))
+        .wrap(emit, Message::AsyncResult);
+    if let Some(detail) = &ws_state.memory_detail {
+        request_memory_detail(
+            &ws_state.requests,
+            project_id,
+            detail.id,
+            &services.memory,
+            handle,
+            emit.clone(),
+        );
+    }
+    request_memories_refresh(
+        &ws_state.requests,
+        project_id,
+        &services.memory,
+        handle,
+        emit,
+    );
 }
 
 /// 静默 scaffold 跑(项目 tab 打开时触发,产品侧唯一调用点,不弹窗)。

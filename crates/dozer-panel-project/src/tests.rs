@@ -1383,3 +1383,256 @@ fn scaffold_and_repair_without_transcript_service_skip_backfill_and_still_finish
         fake.calls()
     );
 }
+
+// ---- 记忆 review ----
+
+/// 依次收 `n` 条回包(剥掉 `AsyncResult` 前的原样消息)。
+fn recv_n(rx: &mpsc::Receiver<Message>, n: usize) -> Vec<Message> {
+    (0..n)
+        .map(|_| rx.recv_timeout(TIMEOUT).expect("应有回包"))
+        .collect()
+}
+
+fn run(
+    ws: &mut WorkspaceState,
+    msg: Message,
+    project_id: i64,
+    services: &dozer_services::Services,
+    rt: &tokio::runtime::Runtime,
+) -> mpsc::Receiver<Message> {
+    let (emit, rx) = collect();
+    update(
+        ws,
+        msg,
+        project_id,
+        "demo",
+        std::path::Path::new("/tmp/demo"),
+        services,
+        rt.handle(),
+        emit,
+    );
+    rx
+}
+
+fn reviewable_detail(id: i64) -> dozer_model::MemoryDetail {
+    dozer_model::MemoryDetail {
+        id,
+        updated_ms: 5,
+        revision: Some(dozer_model::MemoryRevision {
+            kind: "project".into(),
+            description: "new".into(),
+            body: "new body".into(),
+            by: "claude".into(),
+            ms: 9,
+        }),
+        ..sample_memory_detail()
+    }
+}
+
+#[test]
+fn pending_filter_includes_entries_with_revisions() {
+    use dozer_model::ReviewState as S;
+    let entry = |state, has_revision| dozer_model::MemoryInfo {
+        review_state: state,
+        has_revision,
+        ..memory_info(1, "a")
+    };
+    assert_eq!(MemoryFilter::default(), MemoryFilter::Pending);
+    for (state, has_revision, pending, confirmed) in [
+        (S::Pending, false, true, false),
+        (S::Confirmed, false, false, true),
+        (S::Confirmed, true, true, true),
+        (S::Rule, false, false, true),
+        (S::Rejected, false, false, false),
+        (S::Obsolete, false, false, false),
+    ] {
+        let m = entry(state, has_revision);
+        assert_eq!(MemoryFilter::Pending.matches(&m), pending, "{state:?}");
+        assert_eq!(MemoryFilter::Confirmed.matches(&m), confirmed, "{state:?}");
+        assert!(MemoryFilter::All.matches(&m));
+    }
+    let mut ws = new_ws();
+    let rt = runtime();
+    run(
+        &mut ws,
+        Message::MemoryFilterSelect(MemoryFilter::All),
+        1,
+        &test_services(),
+        &rt,
+    );
+    assert_eq!(ws.memory_filter, MemoryFilter::All);
+}
+
+#[test]
+fn review_action_calls_service_then_refreshes_list_and_detail() {
+    use dozer_model::ReviewAction as A;
+    for (action, expected_ms) in [
+        (A::Confirm, 5),
+        (A::Reject, 5),
+        (A::MarkObsolete, 5),
+        (A::AcceptRevision, 9),
+        (A::DiscardRevision, 9),
+    ] {
+        let rt = runtime();
+        let fake = FakeMemory::default();
+        let services = fake.clone().into_services();
+        let mut ws = new_ws();
+        ws.memory_detail = Some(reviewable_detail(3));
+        let rx = run(&mut ws, Message::MemoryReview(3, action), 1, &services, &rt);
+        let reply = recv_n(&rx, 1).remove(0);
+        assert_eq!(
+            fake.calls(),
+            vec![format!("review_memory(1,3,{action:?},{expected_ms})")],
+            "版本取自用户看着的详情,发请求前不重读"
+        );
+        let rx = run(&mut ws, reply, 1, &services, &rt);
+        let followups = recv_n(&rx, 2);
+        assert!(
+            followups
+                .iter()
+                .any(|m| matches!(m.clone().result_payload(), Message::MemoriesLoaded(_)))
+        );
+        assert!(
+            followups
+                .iter()
+                .any(|m| matches!(m.clone().result_payload(), Message::MemoryDetailLoaded(_)))
+        );
+        assert!(ws.take_outbox().is_empty());
+    }
+}
+
+#[test]
+fn review_ignores_a_memory_that_is_not_on_screen() {
+    use dozer_model::ReviewAction as A;
+    let rt = runtime();
+    let fake = FakeMemory::default();
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    run(
+        &mut ws,
+        Message::MemoryReview(3, A::Confirm),
+        1,
+        &services,
+        &rt,
+    );
+    ws.memory_detail = Some(sample_memory_detail()); // id 1,无修订
+    run(
+        &mut ws,
+        Message::MemoryReview(3, A::Confirm),
+        1,
+        &services,
+        &rt,
+    );
+    run(
+        &mut ws,
+        Message::MemoryReview(1, A::AcceptRevision),
+        1,
+        &services,
+        &rt,
+    );
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
+}
+
+#[test]
+fn review_failure_keeps_detail_and_reports_to_outbox() {
+    let rt = runtime();
+    // 旧版 dozerd / 版本过期都是这一条路径:任何错误类别都要让用户看见。
+    let fake = FakeMemory::failing_review(ServiceErrorKind::Unavailable, "memory changed");
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    ws.memory_detail = Some(reviewable_detail(3));
+    let rx = run(
+        &mut ws,
+        Message::MemoryReview(3, dozer_model::ReviewAction::Confirm),
+        1,
+        &services,
+        &rt,
+    );
+    let reply = recv_n(&rx, 1).remove(0);
+    let rx = run(&mut ws, reply, 1, &services, &rt);
+    assert_eq!(ws.memory_detail.as_ref().unwrap().id, 3);
+    let toasts = ws.take_outbox();
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].level, NoticeLevel::Error);
+    assert!(stable(&toasts[0].text).contains("memory changed"));
+    recv_n(&rx, 2); // 列表与详情都重读
+    let calls = fake.calls();
+    assert!(calls.contains(&"list_memories(1)".to_string()), "{calls:?}");
+    assert!(calls.contains(&"get_memory(1,3)".to_string()), "{calls:?}");
+}
+
+#[test]
+fn stale_review_reply_after_project_switch_is_ignored() {
+    let rt = runtime();
+    let fake = FakeMemory::failing_review(ServiceErrorKind::Rejected, "boom");
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    ws.memory_detail = Some(reviewable_detail(3));
+    let rx = run(
+        &mut ws,
+        Message::MemoryReview(3, dozer_model::ReviewAction::Confirm),
+        1,
+        &services,
+        &rt,
+    );
+    let reply = recv_n(&rx, 1).remove(0);
+    run(&mut ws, reply, 2, &services, &rt);
+    assert!(ws.take_outbox().is_empty());
+    assert_eq!(fake.calls().len(), 1, "不应触发刷新: {:?}", fake.calls());
+}
+
+#[test]
+fn import_reports_counts_and_reloads() {
+    let rt = runtime();
+    let fake = FakeMemory::importing(Ok(dozer_model::MemoryImportSummary {
+        imported: 2,
+        updated: 1,
+        skipped: 4,
+    }));
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    let rx = run(&mut ws, Message::MemoryImport, 1, &services, &rt);
+    let reply = recv_n(&rx, 1).remove(0);
+    let rx = run(&mut ws, reply, 1, &services, &rt);
+    assert!(matches!(
+        recv_n(&rx, 1).remove(0).result_payload(),
+        Message::MemoriesLoaded(_)
+    ));
+    let toasts = ws.take_outbox();
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].level, NoticeLevel::Success);
+    assert_eq!(
+        crate::i18n::resolve_zh(&toasts[0].text),
+        "导入 2 条,更新 1 条,跳过 4 条"
+    );
+}
+
+#[test]
+fn import_failure_is_reported() {
+    let rt = runtime();
+    let fake = FakeMemory::importing(Err(ServiceError::new(
+        ServiceErrorKind::Rejected,
+        "unknown request",
+    )));
+    let services = fake.into_services();
+    let mut ws = new_ws();
+    let rx = run(&mut ws, Message::MemoryImport, 1, &services, &rt);
+    let reply = recv_n(&rx, 1).remove(0);
+    run(&mut ws, reply, 1, &services, &rt);
+    let toasts = ws.take_outbox();
+    assert_eq!(toasts[0].level, NoticeLevel::Error);
+    assert!(stable(&toasts[0].text).contains("unknown request"));
+}
+
+#[test]
+fn review_buttons_follow_the_entry_state() {
+    use dozer_model::{ReviewAction as A, ReviewState as S};
+    let pending = [A::Confirm, A::Reject, A::MarkObsolete];
+    assert_eq!(state_actions(S::Pending), pending.as_slice());
+    for state in [S::Confirmed, S::Rule] {
+        assert_eq!(state_actions(state), [A::MarkObsolete].as_slice());
+    }
+    for state in [S::Rejected, S::Obsolete] {
+        assert_eq!(state_actions(state), [A::Confirm].as_slice());
+    }
+}

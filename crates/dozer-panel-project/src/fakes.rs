@@ -7,7 +7,8 @@
 //! 用到。
 
 use dozer_model::{
-    AgentKind, MemoryDetail, MemoryInfo, ProjectInfo, SessionEvent, SessionInfo, SummaryBatchInfo,
+    AgentKind, MemoryDetail, MemoryImportSummary, MemoryInfo, ProjectInfo, ReviewAction,
+    SessionEvent, SessionInfo, SummaryBatchInfo,
 };
 use dozer_services::{
     BoxFuture, MemoryService, ProjectService, ServiceError, ServiceErrorKind, Services,
@@ -66,6 +67,8 @@ struct MemoryState {
     list: Result<Vec<MemoryInfo>, ServiceError>,
     get_error: Option<ServiceError>,
     write_error: Option<ServiceError>,
+    review_error: Option<ServiceError>,
+    import: Result<MemoryImportSummary, ServiceError>,
     calls: Vec<String>,
 }
 
@@ -101,9 +104,21 @@ impl FakeMemory {
                 list,
                 get_error,
                 write_error,
+                review_error: None,
+                import: Ok(Default::default()),
                 calls: vec![],
             })),
         }
+    }
+    pub(crate) fn failing_review(kind: ServiceErrorKind, message: &str) -> Self {
+        let fake = Self::default();
+        fake.state.lock().unwrap().review_error = Some(ServiceError::new(kind, message));
+        fake
+    }
+    pub(crate) fn importing(result: Result<MemoryImportSummary, ServiceError>) -> Self {
+        let fake = Self::default();
+        fake.state.lock().unwrap().import = result;
+        fake
     }
     pub(crate) fn calls(&self) -> Vec<String> {
         self.state.lock().unwrap().calls.clone()
@@ -154,6 +169,32 @@ impl MemoryService for FakeMemory {
             Some(e) => Err(e.clone()),
             None => Ok(memory_detail(900, &title)),
         };
+        Box::pin(async move { r })
+    }
+    fn review_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        action: ReviewAction,
+        expected_ms: u64,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls.push(format!(
+            "review_memory({project_id},{id},{action:?},{expected_ms})"
+        ));
+        let r = match &s.review_error {
+            Some(e) => Err(e.clone()),
+            None => Ok(memory_detail(id, "t")),
+        };
+        Box::pin(async move { r })
+    }
+    fn import_agent_memories(
+        &self,
+        project_id: i64,
+    ) -> BoxFuture<'_, Result<MemoryImportSummary, ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls.push(format!("import_agent_memories({project_id})"));
+        let r = s.import.clone();
         Box::pin(async move { r })
     }
     fn delete_memory(

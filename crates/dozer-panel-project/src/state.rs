@@ -5,7 +5,7 @@
 //! [`RequestTrackers`],名字/描述编辑框的 `widget::Id` 改由 [`crate::adapter::TextInputTarget`]
 //! 上报给产品。
 
-use dozer_model::LocalizedText;
+use dozer_model::{LocalizedText, ReviewAction, ReviewState};
 use dozer_panel_host::{Notice, NoticeOutbox, RequestTrackers};
 use iced_widget::core::Rectangle;
 use iced_widget::core::widget::operation::Focusable;
@@ -98,6 +98,42 @@ pub struct MemoryDraft {
     pub body: String,
 }
 
+/// 共享记忆列表的页签。默认停在待审,因为那是需要人处理的部分。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MemoryFilter {
+    #[default]
+    Pending,
+    /// 含 `Rule`。
+    Confirmed,
+    All,
+}
+
+impl MemoryFilter {
+    pub(crate) fn matches(self, m: &dozer_model::MemoryInfo) -> bool {
+        match self {
+            // 已确认条目上的待审修订同样等人处理。
+            Self::Pending => m.review_state == ReviewState::Pending || m.has_revision,
+            Self::Confirmed => {
+                matches!(m.review_state, ReviewState::Confirmed | ReviewState::Rule)
+            }
+            Self::All => true,
+        }
+    }
+}
+
+/// 某状态下详情页给出的状态裁示(修订的采用/丢弃另算)。
+pub(crate) fn state_actions(state: ReviewState) -> &'static [ReviewAction] {
+    match state {
+        ReviewState::Pending => &[
+            ReviewAction::Confirm,
+            ReviewAction::Reject,
+            ReviewAction::MarkObsolete,
+        ],
+        ReviewState::Confirmed | ReviewState::Rule => &[ReviewAction::MarkObsolete],
+        ReviewState::Rejected | ReviewState::Obsolete => &[ReviewAction::Confirm],
+    }
+}
+
 /// 挂在每个 Workspace 上的项目信息面板状态。
 #[derive(Default)]
 pub struct WorkspaceState {
@@ -134,6 +170,8 @@ pub struct WorkspaceState {
     pub selected_link: Option<PathBuf>,
     /// 共享记忆列表(不含正文),`RequestMemoriesRefresh` 拉取后写入。
     pub memories: Vec<dozer_model::MemoryInfo>,
+    /// 共享记忆列表当前页签。
+    pub memory_filter: MemoryFilter,
     /// 待发提示;产品每条消息后统一排空成自己的 Toast。
     pub outbox: NoticeOutbox,
     /// 新建记忆的表单草稿(`None` = 表单未打开)。
@@ -488,6 +526,14 @@ pub enum Message {
     MemoryDeleteRequest(i64),
     MemoryDeleteCancel,
     MemoryDeleteConfirm,
+    /// 切换记忆列表页签。
+    MemoryFilterSelect(MemoryFilter),
+    /// 对详情页正在展示的记忆做裁示。
+    MemoryReview(i64, ReviewAction),
+    MemoryReviewed(Result<dozer_model::MemoryDetail, String>),
+    /// 把 agent 已有的记忆文件导入共享记忆。
+    MemoryImport,
+    MemoryImported(Result<dozer_model::MemoryImportSummary, String>),
 }
 
 /// 把一次 `get_memory` 的结果变成要回给 `update` 的消息:成功 → `MemoryDetailLoaded`,

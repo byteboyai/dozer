@@ -13,7 +13,7 @@ where
     Text::new(content).wrapping(Wrapping::WordOrGlyph)
 }
 use byteui::interaction::icons;
-use dozer_model::ProjectInfo;
+use dozer_model::{MemorySource, ProjectInfo, ReviewAction, ReviewState};
 use iced_widget::core::{Border, Element, Length};
 use iced_widget::{MouseArea, button, column, container, row};
 use std::path::PathBuf;
@@ -56,16 +56,14 @@ pub fn view<'a, M: 'a>(
             .into();
     };
 
-    let mut content = column![]
-        .spacing(12)
-        .padding(8)
-        .width(Length::Fill)
-        .height(Length::Fill);
+    let mut content = column![].spacing(12).padding(8).width(Length::Fill);
 
-    content = content.push(display.panel_head(
+    // 面板头固定,下面的内容整体纵向滚动(记忆正文/修订可能很长)。
+    let head = container(display.panel_head(
         icons::IconKind::Briefcase,
         t("panel.title", "Project", display.locale()),
-    ));
+    ))
+    .padding(iced_widget::core::Padding::new(8.0).bottom(0.0));
 
     let editing = ws_state.name_edit_focused();
     let name_widget: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> =
@@ -320,8 +318,11 @@ pub fn view<'a, M: 'a>(
             ),
             None => memory_section(
                 locale,
-                &ws_state.memories,
-                ws_state.memory_create_draft.as_ref(),
+                MemoryList {
+                    memories: &ws_state.memories,
+                    filter: ws_state.memory_filter,
+                    draft: ws_state.memory_create_draft.as_ref(),
+                },
                 hover.memory_add,
                 now_ms(),
             ),
@@ -337,7 +338,19 @@ pub fn view<'a, M: 'a>(
         );
     }
 
-    let body = column![content, project_footer_bar(locale).map(|m| display.wrap(m))].spacing(0);
+    let scroll = iced_widget::Scrollable::new(content)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .direction(iced_widget::scrollable::Direction::Vertical(
+            byteui::interaction::scrollbar::scrollbar(),
+        ))
+        .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
+    let body = column![
+        head,
+        scroll,
+        project_footer_bar(locale).map(|m| display.wrap(m))
+    ]
+    .spacing(0);
 
     let base =
         container(body)
@@ -893,11 +906,15 @@ fn now_ms() -> u64 {
 /// 列表。列表行点击进详情(`Message::MemoryDetailOpen`)。
 fn memory_section<'a>(
     locale: &'a str,
-    memories: &'a [dozer_model::MemoryInfo],
-    draft: Option<&'a MemoryDraft>,
+    list: MemoryList<'a>,
     hover_t: f32,
     now_ms: u64,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let MemoryList {
+        memories,
+        filter,
+        draft,
+    } = list;
     let mut col = column![].spacing(6).width(Length::Fill);
     col = col.push(
         row![
@@ -910,6 +927,15 @@ fn memory_section<'a>(
                 .size(byteui::theme::font::label())
                 .color(byteui::theme::color::current().cream),
             iced_widget::space::horizontal(),
+            button(
+                text(t("memory.import", "Import existing", locale))
+                    .size(byteui::theme::font::caption()),
+            )
+            .on_press(Message::MemoryImport)
+            .padding([2, 8])
+            .style(byteui::feedback::dialog::action_button_style(
+                byteui::theme::color::current().dim,
+            )),
             icons::icon_button_entry(
                 icons::IconKind::Plus,
                 byteui::theme::icon_size::row(),
@@ -987,7 +1013,53 @@ fn memory_section<'a>(
         );
     }
 
-    for m in memories {
+    let mut filters = row![].spacing(4);
+    for (value, key, fallback) in [
+        (
+            MemoryFilter::Pending,
+            "memory.filter.pending",
+            "Pending ({count})",
+        ),
+        (
+            MemoryFilter::Confirmed,
+            "memory.filter.confirmed",
+            "Confirmed ({count})",
+        ),
+        (MemoryFilter::All, "memory.filter.all", "All ({count})"),
+    ] {
+        let count = memories.iter().filter(|m| value.matches(m)).count();
+        filters = filters.push(filter_tab(
+            t_args(key, fallback, locale, &[("count", &count.to_string())]),
+            value == filter,
+            Message::MemoryFilterSelect(value),
+        ));
+    }
+    col = col.push(filters.wrap());
+
+    if !memories.iter().any(|m| filter.matches(m)) {
+        col = col.push(
+            text(t("memory.empty", "Nothing here", locale))
+                .size(byteui::theme::font::caption())
+                .color(byteui::theme::color::current().dim),
+        );
+    }
+
+    for m in memories.iter().filter(|m| filter.matches(m)) {
+        let mut status = vec![
+            state_label(m.review_state, locale),
+            source_label(m.source, locale),
+        ];
+        if m.update_count > 0 {
+            status.push(t_args(
+                "memory.update_count",
+                "updated {n}×",
+                locale,
+                &[("n", &m.update_count.to_string())],
+            ));
+        }
+        if m.has_revision {
+            status.push(t("memory.has_revision", "has a proposed revision", locale));
+        }
         let updated_line = t_args(
             "memory.updated_by",
             "Last updated by {author} at {time}",
@@ -1016,6 +1088,9 @@ fn memory_section<'a>(
                         .size(byteui::theme::font::caption())
                         .color(byteui::theme::color::current().dim)
                         .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
+                    text(status.join(" · "))
+                        .size(byteui::theme::font::caption_sm())
+                        .color(byteui::theme::color::current().dim),
                     text(updated_line)
                         .size(byteui::theme::font::caption_sm())
                         .color(byteui::theme::color::current().dim),
@@ -1034,8 +1109,86 @@ fn memory_section<'a>(
     col.into()
 }
 
-/// 共享记忆详情面板:返回/编辑/删除 + 可选编辑表单/删除二次确认 +
-/// 历史时间线。
+/// 记忆列表区要画的数据。
+struct MemoryList<'a> {
+    memories: &'a [dozer_model::MemoryInfo],
+    filter: MemoryFilter,
+    draft: Option<&'a MemoryDraft>,
+}
+
+/// 一个列表页签,外观同面板页签(选中 = 卡片底 + 描边)。
+fn filter_tab<'a>(
+    label: String,
+    active: bool,
+    on_press: Message,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    button(text(label).size(byteui::theme::font::caption()))
+        .on_press(on_press)
+        .padding([2, 8])
+        .style(move |theme: &iced_widget::Theme, status| {
+            let hover = match status {
+                button::Status::Hovered | button::Status::Pressed => 1.0,
+                _ => 0.0,
+            };
+            let tab = byteui::interaction::panel_tabs::tab_container_style(active, hover)(theme);
+            button::Style {
+                background: tab.background,
+                border: tab.border,
+                text_color: byteui::interaction::panel_tabs::title_color(active, hover),
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+fn state_label(state: ReviewState, locale: &str) -> String {
+    let (key, fallback) = match state {
+        ReviewState::Pending => ("memory.state.pending", "Pending"),
+        ReviewState::Confirmed => ("memory.state.confirmed", "Confirmed"),
+        ReviewState::Rule => ("memory.state.rule", "Rule"),
+        ReviewState::Rejected => ("memory.state.rejected", "Rejected"),
+        ReviewState::Obsolete => ("memory.state.obsolete", "Obsolete"),
+    };
+    t(key, fallback, locale)
+}
+
+fn source_label(source: MemorySource, locale: &str) -> String {
+    let (key, fallback) = match source {
+        MemorySource::Agent => ("memory.source.agent", "Written by agent"),
+        MemorySource::Mirror => ("memory.source.mirror", "Synced from agent files"),
+        MemorySource::User => ("memory.source.user", "Written by you"),
+    };
+    t(key, fallback, locale)
+}
+
+fn review_label(action: ReviewAction, locale: &str) -> String {
+    let (key, fallback) = match action {
+        ReviewAction::Confirm => ("memory.review.confirm", "Confirm"),
+        ReviewAction::Reject => ("memory.review.reject", "Reject"),
+        ReviewAction::MarkObsolete => ("memory.review.obsolete", "Mark obsolete"),
+        ReviewAction::AcceptRevision => ("memory.review.accept", "Accept revision"),
+        ReviewAction::DiscardRevision => ("memory.review.discard", "Discard revision"),
+    };
+    t(key, fallback, locale)
+}
+
+/// 一版记忆内容(分类/摘要 + 正文)。
+fn memory_content<'a>(
+    kind: &str,
+    description: &str,
+    body: &str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    column![
+        text(format!("[{kind}] {description}")).color(byteui::theme::color::current().dim),
+        text(body.to_string()).color(byteui::theme::color::current().body),
+    ]
+    .spacing(8)
+    .width(Length::Fill)
+    .into()
+}
+
+/// 共享记忆详情面板:返回/编辑/删除 + 裁示按钮 + 可选编辑表单/删除二次
+/// 确认 + 现文与待审修订上下并排 + 历史时间线。
 fn memory_detail_view<'a>(
     locale: &'a str,
     detail: &'a dozer_model::MemoryDetail,
@@ -1061,20 +1214,33 @@ fn memory_detail_view<'a>(
 
     if delete_pending {
         col = col.push(
-            row![
+            text(t(
+                "memory.delete.confirm_text",
+                "Delete this memory? Its history will be kept.",
+                locale,
+            ))
+            .color(byteui::theme::color::current().body),
+        );
+        // 同步来的记忆删不掉:下次同步又会建出来。
+        if detail.source == MemorySource::Mirror {
+            col = col.push(
                 text(t(
-                    "memory.delete.confirm_text",
-                    "Delete this memory? Its history will be kept.",
+                    "memory.delete.mirror_hint",
+                    "It is synced from an agent memory file and will come back on the next \
+                     sync; use Reject or Mark obsolete instead.",
                     locale,
                 ))
                 .color(byteui::theme::color::current().body),
+            );
+        }
+        col = col.push(
+            row![
                 button(text(t("memory.delete.confirm", "Confirm delete", locale)))
                     .on_press(Message::MemoryDeleteConfirm),
                 button(text(t("memory.cancel", "Cancel", locale)))
                     .on_press(Message::MemoryDeleteCancel),
             ]
-            .spacing(8)
-            .align_y(iced_widget::core::Alignment::Center),
+            .spacing(8),
         );
     }
 
@@ -1134,10 +1300,62 @@ fn memory_detail_view<'a>(
     } else {
         col = col.push(text(detail.title.clone()).size(byteui::theme::font::title()));
         col = col.push(
-            text(format!("[{}] {}", detail.kind, detail.description))
-                .color(byteui::theme::color::current().dim),
+            text(format!(
+                "{} · {}",
+                state_label(detail.review_state, locale),
+                source_label(detail.source, locale)
+            ))
+            .size(byteui::theme::font::caption())
+            .color(byteui::theme::color::current().dim),
         );
-        col = col.push(text(detail.body.clone()).color(byteui::theme::color::current().body));
+
+        let revision_actions: &[ReviewAction] = if detail.revision.is_some() {
+            &[ReviewAction::AcceptRevision, ReviewAction::DiscardRevision]
+        } else {
+            &[]
+        };
+        let mut actions = row![].spacing(8);
+        for &action in revision_actions
+            .iter()
+            .chain(state_actions(detail.review_state))
+        {
+            actions = actions.push(
+                button(text(review_label(action, locale)))
+                    .on_press(Message::MemoryReview(detail.id, action)),
+            );
+        }
+        col = col.push(actions.wrap());
+
+        if detail.revision.is_some() {
+            col = col.push(
+                text(t("memory.revision.current", "Current version", locale))
+                    .color(byteui::theme::color::current().cream),
+            );
+        }
+        col = col.push(memory_content(
+            &detail.kind,
+            &detail.description,
+            &detail.body,
+        ));
+        if let Some(revision) = &detail.revision {
+            col = col.push(
+                text(t_args(
+                    "memory.revision.proposed",
+                    "Proposed revision by {author} at {time}",
+                    locale,
+                    &[
+                        ("author", &revision.by),
+                        ("time", &relative_time_text(locale, revision.ms, now_ms)),
+                    ],
+                ))
+                .color(byteui::theme::color::current().cream),
+            );
+            col = col.push(memory_content(
+                &revision.kind,
+                &revision.description,
+                &revision.body,
+            ));
+        }
     }
 
     col = col.push(
