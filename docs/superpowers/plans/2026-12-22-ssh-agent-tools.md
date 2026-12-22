@@ -79,6 +79,7 @@
 
 **Files:**
 - Create: `crates/dozer-app/src/extensions/ssh/agent.rs`(在 `ssh.rs` 里 `mod agent;` 登记)
+- Modify: `crates/dozer-app/Cargo.toml`(加 `dozer-panel-ssh = { path = "../dozer-panel-ssh" }`——`cap_output` 要用它的 `OUTPUT_CAP_BYTES`/`OUTPUT_HEAD_BYTES` 常量,依赖在本任务加,不要等到 Task 5)
 - Test: 同文件内联
 
 **Interfaces:**
@@ -115,7 +116,7 @@
 ### Task 5: 接入框架 + `ssh_list_hosts`
 
 **Files:**
-- Modify: `crates/dozer-mcp/Cargo.toml`(依赖 `dozer-panel-ssh`)、`crates/dozer-mcp/src/registry.rs`(`DECLS` 加 `ssh` 组,此任务只加 `LIST_HOSTS`)、`crates/dozer-mcp/src/features.rs`(`McpFeatures.ssh` 与 `all()`、`tool_names` 的 `groups`)、`crates/dozer-mcp/src/profile.rs` 若有按组裁剪的地方、`crates/dozer-mcp/tests/fixtures/tools_list_golden.json`(只追加)、`crates/dozer-app/Cargo.toml`(依赖 `dozer-panel-ssh`)、`crates/dozer-app/src/capability_gui.rs`(`HANDLED`、`Plan::Ssh`、分发)
+- Modify: `crates/dozer-mcp/Cargo.toml`(依赖 `dozer-panel-ssh`)、`crates/dozer-mcp/src/registry.rs`(`DECLS` 加 `ssh` 组,此任务只加 `LIST_HOSTS`)、`crates/dozer-mcp/src/features.rs`(`McpFeatures.ssh` 与 `all()`、`tool_names` 的 `groups`)、`crates/dozer-mcp/src/profile.rs` 若有按组裁剪的地方、`crates/dozer-mcp/tests/fixtures/tools_list_golden.json`(只追加)、`crates/dozer-app/src/capability_gui.rs`(`HANDLED`、`Plan::Ssh`、分发)
 - Create: `crates/dozer-mcp/src/ssh_tools.rs`(模块在 `lib.rs` 登记,范本 `git_log_tools.rs`)
 - Test: `ssh_tools.rs`、`capability_gui.rs` 内联测试;`crates/dozer-mcp/tests/features_gating.rs`
 
@@ -152,7 +153,7 @@
 
 **Interfaces:**
 - Consumes: 审批计划的 `Gate`/`Decision`/`ApprovalAsk`/`ApprovalSummary`/`RememberOffer`/`GateContext`;Task 2 的 `Message::AgentAutoApprove`;Task 3、4。
-- Produces: `fn decide(ctx: &GateContext<'_>) -> Decision`(`ssh_*` 共用,在 `agent.rs`):项目未载入 → `Fail(ProjectUnavailable, …)`;`host` 解析失败 → `Fail(InvalidParams, HostLookupError::message())`;主机 `agent_auto_approve` → `Auto`;否则 `Ask`,`ApprovalSummary`:标题「在 {主机名} 上执行命令」、字段 主机/`用户@地址:端口`/发起 agent、`detail = Some(命令全文)`,`remember = Some(RememberOffer { label: "批准并对这台主机不再询问", on_remember: Message::Ssh(ssh::Message::AgentAutoApprove(host.id)) })`;`GATES` 增加 `Gate { capability: "ssh_exec", decide }`;**执行绑定审批时展示的主机**:`decide` 解析出主机后,执行必须用同一份主机信息(按 `host.id` 重新取并核对 `host/port/username` 与展示时一致,不一致则失败并提示「主机配置在等待审批期间被修改」),不得按 `host` 参数的 `name` 重新查找;批准后、执行前先 `query_capability` 核对请求仍是 `Running`(见 Global Constraints);「批准并不再询问」生效后,队列里同一主机的其他待审请求要立刻按新设置重新判定(`Auto` 的直接放行),否则用户会被同一台主机再问一遍;`struct HostLimiter`(同主机在途数 ≤ `PER_HOST_INFLIGHT`,超出排队;纯结构,可单测);批准后的执行:`keyring_password` → `ssh_exec_once` → `CapabilityResult::ok(ExecOutcome)`,SSH 错误经 `host_key_message` 等映射成带前缀的失败消息。
+- Produces: `fn decide(ctx: &GateContext<'_>) -> Decision`(`ssh_*` 共用,在 `agent.rs`):项目未载入 → `Fail(ProjectUnavailable, …)`;`host` 解析失败 → `Fail(InvalidParams, HostLookupError::message())`;主机 `agent_auto_approve` → `Auto`;否则 `Ask`,`ApprovalSummary`:标题「在 {主机名} 上执行命令」、字段 主机/`用户@地址:端口`/发起 agent、`detail = Some(命令全文)`,`remember = Some(RememberOffer { label: "批准并对这台主机不再询问", on_remember: Message::Ssh(ssh::Message::AgentAutoApprove { project_id: ctx.request.project_id, host_id: host.id.clone() }) })`;`GATES` 增加 `Gate { capability: "ssh_exec", decide }`;**执行绑定审批时展示的主机**:`decide` 解析出主机后,执行必须用同一份主机信息(按 `host.id` 重新取并核对 `host/port/username` 与展示时一致,不一致则失败并提示「主机配置在等待审批期间被修改」),不得按 `host` 参数的 `name` 重新查找;批准后、执行前先 `query_capability` 核对请求仍是 `Running`(见 Global Constraints);「批准并不再询问」生效后,队列里同一主机的其他待审请求要立刻按新设置重新判定(`Auto` 的直接放行),否则用户会被同一台主机再问一遍;`struct HostLimiter`(同主机在途数 ≤ `PER_HOST_INFLIGHT`,超出排队;纯结构,可单测);批准后的执行:`keyring_password` → `ssh_exec_once` → `CapabilityResult::ok(ExecOutcome)`,SSH 错误经 `host_key_message` 等映射成带前缀的失败消息。
 
 - [ ] **Step 1: 写失败的测试**:`decide_asks_by_default`;`decide_auto_when_the_host_is_flagged`;`decide_fails_with_candidates_for_an_ambiguous_host`;`decide_fails_when_the_project_is_not_loaded`;`ask_summary_shows_the_whole_command_and_the_host`;`ask_offers_remember_that_targets_this_host`;`host_limiter_allows_three_then_queues`;`host_limiter_releases_on_drop`;`ssh_errors_map_to_prefixed_messages`;`auto_approved_calls_use_a_keyed_toast_without_the_command_text`(对生成 Toast 文案的纯函数断言文案里不含命令)。审批计划留下的门禁一致性测试(`every_needs_approval_gui_capability_has_a_gate`)此时应自然通过。
 - [ ] **Step 2: 运行确认失败**:`cargo test -p dozer-app extensions::ssh::agent` → 缺符号。
