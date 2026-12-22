@@ -134,6 +134,7 @@ pub fn to_capability_request(request: &BrowserRequestV2, project_id: i64) -> Cap
         deadline_ms: request.deadline_ms,
         concurrency: CapabilityConcurrency::SerialPerProject,
         mutating: !is_read_only(&request.action),
+        actor: None,
     }
 }
 
@@ -241,7 +242,11 @@ fn class_parts(
                 other => other.to_owned(),
             },
         ),
-        CapabilityErrorClass::Internal => (
+        // Approval outcomes: the request was never executed, so it is a plain
+        // failure carrying the approval message.
+        CapabilityErrorClass::Internal
+        | CapabilityErrorClass::Denied
+        | CapabilityErrorClass::ApprovalTimeout => (
             OperationStateV2::Failed,
             ErrorClassV2::Internal,
             message.to_owned(),

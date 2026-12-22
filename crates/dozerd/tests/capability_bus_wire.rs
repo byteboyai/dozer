@@ -96,6 +96,7 @@ fn request(id: &str, project_id: i64, deadline_ms: u64) -> CapabilityRequest {
         deadline_ms,
         concurrency: CapabilityConcurrency::SerialPerProject,
         mutating: false,
+        actor: None,
     }
 }
 
@@ -279,6 +280,7 @@ fn preview_request(command: &PreviewCommand) -> CapabilityRequest {
         deadline_ms: now_ms() + 10_000,
         concurrency: CapabilityConcurrency::Parallel,
         mutating: false,
+        actor: None,
     }
 }
 

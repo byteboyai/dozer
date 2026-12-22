@@ -277,6 +277,7 @@ mod tests {
             deadline_ms: 10_000,
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
+            actor: None,
         }
     }
 
@@ -393,6 +394,7 @@ mod tests {
             deadline_ms: 10_000,
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
+            actor: None,
         };
         assert_eq!(plan(&request, true), Plan::GitLogSelection);
         match plan(&request, false) {

@@ -91,6 +91,7 @@ pub fn git_log_selection<'a>(server: &'a DozerMcpServer) -> ToolFuture<'a> {
             deadline_ms: now + dozer_git_log::SELECTION_TIMEOUT_MS,
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
+            actor: None,
         };
         let result = server
             .client()

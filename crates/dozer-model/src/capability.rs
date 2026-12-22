@@ -38,6 +38,10 @@ pub struct CapabilityRequest {
     /// already dispatched when the provider vanished is
     /// `unknown_after_dispatch`, never replayed.
     pub mutating: bool,
+    /// Who issued the request (an agent identity), when known. Absent on the
+    /// wire when `None`, so older peers keep parsing and emitting the old shape.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<String>,
 }
 
 /// Failure categories a capability result can carry.
@@ -53,6 +57,10 @@ pub enum CapabilityErrorClass {
     Cancelled,
     InvalidParams,
     Internal,
+    /// The user refused the request (approval flow); nothing was executed.
+    Denied,
+    /// No approval decision arrived in time; nothing was executed.
+    ApprovalTimeout,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -130,6 +138,7 @@ mod tests {
             deadline_ms: 1_700_000_000_000,
             concurrency: CapabilityConcurrency::SerialPerProject,
             mutating: false,
+            actor: None,
         };
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(value["concurrency"], "serial_per_project");
@@ -165,5 +174,52 @@ mod tests {
         assert_eq!(encoded["status"], "ok");
         assert_eq!(encoded["value"], value);
         assert!(encoded["error"].is_null());
+    }
+
+    #[test]
+    fn error_class_new_variants_use_snake_case() {
+        for (class, text) in [
+            (CapabilityErrorClass::Denied, "\"denied\""),
+            (
+                CapabilityErrorClass::ApprovalTimeout,
+                "\"approval_timeout\"",
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&class).unwrap(), text);
+            let back: CapabilityErrorClass = serde_json::from_str(text).unwrap();
+            assert_eq!(back, class);
+        }
+    }
+
+    #[test]
+    fn request_without_actor_still_deserializes() {
+        let old = json!({
+            "request_id": "r1", "project_id": 7, "capability": "x",
+            "args": {}, "deadline_ms": 1, "concurrency": "parallel", "mutating": false
+        });
+        let request: CapabilityRequest = serde_json::from_value(old).unwrap();
+        assert_eq!(request.actor, None);
+    }
+
+    #[test]
+    fn request_with_no_actor_does_not_emit_the_field() {
+        let mut request = CapabilityRequest {
+            request_id: "r1".into(),
+            project_id: 7,
+            capability: "x".into(),
+            args: json!({}),
+            deadline_ms: 1,
+            concurrency: CapabilityConcurrency::Parallel,
+            mutating: false,
+            actor: None,
+        };
+        assert!(
+            serde_json::to_value(&request)
+                .unwrap()
+                .get("actor")
+                .is_none()
+        );
+        request.actor = Some("agent-1".into());
+        assert_eq!(serde_json::to_value(&request).unwrap()["actor"], "agent-1");
     }
 }

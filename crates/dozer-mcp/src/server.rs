@@ -1973,6 +1973,7 @@ impl DozerMcpServer {
                 .saturating_add(dozer_core::protocol::PREVIEW_COMMAND_TIMEOUT_MS),
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
+            actor: None,
         };
         let result = self
             .client
@@ -2004,7 +2005,10 @@ impl DozerMcpServer {
                         "status": "timeout",
                         "request_id": command.request_id,
                     }),
-                    CapabilityErrorClass::InvalidParams | CapabilityErrorClass::Internal => {
+                    CapabilityErrorClass::InvalidParams
+                    | CapabilityErrorClass::Internal
+                    | CapabilityErrorClass::Denied
+                    | CapabilityErrorClass::ApprovalTimeout => {
                         return Err(McpError::internal_error(message, None));
                     }
                 }

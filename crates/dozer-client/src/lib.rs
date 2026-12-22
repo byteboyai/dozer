@@ -2038,6 +2038,7 @@ mod operation_timeout_tests {
             deadline_ms,
             concurrency: dozer_core::protocol::CapabilityConcurrency::SerialPerProject,
             mutating: false,
+            actor: None,
         }
     }
 

@@ -716,6 +716,7 @@ fn capability_request() -> CapabilityRequest {
         deadline_ms: 1_700_000_000_000,
         concurrency: CapabilityConcurrency::Parallel,
         mutating: false,
+        actor: None,
     }
 }
 

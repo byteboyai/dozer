@@ -573,6 +573,7 @@ mod tests {
             deadline_ms,
             concurrency: CapabilityConcurrency::SerialPerProject,
             mutating: false,
+            actor: None,
         }
     }
 

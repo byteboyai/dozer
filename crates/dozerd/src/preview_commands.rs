@@ -28,6 +28,7 @@ pub fn to_request(command: &PreviewCommand) -> CapabilityRequest {
         deadline_ms: dozer_core::browser_use::now_ms().saturating_add(PREVIEW_COMMAND_TIMEOUT_MS),
         concurrency: CapabilityConcurrency::Parallel,
         mutating: matches!(command.action, PreviewCommandAction::Replace { .. }),
+        actor: None,
     }
 }
 
@@ -122,10 +123,12 @@ fn outcome_from_result(request_id: &str, result: CapabilityResult) -> PreviewCom
             };
             match class {
                 // 入队被拒(队列满 / 参数非法):与旧行为的内部错误一致。
-                Class::InvalidParams | Class::Internal => PreviewCommandOutcome::InternalError {
-                    request_id,
-                    detail: message,
-                },
+                Class::InvalidParams | Class::Internal | Class::Denied | Class::ApprovalTimeout => {
+                    PreviewCommandOutcome::InternalError {
+                        request_id,
+                        detail: message,
+                    }
+                }
                 Class::ProviderUnavailable
                 | Class::ProjectUnavailable
                 | Class::Timeout
