@@ -3,6 +3,7 @@ pub mod browser_capability;
 pub mod bundle;
 pub mod guidance;
 pub mod log;
+pub mod managed_block;
 pub mod paths;
 pub mod protocol;
 /// 互斥锁毒化恢复。依赖 `log_warn!`,故只在 `logging` feature 下提供

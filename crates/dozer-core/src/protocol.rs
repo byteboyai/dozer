@@ -11,10 +11,10 @@ pub use dozer_model::{
     MemoryImportSummary, MemoryInfo, MemoryRevision, MemorySource, MemoryWrite, MutationOutcome,
     PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
     PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
-    PreviewTabularContext, ProjectInfo, ReviewAction, ReviewState, RuntimeCapabilities,
-    SessionInfo, SessionSummaryPayload, StreamMode, SummaryBatchInfo, SummaryErrorKind,
-    SummaryJobInfo, SummaryJobStatus, SummaryProviderInfo, SummaryStatus, SummaryTrigger,
-    TaskExecutionInfo, TaskExecutionStatus, TerminalEvent, TerminalState, TodoInfo,
+    PreviewTabularContext, ProjectInfo, ReviewAction, ReviewState, RuleFileChange,
+    RuntimeCapabilities, SessionInfo, SessionSummaryPayload, StreamMode, SummaryBatchInfo,
+    SummaryErrorKind, SummaryJobInfo, SummaryJobStatus, SummaryProviderInfo, SummaryStatus,
+    SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus, TerminalEvent, TerminalState, TodoInfo,
     TodoStoredStatus, ToolCallInfo, TurnRecord, UsagePayload,
 };
 

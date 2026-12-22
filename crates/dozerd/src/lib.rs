@@ -24,6 +24,7 @@ pub mod preview_commands;
 pub mod preview_context;
 pub mod process_lock;
 pub mod process_runner;
+pub mod project_rules;
 pub mod projects;
 pub mod registry;
 pub mod release;

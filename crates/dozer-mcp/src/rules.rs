@@ -8,6 +8,8 @@
 
 use std::path::{Path, PathBuf};
 
+use dozer_core::managed_block;
+
 use crate::instructions::{MEMORY_PLAYBOOK, TODO_PLAYBOOK};
 
 /// 受管块 `(标记名, 正文)`,按安装顺序;卸载按逆序,才能逐字还原原文。
@@ -24,70 +26,16 @@ fn end_marker(product: &str, block: &str) -> String {
     format!("<!-- {product}:{block}:end -->")
 }
 
-/// 一个完整的受管块(含首尾标记,以换行结尾)。
-pub fn managed_block(product: &str, block: &str, body: &str) -> String {
-    format!(
-        "{}\n{body}{}\n",
-        begin_marker(product, block),
-        end_marker(product, block)
-    )
-}
-
-/// 标记的位置:`Ok(None)` = 没有受管块;`Ok(Some((开始, 结束)))` = 整块字节区间
-/// (含结尾标记与其后的一个换行);`Err` = 标记残缺或次序不对,调用方不得改写。
-fn find_block(text: &str, product: &str, block: &str) -> Result<Option<(usize, usize)>, String> {
-    let (begin, end) = (begin_marker(product, block), end_marker(product, block));
-    match (text.find(&begin), text.find(&end)) {
-        (None, None) => Ok(None),
-        (Some(b), Some(e)) if b < e => {
-            let mut stop = e + end.len();
-            if text[stop..].starts_with('\n') {
-                stop += 1;
-            }
-            Ok(Some((b, stop)))
-        }
-        _ => Err("规则文件里的 Dozer 标记不成对,拒绝改写".into()),
-    }
-}
-
 /// 写入或更新受管块:已有则原地替换,没有则追加在文件末尾(与原文隔一个空行)。
 pub fn upsert(text: &str, product: &str, block: &str, body: &str) -> Result<String, String> {
-    let found = find_block(text, product, block)?;
-    let block = managed_block(product, block, body);
-    Ok(match found {
-        Some((b, e)) => format!("{}{}{}", &text[..b], block, &text[e..]),
-        None if text.trim().is_empty() => block,
-        None => {
-            let sep = if text.ends_with("\n\n") {
-                ""
-            } else if text.ends_with('\n') {
-                "\n"
-            } else {
-                "\n\n"
-            };
-            format!("{text}{sep}{block}")
-        }
-    })
+    let (begin, end) = (begin_marker(product, block), end_marker(product, block));
+    managed_block::upsert(text, &begin, &end, body)
 }
 
 /// 移除受管块以及它前面为它加的那个空行;没有受管块则原样返回。
 pub fn remove(text: &str, product: &str, block: &str) -> Result<String, String> {
-    Ok(match find_block(text, product, block)? {
-        Some((b, e)) => {
-            let head = &text[..b];
-            let head = head.strip_suffix("\n\n").map_or(head, |h| {
-                // 保留原文自己的结尾换行,只拿掉我们加的那个空行。
-                &text[..h.len() + 1]
-            });
-            let mut tail = &text[e..];
-            // 块在文件开头、后面紧跟我们的另一个块:两块间的空行也是我们加的。
-            if head.is_empty() && tail.starts_with(&format!("\n<!-- {product}:")) {
-                tail = &tail[1..];
-            }
-            format!("{head}{tail}")
-        }
-        None => text.to_string(),
-    })
+    let (begin, end) = (begin_marker(product, block), end_marker(product, block));
+    managed_block::remove(text, &begin, &end)
 }
 
 /// 该 agent 的用户级规则文件。只列已确认读取全局规则文件的三家;其余没有已知
