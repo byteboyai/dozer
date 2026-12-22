@@ -46,7 +46,8 @@ pub(crate) enum Raced<T> {
     Cancelled,
 }
 
-/// 把请求与"调用被取消"信号竞速;取消时先跑 `cancel`(发给守护进程)再返回。
+/// 把请求与"调用被取消"信号竞速;取消时先跑 `cancel`(发给守护进程)再返回。先查
+/// 取消:已经取消的调用一次都不轮询 `run`,请求不会发出。
 /// 拆成纯函数是为了能用注入的取消信号单测,不需要假 `Client`。
 pub(crate) async fn race_cancel<T, CF>(
     run: impl Future<Output = T>,
@@ -57,11 +58,12 @@ where
     CF: Future<Output = ()>,
 {
     tokio::select! {
-        result = run => Raced::Done(result),
+        biased;
         () = cancelled => {
             cancel().await;
             Raced::Cancelled
         }
+        result = run => Raced::Done(result),
     }
 }
 
@@ -273,5 +275,19 @@ mod tests {
             1,
             "finished call sends no cancel"
         );
+    }
+
+    #[tokio::test]
+    async fn an_already_cancelled_call_is_never_sent() {
+        // 不固定顺序时 select! 随机挑先查哪个分支,所以多跑几次。
+        for _ in 0..64 {
+            let raced = race_cancel(
+                async { panic!("a cancelled call must not be sent") },
+                std::future::ready(()),
+                || async {},
+            )
+            .await;
+            assert!(matches!(raced, Raced::<()>::Cancelled));
+        }
     }
 }
