@@ -2625,6 +2625,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dozer-panel-ssh"
+version = "0.1.0"
+dependencies = [
+ "dozer-capability",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "dozer-panel-term"
 version = "0.1.0"
 dependencies = [

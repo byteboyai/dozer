@@ -1,0 +1,14 @@
+[package]
+name = "dozer-panel-ssh"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+# SSH 面板给外部 agent 的能力声明(spec 2026-12-22-ssh-agent-tools-design)。
+# 刻意不依赖 dozerd / GUI / SSH 库:只有"是什么",处理器在别处。
+# 依赖只许 dozer-capability、serde、serde_json、schemars。Dozer 独有,不进任何共享库版本组。
+[dependencies]
+dozer-capability = { path = "../dozer-capability", features = ["schema"] }
+serde.workspace = true
+serde_json.workspace = true
+schemars = { version = "1" }

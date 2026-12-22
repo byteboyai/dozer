@@ -1,0 +1,302 @@
+//! SSH 面板给外部 agent 的能力声明(spec `2026-12-22-ssh-agent-tools-design.md`)。
+//!
+//! 八个工具:`ssh_list_hosts` 只读;其余(执行命令与 SFTP 读写)都走 GUI 总线,
+//! 且必须经用户审批后才执行(该主机设为自动批准时除外)。这里只有"是什么":
+//! 名称、说明、参数 schema、策略、执行位置与常量;处理器在别处。
+//! 刻意不依赖 GUI / dozerd / SSH 库。
+
+use dozer_capability::{
+    CapabilityDecl, CapabilityPolicy, CapabilityToolSpec, Concurrency, ExecLocation, GuiExec,
+    NoParams,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+/// 总线超时:审批等待 + 最长执行 + 余量,必须大于 `APPROVAL_WAIT_MS + EXEC_TIMEOUT_MAX_SECS`。
+pub const SSH_BUS_TIMEOUT_MS: u64 = 1_020_000;
+/// 等用户审批的最长时间(毫秒)。
+pub const APPROVAL_WAIT_MS: u64 = 300_000;
+/// `ssh_exec` 默认超时(秒)。
+pub const EXEC_TIMEOUT_DEFAULT_SECS: u32 = 60;
+/// `ssh_exec` 超时上限(秒)。
+pub const EXEC_TIMEOUT_MAX_SECS: u32 = 600;
+/// 命令输出返回的总字节上限(超出则保留头尾、截断中间)。
+pub const OUTPUT_CAP_BYTES: usize = 65_536;
+/// 截断时保留的开头字节数。
+pub const OUTPUT_HEAD_BYTES: usize = 16_384;
+/// `ssh_sftp_read` 默认读取字节数。
+pub const SFTP_READ_DEFAULT_BYTES: u32 = 262_144;
+/// `ssh_sftp_read` 单次读取上限。
+pub const SFTP_READ_MAX_BYTES: u32 = 1_048_576;
+/// 同一主机同时进行的请求数上限。
+pub const PER_HOST_INFLIGHT: usize = 3;
+
+/// `ssh_exec` 的参数。
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ExecParams {
+    /// 主机的 `id` 或精确 `name`(见 `ssh_list_hosts`)。
+    pub host: String,
+    /// 要在远端执行的命令。
+    pub command: String,
+    /// 超时秒数,默认 60,上限 600。
+    #[serde(default)]
+    pub timeout_secs: Option<u32>,
+}
+
+/// `ssh_sftp_list` 的参数。
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SftpListParams {
+    /// 主机的 `id` 或精确 `name`。
+    pub host: String,
+    /// 远端目录路径。
+    pub path: String,
+}
+
+/// `ssh_sftp_read` 的参数。
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SftpReadParams {
+    /// 主机的 `id` 或精确 `name`。
+    pub host: String,
+    /// 远端文件路径。
+    pub path: String,
+    /// 从第几个字节开始读,默认 0。
+    #[serde(default)]
+    pub offset: Option<u64>,
+    /// 最多读多少字节,默认 262144,上限 1048576。
+    #[serde(default)]
+    pub max_bytes: Option<u32>,
+}
+
+/// `ssh_sftp_write` 的参数。
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SftpWriteParams {
+    /// 主机的 `id` 或精确 `name`。
+    pub host: String,
+    /// 远端文件路径。
+    pub path: String,
+    /// 要写入的文本内容(UTF-8)。
+    pub content: String,
+    /// 目标已存在时是否覆盖,默认 false(已存在则报错)。
+    #[serde(default)]
+    pub overwrite: Option<bool>,
+}
+
+/// `ssh_sftp_remove` 的参数。
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SftpRemoveParams {
+    /// 主机的 `id` 或精确 `name`。
+    pub host: String,
+    /// 要删除的远端文件路径。
+    pub path: String,
+}
+
+/// `ssh_sftp_upload` / `ssh_sftp_download` 的参数。
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SftpTransferParams {
+    /// 主机的 `id` 或精确 `name`。
+    pub host: String,
+    /// 本机文件路径。
+    pub local_path: String,
+    /// 远端文件路径。
+    pub remote_path: String,
+}
+
+const fn decl(name: &'static str, policy: CapabilityPolicy, mutating: bool) -> CapabilityDecl {
+    CapabilityDecl {
+        name,
+        panel: "ssh",
+        group: "ssh",
+        policy,
+        exec: ExecLocation::Gui(GuiExec {
+            concurrency: Concurrency::Parallel,
+            timeout_ms: SSH_BUS_TIMEOUT_MS,
+            mutating,
+            cancellable: true,
+        }),
+        requires_session: false,
+    }
+}
+
+fn no_params_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<NoParams>()
+}
+fn exec_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<ExecParams>()
+}
+fn list_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SftpListParams>()
+}
+fn read_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SftpReadParams>()
+}
+fn write_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SftpWriteParams>()
+}
+fn remove_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SftpRemoveParams>()
+}
+fn transfer_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SftpTransferParams>()
+}
+
+/// `ssh_list_hosts`:列出用户配置的 SSH 主机。
+pub const LIST_HOSTS: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_list_hosts", CapabilityPolicy::ReadOnly, false),
+    description: "列出用户在 Dozer 里配置的 SSH 主机:id、name、地址与是否设为自动批准。其余 ssh_* 工具的 host 参数就用这里返回的 id 或精确 name。只读,不需要审批,不会连接任何主机。",
+    params_schema: no_params_schema,
+};
+
+/// `ssh_exec`:在远端主机上执行一条命令。
+pub const EXEC: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_exec", CapabilityPolicy::NeedsApproval, true),
+    description: "在用户配置的 SSH 主机上执行一条命令,返回退出码与输出(stdout/stderr)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。timeout_secs 默认 60、上限 600;输出超过 65536 字节时保留开头 16384 字节与结尾,截断中间并标记。同一主机最多同时进行 3 个请求。",
+    params_schema: exec_schema,
+};
+
+/// `ssh_sftp_list`:列出远端目录。
+pub const SFTP_LIST: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_sftp_list", CapabilityPolicy::NeedsApproval, false),
+    description: "通过 SFTP 列出用户配置的 SSH 主机上某个目录的内容(名称、类型、大小、修改时间)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    params_schema: list_schema,
+};
+
+/// `ssh_sftp_read`:读远端文件。
+pub const SFTP_READ: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_sftp_read", CapabilityPolicy::NeedsApproval, false),
+    description: "通过 SFTP 读取用户配置的 SSH 主机上的一个文件。host 是主机的 id 或精确 name(见 ssh_list_hosts)。offset 默认 0;max_bytes 默认 262144、上限 1048576,超出会截断并标记。只读操作,但仍需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    params_schema: read_schema,
+};
+
+/// `ssh_sftp_write`:写远端文件。
+pub const SFTP_WRITE: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_sftp_write", CapabilityPolicy::NeedsApproval, true),
+    description: "通过 SFTP 把文本内容写入用户配置的 SSH 主机上的一个文件。host 是主机的 id 或精确 name(见 ssh_list_hosts)。overwrite 默认 false:目标已存在时报错而不覆盖。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    params_schema: write_schema,
+};
+
+/// `ssh_sftp_remove`:删除远端文件。
+pub const SFTP_REMOVE: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_sftp_remove", CapabilityPolicy::NeedsApproval, true),
+    description: "通过 SFTP 删除用户配置的 SSH 主机上的一个文件(不删除目录)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。不可恢复,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    params_schema: remove_schema,
+};
+
+/// `ssh_sftp_upload`:本机文件上传到远端。
+pub const SFTP_UPLOAD: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_sftp_upload", CapabilityPolicy::NeedsApproval, true),
+    description: "通过 SFTP 把本机的一个文件上传到用户配置的 SSH 主机上。host 是主机的 id 或精确 name(见 ssh_list_hosts);local_path 是本机文件,remote_path 是远端目标路径。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    params_schema: transfer_schema,
+};
+
+/// `ssh_sftp_download`:远端文件下载到本机。
+pub const SFTP_DOWNLOAD: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_sftp_download", CapabilityPolicy::NeedsApproval, true),
+    description: "通过 SFTP 把用户配置的 SSH 主机上的一个文件下载到本机。host 是主机的 id 或精确 name(见 ssh_list_hosts);remote_path 是远端文件,local_path 是本机目标路径。会写本机文件,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    params_schema: transfer_schema,
+};
+
+/// 全部八个工具,顺序即对外展示顺序。
+pub const SPECS: &[&CapabilityToolSpec] = &[
+    &LIST_HOSTS,
+    &EXEC,
+    &SFTP_LIST,
+    &SFTP_READ,
+    &SFTP_WRITE,
+    &SFTP_REMOVE,
+    &SFTP_UPLOAD,
+    &SFTP_DOWNLOAD,
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dozer_capability::{CapabilityPolicy, Concurrency, ExecLocation};
+
+    #[test]
+    fn names_are_ssh_prefixed_and_in_this_order() {
+        let names: Vec<_> = SPECS.iter().map(|s| s.decl.name).collect();
+        assert_eq!(
+            names,
+            [
+                "ssh_list_hosts",
+                "ssh_exec",
+                "ssh_sftp_list",
+                "ssh_sftp_read",
+                "ssh_sftp_write",
+                "ssh_sftp_remove",
+                "ssh_sftp_upload",
+                "ssh_sftp_download"
+            ]
+        );
+    }
+
+    #[test]
+    fn only_list_hosts_is_read_only_everything_else_needs_approval() {
+        for s in SPECS {
+            let want = if s.decl.name == "ssh_list_hosts" {
+                CapabilityPolicy::ReadOnly
+            } else {
+                CapabilityPolicy::NeedsApproval
+            };
+            assert_eq!(s.decl.policy, want, "{}", s.decl.name);
+            assert_eq!(s.decl.panel, "ssh");
+            assert_eq!(s.decl.group, "ssh");
+        }
+    }
+
+    #[test]
+    fn mutating_flags_match_the_spec() {
+        for s in SPECS {
+            let ExecLocation::Gui(g) = s.decl.exec else {
+                panic!("{} not gui", s.decl.name)
+            };
+            let want = matches!(
+                s.decl.name,
+                "ssh_exec"
+                    | "ssh_sftp_write"
+                    | "ssh_sftp_remove"
+                    | "ssh_sftp_upload"
+                    | "ssh_sftp_download"
+            );
+            assert_eq!(g.mutating, want, "{}", s.decl.name);
+        }
+    }
+
+    #[test]
+    fn all_are_gui_parallel_and_cancellable() {
+        for s in SPECS {
+            let ExecLocation::Gui(g) = s.decl.exec else {
+                panic!("{} not gui", s.decl.name)
+            };
+            assert_eq!(g.concurrency, Concurrency::Parallel);
+            assert_eq!(g.timeout_ms, SSH_BUS_TIMEOUT_MS);
+            assert!(g.cancellable);
+        }
+    }
+
+    #[test]
+    fn bus_timeout_covers_approval_plus_max_exec() {
+        assert!(SSH_BUS_TIMEOUT_MS > APPROVAL_WAIT_MS + EXEC_TIMEOUT_MAX_SECS as u64 * 1000);
+    }
+
+    #[test]
+    fn schemas_are_objects_with_host_required() {
+        for s in SPECS {
+            let schema = (s.params_schema)();
+            assert_eq!(schema["type"], "object", "{}", s.decl.name);
+            let required = schema["required"].as_array();
+            let has_host = required.is_some_and(|r| r.iter().any(|v| v == "host"));
+            assert_eq!(has_host, s.decl.name != "ssh_list_hosts", "{}", s.decl.name);
+        }
+    }
+
+    #[test]
+    fn descriptions_state_approval_and_host_semantics() {
+        for s in SPECS {
+            if s.decl.name != "ssh_list_hosts" {
+                assert!(s.description.contains("审批"), "{}", s.decl.name);
+                assert!(s.description.contains("name"), "{}", s.decl.name);
+            }
+        }
+    }
+}
