@@ -1247,7 +1247,7 @@ async fn handle_conn(
                                 if let Some(path)=HookWrite::path_in(&event,&data){
                                     let info=s.info();
                                     if let Some(project_id)=info.project_id{
-                                        HookWrite{agent,path,cwd:info.cwd.into(),project_id,transcript_path:info.transcript_path.map(PathBuf::from)}
+                                        HookWrite{agent,path,cwd:info.cwd.into(),project_id}
                                             .spawn(request_stores.memories.clone(),request_stores.projects.clone(),home.clone());
                                     }
                                 }

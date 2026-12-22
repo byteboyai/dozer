@@ -378,22 +378,22 @@ pub(crate) fn handle(
                 message: format!("review 共享记忆失败: {e}"),
             },
         },
-        Request::ImportAgentMemories { project_id } => {
-            let imported = projects.path_of(project_id).and_then(|root| {
-                let root = root.ok_or_else(|| anyhow::anyhow!("项目不存在: {project_id}"))?;
-                crate::memory_mirror::import(&memories, home, project_id, root.as_ref())
-            });
-            match imported {
-                Ok(s) => Reply::MemoryImport {
+        Request::ImportAgentMemories { project_id } => match projects.path_of(project_id) {
+            Ok(Some(root)) => {
+                let s = crate::memory_mirror::import(&memories, home, project_id, root.as_ref());
+                Reply::MemoryImport {
                     imported: s.imported,
                     updated: s.updated,
                     skipped: s.skipped,
-                },
-                Err(e) => Reply::Error {
-                    message: format!("导入记忆文件失败: {e}"),
-                },
+                }
             }
-        }
+            Ok(None) => Reply::Error {
+                message: format!("导入记忆文件失败: 项目不存在: {project_id}"),
+            },
+            Err(e) => Reply::Error {
+                message: format!("导入记忆文件失败: {e}"),
+            },
+        },
         Request::DeleteMemory {
             project_id,
             id,

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use crate::memory::MirrorWrite;
 use crate::projects::ProjectStore;
+use bytegit::{Repo, RepoIdentity};
 use dozer_core::agent_paths::{claude_project_dir_in, codebuddy_project_dir_in};
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -30,31 +31,47 @@ pub struct ParsedMemory {
 }
 
 /// 解析一份记忆文件(frontmatter 逐行解析,不是完整 YAML)。`None` 表示
-/// `type: user`:关于用户本人的记忆不进项目共享记忆。
+/// 不同步:`type: user`(关于用户本人,不进项目共享记忆),或看不准它是不是
+/// (frontmatter 没闭合、`type` 写法读不懂)。
 pub fn parse_memory_file(file_stem: &str, text: &str) -> Option<ParsedMemory> {
     let text = text
         .strip_prefix('\u{feff}')
         .unwrap_or(text)
         .replace("\r\n", "\n");
-    let (front, body) = split_frontmatter(&text).unwrap_or(("", &text));
+    let (front, body) = split_frontmatter(&text)?;
     let (mut title, mut description, mut kind) = (String::new(), String::new(), String::new());
+    let mentions_type = front.to_ascii_lowercase().contains("type");
     for line in front.lines() {
-        let Some((key, value)) = line.split_once(':') else {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let Some((raw_key, raw_value)) = line.split_once(':') else {
             continue;
         };
-        let value = unquote(value.trim());
-        match key {
-            "name" => title = value.to_string(),
-            "description" => description = value.to_string(),
-            _ if key.trim() == "type" => {
-                if value.eq_ignore_ascii_case("user") {
-                    return None;
-                }
-                if kind.is_empty() {
-                    kind = value.to_string();
-                }
+        // 流式映射(`{type: user}`)里的键读不出来。
+        if raw_key.contains('{') && mentions_type {
+            return None;
+        }
+        let value = scalar(raw_value.trim());
+        let key = raw_key
+            .trim()
+            .trim_start_matches("- ")
+            .trim_matches(['"', '\'']);
+        let top_level = !raw_key.starts_with(char::is_whitespace);
+        if key.eq_ignore_ascii_case("type") {
+            if !is_plain_word(&value) || value.eq_ignore_ascii_case("user") {
+                return None;
             }
-            _ => {}
+            if kind.is_empty() {
+                kind = value;
+            }
+        } else if top_level && key == "name" {
+            title = value;
+        } else if top_level && key == "description" {
+            description = value;
+        } else if value.contains('{') && mentions_type {
+            // 内联映射里可能藏着 type。
+            return None;
         }
     }
     if title.is_empty() {
@@ -71,9 +88,21 @@ pub fn parse_memory_file(file_stem: &str, text: &str) -> Option<ParsedMemory> {
     })
 }
 
-/// `(frontmatter, 正文)`;首行不是 `---` 或没有闭合行时 `None`。
+/// `(frontmatter, 正文)`。开头(忽略空行)不是 `---` 时整个文件都是正文;
+/// 开了头却没有闭合行时 `None`。
 fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
-    let rest = text.strip_prefix("---\n")?;
+    let mut lines = text.split_inclusive('\n');
+    let mut start = 0;
+    let opening = loop {
+        match lines.next() {
+            Some(line) if line.trim().is_empty() => start += line.len(),
+            other => break other,
+        }
+    };
+    let Some(opening) = opening.filter(|l| l.trim_end() == "---") else {
+        return Some(("", text));
+    };
+    let rest = &text[start + opening.len()..];
     let mut offset = 0;
     for line in rest.split_inclusive('\n') {
         if line.trim_end() == "---" {
@@ -84,44 +113,106 @@ fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-fn unquote(value: &str) -> &str {
-    ['"', '\'']
-        .iter()
-        .find_map(|&q| value.strip_prefix(q)?.strip_suffix(q))
-        .unwrap_or(value)
+/// 一行里的标量:引号值去引号并反转义,无引号值去掉 ` #` 行尾注释。
+/// 引号不成对时原样返回。
+fn scalar(value: &str) -> String {
+    if let Some(quoted) = quoted_scalar(value) {
+        return quoted;
+    }
+    if value.starts_with('#') {
+        return String::new();
+    }
+    let end = value.find(" #").unwrap_or(value.len());
+    value[..end].trim_end().to_string()
 }
 
-/// 这个会话允许读的记忆目录。只有 Claude 与 Codebuddy 有记忆文件。
-/// `transcript_path` 由 agent 上报,规范化后落在该 agent 自己的
-/// `projects/<key>` 下才算数。
+fn quoted_scalar(value: &str) -> Option<String> {
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    let mut out = String::new();
+    let mut chars = value[1..].chars().peekable();
+    while let Some(c) = chars.next() {
+        if quote == '"' && c == '\\' {
+            match chars.next()? {
+                escaped @ ('"' | '\\') => out.push(escaped),
+                other => out.extend(['\\', other]),
+            }
+        } else if c != quote {
+            out.push(c);
+        } else if quote == '\'' && chars.next_if_eq(&'\'').is_some() {
+            out.push('\'');
+        } else {
+            let rest: String = chars.collect();
+            let rest = rest.trim_start();
+            return (rest.is_empty() || rest.starts_with('#')).then_some(out);
+        }
+    }
+    None
+}
+
+fn is_plain_word(value: &str) -> bool {
+    value.starts_with(char::is_alphanumeric)
+        && value
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+}
+
+/// 这个会话允许读的记忆目录,只有 Claude 与 Codebuddy 有记忆文件。按键精确
+/// 取 `<key>/memory`,键来自:项目根(原样与规范化)、项目里或同一仓库里的
+/// 会话 cwd、项目所在仓库的主工作区根(项目本身是 linked worktree 时需要)。
+/// agent 上报的 `transcript_path` 不会扩大这个范围。
 pub fn allowed_memory_dirs(
     home: &Path,
     agent: AgentKind,
     cwd: &Path,
     project_root: &Path,
-    transcript_path: Option<&Path>,
 ) -> Vec<PathBuf> {
-    let (agent_home, project_dir): (&str, fn(&Path, &Path) -> PathBuf) = match agent {
-        AgentKind::Claude => (".claude", claude_project_dir_in),
-        AgentKind::Codebuddy => (".codebuddy", codebuddy_project_dir_in),
+    let project_dir: fn(&Path, &Path) -> PathBuf = match agent {
+        AgentKind::Claude => claude_project_dir_in,
+        AgentKind::Codebuddy => codebuddy_project_dir_in,
         _ => return Vec::new(),
     };
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let from_transcript = transcript_path.and_then(|t| {
-        let parent = t.parent()?.canonicalize().ok()?;
-        let projects = home.join(agent_home).join("projects").canonicalize().ok()?;
-        (parent != projects && parent.starts_with(&projects)).then(|| parent.join("memory"))
+    if !project_root.is_absolute() {
+        return Vec::new();
+    }
+    let real_root = project_root.canonicalize().ok();
+    let real_home = home.canonicalize().ok();
+    // 家目录本身是仓库(dotfiles)时,它下面的项目不算这个仓库的一部分,
+    // 否则家目录里任何地方都成了"同一仓库"。
+    let repo = repo_identity(project_root)
+        .filter(|id| id.workdir_root() != real_home.as_deref() || real_root == real_home);
+
+    let mut keys = vec![project_root.to_path_buf()];
+    keys.extend(real_root.clone());
+    if let Some(real_cwd) = cwd.canonicalize().ok().filter(|_| cwd.is_absolute()) {
+        let inside = real_root.is_some_and(|root| real_cwd.starts_with(root));
+        let same_repo = || {
+            repo.as_ref().is_some_and(|project| {
+                repo_identity(&real_cwd).is_some_and(|c| c.common_dir() == project.common_dir())
+            })
+        };
+        if inside || same_repo() {
+            keys.push(cwd.to_path_buf());
+            keys.push(real_cwd);
+        }
+    }
+    let main_root = repo.and_then(|id| {
+        let main = Repo::discover(id.common_dir()).ok()?.identity().ok()?;
+        main.workdir_root().map(Path::to_path_buf)
     });
-    let from_paths = [cwd, project_root]
-        .into_iter()
-        .filter(|p| p.is_absolute())
-        .map(|p| project_dir(home, p).join("memory"));
-    for dir in from_paths.chain(from_transcript) {
+    keys.extend(main_root);
+
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for key in keys {
+        let dir = project_dir(home, &key).join("memory");
         if !dirs.contains(&dir) {
             dirs.push(dir);
         }
     }
     dirs
+}
+
+fn repo_identity(dir: &Path) -> Option<RepoIdentity> {
+    Repo::discover_workdir(dir).ok()?.identity().ok()
 }
 
 /// 允许目录的规范化形式。`memory` 或项目目录本身是指向别处的链接时
@@ -246,7 +337,6 @@ pub(crate) struct HookWrite {
     pub path: PathBuf,
     pub cwd: PathBuf,
     pub project_id: i64,
-    pub transcript_path: Option<PathBuf>,
 }
 
 impl HookWrite {
@@ -287,13 +377,7 @@ impl HookWrite {
         let Some(root) = projects.path_of(self.project_id)? else {
             return Ok(());
         };
-        let dirs = allowed_memory_dirs(
-            home,
-            self.agent,
-            &self.cwd,
-            Path::new(&root),
-            self.transcript_path.as_deref(),
-        );
+        let dirs = allowed_memory_dirs(home, self.agent, &self.cwd, Path::new(&root));
         if dirs.is_empty() {
             return Ok(());
         }
@@ -309,21 +393,28 @@ pub fn import(
     home: &Path,
     project_id: i64,
     project_root: &Path,
-) -> anyhow::Result<MemoryImportSummary> {
+) -> MemoryImportSummary {
     let mut summary = MemoryImportSummary::default();
     for agent in [AgentKind::Claude, AgentKind::Codebuddy] {
-        let dirs = allowed_memory_dirs(home, agent, project_root, project_root, None);
+        let dirs = allowed_memory_dirs(home, agent, project_root, project_root);
         for dir in &dirs {
             for path in memory_files(dir) {
-                match mirror_file(memories, project_id, agent, &path, &dirs)? {
-                    Some(MirrorOutcome::Created) => summary.imported += 1,
-                    Some(MirrorOutcome::Updated | MirrorOutcome::Proposed) => summary.updated += 1,
-                    Some(MirrorOutcome::Unchanged) | None => summary.skipped += 1,
+                match mirror_file(memories, project_id, agent, &path, &dirs) {
+                    Ok(Some(MirrorOutcome::Created)) => summary.imported += 1,
+                    Ok(Some(MirrorOutcome::Updated | MirrorOutcome::Proposed)) => {
+                        summary.updated += 1
+                    }
+                    Ok(Some(MirrorOutcome::Unchanged) | None) => summary.skipped += 1,
+                    // 一个文件写库失败不该连累其余文件。
+                    Err(error) => {
+                        dozer_core::log_warn!(LOG, %error, path = %path.display(), "记忆文件导入失败");
+                        summary.skipped += 1;
+                    }
                 }
             }
         }
     }
-    Ok(summary)
+    summary
 }
 
 /// 目录下的 `.md`(不含索引),按路径排序;不跟目录链接。
@@ -395,13 +486,72 @@ mod tests {
         ] {
             assert_eq!(parse_memory_file("me", text), None, "{text}");
         }
-        for text in ["just a note\n", "---\nnever closed\n"] {
+        for text in ["just a note\n", "text\n---\ntype: user\n"] {
             let got = parse_memory_file("my_note", text).unwrap();
             assert_eq!(got.title, "my_note");
             assert_eq!(got.kind, "project");
             assert_eq!(got.description, "");
             assert_eq!(got.body, text.trim_end());
         }
+    }
+
+    #[test]
+    fn disguised_or_unreadable_types_fail_closed() {
+        for text in [
+            "--- \ntype: user\n---\nprivate",
+            "\n  \n---\ntype: user\n---\nprivate",
+            "---\ntype: user\nprivate",
+            "---\nname: never closed\n",
+            "---\nmetadata: {type: user}\n---\nprivate",
+            "---\nmetadata: {\n  a: 1, type: user }\n---\nprivate",
+            "---\n{name: x, type: user}\n---\nprivate",
+            "---\n\"type\": user\n---\nprivate",
+            "---\n'type': 'user'\n---\nprivate",
+            "---\ntype: user # me\n---\nprivate",
+            "---\ntype: \"user\" # me\n---\nprivate",
+            "---\ntype: >-\n  user\n---\nprivate",
+            "---\ntype:\n  user\n---\nprivate",
+            "---\ntype: !!str user\n---\nprivate",
+            "---\nType: User\n---\nprivate",
+            "---\nitems:\n  - {type: user}\n---\nprivate",
+        ] {
+            assert_eq!(parse_memory_file("me", text), None, "{text:?}");
+        }
+        let got = parse_memory_file(
+            "me",
+            "---\ntags: [a, b]\ndescription: uses {braces}\ntype: feedback # why\n---\nok",
+        )
+        .unwrap();
+        assert_eq!((got.kind.as_str(), got.body.as_str()), ("feedback", "ok"));
+    }
+
+    #[test]
+    fn quoted_values_are_unescaped() {
+        let text = "---\nname: \"say \\\"hi\\\" a\\\\b\"\ndescription: 'it''s' # c\n---\n";
+        let got = parse_memory_file("me", text).unwrap();
+        assert_eq!(got.title, "say \"hi\" a\\b");
+        assert_eq!(got.description, "it's");
+    }
+
+    #[test]
+    fn a_store_error_on_one_file_does_not_abort_the_import() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let db = home.join("m.db");
+        let store = MemoryStore::new(&db).unwrap();
+        rusqlite::Connection::open(&db)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER boom BEFORE INSERT ON memories WHEN NEW.title = 'b'
+                 BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+        let dir = home.join(".claude/projects/-w/memory");
+        for name in ["a.md", "b.md", "c.md"] {
+            write(&dir.join(name), name);
+        }
+        let got = import(&store, home, 1, Path::new("/w"));
+        assert_eq!((got.imported, got.updated, got.skipped), (2, 0, 1));
     }
 
     #[test]
@@ -513,56 +663,134 @@ mod tests {
                 continue;
             }
             assert!(
-                allowed_memory_dirs(home, agent, cwd, Path::new("/w"), None).is_empty(),
+                allowed_memory_dirs(home, agent, cwd, Path::new("/w")).is_empty(),
                 "{agent:?}"
             );
         }
     }
 
-    #[test]
-    fn allowed_dirs_cover_cwd_root_and_only_transcripts_under_the_agent_home() {
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(dir)
+            .env_remove("GIT_DIR")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    }
+
+    fn repo(dir: &Path) {
+        fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q"]);
+        git(dir, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    }
+
+    fn claude_dir(home: &Path, cwd: &Path) -> PathBuf {
+        claude_project_dir_in(home, cwd).join("memory")
+    }
+
+    /// 规范化的临时目录,免得 macOS 的 `/var` 链接让每个路径多出一个键。
+    fn workspace() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path();
-        let inside = home.join(".claude/projects/-other/s.jsonl");
-        write(&inside, "");
-        let outside = write(&home.join("evil/s.jsonl"), "");
-        let dotdot = home.join(".claude/projects/../../evil/s.jsonl");
-        let dirs = |t: &Path| {
-            allowed_memory_dirs(
-                home,
-                AgentKind::Claude,
-                Path::new("/w/sub"),
-                Path::new("/w"),
-                Some(t),
-            )
-        };
-        let base = vec![
-            home.join(".claude/projects/-w-sub/memory"),
-            home.join(".claude/projects/-w/memory"),
-        ];
-        assert_eq!(dirs(&outside), base);
-        assert_eq!(dirs(&dotdot), base);
-        let with = dirs(&inside);
-        assert_eq!(with.len(), 3);
-        assert!(
-            with.contains(
-                &inside
-                    .parent()
-                    .unwrap()
-                    .canonicalize()
-                    .unwrap()
-                    .join("memory")
-            )
+        let base = tmp.path().canonicalize().unwrap();
+        (tmp, base)
+    }
+
+    fn claude_dirs(home: &Path, cwd: &Path, root: &Path) -> Vec<PathBuf> {
+        allowed_memory_dirs(home, AgentKind::Claude, cwd, root)
+    }
+
+    #[test]
+    fn a_cwd_outside_the_project_is_excluded() {
+        let (_tmp, base) = workspace();
+        let (home, a, b) = (base.join("home"), base.join("a"), base.join("a-other"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        assert_eq!(claude_dirs(&home, &b, &a), vec![claude_dir(&home, &a)]);
+        repo(&a);
+        repo(&b);
+        assert_eq!(claude_dirs(&home, &b, &a), vec![claude_dir(&home, &a)]);
+        // 项目里指向别处的链接不算"在项目里"。
+        symlink(&b, a.join("link")).unwrap();
+        assert_eq!(
+            claude_dirs(&home, &a.join("link"), &a),
+            vec![claude_dir(&home, &a)]
+        );
+        assert_eq!(
+            allowed_memory_dirs(&home, AgentKind::Codebuddy, &b, &a),
+            vec![codebuddy_project_dir_in(&home, &a).join("memory")]
+        );
+    }
+
+    #[test]
+    fn a_subdirectory_cwd_and_a_linked_root_are_included() {
+        let (_tmp, base) = workspace();
+        let (home, root) = (base.join("home"), base.join("a"));
+        let sub = root.join("sub");
+        fs::create_dir_all(&sub).unwrap();
+        assert_eq!(
+            claude_dirs(&home, &sub, &root),
+            vec![claude_dir(&home, &root), claude_dir(&home, &sub)]
+        );
+        symlink(&root, base.join("alias")).unwrap();
+        let got = claude_dirs(&home, &root, &base.join("alias"));
+        assert_eq!(
+            got,
+            vec![
+                claude_dir(&home, &base.join("alias")),
+                claude_dir(&home, &root)
+            ]
+        );
+    }
+
+    #[test]
+    fn linked_worktrees_reach_the_main_repos_memory_dir() {
+        let (_tmp, base) = workspace();
+        let (home, main, wt) = (base.join("home"), base.join("main"), base.join("wt"));
+        repo(&main);
+        git(
+            &main,
+            &["worktree", "add", "-q", "--detach", wt.to_str().unwrap()],
         );
 
-        let same = allowed_memory_dirs(
-            home,
-            AgentKind::Codebuddy,
-            Path::new("/w"),
-            Path::new("/w"),
-            Some(&inside),
+        // 项目本身是 linked worktree。
+        assert_eq!(
+            claude_dirs(&home, &wt, &wt),
+            vec![claude_dir(&home, &wt), claude_dir(&home, &main)]
         );
-        assert_eq!(same, vec![home.join(".codebuddy/projects/w/memory")]);
+        // 会话在项目仓库的另一个 worktree 里。
+        assert_eq!(
+            claude_dirs(&home, &wt, &main),
+            vec![claude_dir(&home, &main), claude_dir(&home, &wt)]
+        );
+        let store = MemoryStore::new(&base.join("m.db")).unwrap();
+        write(&claude_dir(&home, &main).join("a.md"), "from main");
+        assert_eq!(import(&store, &home, 1, &wt).imported, 1);
+    }
+
+    #[test]
+    fn a_repository_at_home_does_not_make_everything_below_it_one_project() {
+        let (_tmp, base) = workspace();
+        let home = base.join("home");
+        repo(&home);
+        let (a, b) = (home.join("a"), home.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        assert_eq!(claude_dirs(&home, &b, &a), vec![claude_dir(&home, &a)]);
+        // 项目就是 home 本身时照常算。
+        assert_eq!(
+            claude_dirs(&home, &b, &home),
+            vec![claude_dir(&home, &home), claude_dir(&home, &b)]
+        );
     }
 
     #[test]
@@ -581,13 +809,13 @@ mod tests {
         symlink(write(&home.join("s.md"), "secret"), claude.join("l.md")).unwrap();
         write(&codebuddy.join("c.md"), "three");
 
-        let first = import(&store, home, 1, root).unwrap();
+        let first = import(&store, home, 1, root);
         assert_eq!((first.imported, first.updated, first.skipped), (3, 0, 2));
-        let again = import(&store, home, 1, root).unwrap();
+        let again = import(&store, home, 1, root);
         assert_eq!((again.imported, again.updated, again.skipped), (0, 0, 5));
 
         write(&claude.join("a.md"), "one, revised");
-        let third = import(&store, home, 1, root).unwrap();
+        let third = import(&store, home, 1, root);
         assert_eq!((third.imported, third.updated, third.skipped), (0, 1, 4));
         assert_eq!(store.list(1).unwrap().len(), 3);
     }

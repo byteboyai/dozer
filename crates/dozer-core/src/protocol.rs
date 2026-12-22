@@ -842,14 +842,14 @@ pub enum Reply {
         memories: Vec<MemoryInfo>,
     },
     /// `WriteMemory`/`GetMemory` 应答。
+    MemoryDetail {
+        detail: MemoryDetail,
+    },
     /// `ImportAgentMemories` 的计数,含义见 `MemoryImportSummary`。
     MemoryImport {
         imported: u32,
         updated: u32,
         skipped: u32,
-    },
-    MemoryDetail {
-        detail: MemoryDetail,
     },
     /// `LocateInFile` 应答。
     LocateMatches {

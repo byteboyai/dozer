@@ -915,6 +915,29 @@ async fn hook_post_tool_use_mirrors_a_claude_memory_file() {
         other => panic!("{other:?}"),
     };
 
+    // 别的项目的记忆目录:即使 agent 上报的 transcript_path 指着它也不同步。
+    let other = dozer_core::agent_paths::claude_project_dir_in(&home, &tmp.path().join("other"));
+    std::fs::create_dir_all(other.join("memory")).unwrap();
+    std::fs::write(other.join("s.jsonl"), "").unwrap();
+    std::fs::write(other.join("memory/foreign.md"), "foreign").unwrap();
+    let reply = send_req(
+        &sock,
+        &Request::HookEvent {
+            session_id: session.id.clone(),
+            agent: AgentKind::Claude,
+            event: "PostToolUse".into(),
+            ts_ms: 1,
+            data: serde_json::json!({
+                "tool_name": "Write",
+                "tool_input": {"file_path": other.join("memory/foreign.md")},
+                "transcript_path": other.join("s.jsonl"),
+            }),
+        },
+    )
+    .await;
+    assert_eq!(reply, Reply::Ok);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
     let file = memory_dir.join("ship.md");
     std::fs::write(&file, "---\nname: ship it\ntype: feedback\n---\nbody").unwrap();
     let reply = send_req(

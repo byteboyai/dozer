@@ -10,6 +10,7 @@ dozer-file-edit = { path = "../dozer-file-edit" }
 dozer-services = { path = "../dozer-services" }
 dozer-i18n = { path = "../dozer-i18n" }
 dozer-store-project = { path = "../dozer-store-project" }
+bytegit.workspace = true
 # 应用宿主:`server` feature = gateway + AppManager(只有 dozerd 打开)
 bytehost-apps = { workspace = true, features = ["server"] }
 anyhow.workspace = true
