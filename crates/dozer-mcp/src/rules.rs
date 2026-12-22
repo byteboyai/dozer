@@ -1,4 +1,4 @@
-//! 把「发现后续事项请记到 Todo 面板」的指引,以带标记的受管块写进各 agent 的
+//! 把任务面板与项目记忆的指引,以带标记的受管块写进各 agent 的
 //! 用户级规则文件(`~/.claude/CLAUDE.md` 等),随 `dozer-mcp install/uninstall`
 //! 一起装卸。
 //!
@@ -8,33 +8,35 @@
 
 use std::path::{Path, PathBuf};
 
-/// 指引正文与 MCP `instructions` 里的任务面板指引是同一份,只维护一处。
-pub fn body() -> &'static str {
-    crate::instructions::TODO_PLAYBOOK
+use crate::instructions::{MEMORY_PLAYBOOK, TODO_PLAYBOOK};
+
+/// 受管块 `(标记名, 正文)`,按安装顺序;卸载按逆序,才能逐字还原原文。
+const BLOCKS: [(&str, &str); 2] = [
+    ("todo-guidance", TODO_PLAYBOOK),
+    ("memory-guidance", MEMORY_PLAYBOOK),
+];
+
+fn begin_marker(product: &str, block: &str) -> String {
+    format!("<!-- {product}:{block}:begin -->")
 }
 
-fn begin_marker(product: &str) -> String {
-    format!("<!-- {product}:todo-guidance:begin -->")
-}
-
-fn end_marker(product: &str) -> String {
-    format!("<!-- {product}:todo-guidance:end -->")
+fn end_marker(product: &str, block: &str) -> String {
+    format!("<!-- {product}:{block}:end -->")
 }
 
 /// 一个完整的受管块(含首尾标记,以换行结尾)。
-pub fn managed_block(product: &str) -> String {
+pub fn managed_block(product: &str, block: &str, body: &str) -> String {
     format!(
-        "{}\n{}{}\n",
-        begin_marker(product),
-        body(),
-        end_marker(product)
+        "{}\n{body}{}\n",
+        begin_marker(product, block),
+        end_marker(product, block)
     )
 }
 
 /// 标记的位置:`Ok(None)` = 没有受管块;`Ok(Some((开始, 结束)))` = 整块字节区间
 /// (含结尾标记与其后的一个换行);`Err` = 标记残缺或次序不对,调用方不得改写。
-fn find_block(text: &str, product: &str) -> Result<Option<(usize, usize)>, String> {
-    let (begin, end) = (begin_marker(product), end_marker(product));
+fn find_block(text: &str, product: &str, block: &str) -> Result<Option<(usize, usize)>, String> {
+    let (begin, end) = (begin_marker(product, block), end_marker(product, block));
     match (text.find(&begin), text.find(&end)) {
         (None, None) => Ok(None),
         (Some(b), Some(e)) if b < e => {
@@ -49,9 +51,10 @@ fn find_block(text: &str, product: &str) -> Result<Option<(usize, usize)>, Strin
 }
 
 /// 写入或更新受管块:已有则原地替换,没有则追加在文件末尾(与原文隔一个空行)。
-pub fn upsert(text: &str, product: &str) -> Result<String, String> {
-    let block = managed_block(product);
-    Ok(match find_block(text, product)? {
+pub fn upsert(text: &str, product: &str, block: &str, body: &str) -> Result<String, String> {
+    let found = find_block(text, product, block)?;
+    let block = managed_block(product, block, body);
+    Ok(match found {
         Some((b, e)) => format!("{}{}{}", &text[..b], block, &text[e..]),
         None if text.trim().is_empty() => block,
         None => {
@@ -68,15 +71,20 @@ pub fn upsert(text: &str, product: &str) -> Result<String, String> {
 }
 
 /// 移除受管块以及它前面为它加的那个空行;没有受管块则原样返回。
-pub fn remove(text: &str, product: &str) -> Result<String, String> {
-    Ok(match find_block(text, product)? {
+pub fn remove(text: &str, product: &str, block: &str) -> Result<String, String> {
+    Ok(match find_block(text, product, block)? {
         Some((b, e)) => {
             let head = &text[..b];
             let head = head.strip_suffix("\n\n").map_or(head, |h| {
                 // 保留原文自己的结尾换行,只拿掉我们加的那个空行。
                 &text[..h.len() + 1]
             });
-            format!("{head}{}", &text[e..])
+            let mut tail = &text[e..];
+            // 块在文件开头、后面紧跟我们的另一个块:两块间的空行也是我们加的。
+            if head.is_empty() && tail.starts_with(&format!("\n<!-- {product}:")) {
+                tail = &tail[1..];
+            }
+            format!("{head}{tail}")
         }
         None => text.to_string(),
     })
@@ -117,9 +125,18 @@ pub fn apply(path: &Path, product: &str, install: bool) -> i32 {
     };
     let original = existing.clone().unwrap_or_default();
     let updated = if install {
-        upsert(&original, product)
+        BLOCKS
+            .iter()
+            .try_fold(original.clone(), |text, (block, body)| {
+                upsert(&text, product, block, body)
+            })
     } else {
-        remove(&original, product)
+        BLOCKS
+            .iter()
+            .rev()
+            .try_fold(original.clone(), |text, (block, _)| {
+                remove(&text, product, block)
+            })
     };
     let updated = match updated {
         Ok(t) => t,
@@ -174,18 +191,26 @@ fn write_atomically(target: &Path, text: &str) -> i32 {
 mod tests {
     use super::*;
 
+    fn upsert_todo(text: &str, product: &str) -> Result<String, String> {
+        upsert(text, product, "todo-guidance", TODO_PLAYBOOK)
+    }
+
+    fn remove_todo(text: &str, product: &str) -> Result<String, String> {
+        remove(text, product, "todo-guidance")
+    }
+
     #[test]
     fn upsert_appends_after_a_blank_line_and_is_idempotent() {
-        let once = upsert("# mine\nkeep me\n", "dozer").unwrap();
+        let once = upsert_todo("# mine\nkeep me\n", "dozer").unwrap();
         assert!(once.starts_with("# mine\nkeep me\n\n<!-- dozer:todo-guidance:begin -->\n"));
         assert!(once.contains("add_todo"));
-        assert_eq!(upsert(&once, "dozer").unwrap(), once);
+        assert_eq!(upsert_todo(&once, "dozer").unwrap(), once);
     }
 
     #[test]
     fn upsert_replaces_a_stale_block_in_place() {
         let stale = "top\n\n<!-- dozer:todo-guidance:begin -->\nold\n<!-- dozer:todo-guidance:end -->\nbottom\n";
-        let out = upsert(stale, "dozer").unwrap();
+        let out = upsert_todo(stale, "dozer").unwrap();
         assert!(out.starts_with("top\n\n<!-- dozer:todo-guidance:begin -->\n"));
         assert!(out.ends_with("<!-- dozer:todo-guidance:end -->\nbottom\n"));
         assert!(!out.contains("\nold\n"));
@@ -194,27 +219,52 @@ mod tests {
     #[test]
     fn remove_restores_the_original_text() {
         for original in ["", "# mine\nkeep me\n", "no trailing newline", "a\n\n"] {
-            let installed = upsert(original, "dozer").unwrap();
-            let removed = remove(&installed, "dozer").unwrap();
+            let installed = upsert_todo(original, "dozer").unwrap();
+            let removed = remove_todo(&installed, "dozer").unwrap();
             assert_eq!(removed.trim_end(), original.trim_end(), "{original:?}");
         }
     }
 
     #[test]
     fn products_do_not_touch_each_others_blocks() {
-        let both = upsert(&upsert("x\n", "dozer").unwrap(), "digger").unwrap();
-        let without_dozer = remove(&both, "dozer").unwrap();
+        let both = upsert_todo(&upsert_todo("x\n", "dozer").unwrap(), "digger").unwrap();
+        let without_dozer = remove_todo(&both, "dozer").unwrap();
         assert!(without_dozer.contains("digger:todo-guidance:begin"));
         assert!(!without_dozer.contains("dozer:todo-guidance"));
     }
 
     #[test]
+    fn two_blocks_install_and_remove_independently() {
+        let todo = |t: &str| upsert(t, "dozer", "todo-guidance", "todo\n").unwrap();
+        let memory = |t: &str| upsert(t, "dozer", "memory-guidance", "memory\n").unwrap();
+        let drop_todo = |t: &str| remove(t, "dozer", "todo-guidance").unwrap();
+        let drop_memory = |t: &str| remove(t, "dozer", "memory-guidance").unwrap();
+        for original in ["", "# mine\nkeep me\n"] {
+            let both = memory(&todo(original));
+            assert_eq!(memory(&todo(&both)), both, "幂等");
+            assert_eq!(drop_memory(&both), todo(original));
+            assert_eq!(drop_todo(&both), memory(original));
+            assert_eq!(drop_todo(&drop_memory(&both)), original);
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("CLAUDE.md");
+        std::fs::write(&path, "# mine\n").unwrap();
+        assert_eq!(apply(&path, "dozer", true), 0);
+        let installed = std::fs::read_to_string(&path).unwrap();
+        assert!(installed.contains(crate::instructions::TODO_PLAYBOOK));
+        assert!(installed.contains(crate::instructions::MEMORY_PLAYBOOK));
+        assert_eq!(apply(&path, "dozer", false), 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\n");
+    }
+
+    #[test]
     fn unpaired_markers_are_refused() {
         let broken = "<!-- dozer:todo-guidance:begin -->\nno end\n";
-        assert!(upsert(broken, "dozer").is_err());
-        assert!(remove(broken, "dozer").is_err());
+        assert!(upsert_todo(broken, "dozer").is_err());
+        assert!(remove_todo(broken, "dozer").is_err());
         let reversed = "<!-- dozer:todo-guidance:end -->\n<!-- dozer:todo-guidance:begin -->\n";
-        assert!(upsert(reversed, "dozer").is_err());
+        assert!(upsert_todo(reversed, "dozer").is_err());
     }
 
     #[test]

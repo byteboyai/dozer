@@ -17,13 +17,5 @@ pub const BROWSER_PLAYBOOK: &str = "\
 8. 面板真的不可用时错误类别是 project_unavailable / target_unavailable，按提示让用户处理，不要假设操作已生效。
 ";
 
-/// 任务工具存在时的 playbook:告诉 agent 什么时候该主动往 Todo 面板记事。
-pub const TODO_PLAYBOOK: &str = "\
-任务面板指引（Dozer Todo 面板，add_todo / list_todos）：
-1. 工作中发现不在当前任务范围内、但值得后续跟进的事（顺手发现的 bug、需要重构的地方、遗留的 TODO、没做完的部分），用 add_todo 记下来，不要顺手去改，也不要只在回复里一提而过。
-2. 用户一次提出多件事时，先把它们拆成多条任务再逐条处理。
-3. 新增前先 list_todos 看有没有同样的任务，避免重复。
-4. 一条任务只写一件事，文字写成别人单独看也能懂的完整句子；有合适分类时用 set_todo_category 归类。
-5. 只记真正需要后续动作的事；当前正在做的工作、纯信息性的发现不要记。
-6. 不要替用户勾选任务，也不要改用户自己写的任务文字，除非用户明确要求。
-";
+/// 任务面板与项目记忆的指引,正文在 `dozer_core::guidance`(只维护一处)。
+pub use dozer_core::guidance::{MEMORY_PLAYBOOK, TODO_PLAYBOOK};

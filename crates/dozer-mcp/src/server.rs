@@ -2216,13 +2216,24 @@ impl DozerMcpServer {
             .write_memory(project_id, &title, &kind, &description, &body, &actor)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        Ok(CallToolResult::structured(json!({
+        // 改已确认条目时正文不动,提交的内容落在待审修订里。只看有没有修订
+        // 不够:本次若与现正文相同,挂着的是更早那次的修订。
+        let proposed = detail
+            .revision
+            .as_ref()
+            .is_some_and(|r| r.kind == kind && r.description == description && r.body == body);
+        let mut value = json!({
             "id": detail.id,
             "title": detail.title,
             "kind": detail.kind,
             "description": detail.description,
             "updated_by": detail.updated_by,
-        })))
+            "review_state": detail.review_state,
+        });
+        if proposed {
+            value["note"] = json!("该条目已确认,本次修改作为修订提交,待用户确认");
+        }
+        Ok(CallToolResult::structured(value))
     }
 
     pub async fn list_memories(
@@ -2241,12 +2252,14 @@ impl DozerMcpServer {
         let value = json!(
             memories
                 .into_iter()
+                .filter(|m| m.visible_to_agents())
                 .map(|m| json!({
                     "id": m.id,
                     "title": m.title,
                     "kind": m.kind,
                     "description": m.description,
                     "updated_by": m.updated_by,
+                    "review_state": m.review_state,
                 }))
                 .collect::<Vec<_>>()
         );
@@ -2261,27 +2274,37 @@ impl DozerMcpServer {
             .resolve_project_and_agent()
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        let id = if let Ok(id) = title_or_id.parse::<i64>() {
-            id
-        } else {
-            let memories = self
-                .client
-                .list_memories(project_id)
-                .await
-                .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-            memories
-                .into_iter()
-                .find(|m| m.title == title_or_id)
-                .ok_or_else(|| {
-                    McpError::internal_error(format!("未找到标题为 {title_or_id} 的记忆"), None)
-                })?
-                .id
+        // id 和标题都只在可见条目里找:不可见的条目与不存在的得到同一个错误。
+        let numeric = title_or_id.parse::<i64>().ok();
+        let not_found = || {
+            let message = match numeric {
+                Some(id) => format!("记忆不存在: id={id}"),
+                None => format!("未找到标题为 {title_or_id} 的记忆"),
+            };
+            McpError::internal_error(message, None)
         };
+        let id = self
+            .client
+            .list_memories(project_id)
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?
+            .into_iter()
+            .filter(|m| m.visible_to_agents())
+            .find(|m| match numeric {
+                Some(id) => m.id == id,
+                None => m.title == title_or_id,
+            })
+            .ok_or_else(not_found)?
+            .id;
         let detail = self
             .client
             .get_memory(project_id, id)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        // 列出与读取之间状态可能变了。
+        if !dozer_model::visible_to_agents(detail.review_state, detail.source) {
+            return Err(not_found());
+        }
         Ok(CallToolResult::structured(json!({
             "id": detail.id,
             "title": detail.title,
@@ -2289,6 +2312,7 @@ impl DozerMcpServer {
             "description": detail.description,
             "body": detail.body,
             "updated_by": detail.updated_by,
+            "review_state": detail.review_state,
             "history": detail.history.iter().map(|h| json!({
                 "changed_ms": h.changed_ms,
                 "changed_by": h.changed_by,
@@ -2436,6 +2460,9 @@ impl ServerHandler for DozerMcpServer {
         let mut sections: Vec<&str> = Vec::new();
         if has_todo_tools {
             sections.push(crate::instructions::TODO_PLAYBOOK);
+        }
+        if tool_names.iter().any(|name| name == "write_memory") {
+            sections.push(crate::instructions::MEMORY_PLAYBOOK);
         }
         if self.features.browser && has_browser_tools {
             // The per-tool descriptions cannot explain the workflow between the

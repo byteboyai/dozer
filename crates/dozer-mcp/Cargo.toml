@@ -30,6 +30,7 @@ dozer-panel-browser = { path = "../dozer-panel-browser", default-features = fals
 # ssh 面板的能力声明(只有声明,不带 SSH 库)。
 dozer-panel-ssh = { path = "../dozer-panel-ssh" }
 dozer-client = { path = "../dozer-client" }
+dozer-model = { path = "../dozer-model" }
 # 截图 artifact 的沙箱读取:符号链接/`..`/FIFO 一律拒,绝不信线上给的绝对路径。
 dozer-file-io = { path = "../dozer-file-io" }
 base64.workspace = true
@@ -45,6 +46,7 @@ toml_edit = "0.25"
 # capability_routes 的 schema 等价性测试用。
 schemars = "1"
 dozerd = { path = "../dozerd" }
+dozer-store-project = { path = "../dozer-store-project" }
 bytehost-apps = { workspace = true, features = ["server"] }
 tempfile = "3"
 # 测试里造确定性的临时仓库(与 Dozer 自己读历史用同一个底层)。

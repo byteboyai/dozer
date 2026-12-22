@@ -1,6 +1,7 @@
 pub mod agent_paths;
 pub mod browser_capability;
 pub mod bundle;
+pub mod guidance;
 pub mod log;
 pub mod paths;
 pub mod protocol;

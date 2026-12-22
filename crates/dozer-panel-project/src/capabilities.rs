@@ -46,7 +46,7 @@ fn get_schema() -> serde_json::Value {
 /// 按标题 upsert 一条共享记忆。
 pub const WRITE_MEMORY: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("write_memory", CapabilityPolicy::Write),
-    description: "记忆优先读写这里,不要用你自己本地的记忆机制。按标题在项目内 upsert:标题已存在就更新,不存在就新建。写入前建议先调 list_memories 看看有没有同名条目可以更新,避免重复记忆。kind 建议用 user/feedback/project/reference 之一,但不强制。",
+    description: "写项目共享记忆(按标题 upsert,写前先 list_memories 查重)。内容需经用户确认;对已确认条目的修改会作为待审修订提交。kind 建议用 user/feedback/project/reference。",
     params_schema: write_schema,
 };
 
