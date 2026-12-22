@@ -49,5 +49,8 @@
   "sftp.local_tree": "本地机器项目文件树",
   "sftp.remote_tree": "远程主机文件树",
   "sftp.upload": "上传",
-  "sftp.download": "下载"
+  "sftp.download": "下载",
+  "card.agent_auto_badge": "agent 自动",
+  "form.agent_auto_approve": "允许 agent 自动执行(不再逐次询问)",
+  "form.agent_auto_approve_hint": "开启后,agent 可以在这台主机上无人值守地执行任意命令,不再逐次确认。仅对你信任的主机开启。"
 }

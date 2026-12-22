@@ -41,6 +41,22 @@ impl App {
             ssh::Message::TestConnectionResult(project_id, host_id, result) => {
                 self.ssh_test_connection_result(project_id, host_id, result)
             }
+            // 审批「批准并不再询问」:主机按项目存,必须落到消息指名的项目,
+            // 而不是聚焦项目(同 `TestConnectionResult` 的 `with_project` 路径)。
+            msg @ ssh::Message::AgentAutoApprove { .. } => {
+                let Some(project_id) = ssh::message_project(&msg) else {
+                    return;
+                };
+                self.with_project(project_id, move |ws, io| {
+                    let handle = io.handle.clone();
+                    let repo_path = ws
+                        .project
+                        .as_ref()
+                        .map(|p| PathBuf::from(&p.path))
+                        .unwrap_or_default();
+                    ssh::update(&mut ws.ssh, msg, project_id, &repo_path, &handle, |_| {});
+                });
+            }
             ssh::Message::UnknownKeyDetected(project_id, host_id, fingerprint, key_bytes) => {
                 self.ssh_unknown_key_detected(project_id, host_id, fingerprint, key_bytes)
             }

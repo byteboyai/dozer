@@ -49,5 +49,8 @@
   "sftp.local_tree": "Local machine project file tree",
   "sftp.remote_tree": "Remote host file tree",
   "sftp.upload": "Upload",
-  "sftp.download": "Download"
+  "sftp.download": "Download",
+  "card.agent_auto_badge": "Agent auto",
+  "form.agent_auto_approve": "Allow agent to run without asking",
+  "form.agent_auto_approve_hint": "When on, an agent can run any command on this host unattended, with no confirmation each time. Only enable it for hosts you trust."
 }

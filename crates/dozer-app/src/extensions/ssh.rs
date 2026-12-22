@@ -147,6 +147,10 @@ pub struct SshHost {
     pub port: u16,
     pub username: String,
     pub auth: AuthMethod,
+    /// 允许外部 agent 在这台主机上不经逐次审批直接执行命令。旧文件没有该字段,
+    /// 读作 `false`。
+    #[serde(default)]
+    pub agent_auto_approve: bool,
 }
 
 /// 某台主机当前的连接测试状态,画在卡片上。
@@ -179,6 +183,8 @@ pub struct SshHostDraft {
     pub use_private_key: bool,
     pub key_path: String,
     pub password: String,
+    /// 编辑已有主机时由主机带入,保存时原样写回(不能因为改了别的字段被重置)。
+    pub agent_auto_approve: bool,
 }
 
 /// 挂在每个 `Workspace` 上:当前项目配置的 SSH 主机列表 + 编辑态 + 每台
@@ -612,6 +618,16 @@ pub enum Message {
     DraftAuthMethodToggled(bool), // true = 用私钥,false = 用密码
     DraftKeyPathChanged(String),
     DraftPasswordChanged(String),
+    DraftAgentAutoApproveToggled(bool),
+    /// 审批弹窗「批准并不再询问」:把这台主机置为允许 agent 自动执行。带
+    /// `project_id`——主机按项目存,消息必须路由到该项目的 workspace,不能落到
+    /// 当前聚焦的项目(见 `message_project`)。
+    // 构造方是审批弹窗的「批准并不再询问」按钮,由后续任务接上;在此之前只有测试构造。
+    #[allow(dead_code)]
+    AgentAutoApprove {
+        project_id: i64,
+        host_id: String,
+    },
     /// 表单任意输入框被右键:内核拦截,不进 `update`——转发成顶层
     /// `Message::TextInputMenuOpen` 弹出通用输入框右键菜单(见 app.rs)。
     TextInputMenuOpen(crate::app::TextInputTarget),
@@ -691,6 +707,15 @@ pub enum Message {
     Hover(HoverId, bool),
 }
 
+/// 消息自带的目标项目(异步/跨项目消息);`None` 表示作用于聚焦项目。
+/// `update_ssh_ui` 用它决定是 `with_project` 还是 `with_focused_project`。
+pub(crate) fn message_project(msg: &Message) -> Option<i64> {
+    match msg {
+        Message::AgentAutoApprove { project_id, .. } => Some(*project_id),
+        _ => None,
+    }
+}
+
 pub fn update(
     ws_state: &mut WorkspaceState,
     msg: Message,
@@ -719,6 +744,7 @@ pub fn update(
                     use_private_key,
                     key_path,
                     password: String::new(),
+                    agent_auto_approve: h.agent_auto_approve,
                 });
             }
         }
@@ -729,6 +755,15 @@ pub fn update(
         Message::DraftAuthMethodToggled(v) => set_draft(ws_state, |d| d.use_private_key = v),
         Message::DraftKeyPathChanged(v) => set_draft(ws_state, |d| d.key_path = v),
         Message::DraftPasswordChanged(v) => set_draft(ws_state, |d| d.password = v),
+        Message::DraftAgentAutoApproveToggled(v) => {
+            set_draft(ws_state, |d| d.agent_auto_approve = v)
+        }
+        Message::AgentAutoApprove { host_id, .. } => {
+            if let Some(h) = ws_state.hosts.iter_mut().find(|h| h.id == host_id) {
+                h.agent_auto_approve = true;
+                persist_hosts(ws_state, repo_path);
+            }
+        }
         Message::DraftSave => {
             let Some(draft) = ws_state.editing.take() else {
                 return;
@@ -755,6 +790,7 @@ pub fn update(
                 port: draft.port.parse().unwrap_or(22),
                 username: draft.username.trim().to_string(),
                 auth,
+                agent_auto_approve: draft.agent_auto_approve,
             };
             if let Some(pos) = ws_state.hosts.iter().position(|h| h.id == id) {
                 ws_state.hosts[pos] = host;
@@ -1061,11 +1097,25 @@ fn host_card<'a>(
         Some(os) => format!("{} ({os})", host.name),
         None => host.name.clone(),
     };
+    let name_row = row![
+        text(name)
+            .size(byteui::theme::font::body())
+            .color(byteui::theme::color::current().cream),
+    ]
+    .spacing(8)
+    .align_y(iced_widget::core::Alignment::Center);
+    let name_row = if host.agent_auto_approve {
+        name_row.push(
+            text(t("card.agent_auto_badge", "Agent auto", locale))
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+        )
+    } else {
+        name_row
+    };
     let card = container(
         column![
-            text(name)
-                .size(byteui::theme::font::body())
-                .color(byteui::theme::color::current().cream),
+            name_row,
             text(format!("{}@{}:{}", host.username, host.host, host.port))
                 .size(byteui::theme::font::caption_sm())
                 .color(byteui::theme::color::current().dim),
@@ -1345,6 +1395,24 @@ pub fn ssh_host_card<'a>(
         .spacing(20),
     ]
     .spacing(10);
+
+    col = col.push(
+        column![
+            radio_dot(
+                t("form.agent_auto_approve", "Allow agent to run without asking", locale),
+                draft.agent_auto_approve,
+                Message::DraftAgentAutoApproveToggled(!draft.agent_auto_approve)
+            ),
+            text(t(
+                "form.agent_auto_approve_hint",
+                "When on, an agent can run any command on this host unattended, with no confirmation each time.",
+                locale
+            ))
+            .size(byteui::theme::font::caption_sm())
+            .color(byteui::theme::color::current().dim),
+        ]
+        .spacing(4),
+    );
 
     if draft.use_private_key {
         col = col.push(wrap_ssh_field(
@@ -1747,7 +1815,117 @@ mod tests {
             port: 22,
             username: "deploy".into(),
             auth: AuthMethod::Password,
+            agent_auto_approve: false,
         }
+    }
+
+    fn run(ws: &mut WorkspaceState, msg: Message, project_id: i64, repo: &Path) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        update(ws, msg, project_id, repo, rt.handle(), |_| {});
+    }
+
+    #[test]
+    fn old_hosts_json_without_the_field_loads_as_off() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".dozer")).unwrap();
+        std::fs::write(
+            hosts_path(dir.path()),
+            r#"[{"id":"h1","name":"n","host":"x","port":22,"username":"u","auth":"Password"}]"#,
+        )
+        .unwrap();
+        let mut ws = WorkspaceState::default();
+        reload_from_disk(&mut ws, dir.path());
+        assert_eq!(ws.hosts.len(), 1);
+        assert!(!ws.hosts[0].agent_auto_approve);
+    }
+
+    #[test]
+    fn editing_an_existing_host_keeps_its_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = host("h1");
+        h.agent_auto_approve = true;
+        let mut ws = WorkspaceState {
+            hosts: vec![h],
+            ..Default::default()
+        };
+        run(&mut ws, Message::EditHostStart("h1".into()), 1, dir.path());
+        run(&mut ws, Message::DraftSave, 1, dir.path());
+        assert!(ws.hosts[0].agent_auto_approve);
+    }
+
+    #[test]
+    fn draft_toggle_flips_the_flag() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState::default();
+        run(&mut ws, Message::AddHostStart, 1, dir.path());
+        run(
+            &mut ws,
+            Message::DraftAgentAutoApproveToggled(true),
+            1,
+            dir.path(),
+        );
+        assert!(ws.editing.as_ref().unwrap().agent_auto_approve);
+        run(
+            &mut ws,
+            Message::DraftAgentAutoApproveToggled(false),
+            1,
+            dir.path(),
+        );
+        assert!(!ws.editing.as_ref().unwrap().agent_auto_approve);
+    }
+
+    #[test]
+    fn agent_auto_approve_message_sets_the_flag_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState {
+            hosts: vec![host("h1"), host("h2")],
+            ..Default::default()
+        };
+        let msg = Message::AgentAutoApprove {
+            project_id: 1,
+            host_id: "h1".into(),
+        };
+        run(&mut ws, msg, 1, dir.path());
+        assert!(ws.hosts[0].agent_auto_approve);
+        assert!(!ws.hosts[1].agent_auto_approve);
+        let mut reloaded = WorkspaceState::default();
+        reload_from_disk(&mut reloaded, dir.path());
+        assert!(reloaded.hosts[0].agent_auto_approve);
+        assert!(!reloaded.hosts[1].agent_auto_approve);
+    }
+
+    #[test]
+    fn unknown_host_id_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState {
+            hosts: vec![host("h1")],
+            ..Default::default()
+        };
+        let msg = Message::AgentAutoApprove {
+            project_id: 1,
+            host_id: "nope".into(),
+        };
+        run(&mut ws, msg, 1, dir.path());
+        assert!(!ws.hosts[0].agent_auto_approve);
+        assert!(!hosts_path(dir.path()).exists(), "nothing to persist");
+    }
+
+    #[test]
+    fn agent_auto_approve_routes_to_the_named_project_not_the_focused_one() {
+        // 构造两个真实 Workspace 不现实(需要 EventLoopProxy);把路由决策抽成纯函数
+        // `message_project`(App 端的 `update_ssh_ui` 分支用它再交给 `with_project`,
+        // 与 `TestConnectionResult` 同一条路径)。聚焦项目 A=1,消息指向 B=2。
+        let focused_a = 1;
+        let msg = Message::AgentAutoApprove {
+            project_id: 2,
+            host_id: "h".into(),
+        };
+        assert_eq!(message_project(&msg), Some(2));
+        assert_ne!(message_project(&msg), Some(focused_a));
+        // 其它同步消息没有指定项目,仍走聚焦项目。
+        assert_eq!(message_project(&Message::DraftCancel), None);
     }
 
     #[test]
