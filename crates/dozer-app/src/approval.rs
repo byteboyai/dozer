@@ -76,6 +76,9 @@ pub(crate) const GATES: &[Gate] = &[
     ssh_gate("ssh_sftp_list"),
     ssh_gate("ssh_sftp_read"),
     ssh_gate("ssh_sftp_write"),
+    ssh_gate("ssh_sftp_remove"),
+    ssh_gate("ssh_sftp_upload"),
+    ssh_gate("ssh_sftp_download"),
 ];
 
 #[cfg(test)]

@@ -79,6 +79,10 @@ impl TrustStore {
         Self::at(dozer_core::paths::state_dir().join("ssh_agent_trust.json"))
     }
 
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// 信任文件确定在项目目录之外才返回自己。落在里面(如把 `$HOME` 当项目打开)时,
     /// 项目里的 agent 能伪造条目;任一路径无法规范化也按里面处理。
     ///

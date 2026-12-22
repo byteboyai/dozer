@@ -16,6 +16,7 @@ use futures::FutureExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::action::{self, Action, run_action};
+use super::local::LocalScope;
 use super::lookup::{HOST_CHANGED, target_host};
 use crate::extensions::ssh::key_file::KeyLoadError;
 use crate::extensions::ssh::{AuthMethod, Credential, SshError, SshHost, handshake_with};
@@ -138,9 +139,12 @@ impl Job {
 pub(crate) fn prepare_job(
     request: &CapabilityRequest,
     hosts: &[SshHost],
+    scope: &LocalScope,
     bound: Option<&str>,
 ) -> Result<Job, String> {
-    let (host_key, action) = action::parse(request)?;
+    let (host_key, action) = action::parse(request, scope)?;
+    // 审批前查过,但等待期间文件可能变了;趁还没读凭据、没连接,再查一次。
+    action.check_local()?;
     let mut host = target_host(hosts, &host_key, bound)?.clone();
     if let AuthMethod::PrivateKey { key_path } = &mut host.auth {
         let Some(key) = &host.resolved_key else {
@@ -290,7 +294,7 @@ mod tests {
     // ---- 执行绑定展示过的主机 ----
 
     fn prepare_error(hosts: &[SshHost], bound: Option<&str>) -> String {
-        match prepare_job(&exec_request("web"), hosts, bound) {
+        match prepare_job(&exec_request("web"), hosts, &LocalScope::default(), bound) {
             Ok(_) => panic!("expected a failure"),
             Err(message) => message,
         }
@@ -327,6 +331,7 @@ mod tests {
             prepare_job(
                 &exec_request("web"),
                 &[key_host("/keys/deploy")],
+                &LocalScope::default(),
                 Some(&bound)
             )
             .is_ok()
@@ -344,8 +349,9 @@ mod tests {
         target.auth = AuthMethod::PrivateKey {
             key_path: "/project/configured".into(),
         };
+        let project = Project::new();
         for request in sftp_requests() {
-            let job = prepare_job(&request, &[target.clone()], None).expect("job");
+            let job = prepare_job(&request, &[target.clone()], &project.scope, None).expect("job");
             let resolved = AuthMethod::PrivateKey {
                 key_path: "/keys/resolved".into(),
             };
@@ -362,15 +368,16 @@ mod tests {
 
             let mut unresolved = target.clone();
             unresolved.resolved_key = None;
-            assert!(prepare_job(&request, &[unresolved], None).is_err());
+            assert!(prepare_job(&request, &[unresolved], &project.scope, None).is_err());
         }
     }
 
     #[tokio::test]
     async fn sftp_shares_the_liveness_checks_and_the_host_limit() {
+        let project = Project::new();
         for request in sftp_requests() {
             let hosts = [host("a1", "web")];
-            let job = || prepare_job(&request, &hosts, None).expect("job");
+            let job = || prepare_job(&request, &hosts, &project.scope, None).expect("job");
             let limiter = HostLimiter::default();
             let dead = run_job(
                 job(),
@@ -401,13 +408,14 @@ mod tests {
 
     #[tokio::test]
     async fn a_panicking_job_reports_one_internal_failure_and_frees_the_slot() {
+        let project = Project::new();
         let mut requests = sftp_requests().to_vec();
         requests.push(exec_request("web"));
         for request in requests {
             let limiter = HostLimiter::default();
             let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
             let result = run_job(
-                prepare_job(&request, &[host("a1", "web")], None).expect("job"),
+                prepare_job(&request, &[host("a1", "web")], &project.scope, None).expect("job"),
                 &limiter,
                 async || answer(CapabilityStatus::Running),
                 || None,
@@ -437,7 +445,7 @@ mod tests {
         let args = serde_json::json!({ "path": file.path(), "max_bytes": 100 });
         let request = sftp_request("ssh_sftp_read", args);
         let result = run_job(
-            prepare_job(&request, &[host("a1", "web")], None).expect("job"),
+            prepare_job(&request, &[host("a1", "web")], &LocalScope::default(), None).expect("job"),
             &HostLimiter::default(),
             async || answer(CapabilityStatus::Running),
             || None,
@@ -450,12 +458,35 @@ mod tests {
         assert_eq!(error.message, "服务器返回的数据超出请求的长度");
     }
 
+    /// 等待审批期间本地文件变了:连接之前就失败。
+    #[test]
+    fn a_local_file_that_changed_while_waiting_fails_before_connecting() {
+        let project = Project::new();
+        let prepare = |capability| {
+            let requests = sftp_requests();
+            let request = requests.iter().find(|r| r.capability == capability);
+            let hosts = [host("a1", "web")];
+            prepare_job(request.unwrap(), &hosts, &project.scope, None).map(|_| ())
+        };
+        assert!(prepare("ssh_sftp_upload").is_ok() && prepare("ssh_sftp_download").is_ok());
+        std::fs::remove_file(project.root().join(UPLOAD_SOURCE)).unwrap();
+        std::fs::write(project.root().join(DOWNLOAD_TARGET), "x").unwrap();
+        assert!(prepare("ssh_sftp_upload").is_err());
+        assert!(prepare("ssh_sftp_download").is_err());
+    }
+
     #[test]
     fn exec_follows_the_shown_host_not_the_name() {
         let bound = ask_for(&[host("a1", "web")], "web").bound.unwrap();
         // 等待期间 a1 改名,另一台主机占用了原来的名字。
         let hosts = [host("b2", "web"), host("a1", "renamed")];
-        let job = prepare_job(&exec_request("web"), &hosts, Some(&bound)).expect("job");
+        let job = prepare_job(
+            &exec_request("web"),
+            &hosts,
+            &LocalScope::default(),
+            Some(&bound),
+        )
+        .expect("job");
         assert_eq!(job.host.id, "a1");
     }
 
@@ -464,7 +495,7 @@ mod tests {
     fn job(timeout_secs: Option<u32>) -> Job {
         let mut request = exec_request("web");
         request.args["timeout_secs"] = timeout_secs.into();
-        prepare_job(&request, &[host("a1", "web")], None).expect("job")
+        prepare_job(&request, &[host("a1", "web")], &LocalScope::default(), None).expect("job")
     }
 
     fn outcome() -> serde_json::Value {

@@ -3,6 +3,7 @@
 use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest};
 
 use super::action::{self, Action};
+use super::local::{LocalScope, LocalView};
 use super::lookup::target_host;
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
@@ -19,7 +20,15 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
     let trust_available = ctx
         .workspace
         .is_some_and(|ws| ws.ssh.agent_trust_available());
-    decide_for(ctx.request, hosts, trust_available, ctx.locale, ctx.bound)
+    let scope = ctx.workspace.map(|ws| ws.ssh.local_scope().clone());
+    decide_for(
+        ctx.request,
+        hosts,
+        trust_available,
+        &scope.unwrap_or_default(),
+        ctx.locale,
+        ctx.bound,
+    )
 }
 
 /// [`decide`] 的纯逻辑;`hosts` 为 `None` 表示项目尚未载入;`trust_available`
@@ -28,6 +37,7 @@ pub(in crate::extensions::ssh) fn decide_for(
     request: &CapabilityRequest,
     hosts: Option<&[SshHost]>,
     trust_available: bool,
+    scope: &LocalScope,
     locale: &str,
     bound: Option<&str>,
 ) -> Decision {
@@ -37,9 +47,13 @@ pub(in crate::extensions::ssh) fn decide_for(
             "项目尚未载入".into(),
         );
     };
-    let target = action::parse(request)
-        .and_then(|(key, action)| target_host(hosts, &key, bound).map(|host| (action, host)));
-    let (action, host) = match target {
+    let target = action::parse(request, scope).and_then(|(key, action)| {
+        let host = target_host(hosts, &key, bound)?;
+        // 不合格的本地路径在这里就失败,不拿去问用户,免确认的主机也一样。
+        let local = action.check_local()?;
+        Ok((action, local, host))
+    });
+    let (action, local, host) = match target {
         Ok(target) => target,
         Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
     };
@@ -84,7 +98,7 @@ pub(in crate::extensions::ssh) fn decide_for(
         title,
         fields: action_fields,
         detail,
-    } = summarize(action, &host.name, locale);
+    } = summarize(action, local, &host.name, locale);
     fields.extend(action_fields);
     fields.push((
         t("agent.field_agent", "Agent", locale),
@@ -120,14 +134,45 @@ struct ActionSummary {
     detail: Option<String>,
 }
 
-/// 只依据参数,不连接主机(所以不知道目标是否已存在)。
-fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
+/// 标题里的路径最多多少个字符。
+const TITLE_PATH_CHARS: usize = 80;
+
+/// 标题用的路径:太长时省略中间,开头和文件名都还看得见;完整路径另有字段。先转义再
+/// 截断,否则不可见字符转义后又会变长。
+fn title_path(path: &str) -> String {
+    let path = sanitize_line(path);
+    let count = path.chars().count();
+    if count <= TITLE_PATH_CHARS {
+        return path;
+    }
+    let (head, tail) = (TITLE_PATH_CHARS / 3, TITLE_PATH_CHARS * 2 / 3);
+    let start: String = path.chars().take(head).collect();
+    let end: String = path.chars().skip(count - tail).collect();
+    format!("{start}…{end}")
+}
+
+/// 只依据参数与本机一端的文件,不连接主机(所以不知道远端目标是否已存在)。
+fn summarize(action: Action, local: Option<LocalView>, host: &str, locale: &str) -> ActionSummary {
     let args = |key: &str, fallback: &str, args: &[(&str, &str)]| {
         crate::i18n::panel_text_args(SSH_OWNER, key, fallback, locale, args)
     };
     let path_field = |path: &str| {
         let label = t("agent.field_path", "Remote path", locale);
         (label, path.to_string())
+    };
+    let size_field = |bytes: u64| {
+        let size = args(
+            "agent.size_bytes",
+            "{n} bytes",
+            &[("n", &bytes.to_string())],
+        );
+        (t("agent.field_size", "Size", locale), size)
+    };
+    let never_overwrites = || {
+        (
+            t("agent.field_overwrite", "Overwrite", locale),
+            t("agent.overwrite_no", "No, fails if the file exists", locale),
+        )
     };
     match action {
         Action::Exec { command, .. } => ActionSummary {
@@ -165,26 +210,16 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
             let total = content.len();
             let mut fields = vec![
                 path_field(&path),
-                (
-                    t("agent.field_size", "Size", locale),
-                    args(
-                        "agent.size_bytes",
-                        "{n} bytes",
-                        &[("n", &total.to_string())],
-                    ),
-                ),
-                (
-                    t("agent.field_overwrite", "Overwrite", locale),
-                    if overwrite {
-                        t(
-                            "agent.overwrite_yes",
-                            "Yes, replaces the file if it exists",
-                            locale,
-                        )
-                    } else {
-                        t("agent.overwrite_no", "No, fails if the file exists", locale)
-                    },
-                ),
+                size_field(total as u64),
+                if overwrite {
+                    let yes = "Yes, replaces the file if it exists";
+                    (
+                        t("agent.field_overwrite", "Overwrite", locale),
+                        t("agent.overwrite_yes", yes, locale),
+                    )
+                } else {
+                    never_overwrites()
+                },
             ];
             let shown = content.floor_char_boundary(WRITE_PREVIEW_BYTES);
             if shown < total {
@@ -206,6 +241,62 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
                 ),
                 fields,
                 detail: (shown > 0).then(|| content[..shown].to_string()),
+            }
+        }
+        Action::Remove { path } => ActionSummary {
+            title: args(
+                "agent.remove_title",
+                "Delete on {host}: {path}",
+                &[("host", host), ("path", &title_path(&path))],
+            ),
+            fields: vec![
+                path_field(&path),
+                (
+                    t("agent.field_action", "Action", locale),
+                    t(
+                        "agent.remove_kind",
+                        "Delete a file or an empty directory",
+                        locale,
+                    ),
+                ),
+            ],
+            detail: None,
+        },
+        Action::Upload { remote_path, .. } => {
+            let mut fields = Vec::new();
+            if let Some(local) = local {
+                fields.push((
+                    t("agent.field_local_file", "Local file", locale),
+                    local.path,
+                ));
+                fields.extend(local.size.map(size_field));
+            }
+            fields.extend([path_field(&remote_path), never_overwrites()]);
+            ActionSummary {
+                title: args(
+                    "agent.upload_title",
+                    "Upload a file to {host}: {path}",
+                    &[("host", host), ("path", &title_path(&remote_path))],
+                ),
+                fields,
+                detail: None,
+            }
+        }
+        Action::Download { remote_path, .. } => {
+            let mut fields = vec![path_field(&remote_path)];
+            fields.extend(local.map(|local| {
+                let label = t("agent.field_save_to", "Save to", locale);
+                (label, local.path)
+            }));
+            fields.push(never_overwrites());
+            ActionSummary {
+                title: args(
+                    "agent.download_title",
+                    "Download a file from {host}: {path}",
+                    &[("host", host), ("path", &title_path(&remote_path))],
+                ),
+                fields,
+                detail: None,
             }
         }
     }
@@ -234,7 +325,8 @@ pub(crate) fn auto_run_notice(
     locale: &str,
     bound: Option<&str>,
 ) -> Option<AutoRunNotice> {
-    let (key, action) = action::parse(request).ok()?;
+    // 只看是哪一类动作,用不到本地文件。
+    let (key, action) = action::parse(request, &LocalScope::default()).ok()?;
     let host = target_host(hosts, &key, bound).ok()?;
     let (actor, name) = (
         sanitize_line(&actor_label(request, locale)),
@@ -251,7 +343,12 @@ pub(crate) fn auto_run_notice(
                 &args,
             ),
         ),
-        Action::List { .. } | Action::Read { .. } | Action::Write { .. } => (
+        Action::List { .. }
+        | Action::Read { .. }
+        | Action::Write { .. }
+        | Action::Remove { .. }
+        | Action::Upload { .. }
+        | Action::Download { .. } => (
             "ssh-agent-auto-files",
             crate::i18n::panel_keyed_args(
                 SSH_OWNER,
@@ -283,7 +380,16 @@ mod tests {
     #[test]
     fn decide_auto_when_the_host_is_flagged() {
         let hosts = [auto_host("a1", "web"), host("b2", "db")];
-        let decide = |key| decide_for(&exec_request(key), Some(&hosts), true, "zh-CN", None);
+        let decide = |key| {
+            decide_for(
+                &exec_request(key),
+                Some(&hosts),
+                true,
+                &LocalScope::default(),
+                "zh-CN",
+                None,
+            )
+        };
         assert!(matches!(decide("web"), Decision::Auto));
         assert!(matches!(decide("db"), Decision::Ask(_)));
     }
@@ -295,6 +401,7 @@ mod tests {
             &exec_request("web"),
             Some(&hosts),
             false,
+            &LocalScope::default(),
             "zh-CN",
             None,
         ));
@@ -305,7 +412,14 @@ mod tests {
     fn decide_fails_with_candidates_for_an_ambiguous_host() {
         // 即使重名的都已放行也不猜。
         let hosts = [auto_host("a1", "web"), auto_host("b2", "web")];
-        match decide_for(&exec_request("web"), Some(&hosts), true, "zh-CN", None) {
+        match decide_for(
+            &exec_request("web"),
+            Some(&hosts),
+            true,
+            &LocalScope::default(),
+            "zh-CN",
+            None,
+        ) {
             Decision::Fail(CapabilityErrorClass::InvalidParams, message) => {
                 assert!(
                     message.contains("a1") && message.contains("b2"),
@@ -340,6 +454,7 @@ mod tests {
             &request,
             Some(&[auto_host("a1", "web")]),
             true,
+            &LocalScope::default(),
             "zh-CN",
             None,
         ) {
@@ -356,7 +471,14 @@ mod tests {
         let mut request = exec_request("web");
         request.args["command"] = long.clone().into();
         let hosts = [host("a1", "web")];
-        let ask = expect_ask(decide_for(&request, Some(&hosts), true, "zh-CN", None));
+        let ask = expect_ask(decide_for(
+            &request,
+            Some(&hosts),
+            true,
+            &LocalScope::default(),
+            "zh-CN",
+            None,
+        ));
         assert_eq!(ask.panel, "ssh");
         assert_eq!(ask.summary.title, "在 web 上执行命令");
         let values: Vec<&str> = ask.summary.fields.iter().map(|(_, v)| v.as_str()).collect();
@@ -364,7 +486,14 @@ mod tests {
         assert_eq!(ask.summary.detail.as_deref(), Some(long.as_str()));
 
         request.actor = None;
-        let ask = expect_ask(decide_for(&request, Some(&hosts), true, "zh-CN", None));
+        let ask = expect_ask(decide_for(
+            &request,
+            Some(&hosts),
+            true,
+            &LocalScope::default(),
+            "zh-CN",
+            None,
+        ));
         assert_eq!(ask.summary.fields[2].1, "未知");
     }
 
@@ -407,6 +536,7 @@ mod tests {
             &exec_request("web"),
             Some(&hosts),
             true,
+            &LocalScope::default(),
             "zh-CN",
             Some(&bound),
         );
@@ -456,7 +586,15 @@ mod tests {
     fn sftp_ask(capability: &str, args: serde_json::Value) -> ApprovalSummary {
         let request = sftp_request(capability, args);
         let hosts = [host("a1", "web")];
-        expect_ask(decide_for(&request, Some(&hosts), true, "zh-CN", None)).summary
+        expect_ask(decide_for(
+            &request,
+            Some(&hosts),
+            true,
+            &LocalScope::default(),
+            "zh-CN",
+            None,
+        ))
+        .summary
     }
 
     fn field<'a>(summary: &'a ApprovalSummary, label: &str) -> Option<&'a str> {
@@ -522,6 +660,7 @@ mod tests {
             locale: "zh-CN",
             bound: None,
         };
+        let project = Project::new();
         for request in sftp_requests() {
             let gate = crate::approval::gate_for(&request.capability).expect("a gate");
             assert!(std::ptr::fn_addr_eq(
@@ -537,8 +676,9 @@ mod tests {
                 Decision::Fail(CapabilityErrorClass::ProjectUnavailable, _)
             ));
 
-            let decide =
-                |hosts: &[SshHost], trust| decide_for(&request, Some(hosts), trust, "zh-CN", None);
+            let decide = |hosts: &[SshHost], trust| {
+                decide_for(&request, Some(hosts), trust, &project.scope, "zh-CN", None)
+            };
             let auto = [auto_host("a1", "web")];
             assert!(matches!(decide(&auto, true), Decision::Auto));
             assert!(expect_ask(decide(&auto, false)).remember.is_none());
@@ -551,6 +691,152 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn the_new_tools_share_the_ssh_decide_gate() {
+        for capability in ["ssh_sftp_remove", "ssh_sftp_upload", "ssh_sftp_download"] {
+            let gate = crate::approval::gate_for(capability).expect(capability);
+            let shared = decide as fn(&GateContext<'_>) -> Decision;
+            assert!(std::ptr::fn_addr_eq(gate.decide, shared));
+            // 上一个测试对其中每个请求走一遍各种判定。
+            assert!(sftp_requests().iter().any(|r| r.capability == capability));
+        }
+    }
+
+    // ---- 删除、上传、下载 ----
+
+    fn transfer(capability: &str, local: &str, remote: &str) -> CapabilityRequest {
+        let args = serde_json::json!({ "local_path": local, "remote_path": remote });
+        sftp_request(capability, args)
+    }
+
+    fn summary_in(project: &Project, request: &CapabilityRequest) -> ApprovalSummary {
+        let hosts = [host("a1", "web")];
+        let scope = &project.scope;
+        expect_ask(decide_for(
+            request,
+            Some(&hosts),
+            true,
+            scope,
+            "zh-CN",
+            None,
+        ))
+        .summary
+    }
+
+    /// 免确认的主机也一样:都以参数错误结束,既不询问也不放行。
+    fn refusal(project: &Project, request: &CapabilityRequest) -> String {
+        let decide = |host: SshHost| {
+            let hosts = [host];
+            let decision = decide_for(request, Some(&hosts), true, &project.scope, "zh-CN", None);
+            match decision {
+                Decision::Fail(CapabilityErrorClass::InvalidParams, message) => message,
+                other => panic!("expected InvalidParams, got {other:?}"),
+            }
+        };
+        let message = decide(host("a1", "web"));
+        assert_eq!(decide(auto_host("a1", "web")), message);
+        message
+    }
+
+    #[test]
+    fn decide_rejects_a_local_path_outside_the_project_before_asking() {
+        let project = Project::new();
+        let outside = project.dir.path().join("MARK");
+        std::fs::write(&outside, "x").unwrap();
+        for local in ["../MARK", outside.to_str().unwrap()] {
+            let request = transfer("ssh_sftp_upload", local, "/srv/a");
+            let message = refusal(&project, &request);
+            assert!(message.contains("项目目录内"), "{message}");
+            assert!(!message.contains("MARK"), "{message}");
+        }
+        let new = project.dir.path().join("NEW");
+        for local in ["../NEW", new.to_str().unwrap()] {
+            let request = transfer("ssh_sftp_download", local, "/srv/a");
+            let message = refusal(&project, &request);
+            assert!(message.contains("项目目录内"), "{message}");
+            assert!(!message.contains("NEW"), "{message}");
+        }
+    }
+
+    #[test]
+    fn decide_rejects_a_directory_local_path() {
+        let project = Project::new();
+        for capability in ["ssh_sftp_upload", "ssh_sftp_download"] {
+            refusal(&project, &transfer(capability, "build", "/srv/a"));
+        }
+        // 下载不覆盖已有文件。
+        let existing = transfer("ssh_sftp_download", UPLOAD_SOURCE, "/srv/a");
+        assert!(refusal(&project, &existing).contains("已存在"));
+    }
+
+    #[test]
+    fn upload_rejects_files_over_the_size_cap_before_connecting() {
+        let project = Project::new();
+        let big = std::fs::File::create(project.root().join("big")).unwrap();
+        let request = transfer("ssh_sftp_upload", "big", "/srv/a");
+        big.set_len(64 * 1024 * 1024).unwrap();
+        let summary = summary_in(&project, &request);
+        assert_eq!(field(&summary, "大小"), Some("67108864 字节"));
+        big.set_len(64 * 1024 * 1024 + 1).unwrap();
+        assert!(refusal(&project, &request).contains("太大"));
+    }
+
+    #[test]
+    fn transfer_summaries_show_both_paths_and_size() {
+        let project = Project::new();
+        // 绝对路径也按项目内的相对路径展示。
+        let absolute = project.root().join(UPLOAD_SOURCE);
+        for local in [UPLOAD_SOURCE, absolute.to_str().unwrap()] {
+            let request = transfer("ssh_sftp_upload", local, "/srv/a.bin");
+            let summary = summary_in(&project, &request);
+            assert_eq!(summary.title, "上传文件到 web:/srv/a.bin");
+            assert_eq!(field(&summary, "本地文件"), Some(UPLOAD_SOURCE));
+            assert_eq!(field(&summary, "远端路径"), Some("/srv/a.bin"));
+            assert_eq!(field(&summary, "大小"), Some("9 字节"));
+            assert_eq!(field(&summary, "覆盖"), Some("否,文件已存在则失败"));
+        }
+        let request = transfer("ssh_sftp_download", DOWNLOAD_TARGET, "/srv/a.bin");
+        let summary = summary_in(&project, &request);
+        assert_eq!(summary.title, "从 web 下载文件:/srv/a.bin");
+        assert_eq!(field(&summary, "远端路径"), Some("/srv/a.bin"));
+        assert_eq!(field(&summary, "保存到"), Some(DOWNLOAD_TARGET));
+        assert_eq!(field(&summary, "覆盖"), Some("否,文件已存在则失败"));
+        assert_eq!(field(&summary, "大小"), None);
+    }
+
+    /// 展示的是解析后的文件,而不是 agent 给的名字。
+    #[test]
+    fn an_upload_through_a_link_shows_the_real_file() {
+        let project = Project::new();
+        let link = project.root().join("harmless.txt");
+        std::os::unix::fs::symlink(project.root().join(UPLOAD_SOURCE), link).unwrap();
+        let request = transfer("ssh_sftp_upload", "harmless.txt", "/srv/a");
+        let summary = summary_in(&project, &request);
+        assert_eq!(field(&summary, "本地文件"), Some(UPLOAD_SOURCE));
+    }
+
+    #[test]
+    fn remove_summary_names_the_path() {
+        let summary = sftp_ask(
+            "ssh_sftp_remove",
+            serde_json::json!({ "path": "/srv/old/" }),
+        );
+        assert_eq!(summary.title, "在 web 上删除:/srv/old");
+        assert_eq!(field(&summary, "远端路径"), Some("/srv/old"));
+        assert_eq!(field(&summary, "操作"), Some("删除文件或空目录"));
+    }
+
+    #[test]
+    fn a_very_long_path_is_shortened_in_the_title_only() {
+        let path = format!("/start/{}/end.txt", "\u{202e}中".repeat(500));
+        let summary = sftp_ask("ssh_sftp_remove", serde_json::json!({ "path": path }));
+        assert!(summary.title.chars().count() < 100, "{}", summary.title);
+        assert!(summary.title.contains("/start/") && summary.title.ends_with("/end.txt"));
+        assert!(summary.title.contains('…') && !summary.title.contains('\u{202e}'));
+        assert_eq!(field(&summary, "远端路径"), Some(path.as_str()));
+        assert_eq!(title_path(&"x".repeat(80)), "x".repeat(80));
     }
 
     /// 自动放行时日志与 Toast 只用 [`AutoRunNotice`] 的字段。
@@ -566,6 +852,7 @@ mod tests {
             let everything = format!("{:?} {} {}", notice.text, notice.key, notice.host_id);
             assert!(!everything.contains("secret-content"), "{everything}");
             assert!(!everything.contains("config.toml"), "{everything}");
+            assert!(!everything.contains("load-"), "{everything}");
             // 不与「执行了一条命令」互相顶掉。
             let exec = auto_run_notice(&exec_request("web"), &hosts, "zh-CN", None).unwrap();
             assert_ne!(notice.key, exec.key);
@@ -604,6 +891,7 @@ mod tests {
                     &pending.request,
                     Some(hosts),
                     true,
+                    &LocalScope::default(),
                     "zh-CN",
                     bound,
                 ))

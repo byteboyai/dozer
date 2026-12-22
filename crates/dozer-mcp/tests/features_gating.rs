@@ -104,6 +104,9 @@ fn each_feature_group_removes_exactly_its_tools() {
                 "ssh_sftp_list",
                 "ssh_sftp_read",
                 "ssh_sftp_write",
+                "ssh_sftp_remove",
+                "ssh_sftp_upload",
+                "ssh_sftp_download",
             ],
         ),
     ];
@@ -213,6 +216,9 @@ fn ssh_group_tools_appear_only_when_the_feature_is_on() {
         "ssh_sftp_list",
         "ssh_sftp_read",
         "ssh_sftp_write",
+        "ssh_sftp_remove",
+        "ssh_sftp_upload",
+        "ssh_sftp_download",
     ] {
         assert!(DozerMcpServer::has_tool(McpFeatures::all(), name));
         let off = McpFeatures {

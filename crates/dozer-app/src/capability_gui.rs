@@ -42,6 +42,9 @@ pub const HANDLED: &[&str] = &[
     "ssh_sftp_list",
     "ssh_sftp_read",
     "ssh_sftp_write",
+    "ssh_sftp_remove",
+    "ssh_sftp_upload",
+    "ssh_sftp_download",
     // Every browser action, including the two without an MCP tool
     // (`browser_stop` / `browser_clear_scope_storage`) that only ride the
     // legacy wire. `handled_covers_every_browser_action` keeps this in sync
@@ -154,7 +157,8 @@ pub(crate) fn plan(request: &CapabilityRequest, project_loaded: bool) -> Plan {
                 }))
             }
         }
-        "ssh_list_hosts" | "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write" => {
+        "ssh_list_hosts" | "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write"
+        | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
             if project_loaded {
                 Plan::Ssh
             } else {
@@ -638,8 +642,10 @@ impl App {
                 &request.request_id,
                 list_hosts_value(ws.ssh.hosts()),
             )),
-            "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write" => {
-                match ssh::agent::prepare_job(request, ws.ssh.hosts(), bound) {
+            "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write"
+            | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
+                let (hosts, scope) = (ws.ssh.hosts(), ws.ssh.local_scope());
+                match ssh::agent::prepare_job(request, hosts, scope, bound) {
                     Ok(job) => {
                         spawn_ssh_job(io, project_id, job);
                         None
@@ -1043,6 +1049,9 @@ mod tests {
             "ssh_sftp_list",
             "ssh_sftp_read",
             "ssh_sftp_write",
+            "ssh_sftp_remove",
+            "ssh_sftp_upload",
+            "ssh_sftp_download",
         ];
         expected.extend_from_slice(dozer_core::browser_capability::BROWSER_CAPABILITY_NAMES);
         expected.sort_unstable();

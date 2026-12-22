@@ -259,6 +259,8 @@ pub struct WorkspaceState {
     /// 自动放行的信任库;`None` 时谁都不信任,也不能放行(见
     /// [`Self::agent_trust_available`])。
     trust: Option<trust::TrustStore>,
+    /// 外部 agent 上传下载时能碰的本地文件范围。
+    local_scope: agent::LocalScope,
     editing: Option<SshHostDraft>,
     test_status: HashMap<String, TestStatus>,
     pending_unknown_keys: HashMap<String, Vec<u8>>,
@@ -304,6 +306,9 @@ impl WorkspaceState {
     /// (见 [`trust::TrustStore::outside_of`])。
     pub(crate) fn agent_trust_available(&self) -> bool {
         self.trust.is_some()
+    }
+    pub(crate) fn local_scope(&self) -> &agent::LocalScope {
+        &self.local_scope
     }
     pub fn editing(&self) -> Option<&SshHostDraft> {
         self.editing.as_ref()
@@ -421,6 +426,10 @@ pub(crate) fn state_for_project(
     trust: trust::TrustStore,
 ) -> WorkspaceState {
     let mut state = WorkspaceState {
+        local_scope: agent::LocalScope {
+            project_root: repo.to_path_buf(),
+            trust_file: trust.path().to_path_buf(),
+        },
         trust: trust.outside_of(repo),
         ..WorkspaceState::default()
     };
@@ -2150,7 +2159,20 @@ mod tests {
 
     fn decide(ws: &WorkspaceState, host: &str) -> crate::approval::Decision {
         let available = ws.agent_trust_available();
-        agent::decide_for(&exec_request(host), Some(&ws.hosts), available, "en", None)
+        let scope = ws.local_scope();
+        let request = exec_request(host);
+        agent::decide_for(&request, Some(&ws.hosts), available, scope, "en", None)
+    }
+
+    /// 信任库不可用时(信任文件在项目里)更要知道它在哪里:下载不能写到那里。
+    #[test]
+    fn the_local_scope_names_the_project_and_the_trust_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("trust.json");
+        let ws = state_for_project(dir.path(), 1, trust::TrustStore::at(file.clone()));
+        assert!(!ws.agent_trust_available());
+        assert_eq!(ws.local_scope().project_root, dir.path());
+        assert_eq!(ws.local_scope().trust_file, file);
     }
 
     #[test]
@@ -2318,7 +2340,9 @@ mod tests {
         assert!(!fixture.state.path().join("trust.json").exists());
         // 这一次的命令同样因绑定不符被拒。
         let bound = ask.bound.as_deref();
-        assert!(agent::prepare_job(&exec_request("h1"), &ws.hosts, bound).is_err());
+        assert!(
+            agent::prepare_job(&exec_request("h1"), &ws.hosts, ws.local_scope(), bound).is_err()
+        );
     }
 
     /// 项目外的两把真实存在的私钥文件,各配一台主机 `h1`。

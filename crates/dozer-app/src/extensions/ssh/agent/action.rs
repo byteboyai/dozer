@@ -5,7 +5,7 @@ use std::future::Future;
 use dozer_core::protocol::CapabilityRequest;
 use dozer_panel_ssh::{
     ExecParams, SFTP_READ_DEFAULT_BYTES, SFTP_READ_MAX_BYTES, SFTP_WRITE_MAX_BYTES, SftpListParams,
-    SftpReadParams, SftpWriteParams,
+    SftpReadParams, SftpRemoveParams, SftpTransferParams, SftpWriteParams,
 };
 use russh::client::{Handle, Handler};
 use serde::Serialize;
@@ -13,9 +13,13 @@ use serde::de::DeserializeOwned;
 
 use super::dispatch::{CONNECT_TIMEOUT, JobError};
 use super::exec::{clamp_timeout_secs, run_exec};
+use super::local::{LocalFile, LocalScope, LocalView};
 use crate::extensions::ssh::SshError;
 use crate::extensions::ssh::sftp::{open_raw_sftp_on, open_sftp_on};
-use crate::extensions::ssh::sftp_ops::{WriteLimits, list_dir, read_text, write_text};
+use crate::extensions::ssh::sftp_ops::{
+    TransferLimits, WriteLimits, download_file, list_dir, read_text, remove_path, upload_file,
+    write_text,
+};
 
 /// 参数已校验、数值已收进上下限的动作。含命令全文或文件内容,故不实现 `Debug`。
 #[derive(Clone)]
@@ -37,10 +41,36 @@ pub(crate) enum Action {
         content: String,
         overwrite: bool,
     },
+    Remove {
+        path: String,
+    },
+    Upload {
+        local: LocalFile,
+        remote_path: String,
+    },
+    Download {
+        remote_path: String,
+        local: LocalFile,
+    },
 }
 
-/// 请求里的 `host` 参数与要做的动作。`Err` 只说明需要什么,不回显参数内容。
-pub(super) fn parse(request: &CapabilityRequest) -> Result<(String, Action), String> {
+impl Action {
+    /// 检查上传下载在本机一端的文件;其它动作没有这一端,为 `None`。
+    pub(super) fn check_local(&self) -> Result<Option<LocalView>, String> {
+        match self {
+            Action::Upload { local, .. } => local.check_source().map(Some),
+            Action::Download { local, .. } => local.check_destination().map(Some),
+            _ => Ok(None),
+        }
+    }
+}
+
+/// 请求里的 `host` 参数与要做的动作。`Err` 只说明需要什么,不回显参数内容。本地路径只记
+/// 下来,由 [`Action::check_local`] 检查。
+pub(super) fn parse(
+    request: &CapabilityRequest,
+    scope: &LocalScope,
+) -> Result<(String, Action), String> {
     match request.capability.as_str() {
         "ssh_exec" => {
             let p: ExecParams = params(
@@ -93,6 +123,31 @@ pub(super) fn parse(request: &CapabilityRequest) -> Result<(String, Action), Str
             };
             Ok((p.host, action))
         }
+        "ssh_sftp_remove" => {
+            let p: SftpRemoveParams = params(
+                request,
+                "ssh_sftp_remove 参数无法解析:需要字符串 host 与 path",
+            )?;
+            let path = removable_path(p.path)?;
+            Ok((p.host, Action::Remove { path }))
+        }
+        "ssh_sftp_upload" | "ssh_sftp_download" => {
+            let p: SftpTransferParams = params(
+                request,
+                "上传/下载参数无法解析:需要字符串 host、local_path 与 remote_path",
+            )?;
+            let remote_path = remote_path(p.remote_path)?;
+            let local = LocalFile {
+                scope: scope.clone(),
+                path: p.local_path.into(),
+            };
+            let action = if request.capability == "ssh_sftp_upload" {
+                Action::Upload { local, remote_path }
+            } else {
+                Action::Download { remote_path, local }
+            };
+            Ok((p.host, action))
+        }
         _ => Err("不支持的 ssh 能力".to_string()),
     }
 }
@@ -107,6 +162,19 @@ fn remote_path(path: String) -> Result<String, String> {
         return Err("远端路径不能为空,也不能含 NUL 字节".to_string());
     }
     Ok(path)
+}
+
+/// 删除的目标必须有名字:`/`、`.`、`..` 以及以它们结尾的路径一律拒绝。去掉结尾的 `/`,
+/// 否则 `link/` 指的是链接指向的目录,而不是链接本身。
+fn removable_path(path: String) -> Result<String, String> {
+    let path = remote_path(path)?;
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rsplit('/').next() {
+        None | Some("" | "." | "..") => {
+            Err("不能删除根目录,也不能删除以 . 或 .. 结尾的路径".to_string())
+        }
+        Some(_) => Ok(trimmed.to_string()),
+    }
 }
 
 /// 在已连接的会话上执行;返回值就是工具的返回值。
@@ -143,6 +211,35 @@ pub(super) async fn run_action<H: Handler>(
             let limits = WriteLimits::default();
             sftp_result(write_text(handle, &sftp, &path, &content, overwrite, limits).await)
         }
+        Action::Remove { path } => {
+            let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
+            let removed = remove_path(&sftp, &path).await;
+            sftp_result(removed.map(|()| serde_json::json!({ "removed": true })))
+        }
+        // 本机一端先就位:审批之后它可能已经变了,那样就不必惊动远端。
+        Action::Upload { local, remote_path } => {
+            let source = open_local(move || local.open_source()).await?;
+            let sftp = open_within_limit(open_sftp_on(handle)).await?;
+            let limits = TransferLimits::default();
+            sftp_result(upload_file(&sftp, source, &remote_path, limits).await)
+        }
+        Action::Download { remote_path, local } => {
+            let target = open_local(move || local.open_destination()).await?;
+            let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
+            let limits = TransferLimits::default();
+            sftp_result(download_file(&sftp, &remote_path, target, limits).await)
+        }
+    }
+}
+
+/// 在阻塞线程上打开本地文件;卡住的磁盘(如断开的网络卷)不能无限占住名额。
+async fn open_local<T: Send + 'static>(
+    open: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, JobError> {
+    match tokio::time::timeout(CONNECT_TIMEOUT, tokio::task::spawn_blocking(open)).await {
+        Ok(Ok(opened)) => opened.map_err(JobError::Sftp),
+        Ok(Err(_)) => Err(JobError::Panicked),
+        Err(_) => Err(JobError::Sftp("本地磁盘没有响应".to_string())),
     }
 }
 
@@ -173,7 +270,7 @@ mod tests {
 
     fn read_bounds(mut args: serde_json::Value) -> (u64, u32) {
         args["path"] = "/a".into();
-        match parse(&sftp_request("ssh_sftp_read", args)) {
+        match parse(&sftp_request("ssh_sftp_read", args), &LocalScope::default()) {
             Ok((
                 _,
                 Action::Read {
@@ -211,25 +308,61 @@ mod tests {
                 "ssh_sftp_write",
                 json!({ "path": "/a", "content": "MARK".repeat(SFTP_WRITE_MAX_BYTES / 4) + "x" }),
             ),
+            ("ssh_sftp_remove", json!({ "path": "/a\0MARK" })),
+            ("ssh_sftp_remove", json!({ "remote_path": "/MARK" })),
+            ("ssh_sftp_upload", json!({ "local_path": "MARK" })),
+            (
+                "ssh_sftp_upload",
+                json!({ "local_path": "MARK", "remote_path": "" }),
+            ),
+            (
+                "ssh_sftp_download",
+                json!({ "local_path": "MARK", "remote_path": "a\0b" }),
+            ),
             ("ssh_unheard_of", json!({ "path": "/MARK" })),
         ] {
-            match parse(&sftp_request(capability, args)) {
+            match parse(&sftp_request(capability, args), &LocalScope::default()) {
                 Err(message) => assert!(!message.contains("MARK"), "{message}"),
                 Ok(_) => panic!("{capability} accepted bad arguments"),
             }
         }
         let largest = json!({ "path": "/a", "content": "x".repeat(SFTP_WRITE_MAX_BYTES) });
-        assert!(parse(&sftp_request("ssh_sftp_write", largest)).is_ok());
+        assert!(
+            parse(
+                &sftp_request("ssh_sftp_write", largest),
+                &LocalScope::default()
+            )
+            .is_ok()
+        );
     }
 
-    /// 三个工具从请求参数到返回值走一遍真实的 SFTP 会话。
+    #[test]
+    fn remove_refuses_the_root_and_empty_paths() {
+        let path = |path: &str| {
+            let request = sftp_request("ssh_sftp_remove", json!({ "path": path }));
+            match parse(&request, &LocalScope::default()) {
+                Ok((_, Action::Remove { path })) => Some(path),
+                Ok(_) => panic!("expected a removal"),
+                Err(_) => None,
+            }
+        };
+        for refused in ["", "/", "//", ".", "..", "/.", "/tmp/..", "/tmp/../", "a\0"] {
+            assert_eq!(path(refused), None, "{refused:?}");
+        }
+        assert_eq!(path("/srv/link//").as_deref(), Some("/srv/link"));
+        assert_eq!(path("..a").as_deref(), Some("..a"));
+    }
+
+    /// 每个工具从请求参数到返回值走一遍真实的 SFTP 会话。
     #[tokio::test]
     async fn the_sftp_tools_work_end_to_end() {
         let (_port, handle) = start_and_connect().await;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a.txt");
+        let project = Project::new();
         let call = async |capability: &str, args: serde_json::Value| {
-            let (_, action) = parse(&sftp_request(capability, args)).expect("parses");
+            let request = sftp_request(capability, args);
+            let (_, action) = parse(&request, &project.scope).expect("parses");
             run_action(&handle, action).await
         };
         let write = json!({ "path": file, "content": "hello" });
@@ -259,5 +392,24 @@ mod tests {
             (&json!("a.txt"), &json!("file"), &json!(5))
         );
         assert!(entry["modified_unix"].is_i64());
+
+        let get = json!({ "local_path": "copy", "remote_path": file });
+        let got = call("ssh_sftp_download", get.clone()).await.unwrap();
+        assert_eq!(got, json!({ "bytes": 5 }));
+        let copy = project.root().join("copy");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "hello");
+        assert!(call("ssh_sftp_download", get).await.is_err());
+
+        let back = dir.path().join("back");
+        let put = json!({ "local_path": "copy", "remote_path": back });
+        let sent = call("ssh_sftp_upload", put.clone()).await.unwrap();
+        assert_eq!(sent, json!({ "bytes": 5 }));
+        assert!(call("ssh_sftp_upload", put).await.is_err());
+
+        let remove = json!({ "path": back });
+        let removed = call("ssh_sftp_remove", remove.clone()).await.unwrap();
+        assert_eq!(removed, json!({ "removed": true }));
+        assert!(call("ssh_sftp_remove", remove).await.is_err());
+        assert!(file.exists() && !back.exists());
     }
 }

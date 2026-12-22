@@ -126,7 +126,8 @@ fn request() -> dozer_core::protocol::CapabilityRequest {
 
 fn decide(ws: &WorkspaceState) -> Decision {
     let available = ws.agent_trust_available();
-    agent::decide_for(&request(), Some(ws.hosts()), available, "en", None)
+    let scope = ws.local_scope();
+    agent::decide_for(&request(), Some(ws.hosts()), available, scope, "en", None)
 }
 
 fn ask(ws: &WorkspaceState) -> ApprovalAsk {
@@ -138,7 +139,7 @@ fn ask(ws: &WorkspaceState) -> ApprovalAsk {
 
 /// 现在执行会打开哪个私钥文件。
 fn exec_key(ws: &WorkspaceState, bound: Option<&str>) -> Result<PathBuf, String> {
-    let job = agent::prepare_job(&request(), ws.hosts(), bound)?;
+    let job = agent::prepare_job(&request(), ws.hosts(), ws.local_scope(), bound)?;
     match &job.host().auth {
         AuthMethod::PrivateKey { key_path } => Ok(key_path.into()),
         AuthMethod::Password => panic!("expected key auth"),
@@ -289,7 +290,7 @@ async fn an_in_project_key_replaced_by_a_symlink_after_approval_fails_as_changed
     std::fs::write(&key, "k").unwrap();
     let ws = f.load(&key);
     let bound = ask(&ws).bound.unwrap();
-    let job = agent::prepare_job(&request(), ws.hosts(), Some(&bound)).unwrap();
+    let job = agent::prepare_job(&request(), ws.hosts(), ws.local_scope(), Some(&bound)).unwrap();
     repoint(&key, &f.key("admin"));
 
     let (listener, port) = listener().await;

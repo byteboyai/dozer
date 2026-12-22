@@ -89,7 +89,6 @@ pub(crate) fn request_host_id(request: &CapabilityRequest, hosts: &[SshHost]) ->
 
 /// 校验 agent 给的本地路径:相对路径按项目根解析;符号链接与 `..` 解析后必须仍在
 /// 项目根内,且是已存在的普通文件(首版只传单个文件)。返回规范化后的路径。
-#[allow(dead_code)] // wired in by Task 7(SFTP 上传/下载)
 pub(crate) fn check_local_path(project_root: &Path, local_path: &Path) -> Result<PathBuf, String> {
     let root = project_root
         .canonicalize()

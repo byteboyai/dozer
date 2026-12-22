@@ -1,8 +1,11 @@
 //! `agent` 各模块测试共用的主机与请求样例。
 
+use std::path::Path;
+
 use dozer_core::protocol::{CapabilityConcurrency, CapabilityRequest};
 
 use super::gate::decide_for;
+use super::local::LocalScope;
 use crate::approval::{ApprovalAsk, Decision};
 use crate::extensions::ssh::key_file::ResolvedKey;
 use crate::extensions::ssh::{AuthMethod, SshHost};
@@ -54,6 +57,7 @@ pub(super) fn ask_for(hosts: &[SshHost], key: &str) -> ApprovalAsk {
         &exec_request(key),
         Some(hosts),
         true,
+        &LocalScope::default(),
         "zh-CN",
         None,
     ))
@@ -75,13 +79,41 @@ pub(super) fn sftp_request(capability: &str, mut args: serde_json::Value) -> Cap
     CapabilityRequest {
         capability: capability.into(),
         args,
-        mutating: capability == "ssh_sftp_write",
+        mutating: !matches!(capability, "ssh_sftp_list" | "ssh_sftp_read"),
         ..exec_request("web")
     }
 }
 
-/// 每个 SFTP 工具一条合法的请求。
-pub(super) fn sftp_requests() -> [CapabilityRequest; 3] {
+pub(super) const UPLOAD_SOURCE: &str = "build/upload-source.bin";
+pub(super) const DOWNLOAD_TARGET: &str = "build/download-target.bin";
+
+/// 临时项目,里面有 [`UPLOAD_SOURCE`](9 字节),没有 [`DOWNLOAD_TARGET`]。
+pub(super) struct Project {
+    pub(super) scope: LocalScope,
+    pub(super) dir: tempfile::TempDir,
+}
+
+impl Project {
+    pub(super) fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let project_root = dir.path().join("proj");
+        std::fs::create_dir_all(project_root.join("build")).unwrap();
+        std::fs::write(project_root.join(UPLOAD_SOURCE), "some-data").unwrap();
+        let trust_file = dir.path().join("state/trust.json");
+        let scope = LocalScope {
+            project_root,
+            trust_file,
+        };
+        Self { scope, dir }
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.scope.project_root
+    }
+}
+
+/// 每个 SFTP 工具一条合法的请求;上传下载的本地路径相对 [`Project`]。
+pub(super) fn sftp_requests() -> [CapabilityRequest; 6] {
     let path = "/srv/app/config.toml";
     [
         sftp_request("ssh_sftp_list", serde_json::json!({ "path": path })),
@@ -89,6 +121,15 @@ pub(super) fn sftp_requests() -> [CapabilityRequest; 3] {
         sftp_request(
             "ssh_sftp_write",
             serde_json::json!({ "path": path, "content": "secret-content" }),
+        ),
+        sftp_request("ssh_sftp_remove", serde_json::json!({ "path": path })),
+        sftp_request(
+            "ssh_sftp_upload",
+            serde_json::json!({ "local_path": UPLOAD_SOURCE, "remote_path": path }),
+        ),
+        sftp_request(
+            "ssh_sftp_download",
+            serde_json::json!({ "local_path": DOWNLOAD_TARGET, "remote_path": path }),
         ),
     ]
 }

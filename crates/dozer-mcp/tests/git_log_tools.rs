@@ -344,5 +344,14 @@ fn selection_is_only_in_the_full_profile() {
         "t".into(),
         McpProfile::Full,
     );
-    assert!(tool_names(&full).contains(&"ssh_exec".to_string()));
+    // 声明的每个 ssh 工具在 full 里都有,所以上面的「都没有」不是空话。
+    let listed = tool_names(&full);
+    assert_eq!(dozer_panel_ssh::SPECS.len(), 8);
+    for spec in dozer_panel_ssh::SPECS {
+        assert!(
+            listed.contains(&spec.decl.name.to_string()),
+            "{}",
+            spec.decl.name
+        );
+    }
 }
