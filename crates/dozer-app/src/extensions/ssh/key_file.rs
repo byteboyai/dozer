@@ -111,13 +111,22 @@ fn identity(path: &Path) -> std::io::Result<(u64, u64)> {
 
 /// 已规范化的 `path` 是否就是 `root` 或在它下面。逐级祖先按 (设备号, inode) 比较而不是
 /// 比较路径文本,这样 macOS 的 `/System/Volumes/Data/...` 别名与大小写差异也算同一个目录。
-/// 任何元数据读取失败都按「在里面」处理。
+///
+/// 读不到元数据时返回错误,由调用方决定哪边才安全:「在里面」有害时用 [`is_inside`],
+/// 「在外面」有害时(只许写进项目)只认 `Ok(true)`。
+pub(super) fn contains(root: &Path, path: &Path) -> std::io::Result<bool> {
+    let root = identity(root)?;
+    for ancestor in path.ancestors() {
+        if identity(ancestor)? == root {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// 同 [`contains`],任何元数据读取失败都按「在里面」处理。
 pub(super) fn is_inside(root: &Path, path: &Path) -> bool {
-    let Ok(root) = identity(root) else {
-        return true;
-    };
-    path.ancestors()
-        .any(|ancestor| identity(ancestor).map_or(true, |id| id == root))
+    contains(root, path).unwrap_or(true)
 }
 
 #[cfg(test)]

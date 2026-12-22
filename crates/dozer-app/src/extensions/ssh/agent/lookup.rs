@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use dozer_core::protocol::CapabilityRequest;
 
 use crate::extensions::ssh::SshHost;
+use crate::extensions::ssh::key_file::{contains, is_inside};
 use crate::extensions::ssh::trust::host_fingerprint;
 
 /// 用户批准的那台主机已不是现在这台(或它的私钥文件被换过)。
 pub(super) const HOST_CHANGED: &str = "主机配置在等待审批期间被修改";
+
+pub(super) const LOCAL_TARGET_EXISTS: &str = "本地目标已存在,没有覆盖;请先移走它,或换一个路径";
 
 /// 主机查找失败。候选是 `(id, name)`,方便 agent 改用 id 重试。
 #[derive(Debug, PartialEq, Eq)]
@@ -106,6 +109,54 @@ pub(crate) fn check_local_path(project_root: &Path, local_path: &Path) -> Result
         return Err("本地路径必须是文件(暂不支持目录)".to_string());
     }
     Ok(canon)
+}
+
+/// 校验下载要新建的本地文件:相对路径按项目根解析;上级目录必须已存在,解析符号链接与
+/// `..` 后仍在项目根内;目标本身不能已存在(含悬空的符号链接),也不能落在信任文件所在的
+/// 目录。返回规范化的上级目录加文件名。
+pub(crate) fn check_local_destination(
+    project_root: &Path,
+    trust_file: &Path,
+    local_path: &Path,
+) -> Result<PathBuf, String> {
+    let root = project_root
+        .canonicalize()
+        .map_err(|_| "项目目录不可用".to_string())?;
+    let joined = root.join(local_path);
+    let (Some(dir), Some(name)) = (joined.parent(), joined.file_name()) else {
+        return Err("本地目标必须是一个文件路径".to_string());
+    };
+    let dir = dir
+        .canonicalize()
+        .map_err(|_| "本地目标的上级目录不存在或无法访问".to_string())?;
+    // 读不到元数据时按不在里面处理:这里放行才是危险的一边。
+    if !contains(&root, &dir).unwrap_or(false) {
+        return Err("本地目标必须在项目目录内".to_string());
+    }
+    if is_trust_dir(trust_file, &dir) {
+        return Err("不能写入 Dozer 自己的数据目录".to_string());
+    }
+    let target = dir.join(name);
+    match target.symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(target),
+        Err(_) => Err("本地目标无法访问".to_string()),
+        Ok(found) if found.is_symlink() => Err("本地目标是符号链接,不会写入".to_string()),
+        Ok(_) => Err(LOCAL_TARGET_EXISTS.to_string()),
+    }
+}
+
+/// `dir` 是否就是信任文件所在的目录;不确定时按是处理。
+///
+/// 拒绝整个目录而不是只比较文件名:文件系统不区分大小写,还会折叠某些 Unicode 字符,
+/// 按文本比较会漏掉同一个文件的其它写法。
+pub(super) fn is_trust_dir(trust_file: &Path, dir: &Path) -> bool {
+    let Some(trust_dir) = trust_file.parent() else {
+        return true;
+    };
+    match trust_dir.canonicalize() {
+        Ok(trust_dir) => is_inside(&trust_dir, dir) && is_inside(dir, &trust_dir),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
 }
 
 #[cfg(test)]
@@ -222,5 +273,101 @@ mod tests {
     fn local_path_nonexistent_is_rejected() {
         let (_d, root) = root_with_file();
         assert!(check_local_path(&root, Path::new("sub/missing.txt")).is_err());
+    }
+
+    // ---- 下载目标 ----
+
+    /// 项目 `proj` 与信任文件 `state/trust.json`(不存在)。
+    fn destination(root: &Path, path: impl AsRef<Path>) -> Result<PathBuf, String> {
+        let trust = root.parent().unwrap().join("state/trust.json");
+        check_local_destination(root, &trust, path.as_ref())
+    }
+
+    #[test]
+    fn a_new_file_inside_the_project_is_a_valid_destination() {
+        let (_d, root) = root_with_file();
+        let canon = root.canonicalize().unwrap().join("sub/new.txt");
+        for path in [
+            PathBuf::from("sub/new.txt"),
+            "sub/../sub/new.txt".into(),
+            root.join("sub/new.txt"),
+        ] {
+            assert_eq!(destination(&root, path).unwrap(), canon);
+        }
+        std::os::unix::fs::symlink(root.join("sub"), root.join("inner")).unwrap();
+        assert_eq!(destination(&root, "inner/new.txt").unwrap(), canon);
+    }
+
+    #[test]
+    fn download_destination_outside_the_project_is_rejected() {
+        let (d, root) = root_with_file();
+        std::os::unix::fs::symlink(d.path(), root.join("out")).unwrap();
+        for path in [
+            PathBuf::from("../new.txt"),
+            "sub/../../new.txt".into(),
+            "out/new.txt".into(),
+            d.path().join("new.txt"),
+        ] {
+            let error = destination(&root, &path).unwrap_err();
+            assert_eq!(error, "本地目标必须在项目目录内", "{path:?}");
+        }
+        for path in ["", ".", "..", "/", "sub/..", "missing/new.txt", "a\0b"] {
+            assert!(destination(&root, path).is_err(), "{path:?}");
+        }
+    }
+
+    #[test]
+    fn download_destination_sibling_prefix_is_rejected() {
+        let (d, root) = root_with_file();
+        let sibling = d.path().join("proj-evil");
+        std::fs::create_dir(&sibling).unwrap();
+        for path in [Path::new("../proj-evil/x.txt"), &sibling.join("x.txt")] {
+            let error = destination(&root, path).unwrap_err();
+            assert_eq!(error, "本地目标必须在项目目录内");
+        }
+    }
+
+    #[test]
+    fn download_destination_through_a_symlink_final_component_is_rejected() {
+        let (d, root) = root_with_file();
+        let link = root.join("link");
+        for target in [d.path().join("absent"), root.join("sub/a.txt")] {
+            let _ = std::fs::remove_file(&link);
+            std::os::unix::fs::symlink(&target, &link).unwrap();
+            let error = destination(&root, "link").unwrap_err();
+            assert!(error.contains("符号链接"), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_existing_download_destination_is_rejected() {
+        let (_d, root) = root_with_file();
+        for path in ["sub/a.txt", "sub", "sub/"] {
+            let error = destination(&root, path).unwrap_err();
+            assert!(error.contains("已存在"), "{error}");
+        }
+    }
+
+    #[test]
+    fn download_destination_equal_to_the_trust_file_is_rejected() {
+        let (_d, root) = root_with_file();
+        std::fs::create_dir(root.join("state")).unwrap();
+        std::os::unix::fs::symlink(root.join("state"), root.join("alias")).unwrap();
+        let trust = root.join("state/trust.json");
+        let check = |path: &str| check_local_destination(&root, &trust, Path::new(path));
+        // 不区分大小写的文件系统上,后几种写法都是同一个文件。
+        for path in [
+            "state/trust.json",
+            "alias/trust.json",
+            "state/TRUST.json",
+            "state/tru\u{17f}t.json",
+        ] {
+            let error = check(path).unwrap_err();
+            assert!(error.contains("Dozer"), "{path}: {error}");
+        }
+        assert!(check("sub/trust.json").is_ok());
+        // 说不清信任文件在哪里时一律拒绝。
+        let unknown = check_local_destination(&root, Path::new(""), Path::new("sub/b"));
+        assert!(unknown.is_err());
     }
 }
