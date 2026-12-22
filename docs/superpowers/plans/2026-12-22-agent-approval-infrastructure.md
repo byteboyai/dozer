@@ -84,8 +84,7 @@
 - [ ] **Step 1: 写失败的测试**(全在 `approval.rs` 内联,测试名即行为):
   `enqueue_assigns_increasing_ids_and_front_is_oldest`;`enqueue_same_request_id_twice_is_ignored`(Review Focus 1);`behind_front_counts_the_rest`;`resolve_approve_removes_and_reports_approved_without_remember`;`resolve_approve_and_remember_sets_remember_true`;`resolve_unknown_id_returns_none`;`resolve_after_expire_returns_none`(Review Focus 2);`expire_marks_timed_out_after_approval_timeout`;`expire_cancels_when_request_deadline_passed`;`cancel_removes_the_entry`;`due_for_reconcile_throttles_to_every_two_seconds`;`next_wake_is_the_nearest_expiry_or_reconcile`;
   `next_step_maps_outcomes`:`Approved` → `Next::Execute`;`Denied` → `Report` 且 `result.error.class == Denied`、消息 `用户拒绝了这次操作`;`TimedOut` → `Report`、`ApprovalTimeout`、消息 `超过 5 分钟无人审批,已按拒绝处理`;`Cancelled` → `Next::Drop`;
-  `sanitize_detail_replaces_controls_and_bidi`:断言 `"echo \u{1b}[31mhi"` → `"echo \\x1b[31mhi"`,`"a\nb\tc"` 原样保留换行与制表,`"\u{202e}evil"` → `"\\u{202e}evil"`,`"\u{7f}"` → `"\\x7f"`,`"\u{85}"` → `"\\u{85}"`(Review Focus 3);
-  `gates_table_is_empty_in_this_plan`(`GATES.is_empty()`,Task 4 之后由 SSH 计划修改)。
+  `sanitize_detail_replaces_controls_and_bidi`:断言 `"echo \u{1b}[31mhi"` → `"echo \\x1b[31mhi"`,`"a\nb\tc"` 原样保留换行与制表,`"\u{202e}evil"` → `"\\u{202e}evil"`,`"\u{7f}"` → `"\\x7f"`,`"\u{85}"` → `"\\u{85}"`(Review Focus 3)。
 - [ ] **Step 2: 运行确认失败**:`cargo test -p dozer-app approval::` → 模块不存在。
 - [ ] **Step 3: 实现** 上述类型与函数。队列用 `VecDeque<PendingApproval>` + 自增 id;`expires_at = now + APPROVAL_TIMEOUT`;`sanitize_detail` 规则:`char::is_control()` 且不是 `\n`/`\t` 的字符,码点 < 0x100 写成 `\x{:02x}`,否则 `\u{...}`;U+202A–U+202E、U+2066–U+2069 一律写成 `\u{...}`。
 - [ ] **Step 4: 运行确认通过**:`cargo test -p dozer-app approval::` + `cargo clippy -p dozer-app --all-targets`。
@@ -95,7 +94,7 @@
 
 **Files:**
 - Create: `crates/dozer-app/src/platform/approval_overlay.rs`
-- Modify: `crates/dozer-app/src/platform/mod.rs`(登记模块)、`crates/dozer-app/src/platform/window_events.rs`(`OverlayKind::Approval`;`Ready` 里加 `approval_overlay: Option<ApprovalOverlay>`;`close_other_overlays`、初始化、销毁、`about_to_wait` 的 `sync_approval_overlay`、窗口事件分发各接一处——**照着 `confirm_overlay` 在该文件里的每一处引用逐个镜像**,约在 321、1505、1534、1962、3760、3798、3849、3931、4025、4139、4334 行附近)、`crates/dozer-app/src/platform/window_events/overlay_windows.rs`(`try_approval_overlay`,镜像 `try_confirm_overlay`)、`crates/dozer-app/src/app/message.rs`(`ApprovalDecide(ApprovalId, ApprovalChoice)`)
+- Modify: `crates/dozer-app/src/platform/mod.rs`(登记模块)、`crates/dozer-app/src/platform/window_events.rs`(`OverlayKind::Approval`;`Ready` 里加 `approval_overlay: Option<ApprovalOverlay>`;`close_other_overlays`、初始化、销毁、`about_to_wait` 的 `sync_approval_overlay`、窗口事件分发各接一处——**照着 `confirm_overlay` 在该文件里的每一处引用逐个镜像**,约在 321、1505、1534、1962、3760、3798、3849、3931、4025、4139、4334 行附近)、`crates/dozer-app/src/platform/window_events/overlay_windows.rs`(`try_approval_overlay`,镜像 `try_confirm_overlay`)、`crates/dozer-app/src/app/message.rs`(`ApprovalDecide(ApprovalId, ApprovalChoice)`、`ApprovalGone(ApprovalId)`)、`crates/dozer-app/src/app/app.rs`(`App.approvals: ApprovalQueue`,在 `App` 结构体(约 226 行)加字段并在构造处初始化——`desired_approval` 要读它,所以放在本任务而不是 Task 4)、`crates/dozer-app/src/app/update.rs` 或 `update/` 下合适的文件(`Message` 的 `match` 若是穷尽的,补两个最小分支:`ApprovalDecide` → `self.approvals.resolve(id, choice)` 并写日志,`ApprovalGone` → `self.approvals.cancel(id)`;Task 4 把它们替换成真正的恢复/回报逻辑)
 - Modify: `crates/dozer-app/locales/host/en.json`、`zh-CN.json`
 - Test: `approval_overlay.rs` 内联测试
 
@@ -113,7 +112,7 @@
 ### Task 4: 接入 `capability_gui` 与 `App`
 
 **Files:**
-- Modify: `crates/dozer-app/src/capability_gui.rs`(拆出单条请求的执行函数;接入门禁与恢复路径)、`crates/dozer-app/src/app/app.rs`(`App.approvals: ApprovalQueue`,在 `App` 结构体(约 226 行)加字段并在构造处初始化;`next_approval_wake`、`advance_approvals`,镜像 `next_toast_wake`/`advance_toasts`,并在 `crates/dozer-app/src/platform/window_events.rs` 里调用它们的同一处——`advance_toasts` 约 3425 行、`next_toast_wake` 约 3468 行——补上对应调用)、`crates/dozer-app/src/app/update.rs` 或 `update/` 下合适的文件(处理 `Message::ApprovalDecide`、`Message::ApprovalGone`)、`crates/dozer-app/src/app/message.rs`(`ApprovalGone(ApprovalId)`)
+- Modify: `crates/dozer-app/src/capability_gui.rs`(拆出单条请求的执行函数;接入门禁与恢复路径)、`crates/dozer-app/src/app/app.rs`(`App.approvals` 字段已在 Task 3 加好;本任务加 `next_approval_wake`、`advance_approvals`,镜像 `next_toast_wake`/`advance_toasts`,并在 `crates/dozer-app/src/platform/window_events.rs` 里调用它们的同一处——`advance_toasts` 约 3425 行、`next_toast_wake` 约 3468 行——补上对应调用)、`crates/dozer-app/src/app/update.rs` 或 `update/` 下合适的文件(处理 `Message::ApprovalDecide`、`Message::ApprovalGone`)(`Message::ApprovalDecide`/`ApprovalGone` 已在 Task 3 加好,本任务把它们的最小分支替换成真正的逻辑)
 - Test: `capability_gui.rs` 与 `approval.rs` 的内联测试
 
 **Interfaces:**
