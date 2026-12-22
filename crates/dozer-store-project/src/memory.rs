@@ -8,6 +8,7 @@ use dozer_model::{
     ReviewState,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -38,6 +39,23 @@ enum Writer {
     User,
     Agent,
     Mirror,
+}
+
+impl Content<'_> {
+    /// 同步内容的稳定指纹(落库,不能用 `DefaultHasher`)。每段前置长度,
+    /// 避免字段边界挪动后撞值。
+    fn hash(&self) -> String {
+        let mut hasher = Sha256::new();
+        for part in [self.kind, self.description, self.body] {
+            hasher.update((part.len() as u64).to_le_bytes());
+            hasher.update(part.as_bytes());
+        }
+        hasher
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    }
 }
 
 /// 一条记忆的主表现状(不含历史)。
@@ -140,6 +158,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
         ("source", "TEXT NOT NULL DEFAULT 'agent'"),
         ("source_agent", "TEXT"),
         ("source_path", "TEXT"),
+        ("source_hash", "TEXT"),
         ("rev_kind", "TEXT"),
         ("rev_description", "TEXT"),
         ("rev_body", "TEXT"),
@@ -296,6 +315,18 @@ fn apply(
         Writer::Agent | Writer::Mirror => entry.same_content(content) || entry.revision_is(content),
     };
     if unchanged {
+        // agent 主动写出了与同步来的待确认条目相同的内容:它本来就知道这条,
+        // 改记为 agent 来源使其可见;不记历史,别的都不动。
+        if writer == Writer::Agent
+            && entry.review_state == ReviewState::Pending
+            && entry.source == MemorySource::Mirror
+            && entry.same_content(content)
+        {
+            conn.execute(
+                "UPDATE memories SET source = ?2 WHERE id = ?1",
+                params![entry.id, source_str(MemorySource::Agent)],
+            )?;
+        }
         return Ok(MirrorOutcome::Unchanged);
     }
     let now = now_ms() as i64;
@@ -510,24 +541,35 @@ impl MemoryStore {
         };
         let mut conn = self.conn.lock().expect("db lock");
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let hash = content.hash();
         let existing = tx
             .query_row(
                 &format!(
-                    "SELECT {ENTRY_COLUMNS} FROM memories
+                    "SELECT {ENTRY_COLUMNS}, source_hash FROM memories
                      WHERE project_id = ?1 AND source_agent = ?2 AND source_path = ?3"
                 ),
                 params![m.project_id, m.agent, m.source_path],
-                read_entry,
+                |r| Ok((read_entry(r)?, r.get::<_, Option<String>>("source_hash")?)),
             )
             .optional()?;
         let outcome = match existing {
-            Some(entry) => apply(&tx, &entry, &content, m.agent, Writer::Mirror)?,
+            // 源文件没变:人之后做过什么(改正文、丢修订、驳回)都不回退。
+            Some((_, Some(stored))) if stored == hash => MirrorOutcome::Unchanged,
+            Some((entry, _)) => {
+                let outcome = apply(&tx, &entry, &content, m.agent, Writer::Mirror)?;
+                tx.execute(
+                    "UPDATE memories SET source_hash = ?2 WHERE id = ?1",
+                    params![entry.id, hash],
+                )?;
+                outcome
+            }
             None => {
                 let title = free_title(&tx, m.project_id, m.title, m.agent)?;
                 let id = insert(&tx, m.project_id, &title, &content, m.agent, Writer::Mirror)?;
                 tx.execute(
-                    "UPDATE memories SET source_agent = ?2, source_path = ?3 WHERE id = ?1",
-                    params![id, m.agent, m.source_path],
+                    "UPDATE memories SET source_agent = ?2, source_path = ?3, source_hash = ?4
+                     WHERE id = ?1",
+                    params![id, m.agent, m.source_path, hash],
                 )?;
                 MirrorOutcome::Created
             }
@@ -1051,6 +1093,101 @@ mod tests {
         let again = store.mirror(mirror("claude", "/a.md", "t", "a3")).unwrap();
         assert_eq!(again, MirrorOutcome::Unchanged);
         assert_eq!(store.get(1, id).unwrap().body, "a2");
+    }
+
+    /// 整行快照,用来断言一次同步什么都没碰。
+    fn snapshot(store: &MemoryStore, id: i64) -> (MemoryDetail, MemoryInfo) {
+        (store.get(1, id).unwrap(), info(store, id))
+    }
+
+    fn sync(store: &MemoryStore, body: &str) -> MirrorOutcome {
+        store.mirror(mirror("claude", "/a.md", "t", body)).unwrap()
+    }
+
+    fn assert_sync_is_ignored(store: &MemoryStore, id: i64, body: &str) {
+        let before = snapshot(store, id);
+        assert_eq!(sync(store, body), MirrorOutcome::Unchanged);
+        assert_eq!(snapshot(store, id), before);
+    }
+
+    #[test]
+    fn resyncing_an_unchanged_file_never_undoes_a_human_decision() {
+        let (_dir, store) = store();
+        sync(&store, "file v1");
+        let id = store.list(1).unwrap()[0].id;
+
+        // 人改了待确认的同步条目。
+        write(&store, "human", "user");
+        assert_sync_is_ignored(&store, id, "file v1");
+
+        // 人确认后又改了正文。
+        store.review(1, id, ReviewAction::Confirm).unwrap();
+        write(&store, "human 2", "user");
+        assert_sync_is_ignored(&store, id, "file v1");
+
+        // 文件变了照常走修订;丢弃后同一文件不再提出。
+        assert_eq!(sync(&store, "file v2"), MirrorOutcome::Proposed);
+        store.review(1, id, ReviewAction::DiscardRevision).unwrap();
+        assert_sync_is_ignored(&store, id, "file v2");
+
+        for action in [ReviewAction::Reject, ReviewAction::MarkObsolete] {
+            store.review(1, id, action).unwrap();
+            assert_sync_is_ignored(&store, id, "file v2");
+        }
+    }
+
+    #[test]
+    fn a_changed_file_updates_the_stored_hash() {
+        let (_dir, store) = store();
+        sync(&store, "v1");
+        let id = store.list(1).unwrap()[0].id;
+        assert_eq!(sync(&store, "v2"), MirrorOutcome::Updated);
+        write(&store, "human", "user");
+        assert_sync_is_ignored(&store, id, "v2");
+        // 改回旧内容也是一次变化。
+        assert_eq!(sync(&store, "v1"), MirrorOutcome::Updated);
+        assert_eq!(store.get(1, id).unwrap().body, "v1");
+    }
+
+    #[test]
+    fn identical_agent_write_claims_a_pending_mirrored_entry() {
+        let (_dir, store) = store();
+        sync(&store, "v1");
+        let id = store.list(1).unwrap()[0].id;
+        let (before, before_info) = snapshot(&store, id);
+
+        // 人原样保存、同一文件再同步,都不让它变成 agent 来源。
+        write(&store, "v1", "user");
+        sync(&store, "v1");
+        assert_eq!(store.get(1, id).unwrap().source, MemorySource::Mirror);
+
+        let got = write(&store, "v1", "codebuddy");
+        assert_eq!(got.source, MemorySource::Agent);
+        let (after, after_info) = snapshot(&store, id);
+        assert_eq!(
+            after,
+            MemoryDetail {
+                source: MemorySource::Agent,
+                ..before
+            }
+        );
+        assert_eq!(
+            after_info,
+            MemoryInfo {
+                source: MemorySource::Agent,
+                ..before_info
+            }
+        );
+        assert!(after_info.visible_to_agents());
+    }
+
+    #[test]
+    fn identical_agent_write_leaves_a_rejected_mirrored_entry_alone() {
+        let (_dir, store) = store();
+        sync(&store, "v1");
+        let id = store.list(1).unwrap()[0].id;
+        store.review(1, id, ReviewAction::Reject).unwrap();
+        assert_eq!(write(&store, "v1", "claude").source, MemorySource::Mirror);
     }
 
     #[test]

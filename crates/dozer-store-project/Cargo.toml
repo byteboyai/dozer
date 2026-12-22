@@ -11,6 +11,7 @@ dozer-services = { path = "../dozer-services" }
 anyhow.workspace = true
 bytegit.workspace = true
 rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
