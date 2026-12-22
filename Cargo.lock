@@ -2271,6 +2271,7 @@ dependencies = [
  "iced_winit",
  "ignore",
  "keyring",
+ "libc",
  "memchr",
  "mongodb",
  "objc2 0.6.5",

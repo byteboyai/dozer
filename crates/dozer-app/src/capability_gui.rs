@@ -951,6 +951,7 @@ mod tests {
             username: "deploy".into(),
             auth,
             agent_auto_approve: auto,
+            resolved_key: None,
         }
     }
 

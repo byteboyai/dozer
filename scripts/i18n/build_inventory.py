@@ -145,6 +145,7 @@ NON_UI_STRINGS = {
     ("crates/dozer-app/src/extensions/ssh/agent.rs", "本地路径必须是文件(暂不支持目录)"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent.rs", "找不到这台主机。可用主机"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent.rs", "有多台主机重名,请改用 id 指定。候选"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent.rs", "找不到这台主机的私钥文件:请让用户在 Dozer 的 SSH 面板里改成已存在文件的绝对路径"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent.rs", "主机配置在等待审批期间被修改"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent.rs", "ssh_exec 参数无法解析:需要字符串 host 与 command,可选整数 timeout_secs"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent.rs", "项目尚未载入"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",

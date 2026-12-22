@@ -21,8 +21,9 @@ use russh::ChannelMsg;
 use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
+use super::key_file::KeyLoadError;
 use super::trust::host_fingerprint;
-use super::{AuthMethod, SSH_OWNER, SshError, SshHost, handshake, t};
+use super::{AuthMethod, Credential, SSH_OWNER, SshError, SshHost, handshake_with, t};
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
 };
@@ -30,6 +31,9 @@ use crate::approval::{
 /// 握手(连接 + 主机密钥校验 + 认证)的上限;命令自己的超时从开 channel 才算起,
 /// 不可达的主机否则要等操作系统的 TCP 超时。
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// 用户批准的那台主机已不是现在这台(或它的私钥文件被换过)。
+const HOST_CHANGED: &str = "主机配置在等待审批期间被修改";
 
 /// 主机查找失败。候选是 `(id, name)`,方便 agent 改用 id 重试。
 #[derive(Debug, PartialEq, Eq)]
@@ -94,7 +98,7 @@ fn target_host<'a>(
         Some(bound) => hosts
             .iter()
             .find(|h| host_fingerprint(h) == bound)
-            .ok_or_else(|| "主机配置在等待审批期间被修改".to_string()),
+            .ok_or_else(|| HOST_CHANGED.to_string()),
         None => resolve_host(hosts, key).map_err(|e| e.message()),
     }
 }
@@ -116,7 +120,7 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
 }
 
 /// [`decide`] 的纯逻辑;`hosts` 为 `None` 表示项目尚未载入;`trust_available`
-/// 为假(见 `WorkspaceState::agent_trust_available`)时从不放行,也不提供「不再询问」。
+/// 为假(见 `WorkspaceState::agent_trust_available`),或主机的私钥不允许放行时,从不放行,也不提供「不再询问」。
 pub(super) fn decide_for(
     request: &CapabilityRequest,
     hosts: Option<&[SshHost]>,
@@ -136,6 +140,7 @@ pub(super) fn decide_for(
         Ok(target) => target,
         Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
     };
+    let trust_available = trust_available && host.key_allows_trust();
     if trust_available && host.agent_auto_approve {
         return Decision::Auto;
     }
@@ -148,10 +153,29 @@ pub(super) fn decide_for(
         ),
     ];
     if let AuthMethod::PrivateKey { key_path } = &host.auth {
-        fields.push((
-            t("agent.field_key_file", "Private key file", locale),
-            key_path.clone(),
-        ));
+        // 先列真正会用的文件;配置的路径不同(经过符号链接)时也列出来。
+        match &host.resolved_key {
+            Some(key) => {
+                fields.push((
+                    t("agent.field_key_file", "Private key file", locale),
+                    key.path.clone(),
+                ));
+                if key.path != *key_path {
+                    fields.push((
+                        t("agent.field_key_configured", "Configured key path", locale),
+                        key_path.clone(),
+                    ));
+                }
+            }
+            None => fields.push((
+                t(
+                    "agent.field_key_unresolved",
+                    "Private key file (not found, the command will fail)",
+                    locale,
+                ),
+                key_path.clone(),
+            )),
+        }
     }
     fields.push((
         t("agent.field_agent", "Agent", locale),
@@ -410,6 +434,8 @@ pub(crate) async fn run_exec<H: russh::client::Handler>(
 #[derive(Debug)]
 pub(crate) enum ExecError {
     ConnectTimeout,
+    /// 私钥文件已不是载入主机时解析到的那个;没有发起连接。
+    HostChanged,
     Ssh(SshError),
 }
 
@@ -422,13 +448,34 @@ pub(crate) async fn ssh_exec_once(
     timeout_secs: u32,
     connect_timeout: Duration,
 ) -> Result<ExecOutcome, ExecError> {
-    let handle = tokio::time::timeout(connect_timeout, handshake(&host, password))
+    let connect = async {
+        let credential = load_credential(&host, password).await?;
+        handshake_with(&host, || Ok(credential))
+            .await
+            .map_err(ExecError::Ssh)
+    };
+    let handle = tokio::time::timeout(connect_timeout, connect)
         .await
-        .map_err(|_| ExecError::ConnectTimeout)?
-        .map_err(ExecError::Ssh)?;
+        .map_err(|_| ExecError::ConnectTimeout)??;
     run_exec(&handle, &command, timeout_secs)
         .await
         .map_err(ExecError::Ssh)
+}
+
+/// 连接之前取好凭据。私钥只从载入主机时解析到的文件读,绝不按 `key_path` 重新找。
+async fn load_credential(
+    host: &SshHost,
+    password: Option<String>,
+) -> Result<Credential, ExecError> {
+    if host.auth == AuthMethod::Password {
+        return Ok(Credential::Password(password.unwrap_or_default()));
+    }
+    let key = host.resolved_key.clone().ok_or(ExecError::HostChanged)?;
+    match tokio::task::spawn_blocking(move || key.load(password.as_deref())).await {
+        Ok(Ok(key)) => Ok(Credential::Key(key)),
+        Ok(Err(KeyLoadError::Ssh(error))) => Err(ExecError::Ssh(error)),
+        Ok(Err(KeyLoadError::Changed)) | Err(_) => Err(ExecError::HostChanged),
+    }
 }
 
 /// 同一台主机同时在途的调用上限(`PER_HOST_INFLIGHT`),超出的按先后排队,避免打满
@@ -483,6 +530,11 @@ impl ExecJob {
     pub(crate) fn host_id(&self) -> &str {
         &self.host.id
     }
+
+    #[cfg(test)]
+    pub(super) fn host(&self) -> &SshHost {
+        &self.host
+    }
 }
 
 /// 确定在哪台主机上执行什么;`bound` 见 [`target_host`]。`Err` 是给 agent 的说明
@@ -493,9 +545,20 @@ pub(crate) fn prepare_exec(
     bound: Option<&str>,
 ) -> Result<ExecJob, String> {
     let params = exec_params(request)?;
+    let mut host = target_host(hosts, &params.host, bound)?.clone();
+    if let AuthMethod::PrivateKey { key_path } = &mut host.auth {
+        let Some(key) = &host.resolved_key else {
+            return Err(
+                "找不到这台主机的私钥文件:请让用户在 Dozer 的 SSH 面板里改成已存在文件的绝对路径"
+                    .to_string(),
+            );
+        };
+        // 任务从此只认解析到的文件,配置的路径不再起作用。
+        key_path.clone_from(&key.path);
+    }
     Ok(ExecJob {
         request_id: request.request_id.clone(),
-        host: target_host(hosts, &params.host, bound)?.clone(),
+        host,
         command: params.command,
         timeout_secs: clamp_timeout_secs(params.timeout_secs),
     })
@@ -540,7 +603,10 @@ fn is_running<E>(answer: Result<CapabilityResult, E>) -> bool {
 }
 
 /// 执行结局 → 回给 agent 的结果。
-fn exec_result(request_id: &str, outcome: Result<ExecOutcome, ExecError>) -> CapabilityResult {
+pub(super) fn exec_result(
+    request_id: &str,
+    outcome: Result<ExecOutcome, ExecError>,
+) -> CapabilityResult {
     let (class, message) = match outcome {
         Ok(outcome) => {
             let value = serde_json::to_value(outcome).expect("ExecOutcome 总能序列化");
@@ -549,6 +615,10 @@ fn exec_result(request_id: &str, outcome: Result<ExecOutcome, ExecError>) -> Cap
         Err(ExecError::ConnectTimeout) => {
             (CapabilityErrorClass::Timeout, "连接主机超时".to_string())
         }
+        Err(ExecError::HostChanged) => (
+            CapabilityErrorClass::InvalidParams,
+            HOST_CHANGED.to_string(),
+        ),
         Err(ExecError::Ssh(error)) => {
             let message = host_key_message(&error).unwrap_or_else(|| match error {
                 SshError::AuthFailed => {
@@ -606,6 +676,7 @@ pub(crate) fn host_key_message(err: &SshError) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extensions::ssh::key_file::ResolvedKey;
     use crate::extensions::ssh::{AuthMethod, SshError, SshHost};
     use std::path::Path;
 
@@ -618,6 +689,7 @@ mod tests {
             username: "u".into(),
             auth: AuthMethod::Password,
             agent_auto_approve: false,
+            resolved_key: None,
         }
     }
 
@@ -1145,6 +1217,7 @@ mod tests {
             auth: AuthMethod::PrivateKey {
                 key_path: key_path.into(),
             },
+            resolved_key: Some(ResolvedKey::fake(key_path)),
             ..host("a1", "web")
         }
     }

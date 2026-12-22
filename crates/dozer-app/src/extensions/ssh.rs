@@ -117,8 +117,12 @@ pub mod sftp;
 /// 外部 agent 操作 SSH 主机:审批门禁与执行调度(主机查找、限流、输出截断等)。
 pub(crate) mod agent;
 
+/// 私钥文件的解析、加载与「是否在项目内」判断。
+mod key_file;
 pub(crate) mod trust;
 
+#[cfg(test)]
+mod key_trust_tests;
 #[cfg(test)]
 mod test_server;
 
@@ -160,6 +164,24 @@ pub struct SshHost {
     /// 不写回去——那个文件 agent 能改。
     #[serde(skip)]
     pub agent_auto_approve: bool,
+    /// 私钥认证主机解析到的密钥文件,载入/保存主机时算一次;`None` = 口令认证或解析
+    /// 不到。运行期状态,不序列化。
+    #[serde(skip)]
+    pub(crate) resolved_key: Option<key_file::ResolvedKey>,
+}
+
+impl SshHost {
+    /// 这台主机的认证方式允不允许免确认:私钥文件必须解析得到,且在项目之外。
+    pub(crate) fn key_allows_trust(&self) -> bool {
+        key_allows_trust(
+            matches!(self.auth, AuthMethod::PrivateKey { .. }),
+            &self.resolved_key,
+        )
+    }
+}
+
+fn key_allows_trust(uses_key: bool, resolved: &Option<key_file::ResolvedKey>) -> bool {
+    !uses_key || resolved.as_ref().is_some_and(|key| key.outside_project)
 }
 
 /// 某台主机当前的连接测试状态,画在卡片上。
@@ -197,6 +219,25 @@ pub struct SshHostDraft {
     pub agent_auto_approve: bool,
     /// 用户在这次编辑里亲手点过放行开关。
     pub agent_auto_approve_chosen: bool,
+    /// 当前 `key_path` 解析到的密钥文件(同 [`SshHost::resolved_key`])。
+    pub(crate) resolved_key: Option<key_file::ResolvedKey>,
+}
+
+impl SshHostDraft {
+    fn auth(&self) -> AuthMethod {
+        if self.use_private_key {
+            AuthMethod::PrivateKey {
+                key_path: self.key_path.trim().to_string(),
+            }
+        } else {
+            AuthMethod::Password
+        }
+    }
+
+    /// 同 [`SshHost::key_allows_trust`],对正在编辑的配置。
+    fn key_allows_trust(&self) -> bool {
+        key_allows_trust(self.use_private_key, &self.resolved_key)
+    }
 }
 
 /// 挂在每个 `Workspace` 上:当前项目配置的 SSH 主机列表 + 编辑态 + 每台
@@ -325,13 +366,16 @@ pub fn hosts_path(repo: &Path) -> PathBuf {
     repo.join(".dozer").join("ssh_hosts.json")
 }
 
-/// 重读项目的主机列表,并按信任库重设每台主机的自动放行状态。
+/// 重读项目的主机列表,重新解析私钥文件,并按信任库重设每台主机的自动放行状态。
 pub(crate) fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path, project_id: i64) {
     let path = hosts_path(repo);
     ws_state.hosts = std::fs::read_to_string(&path)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
+    for host in &mut ws_state.hosts {
+        host.resolved_key = key_file::ResolvedKey::of(&host.auth, repo);
+    }
     apply_trust(ws_state, project_id);
 }
 
@@ -574,6 +618,28 @@ pub(crate) async fn handshake(
     host: &SshHost,
     password: Option<String>,
 ) -> Result<russh::client::Handle<TestHandler>, SshError> {
+    handshake_with(host, || match &host.auth {
+        AuthMethod::Password => Ok(Credential::Password(password.unwrap_or_default())),
+        AuthMethod::PrivateKey { key_path } => {
+            russh::keys::load_secret_key(key_path, password.as_deref())
+                .map(|key| Credential::Key(Box::new(key)))
+                .map_err(|_| SshError::AuthFailed)
+        }
+    })
+    .await
+}
+
+/// 认证用的凭据,已经从钥匙串/文件里取出来。
+pub(crate) enum Credential {
+    Password(String),
+    Key(Box<russh::keys::PrivateKey>),
+}
+
+/// [`handshake`] 的本体;`credential` 在连上并校验过主机密钥之后才调用。
+async fn handshake_with(
+    host: &SshHost,
+    credential: impl FnOnce() -> Result<Credential, SshError>,
+) -> Result<russh::client::Handle<TestHandler>, SshError> {
     let config = std::sync::Arc::new(russh::client::Config::default());
     let handler = TestHandler {
         host: host.host.clone(),
@@ -582,21 +648,18 @@ pub(crate) async fn handshake(
     let mut handle =
         russh::client::connect(config, (host.host.as_str(), host.port), handler).await?;
 
-    let auth_result = match &host.auth {
-        AuthMethod::Password => {
-            let password = password.unwrap_or_default();
+    let auth_result = match credential()? {
+        Credential::Password(password) => {
             handle
                 .authenticate_password(&host.username, &password)
                 .await?
         }
-        AuthMethod::PrivateKey { key_path } => {
-            let key = russh::keys::load_secret_key(key_path, password.as_deref())
-                .map_err(|_| SshError::AuthFailed)?;
+        Credential::Key(key) => {
             let hash_alg = handle.best_supported_rsa_hash().await?.flatten();
             handle
                 .authenticate_publickey(
                     &host.username,
-                    russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(key), hash_alg),
+                    russh::keys::PrivateKeyWithHashAlg::new(std::sync::Arc::new(*key), hash_alg),
                 )
                 .await?
         }
@@ -813,20 +876,27 @@ pub fn update(
                     password: String::new(),
                     agent_auto_approve: h.agent_auto_approve,
                     agent_auto_approve_chosen: false,
+                    resolved_key: h.resolved_key.clone(),
                 });
             }
         }
         Message::DraftNameChanged(v) => set_draft(ws_state, |d| d.name = v),
-        Message::DraftHostChanged(v) => set_draft_target(ws_state, |d| d.host = v),
-        Message::DraftPortChanged(v) => set_draft_target(ws_state, |d| d.port = v),
-        Message::DraftUsernameChanged(v) => set_draft_target(ws_state, |d| d.username = v),
-        Message::DraftAuthMethodToggled(v) => set_draft_target(ws_state, |d| d.use_private_key = v),
-        Message::DraftKeyPathChanged(v) => set_draft_target(ws_state, |d| d.key_path = v),
+        Message::DraftHostChanged(v) => set_draft_target(ws_state, repo_path, |d| d.host = v),
+        Message::DraftPortChanged(v) => set_draft_target(ws_state, repo_path, |d| d.port = v),
+        Message::DraftUsernameChanged(v) => {
+            set_draft_target(ws_state, repo_path, |d| d.username = v)
+        }
+        Message::DraftAuthMethodToggled(v) => {
+            set_draft_target(ws_state, repo_path, |d| d.use_private_key = v)
+        }
+        Message::DraftKeyPathChanged(v) => {
+            set_draft_target(ws_state, repo_path, |d| d.key_path = v)
+        }
         Message::DraftPasswordChanged(v) => set_draft(ws_state, |d| d.password = v),
         Message::DraftAgentAutoApproveToggled(v) => {
             if ws_state.agent_trust_available() {
                 set_draft(ws_state, |d| {
-                    d.agent_auto_approve = v;
+                    d.agent_auto_approve = v && d.key_allows_trust();
                     d.agent_auto_approve_chosen = true;
                 })
             }
@@ -836,16 +906,21 @@ pub fn update(
             fingerprint,
             ..
         } => {
-            let unchanged = ws_state
+            let shown = ws_state
                 .hosts
                 .iter()
-                .any(|h| h.id == host_id && trust::host_fingerprint(h) == fingerprint);
-            if !unchanged {
+                .find(|h| h.id == host_id && trust::host_fingerprint(h) == fingerprint)
+                .cloned();
+            let Some(host) = shown else {
                 dozer_core::log_warn!(LOG, project_id, "主机配置在审批期间已变化,不保存自动放行");
+                return;
+            };
+            if !host.key_allows_trust() {
+                dozer_core::log_warn!(LOG, project_id, "主机的私钥文件不允许自动放行,不保存");
                 return;
             }
             change_trust(ws_state, project_id, |trust| {
-                trust.set_trusted(project_id, &host_id, &fingerprint, true)
+                trust.record(project_id, &host, true)
             });
         }
         Message::DraftSave => {
@@ -860,13 +935,8 @@ pub fn update(
                 .id
                 .clone()
                 .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-            let auth = if draft.use_private_key {
-                AuthMethod::PrivateKey {
-                    key_path: draft.key_path.trim().to_string(),
-                }
-            } else {
-                AuthMethod::Password
-            };
+            let auth = draft.auth();
+            let resolved_key = key_file::ResolvedKey::of(&auth, repo_path);
             let host = SshHost {
                 id: id.clone(),
                 name: draft.name.clone(),
@@ -875,8 +945,9 @@ pub fn update(
                 username: draft.username.trim().to_string(),
                 auth,
                 agent_auto_approve: false, // 下面由 `change_trust` 按信任库设置
+                resolved_key,
             };
-            let fingerprint = trust::host_fingerprint(&host);
+            let saved = host.clone();
             if let Some(pos) = ws_state.hosts.iter().position(|h| h.id == id) {
                 ws_state.hosts[pos] = host;
             } else {
@@ -894,11 +965,14 @@ pub fn update(
             }
             persist_hosts(ws_state, repo_path);
             change_trust(ws_state, project_id, |trust| {
-                // 沿用来的「开」只对原来那份配置有效;亲手点开的才放行新配置。
+                // 沿用来的「开」只对原来那份配置有效;亲手点开的才放行新配置,而且填表
+                // 期间私钥文件不能换过。
+                let fingerprint = trust::host_fingerprint(&saved);
                 let trusted = draft.agent_auto_approve
+                    && draft.resolved_key == saved.resolved_key
                     && (draft.agent_auto_approve_chosen
                         || trust.is_trusted(project_id, &id, &fingerprint));
-                trust.set_trusted(project_id, &id, &fingerprint, trusted)
+                trust.record(project_id, &saved, trusted)
             });
         }
         Message::DraftCancel => ws_state.editing = None,
@@ -1107,7 +1181,13 @@ fn set_draft(ws_state: &mut WorkspaceState, f: impl FnOnce(&mut SshHostDraft)) {
 
 /// 改草稿的连接目标(指纹字段)。目标真的变了,从主机沿用来的「允许自动执行」就当场
 /// 关掉:它是对原来那台机器的放行,界面上也要如实显示。用户这次亲手点开的保留。
-fn set_draft_target(ws_state: &mut WorkspaceState, f: impl FnOnce(&mut SshHostDraft)) {
+///
+/// 私钥文件随之重新解析;解析到的文件不允许放行时,亲手点开的也关掉。
+fn set_draft_target(
+    ws_state: &mut WorkspaceState,
+    repo_path: &Path,
+    f: impl FnOnce(&mut SshHostDraft),
+) {
     let target = |d: &SshHostDraft| {
         (
             d.host.clone(),
@@ -1120,7 +1200,11 @@ fn set_draft_target(ws_state: &mut WorkspaceState, f: impl FnOnce(&mut SshHostDr
     set_draft(ws_state, |draft| {
         let before = target(draft);
         f(draft);
-        if target(draft) != before && !draft.agent_auto_approve_chosen {
+        if target(draft) == before {
+            return;
+        }
+        draft.resolved_key = key_file::ResolvedKey::of(&draft.auth(), repo_path);
+        if !draft.agent_auto_approve_chosen || !draft.key_allows_trust() {
             draft.agent_auto_approve = false;
         }
     });
@@ -1326,8 +1410,14 @@ fn radio_dot<'a>(
 }
 
 /// 放行开关下面的说明;不可用时只说原因,不能再声称设置「不在项目里」。
-fn agent_auto_approve_hint(trust_available: bool, locale: &str) -> String {
-    if trust_available {
+fn agent_auto_approve_hint(trust_available: bool, key_allows: bool, locale: &str) -> String {
+    if trust_available && !key_allows {
+        t(
+            "form.agent_auto_approve_key_unavailable",
+            "Unavailable with this private key: the key file is inside this project, or its path does not lead to an existing file (it must be an absolute path; ~ is not expanded). An agent working in the project could swap the key.",
+            locale,
+        )
+    } else if trust_available {
         t(
             "form.agent_auto_approve_hint",
             "When on, an agent can run any command on this host unattended, with no confirmation each time. This setting is kept on this computer, outside the project, and does not travel with the repository.",
@@ -1543,6 +1633,7 @@ pub fn ssh_host_card<'a>(
     ]
     .spacing(10);
 
+    let key_allows = draft.key_allows_trust();
     col = col.push(
         column![
             radio_dot(
@@ -1552,11 +1643,11 @@ pub fn ssh_host_card<'a>(
                     locale
                 ),
                 draft.agent_auto_approve,
-                trust_available.then_some(Message::DraftAgentAutoApproveToggled(
+                (trust_available && key_allows).then_some(Message::DraftAgentAutoApproveToggled(
                     !draft.agent_auto_approve
                 ))
             ),
-            text(agent_auto_approve_hint(trust_available, locale))
+            text(agent_auto_approve_hint(trust_available, key_allows, locale))
                 .size(byteui::theme::font::caption_sm())
                 .color(byteui::theme::color::current().dim),
         ]
@@ -1965,6 +2056,7 @@ mod tests {
             username: "deploy".into(),
             auth: AuthMethod::Password,
             agent_auto_approve: false,
+            resolved_key: None,
         }
     }
 
@@ -2225,20 +2317,31 @@ mod tests {
         assert!(agent::prepare_exec(&exec_request("h1"), &ws.hosts, bound).is_err());
     }
 
-    fn key_host(id: &str, key_path: &str) -> SshHost {
-        SshHost {
-            auth: AuthMethod::PrivateKey {
-                key_path: key_path.into(),
-            },
-            ..host(id)
-        }
+    /// 项目外的两把真实存在的私钥文件,各配一台主机 `h1`。
+    fn two_key_hosts() -> (tempfile::TempDir, SshHost, SshHost) {
+        let keys = tempfile::tempdir().unwrap();
+        let with_key = |name: &str| {
+            let path = keys.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            let auth = AuthMethod::PrivateKey {
+                key_path: path.to_str().unwrap().into(),
+            };
+            SshHost {
+                resolved_key: key_file::ResolvedKey::of(&auth, Path::new("/nonexistent")),
+                auth,
+                ..host("h1")
+            }
+        };
+        let (deploy, admin) = (with_key("deploy"), with_key("admin"));
+        (keys, deploy, admin)
     }
 
     /// 项目文件把已放行主机的私钥换成用户的另一把:那把没有被批准过。
     #[test]
     fn swapping_the_key_path_revokes_trust() {
-        let (fixture, mut ws) = TrustFixture::granted(&[key_host("h1", "/keys/deploy")]);
-        save_hosts(fixture.repo.path(), &[key_host("h1", "/keys/admin")]).unwrap();
+        let (_keys, deploy, admin) = two_key_hosts();
+        let (fixture, mut ws) = TrustFixture::granted(&[deploy]);
+        save_hosts(fixture.repo.path(), &[admin]).unwrap();
         reload_from_disk(&mut ws, fixture.repo.path(), 1);
         assert!(!ws.hosts[0].agent_auto_approve);
         assert!(matches!(
@@ -2249,9 +2352,13 @@ mod tests {
 
     #[test]
     fn editing_only_the_key_path_in_the_form_revokes_trust() {
-        let (fixture, mut ws) = TrustFixture::granted(&[key_host("h1", "/keys/deploy")]);
+        let (_keys, deploy, admin) = two_key_hosts();
+        let AuthMethod::PrivateKey { key_path } = admin.auth else {
+            unreachable!()
+        };
+        let (fixture, mut ws) = TrustFixture::granted(&[deploy]);
         fixture.run(&mut ws, Message::EditHostStart("h1".into()));
-        fixture.run(&mut ws, Message::DraftKeyPathChanged("/keys/admin".into()));
+        fixture.run(&mut ws, Message::DraftKeyPathChanged(key_path));
         assert!(!ws.editing.as_ref().unwrap().agent_auto_approve);
         fixture.run(&mut ws, Message::DraftSave);
         assert!(!ws.hosts[0].agent_auto_approve);
@@ -2263,8 +2370,11 @@ mod tests {
     #[test]
     fn the_unavailable_hint_does_not_claim_the_setting_is_outside_the_project() {
         for (locale, claim) in [("en", "outside the project"), ("zh-CN", "不在项目里")] {
-            assert!(agent_auto_approve_hint(true, locale).contains(claim));
-            assert!(!agent_auto_approve_hint(false, locale).contains(claim));
+            assert!(agent_auto_approve_hint(true, true, locale).contains(claim));
+            let project = agent_auto_approve_hint(false, true, locale);
+            let key = agent_auto_approve_hint(true, false, locale);
+            assert!(!project.contains(claim) && !key.contains(claim));
+            assert_ne!(project, key);
         }
     }
 

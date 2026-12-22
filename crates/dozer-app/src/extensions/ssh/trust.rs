@@ -9,19 +9,27 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::key_file::is_inside;
 use super::{AuthMethod, LOG, SshHost};
 
 const VERSION: u32 = 1;
 
 /// 主机配置的指纹:信任按它记录,审批框展示的是哪台主机也按它核对
-/// (`ApprovalAsk::bound`)。不含名称与凭据;私钥路径只以 SHA-256 摘要出现——换了钥匙
-/// 就是换了身份,但路径本身不进消息与日志。用 JSON 数组编码,字段内容不会互相串位。
+/// (`ApprovalAsk::bound`)。不含名称与凭据;私钥的配置路径与解析到的文件各以 SHA-256
+/// 摘要出现——换了钥匙就是换了身份,但路径本身不进消息与日志。用 JSON 数组编码,
+/// 字段内容不会互相串位。
 pub(crate) fn host_fingerprint(host: &SshHost) -> String {
-    let (auth, key_digest) = match &host.auth {
-        AuthMethod::Password => ("password", String::new()),
-        AuthMethod::PrivateKey { key_path } => {
-            ("private_key", format!("{:x}", Sha256::digest(key_path)))
-        }
+    let digest = |path: &str| format!("{:x}", Sha256::digest(path));
+    let (auth, configured_key, resolved_key) = match &host.auth {
+        AuthMethod::Password => ("password", String::new(), String::new()),
+        AuthMethod::PrivateKey { key_path } => (
+            "private_key",
+            digest(key_path),
+            match &host.resolved_key {
+                Some(key) => digest(&key.path),
+                None => "unresolved".to_string(),
+            },
+        ),
     };
     serde_json::json!([
         host.id,
@@ -29,7 +37,8 @@ pub(crate) fn host_fingerprint(host: &SshHost) -> String {
         host.port,
         host.username,
         auth,
-        key_digest
+        configured_key,
+        resolved_key
     ])
     .to_string()
 }
@@ -76,7 +85,6 @@ impl TrustStore {
     /// 剩余风险:能写整个 `$HOME` 的 agent 仍可替**别的**项目伪造信任,或直接改
     /// known_hosts 与 shell 启动文件,这里挡不住。
     pub(super) fn outside_of(self, project_root: &Path) -> Option<Self> {
-        let root = project_root.canonicalize().ok()?;
         // 文件可能尚不存在,取最近的已存在祖先。用 lstat 判断存在:悬空的符号链接算
         // 存在,随后规范化失败而被拒。
         let existing = self
@@ -86,7 +94,7 @@ impl TrustStore {
                 !matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
             })?;
         let location = existing.canonicalize().ok()?;
-        (!location.starts_with(&root)).then_some(self)
+        (!is_inside(project_root, &location)).then_some(self)
     }
 
     fn load(&self) -> io::Result<Loaded> {
@@ -124,12 +132,21 @@ impl TrustStore {
     pub(super) fn apply(&self, project_id: i64, hosts: &mut [SshHost]) {
         let entries = self.trusted_entries();
         for host in hosts {
-            host.agent_auto_approve =
-                contains(&entries, project_id, &host.id, &host_fingerprint(host));
+            host.agent_auto_approve = host.key_allows_trust()
+                && contains(&entries, project_id, &host.id, &host_fingerprint(host));
         }
     }
 
+    /// 按用户的选择记下或清掉这台主机当前配置的信任;私钥不允许放行的
+    /// ([`SshHost::key_allows_trust`])只会清掉。
+    pub(super) fn record(&self, project_id: i64, host: &SshHost, trusted: bool) -> io::Result<()> {
+        let trusted = trusted && host.key_allows_trust();
+        self.set_trusted(project_id, &host.id, &host_fingerprint(host), trusted)
+    }
+
     /// 一台主机最多一条记录:`trusted` 时换成这份指纹,否则不论指纹一律清掉。
+    ///
+    /// 不检查私钥,所以生产代码一律走 [`Self::record`]。
     pub(crate) fn set_trusted(
         &self,
         project_id: i64,
