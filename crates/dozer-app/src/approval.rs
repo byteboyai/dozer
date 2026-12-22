@@ -144,13 +144,23 @@ impl ApprovalQueue {
         self.items.remove(index)
     }
 
-    pub(crate) fn resolve(&mut self, id: ApprovalId, choice: ApprovalChoice) -> Option<Resolved> {
+    /// Resolve an entry with the user's choice. A lapsed entry (approval
+    /// window over -> `TimedOut`, request deadline over -> `Cancelled`, the
+    /// latter winning when both apply) never resolves to `Approved`: the
+    /// choice is ignored and the entry is removed.
+    pub(crate) fn resolve(
+        &mut self,
+        now: Instant,
+        now_ms: u64,
+        id: ApprovalId,
+        choice: ApprovalChoice,
+    ) -> Option<Resolved> {
         let pending = self.take(id)?;
-        let outcome = match choice {
+        let outcome = lapsed_outcome(&pending, now, now_ms).unwrap_or(match choice {
             ApprovalChoice::Approve => ApprovalOutcome::Approved { remember: false },
             ApprovalChoice::ApproveAndRemember => ApprovalOutcome::Approved { remember: true },
             ApprovalChoice::Deny => ApprovalOutcome::Denied,
-        };
+        });
         Some(Resolved { pending, outcome })
     }
 
@@ -168,14 +178,7 @@ impl ApprovalQueue {
         let mut resolved = Vec::new();
         let mut kept = VecDeque::with_capacity(self.items.len());
         for pending in self.items.drain(..) {
-            let outcome = if pending.request.deadline_ms <= now_ms {
-                Some(ApprovalOutcome::Cancelled)
-            } else if pending.expires_at <= now {
-                Some(ApprovalOutcome::TimedOut)
-            } else {
-                None
-            };
-            match outcome {
+            match lapsed_outcome(&pending, now, now_ms) {
                 Some(outcome) => resolved.push(Resolved { pending, outcome }),
                 None => kept.push_back(pending),
             }
@@ -207,6 +210,17 @@ impl ApprovalQueue {
             .map(|p| p.expires_at.min(p.last_reconciled + RECONCILE_EVERY))
             .min()
             .map(|at| at.saturating_duration_since(now))
+    }
+}
+
+/// `Cancelled`/`TimedOut` when the entry can no longer be approved.
+fn lapsed_outcome(pending: &PendingApproval, now: Instant, now_ms: u64) -> Option<ApprovalOutcome> {
+    if pending.request.deadline_ms <= now_ms {
+        Some(ApprovalOutcome::Cancelled)
+    } else if pending.expires_at <= now {
+        Some(ApprovalOutcome::TimedOut)
+    } else {
+        None
     }
 }
 
@@ -321,28 +335,31 @@ mod tests {
 
     #[test]
     fn resolve_approve_removes_and_reports_approved_without_remember() {
-        let (mut q, ids) = queue_with(Instant::now(), &["a", "b"]);
-        let r = q.resolve(ids[0], ApprovalChoice::Approve).unwrap();
+        let now = Instant::now();
+        let (mut q, ids) = queue_with(now, &["a", "b"]);
+        let r = q.resolve(now, 0, ids[0], ApprovalChoice::Approve).unwrap();
         assert_eq!(r.outcome, ApprovalOutcome::Approved { remember: false });
         assert_eq!(r.pending.request.request_id, "a");
         assert_eq!(q.len(), 1);
-        let d = q.resolve(ids[1], ApprovalChoice::Deny).unwrap();
+        let d = q.resolve(now, 0, ids[1], ApprovalChoice::Deny).unwrap();
         assert_eq!(d.outcome, ApprovalOutcome::Denied);
     }
 
     #[test]
     fn resolve_approve_and_remember_sets_remember_true() {
-        let (mut q, ids) = queue_with(Instant::now(), &["a"]);
+        let now = Instant::now();
+        let (mut q, ids) = queue_with(now, &["a"]);
         let r = q
-            .resolve(ids[0], ApprovalChoice::ApproveAndRemember)
+            .resolve(now, 0, ids[0], ApprovalChoice::ApproveAndRemember)
             .unwrap();
         assert_eq!(r.outcome, ApprovalOutcome::Approved { remember: true });
     }
 
     #[test]
     fn resolve_unknown_id_returns_none() {
-        let (mut q, _) = queue_with(Instant::now(), &["a"]);
-        assert!(q.resolve(999, ApprovalChoice::Approve).is_none());
+        let now = Instant::now();
+        let (mut q, _) = queue_with(now, &["a"]);
+        assert!(q.resolve(now, 0, 999, ApprovalChoice::Approve).is_none());
         assert_eq!(q.len(), 1);
     }
 
@@ -351,7 +368,42 @@ mod tests {
         let now = Instant::now();
         let (mut q, ids) = queue_with(now, &["a"]);
         assert_eq!(q.expire(now + APPROVAL_TIMEOUT, 0).len(), 1);
-        assert!(q.resolve(ids[0], ApprovalChoice::Approve).is_none());
+        assert!(q.resolve(now, 0, ids[0], ApprovalChoice::Approve).is_none());
+    }
+
+    fn lapsed_resolve(deadline_ms: u64, at: Duration, now_ms: u64) -> ApprovalOutcome {
+        let now = Instant::now();
+        let mut q = ApprovalQueue::default();
+        let id = q.enqueue(now, 1, request("a", deadline_ms), ask()).unwrap();
+        let r = q
+            .resolve(now + at, now_ms, id, ApprovalChoice::Approve)
+            .unwrap();
+        assert_eq!(q.len(), 0);
+        r.outcome
+    }
+
+    #[test]
+    fn resolve_after_the_window_lapsed_reports_timed_out_not_approved() {
+        assert_eq!(
+            lapsed_resolve(u64::MAX, APPROVAL_TIMEOUT, 0),
+            ApprovalOutcome::TimedOut
+        );
+    }
+
+    #[test]
+    fn resolve_after_the_request_deadline_reports_cancelled_not_approved() {
+        assert_eq!(
+            lapsed_resolve(1_000, Duration::ZERO, 1_000),
+            ApprovalOutcome::Cancelled
+        );
+    }
+
+    #[test]
+    fn resolve_when_both_lapsed_reports_cancelled() {
+        assert_eq!(
+            lapsed_resolve(1_000, APPROVAL_TIMEOUT, 1_000),
+            ApprovalOutcome::Cancelled
+        );
     }
 
     #[test]
