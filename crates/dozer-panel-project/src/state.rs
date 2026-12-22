@@ -354,6 +354,26 @@ pub fn name_field_id() -> Id {
     Id::new("project-name-edit-box")
 }
 
+/// 共享记忆新建 / 编辑表单各输入框的 `widget::Id` 名。
+pub(crate) mod memory_field {
+    pub const CREATE_TITLE: &str = "project-memory-create-title";
+    pub const CREATE_KIND: &str = "project-memory-create-kind";
+    pub const CREATE_DESCRIPTION: &str = "project-memory-create-description";
+    pub const CREATE_BODY: &str = "project-memory-create-body";
+    pub const EDIT_KIND: &str = "project-memory-edit-kind";
+    pub const EDIT_DESCRIPTION: &str = "project-memory-edit-description";
+    pub const EDIT_BODY: &str = "project-memory-edit-body";
+    pub const ALL: [&str; 7] = [
+        CREATE_TITLE,
+        CREATE_KIND,
+        CREATE_DESCRIPTION,
+        CREATE_BODY,
+        EDIT_KIND,
+        EDIT_DESCRIPTION,
+        EDIT_BODY,
+    ];
+}
+
 /// 描述编辑框真 `text_editor` 的 `widget::Id`。菜单复制/粘贴靠
 /// `interface.operate(focus)` 聚焦到它,故描述框也挂稳定 id。
 pub fn description_field_id() -> Id {
@@ -412,7 +432,7 @@ pub fn take_description_edit_focused() -> bool {
 }
 
 /// 每帧 `interface.operate()` 跑一遍,把命中 `description_field_id` 的真
-/// `text_editor`(以及规则表单的两个输入框,同样只需要"键盘别进终端"这一个信号)
+/// `text_editor`(以及共享记忆与规则表单的输入框,同样只需要"键盘别进终端"这一个信号)
 /// 是否持有 iced 焦点写进 `DESCRIPTION_EDIT_FOCUSED`(同
 /// `CaptureNameEditFocus`)。此前描述编辑框缺这道每帧查焦点的机制,产品键盘
 /// 路由闸门里查不到它的真实焦点态,导致键入被当作"未聚焦任何原生输入"
@@ -426,7 +446,10 @@ impl Operation<()> for CaptureDescriptionEditFocus {
             rules::title_field_id(),
             rules::body_field_id(),
         ];
-        if state.is_focused() && id.is_some_and(|id| fields.contains(id)) {
+        let known = |id: &Id| {
+            fields.contains(id) || memory_field::ALL.iter().any(|name| *id == Id::new(name))
+        };
+        if state.is_focused() && id.is_some_and(known) {
             *DESCRIPTION_EDIT_FOCUSED.lock().unwrap() = true;
         }
     }

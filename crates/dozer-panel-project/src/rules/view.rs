@@ -278,6 +278,13 @@ pub(crate) fn promote_form<'a>(
     }
 
     let cancel = action(t("memory.cancel", "Cancel", locale), RuleMessage::Cancel);
+    if ws.rules_error.is_some() {
+        // 原因已显示在表单上方。
+        let retry = t("memory.rule.retry", "Try again", locale);
+        return col
+            .push(row![action(retry, RuleMessage::Reload), cancel].spacing(8))
+            .into();
+    }
     if !ws.detail_actions().is_some_and(|a| a.promote) {
         col = col.push(note(t(
             "memory.rule.not_promotable",
@@ -298,6 +305,16 @@ pub(crate) fn promote_form<'a>(
         let rebase = t("memory.rule.rebase", "Continue with my draft", locale);
         col = col.push(row![action(rebase, RuleMessage::Rebase), cancel].spacing(8));
         return push_versions(col, locale, detail, now_ms).into();
+    }
+    if draft.is_blank() {
+        return col
+            .push(note(t(
+                "memory.rule.blank",
+                "Fill in the title and the body first.",
+                locale,
+            )))
+            .push(cancel)
+            .into();
     }
     let next = if draft.preview.is_some() {
         action(

@@ -2246,7 +2246,20 @@ fn an_unreadable_rules_file_is_shown_until_it_reads_again() {
     p.fake.set_rules(Err(broken));
     p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
     assert_eq!(p.ws.rules_error.as_deref(), Some("标记不成对"));
-    assert!(!p.actions().demote, "读不出文件时没有可核对的版本");
+    // 服务端此时拒绝一切会碰规则文件的操作。
+    assert_eq!(p.actions(), DetailActions::default());
+    p.ws.memory_detail = Some(revised(ReviewState::Rule));
+    let discard_only = DetailActions {
+        review: vec![ReviewAction::DiscardRevision],
+        ..Default::default()
+    };
+    assert_eq!(p.actions(), discard_only);
+    // 不是规则的条目只是不能提升。
+    p.ws.memory_detail = Some(entry(ReviewState::Confirmed));
+    let a = p.actions();
+    assert!(!a.promote && a.edit && a.delete);
+    assert_eq!(a.review, [ReviewAction::MarkObsolete]);
+    p.ws.memory_detail = Some(entry(ReviewState::Rule));
     p.fake.set_rules(Ok(vec![project_rule(RuleDrift::None)]));
     p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
     assert!(p.ws.rules_error.is_none() && p.actions().demote);
@@ -2277,7 +2290,45 @@ fn the_preview_shows_what_is_written_not_the_whole_file() {
 }
 
 #[test]
-fn typing_in_the_rule_form_is_kept_out_of_the_terminal() {
+fn a_draft_survives_an_unreadable_rules_file_and_can_be_retried() {
+    let mut p = RulePanel::open(entry(ReviewState::Confirmed), vec![]);
+    p.rule(RuleMessage::PromoteStart);
+    p.type_body("X");
+    let broken = ServiceError::new(ServiceErrorKind::Rejected, "标记不成对");
+    p.fake.set_rules(Err(broken.clone()));
+    p.fake.set_preview(Err(broken));
+    p.rule(RuleMessage::PreviewRequest);
+    assert!(!p.actions().promote);
+    p.fake.set_rules(Ok(vec![]));
+    p.fake.set_preview(Ok(vec![]));
+    p.rule(RuleMessage::Reload);
+    p.rule(RuleMessage::PreviewRequest);
+    p.rule(RuleMessage::Confirm);
+    assert_eq!(p.calls("promote("), ["promote(1,3,5,t,Xbody)"]);
+}
+
+#[test]
+fn a_blank_title_or_body_is_not_previewed() {
+    let blank_body = dozer_model::MemoryDetail {
+        body: " \n".into(),
+        ..entry(ReviewState::Confirmed)
+    };
+    let mut p = RulePanel::open(blank_body, vec![]);
+    p.rule(RuleMessage::PromoteStart);
+    assert!(p.ws.rule_draft.as_ref().unwrap().is_blank());
+    p.type_body("X");
+    assert!(!p.ws.rule_draft.as_ref().unwrap().is_blank());
+    p.rule(RuleMessage::TitleInput("  ".into()));
+    assert!(p.ws.rule_draft.as_ref().unwrap().is_blank());
+    p.rule(RuleMessage::PreviewRequest);
+    assert!(p.calls("preview(").is_empty() && p.ws.take_outbox().is_empty());
+    p.rule(RuleMessage::TitleInput("T".into()));
+    p.rule(RuleMessage::PreviewRequest);
+    assert_eq!(p.calls("preview(").len(), 1);
+}
+
+#[test]
+fn typing_in_the_memory_forms_is_kept_out_of_the_terminal() {
     use iced_widget::core::widget::operation::{Focusable, Operation};
     struct Field(bool);
     impl Focusable for Field {
@@ -2287,16 +2338,19 @@ fn typing_in_the_rule_form_is_kept_out_of_the_terminal() {
         fn focus(&mut self) {}
         fn unfocus(&mut self) {}
     }
-    for focused in [rules::title_field_id(), rules::body_field_id()] {
+    let mut fields = vec![
+        description_field_id(),
+        rules::title_field_id(),
+        rules::body_field_id(),
+    ];
+    fields.extend(memory_field::ALL.map(iced_widget::core::widget::Id::new));
+    assert_eq!(fields.len(), 10);
+    for focused in &fields {
         take_description_edit_focused();
-        for id in [
-            description_field_id(),
-            rules::title_field_id(),
-            rules::body_field_id(),
-        ] {
+        for id in &fields {
             let mut field = Field(id == focused);
             CaptureDescriptionEditFocus.focusable(
-                Some(&id),
+                Some(id),
                 iced_widget::core::Rectangle::default(),
                 &mut field,
             );

@@ -948,7 +948,7 @@ fn memory_section<'a>(
                     &t("memory.field.title", "Title", locale),
                     &draft.title,
                     false,
-                    None,
+                    Some(memory_field::CREATE_TITLE.into()),
                     false,
                     None,
                     false,
@@ -962,7 +962,7 @@ fn memory_section<'a>(
                     ),
                     &draft.kind,
                     false,
-                    None,
+                    Some(memory_field::CREATE_KIND.into()),
                     false,
                     None,
                     false,
@@ -972,7 +972,7 @@ fn memory_section<'a>(
                     &t("memory.field.description", "One-line summary", locale),
                     &draft.description,
                     false,
-                    None,
+                    Some(memory_field::CREATE_DESCRIPTION.into()),
                     false,
                     None,
                     false,
@@ -982,7 +982,7 @@ fn memory_section<'a>(
                     &t("memory.field.body", "Body", locale),
                     &draft.body,
                     false,
-                    None,
+                    Some(memory_field::CREATE_BODY.into()),
                     false,
                     None,
                     false,
@@ -1296,7 +1296,9 @@ fn memory_detail_view<'a>(
 
     if let Some(rule) = drifted {
         col = col.push(rules::view::drift_section(detail, rule, &offered, locale));
-    } else if let (Some(error), ReviewState::Rule) = (&ws_state.rules_error, detail.review_state) {
+    } else if let Some(error) = &ws_state.rules_error
+        && (detail.review_state == ReviewState::Rule || ws_state.rule_draft.is_some())
+    {
         col = col.push(rules::view::load_error(error, locale));
     }
 
@@ -1317,7 +1319,7 @@ fn memory_detail_view<'a>(
                     &t("memory.detail.kind", "Category", locale),
                     &draft.kind,
                     false,
-                    None,
+                    Some(memory_field::EDIT_KIND.into()),
                     false,
                     None,
                     false,
@@ -1327,7 +1329,7 @@ fn memory_detail_view<'a>(
                     &t("memory.field.description", "One-line summary", locale),
                     &draft.description,
                     false,
-                    None,
+                    Some(memory_field::EDIT_DESCRIPTION.into()),
                     false,
                     None,
                     false,
@@ -1337,7 +1339,7 @@ fn memory_detail_view<'a>(
                     &t("memory.field.body", "Body", locale),
                     &draft.body,
                     false,
-                    None,
+                    Some(memory_field::EDIT_BODY.into()),
                     false,
                     None,
                     false,

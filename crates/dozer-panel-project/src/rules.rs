@@ -36,6 +36,8 @@ pub enum RuleMessage {
     /// 看过变化后的条目,仍用草稿提升。
     Rebase,
     Cancel,
+    /// 重读规则文件(读不出来时的重试)。
+    Reload,
     /// 对屏幕上的规则:降级,或处理不一致。
     Resolve(RuleResolution),
     /// 提升/降级/处理不一致的结果,带条目 id。
@@ -50,6 +52,13 @@ pub struct RuleDraft {
     pub expected_ms: u64,
     /// 与当前输入相符的预览;一输入就清掉。
     pub preview: Option<Vec<RuleFileChange>>,
+}
+
+impl RuleDraft {
+    /// 标题或正文为空:服务端一定拒绝,不必去问。
+    pub(crate) fn is_blank(&self) -> bool {
+        self.title.trim().is_empty() || self.body.text().trim().is_empty()
+    }
 }
 
 /// 详情页此刻给出的操作。只列服务端会接受的,不给点了必然被拒的按钮。
@@ -91,11 +100,14 @@ impl WorkspaceState {
         let revised = detail.revision.is_some();
         // 会改动或删除小节的操作:小节被手工改过时都被拒。不一致又有修订时只留
         // "丢弃修订"和"降级",其余等处理完再给。
-        let blocked = drift == RuleDrift::Edited || (drifted && revised);
+        // 规则文件读不出来时,会碰它的操作同样都被拒。
+        let unreadable = self.supports_rules && self.rules_error.is_some();
+        let locked = unreadable && detail.review_state == ReviewState::Rule;
+        let blocked = drift == RuleDrift::Edited || (drifted && revised) || locked;
         let idle = self.rule_pending != Some(detail.id);
 
         let mut review = Vec::new();
-        if revised && !drifted {
+        if revised && !drifted && !locked {
             review.push(ReviewAction::AcceptRevision);
         }
         if revised {
@@ -110,9 +122,9 @@ impl WorkspaceState {
             ReviewState::Confirmed | ReviewState::Pending
         );
         Some(DetailActions {
-            edit: !drifted,
+            edit: !drifted && !locked,
             delete: !blocked,
-            promote: idle && self.supports_rules && promotable && !revised,
+            promote: idle && self.supports_rules && !unreadable && promotable && !revised,
             demote: idle && rule.is_some(),
             use_file: resolvable
                 && rule
@@ -305,6 +317,9 @@ pub(crate) fn update(
             ws.requests.invalidate(PREVIEW_LANE);
             ws.rule_draft = None;
         }
+        RuleMessage::Reload => {
+            request_rules_refresh(&ws.requests, project_id, &services.memory, handle, emit);
+        }
         RuleMessage::Resolve(choice) => {
             let Some(actions) = ws.detail_actions() else {
                 return;
@@ -360,7 +375,7 @@ fn rule_failed(ws: &mut WorkspaceState, error: &str) {
     ws.outbox.push(NoticeLevel::Error, text);
 }
 
-/// 按当前草稿取一次预览,结果用 `reply` 带回。
+/// 按当前草稿取一次预览(标题或正文为空时不取),结果用 `reply` 带回。
 fn request_preview(
     ws: &WorkspaceState,
     project_id: i64,
@@ -372,6 +387,9 @@ fn request_preview(
     let (Some(draft), Some(detail)) = (&ws.rule_draft, &ws.memory_detail) else {
         return;
     };
+    if draft.is_blank() {
+        return;
+    }
     let (id, title, body) = (detail.id, draft.title.clone(), draft.body.text());
     let emit = ws
         .requests
