@@ -504,6 +504,8 @@ pub struct App {
     /// 统一 Toast 状态——App 级,跨所有项目页签共享(见 `extensions::toast`)。
     /// 渲染由 `platform::toast_overlay` 的独立原生窗口承担。
     pub(crate) toast: toast::ToastCenter,
+    /// 等待用户批准的 agent 操作队列(App 级;确认框只显示队首)。
+    pub(crate) approvals: crate::approval::ApprovalQueue,
     /// "扩展名 -> 外部 App"配置表(预览窗口工具栏"外部打开"按钮用),启动时
     /// `external_apps::load()` 读一次,本期没有运行时改写(见
     /// `external_apps` 模块文档)。
@@ -996,6 +998,7 @@ impl App {
             database: database::AppState::load(),
             footbar: footbar::AppState::default(),
             toast: toast::ToastCenter::default(),
+            approvals: Default::default(),
             external_apps: external_apps::load(),
         };
         // 必须在第一次 `shell_io()` 之前就绪:new_shell 自己的 footbar/poller 会取它。

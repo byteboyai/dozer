@@ -332,6 +332,40 @@ impl Runner {
         false
     }
 
+    /// `approval_overlay` 窗口自己那份 `WindowId` 的事件。与 confirm 不同:
+    /// 获焦/失焦**不**产生任何决定(用户可能先去看终端),只有 Esc 与原生
+    /// 关闭按钮 = 拒绝。
+    pub(super) fn try_approval_overlay(
+        &mut self,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+        window_id: winit::window::WindowId,
+        event: &WindowEvent,
+    ) -> bool {
+        if let Self::Ready {
+            approval_overlay, ..
+        } = self
+            && let Some(overlay) = approval_overlay
+            && window_id == overlay.window_id()
+        {
+            if matches!(event, WindowEvent::RedrawRequested) {
+                overlay.redraw();
+            } else if let Some(message) =
+                approval_overlay::window_close_decision(event, overlay.spec().id)
+            {
+                // 不发消息的话队首仍在,下一帧会把窗口重新建出来。
+                self.dispatch(message);
+            } else if !matches!(event, WindowEvent::Focused(_)) {
+                let messages = overlay.handle_input(event);
+                for message in messages {
+                    self.dispatch(message);
+                }
+            }
+            self.sync_approval_overlay(event_loop);
+            return true;
+        }
+        false
+    }
+
     /// `database_drivers_overlay` 窗口自己那份 `WindowId` 的事件:命中原语在
     /// [`Runner::window_event`] 里提前返回,不干扰主窗口分支。
     pub(super) fn try_database_drivers_overlay(

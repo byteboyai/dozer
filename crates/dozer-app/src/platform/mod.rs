@@ -2,6 +2,7 @@
 //! 生交通灯居中、顶栏原生拖窗守卫、外部文件拖拽悬停位置追踪、文件/目录
 //! 选择。全部逻辑保持原样,只改模块归属。
 
+pub mod approval_overlay;
 pub mod confirm_overlay;
 pub(crate) mod cursor;
 pub mod database_drivers_overlay;

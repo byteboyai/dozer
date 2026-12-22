@@ -280,6 +280,23 @@ impl App {
             Message::Conversations(msg) => self.conversations_message(None, msg),
             m @ Message::ProjectDeleteDone { .. } => self.update_project_lifecycle(m),
             Message::Usage(msg) => self.update_usage_ui(msg),
+            Message::ApprovalDecide(id, choice) => {
+                let resolved = self.approvals.resolve(
+                    std::time::Instant::now(),
+                    dozer_core::browser_use::now_ms(),
+                    id,
+                    choice,
+                );
+                dozer_core::log_info!(
+                    LOG,
+                    "approval decided: id={id} outcome={:?}",
+                    resolved.map(|r| r.outcome)
+                );
+            }
+            Message::ApprovalGone(id) => {
+                let cancelled = self.approvals.cancel(id).is_some();
+                dozer_core::log_info!(LOG, "approval gone: id={id} removed={cancelled}");
+            }
             Message::Toast(msg) => {
                 // 单变体枚举,模式不可反驳;先写日志再入队(与 `emit_toast` 同一个
                 // `log_toast`)。
