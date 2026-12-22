@@ -1002,6 +1002,117 @@ impl Client {
         }
     }
 
+    /// 项目规则文件里的规则,含与本机条目不一致的情况。
+    pub async fn list_project_rules(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<dozer_core::protocol::ProjectRule>> {
+        match self
+            .roundtrip(&Request::ListProjectRules { project_id })
+            .await?
+        {
+            Reply::ProjectRules { rules } => Ok(rules),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// 提升会改动哪些文件,只算不写。
+    pub async fn preview_rule_promotion(
+        &self,
+        project_id: i64,
+        id: i64,
+        title: String,
+        body: String,
+    ) -> Result<Vec<dozer_core::protocol::RuleFileChange>> {
+        match self
+            .roundtrip(&Request::PreviewRulePromotion {
+                project_id,
+                id,
+                title,
+                body,
+            })
+            .await?
+        {
+            Reply::RulePreview { changes } => Ok(changes),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// 提升为项目规则(已是规则则改写)。
+    pub async fn promote_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        title: String,
+        body: String,
+    ) -> Result<dozer_core::protocol::MemoryDetail> {
+        match self
+            .roundtrip(&Request::PromoteMemory {
+                project_id,
+                id,
+                expected_ms,
+                title,
+                body,
+            })
+            .await?
+        {
+            Reply::MemoryDetail { detail } => Ok(detail),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// 从规则文件移除,回到已确认。
+    pub async fn demote_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<String>,
+    ) -> Result<dozer_core::protocol::MemoryDetail> {
+        match self
+            .roundtrip(&Request::DemoteMemory {
+                project_id,
+                id,
+                expected_ms,
+                seen_hash,
+            })
+            .await?
+        {
+            Reply::MemoryDetail { detail } => Ok(detail),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// 处理文件与条目不一致的规则。
+    pub async fn resolve_rule_drift(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<String>,
+        choice: dozer_core::protocol::RuleResolution,
+    ) -> Result<dozer_core::protocol::MemoryDetail> {
+        match self
+            .roundtrip(&Request::ResolveRuleDrift {
+                project_id,
+                id,
+                expected_ms,
+                seen_hash,
+                choice,
+            })
+            .await?
+        {
+            Reply::MemoryDetail { detail } => Ok(detail),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     pub async fn delete_memory(&self, project_id: i64, id: i64, actor: &str) -> Result<()> {
         match self
             .roundtrip(&Request::DeleteMemory {

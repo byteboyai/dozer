@@ -1,10 +1,11 @@
 //! 同步领域请求。只在共享有界 IO 池中运行，不占 Tokio executor。
+use crate::memory_rules::MemoryRules;
 use crate::preview_context::PreviewContextStore;
 use crate::server::{
     Stores, conversation_id_for_session, enqueue_session_summary, locate_error_to_empty_with_log,
     schedule_post_edit_reveal,
 };
-use dozer_core::protocol::{CapabilityResult, MemoryWrite, Reply, Request};
+use dozer_core::protocol::{CapabilityResult, MemoryDetail, MemoryWrite, Reply, Request};
 use std::sync::Arc;
 dozer_core::scope!(LOG, module, "server");
 pub(crate) fn supports(request: &Request) -> bool {
@@ -41,6 +42,11 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::GetMemory { .. }
             | Request::ReviewMemory { .. }
             | Request::ImportAgentMemories { .. }
+            | Request::ListProjectRules { .. }
+            | Request::PreviewRulePromotion { .. }
+            | Request::PromoteMemory { .. }
+            | Request::DemoteMemory { .. }
+            | Request::ResolveRuleDrift { .. }
             | Request::DeleteMemory { .. }
             | Request::CreateGroup { .. }
             | Request::ListGroups { .. }
@@ -127,6 +133,16 @@ pub(crate) fn handle(
         session_summaries: session_summaries.clone(),
         scratch_root: dozer_core::paths::state_dir().join("summary-scratch"),
     });
+    let rules = MemoryRules {
+        memories: &memories,
+        projects: &projects,
+    };
+    let detail_or = |result: Result<MemoryDetail, String>, failed: &str| match result {
+        Ok(detail) => Reply::MemoryDetail { detail },
+        Err(e) => Reply::Error {
+            message: format!("{failed}: {e}"),
+        },
+    };
     match request {
         Request::OpenProject { path } => match projects.open(&path) {
             Ok(p) => Reply::Project { project: Some(p) },
@@ -396,22 +412,17 @@ pub(crate) fn handle(
             body,
             actor,
             expected_ms,
-        } => match memories.save(
-            project_id,
-            &MemoryWrite {
+        } => {
+            let write = MemoryWrite {
                 title,
                 kind,
                 description,
                 body,
                 actor,
                 expected_ms,
-            },
-        ) {
-            Ok(detail) => Reply::MemoryDetail { detail },
-            Err(e) => Reply::Error {
-                message: format!("写共享记忆失败: {e}"),
-            },
-        },
+            };
+            detail_or(rules.save(project_id, &write), "写共享记忆失败")
+        }
         Request::GetMemory {
             project_id,
             id,
@@ -431,12 +442,56 @@ pub(crate) fn handle(
             id,
             action,
             expected_ms,
-        } => match memories.review(project_id, id, action, expected_ms) {
-            Ok(detail) => Reply::MemoryDetail { detail },
+        } => detail_or(
+            rules.review(project_id, id, action, expected_ms),
+            "review 共享记忆失败",
+        ),
+        Request::ListProjectRules { project_id } => match rules.list(project_id) {
+            Ok(rules) => Reply::ProjectRules { rules },
             Err(e) => Reply::Error {
-                message: format!("review 共享记忆失败: {e}"),
+                message: format!("列项目规则失败: {e}"),
             },
         },
+        Request::PreviewRulePromotion {
+            project_id,
+            id,
+            title,
+            body,
+        } => match rules.preview(project_id, id, &title, &body) {
+            Ok(changes) => Reply::RulePreview { changes },
+            Err(e) => Reply::Error {
+                message: format!("预览项目规则失败: {e}"),
+            },
+        },
+        Request::PromoteMemory {
+            project_id,
+            id,
+            expected_ms,
+            title,
+            body,
+        } => detail_or(
+            rules.promote(project_id, id, expected_ms, &title, &body),
+            "提升为项目规则失败",
+        ),
+        Request::DemoteMemory {
+            project_id,
+            id,
+            expected_ms,
+            seen_hash,
+        } => detail_or(
+            rules.demote(project_id, id, expected_ms, seen_hash.as_deref()),
+            "移出项目规则失败",
+        ),
+        Request::ResolveRuleDrift {
+            project_id,
+            id,
+            expected_ms,
+            seen_hash,
+            choice,
+        } => detail_or(
+            rules.resolve(project_id, id, expected_ms, seen_hash.as_deref(), choice),
+            "处理项目规则失败",
+        ),
         Request::ImportAgentMemories { project_id } => match projects.path_of(project_id) {
             Ok(Some(root)) => {
                 let s = crate::memory_mirror::import(&memories, home, project_id, root.as_ref());
@@ -457,7 +512,7 @@ pub(crate) fn handle(
             project_id,
             id,
             actor,
-        } => match memories.delete(project_id, id, &actor) {
+        } => match rules.delete(project_id, id, &actor) {
             Ok(()) => Reply::Ok,
             Err(e) => Reply::Error {
                 message: format!("删共享记忆失败: {e}"),

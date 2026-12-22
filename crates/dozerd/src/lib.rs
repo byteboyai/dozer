@@ -20,6 +20,7 @@ pub mod ingestion;
 pub mod locale_settings;
 pub mod memory;
 pub mod memory_mirror;
+mod memory_rules;
 pub mod preview_commands;
 pub mod preview_context;
 pub mod process_lock;

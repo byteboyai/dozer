@@ -5,7 +5,7 @@
 //! 规范化后必须仍在项目根内(仓库可能带着指向外部的符号链接);先算改动
 //! (`plan_*`,不落盘)、再提交(`commit`,文件与计划时不同就整体放弃)。
 //!
-//! 本模块不加锁:并发的规则操作由调用方串行。
+//! 本模块不加锁:并发的规则操作由调用方(`memory_rules`)串行。
 
 use dozer_core::managed_block;
 use dozer_core::protocol::RuleFileChange;

@@ -1,0 +1,407 @@
+//! 共享记忆与项目规则文件的编排:提升、移出、处理不一致,以及对规则条目的
+//! 普通编辑/review/删除如何同步到文件。文件层在 `project_rules`,条目在 `MemoryStore`。
+//!
+//! 顺序固定为:核对一切拒绝条件 → 写文件 → 改库。改库失败时文件已经改了,下次
+//! 列表会显示不一致;反过来(库改了而文件没改)哈希仍然相符,就看不出来了。
+
+use crate::memory::{MemoryStore, RuleLink};
+use crate::project_rules::{self, RULES_PATH, Section};
+use crate::projects::ProjectStore;
+use dozer_core::protocol::{
+    MemoryDetail, MemoryWrite, ProjectRule, ReviewAction, RuleDrift, RuleFileChange, RuleResolution,
+};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+/// 预览时还没有真正的 uuid。
+const PREVIEW_UUID: &str = "new";
+
+/// 人看到的小节与文件现状不符。
+const SEEN_CHANGED: &str = "里的这条规则与你看到的不同,请重新加载后再操作";
+/// 对规则条目的普通操作碰上不一致。
+const DRIFTED: &str = "里的这条规则被改动或删除过,请先在项目规则里处理";
+
+/// 规则操作与一切记忆写入共用的锁:核对条目之后、写文件之前,agent 若能插进一条
+/// 修订,文件写完库就改不了了。持锁期间不要再调用本模块的公开方法。
+pub(crate) fn serial() -> MutexGuard<'static, ()> {
+    static SERIAL: Mutex<()> = Mutex::new(());
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub(crate) struct MemoryRules<'a> {
+    pub memories: &'a MemoryStore,
+    pub projects: &'a ProjectStore,
+}
+
+impl MemoryRules<'_> {
+    /// 文件里每个小节一条,再加上有链接但文件里没有的条目。只读。
+    pub fn list(&self, project_id: i64) -> Result<Vec<ProjectRule>, String> {
+        let _serial = serial();
+        let sections = project_rules::read_sections(&self.root(project_id)?)?;
+        let mut links = self.memories.rule_links(project_id).map_err(text)?;
+        let mut rules = Vec::new();
+        for section in sections {
+            let linked = links.iter().position(|(_, link)| link.uuid == section.uuid);
+            let linked = linked.map(|i| links.remove(i));
+            let drift = match &linked {
+                Some((_, link)) if link.hash != section.hash => RuleDrift::Edited,
+                _ => RuleDrift::None,
+            };
+            let memory_id = linked.map(|(id, _)| id);
+            let title = match memory_id {
+                Some(id) if section.title.is_empty() => self.entry(project_id, id)?.title,
+                _ => section.title,
+            };
+            rules.push(ProjectRule {
+                uuid: section.uuid,
+                memory_id,
+                title,
+                file_body: Some(section.body),
+                file_hash: Some(section.hash),
+                drift,
+            });
+        }
+        for (id, link) in links {
+            rules.push(ProjectRule {
+                uuid: link.uuid,
+                memory_id: Some(id),
+                title: self.entry(project_id, id)?.title,
+                file_body: None,
+                file_hash: None,
+                drift: RuleDrift::Missing,
+            });
+        }
+        Ok(rules)
+    }
+
+    pub fn preview(
+        &self,
+        project_id: i64,
+        id: i64,
+        title: &str,
+        body: &str,
+    ) -> Result<Vec<RuleFileChange>, String> {
+        let _serial = serial();
+        let version = self.entry(project_id, id)?.version_ms();
+        self.memories
+            .check_set_rule(project_id, id, version, title)
+            .map_err(text)?;
+        let link = self.link(project_id, id)?;
+        let uuid = link.as_ref().map_or(PREVIEW_UUID, |link| &link.uuid);
+        project_rules::plan_upsert(&self.root(project_id)?, uuid, title, body)
+    }
+
+    /// 已是规则的条目则改写原来那一段,uuid 不变。
+    pub fn promote(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        title: &str,
+        body: &str,
+    ) -> Result<MemoryDetail, String> {
+        let _serial = serial();
+        self.memories
+            .check_set_rule(project_id, id, expected_ms, title)
+            .map_err(text)?;
+        let root = self.root(project_id)?;
+        let link = self.link(project_id, id)?;
+        let seen = link.as_ref().map(|link| link.hash.as_str());
+        let uuid = match &link {
+            Some(link) => link.uuid.clone(),
+            None => uuid::Uuid::new_v4().to_string(),
+        };
+        let link = write_section(&root, &uuid, title, body, seen, DRIFTED)?;
+        self.memories
+            .set_rule(project_id, id, expected_ms, title, body, &link)
+            .map_err(file_already_changed)
+    }
+
+    pub fn demote(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<&str>,
+    ) -> Result<MemoryDetail, String> {
+        let _serial = serial();
+        self.demote_locked(project_id, id, expected_ms, seen_hash)
+    }
+
+    fn demote_locked(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<&str>,
+    ) -> Result<MemoryDetail, String> {
+        let (entry, link) = self.rule(project_id, id)?;
+        check_version(&entry, expected_ms)?;
+        remove_section(&self.root(project_id)?, &link.uuid, seen_hash, SEEN_CHANGED)?;
+        self.memories
+            .clear_rule(project_id, id, expected_ms)
+            .map_err(after_removal(seen_hash))
+    }
+
+    pub fn resolve(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<&str>,
+        choice: RuleResolution,
+    ) -> Result<MemoryDetail, String> {
+        let _serial = serial();
+        // 移出规则不换版本号,所以链接还在不在要单独看:否则旧界面上的处理会把
+        // 已移出的条目又变回规则。
+        let (entry, link) = self.rule(project_id, id)?;
+        let root = self.root(project_id)?;
+        let (title, body, link, failed): (_, _, _, fn(anyhow::Error) -> String) = match choice {
+            RuleResolution::Demote => {
+                return self.demote_locked(project_id, id, expected_ms, seen_hash);
+            }
+            RuleResolution::UseFile => {
+                let section = check_seen(&root, &link.uuid, seen_hash, SEEN_CHANGED)?
+                    .ok_or_else(|| format!("{RULES_PATH} 里已没有这条规则,无法采用文件内容"))?;
+                if section.body.is_empty() {
+                    return Err(format!("{RULES_PATH} 里的这条规则没有正文,无法采用"));
+                }
+                let title = if section.title.is_empty() {
+                    entry.title
+                } else {
+                    section.title
+                };
+                let link = RuleLink {
+                    uuid: link.uuid,
+                    hash: section.hash,
+                };
+                (title, section.body, link, text)
+            }
+            RuleResolution::UseEntry => {
+                self.memories
+                    .check_set_rule(project_id, id, expected_ms, &entry.title)
+                    .map_err(text)?;
+                let link = write_section(
+                    &root,
+                    &link.uuid,
+                    &entry.title,
+                    &entry.body,
+                    seen_hash,
+                    SEEN_CHANGED,
+                )?;
+                (entry.title, entry.body, link, file_already_changed)
+            }
+        };
+        self.memories
+            .set_rule(project_id, id, expected_ms, &title, &body, &link)
+            .map_err(failed)
+    }
+
+    /// `MemoryStore::save`;人改到规则条目时同步小节。agent 的写入只产生修订,不碰文件。
+    pub fn save(&self, project_id: i64, write: &MemoryWrite) -> Result<MemoryDetail, String> {
+        let _serial = serial();
+        let save = || self.memories.save(project_id, write);
+        if write.actor != "user" {
+            return save().map_err(text);
+        }
+        let rule = self.memories.rule_id_by_title(project_id, &write.title);
+        let Some(id) = rule.map_err(text)? else {
+            return save().map_err(text);
+        };
+        let (entry, link) = self.rule(project_id, id)?;
+        if let Some(expected_ms) = write.expected_ms {
+            check_version(&entry, expected_ms)?;
+        }
+        self.rewrite(project_id, &entry, &link, &write.body, save)
+    }
+
+    /// `MemoryStore::review`;对规则条目接受修订时改写小节,驳回与过时时删小节。
+    pub fn review(
+        &self,
+        project_id: i64,
+        id: i64,
+        action: ReviewAction,
+        expected_ms: u64,
+    ) -> Result<MemoryDetail, String> {
+        let _serial = serial();
+        let review = || self.memories.review(project_id, id, action, expected_ms);
+        if self.link(project_id, id)?.is_none() {
+            return review().map_err(text);
+        }
+        let (entry, link) = self.rule(project_id, id)?;
+        match action {
+            ReviewAction::Confirm | ReviewAction::DiscardRevision => review().map_err(text),
+            ReviewAction::AcceptRevision => {
+                check_version(&entry, expected_ms)?;
+                let Some(revision) = &entry.revision else {
+                    return Err(stale(&entry));
+                };
+                self.rewrite(project_id, &entry, &link, &revision.body, review)
+            }
+            ReviewAction::Reject | ReviewAction::MarkObsolete => {
+                check_version(&entry, expected_ms)?;
+                self.detach(project_id, &link, review)
+            }
+        }
+    }
+
+    /// `MemoryStore::delete`;规则条目连同小节一起删。
+    pub fn delete(&self, project_id: i64, id: i64, actor: &str) -> Result<(), String> {
+        let _serial = serial();
+        let delete = || self.memories.delete(project_id, id, actor);
+        match self.link(project_id, id)? {
+            Some(link) => self.detach(project_id, &link, delete),
+            None => delete().map_err(text),
+        }
+    }
+
+    /// 把小节正文换成 `body`,再执行 `update` 并更新记下的哈希。`update` 之后可能仍
+    /// 挂着待审修订(人新建时撞上规则的标题),所以不能用 `set_rule`。
+    fn rewrite(
+        &self,
+        project_id: i64,
+        entry: &MemoryDetail,
+        link: &RuleLink,
+        body: &str,
+        update: impl FnOnce() -> anyhow::Result<MemoryDetail>,
+    ) -> Result<MemoryDetail, String> {
+        let root = self.root(project_id)?;
+        let seen = Some(link.hash.as_str());
+        let link = write_section(&root, &link.uuid, &entry.title, body, seen, DRIFTED)?;
+        update()
+            .and_then(|detail| {
+                self.memories
+                    .set_rule_hash(project_id, entry.id, &link.hash)?;
+                Ok(detail)
+            })
+            .map_err(file_already_changed)
+    }
+
+    /// 删掉小节再执行 `update`。小节被手工改过则拒绝;已经不在了就只改库。
+    fn detach<T>(
+        &self,
+        project_id: i64,
+        link: &RuleLink,
+        update: impl FnOnce() -> anyhow::Result<T>,
+    ) -> Result<T, String> {
+        let root = self.root(project_id)?;
+        let present = find_section(&root, &link.uuid)?.is_some();
+        let seen = present.then_some(link.hash.as_str());
+        remove_section(&root, &link.uuid, seen, DRIFTED)?;
+        update().map_err(after_removal(seen))
+    }
+
+    fn root(&self, project_id: i64) -> Result<PathBuf, String> {
+        self.projects
+            .path_of(project_id)
+            .map_err(text)?
+            .map(PathBuf::from)
+            .ok_or_else(|| format!("项目不存在: {project_id}"))
+    }
+
+    fn entry(&self, project_id: i64, id: i64) -> Result<MemoryDetail, String> {
+        self.memories.get(project_id, id).map_err(text)
+    }
+
+    fn link(&self, project_id: i64, id: i64) -> Result<Option<RuleLink>, String> {
+        self.memories.rule_link(project_id, id).map_err(text)
+    }
+
+    /// 规则条目及其链接;不是规则则 `Err`。
+    fn rule(&self, project_id: i64, id: i64) -> Result<(MemoryDetail, RuleLink), String> {
+        let entry = self.entry(project_id, id)?;
+        match self.link(project_id, id)? {
+            Some(link) => Ok((entry, link)),
+            None => Err(format!(
+                "这条记忆已不是项目规则,请重新加载: {}",
+                entry.title
+            )),
+        }
+    }
+}
+
+fn text(error: anyhow::Error) -> String {
+    error.to_string()
+}
+
+fn file_already_changed(error: anyhow::Error) -> String {
+    format!("{RULES_PATH} 已更新,但记忆没能保存,请重新加载后查看: {error}")
+}
+
+/// 删小节之后改库失败的说法;`removed` 为 `None` 表示文件没动过。
+fn after_removal(removed: Option<&str>) -> fn(anyhow::Error) -> String {
+    if removed.is_some() {
+        file_already_changed
+    } else {
+        text
+    }
+}
+
+fn stale(entry: &MemoryDetail) -> String {
+    format!("记忆已变化,请重新加载后再操作: {}", entry.title)
+}
+
+fn check_version(entry: &MemoryDetail, expected_ms: u64) -> Result<(), String> {
+    if entry.version_ms() == expected_ms {
+        Ok(())
+    } else {
+        Err(stale(entry))
+    }
+}
+
+fn find_section(root: &Path, uuid: &str) -> Result<Option<Section>, String> {
+    let sections = project_rules::read_sections(root)?;
+    Ok(sections.into_iter().find(|s| s.uuid == uuid))
+}
+
+/// 文件里的小节必须是 `seen` 那一版(`None` = 必须不存在),返回它。
+fn check_seen(
+    root: &Path,
+    uuid: &str,
+    seen: Option<&str>,
+    mismatch: &str,
+) -> Result<Option<Section>, String> {
+    let section = find_section(root, uuid)?;
+    if section.as_ref().map(|s| s.hash.as_str()) != seen {
+        return Err(format!("{RULES_PATH} {mismatch}"));
+    }
+    Ok(section)
+}
+
+/// 写入或替换小节,返回新的链接。
+///
+/// 先算改动再核对 `seen`:`commit` 只保证文件与算改动时一致,先核对的话,核对与
+/// 计算之间的手工修改会被当成基准盖掉。`remove_section` 同理。
+fn write_section(
+    root: &Path,
+    uuid: &str,
+    title: &str,
+    body: &str,
+    seen: Option<&str>,
+    mismatch: &str,
+) -> Result<RuleLink, String> {
+    let changes = project_rules::plan_upsert(root, uuid, title, body)?;
+    let written = project_rules::parse(&project_rules::render_section(uuid, title, body))?;
+    let hash = written.into_iter().next().ok_or("规则内容无法解析")?.hash;
+    check_seen(root, uuid, seen, mismatch)?;
+    project_rules::commit(root, &changes)?;
+    Ok(RuleLink {
+        uuid: uuid.to_string(),
+        hash,
+    })
+}
+
+fn remove_section(
+    root: &Path,
+    uuid: &str,
+    seen: Option<&str>,
+    mismatch: &str,
+) -> Result<(), String> {
+    // 文件里本就没有:不走 `plan_remove`,它会因为别的文件有问题而拒绝。
+    if seen.is_none() {
+        return check_seen(root, uuid, None, mismatch).map(|_| ());
+    }
+    let changes = project_rules::plan_remove(root, uuid)?;
+    check_seen(root, uuid, seen, mismatch)?;
+    project_rules::commit(root, &changes)
+}

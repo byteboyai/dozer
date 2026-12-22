@@ -674,6 +674,73 @@ impl MemoryService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn supports_rules(&self) -> bool {
+        true
+    }
+    fn list_project_rules(
+        &self,
+        project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<dozer_core::protocol::ProjectRule>, ServiceError>> {
+        Box::pin(async move {
+            Client::list_project_rules(self, project_id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
+    fn preview_rule_promotion(
+        &self,
+        project_id: i64,
+        id: i64,
+        title: String,
+        body: String,
+    ) -> BoxFuture<'_, Result<Vec<dozer_core::protocol::RuleFileChange>, ServiceError>> {
+        Box::pin(async move {
+            Client::preview_rule_promotion(self, project_id, id, title, body)
+                .await
+                .map_err(into_service_error)
+        })
+    }
+    fn promote_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        title: String,
+        body: String,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::MemoryDetail, ServiceError>> {
+        Box::pin(async move {
+            Client::promote_memory(self, project_id, id, expected_ms, title, body)
+                .await
+                .map_err(into_service_error)
+        })
+    }
+    fn demote_memory(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<String>,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::MemoryDetail, ServiceError>> {
+        Box::pin(async move {
+            Client::demote_memory(self, project_id, id, expected_ms, seen_hash)
+                .await
+                .map_err(into_service_error)
+        })
+    }
+    fn resolve_rule_drift(
+        &self,
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        seen_hash: Option<String>,
+        choice: dozer_core::protocol::RuleResolution,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::MemoryDetail, ServiceError>> {
+        Box::pin(async move {
+            Client::resolve_rule_drift(self, project_id, id, expected_ms, seen_hash, choice)
+                .await
+                .map_err(into_service_error)
+        })
+    }
     fn delete_memory(
         &self,
         project_id: i64,
@@ -1518,6 +1585,63 @@ mod project_service_tests {
         })
         .await;
         assert_eq!(write["expected_ms"], 42, "{write}");
+    }
+
+    #[tokio::test]
+    async fn the_daemon_backed_memory_service_carries_rule_requests() {
+        use dozer_core::protocol::RuleResolution;
+        let error = || Reply::Error {
+            message: "x".into(),
+        };
+        let list = capture_request(Reply::ProjectRules { rules: vec![] }, async |m| {
+            assert!(m.supports_rules());
+            assert_eq!(m.list_project_rules(7).await, Ok(vec![]));
+        })
+        .await;
+        assert_eq!(
+            list,
+            serde_json::json!({"type": "list_project_rules", "project_id": 7})
+        );
+        let preview = capture_request(Reply::RulePreview { changes: vec![] }, async |m| {
+            let got = m.preview_rule_promotion(7, 3, "t".into(), "b".into()).await;
+            assert_eq!(got, Ok(vec![]));
+        })
+        .await;
+        assert_eq!(
+            preview,
+            serde_json::json!({"type": "preview_rule_promotion", "project_id": 7, "id": 3,
+                "title": "t", "body": "b"})
+        );
+        let promote = capture_request(error(), async |m| {
+            let got = m.promote_memory(7, 3, 42, "t".into(), "b".into()).await;
+            assert_eq!(got.unwrap_err().kind, ServiceErrorKind::Rejected);
+        })
+        .await;
+        assert_eq!(
+            promote,
+            serde_json::json!({"type": "promote_memory", "project_id": 7, "id": 3,
+                "expected_ms": 42, "title": "t", "body": "b"})
+        );
+        let demote = capture_request(error(), async |m| {
+            m.demote_memory(7, 3, 42, None).await.unwrap_err();
+        })
+        .await;
+        assert_eq!(
+            demote,
+            serde_json::json!({"type": "demote_memory", "project_id": 7, "id": 3,
+                "expected_ms": 42, "seen_hash": null})
+        );
+        let resolve = capture_request(error(), async |m| {
+            m.resolve_rule_drift(7, 3, 42, Some("h".into()), RuleResolution::UseEntry)
+                .await
+                .unwrap_err();
+        })
+        .await;
+        assert_eq!(
+            resolve,
+            serde_json::json!({"type": "resolve_rule_drift", "project_id": 7, "id": 3,
+                "expected_ms": 42, "seen_hash": "h", "choice": "use_entry"})
+        );
     }
 
     #[test]

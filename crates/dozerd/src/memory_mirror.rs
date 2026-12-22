@@ -329,6 +329,8 @@ fn mirror_file(
     else {
         return Ok(None);
     };
+    // 不能在规则操作核对条目之后、写文件之前插进来一条修订。
+    let _rules = crate::memory_rules::serial();
     memories
         .mirror(MirrorWrite {
             project_id,

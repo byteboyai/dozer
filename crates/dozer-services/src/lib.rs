@@ -6,9 +6,9 @@ use dozer_model::{
     CodeHealthReportInfo, ContextItemInfo, ConversationSummary, FileEditHistoryInfo,
     GroupCancelScope, GroupInfo, GroupMessageInfo, LocalePreference, LocaleSnapshot,
     LocaleWriteOutcome, MemoryDetail, MemoryImportSummary, MemoryInfo, MemoryWrite,
-    MutationOutcome, ProjectInfo, ReviewAction, SessionEvent, SessionInfo, SessionSummaryPayload,
-    SummaryBatchInfo, SummaryJobInfo, TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord,
-    UsagePayload,
+    MutationOutcome, ProjectInfo, ProjectRule, ReviewAction, RuleFileChange, RuleResolution,
+    SessionEvent, SessionInfo, SessionSummaryPayload, SummaryBatchInfo, SummaryJobInfo,
+    TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord, UsagePayload,
 };
 use std::fmt;
 use std::future::Future;
@@ -213,6 +213,85 @@ pub trait MemoryService: Send + Sync {
             Err(ServiceError::new(
                 ServiceErrorKind::Rejected,
                 "import_agent_memories is not supported",
+            ))
+        })
+    }
+    /// 能否维护项目规则;为假时面板不给规则相关入口。以下五个方法的参数含义见同名
+    /// 请求(`Request::ListProjectRules` 等),默认实现都返回 `Rejected`。
+    fn supports_rules(&self) -> bool {
+        false
+    }
+    /// 项目规则文件里的规则,含与本机条目不一致的情况。
+    fn list_project_rules(
+        &self,
+        _project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<ProjectRule>, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "list_project_rules is not supported",
+            ))
+        })
+    }
+    /// 提升会改动哪些文件,只算不写。
+    fn preview_rule_promotion(
+        &self,
+        _project_id: i64,
+        _id: i64,
+        _title: String,
+        _body: String,
+    ) -> BoxFuture<'_, Result<Vec<RuleFileChange>, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "preview_rule_promotion is not supported",
+            ))
+        })
+    }
+    /// 提升为项目规则(已是规则则改写)。
+    fn promote_memory(
+        &self,
+        _project_id: i64,
+        _id: i64,
+        _expected_ms: u64,
+        _title: String,
+        _body: String,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "promote_memory is not supported",
+            ))
+        })
+    }
+    /// 从规则文件移除,回到已确认。
+    fn demote_memory(
+        &self,
+        _project_id: i64,
+        _id: i64,
+        _expected_ms: u64,
+        _seen_hash: Option<String>,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "demote_memory is not supported",
+            ))
+        })
+    }
+    /// 处理文件与条目不一致的规则。
+    fn resolve_rule_drift(
+        &self,
+        _project_id: i64,
+        _id: i64,
+        _expected_ms: u64,
+        _seen_hash: Option<String>,
+        _choice: RuleResolution,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "resolve_rule_drift is not supported",
             ))
         })
     }
@@ -897,6 +976,13 @@ mod tests {
             .unwrap_err();
         assert_eq!(e.kind, ServiceErrorKind::Rejected);
         let e = rt.block_on(empty.import_agent_memories(1)).unwrap_err();
+        assert_eq!(e.kind, ServiceErrorKind::Rejected);
+        assert!(!empty.supports_rules());
+        let e = rt.block_on(empty.list_project_rules(1)).unwrap_err();
+        assert_eq!(e.kind, ServiceErrorKind::Rejected);
+        let e = rt
+            .block_on(empty.promote_memory(1, 1, 0, "t".into(), "b".into()))
+            .unwrap_err();
         assert_eq!(e.kind, ServiceErrorKind::Rejected);
         let down = MemMemory(Err(ServiceError::new(ServiceErrorKind::Unavailable, "x")));
         assert!(rt.block_on(empty.list_memories(1)).is_ok());

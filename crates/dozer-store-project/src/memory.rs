@@ -713,6 +713,33 @@ impl MemoryStore {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 标题为 `title` 的条目链接着规则小节时返回它的 id。
+    pub fn rule_id_by_title(&self, project_id: i64, title: &str) -> Result<Option<i64>> {
+        let conn = self.conn.lock().expect("db lock");
+        Ok(conn
+            .query_row(
+                "SELECT id FROM memories
+                 WHERE project_id = ?1 AND title = ?2 AND rule_uuid IS NOT NULL",
+                params![project_id, title],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// 规则条目经 `save`/`review` 改过正文后更新小节哈希,别的都不动。
+    pub fn set_rule_hash(&self, project_id: i64, id: i64, hash: &str) -> Result<()> {
+        let conn = self.conn.lock().expect("db lock");
+        let changed = conn.execute(
+            "UPDATE memories SET rule_hash = ?3
+             WHERE project_id = ?1 AND id = ?2 AND rule_uuid IS NOT NULL",
+            params![project_id, id, hash],
+        )?;
+        if changed == 0 {
+            return Err(anyhow::anyhow!("记忆不是项目规则: id={id}"));
+        }
+        Ok(())
+    }
+
     /// `set_rule` 会不会拒绝,什么都不写。写规则文件之前先问。
     pub fn check_set_rule(
         &self,
@@ -1949,6 +1976,23 @@ mod tests {
             assert_eq!(got.review_state, ReviewState::Rule);
         }
         assert_eq!(store.rule_link(1, id).unwrap(), Some(link("u1")));
+    }
+
+    #[test]
+    fn a_rule_is_found_by_title_and_its_hash_updated_alone() {
+        let (_d, store) = store();
+        let id = write(&store, "b", "user").id;
+        let title = store.get(1, id).unwrap().title;
+        assert_eq!(store.rule_id_by_title(1, &title).unwrap(), None);
+        assert!(store.set_rule_hash(1, id, "h2").is_err());
+        promote(&store, id, &title, "b").unwrap();
+        let before = store.get(1, id).unwrap();
+        assert_eq!(store.rule_id_by_title(1, &title).unwrap(), Some(id));
+        assert_eq!(store.rule_id_by_title(2, &title).unwrap(), None);
+        assert!(store.set_rule_hash(2, id, "h2").is_err());
+        store.set_rule_hash(1, id, "h2").unwrap();
+        assert_eq!(store.rule_link(1, id).unwrap().unwrap().hash, "h2");
+        assert_eq!(store.get(1, id).unwrap(), before);
     }
 
     #[test]

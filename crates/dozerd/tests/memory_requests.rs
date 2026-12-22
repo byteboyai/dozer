@@ -1,6 +1,9 @@
 //! 共享记忆请求在 socket 上的可见性与失败语义。
 
-use dozer_core::protocol::{AgentKind, Reply, Request, ReviewAction, decode_line, encode_line};
+use dozer_core::protocol::{
+    AgentKind, MemoryDetail, ProjectRule, Reply, Request, ReviewAction, ReviewState, RuleDrift,
+    RuleResolution, decode_line, encode_line,
+};
 use dozerd::memory::{MemoryStore, MirrorWrite};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -197,4 +200,581 @@ async fn briefing_does_not_report_unreadable_stores_as_empty() {
     d.break_table("memories");
     let text = d.briefing().await;
     assert!(text.contains("[记忆索引]读取失败"), "{text}");
+}
+
+// ---- 项目规则 ----
+
+const RULES: &str = "docs/dozer-rules.md";
+
+/// 一个带真实目录的项目。
+struct Project {
+    d: Daemon,
+    root: PathBuf,
+    id: i64,
+}
+
+impl Project {
+    async fn start() -> Self {
+        let d = Daemon::start().await;
+        let root = d.dir.path().join("proj");
+        std::fs::create_dir(&root).unwrap();
+        let path = root.to_str().unwrap().to_string();
+        let Reply::Project { project: Some(p) } = d.send(&Request::OpenProject { path }).await
+        else {
+            panic!("应打开项目")
+        };
+        Self { d, root, id: p.id }
+    }
+
+    fn read(&self, rel: &str) -> String {
+        std::fs::read_to_string(self.root.join(rel)).unwrap()
+    }
+
+    fn put(&self, rel: &str, text: &str) {
+        std::fs::write(self.root.join(rel), text).unwrap();
+    }
+
+    /// 在规则文件里做一次手工替换。
+    fn hand_edit(&self, from: &str, to: &str) {
+        let text = self.read(RULES);
+        assert!(text.contains(from), "{text}");
+        self.put(RULES, &text.replace(from, to));
+    }
+
+    /// 三个文件的现状;不存在为 `None`。
+    fn files(&self) -> Vec<Option<String>> {
+        [RULES, "CLAUDE.md", "AGENTS.md"]
+            .map(|rel| std::fs::read_to_string(self.root.join(rel)).ok())
+            .into()
+    }
+
+    fn entry(&self, id: i64) -> MemoryDetail {
+        self.d.memories.get(self.id, id).unwrap()
+    }
+
+    async fn write(
+        &self,
+        title: &str,
+        body: &str,
+        actor: &str,
+        ms: Option<u64>,
+    ) -> Result<MemoryDetail, String> {
+        self.detail(Request::WriteMemory {
+            project_id: self.id,
+            title: title.into(),
+            kind: "project".into(),
+            description: "d".into(),
+            body: body.into(),
+            actor: actor.into(),
+            expected_ms: ms,
+        })
+        .await
+    }
+
+    async fn detail(&self, request: Request) -> Result<MemoryDetail, String> {
+        match self.d.send(&request).await {
+            Reply::MemoryDetail { detail } => Ok(detail),
+            Reply::Error { message } => Err(message),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn promote(
+        &self,
+        seen: &MemoryDetail,
+        title: &str,
+        body: &str,
+    ) -> Result<MemoryDetail, String> {
+        self.detail(Request::PromoteMemory {
+            project_id: self.id,
+            id: seen.id,
+            expected_ms: seen.version_ms(),
+            title: title.into(),
+            body: body.into(),
+        })
+        .await
+    }
+
+    /// 新建并提升一条。
+    async fn rule(&self, title: &str, body: &str) -> MemoryDetail {
+        let entry = self.write(title, body, "user", None).await.unwrap();
+        self.promote(&entry, title, body).await.unwrap()
+    }
+
+    async fn demote(
+        &self,
+        seen: &MemoryDetail,
+        hash: Option<&str>,
+    ) -> Result<MemoryDetail, String> {
+        self.detail(Request::DemoteMemory {
+            project_id: self.id,
+            id: seen.id,
+            expected_ms: seen.version_ms(),
+            seen_hash: hash.map(Into::into),
+        })
+        .await
+    }
+
+    async fn resolve(
+        &self,
+        seen: &MemoryDetail,
+        hash: Option<&str>,
+        choice: RuleResolution,
+    ) -> Result<MemoryDetail, String> {
+        self.detail(Request::ResolveRuleDrift {
+            project_id: self.id,
+            id: seen.id,
+            expected_ms: seen.version_ms(),
+            seen_hash: hash.map(Into::into),
+            choice,
+        })
+        .await
+    }
+
+    async fn review(
+        &self,
+        seen: &MemoryDetail,
+        action: ReviewAction,
+    ) -> Result<MemoryDetail, String> {
+        self.detail(Request::ReviewMemory {
+            project_id: self.id,
+            id: seen.id,
+            action,
+            expected_ms: seen.version_ms(),
+        })
+        .await
+    }
+
+    async fn delete(&self, id: i64) -> Reply {
+        self.d
+            .send(&Request::DeleteMemory {
+                project_id: self.id,
+                id,
+                actor: "user".into(),
+            })
+            .await
+    }
+
+    async fn rules(&self) -> Vec<ProjectRule> {
+        match self
+            .d
+            .send(&Request::ListProjectRules {
+                project_id: self.id,
+            })
+            .await
+        {
+            Reply::ProjectRules { rules } => rules,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn only_rule(&self) -> ProjectRule {
+        let mut rules = self.rules().await;
+        assert_eq!(rules.len(), 1, "{rules:?}");
+        rules.remove(0)
+    }
+}
+
+fn section(uuid: &str, title: &str, body: &str) -> String {
+    dozerd::project_rules::render_section(uuid, title, body)
+}
+
+#[tokio::test]
+async fn promote_writes_files_then_marks_rule() {
+    let p = Project::start().await;
+    let entry = p.write("发版", "旧", "user", None).await.unwrap();
+    let preview = Request::PreviewRulePromotion {
+        project_id: p.id,
+        id: entry.id,
+        title: "怎么发版".into(),
+        body: "先 bump".into(),
+    };
+    let Reply::RulePreview { changes } = p.d.send(&preview).await else {
+        panic!("应返回预览")
+    };
+    assert_eq!(
+        changes.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        [RULES, "CLAUDE.md", "AGENTS.md"]
+    );
+    assert!(changes[0].text.contains("dozer:rule:new:begin"));
+    assert_eq!(p.files(), [None, None, None], "预览不落盘");
+
+    let rule = p.promote(&entry, "怎么发版", "先 bump").await.unwrap();
+    assert_eq!(rule.review_state, ReviewState::Rule);
+    assert_eq!(
+        (rule.title.as_str(), rule.body.as_str()),
+        ("怎么发版", "先 bump")
+    );
+    let listed = p.only_rule().await;
+    assert_eq!(
+        (listed.memory_id, listed.drift),
+        (Some(entry.id), RuleDrift::None)
+    );
+    assert_ne!(listed.uuid, "new");
+    assert_eq!(listed.file_body.as_deref(), Some("先 bump"));
+    assert!(
+        p.read(RULES)
+            .contains(&section(&listed.uuid, "怎么发版", "先 bump"))
+    );
+    assert!(p.read("CLAUDE.md").contains("@docs/dozer-rules.md"));
+    assert!(p.read("AGENTS.md").contains("docs/dozer-rules.md"));
+
+    // 再提升 = 改写同一段,可以换标题,uuid 不变。
+    let renamed = p.promote(&rule, "发版步骤", "新").await.unwrap();
+    assert_eq!(renamed.id, entry.id);
+    let again = p.only_rule().await;
+    assert_eq!((again.uuid, again.drift), (listed.uuid, RuleDrift::None));
+    assert_eq!(again.title, "发版步骤");
+}
+
+#[tokio::test]
+async fn promote_refuses_stale_version_without_touching_files() {
+    let p = Project::start().await;
+    let old = p.write("t", "一", "user", None).await.unwrap();
+    let new = p
+        .write("t", "二", "user", Some(old.version_ms()))
+        .await
+        .unwrap();
+    assert!(p.promote(&old, "t", "一").await.is_err());
+    // 其余拒绝条件也都在写文件之前。
+    p.write("占用", "x", "user", None).await.unwrap();
+    assert!(p.promote(&new, "占用", "二").await.is_err());
+    assert!(p.promote(&new, "t", " ").await.is_err());
+    p.write("t", "修订", "claude", None).await.unwrap();
+    assert!(p.promote(&p.entry(new.id), "t", "二").await.is_err());
+    assert_eq!(p.files(), [None, None, None]);
+    assert_eq!(p.entry(new.id).review_state, ReviewState::Confirmed);
+    assert!(p.rules().await.is_empty());
+}
+
+#[tokio::test]
+async fn hand_edit_shows_edited_and_blocks_edit_accept_reject_delete() {
+    let p = Project::start().await;
+    let rule = p.rule("t", "原文").await;
+    p.hand_edit("原文", "手改");
+    let listed = p.only_rule().await;
+    assert_eq!(listed.drift, RuleDrift::Edited);
+    assert_eq!(listed.file_body.as_deref(), Some("手改"));
+
+    let before = p.files();
+    let mut errors = vec![
+        p.write("t", "人改", "user", Some(rule.version_ms()))
+            .await
+            .unwrap_err(),
+        p.write("t", "人新建", "user", None).await.unwrap_err(),
+        p.promote(&rule, "t2", "再提升").await.unwrap_err(),
+    ];
+    for action in [ReviewAction::Reject, ReviewAction::MarkObsolete] {
+        errors.push(p.review(&rule, action).await.unwrap_err());
+    }
+    let Reply::Error { message } = p.delete(rule.id).await else {
+        panic!("应拒绝")
+    };
+    errors.push(message);
+    p.write("t", "修订", "claude", None).await.unwrap();
+    let revised = p.entry(rule.id);
+    errors.push(
+        p.review(&revised, ReviewAction::AcceptRevision)
+            .await
+            .unwrap_err(),
+    );
+    for e in errors {
+        assert!(e.contains(RULES), "{e}");
+    }
+    assert_eq!(p.files(), before);
+    assert_eq!(p.entry(rule.id), revised);
+    assert_eq!(
+        (revised.title.as_str(), revised.body.as_str()),
+        ("t", "原文")
+    );
+}
+
+#[tokio::test]
+async fn missing_section_is_reported_and_nothing_is_changed_automatically() {
+    let p = Project::start().await;
+    let rule = p.rule("t", "b").await;
+    p.put(RULES, "# 项目规则\n");
+    let listed = p.only_rule().await;
+    assert_eq!(
+        (listed.memory_id, listed.drift),
+        (Some(rule.id), RuleDrift::Missing)
+    );
+    assert_eq!(
+        (listed.title.as_str(), listed.file_body, listed.file_hash),
+        ("t", None, None)
+    );
+    assert_eq!(p.entry(rule.id), rule, "列出不改库");
+
+    // 改写会把别人删掉的小节写回去,所以也拒绝。
+    let edit = p.write("t", "新", "user", Some(rule.version_ms())).await;
+    assert!(edit.unwrap_err().contains(RULES));
+    assert!(
+        p.resolve(&rule, None, RuleResolution::UseFile)
+            .await
+            .is_err()
+    );
+    assert_eq!(p.read(RULES), "# 项目规则\n");
+
+    let rule = p
+        .resolve(&rule, None, RuleResolution::UseEntry)
+        .await
+        .unwrap();
+    assert_eq!(p.only_rule().await.drift, RuleDrift::None);
+    assert!(p.read(RULES).contains("\nb\n"));
+
+    // 文件里已没有的只改库:引用文件坏了也不拦。
+    p.put(RULES, "");
+    p.put("CLAUDE.md", "<!-- dozer:rules:begin -->\n");
+    let before = p.files();
+    let demoted = p.demote(&rule, None).await.unwrap();
+    assert_eq!(demoted.review_state, ReviewState::Confirmed);
+    assert_eq!(p.files(), before);
+    assert!(p.rules().await.is_empty());
+}
+
+#[tokio::test]
+async fn rejecting_or_deleting_a_missing_rule_only_changes_the_database() {
+    let p = Project::start().await;
+    let (a, b) = (p.rule("a", "a").await, p.rule("b", "b").await);
+    p.put(RULES, "");
+    p.put("CLAUDE.md", "<!-- dozer:rules:begin -->\n");
+    let before = p.files();
+    let rejected = p.review(&a, ReviewAction::Reject).await.unwrap();
+    assert_eq!(rejected.review_state, ReviewState::Rejected);
+    assert_eq!(p.delete(b.id).await, Reply::Ok);
+    assert_eq!(p.files(), before);
+    assert!(p.rules().await.is_empty());
+}
+
+#[tokio::test]
+async fn resolve_refuses_a_seen_hash_that_no_longer_matches() {
+    let p = Project::start().await;
+    let rule = p.rule("t", "原文").await;
+    p.hand_edit("原文", "手改一");
+    let seen = p.only_rule().await.file_hash;
+    p.hand_edit("手改一", "手改二");
+    let before = p.files();
+    for choice in [
+        RuleResolution::UseFile,
+        RuleResolution::UseEntry,
+        RuleResolution::Demote,
+    ] {
+        for hash in [seen.as_deref(), None] {
+            let e = p.resolve(&rule, hash, choice).await.unwrap_err();
+            assert!(e.contains(RULES), "{e}");
+        }
+    }
+    assert!(p.demote(&rule, seen.as_deref()).await.is_err());
+    assert_eq!(p.files(), before);
+    assert_eq!(p.entry(rule.id), rule);
+
+    // 看到的是现状就可以;看到的条目版本也得是现状。
+    let seen = p.only_rule().await.file_hash;
+    let used = p
+        .resolve(&rule, seen.as_deref(), RuleResolution::UseFile)
+        .await
+        .unwrap();
+    assert_eq!(used.body, "手改二");
+    assert_eq!(p.files(), before, "采用文件不写文件");
+    assert_eq!(p.only_rule().await.drift, RuleDrift::None);
+    for choice in [
+        RuleResolution::UseFile,
+        RuleResolution::UseEntry,
+        RuleResolution::Demote,
+    ] {
+        assert!(p.resolve(&rule, seen.as_deref(), choice).await.is_err());
+    }
+
+    p.hand_edit("手改二", "手改三");
+    let seen = p.only_rule().await.file_hash;
+    p.resolve(&used, seen.as_deref(), RuleResolution::UseEntry)
+        .await
+        .unwrap();
+    assert_eq!(p.files(), before);
+    assert_eq!(p.only_rule().await.drift, RuleDrift::None);
+}
+
+#[tokio::test]
+async fn a_pending_revision_or_a_demotion_stops_resolving_before_files_change() {
+    let p = Project::start().await;
+    let rule = p.rule("t", "原文").await;
+    p.hand_edit("原文", "手改");
+    let seen = p.only_rule().await.file_hash;
+    p.write("t", "修订", "claude", None).await.unwrap();
+    let revised = p.entry(rule.id);
+    let before = p.files();
+    for choice in [RuleResolution::UseFile, RuleResolution::UseEntry] {
+        let e = p
+            .resolve(&revised, seen.as_deref(), choice)
+            .await
+            .unwrap_err();
+        assert!(e.contains("待审修订"), "{e}");
+    }
+    assert_eq!((p.files(), p.entry(rule.id)), (before, revised.clone()));
+
+    let demoted = p
+        .resolve(&revised, seen.as_deref(), RuleResolution::Demote)
+        .await
+        .unwrap();
+    assert_eq!(demoted.review_state, ReviewState::Confirmed);
+    assert!(demoted.revision.is_some());
+    assert!(!p.read(RULES).contains("手改"));
+
+    // 降级不换版本号,旧界面上的处理不能把它又变回规则。
+    let confirmed = p
+        .review(&demoted, ReviewAction::DiscardRevision)
+        .await
+        .unwrap();
+    let before = p.files();
+    for choice in [
+        RuleResolution::UseFile,
+        RuleResolution::UseEntry,
+        RuleResolution::Demote,
+    ] {
+        assert!(p.resolve(&confirmed, None, choice).await.is_err());
+        assert!(
+            p.resolve(&confirmed, seen.as_deref(), choice)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!((p.files(), p.entry(rule.id)), (before, confirmed));
+}
+
+#[tokio::test]
+async fn using_a_file_section_without_a_heading_keeps_the_title() {
+    let p = Project::start().await;
+    let rule = p.rule("标题", "正文").await;
+    p.hand_edit("## 标题\n", "");
+    let listed = p.only_rule().await;
+    assert_eq!(
+        (listed.title.as_str(), listed.drift),
+        ("标题", RuleDrift::Edited)
+    );
+    let used = p
+        .resolve(&rule, listed.file_hash.as_deref(), RuleResolution::UseFile)
+        .await
+        .unwrap();
+    assert_eq!((used.title.as_str(), used.body.as_str()), ("标题", "正文"));
+    assert_eq!(p.only_rule().await.drift, RuleDrift::None);
+
+    // 正文整个被删掉的不能采用:条目会变成空的。
+    p.hand_edit("正文\n", "");
+    let seen = p.only_rule().await.file_hash;
+    let e = p
+        .resolve(&used, seen.as_deref(), RuleResolution::UseFile)
+        .await
+        .unwrap_err();
+    assert!(e.contains(RULES), "{e}");
+    assert_eq!(p.entry(rule.id), used);
+}
+
+#[tokio::test]
+async fn foreign_rules_are_listed_without_memory_id() {
+    let p = Project::start().await;
+    std::fs::create_dir(p.root.join("docs")).unwrap();
+    let foreign = section("foreign", "同事的", "别动");
+    p.put(RULES, &foreign);
+    let rule = p.rule("t", "b").await;
+    let rules = p.rules().await;
+    assert_eq!(rules.len(), 2);
+    assert_eq!(
+        rules[0],
+        ProjectRule {
+            uuid: "foreign".into(),
+            memory_id: None,
+            title: "同事的".into(),
+            file_body: Some("别动".into()),
+            file_hash: rules[0].file_hash.clone(),
+            drift: RuleDrift::None,
+        }
+    );
+    assert_eq!(rules[1].memory_id, Some(rule.id));
+    p.demote(&rule, rules[1].file_hash.as_deref())
+        .await
+        .unwrap();
+    assert_eq!(p.read(RULES), foreign);
+}
+
+#[tokio::test]
+async fn accept_revision_and_delete_on_a_rule_update_the_file() {
+    let p = Project::start().await;
+    let rule = p.rule("t", "一").await;
+    let uuid = p.only_rule().await.uuid;
+    let in_file = async |body: &str| {
+        let listed = p.only_rule().await;
+        assert_eq!(
+            (listed.uuid.as_str(), listed.drift),
+            (uuid.as_str(), RuleDrift::None)
+        );
+        assert_eq!(listed.file_body.as_deref(), Some(body));
+        assert_eq!(p.entry(rule.id).body, body);
+        assert_eq!(p.entry(rule.id).review_state, ReviewState::Rule);
+    };
+
+    p.write("t", "二", "claude", None).await.unwrap();
+    // 接受的是没看过的修订:什么都不动。
+    assert!(p.review(&rule, ReviewAction::AcceptRevision).await.is_err());
+    in_file("一").await;
+    let accepted = p
+        .review(&p.entry(rule.id), ReviewAction::AcceptRevision)
+        .await
+        .unwrap();
+    assert!(accepted.revision.is_none());
+    in_file("二").await;
+
+    // 人改正文;过期的编辑、写不进文件的正文在写文件之前就被拒。
+    let edited = p
+        .write("t", "三", "user", Some(accepted.version_ms()))
+        .await
+        .unwrap();
+    in_file("三").await;
+    assert!(
+        p.write("t", "x", "user", Some(accepted.version_ms()))
+            .await
+            .is_err()
+    );
+    let marker = "<!-- dozer:rule:x:begin -->";
+    assert!(
+        p.write("t", marker, "user", Some(edited.version_ms()))
+            .await
+            .is_err()
+    );
+    in_file("三").await;
+
+    // 新建撞上规则的标题:没看过的修订留着,文件与哈希照样跟上。
+    p.write("t", "没看过", "claude", None).await.unwrap();
+    let created = p.write("t", "四", "user", None).await.unwrap();
+    assert_eq!(created.revision.as_ref().unwrap().body, "没看过");
+    in_file("四").await;
+    p.review(&created, ReviewAction::DiscardRevision)
+        .await
+        .unwrap();
+    in_file("四").await;
+
+    let other = p.rule("other", "留着").await;
+    assert_eq!(p.delete(rule.id).await, Reply::Ok);
+    assert_eq!(p.only_rule().await.memory_id, Some(other.id));
+    p.review(&other, ReviewAction::MarkObsolete).await.unwrap();
+    assert_eq!(p.read(RULES), "# 项目规则\n");
+}
+
+#[tokio::test]
+async fn agent_write_on_a_rule_leaves_the_file_alone() {
+    let p = Project::start().await;
+    let rule = p.rule("t", "b").await;
+    let before = p.files();
+    let got = p.write("t", "agent 的", "claude", None).await.unwrap();
+    assert_eq!(
+        (got.body.as_str(), got.review_state),
+        ("b", ReviewState::Rule)
+    );
+    assert_eq!(got.revision.unwrap().body, "agent 的");
+    assert_eq!(p.files(), before);
+    assert_eq!(p.only_rule().await.drift, RuleDrift::None);
+
+    // 漂移也不影响 agent 提修订。
+    p.hand_edit("\nb\n", "\n手改\n");
+    p.write("t", "又一版", "claude", None).await.unwrap();
+    assert_eq!(p.entry(rule.id).revision.unwrap().body, "又一版");
 }

@@ -11,11 +11,12 @@ pub use dozer_model::{
     MemoryImportSummary, MemoryInfo, MemoryRevision, MemorySource, MemoryWrite, MutationOutcome,
     PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
     PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
-    PreviewTabularContext, ProjectInfo, ReviewAction, ReviewState, RuleFileChange,
-    RuntimeCapabilities, SessionInfo, SessionSummaryPayload, StreamMode, SummaryBatchInfo,
-    SummaryErrorKind, SummaryJobInfo, SummaryJobStatus, SummaryProviderInfo, SummaryStatus,
-    SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus, TerminalEvent, TerminalState, TodoInfo,
-    TodoStoredStatus, ToolCallInfo, TurnRecord, UsagePayload,
+    PreviewTabularContext, ProjectInfo, ProjectRule, ReviewAction, ReviewState, RuleDrift,
+    RuleFileChange, RuleResolution, RuntimeCapabilities, SessionInfo, SessionSummaryPayload,
+    StreamMode, SummaryBatchInfo, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus,
+    SummaryProviderInfo, SummaryStatus, SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus,
+    TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, ToolCallInfo, TurnRecord,
+    UsagePayload,
 };
 
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
@@ -478,6 +479,48 @@ pub enum Request {
     ImportAgentMemories {
         project_id: i64,
     },
+    /// 列出项目规则文件里的规则,以及本机记着但文件里已没有的规则。应答
+    /// `Reply::ProjectRules`。规则相关的请求只有 `dozer-app` UI 会发,
+    /// `dozer-mcp` 不暴露对应工具。
+    ListProjectRules {
+        project_id: i64,
+    },
+    /// 按 `title`/`body` 提升(或改写已是规则的)条目会改动哪些文件,只算不写。
+    /// 应答 `Reply::RulePreview`;内容仅供展示,`PromoteMemory` 会重新计算。
+    PreviewRulePromotion {
+        project_id: i64,
+        id: i64,
+        title: String,
+        body: String,
+    },
+    /// 把条目以 `title`/`body` 写进规则文件并标为规则;已是规则的改写原来那一段。
+    /// `expected_ms` 是用户看到的 `MemoryDetail::version_ms`。应答 `Reply::MemoryDetail`。
+    PromoteMemory {
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        title: String,
+        body: String,
+    },
+    /// 从规则文件移除并回到已确认。`seen_hash` 是用户看到的 `ProjectRule::file_hash`
+    /// (文件里已没有这条时为 `None`),与文件现状不符则拒绝。应答 `Reply::MemoryDetail`。
+    DemoteMemory {
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        #[serde(default)]
+        seen_hash: Option<String>,
+    },
+    /// 处理文件与条目不一致的规则。`expected_ms`/`seen_hash` 同 `DemoteMemory`。
+    /// 应答 `Reply::MemoryDetail`。
+    ResolveRuleDrift {
+        project_id: i64,
+        id: i64,
+        expected_ms: u64,
+        #[serde(default)]
+        seen_hash: Option<String>,
+        choice: RuleResolution,
+    },
     /// 在项目内某文本文件里搜索 `query`,返回全部匹配的坐标。只读。
     LocateInFile {
         project_id: i64,
@@ -863,6 +906,14 @@ pub enum Reply {
         imported: u32,
         updated: u32,
         skipped: u32,
+    },
+    /// `ListProjectRules` 应答:先按文件里的顺序,再是文件里已没有的。
+    ProjectRules {
+        rules: Vec<ProjectRule>,
+    },
+    /// `PreviewRulePromotion` 应答。
+    RulePreview {
+        changes: Vec<RuleFileChange>,
     },
     /// `LocateInFile` 应答。
     LocateMatches {
@@ -2590,6 +2641,68 @@ mod tests {
         let detail_reply = Reply::MemoryDetail { detail };
         let line = encode_line(&detail_reply);
         assert_eq!(decode_line::<Reply>(&line).unwrap(), detail_reply);
+    }
+
+    #[test]
+    fn project_rule_protocol_types_roundtrip() {
+        let requests = [
+            Request::ListProjectRules { project_id: 1 },
+            Request::PreviewRulePromotion {
+                project_id: 1,
+                id: 5,
+                title: "标题".into(),
+                body: "正文".into(),
+            },
+            Request::PromoteMemory {
+                project_id: 1,
+                id: 5,
+                expected_ms: 7,
+                title: "标题".into(),
+                body: "正文".into(),
+            },
+            Request::DemoteMemory {
+                project_id: 1,
+                id: 5,
+                expected_ms: 7,
+                seen_hash: None,
+            },
+            Request::ResolveRuleDrift {
+                project_id: 1,
+                id: 5,
+                expected_ms: 7,
+                seen_hash: Some("h".into()),
+                choice: RuleResolution::UseFile,
+            },
+        ];
+        for request in requests {
+            assert_eq!(
+                decode_line::<Request>(&encode_line(&request)).unwrap(),
+                request
+            );
+        }
+        let replies = [
+            Reply::ProjectRules {
+                rules: vec![ProjectRule {
+                    uuid: "u".into(),
+                    memory_id: Some(5),
+                    title: "标题".into(),
+                    file_body: Some("正文".into()),
+                    file_hash: Some("h".into()),
+                    drift: RuleDrift::Edited,
+                }],
+            },
+            Reply::RulePreview {
+                changes: vec![RuleFileChange {
+                    path: "AGENTS.md".into(),
+                    create: true,
+                    text: "x".into(),
+                    base_hash: None,
+                }],
+            },
+        ];
+        for reply in replies {
+            assert_eq!(decode_line::<Reply>(&encode_line(&reply)).unwrap(), reply);
+        }
     }
 
     #[test]
