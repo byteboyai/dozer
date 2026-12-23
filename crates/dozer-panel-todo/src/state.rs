@@ -948,9 +948,9 @@ mod detail_popup_tests {
 
     fn item(id: i64) -> dozer_model::TodoInfo {
         serde_json::from_value(serde_json::json!({
-            "id": id, "project_id": 1, "text": "t", "done": false, "created_ms": 0,
-            "completed_ms": null, "dispatch_session_id": null, "plan_date": null,
-            "assigned_agent": null,
+            "id": id, "project_id": 1, "text": "t", "done": false, "rank": 0, "created_ms": 0,
+            "completed_at_ms": null, "dispatch_session_id": null, "dispatch_at_ms": null,
+            "plan_date": null,
         }))
         .unwrap()
     }
