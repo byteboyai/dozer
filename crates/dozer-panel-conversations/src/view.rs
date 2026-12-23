@@ -226,7 +226,11 @@ pub fn conversations_list<'a, M: Clone + 'a>(
             _ => None,
         };
         if let Some(hint) = hint {
-            content = content.push(text(hint).size(byteui::theme::font::caption()));
+            content = content.push(
+                text(hint)
+                    .size(byteui::theme::font::caption())
+                    .color(byteui::theme::color::current().dim),
+            );
         }
     }
     let Some(rows) = ws_state.sessions.as_ref() else {
@@ -310,56 +314,50 @@ pub fn conversations_list<'a, M: Clone + 'a>(
                 }
             })
             .unwrap_or_default();
+        let agent_line = row![
+            app.agent_icon(g.agent, app.agent_icon_color(g.agent)),
+            text(agent_label)
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+        ]
+        .spacing(6)
+        .align_y(iced_widget::core::Alignment::Center);
         let time = app.relative_time(g.last_ts, now_ms);
-        let sub = if current {
+        // 第三行:时间在最前,当前标记与关联任务后缀跟在时间后面。
+        let time_label = if current {
             t_args(
                 "row.current",
-                "● Current · {agent} · {time}{task}",
+                "{time} ● Current",
                 locale,
-                &[
-                    ("agent", agent_label),
-                    ("time", time.as_str()),
-                    ("task", task_suffix.as_str()),
-                ],
+                &[("time", time.as_str())],
             )
         } else {
-            t_args(
-                "row.normal",
-                "{agent} · {time}{task}",
-                locale,
-                &[
-                    ("agent", agent_label),
-                    ("time", time.as_str()),
-                    ("task", task_suffix.as_str()),
-                ],
-            )
+            t_args("row.normal", "{time}", locale, &[("time", time.as_str())])
         };
-        let sub_color = if current {
+        let time_line = format!("{time_label}{task_suffix}");
+        let time_color = if current {
             byteui::theme::color::current().green
         } else {
             byteui::theme::color::current().dim
         };
         let row_btn = button(
-            row![
-                app.agent_icon(g.agent, app.agent_icon_color(g.agent)),
-                column![
-                    lh(
-                        region.line_height,
-                        text(g.display_title.clone())
-                            .size(byteui::theme::font::body())
-                            .color(byteui::theme::color::current().cream)
-                    ),
-                    lh(
-                        region.line_height,
-                        text(sub)
-                            .size(byteui::theme::font::caption_sm())
-                            .color(sub_color)
-                    ),
-                ]
-                .spacing(4),
+            column![
+                agent_line,
+                lh(
+                    region.line_height,
+                    text(g.display_title.clone())
+                        .size(byteui::theme::font::body())
+                        .color(byteui::theme::color::current().cream)
+                ),
+                lh(
+                    region.line_height,
+                    text(time_line)
+                        .size(byteui::theme::font::caption_sm())
+                        .color(time_color)
+                ),
             ]
-            .spacing(8)
-            .align_y(iced_widget::core::Alignment::Center),
+            .spacing(4)
+            .width(Length::Fill),
         )
         .on_press(app.wrap(Message::SessionOpen(g.conversation_id.clone(), g.agent)))
         .width(Length::Fill)
