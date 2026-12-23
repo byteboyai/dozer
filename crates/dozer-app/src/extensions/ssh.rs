@@ -1624,16 +1624,29 @@ pub fn ssh_host_card<'a>(
         "Private key file path, e.g. ~/.ssh/id_ed25519",
         locale,
     );
-    let key_passphrase_label = t(
-        "form.key_passphrase",
-        "Key passphrase (leave blank to keep unchanged / no passphrase)",
-        locale,
-    );
-    let password_label = t(
-        "form.password",
-        "password (leave blank to keep unchanged)",
-        locale,
-    );
+    let editing = draft.id.is_some();
+    let key_passphrase_label = if editing {
+        t(
+            "form.key_passphrase",
+            "Key passphrase (leave blank to keep unchanged / no passphrase)",
+            locale,
+        )
+    } else {
+        t(
+            "form.key_passphrase_new",
+            "Key passphrase (leave blank if none)",
+            locale,
+        )
+    };
+    let password_label = if editing {
+        t(
+            "form.password",
+            "password (leave blank to keep unchanged)",
+            locale,
+        )
+    } else {
+        t("form.password_new", "Password", locale)
+    };
     let password_auth_label = t("form.auth_password", "Password", locale);
     let private_key_label = t("form.auth_private_key", "Private key", locale);
 

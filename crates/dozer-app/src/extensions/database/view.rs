@@ -435,11 +435,15 @@ pub fn database_source_card<'a>(
         ));
         col = col.push(wrap_form_input(
             byteui::form::input_text::view_on_bg(
-                &t(
-                    "form.password",
-                    "password (leave blank to keep unchanged)",
-                    locale,
-                ),
+                &if draft.id.is_some() {
+                    t(
+                        "form.password",
+                        "password (leave blank to keep unchanged)",
+                        locale,
+                    )
+                } else {
+                    t("form.password_new", "Password", locale)
+                },
                 &draft.password,
                 true,
                 Some(form_field_id("password")),

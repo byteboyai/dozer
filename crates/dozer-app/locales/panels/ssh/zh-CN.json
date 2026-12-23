@@ -15,6 +15,8 @@
   "form.key_path": "私钥文件路径,如 ~/.ssh/id_ed25519",
   "form.key_passphrase": "私钥口令(留空则不修改/无口令)",
   "form.password": "password(留空则不修改)",
+  "form.password_new": "密码",
+  "form.key_passphrase_new": "私钥口令（没有可留空）",
   "form.test": "测试连接",
   "form.delete": "删除",
   "form.save": "保存",

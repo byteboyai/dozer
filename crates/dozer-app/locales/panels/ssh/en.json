@@ -15,6 +15,8 @@
   "form.key_path": "Private key file path, e.g. ~/.ssh/id_ed25519",
   "form.key_passphrase": "Key passphrase (leave blank to keep unchanged / no passphrase)",
   "form.password": "password (leave blank to keep unchanged)",
+  "form.password_new": "Password",
+  "form.key_passphrase_new": "Key passphrase (leave blank if none)",
   "form.test": "Test connection",
   "form.delete": "Delete",
   "form.save": "Save",

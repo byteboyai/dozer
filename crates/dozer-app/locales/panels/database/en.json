@@ -33,6 +33,7 @@
   "form.name": "Name",
   "form.new_title": "New Data Source",
   "form.password": "password (leave blank to keep unchanged)",
+  "form.password_new": "Password",
   "form.port": "port",
   "form.save": "Save",
   "form.test_connection": "Test Connection",

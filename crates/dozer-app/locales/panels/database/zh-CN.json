@@ -33,6 +33,7 @@
   "form.name": "名字",
   "form.new_title": "新增数据源",
   "form.password": "password(留空则不修改)",
+  "form.password_new": "密码",
   "form.port": "port",
   "form.save": "保存",
   "form.test_connection": "测试连接",
