@@ -1079,58 +1079,30 @@ fn commit_list_view<'a>(
         ]
         .spacing(8)
         .align_y(alignment::Vertical::Center);
-        // 第 2~4 行统一左缩进到"图标之后":跳过图标宽度 + 图标与首行的
-        // `spacing(8)`,与首行作者名左缘对齐。
-        let indent = byteui::theme::icon_size::row() + 8.0;
-        let summary_line = container(
-            text(row.summary.clone())
-                .size(byteui::theme::font::body())
-                .color(byteui::theme::color::current().cream),
-        )
-        .padding(iced_widget::core::Padding {
-            top: 0.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: indent,
-        });
-        let time_line = container(
-            text(format_commit_time(row.time))
-                .size(byteui::theme::font::caption_sm())
-                .color(byteui::theme::color::current().dim),
-        )
-        .padding(iced_widget::core::Padding {
-            top: 0.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: indent,
-        });
+        // 第 2~4 行不再缩进到图标之后:四行左缘都对齐图标左缘,整张卡片只有
+        // 一条左边线(需求 2026-12-23)。行距 4。
+        let summary_line = text(row.summary.clone())
+            .size(byteui::theme::font::body())
+            .color(byteui::theme::color::current().cream);
+        let time_line = text(format_commit_time(row.time))
+            .size(byteui::theme::font::caption_sm())
+            .color(byteui::theme::color::current().dim);
         let branch_color = if row.refs.is_empty() {
             byteui::theme::color::current().dim
         } else {
             byteui::theme::color::current().cyan
         };
-        let branch_line = container(
-            text(branch_text)
-                .size(byteui::theme::font::caption_sm())
-                .color(branch_color)
-                .font(Font::default()),
-        )
-        .padding(iced_widget::core::Padding {
-            top: 0.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: indent,
-        });
+        let branch_line = text(branch_text)
+            .size(byteui::theme::font::caption_sm())
+            .color(branch_color)
+            .font(Font::default());
         let line = column![line1, summary_line, time_line, branch_line].spacing(4);
         // 统一卡片样式:选中/一般/hover 三态(选中=金边、hover=金边+填充、
-        // 一般态=描边),不再用左侧 3px 金竖条表示选中。内部间距与卡片内边距
-        // 对齐 Agent 面板的 agent 卡片(`workspace.rs::agent_card`:行距 4、
-        // `padding(10)`),避免 commit 卡片内部过挤。原先
-        // `MouseArea`+`container_card`+`hover_progress` 那套是指数衰减动画,
-        // 鼠标移开后高亮会拖尾残留(验收反馈:hover 要"停"2s 才消退)——改回
-        // agent 卡片同款原生 `button`+`button_card`,亮灭直接由 iced 自己的
-        // `button::Status` 驱动,没有额外状态、没有拖尾。
-        let card = iced_widget::button(container(line).padding(10))
+        // 一般态=描边),不再用左侧 3px 金竖条表示选中。卡片自身 `padding(10)`
+        // (同对话列表卡片:button 自带 padding 承载,不再在外层 container 再叠
+        // 一层,否则左右会变成约 20),上下内边距也随之统一为 10。
+        let card = iced_widget::button(line)
+            .padding(10)
             .on_press(Message::SelectCommit(row.oid))
             .width(Length::Fill)
             .style(byteui::interaction::cards::button_card(
