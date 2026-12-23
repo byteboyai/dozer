@@ -489,14 +489,28 @@ pub fn rollback_to(
                 &[("path", &file_path.display().to_string())],
             )
         })?;
-    std::fs::write(repo_path.join(file_path), bytes).map_err(|e| {
+    // 不跟随符号链接:项目里的链接可以指向项目外(例如 SSH 自动执行信任库),
+    // 而历史里的字节可由 agent 提交,「回滚」不能成为写任意文件的通道。
+    let write_failed = |error: String| {
         crate::i18n::host_text_args(
             "file_history.write_failed",
             "Failed to write file: {error}",
             locale,
-            &[("error", &e.to_string())],
+            &[("error", &error)],
         )
-    })?;
+    };
+    let relative = file_path
+        .to_str()
+        .ok_or_else(|| write_failed("path is not valid UTF-8".to_string()))?;
+    let root =
+        dozer_file_io::ProjectRoot::open(repo_path).map_err(|e| write_failed(e.to_string()))?;
+    dozer_file_io::write_atomic(
+        &root,
+        relative,
+        &bytes,
+        &dozer_file_io::WriteOptions::default(),
+    )
+    .map_err(|e| write_failed(e.to_string()))?;
     Ok(())
 }
 
@@ -1179,6 +1193,38 @@ mod tests {
             !repo.join("never-existed.txt").exists(),
             "出错时不能写出文件"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rollback_to_never_writes_through_a_symlink() {
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("trust.json");
+        std::fs::write(&target, b"original").unwrap();
+        // 末级是链接,以及上级目录是链接,两种都不能写到项目外。
+        for link_at in ["a.txt", "dir/a.txt"] {
+            let dir = tempfile::tempdir().unwrap();
+            let repo = dir.path().to_path_buf();
+            git(&repo, &["init", "-q"]);
+            commit_bytes(&repo, link_at, b"forged\n", "add");
+            let c = build(&repo, Path::new(link_at), 10).unwrap().entries[0].oid;
+            std::fs::remove_file(repo.join(link_at)).unwrap();
+            if link_at.starts_with("dir/") {
+                std::fs::remove_dir(repo.join("dir")).unwrap();
+                std::os::unix::fs::symlink(outside.path(), repo.join("dir")).unwrap();
+                std::fs::rename(&target, outside.path().join("a.txt")).ok();
+                std::fs::write(outside.path().join("a.txt"), b"original").unwrap();
+            } else {
+                std::os::unix::fs::symlink(&target, repo.join(link_at)).unwrap();
+            }
+            let _ = rollback_to(&repo, Path::new(link_at), c, "zh-CN");
+            for file in ["trust.json", "a.txt"] {
+                let path = outside.path().join(file);
+                if path.exists() {
+                    assert_eq!(std::fs::read(&path).unwrap(), b"original", "{link_at}");
+                }
+            }
+        }
     }
 
     #[test]
