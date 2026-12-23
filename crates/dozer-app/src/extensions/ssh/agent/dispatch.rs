@@ -53,7 +53,7 @@ pub(crate) async fn connect_and_run(
 ) -> Result<serde_json::Value, JobError> {
     let connect = async {
         let credential = load_credential(&host, password).await?;
-        handshake_with(&host, || Ok(credential))
+        handshake_with(&host, agent_client_config(), || Ok(credential))
             .await
             .map_err(JobError::Ssh)
     };
@@ -61,6 +61,17 @@ pub(crate) async fn connect_and_run(
         .await
         .map_err(|_| JobError::ConnectTimeout)??;
     run_action(&handle, action).await
+}
+
+/// agent 发起的连接的 russh 配置:服务器停止应答时由 keepalive 在 `interval × max`
+/// (约 90 秒)内断开,连接不会比任务活得更久。不设 `inactivity_timeout`:它按"没收到
+/// 数据"计时,会掐断一条正常运行、暂时没有输出的长命令;命令自己的超时另有 `timeout_secs`。
+fn agent_client_config() -> russh::client::Config {
+    russh::client::Config {
+        keepalive_interval: Some(Duration::from_secs(30)),
+        keepalive_max: 3,
+        ..russh::client::Config::default()
+    }
 }
 
 /// 连接之前取好凭据。私钥只从载入主机时解析到的文件读,绝不按 `key_path` 重新找。
@@ -881,6 +892,14 @@ mod tests {
         tokio::time::timeout(Duration::from_millis(50), limiter.acquire(host_id))
             .await
             .ok()
+    }
+
+    #[test]
+    fn agent_connections_use_keepalive_but_not_an_inactivity_timeout() {
+        let config = agent_client_config();
+        assert_eq!(config.keepalive_interval, Some(Duration::from_secs(30)));
+        assert_eq!(config.keepalive_max, 3);
+        assert!(config.inactivity_timeout.is_none());
     }
 
     #[tokio::test]

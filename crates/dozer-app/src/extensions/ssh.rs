@@ -401,15 +401,27 @@ fn authorization_narrowed(before: &[AuthState], after: &[AuthState]) -> bool {
     })
 }
 
+/// 主机列表文件的大小上限;正常的列表远小于它。
+const HOSTS_FILE_MAX_BYTES: usize = 1024 * 1024;
+
+/// 有界地读 `.dozer/ssh_hosts.json`:拒绝符号链接、FIFO 等非普通文件(项目里的文件
+/// 可被 agent 改成它们,无界阻塞读会卡住界面线程),超过上限也不读。读不到或解析
+/// 失败都当作没有主机。
+fn read_hosts_file(repo: &Path) -> Option<Vec<SshHost>> {
+    let root = dozer_file_io::ProjectRoot::open(repo).ok()?;
+    let bytes = root
+        .open_file(".dozer/ssh_hosts.json")
+        .ok()?
+        .read_limited(HOSTS_FILE_MAX_BYTES)
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
 /// 重读项目的主机列表,重新解析私钥文件,并按信任库重设每台主机的自动放行状态。
 /// 只有授权真的变窄时才让排队的调用作废:切进面板也会重载,不该误伤。
 pub(crate) fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path, project_id: i64) {
     let before = auth_state(&ws_state.hosts);
-    let path = hosts_path(repo);
-    ws_state.hosts = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    ws_state.hosts = read_hosts_file(repo).unwrap_or_default();
     for host in &mut ws_state.hosts {
         host.resolved_key = key_file::ResolvedKey::of(&host.auth, repo);
     }
@@ -478,7 +490,16 @@ fn save_hosts(repo: &Path, hosts: &[SshHost]) -> std::io::Result<()> {
     let dir = repo.join(".dozer");
     std::fs::create_dir_all(&dir)?;
     let json = serde_json::to_string_pretty(hosts).expect("Vec<SshHost> 总能序列化");
-    std::fs::write(hosts_path(repo), json)
+    // 不跟随符号链接(项目里的链接可指向项目外的文件)。
+    let root = dozer_file_io::ProjectRoot::open(repo).map_err(std::io::Error::other)?;
+    dozer_file_io::write_atomic(
+        &root,
+        ".dozer/ssh_hosts.json",
+        json.as_bytes(),
+        &dozer_file_io::WriteOptions::default(),
+    )
+    .map(|_| ())
+    .map_err(|e| std::io::Error::other(e.to_string()))
 }
 
 /// 保存主机列表;失败不 panic,推一条 Toast——否则界面看着已保存、重启后主机消失。
@@ -668,12 +689,14 @@ pub(crate) async fn handshake(
     host: &SshHost,
     password: Option<String>,
 ) -> Result<russh::client::Handle<TestHandler>, SshError> {
-    handshake_with(host, || match &host.auth {
-        AuthMethod::Password => Ok(Credential::Password(password.unwrap_or_default())),
-        AuthMethod::PrivateKey { key_path } => {
-            russh::keys::load_secret_key(key_path, password.as_deref())
-                .map(|key| Credential::Key(Box::new(key)))
-                .map_err(|_| SshError::AuthFailed)
+    handshake_with(host, russh::client::Config::default(), || {
+        match &host.auth {
+            AuthMethod::Password => Ok(Credential::Password(password.unwrap_or_default())),
+            AuthMethod::PrivateKey { key_path } => {
+                russh::keys::load_secret_key(key_path, password.as_deref())
+                    .map(|key| Credential::Key(Box::new(key)))
+                    .map_err(|_| SshError::AuthFailed)
+            }
         }
     })
     .await
@@ -688,9 +711,10 @@ pub(crate) enum Credential {
 /// [`handshake`] 的本体;`credential` 在连上并校验过主机密钥之后才调用。
 async fn handshake_with(
     host: &SshHost,
+    config: russh::client::Config,
     credential: impl FnOnce() -> Result<Credential, SshError>,
 ) -> Result<russh::client::Handle<TestHandler>, SshError> {
-    let config = std::sync::Arc::new(russh::client::Config::default());
+    let config = std::sync::Arc::new(config);
     let handler = TestHandler {
         host: host.host.clone(),
         port: host.port,
@@ -2185,6 +2209,43 @@ mod tests {
 
     fn state(id: &str, fingerprint: &str, auto: bool) -> AuthState {
         (id.into(), fingerprint.into(), auto)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_hosts_file_is_read_with_a_bound_and_never_through_a_link() {
+        let list = || vec![host("h1")];
+        let dir = tempfile::tempdir().unwrap();
+        save_hosts(dir.path(), &list()).unwrap();
+        assert_eq!(read_hosts_file(dir.path()).map(|h| h.len()), Some(1));
+        // 符号链接:不读。
+        let real = dir.path().join("real.json");
+        std::fs::rename(hosts_path(dir.path()), &real).unwrap();
+        std::os::unix::fs::symlink(&real, hosts_path(dir.path())).unwrap();
+        assert!(read_hosts_file(dir.path()).is_none());
+        // 超过上限:不读。
+        std::fs::remove_file(hosts_path(dir.path())).unwrap();
+        std::fs::write(hosts_path(dir.path()), vec![b' '; HOSTS_FILE_MAX_BYTES + 1]).unwrap();
+        assert!(read_hosts_file(dir.path()).is_none());
+        // FIFO:立即返回,不阻塞。
+        std::fs::remove_file(hosts_path(dir.path())).unwrap();
+        let fifo = std::ffi::CString::new(hosts_path(dir.path()).to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(read_hosts_file(dir.path()).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_hosts_never_writes_through_a_link() {
+        let outside = tempfile::tempdir().unwrap();
+        let target = outside.path().join("trust.json");
+        std::fs::write(&target, "original").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".dozer")).unwrap();
+        std::os::unix::fs::symlink(&target, hosts_path(dir.path())).unwrap();
+        // 拒绝写(界面会提示保存失败),项目外的文件不变。
+        assert!(save_hosts(dir.path(), &[host("h1")]).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "original");
     }
 
     #[test]
