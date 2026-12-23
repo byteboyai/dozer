@@ -7,6 +7,7 @@ import { splitSegments } from '../segments.ts';
 import { boardColumns } from '../board.ts';
 import { afterIdForSlot, isNoopMove, moveToSlot, reconcilePendingOrder, slotFromY } from '../reorder.ts';
 import { decideAdd, decideEdit } from '../limits.ts';
+import { NewTaskTracker } from '../newTasks.ts';
 import { Toolbar } from './Toolbar.tsx';
 import { TodoCard } from './TodoCard.tsx';
 import { AddBox } from './AddBox.tsx';
@@ -18,6 +19,8 @@ import { formatNumber } from '../segments.ts';
 import { t } from '../i18n.ts';
 
 const DRAG_THRESHOLD = 4;
+/** 新增任务卡片动效时长(与 styles.css 的 `todo-card-fresh` 动画一致)。 */
+const FRESH_MS = 1600;
 
 interface DragState {
   id: number;
@@ -53,12 +56,86 @@ export function App({ payload }: { payload: ViewPayload }) {
   const dragRef = useRef<DragState | null>(null);
   dragRef.current = drag;
 
+  // 刷新时新出现任务的短暂动效:按任务 id 与上一次已知集合比对(见 newTasks.ts)。
+  const trackerRef = useRef<NewTaskTracker | null>(null);
+  if (!trackerRef.current) trackerRef.current = new NewTaskTracker();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const lastPayloadRef = useRef<ViewPayload | null>(null);
+  const [freshIds, setFreshIds] = useState<ReadonlySet<number>>(() => new Set());
+  const freshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingFreshRef = useRef<Array<{ projectId: number; ids: number[] }>>([]);
+  const canAnimateNow = () => {
+    const el = rootRef.current;
+    if (!el || document.hidden) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  };
+  const startFresh = (projectId: number, ids: number[]) => {
+    if (!ids.length) return;
+    trackerRef.current!.commitPlayed(projectId, ids);
+    setFreshIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) next.add(id);
+      return next;
+    });
+    if (freshTimerRef.current) clearTimeout(freshTimerRef.current);
+    freshTimerRef.current = setTimeout(() => {
+      freshTimerRef.current = null;
+      setFreshIds(new Set());
+    }, FRESH_MS);
+  };
+  const flushPendingFresh = () => {
+    if (!pendingFreshRef.current.length || !canAnimateNow()) return;
+    const pending = pendingFreshRef.current;
+    pendingFreshRef.current = [];
+    for (const it of pending) startFresh(it.projectId, it.ids);
+  };
+
   const { scrollToTop } = store.onPayload(payload);
   const ui = store.get(payload.project_id);
 
   useEffect(() => {
     if (scrollToTop && scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [scrollToTop, payload.scroll_nonce]);
+
+  // 新推送到达:识别本次新出现的任务并播放一次动效;面板不可见时先暂存,
+  // 等它重新可见(或页面重新挂载后从持久化已知集合里)补播。
+  useEffect(() => {
+    if (lastPayloadRef.current === payload) return;
+    lastPayloadRef.current = payload;
+    const ids = trackerRef.current!.onPayload(payload);
+    if (!ids.length) {
+      pendingFreshRef.current = [];
+      setFreshIds(new Set());
+      if (freshTimerRef.current) {
+        clearTimeout(freshTimerRef.current);
+        freshTimerRef.current = null;
+      }
+      return;
+    }
+    if (canAnimateNow()) {
+      startFresh(payload.project_id, ids);
+    } else {
+      pendingFreshRef.current.push({ projectId: payload.project_id, ids });
+    }
+  }, [payload]);
+
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined' || !rootRef.current) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) flushPendingFresh();
+    });
+    observer.observe(rootRef.current);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    document.addEventListener('visibilitychange', flushPendingFresh);
+    return () => {
+      document.removeEventListener('visibilitychange', flushPendingFresh);
+      if (freshTimerRef.current) clearTimeout(freshTimerRef.current);
+    };
+  }, []);
 
   // 宿主在原生区域被点击、或窗口失焦时发来:网页自己看不到这些点击,弹层要靠它收起。
   useEffect(() => {
@@ -242,6 +319,7 @@ export function App({ payload }: { payload: ViewPayload }) {
       draggable={draggable}
       hideStatus={payload.view === 'board'}
       dragging={(!!drag && drag.active && drag.id === it.id) || (!!bdrag && bdrag.active && bdrag.id === it.id)}
+      fresh={freshIds.has(it.id)}
       editing={editingId === it.id}
       onSelect={() => {
         ui.selectedId = it.id;
@@ -275,7 +353,7 @@ export function App({ payload }: { payload: ViewPayload }) {
   const addHeight = ui.addHeight ?? payload.add_height_px;
 
   return (
-    <div class="todo-root">
+    <div class="todo-root" ref={rootRef}>
       <Toolbar
         searchDraft={ui.searchDraft}
         highlight={ui.searchDraft !== '' || ui.search !== ''}

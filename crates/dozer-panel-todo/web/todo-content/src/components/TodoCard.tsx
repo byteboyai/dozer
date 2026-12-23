@@ -15,6 +15,8 @@ export interface CardProps {
   /** 看板里列就是状态,卡片上不再显示状态按钮 */
   hideStatus?: boolean;
   dragging: boolean;
+  /** 本次刷新新出现的任务:短暂播放一次新增动效(不抢焦点/不改选中)。 */
+  fresh?: boolean;
   editing: boolean;
   onSelect(): void;
   onCommitEdit(text: string): void;
@@ -45,7 +47,7 @@ export function TodoCard(p: CardProps) {
 
   return (
     <div
-      class={`todo-card${done ? ' is-done' : ''}${p.selected ? ' is-selected' : ''}${p.dragging ? ' is-dragging' : ''}${p.draggable ? ' is-draggable' : ''}`}
+      class={`todo-card${done ? ' is-done' : ''}${p.selected ? ' is-selected' : ''}${p.dragging ? ' is-dragging' : ''}${p.draggable ? ' is-draggable' : ''}${p.fresh ? ' is-fresh' : ''}`}
       data-id={item.id}
       onPointerDown={(e) => {
         p.onSelect();

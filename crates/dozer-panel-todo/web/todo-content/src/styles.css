@@ -84,6 +84,18 @@ button:disabled, button:disabled * { cursor: default !important; }
    指针走宿主 IPC 上报 `move`(十字箭头),见 ipc.ts / window_events.rs。 */
 body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -webkit-user-select: none !important; cursor: move !important; }
 .todo-card.is-dragging { opacity: .55; }
+/* 刷新时新出现的任务卡片:短暂金色高亮/提亮,约 1.6s 自然消退
+   (时长与 App.tsx FRESH_MS 一致);减少动态效果时改为静态高亮。 */
+@keyframes todo-card-fresh {
+  0% { background: var(--card-hover); box-shadow: 0 0 0 2px var(--gold), var(--shadow); }
+  55% { background: var(--card-hover); box-shadow: 0 0 0 2px var(--gold), var(--shadow); }
+  100% { background: var(--card); box-shadow: var(--shadow); }
+}
+.todo-card.is-fresh { animation: todo-card-fresh 1.6s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .todo-card.is-fresh { animation: none; background: var(--card-hover);
+    box-shadow: 0 0 0 2px var(--gold), var(--shadow); }
+}
 .card-top { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
 .card-number { color: var(--cream); }
 .spacer { flex: 1; }
