@@ -271,7 +271,11 @@ pub fn update(
                 ws_state.scaffold_run = None;
             }
         }
-        Message::MemoriesLoaded(memories) => ws_state.memories = memories,
+        Message::MemoriesLoaded(memories) => {
+            let ids: std::collections::HashSet<i64> = memories.iter().map(|m| m.id).collect();
+            ws_state.memory_checked.retain(|id| ids.contains(id));
+            ws_state.memories = memories;
+        }
         Message::MemoryCreateStart => {
             ws_state.memory_create_draft = Some(MemoryDraft::default());
         }
@@ -498,6 +502,7 @@ pub fn update(
         }
         Message::MemoryFilterSelect(filter) => {
             ws_state.memory_filter = filter;
+            ws_state.memory_checked.clear();
             if filter == MemoryFilter::Rules {
                 request_rules_refresh(
                     &ws_state.requests,
@@ -507,6 +512,73 @@ pub fn update(
                     emit,
                 );
             }
+        }
+        Message::MemoryCategoryFilterSelect(category) => {
+            ws_state.memory_category = category;
+            ws_state.memory_checked.clear();
+        }
+        Message::MemoryToggleChecked(id) => {
+            if !ws_state.memory_checked.remove(&id) {
+                ws_state.memory_checked.insert(id);
+            }
+        }
+        Message::MemoryBatch(action) => {
+            if !matches!(
+                action,
+                ReviewAction::Confirm | ReviewAction::Reject | ReviewAction::MarkObsolete
+            ) {
+                return;
+            }
+            let ids: Vec<i64> = ws_state.memory_checked.iter().copied().collect();
+            if ids.is_empty() {
+                return;
+            }
+            let emit = ws_state
+                .requests
+                .scope(Some(project_id))
+                .wrap(emit, Message::AsyncResult);
+            let memory = services.memory.clone();
+            handle.spawn(async move {
+                let mut done = 0usize;
+                let mut first_error = None;
+                for id in ids {
+                    let detail = match memory.get_memory(project_id, id).await {
+                        Ok(detail) => detail,
+                        Err(e) => {
+                            first_error.get_or_insert(e.message);
+                            continue;
+                        }
+                    };
+                    let expected_ms = match action {
+                        ReviewAction::Confirm => detail.updated_ms,
+                        // 驳回/标为过时会顺带丢掉待审修订,版本取眼前这一份。
+                        _ => detail.version_ms(),
+                    };
+                    match memory
+                        .review_memory(project_id, id, action, expected_ms)
+                        .await
+                    {
+                        Ok(_) => done += 1,
+                        Err(e) => {
+                            first_error.get_or_insert(e.message);
+                        }
+                    }
+                }
+                emit(Message::MemoryBatchDone(done, first_error));
+            });
+        }
+        Message::MemoryBatchDone(done, error) => {
+            ws_state.memory_checked.clear();
+            if let Some(error) = error {
+                ws_state.error = Some(i18n::keyed_args(
+                    "error.memory_review_failed",
+                    "Failed to review memory: {error}",
+                    &[("error", &format!("{error} (succeeded: {done})"))],
+                ));
+            } else {
+                ws_state.error = None;
+            }
+            reload_memories(ws_state, project_id, services, handle, emit);
         }
         Message::Rule(msg) => rules::update(ws_state, msg, project_id, services, handle, emit),
         Message::MemoryReview(id, action) => {

@@ -998,6 +998,11 @@ fn memory_section<'a>(
         );
     }
 
+    let category = ws_state.memory_category;
+    let by_category: Vec<&dozer_model::MemoryInfo> = memories
+        .iter()
+        .filter(|m| category.matches(&m.kind))
+        .collect();
     let mut filters = row![].spacing(4);
     for (value, key, fallback) in [
         (
@@ -1012,7 +1017,7 @@ fn memory_section<'a>(
         ),
         (MemoryFilter::All, "memory.filter.all", "All ({count})"),
     ] {
-        let count = memories.iter().filter(|m| value.matches(m)).count();
+        let count = by_category.iter().filter(|m| value.matches(m)).count();
         filters = filters.push(filter_tab(
             t_args(key, fallback, locale, &[("count", &count.to_string())]),
             value == filter,
@@ -1036,7 +1041,71 @@ fn memory_section<'a>(
         return rules::view::rule_list(col, ws_state, locale).into();
     }
 
-    if !memories.iter().any(|m| filter.matches(m)) {
+    let mut category_row = row![].spacing(4);
+    for (value, key, fallback) in [
+        (MemoryCategoryFilter::All, "memory.category.all", "All categories"),
+        (
+            MemoryCategoryFilter::Project,
+            "memory.category.project",
+            "project",
+        ),
+        (
+            MemoryCategoryFilter::Feedback,
+            "memory.category.feedback",
+            "feedback",
+        ),
+        (
+            MemoryCategoryFilter::Reference,
+            "memory.category.reference",
+            "reference",
+        ),
+    ] {
+        category_row = category_row.push(filter_tab(
+            t(key, fallback, locale),
+            value == category,
+            Message::MemoryCategoryFilterSelect(value),
+        ));
+    }
+    col = col.push(category_row.wrap());
+
+    if !ws_state.memory_checked.is_empty() {
+        let n = ws_state.memory_checked.len().to_string();
+        let batch_btn = |label: String, action: ReviewAction| {
+            button(text(label).size(byteui::theme::font::caption()))
+                .on_press(Message::MemoryBatch(action))
+                .padding([2, 8])
+        };
+        col = col.push(
+            row![
+                text(
+                    t_args(
+                        "memory.batch.selected",
+                        "{n} selected",
+                        locale,
+                        &[("n", &n)]
+                    )
+                )
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+                batch_btn(
+                    t("memory.batch.confirm", "Confirm selected", locale),
+                    ReviewAction::Confirm,
+                ),
+                batch_btn(
+                    t("memory.batch.reject", "Reject selected", locale),
+                    ReviewAction::Reject,
+                ),
+                batch_btn(
+                    t("memory.batch.obsolete", "Mark selected obsolete", locale),
+                    ReviewAction::MarkObsolete,
+                ),
+            ]
+            .spacing(4)
+            .wrap(),
+        );
+    }
+
+    if !by_category.iter().any(|m| filter.matches(m)) {
         col = col.push(
             text(t("memory.empty", "Nothing here", locale))
                 .size(byteui::theme::font::caption())
@@ -1044,7 +1113,7 @@ fn memory_section<'a>(
         );
     }
 
-    for m in memories.iter().filter(|m| filter.matches(m)) {
+    for m in by_category.iter().copied().filter(|m| filter.matches(m)) {
         let mut status = vec![
             state_label(m.review_state, locale),
             source_label(m.source, locale),
@@ -1069,40 +1138,54 @@ fn memory_section<'a>(
                 ("time", &relative_time_text(locale, m.updated_ms, now_ms)),
             ],
         );
-        col = col.push(
-            button(
-                column![
-                    row![
-                        text(m.title.clone())
-                            .size(byteui::theme::font::body())
-                            .color(byteui::theme::color::current().body)
-                            .width(Length::Fill)
-                            .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
-                        text(format!(" [{}]", m.kind))
-                            .size(byteui::theme::font::caption())
-                            .color(byteui::theme::color::current().dim)
-                            .wrapping(iced_widget::core::text::Wrapping::None),
-                    ]
-                    .width(Length::Fill),
-                    text(m.description.clone())
-                        .size(byteui::theme::font::caption())
-                        .color(byteui::theme::color::current().dim)
-                        .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
-                    text(status.join(" · "))
-                        .size(byteui::theme::font::caption_sm())
-                        .color(byteui::theme::color::current().dim),
-                    text(updated_line)
-                        .size(byteui::theme::font::caption_sm())
-                        .color(byteui::theme::color::current().dim),
-                ]
-                .spacing(2),
-            )
+        let checked = ws_state.memory_checked.contains(&m.id);
+        let check_btn = button(
+            text(if checked { "☑" } else { "☐" })
+                .size(byteui::theme::font::body())
+                .color(if checked {
+                    byteui::theme::color::current().gold
+                } else {
+                    byteui::theme::color::current().dim
+                }),
+        )
+        .on_press(Message::MemoryToggleChecked(m.id))
+        .padding([2, 4]);
+        let row_content = column![
+            row![
+                text(m.title.clone())
+                    .size(byteui::theme::font::body())
+                    .color(byteui::theme::color::current().body)
+                    .width(Length::Fill)
+                    .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
+                text(format!(" [{}]", m.kind))
+                    .size(byteui::theme::font::caption())
+                    .color(byteui::theme::color::current().dim)
+                    .wrapping(iced_widget::core::text::Wrapping::None),
+            ]
+            .width(Length::Fill),
+            text(m.description.clone())
+                .size(byteui::theme::font::caption())
+                .color(byteui::theme::color::current().dim)
+                .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
+            text(status.join(" · "))
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+            text(updated_line)
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+        ]
+        .spacing(2);
+        let open_btn = button(row_content)
             .width(Length::Fill)
             .on_press(Message::MemoryDetailOpen(m.id))
             .style(move |_t, _s| iced_widget::button::Style {
                 text_color: byteui::theme::color::current().body,
                 ..iced_widget::button::Style::default()
-            }),
+            });
+        col = col.push(
+            row![check_btn, open_btn]
+                .spacing(4)
+                .align_y(iced_widget::core::Alignment::Start),
         );
     }
 

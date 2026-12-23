@@ -997,6 +997,35 @@ fn failing_memory_list_emits_load_failed_instead_of_an_empty_loaded() {
 }
 
 #[test]
+fn batch_review_reviews_each_checked_memory_with_its_own_version() {
+    let rt = runtime();
+    let fake = FakeMemory::ok(vec![]);
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    run(&mut ws, Message::MemoryToggleChecked(3), 1, &services, &rt);
+    run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
+    run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
+    assert_eq!(ws.memory_checked.iter().copied().collect::<Vec<_>>(), [3]);
+    run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
+    settle(
+        &mut ws,
+        Message::MemoryBatch(ReviewAction::Confirm),
+        &services,
+        &rt,
+    );
+    let calls = fake.calls();
+    assert!(calls.iter().any(|c| c.contains("review_memory(1,3,Confirm,0)")), "{calls:?}");
+    assert!(calls.iter().any(|c| c.contains("review_memory(1,4,Confirm,0)")), "{calls:?}");
+    assert!(ws.memory_checked.is_empty());
+    // 分类筛选只影响列表显示状态,状态字段可切换。
+    run(&mut ws, Message::MemoryCategoryFilterSelect(MemoryCategoryFilter::Feedback), 1, &services, &rt);
+    assert_eq!(ws.memory_category, MemoryCategoryFilter::Feedback);
+    assert!(MemoryCategoryFilter::Feedback.matches("feedback"));
+    assert!(!MemoryCategoryFilter::Feedback.matches("project"));
+    assert!(MemoryCategoryFilter::All.matches("anything"));
+}
+
+#[test]
 fn memory_write_failure_text_is_the_service_message_unchanged() {
     let rt = runtime();
     let fake = FakeMemory::failing_writes(ServiceErrorKind::Rejected, "daemon 错误: boom");

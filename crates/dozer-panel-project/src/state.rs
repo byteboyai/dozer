@@ -115,6 +115,27 @@ impl MemoryDraft {
     }
 }
 
+/// 共享记忆列表的分类筛选(按 `kind`),与状态页签叠加取交集。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MemoryCategoryFilter {
+    #[default]
+    All,
+    Project,
+    Feedback,
+    Reference,
+}
+
+impl MemoryCategoryFilter {
+    pub(crate) fn matches(self, kind: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Project => kind == "project",
+            Self::Feedback => kind == "feedback",
+            Self::Reference => kind == "reference",
+        }
+    }
+}
+
 /// 共享记忆列表的页签。默认停在待审,因为那是需要人处理的部分。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MemoryFilter {
@@ -210,6 +231,10 @@ pub struct WorkspaceState {
     pub(crate) supports_import: bool,
     /// 共享记忆列表当前页签。
     pub memory_filter: MemoryFilter,
+    /// 共享记忆列表的分类筛选。
+    pub memory_category: MemoryCategoryFilter,
+    /// 批量裁示勾选的记忆 id。
+    pub memory_checked: std::collections::HashSet<i64>,
     /// 待发提示;产品每条消息后统一排空成自己的 Toast。
     pub outbox: NoticeOutbox,
     /// 新建记忆的表单草稿(`None` = 表单未打开)。
@@ -641,6 +666,13 @@ pub enum Message {
     MemoryDeleteConfirm,
     /// 切换记忆列表页签。
     MemoryFilterSelect(MemoryFilter),
+    /// 切换记忆列表分类筛选。
+    MemoryCategoryFilterSelect(MemoryCategoryFilter),
+    /// 勾选/取消勾选列表里的一条记忆(批量裁示)。
+    MemoryToggleChecked(i64),
+    /// 对勾选的多条记忆批量执行同一种裁示(确认/驳回/标为过时)。
+    MemoryBatch(ReviewAction),
+    MemoryBatchDone(usize, Option<String>),
     /// 对详情页正在展示的记忆做裁示。
     MemoryReview(i64, ReviewAction),
     MemoryReviewed(Result<dozer_model::MemoryDetail, String>),
