@@ -71,6 +71,7 @@ export type EditorEvent =
 
 /** Rust -> 编辑器的具名命令(禁止执行任意 JS)。 */
 export type EditorCommand =
+  | { kind: 'save_result'; ok: boolean }
   | {
       kind: 'set_document';
       text: string;
@@ -192,6 +193,8 @@ export function decodeCommand(payload: unknown): EditorCommand | null {
   if (typeof payload !== 'object' || payload === null) return null;
   const c = payload as Record<string, unknown>;
   switch (c.kind) {
+    case 'save_result':
+      return typeof c.ok === 'boolean' ? (c as unknown as EditorCommand) : null;
     case 'set_document':
       return typeof c.text === 'string' &&
         typeof c.revision === 'number' &&

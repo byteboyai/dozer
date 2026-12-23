@@ -3166,8 +3166,10 @@ mod tests {
 
     #[test]
     fn draft_test_results_are_sequence_guarded_and_record_unknown_fingerprint() {
-        let mut ws_state = WorkspaceState::default();
-        ws_state.editing = Some(SshHostDraft::default());
+        let mut ws_state = WorkspaceState {
+            editing: Some(SshHostDraft::default()),
+            ..Default::default()
+        };
         let handle = tokio::runtime::Runtime::new().unwrap().handle().clone();
         let repo = Path::new(".");
         ws_state.draft_test_seq = 5;

@@ -65,7 +65,8 @@ export class NewTaskTracker {
   private persist(): void {
     if (!this.storage) return;
     try {
-      const out: Record<string, number[]> = {};
+      // 以存储里已有的为底:本次会话没访问过的项目不能被抹掉。
+      const out: Record<string, number[]> = { ...this.stored };
       for (const [projectId, seen] of this.map) {
         out[String(projectId)] = [...seen.ids];
       }

@@ -50,7 +50,7 @@ pub enum RuleMessage {
         uuid: String,
         seen_hash: String,
     },
-    Claimed(Result<MemoryDetail, String>),
+    Claimed(Box<Result<MemoryDetail, String>>),
     /// 对屏幕上的规则:降级,或处理不一致。
     Resolve(RuleResolution),
     /// 提升/降级/处理不一致的结果,带条目 id。
@@ -440,10 +440,10 @@ pub(crate) fn update(
                     .claim_project_rule(project_id, uuid, seen_hash)
                     .await
                     .map_err(|e| e.message);
-                emit(Message::Rule(RuleMessage::Claimed(res)));
+                emit(Message::Rule(RuleMessage::Claimed(Box::new(res))));
             });
         }
-        RuleMessage::Claimed(res) => match res {
+        RuleMessage::Claimed(res) => match *res {
             Ok(detail) => {
                 ws.error = None;
                 ws.memory_detail = Some(detail);

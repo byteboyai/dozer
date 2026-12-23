@@ -1140,7 +1140,7 @@ fn memory_section<'a>(
                 ("time", &relative_time_text(locale, m.updated_ms, now_ms)),
             ],
         );
-        let checked = ws_state.memory_checked.contains(&m.id);
+        let checked = ws_state.memory_checked.contains_key(&m.id);
         let check_btn = button(
             text(if checked { "☑" } else { "☐" })
                 .size(byteui::theme::font::body())
@@ -1184,8 +1184,14 @@ fn memory_section<'a>(
                 text_color: byteui::theme::color::current().body,
                 ..iced_widget::button::Style::default()
             });
+        let check_slot: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+            if m.review_state == ReviewState::Rule {
+                iced_widget::Space::new().width(Length::Fixed(0.0)).into()
+            } else {
+                check_btn.into()
+            };
         col = col.push(
-            row![check_btn, open_btn]
+            row![check_slot, open_btn]
                 .spacing(4)
                 .align_y(iced_widget::core::Alignment::Start),
         );

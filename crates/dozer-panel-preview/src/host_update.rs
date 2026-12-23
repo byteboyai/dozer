@@ -79,6 +79,15 @@ pub fn save_finished(
         let Some(tab) = pane.tabs_mut().iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
+        if tab.uses_codemirror() {
+            pane.queue_editor_command(
+                tab_id,
+                crate::EditorCommand::SaveResult { ok: result.is_ok() },
+            );
+        }
+        let Some(tab) = pane.tabs_mut().iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
         match result {
             Ok(outcome) => {
                 // 这次写盘成功:磁盘上就是我们自己写的内容(即使回执因期间又
@@ -230,6 +239,7 @@ fn editor_event(
     let mut find_request: Option<usize> = None;
     let mut window_applied: Option<usize> = None;
     let mut degrade_requested: Option<usize> = None;
+    let mut window_repush: Option<(usize, u32)> = None;
     {
         let Some(tab) = pane
             .tabs_mut()
@@ -255,6 +265,19 @@ fn editor_event(
                     tab.doc_mtime = crate::disk_mtime(&path);
                 }
                 crate::reset_failure_to(&ctx.failures_path, &path);
+                // 窗口化页面起来时正文是空的:索引已经建好(降级 / 强制纯文本 /
+                // 页面重建)的话,之前推的 `SetWindow` 落在旧页面上,这里补推。
+                if tab.uses_windowed_editor() && tab.window_index().is_some() {
+                    let start = tab
+                        .window_runtime_mut()
+                        .map_or(1, |rt| rt.window_start_line);
+                    let center = if start > 1 {
+                        start.saturating_add(crate::pane::WINDOW_BEFORE)
+                    } else {
+                        1
+                    };
+                    window_repush = Some((tab.id, center));
+                }
                 // 只有仍在该次加载(在途)时才接受 host `ready`。
                 if tab.load_state.is_active() {
                     if tab.uses_windowed_editor() {
@@ -427,7 +450,9 @@ fn editor_event(
                 if doc_revision == revision && doc_revision >= tab.web_revision {
                     tab.web_revision = doc_revision;
                     // 磁盘冲突态下不因内容改回原样就自动清除标记。
-                    if tab.conflict.is_none() {
+                    // 「保留我的修改」之后(`conflict_baseline`)网页的基准还是旧
+                    // 磁盘内容,改回旧内容并不等于与磁盘一致。
+                    if tab.conflict.is_none() && tab.conflict_baseline.is_none() {
                         tab.dirty = false;
                         tab.recovery_written = false;
                         if let (Some(dir), Some(project_id)) = (ctx.recovery_dir, ctx.project_id) {
@@ -615,6 +640,9 @@ fn editor_event(
                 });
             }
         }
+    }
+    if let Some((tab_id, center)) = window_repush {
+        pane.queue_windowed_view(tab_id, center);
     }
     if let Some(tab_id) = degrade_requested {
         let _ = crate::update::degrade_to_plain_text_readonly(pane, tab_id, fx);

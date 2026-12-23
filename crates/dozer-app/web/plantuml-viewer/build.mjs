@@ -18,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const assetsDir = path.resolve(here, "../../assets/plantuml-viewer");
+const assetsDir = path.resolve(here, "../../../dozer-panel-preview/assets/plantuml-viewer");
 const coreDir = path.join(here, "node_modules/@plantuml/core");
 const stdlibDir = path.join(here, "stdlib");
 

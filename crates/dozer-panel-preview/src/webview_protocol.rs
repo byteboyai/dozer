@@ -171,6 +171,10 @@ pub struct TextChange {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum EditorCommand {
+    /// 写盘结束:成功后网页才把发出去的正文当作新基准。
+    SaveResult {
+        ok: bool,
+    },
     SetDocument {
         text: String,
         revision: u64,

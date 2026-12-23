@@ -549,6 +549,9 @@ fn plain_text_open(pane: &mut PreviewPane, tab_id: usize, fx: &mut Vec<Effect>) 
     }
 }
 
+/// 自动降级只读的文件大小下限。
+pub(crate) const DEGRADE_MIN_BYTES: u64 = 1024 * 1024;
+
 /// 编辑器/JSON 等模式打不开时的自动降级:文本类文件切到只读窗口化纯文本
 /// (分段读取、禁止保存),并起后台行索引;降级成功返回 true。非文本(二进制/
 /// 媒体)或已处于该降级态返回 false,由调用方走统一失败页。
@@ -565,6 +568,11 @@ pub(crate) fn degrade_to_plain_text_readonly(
             return false;
         };
         if !tab.route.as_ref().is_some_and(|r| r.content_is_text) {
+            return false;
+        }
+        // 只降级大文件:小文件偶发超时 / 读不到,仍走可重试的失败页,否则会
+        // 变成不可编辑的只读视图且没有重试入口。
+        if !std::fs::metadata(path).is_ok_and(|m| m.len() >= DEGRADE_MIN_BYTES) {
             return false;
         }
         // 只处理"编辑器/文本查看器打不开"的降级;渲染类(Markdown/HTML 等)

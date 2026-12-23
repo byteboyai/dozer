@@ -63,6 +63,7 @@ import { themeFor } from './themes';
 import { languageFor } from './languages';
 import { setLocale, t } from './i18n';
 import { reloadDecision, normalizeLineEndings } from './reload';
+import { Baseline } from './baseline';
 import { firstVisibleLine, visibleLines } from './view_state';
 import './editor.css';
 
@@ -219,7 +220,7 @@ let dirty = false;
 // 上次打开/保存/从磁盘重载时的正文(行尾已归一,与 CodeMirror doc 同形)。
 // 每次修改后与它比较:内容改回原样(手动删回、⌘Z 撤销)即恢复"干净"并通知
 // Rust 清掉 `*`/恢复快照。恢复快照还原时基准保持磁盘内容,所以仍算脏。
-let baseline = '';
+const baseline = new Baseline();
 
 function post(event: EditorEvent, requestId: string | null = null): void {
   const env: Envelope<EditorEvent> = {
@@ -518,9 +519,7 @@ function buildExtensions(): Extension[] {
           changes,
         });
         const wasDirty = dirty;
-        const nowDirty =
-          update.state.doc.length !== baseline.length ||
-          update.state.doc.toString() !== baseline;
+        const nowDirty = baseline.isDirty(update.state.doc.toString());
         dirty = nowDirty;
         if (nowDirty) {
           scheduleSnapshot();
@@ -596,9 +595,8 @@ saveHandler = () => {
   if (diffMode || windowed || lossy || view.state.readOnly) return; // 只读:不落盘
   const text = view.state.doc.toString();
   post({ kind: 'save_requested', revision, text });
-  // 保存请求已发出:视作不再有本地未存改动并更新基准(若 Rust 侧因磁盘冲突/
-  // 只读回退拒绝,会经 reload/SetDocument 重新同步并按需再标脏)。
-  baseline = text;
+  // 保存请求已发出:暂不再写恢复快照;基准等 `save_result` 回执再换。
+  baseline.saveRequested(text);
   dirty = false;
   lastSnapshotRevision = revision;
 };
@@ -634,6 +632,18 @@ function applyCommand(raw: string): void {
   const cmd = decodeCommand(env.payload);
   if (!cmd) return;
   switch (cmd.kind) {
+    case 'save_result': {
+      baseline.saveFinished(cmd.ok);
+      const nowDirty = baseline.isDirty(view.state.doc.toString());
+      if (nowDirty) {
+        dirty = true;
+      } else {
+        dirty = false;
+        lastSnapshotRevision = revision;
+        post({ kind: 'document_clean', revision });
+      }
+      break;
+    }
     case 'set_document': {
       // 恢复快照还原:基准仍是磁盘内容,保留脏标(`*`);只有与基准内容一致时
       // 才不算脏(要求:从恢复快照还原时 `*` 保留)。
@@ -784,7 +794,7 @@ function loadDocumentText(text: string): void {
       : buildExtensions();
   view.setState(EditorState.create({ doc: text, extensions }));
   // 正文刚与磁盘对齐:更新基准、清 dirty 并让下次失焦不再补写"未修改"快照。
-  baseline = view.state.doc.toString();
+  baseline.reset(view.state.doc.toString());
   dirty = false;
   lastSnapshotRevision = revision;
 }
@@ -830,7 +840,7 @@ async function reloadDocument(): Promise<void> {
   }
   if (decision === 'unchanged') {
     // 不重建 EditorState(那会清掉撤销历史):只回一条对齐当前 revision 的回执。
-    baseline = normalizeLineEndings(text);
+    baseline.reset(normalizeLineEndings(text));
     dirty = false;
     post({ kind: 'document_loaded', revision, bytes, error: null });
     // Rust 在下发重读时已清掉选区与可见范围;正文没换就不会有事件补上,

@@ -3003,7 +3003,10 @@ fn saving_does_not_raise_a_conflict_when_the_watcher_reports_it() {
     let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
     assert!(tab.dirty);
     assert!(tab.conflict.is_none(), "自己的写盘不是外部改动");
-    assert!(dispatched(&mut st, webview_id).is_empty());
+    // 只有写盘回执,没有重读 / 换页指令。
+    let scripts = dispatched(&mut st, webview_id);
+    assert_eq!(scripts.len(), 1, "{scripts:?}");
+    assert!(scripts[0].contains("save_result"), "{scripts:?}");
 }
 
 /// 页面回报重读失败(文件还在,只是读不了)。

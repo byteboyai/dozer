@@ -6,7 +6,7 @@
 //! - 转录服务入参是 `Option<Arc<dyn TranscriptService>>`——产品没有转录能力
 //!   (Digger)时跳过补录/总结批次/转录删除,其余步骤照常。
 
-use dozer_model::ReviewAction;
+use dozer_model::{ReviewAction, ReviewState};
 use dozer_panel_host::ActivationCtx;
 use dozer_panel_host::RequestTokenWrapExt;
 use dozer_services::{
@@ -272,8 +272,18 @@ pub fn update(
             }
         }
         Message::MemoriesLoaded(memories) => {
-            let ids: std::collections::HashSet<i64> = memories.iter().map(|m| m.id).collect();
-            ws_state.memory_checked.retain(|id| ids.contains(id));
+            // 只保留仍在当前页签 / 分类里、且内容没变过的勾选:看不见或变过的
+            // 条目不能被批量操作波及。
+            let (filter, category) = (ws_state.memory_filter, ws_state.memory_category);
+            ws_state.memory_checked.retain(|id, seen_ms| {
+                memories.iter().any(|m| {
+                    m.id == *id
+                        && m.updated_ms == *seen_ms
+                        && filter.matches(m)
+                        && category.matches(&m.kind)
+                        && m.review_state != ReviewState::Rule
+                })
+            });
             ws_state.memories = memories;
         }
         Message::MemoryCreateStart => {
@@ -518,8 +528,14 @@ pub fn update(
             ws_state.memory_checked.clear();
         }
         Message::MemoryToggleChecked(id) => {
-            if !ws_state.memory_checked.remove(&id) {
-                ws_state.memory_checked.insert(id);
+            if ws_state.memory_checked.remove(&id).is_none()
+                // 规则条目不参与批量:驳回 / 过时会改仓库里的规则文件,只能在详情页做。
+                && let Some(m) = ws_state
+                    .memories
+                    .iter()
+                    .find(|m| m.id == id && m.review_state != ReviewState::Rule)
+            {
+                ws_state.memory_checked.insert(id, m.updated_ms);
             }
         }
         Message::MemoryBatch(action) => {
@@ -529,8 +545,13 @@ pub fn update(
             ) {
                 return;
             }
-            let ids: Vec<i64> = ws_state.memory_checked.iter().copied().collect();
-            if ids.is_empty() {
+            let mut checked: Vec<(i64, u64)> = ws_state
+                .memory_checked
+                .iter()
+                .map(|(id, ms)| (*id, *ms))
+                .collect();
+            checked.sort_unstable();
+            if checked.is_empty() {
                 return;
             }
             let emit = ws_state
@@ -541,19 +562,9 @@ pub fn update(
             handle.spawn(async move {
                 let mut done = 0usize;
                 let mut first_error = None;
-                for id in ids {
-                    let detail = match memory.get_memory(project_id, id).await {
-                        Ok(detail) => detail,
-                        Err(e) => {
-                            first_error.get_or_insert(e.message);
-                            continue;
-                        }
-                    };
-                    let expected_ms = match action {
-                        ReviewAction::Confirm => detail.updated_ms,
-                        // 驳回/标为过时会顺带丢掉待审修订,版本取眼前这一份。
-                        _ => detail.version_ms(),
-                    };
+                // 版本用勾选时的那一份,不重读:期间被改过(或带着没看过的
+                // 修订)的条目由存储层拒绝。
+                for (id, expected_ms) in checked {
                     match memory
                         .review_memory(project_id, id, action, expected_ms)
                         .await

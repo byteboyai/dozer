@@ -234,7 +234,8 @@ pub struct WorkspaceState {
     /// 共享记忆列表的分类筛选。
     pub memory_category: MemoryCategoryFilter,
     /// 批量裁示勾选的记忆 id。
-    pub memory_checked: std::collections::HashSet<i64>,
+    /// 值是勾选时列表里那一版的 `updated_ms`:批量裁示只认人看过的版本。
+    pub memory_checked: std::collections::HashMap<i64, u64>,
     /// 待发提示;产品每条消息后统一排空成自己的 Toast。
     pub outbox: NoticeOutbox,
     /// 新建记忆的表单草稿(`None` = 表单未打开)。

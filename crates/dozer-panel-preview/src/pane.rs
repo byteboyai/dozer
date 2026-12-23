@@ -182,6 +182,14 @@ fn route_and_backend_from_profile_inner(
     let policy = decide_text_policy(profile, &capabilities.budgets);
     let read_only = non_text || policy.policy != TextFilePolicy::EditableCode;
     let mut backend = PreviewBackend::from_route(&route, path, read_only);
+    // 空的严格 `.json`:树视图的宿主恒只读,改走文本模式才能直接输入并保存。
+    if apply_empty_policy
+        && real_empty_file
+        && is_strict_json_extension(path)
+        && let PreviewBackend::Json(json) = &mut backend
+    {
+        json.mode = JsonMode::Text;
+    }
     // T6:严格 `.json` 超 `json_tree_bytes` 预算时**不进 vanilla-jsoneditor**——
     // Tree 视图会让主线程/WebView 长时间解析超大文档,反而比文本更慢更不稳。
     // 改走 CodeMirror Text(超大再经上面 policy 判为窗口化只读)。
@@ -2718,6 +2726,47 @@ impl PreviewPane {
         self.pending_editor_commands.push((tab_id, command));
     }
 
+    /// 打开时还是空的文件被写入内容后,按实际内容重新判路由(否则图片 / PDF
+    /// 停在「空文件」页,Markdown 等切不回渲染视图)。脏页签不动。
+    fn reroute_filled_files(&mut self, changed: &[PathBuf]) {
+        let capabilities = self.capabilities.clone();
+        for tab in self.tabs.iter_mut() {
+            let was_empty = tab
+                .route
+                .as_ref()
+                .is_some_and(|r| r.reason == dozer_preview_core::router::RouteReason::EmptyFile);
+            let TabKind::File(path) = &tab.kind else {
+                continue;
+            };
+            let hit = changed.iter().any(|c| c == path)
+                || std::fs::canonicalize(path)
+                    .map(|p| changed.iter().any(|c| c == &p))
+                    .unwrap_or(false);
+            if !was_empty || tab.dirty || !hit {
+                continue;
+            }
+            if !std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+                continue;
+            }
+            let path = path.clone();
+            let (route, backend, _) = route_and_backend(&path, &capabilities);
+            tab.route = Some(route);
+            tab.backend = Some(backend);
+            tab.windowed = path_is_windowed(&path, &capabilities);
+            tab.runtime = if tab.windowed {
+                PreviewRuntime::Windowed(WindowedRuntime::default())
+            } else {
+                PreviewRuntime::None
+            };
+            tab.cancel_background();
+            tab.web_error = None;
+            tab.web_revision = 0;
+            tab.editor_doc_ready = false;
+            tab.reload_pending = None;
+            tab.reload_nonce = tab.reload_nonce.wrapping_add(1);
+        }
+    }
+
     /// 页签里这份正文是不是已经落后于磁盘(还没请求过重读)。
     ///
     /// 只对普通 CodeMirror 页签成立:窗口化、非 Code 后端、脏页签都不算——
@@ -3240,6 +3289,7 @@ impl PreviewPane {
         if changed.is_empty() {
             return;
         }
+        self.reroute_filled_files(changed);
         // CodeMirror tab:clean 自动重载;**脏** tab 不自动重载,否则会覆盖用户
         // 未保存的改动——改为置冲突状态,由用户决定刷新/另存。
         //
@@ -5526,6 +5576,32 @@ mod tests {
         assert!(!text.is_empty(), "超长单行窗口不能是空白");
         assert!(text.len() <= WINDOW_MAX_BYTES);
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_file_that_was_empty_is_rerouted_once_it_has_content() {
+        let dir = std::env::temp_dir().join(format!("filled_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let md = dir.join("report.md");
+        let json = dir.join("config.json");
+        std::fs::write(&md, "").unwrap();
+        std::fs::write(&json, "").unwrap();
+        let mut pane = PreviewPane::default();
+        let md_id = pane.open_path(md.clone());
+        let json_id = pane.open_path(json);
+        let kind = |pane: &PreviewPane, id| {
+            let tab = pane.tabs().iter().find(|t| t.id == id).unwrap();
+            tab.backend.as_ref().unwrap().kind()
+        };
+        assert_eq!(kind(&pane, md_id), PreviewKind::Code);
+        // 空 `.json` 要能输入:走 CodeMirror 文本,不进只读的树视图宿主。
+        let tab = pane.tabs().iter().find(|t| t.id == json_id).unwrap();
+        assert!(tab.uses_editor_host() && !tab.uses_json_editor());
+
+        std::fs::write(&md, "# 标题\n").unwrap();
+        pane.reload_webviews_for(&[md], "en");
+        assert_eq!(kind(&pane, md_id), PreviewKind::Rendered);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

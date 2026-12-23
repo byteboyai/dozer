@@ -1002,10 +1002,19 @@ fn batch_review_reviews_each_checked_memory_with_its_own_version() {
     let fake = FakeMemory::ok(vec![]);
     let services = fake.clone().into_services();
     let mut ws = new_ws();
+    let mut rule = memory_info(5, "规则");
+    rule.review_state = dozer_model::ReviewState::Rule;
+    ws.memories = vec![memory_info(3, "甲"), memory_info(4, "乙"), rule];
+    // 版本取勾选时列表里的这一份,批量执行时不重读。
+    ws.memories[0].updated_ms = 7;
+    ws.memories[1].updated_ms = 9;
+    // 规则条目不能进批量。
+    run(&mut ws, Message::MemoryToggleChecked(5), 1, &services, &rt);
+    assert!(ws.memory_checked.is_empty());
     run(&mut ws, Message::MemoryToggleChecked(3), 1, &services, &rt);
     run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
     run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
-    assert_eq!(ws.memory_checked.iter().copied().collect::<Vec<_>>(), [3]);
+    assert_eq!(ws.memory_checked.keys().copied().collect::<Vec<_>>(), [3]);
     run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
     settle(
         &mut ws,
@@ -1017,13 +1026,13 @@ fn batch_review_reviews_each_checked_memory_with_its_own_version() {
     assert!(
         calls
             .iter()
-            .any(|c| c.contains("review_memory(1,3,Confirm,0)")),
+            .any(|c| c.contains("review_memory(1,3,Confirm,7)")),
         "{calls:?}"
     );
     assert!(
         calls
             .iter()
-            .any(|c| c.contains("review_memory(1,4,Confirm,0)")),
+            .any(|c| c.contains("review_memory(1,4,Confirm,9)")),
         "{calls:?}"
     );
     assert!(ws.memory_checked.is_empty());

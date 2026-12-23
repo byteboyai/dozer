@@ -622,7 +622,11 @@ pub(crate) fn sync_webview_pool(
                 // 光标上报(编辑器/JSON/表格/Markdown 等所有可信预览页):
                 // 网页按命中元素报 CSS 光标,宿主据此 set_cursor(见
                 // `host_cursor_update`)。
-                script.push_str(dozer_panel_preview::host_script::cursor_report_script());
+                // Todo 页面自带上报器(认 move / grab / resize);再追加通用脚本会
+                // 互相覆盖,光标闪烁。
+                if spec.id != crate::app::TODO_CONTENT_ID_OFFSET {
+                    script.push_str(dozer_panel_preview::host_script::cursor_report_script());
+                }
                 let builder = wry::WebViewBuilder::new()
                     .with_url(&spec.url)
                     .with_bounds(logical_rect(&geometry))
