@@ -282,6 +282,30 @@ def _skip_ws_and_comments(text: str, i: int) -> int:
     return i
 
 
+def _char_literal_end(text: str, i: int) -> int | None:
+    """`text[i] == "'"` 若是字符字面量返回闭引号后一位;否则是生命周期 `'a`/`'_`,返回 None。"""
+    n = len(text)
+    j = i + 1
+    if j >= n:
+        return None
+    if text[j] == "\\":
+        j += 1
+        if j < n and text[j] == "u" and j + 1 < n and text[j + 1] == "{":
+            k = text.find("}", j + 2)
+            if k < 0:
+                return None
+            j = k + 1
+        elif j < n:
+            j += 1
+        else:
+            return None
+    else:
+        j += 1
+    if j < n and text[j] == "'":
+        return j + 1
+    return None
+
+
 def _item_span_end(text: str, start: int) -> int:
     """给定 item 起点,返回其结束位置(闭括号后或分号后)。
 
@@ -304,9 +328,15 @@ def _item_span_end(text: str, start: int) -> int:
             i += 1
             continue
         if c in "\"'":
-            in_str = c
-            i += 1
-            continue
+            if c == "'":
+                end = _char_literal_end(text, i)
+                if end is not None:
+                    i = end
+                    continue
+            else:
+                in_str = c
+                i += 1
+                continue
         if c == "r" and i + 1 < n and text[i + 1] in '#"':
             j = i + 1
             hashes = 0
@@ -340,9 +370,15 @@ def _item_span_end(text: str, start: int) -> int:
                     i += 1
                     continue
                 if c2 in "\"'":
-                    in_str = c2
-                    i += 1
-                    continue
+                    if c2 == "'":
+                        end = _char_literal_end(text, i)
+                        if end is not None:
+                            i = end
+                            continue
+                    else:
+                        in_str = c2
+                        i += 1
+                        continue
                 if c2 == "/" and i + 1 < n and text[i + 1] == "/":
                     j = text.find("\n", i)
                     i = n if j < 0 else j

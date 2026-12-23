@@ -56,6 +56,25 @@ class RustStrings(unittest.TestCase):
         got = extract_rust("let s = t.trim_matches('\"');\nlet y = \"界面\";")
         self.assertIn("界面", got)
 
+    def test_lifetimes_do_not_desync_cfg_test_item_span(self):
+        # `'_` 生命周期不能被当成字符字面量的开始,否则 `#[cfg(test)] mod tests`
+        # 的 span 会被提前截断,测试里的中文字符串漏成"未分类 UI 候选"。
+        text = (
+            '#[cfg(test)]\n'
+            'mod tests {\n'
+            "  fn f(x: &'_ str) -> Result<(), ()> { Ok(()) }\n"
+            '  fn g() { let x = "用例"; }\n'
+            '}\n'
+            'mod prod { fn h() { let x = "保留"; } }\n'
+        )
+        recs = []
+        scan.extract_rust(text, "crates/dozer-app/src/x.rs", recs)
+        by_text = {r["text"]: r for r in recs}
+        usage, _ = scan.classify(by_text["用例"]["path"], text, by_text["用例"]["offset"], by_text["用例"]["kind"])
+        self.assertEqual(usage, "test")
+        usage, _ = scan.classify(by_text["保留"]["path"], text, by_text["保留"]["offset"], by_text["保留"]["kind"])
+        self.assertEqual(usage, "ui")
+
     def test_test_context_excluded_by_classify(self):
         text = '#[cfg(test)]\nmod tests {\n  fn f() { let x = "用例"; }\n}\n'
         recs = []
