@@ -73,7 +73,7 @@ impl Case {
 
     fn prepare(&self, bound: &str) -> Result<Job, String> {
         let hosts = [host("a1", "web")];
-        prepare_job(&self.request, &hosts, &self.project.scope, Some(bound))
+        prepare_job(&self.request, &hosts, &self.project.scope, Some(bound), 0)
     }
 
     /// 没有任务就不会有连接。

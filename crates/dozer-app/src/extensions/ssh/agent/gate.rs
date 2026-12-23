@@ -82,16 +82,20 @@ pub(in crate::extensions::ssh) fn decide_for(
                     ));
                 }
                 // 项目里的钥匙 agent 能改写;这类主机从不被持久信任,但一次性批准时
-                // 用户也该知道文件不在他们的掌控之外。
+                // 用户也该知道文件不在他们的掌控之外。放在最前面:后面的主机名、路径
+                // 没有长度上限,排在后面会被它们挤出可视区。
                 if !key.outside_project {
-                    fields.push((
-                        t("agent.field_key_warning", "Key file warning", locale),
-                        t(
-                            "agent.key_in_project",
-                            "This key file is inside the project, so the agent can rewrite it. Approving this once does not stop that.",
-                            locale,
+                    fields.insert(
+                        0,
+                        (
+                            t("agent.field_key_warning", "Key file warning", locale),
+                            t(
+                                "agent.key_in_project",
+                                "This key file is inside the project, so the agent can rewrite it. Approving this once does not stop that.",
+                                locale,
+                            ),
                         ),
-                    ));
+                    );
                 }
             }
             None => fields.push((

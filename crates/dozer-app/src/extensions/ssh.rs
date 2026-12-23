@@ -375,9 +375,36 @@ pub fn hosts_path(repo: &Path) -> PathBuf {
     repo.join(".dozer").join("ssh_hosts.json")
 }
 
+/// 一台主机的授权相关状态:(id, 指纹, 是否自动放行)。
+type AuthState = (String, String, bool);
+
+fn auth_state(hosts: &[SshHost]) -> Vec<AuthState> {
+    hosts
+        .iter()
+        .map(|h| {
+            (
+                h.id.clone(),
+                trust::host_fingerprint(h),
+                h.agent_auto_approve,
+            )
+        })
+        .collect()
+}
+
+/// 授权变窄了:有主机没了、指纹变了(含改了私钥或口令之外的目标),或自动放行被收回。
+/// 新增主机、授予信任不算——它们不会让已经放行的排队调用变得不该执行。
+fn authorization_narrowed(before: &[AuthState], after: &[AuthState]) -> bool {
+    before.iter().any(|(id, fingerprint, auto)| {
+        !after
+            .iter()
+            .any(|(i, f, a)| i == id && f == fingerprint && (*a || !*auto))
+    })
+}
+
 /// 重读项目的主机列表,重新解析私钥文件,并按信任库重设每台主机的自动放行状态。
+/// 只有授权真的变窄时才让排队的调用作废:切进面板也会重载,不该误伤。
 pub(crate) fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path, project_id: i64) {
-    agent::note_config_changed();
+    let before = auth_state(&ws_state.hosts);
     let path = hosts_path(repo);
     ws_state.hosts = std::fs::read_to_string(&path)
         .ok()
@@ -386,13 +413,21 @@ pub(crate) fn reload_from_disk(ws_state: &mut WorkspaceState, repo: &Path, proje
     for host in &mut ws_state.hosts {
         host.resolved_key = key_file::ResolvedKey::of(&host.auth, repo);
     }
-    apply_trust(ws_state, project_id);
+    if let Some(trust) = &ws_state.trust {
+        trust.apply(project_id, &mut ws_state.hosts);
+    }
+    if authorization_narrowed(&before, &auth_state(&ws_state.hosts)) {
+        agent::note_config_changed();
+    }
 }
 
 fn apply_trust(ws_state: &mut WorkspaceState, project_id: i64) {
-    agent::note_config_changed();
+    let before = auth_state(&ws_state.hosts);
     if let Some(trust) = &ws_state.trust {
         trust.apply(project_id, &mut ws_state.hosts);
+    }
+    if authorization_narrowed(&before, &auth_state(&ws_state.hosts)) {
+        agent::note_config_changed();
     }
 }
 
@@ -2148,6 +2183,55 @@ mod tests {
         }
     }
 
+    fn state(id: &str, fingerprint: &str, auto: bool) -> AuthState {
+        (id.into(), fingerprint.into(), auto)
+    }
+
+    #[test]
+    fn only_a_narrower_authorization_invalidates_queued_calls() {
+        let before = [state("a", "f1", true), state("b", "f2", false)];
+        // 没变、授予信任、新增主机:不作废。
+        assert!(!authorization_narrowed(&before, &before));
+        assert!(!authorization_narrowed(
+            &before,
+            &[state("a", "f1", true), state("b", "f2", true)]
+        ));
+        assert!(!authorization_narrowed(
+            &before,
+            &[before[0].clone(), before[1].clone(), state("c", "f3", true)]
+        ));
+        // 收回自动放行、换了目标、删了主机:作废。
+        assert!(authorization_narrowed(
+            &before,
+            &[state("a", "f1", false), state("b", "f2", false)]
+        ));
+        assert!(authorization_narrowed(
+            &before,
+            &[state("a", "f9", true), state("b", "f2", false)]
+        ));
+        assert!(authorization_narrowed(&before, &[state("a", "f1", true)]));
+    }
+
+    #[test]
+    fn host_changes_that_narrow_authorization_bump_the_epoch() {
+        let epoch = || agent::host_limiter().config_epoch();
+        // 删除主机。
+        let (fixture, mut ws) = TrustFixture::granted(&[host("h1")]);
+        let before = epoch();
+        fixture.run(&mut ws, Message::DeleteHost("h1".into()));
+        assert_ne!(epoch(), before, "deleting a host");
+        // 收回信任(设置里关掉自动执行)。
+        let (fixture, mut ws) = TrustFixture::granted(&[host("h1")]);
+        let before = epoch();
+        change_trust(&mut ws, 1, |t| t.forget_host(1, "h1"));
+        assert_ne!(epoch(), before, "revoking trust");
+        // 保存编辑(口令可能变了)。
+        fixture.run(&mut ws, Message::EditHostStart("h1".into()));
+        let before = epoch();
+        fixture.run(&mut ws, Message::DraftSave);
+        assert_ne!(epoch(), before, "saving a host");
+    }
+
     fn exec_request(host: &str) -> dozer_core::protocol::CapabilityRequest {
         dozer_core::protocol::CapabilityRequest {
             request_id: "r".into(),
@@ -2345,7 +2429,7 @@ mod tests {
         // 这一次的命令同样因绑定不符被拒。
         let bound = ask.bound.as_deref();
         assert!(
-            agent::prepare_job(&exec_request("h1"), &ws.hosts, ws.local_scope(), bound).is_err()
+            agent::prepare_job(&exec_request("h1"), &ws.hosts, ws.local_scope(), bound, 0).is_err()
         );
     }
 

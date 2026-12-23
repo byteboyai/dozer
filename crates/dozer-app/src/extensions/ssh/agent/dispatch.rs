@@ -138,16 +138,12 @@ pub(crate) struct Job {
     capability: String,
     host: SshHost,
     action: Action,
-    /// 放行那一刻的配置版本;`None` 表示不核对(只有测试用)。
-    pinned_epoch: Option<u64>,
+    /// 放行那一刻的配置版本;[`run_job`] 在每个可能很久的等待之后核对。必填:
+    /// 忘了记的调用方不该悄悄跳过核对。
+    pinned_epoch: u64,
 }
 
 impl Job {
-    /// 记下放行时的配置版本,[`run_job`] 拿到名额后核对。
-    pub(crate) fn pin_config_epoch(&mut self, epoch: u64) {
-        self.pinned_epoch = Some(epoch);
-    }
-
     pub(crate) fn request_id(&self) -> &str {
         &self.request_id
     }
@@ -173,6 +169,7 @@ pub(crate) fn prepare_job(
     hosts: &[SshHost],
     scope: &LocalScope,
     bound: Option<&str>,
+    config_epoch: u64,
 ) -> Result<Job, String> {
     // 本地文件在这里最后一次解析,此后只认解析结果。
     let (host_key, action) = action::parse_bound(request, scope, bound)?;
@@ -192,7 +189,7 @@ pub(crate) fn prepare_job(
         capability: request.capability.clone(),
         host,
         action,
-        pinned_epoch: None,
+        pinned_epoch: config_epoch,
     })
 }
 
@@ -218,16 +215,10 @@ where
     RF: Future<Output = Result<serde_json::Value, JobError>>,
 {
     let _slot = limiter.acquire(&job.host.id).await;
-    // 排队期间配置或信任变过:授权是对排队前那个状态给的,不带着它去连。
-    if job
-        .pinned_epoch
-        .is_some_and(|e| e != limiter.config_epoch())
-    {
-        return Some(CapabilityResult::failed(
-            &job.request_id,
-            CapabilityErrorClass::InvalidParams,
-            CONFIG_CHANGED_WHILE_QUEUED,
-        ));
+    // 授权是对排队前那个状态给的;下面每个可能很久的等待之后都再核对一次,
+    // 配置或信任变过就不带着旧授权去连。
+    if job.pinned_epoch != limiter.config_epoch() {
+        return Some(config_changed(&job.request_id));
     }
     if let ControlFlow::Break(result) = check_liveness(&job.request_id, query().await) {
         return result;
@@ -236,6 +227,11 @@ where
     let password = tokio::task::spawn_blocking(password).await.ok().flatten();
     if let ControlFlow::Break(result) = check_liveness(&job.request_id, query().await) {
         return result;
+    }
+    // 授权框停留期间用户可能删了主机、关了自动执行或改了口令:口令按 id 读,
+    // 不核对就会把新口令发给旧地址。
+    if job.pinned_epoch != limiter.config_epoch() {
+        return Some(config_changed(&job.request_id));
     }
     let Job {
         request_id,
@@ -250,6 +246,14 @@ where
         .await
         .unwrap_or(Err(JobError::Panicked));
     Some(job_result(&request_id, outcome))
+}
+
+fn config_changed(request_id: &str) -> CapabilityResult {
+    CapabilityResult::failed(
+        request_id,
+        CapabilityErrorClass::InvalidParams,
+        CONFIG_CHANGED_WHILE_QUEUED,
+    )
 }
 
 /// 请求还有人等就继续;`Break` 里是 [`run_job`] 该返回的值。
@@ -351,7 +355,13 @@ mod tests {
     // ---- 执行绑定展示过的主机 ----
 
     fn prepare_error(hosts: &[SshHost], bound: Option<&str>) -> String {
-        match prepare_job(&exec_request("web"), hosts, &LocalScope::default(), bound) {
+        match prepare_job(
+            &exec_request("web"),
+            hosts,
+            &LocalScope::default(),
+            bound,
+            0,
+        ) {
             Ok(_) => panic!("expected a failure"),
             Err(message) => message,
         }
@@ -389,7 +399,8 @@ mod tests {
                 &exec_request("web"),
                 &[key_host("/keys/deploy")],
                 &LocalScope::default(),
-                Some(&bound)
+                Some(&bound),
+                0
             )
             .is_ok()
         );
@@ -408,7 +419,8 @@ mod tests {
         };
         let project = Project::new();
         for request in sftp_requests() {
-            let job = prepare_job(&request, &[target.clone()], &project.scope, None).expect("job");
+            let job =
+                prepare_job(&request, &[target.clone()], &project.scope, None, 0).expect("job");
             let resolved = AuthMethod::PrivateKey {
                 key_path: "/keys/resolved".into(),
             };
@@ -425,7 +437,7 @@ mod tests {
 
             let mut unresolved = target.clone();
             unresolved.resolved_key = None;
-            assert!(prepare_job(&request, &[unresolved], &project.scope, None).is_err());
+            assert!(prepare_job(&request, &[unresolved], &project.scope, None, 0).is_err());
         }
     }
 
@@ -434,7 +446,7 @@ mod tests {
         let project = Project::new();
         for request in sftp_requests() {
             let hosts = [host("a1", "web")];
-            let job = || prepare_job(&request, &hosts, &project.scope, None).expect("job");
+            let job = || prepare_job(&request, &hosts, &project.scope, None, 0).expect("job");
             let limiter = HostLimiter::default();
             let dead = run_job(
                 job(),
@@ -472,7 +484,7 @@ mod tests {
             let limiter = HostLimiter::default();
             let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
             let result = run_job(
-                prepare_job(&request, &[host("a1", "web")], &project.scope, None).expect("job"),
+                prepare_job(&request, &[host("a1", "web")], &project.scope, None, 0).expect("job"),
                 &limiter,
                 async || answer(CapabilityStatus::Running),
                 || None,
@@ -502,7 +514,14 @@ mod tests {
         let args = serde_json::json!({ "path": file.path(), "max_bytes": 100 });
         let request = sftp_request("ssh_sftp_read", args);
         let result = run_job(
-            prepare_job(&request, &[host("a1", "web")], &LocalScope::default(), None).expect("job"),
+            prepare_job(
+                &request,
+                &[host("a1", "web")],
+                &LocalScope::default(),
+                None,
+                0,
+            )
+            .expect("job"),
             &HostLimiter::default(),
             async || answer(CapabilityStatus::Running),
             || None,
@@ -523,7 +542,7 @@ mod tests {
             let requests = sftp_requests();
             let request = requests.iter().find(|r| r.capability == capability);
             let hosts = [host("a1", "web")];
-            prepare_job(request.unwrap(), &hosts, &project.scope, None).map(|_| ())
+            prepare_job(request.unwrap(), &hosts, &project.scope, None, 0).map(|_| ())
         };
         assert!(prepare("ssh_sftp_upload").is_ok() && prepare("ssh_sftp_download").is_ok());
         std::fs::remove_file(project.root().join(UPLOAD_SOURCE)).unwrap();
@@ -542,6 +561,7 @@ mod tests {
             &hosts,
             &LocalScope::default(),
             Some(&bound),
+            0,
         )
         .expect("job");
         assert_eq!(job.host.id, "a1");
@@ -552,7 +572,14 @@ mod tests {
     fn job(timeout_secs: Option<u32>) -> Job {
         let mut request = exec_request("web");
         request.args["timeout_secs"] = timeout_secs.into();
-        prepare_job(&request, &[host("a1", "web")], &LocalScope::default(), None).expect("job")
+        prepare_job(
+            &request,
+            &[host("a1", "web")],
+            &LocalScope::default(),
+            None,
+            0,
+        )
+        .expect("job")
     }
 
     fn outcome() -> serde_json::Value {
@@ -858,8 +885,7 @@ mod tests {
     #[tokio::test]
     async fn a_call_queued_across_a_config_change_fails_without_running() {
         let limiter = Arc::new(HostLimiter::default());
-        let mut job = job(None);
-        job.pin_config_epoch(limiter.config_epoch());
+        let job = job(None);
         let id = job.host_id().to_string();
         let held = (
             limiter.acquire(&id).await,
@@ -888,10 +914,76 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_call_queued_without_a_config_change_still_runs() {
+    async fn a_change_while_the_keychain_prompt_is_open_stops_the_call() {
+        let limiter = Arc::new(HostLimiter::default());
+        let changer = limiter.clone();
+        let result = run_job(
+            job(None),
+            &limiter,
+            || async { answer(CapabilityStatus::Running) },
+            // 授权框停留期间用户删了主机或改了口令。
+            move || {
+                changer.note_config_changed();
+                Some("new-password".to_string())
+            },
+            |_, _, _| async { panic!("must not run with a stale authorization") },
+        )
+        .await
+        .expect("one failed result");
+        assert_eq!(result.status, CapabilityStatus::Failed);
+        assert!(result.error.unwrap().message.contains("排队等待期间"));
+    }
+
+    #[tokio::test]
+    async fn a_call_prepared_at_an_older_epoch_never_runs() {
         let limiter = HostLimiter::default();
-        let mut job = job(None);
-        job.pin_config_epoch(limiter.config_epoch());
+        limiter.note_config_changed();
+        // `job` 记的是 0 号版本,限流器已在 1 号。
+        let result = run_job(
+            job(None),
+            &limiter,
+            || async { answer(CapabilityStatus::Running) },
+            || None,
+            |_, _, _| async { panic!("must not run") },
+        )
+        .await
+        .expect("one failed result");
+        assert_eq!(result.status, CapabilityStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn a_call_queued_without_a_config_change_still_runs() {
+        let limiter = Arc::new(HostLimiter::default());
+        let job = job(None);
+        let id = job.host_id().to_string();
+        let held = (
+            limiter.acquire(&id).await,
+            limiter.acquire(&id).await,
+            limiter.acquire(&id).await,
+        );
+        let queued = tokio::spawn({
+            let limiter = limiter.clone();
+            async move {
+                run_job(
+                    job,
+                    &limiter,
+                    || async { answer(CapabilityStatus::Running) },
+                    || None,
+                    |_, _, _| async { Ok(outcome()) },
+                )
+                .await
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        drop(held);
+        let result = queued.await.unwrap().expect("a result");
+        assert_eq!(result.status, CapabilityStatus::Ok);
+    }
+
+    #[tokio::test]
+    async fn a_call_without_waiting_still_runs() {
+        let limiter = HostLimiter::default();
+        let job = job(None);
         let result = run_job(
             job,
             &limiter,

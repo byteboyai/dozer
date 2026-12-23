@@ -425,9 +425,7 @@ async fn send_report(client: Client, result: CapabilityResult) {
 
 /// Run a cleared `ssh_*` call in the background; the task reports its own result,
 /// or nothing when the caller stopped waiting before the work started.
-fn spawn_ssh_job(io: &ShellIo, project_id: i64, mut job: ssh::agent::Job) {
-    // 授权是对此刻的主机配置与信任给的;排队等名额期间它们变了就不执行。
-    job.pin_config_epoch(ssh::agent::host_limiter().config_epoch());
+fn spawn_ssh_job(io: &ShellIo, project_id: i64, job: ssh::agent::Job) {
     let client = io.client.clone();
     io.handle.spawn(async move {
         let request_id = job.request_id().to_string();
@@ -647,7 +645,10 @@ impl App {
             "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write"
             | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
                 let (hosts, scope) = (ws.ssh.hosts(), ws.ssh.local_scope());
-                match ssh::agent::prepare_job(request, hosts, scope, bound) {
+                // 授权是对此刻的主机配置与信任给的:先记版本再取快照(同在 UI 线程),
+                // 之后任何等待里它们变了,job 都不会执行。
+                let epoch = ssh::agent::host_limiter().config_epoch();
+                match ssh::agent::prepare_job(request, hosts, scope, bound, epoch) {
                     Ok(job) => {
                         spawn_ssh_job(io, project_id, job);
                         None
