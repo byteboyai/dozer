@@ -1023,7 +1023,11 @@ fn memory_section<'a>(
     }
     if ws_state.supports_rules {
         filters = filters.push(filter_tab(
-            rules::view::tab_label(&ws_state.rules, locale),
+            rules::view::tab_label(
+                &ws_state.rules,
+                !ws_state.reference_changes.is_empty(),
+                locale,
+            ),
             filter == MemoryFilter::Rules,
             Message::MemoryFilterSelect(MemoryFilter::Rules),
         ));

@@ -970,9 +970,13 @@ async fn briefing_lists_a_rule_only_when_agents_cannot_read_it() {
     let p = Project::start().await;
     p.rule("发版", "先 bump").await;
     p.rule("测试", "跑全量").await;
-    let listed = |text: &str, title: &str| text.contains(&format!("- {title} | d | project | 项目规则"));
+    let listed =
+        |text: &str, title: &str| text.contains(&format!("- {title} | d | project | 项目规则"));
     let text = p.d.briefing().await;
-    assert!(!text.contains("项目规则\n") && !listed(&text, "发版"), "{text}");
+    assert!(
+        !text.contains("项目规则\n") && !listed(&text, "发版"),
+        "{text}"
+    );
 
     // 引用丢了:全部规则都读不到。
     let agents = p.read("AGENTS.md");

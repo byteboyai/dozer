@@ -2672,6 +2672,11 @@ mod tests {
     fn project_rule_protocol_types_roundtrip() {
         let requests = [
             Request::ListProjectRules { project_id: 1 },
+            Request::PreviewRuleReferences { project_id: 1 },
+            Request::RestoreRuleReferences {
+                project_id: 1,
+                expected: vec![],
+            },
             Request::PreviewRulePromotion {
                 project_id: 1,
                 id: 5,

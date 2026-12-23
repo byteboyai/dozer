@@ -1017,6 +1017,40 @@ impl Client {
         }
     }
 
+    /// 补回丢失的规则引用会改动哪些文件,只算不写。
+    pub async fn preview_rule_references(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<dozer_core::protocol::RuleFileChange>> {
+        match self
+            .roundtrip(&Request::PreviewRuleReferences { project_id })
+            .await?
+        {
+            Reply::RulePreview { changes } => Ok(changes),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    /// 按看过的预览补回引用。
+    pub async fn restore_rule_references(
+        &self,
+        project_id: i64,
+        expected: Vec<dozer_core::protocol::RuleFileChange>,
+    ) -> Result<()> {
+        match self
+            .roundtrip(&Request::RestoreRuleReferences {
+                project_id,
+                expected,
+            })
+            .await?
+        {
+            Reply::Ok => Ok(()),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     /// 提升会改动哪些文件,只算不写。
     pub async fn preview_rule_promotion(
         &self,

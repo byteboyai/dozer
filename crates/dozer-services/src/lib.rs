@@ -233,6 +233,31 @@ pub trait MemoryService: Send + Sync {
             ))
         })
     }
+    /// 补回丢失的规则引用会改动哪些文件,只算不写;不缺则为空。
+    fn preview_rule_references(
+        &self,
+        _project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<RuleFileChange>, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "preview_rule_references is not supported",
+            ))
+        })
+    }
+    /// 按看过的预览补回引用。
+    fn restore_rule_references(
+        &self,
+        _project_id: i64,
+        _expected: Vec<RuleFileChange>,
+    ) -> BoxFuture<'_, Result<(), ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "restore_rule_references is not supported",
+            ))
+        })
+    }
     /// 提升会改动哪些文件,只算不写。
     fn preview_rule_promotion(
         &self,

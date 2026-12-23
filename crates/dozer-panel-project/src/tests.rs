@@ -2197,8 +2197,9 @@ fn rule_replies_for_another_entry_do_not_touch_the_one_on_screen() {
         assert!(p.ws.take_outbox().is_empty());
         // 列表照样重读:规则与条目可能已经变了。
         let calls = p.fake.calls().split_off(before);
-        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!(calls.len(), 3, "{calls:?}");
         assert!(calls.contains(&"list_project_rules(1)".to_string()));
+        assert!(calls.contains(&"preview_rule_references(1)".to_string()));
     }
 }
 
@@ -2358,4 +2359,74 @@ fn typing_in_the_memory_forms_is_kept_out_of_the_terminal() {
         assert!(take_description_edit_focused());
         assert!(!take_description_edit_focused());
     }
+}
+
+fn unlinked_panel() -> RulePanel {
+    let fake = FakeMemory::with_rules(vec![project_rule(RuleDrift::None)]);
+    let change = RuleFileChange {
+        path: "CLAUDE.md".into(),
+        ..file_change("x\n")
+    };
+    fake.set_references(Ok(vec![change]));
+    let mut p = RulePanel::with(fake, entry(ReviewState::Rule));
+    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    p
+}
+
+#[test]
+fn lost_references_are_flagged_and_written_as_shown() {
+    let mut p = unlinked_panel();
+    assert_eq!(p.ws.reference_changes.len(), 1);
+    let label = rules::view::tab_label(&p.ws.rules, true, "en");
+    assert_eq!(label, "Rules (1, not referenced)");
+
+    // 没看过预览不写。
+    p.rule(RuleMessage::ReferencesWrite);
+    assert!(p.calls("restore_rule_references").is_empty());
+
+    p.rule(RuleMessage::ReferencesShow);
+    p.rule(RuleMessage::ReferencesWrite);
+    assert_eq!(
+        p.calls("restore_rule_references"),
+        ["restore_rule_references(1,[\"CLAUDE.md\"])"]
+    );
+    assert!(p.ws.reference_changes.is_empty() && !p.ws.references_open);
+}
+
+#[test]
+fn a_refused_restore_keeps_the_warning_and_reports_it() {
+    let mut p = unlinked_panel();
+    p.fake.fail_rule_writes("文件变过");
+    p.rule(RuleMessage::ReferencesShow);
+    p.rule(RuleMessage::ReferencesWrite);
+    assert_eq!(p.ws.reference_changes.len(), 1);
+    assert!(!p.ws.references_pending);
+    assert_eq!(p.ws.take_outbox().len(), 1);
+}
+
+#[test]
+fn a_restore_in_flight_is_not_sent_twice() {
+    let mut p = unlinked_panel();
+    p.rule(RuleMessage::ReferencesShow);
+    let _reply = p.reply_to(RuleMessage::ReferencesWrite);
+    p.rule(RuleMessage::ReferencesWrite);
+    assert_eq!(p.calls("restore_rule_references").len(), 1);
+}
+
+#[test]
+fn a_failed_reference_check_is_shown_not_swallowed() {
+    let mut p = unlinked_panel();
+    let broken = ServiceError::new(ServiceErrorKind::Rejected, "标记不成对");
+    p.fake.set_references(Err(broken));
+    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    assert!(p.ws.reference_changes.is_empty() && !p.ws.references_open);
+    assert_eq!(p.ws.references_error.as_deref(), Some("标记不成对"));
+    // dozerd 暂时连不上不算检查失败。
+    let down = ServiceError::new(ServiceErrorKind::Unavailable, "down");
+    p.fake.set_references(Err(down));
+    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    assert!(p.ws.references_error.is_some());
+    p.fake.set_references(Ok(vec![]));
+    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    assert!(p.ws.references_error.is_none());
 }

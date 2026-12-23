@@ -24,6 +24,13 @@ pub(crate) const PREVIEW_LANE: &str = "rule_preview";
 #[derive(Debug, Clone)]
 pub enum RuleMessage {
     Loaded(Result<Vec<ProjectRule>, (ServiceErrorKind, String)>),
+    /// 引用缺失检查的结果。
+    ReferencesLoaded(Result<Vec<RuleFileChange>, (ServiceErrorKind, String)>),
+    ReferencesShow,
+    ReferencesHide,
+    /// 按屏幕上的预览补回引用。
+    ReferencesWrite,
+    ReferencesWritten(Result<(), String>),
     /// 打开"提升为规则"表单,并取一次预览。
     PromoteStart,
     TitleInput(String),
@@ -198,10 +205,25 @@ pub fn request_rules_refresh(
     if !memory.supports_rules() {
         return;
     }
+    // 两个回包共用一个可克隆的出口;各自的通道令牌只认最后一次。
+    let emit = requests
+        .scope(Some(project_id))
+        .wrap(emit, Message::AsyncResult);
+    let references = requests
+        .begin(Some(project_id), "rule_refs")
+        .wrap(emit.clone(), Message::AsyncResult);
     let emit = requests
         .begin(Some(project_id), "rules")
         .wrap(emit, Message::AsyncResult);
     let memory = memory.clone();
+    let service = memory.clone();
+    handle.spawn(async move {
+        let res = service
+            .preview_rule_references(project_id)
+            .await
+            .map_err(|e| (e.kind, e.message));
+        references(Message::Rule(RuleMessage::ReferencesLoaded(res)));
+    });
     handle.spawn(async move {
         let res = memory
             .list_project_rules(project_id)
@@ -231,6 +253,52 @@ pub(crate) fn update(
             // 文件现在读不出来,旧列表里的哈希已没有意义。
             ws.rules.clear();
             ws.rules_error = Some(e);
+        }
+        RuleMessage::ReferencesLoaded(Ok(changes)) => {
+            ws.references_open &= !changes.is_empty();
+            ws.reference_changes = changes;
+            ws.references_error = None;
+        }
+        RuleMessage::ReferencesLoaded(Err((ServiceErrorKind::Unavailable, e))) => {
+            log::debug("规则引用检查失败", &e);
+        }
+        RuleMessage::ReferencesLoaded(Err((_, e))) => {
+            ws.reference_changes.clear();
+            ws.references_open = false;
+            ws.references_error = Some(e);
+        }
+        RuleMessage::ReferencesShow => ws.references_open = !ws.reference_changes.is_empty(),
+        RuleMessage::ReferencesHide => ws.references_open = false,
+        RuleMessage::ReferencesWrite => {
+            if !ws.references_open || ws.references_pending {
+                return;
+            }
+            ws.references_pending = true;
+            let expected = ws.reference_changes.clone();
+            let emit = ws
+                .requests
+                .scope(Some(project_id))
+                .wrap(emit, Message::AsyncResult);
+            let memory = services.memory.clone();
+            handle.spawn(async move {
+                let res = memory
+                    .restore_rule_references(project_id, expected)
+                    .await
+                    .map_err(|e| e.message);
+                emit(Message::Rule(RuleMessage::ReferencesWritten(res)));
+            });
+        }
+        RuleMessage::ReferencesWritten(res) => {
+            ws.references_pending = false;
+            if let Err(e) = res {
+                let text = i18n::keyed_args(
+                    "error.rule_refs_failed",
+                    "Rule references were not restored: {error}",
+                    &[("error", &e)],
+                );
+                ws.outbox.push(NoticeLevel::Error, text);
+            }
+            request_rules_refresh(&ws.requests, project_id, &services.memory, handle, emit);
         }
         RuleMessage::PromoteStart => {
             if ws.rule_draft.is_some() || !ws.detail_actions().is_some_and(|a| a.promote) {

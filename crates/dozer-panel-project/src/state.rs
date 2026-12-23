@@ -226,6 +226,13 @@ pub struct WorkspaceState {
     pub(crate) rules: Vec<dozer_model::ProjectRule>,
     /// 规则文件读不出来的原因;读成功即清除。
     pub(crate) rules_error: Option<String>,
+    /// 补回丢失的规则引用要做的改动;空 = 不缺(或查不出来)。
+    pub(crate) reference_changes: Vec<dozer_model::RuleFileChange>,
+    /// 引用检查本身失败的原因(如引用文件里标记只剩一半)。
+    pub(crate) references_error: Option<String>,
+    /// 正在展示上面那份预览。
+    pub(crate) references_open: bool,
+    pub(crate) references_pending: bool,
     /// 详情页的"提升为规则"表单(`None` = 未打开)。
     pub(crate) rule_draft: Option<RuleDraft>,
     /// 规则写入还没回包的条目。

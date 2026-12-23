@@ -687,6 +687,27 @@ impl MemoryService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn preview_rule_references(
+        &self,
+        project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<dozer_core::protocol::RuleFileChange>, ServiceError>> {
+        Box::pin(async move {
+            Client::preview_rule_references(self, project_id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
+    fn restore_rule_references(
+        &self,
+        project_id: i64,
+        expected: Vec<dozer_core::protocol::RuleFileChange>,
+    ) -> BoxFuture<'_, Result<(), ServiceError>> {
+        Box::pin(async move {
+            Client::restore_rule_references(self, project_id, expected)
+                .await
+                .map_err(into_service_error)
+        })
+    }
     fn preview_rule_promotion(
         &self,
         project_id: i64,
@@ -1602,6 +1623,22 @@ mod project_service_tests {
         assert_eq!(
             list,
             serde_json::json!({"type": "list_project_rules", "project_id": 7})
+        );
+        let references = capture_request(Reply::RulePreview { changes: vec![] }, async |m| {
+            assert_eq!(m.preview_rule_references(7).await, Ok(vec![]));
+        })
+        .await;
+        assert_eq!(
+            references,
+            serde_json::json!({"type": "preview_rule_references", "project_id": 7})
+        );
+        let restore = capture_request(Reply::Ok, async |m| {
+            assert_eq!(m.restore_rule_references(7, vec![]).await, Ok(()));
+        })
+        .await;
+        assert_eq!(
+            restore,
+            serde_json::json!({"type": "restore_rule_references", "project_id": 7, "expected": []})
         );
         let preview = capture_request(Reply::RulePreview { changes: vec![] }, async |m| {
             let got = m.preview_rule_promotion(7, 3, "t".into(), "b".into()).await;

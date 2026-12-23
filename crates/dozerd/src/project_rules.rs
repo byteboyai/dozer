@@ -526,10 +526,11 @@ fn references_rules(path: &str, text: &str, needs_agents: bool) -> bool {
 /// 规则文件里有规则、而某个引用文件读不到它时,补回引用所需的改动;只算不写,
 /// 同样会动 `CLAUDE.md`/`AGENTS.md`,只用于有预览的补回。没有规则或不缺则为空。
 pub fn plan_references(root: &Path) -> Result<Vec<RuleFileChange>, String> {
-    let (rules, references) = survey(root)?;
-    if rules.spans.is_empty() {
+    // 没有规则时引用文件坏成什么样都无关。
+    if read_sections(root)?.is_empty() {
         return Ok(Vec::new());
     }
+    let (_, references) = survey(root)?;
     // 只有一项 = `CLAUDE.md` 与 `AGENTS.md` 是同一个文件。
     let shared = references.len() == 1;
     let mut changes = Vec::new();
@@ -1168,6 +1169,16 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_reference_block_is_an_error_only_when_rules_exist() {
+        let dir = project();
+        let root = dir.path();
+        put(root, "CLAUDE.md", &format!("{REFS_BEGIN}\n"));
+        assert_eq!(plan_references(root).unwrap(), Vec::new());
+        put(root, RULES_PATH, &render_section("u1", "标题", "正文"));
+        assert!(plan_references(root).unwrap_err().contains("CLAUDE.md"));
+    }
+
+    #[test]
     fn missing_references_are_restored_without_touching_the_rules_file() {
         let dir = project();
         let root = dir.path();
@@ -1213,7 +1224,10 @@ mod tests {
         promote(root, "u1", "标题", "正文").unwrap();
         put(root, "CLAUDE.md", &format!("{REFS_BEGIN}\n{REFS_END}\n"));
         commit(root, &plan_references(root).unwrap()).unwrap();
-        assert_eq!(get(root, "CLAUDE.md"), format!("{REFS_BEGIN}\n{CLAUDE_REF}{REFS_END}\n"));
+        assert_eq!(
+            get(root, "CLAUDE.md"),
+            format!("{REFS_BEGIN}\n{CLAUDE_REF}{REFS_END}\n")
+        );
     }
 
     #[test]

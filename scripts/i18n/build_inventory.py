@@ -243,6 +243,7 @@ NON_UI_STRINGS = {
     ("crates/dozer-app/src/preview/webview_protocol.rs", "未知 payload kind: {k}"): "IPC 校验错误的 `Display` 实现,只在 `log_warn!` 里格式化;不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/rules.rs", "规则列表读取失败(dozerd 不可用)"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/rules.rs", "规则写入失败(已离开该条目)"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
+    ("crates/dozer-panel-project/src/rules.rs", "规则引用检查失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "记忆列表读取失败(dozerd 不可用)"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "补录转录失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "提交总结批次失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",

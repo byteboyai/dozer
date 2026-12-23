@@ -25,10 +25,18 @@ fn action<'a>(label: String, msg: RuleMessage) -> El<'a> {
     button(text(label)).on_press(Message::Rule(msg)).into()
 }
 
-/// "规则"页签的文字,有不一致时带上条数。
-pub(crate) fn tab_label(rules: &[ProjectRule], locale: &str) -> String {
+/// "规则"页签的文字,引用缺失或有不一致时带上标记。
+pub(crate) fn tab_label(rules: &[ProjectRule], unlinked: bool, locale: &str) -> String {
     let drifted = rules.iter().filter(|r| r.drift != RuleDrift::None).count();
     let count = rules.len().to_string();
+    if unlinked {
+        return t_args(
+            "memory.filter.rules_unlinked",
+            "Rules ({count}, not referenced)",
+            locale,
+            &[("count", &count)],
+        );
+    }
     if drifted == 0 {
         return t_args(
             "memory.filter.rules",
@@ -61,6 +69,21 @@ pub(crate) fn rule_list<'a>(mut col: Col<'a>, ws: &'a WorkspaceState, locale: &s
     if let Some(error) = &ws.rules_error {
         return col.push(load_error(error, locale));
     }
+    if let Some(error) = &ws.references_error {
+        col = col.push(
+            text(t_args(
+                "memory.rule.refs_check_failed",
+                "Cannot check whether agents can see these rules: {error}",
+                locale,
+                &[("error", error)],
+            ))
+            .size(font::caption())
+            .color(color::current().red),
+        );
+    }
+    if !ws.reference_changes.is_empty() {
+        col = col.push(reference_warning(ws, locale));
+    }
     if ws.rules.is_empty() {
         let empty = t("memory.empty", "Nothing here", locale);
         col = col.push(
@@ -73,6 +96,66 @@ pub(crate) fn rule_list<'a>(mut col: Col<'a>, ws: &'a WorkspaceState, locale: &s
         col = col.push(rule_row(rule, locale));
     }
     col
+}
+
+/// 引用缺失:说明缺在哪,打开后给出将写入的内容再让人确认。
+fn reference_warning<'a>(ws: &'a WorkspaceState, locale: &str) -> El<'a> {
+    let files: Vec<&str> = ws
+        .reference_changes
+        .iter()
+        .map(|c| c.path.as_str())
+        .collect();
+    let mut col = column![
+        text(t_args(
+            "memory.rule.unlinked",
+            "Agents cannot see these rules: {files} does not reference docs/dozer-rules.md.",
+            locale,
+            &[("files", &files.join(", "))],
+        ))
+        .size(font::caption())
+        .color(color::current().red)
+    ]
+    .spacing(8)
+    .width(Length::Fill);
+    if !ws.references_open {
+        return col
+            .push(action(
+                t("memory.rule.restore_refs", "Restore references…", locale),
+                RuleMessage::ReferencesShow,
+            ))
+            .into();
+    }
+    for change in &ws.reference_changes {
+        let key = if change.create {
+            ("memory.rule.file_create", "Create {path}")
+        } else {
+            ("memory.rule.file_update", "Update {path}")
+        };
+        col = col
+            .push(heading(t_args(
+                key.0,
+                key.1,
+                locale,
+                &[("path", &change.path)],
+            )))
+            .push(note(super::written_text(change)));
+    }
+    let buttons = if ws.references_pending {
+        row![note(t("memory.rule.writing", "Writing…", locale))]
+    } else {
+        row![
+            action(
+                t("memory.rule.write_refs", "Write references", locale),
+                RuleMessage::ReferencesWrite,
+            ),
+            action(
+                t("memory.cancel", "Cancel", locale),
+                RuleMessage::ReferencesHide,
+            ),
+        ]
+        .spacing(8)
+    };
+    col.push(buttons.wrap()).into()
 }
 
 fn rule_row<'a>(rule: &'a ProjectRule, locale: &str) -> El<'a> {

@@ -4,13 +4,14 @@
 //! 顺序固定为:核对一切拒绝条件 → 写文件 → 改库。改库失败时文件已经改了,下次
 //! 列表会显示不一致;反过来(库改了而文件没改)哈希仍然相符,就看不出来了。
 
-use std::collections::HashSet;
 use crate::memory::{MemoryStore, RuleLink};
 use crate::project_rules::{self, RULES_PATH, Section};
 use crate::projects::ProjectStore;
 use dozer_core::protocol::{
-    MemoryDetail, MemoryInfo, ReviewState, MemoryWrite, ProjectRule, ReviewAction, RuleDrift, RuleFileChange, RuleResolution,
+    MemoryDetail, MemoryInfo, MemoryWrite, ProjectRule, ReviewAction, ReviewState, RuleDrift,
+    RuleFileChange, RuleResolution,
 };
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 

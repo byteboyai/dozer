@@ -76,6 +76,7 @@ struct MemoryState {
     /// `None` = 服务不支持项目规则。
     rules: Option<Result<Vec<ProjectRule>, ServiceError>>,
     preview: Result<Vec<RuleFileChange>, ServiceError>,
+    references: Result<Vec<RuleFileChange>, ServiceError>,
     rule_error: Option<ServiceError>,
     /// `get_memory` 返回的条目;`None` = 固定的那份。
     detail: Option<MemoryDetail>,
@@ -120,6 +121,7 @@ impl FakeMemory {
                 written_state: Default::default(),
                 rules: None,
                 preview: Ok(vec![]),
+                references: Ok(vec![]),
                 rule_error: None,
                 detail: None,
                 calls: vec![],
@@ -153,6 +155,9 @@ impl FakeMemory {
     }
     pub(crate) fn set_rules(&self, rules: Result<Vec<ProjectRule>, ServiceError>) {
         self.state.lock().unwrap().rules = Some(rules);
+    }
+    pub(crate) fn set_references(&self, references: Result<Vec<RuleFileChange>, ServiceError>) {
+        self.state.lock().unwrap().references = references;
     }
     pub(crate) fn set_preview(&self, preview: Result<Vec<RuleFileChange>, ServiceError>) {
         self.state.lock().unwrap().preview = preview;
@@ -274,6 +279,34 @@ impl MemoryService for FakeMemory {
         let mut s = self.state.lock().unwrap();
         s.calls.push(format!("list_project_rules({project_id})"));
         let r = s.rules.clone().expect("不支持规则时不该来读");
+        Box::pin(async move { r })
+    }
+    fn preview_rule_references(
+        &self,
+        project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<RuleFileChange>, ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls
+            .push(format!("preview_rule_references({project_id})"));
+        let r = s.references.clone();
+        Box::pin(async move { r })
+    }
+    fn restore_rule_references(
+        &self,
+        project_id: i64,
+        expected: Vec<RuleFileChange>,
+    ) -> BoxFuture<'_, Result<(), ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        let paths: Vec<_> = expected.iter().map(|c| c.path.as_str()).collect();
+        s.calls
+            .push(format!("restore_rule_references({project_id},{paths:?})"));
+        let r = match &s.rule_error {
+            Some(e) => Err(e.clone()),
+            None => {
+                s.references = Ok(vec![]);
+                Ok(())
+            }
+        };
         Box::pin(async move { r })
     }
     fn preview_rule_promotion(
