@@ -6,7 +6,7 @@
 //! `docs/superpowers/specs/2026-09-01-dozer-todo-sqlite-migration-design.md`)。
 
 use anyhow::{Context, Result};
-use dozer_core::protocol::{TodoInfo, TodoStoredStatus};
+use dozer_core::protocol::{TodoInfo, TodoStoredStatus, TodoWorkState};
 use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, params};
 use std::path::Path;
@@ -31,7 +31,7 @@ fn id_not_found(id: i64) -> anyhow::Error {
 /// 闭包与之一一对应。
 const TODO_COLUMNS: &str = "id, project_id, text, done, paused, rank, created_ms, \
     completed_at_ms, plan_date, dispatch_session_id, dispatch_at_ms, category_id, \
-    assigned_agent, created_by, updated_by";
+    assigned_agent, created_by, updated_by, work_state";
 
 /// 只覆盖有 headless 适配器的四种(与 `dozerd::headless_agent::bare_program_name`
 /// 覆盖面一致)——`assigned_agent` 列不会存其余三种。未识别字符串(理论上
@@ -68,6 +68,9 @@ fn row_to_todo(row: &rusqlite::Row) -> rusqlite::Result<TodoInfo> {
             .and_then(|s| agent_from_label(&s)),
         created_by: row.get(13)?,
         updated_by: row.get(14)?,
+        work_state: row
+            .get::<_, Option<String>>(15)?
+            .and_then(|s| TodoWorkState::from_wire(&s)),
     })
 }
 
@@ -93,7 +96,8 @@ impl TodoStore {
                 category_id INTEGER,
                 assigned_agent TEXT,
                 created_by TEXT,
-                updated_by TEXT
+                updated_by TEXT,
+                work_state TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_todos_project_order
                 ON todos(project_id, done, paused, rank);
@@ -129,7 +133,7 @@ impl TodoStore {
             conn.execute("ALTER TABLE todos ADD COLUMN assigned_agent TEXT", [])
                 .context("迁移 assigned_agent 列")?;
         }
-        for column in ["created_by", "updated_by"] {
+        for column in ["created_by", "updated_by", "work_state"] {
             let exists: bool = conn
                 .prepare("SELECT 1 FROM pragma_table_info('todos') WHERE name = ?1")?
                 .exists([column])?;
@@ -215,6 +219,7 @@ impl TodoStore {
         let sql = format!(
             "UPDATE todos SET done = ?1,
                 completed_at_ms = ?2,
+                work_state = NULL,
                 paused = CASE WHEN ?1 = 1 THEN 0 ELSE paused END,
                 updated_by = ?4
              WHERE id = ?3 RETURNING {TODO_COLUMNS}"
@@ -227,14 +232,13 @@ impl TodoStore {
     }
 
     /// 把任务设为某个已存储逻辑状态(`TodoStoredStatus`),一次 UPDATE 原子落定
-    /// (覆盖 `done`/`paused`/派发记录三者的组合,避免"先改 done 再改 paused"
-    /// 两步各自落盘被打断的脏状态)。语义:
-    /// - `Todo`:完成撤销、搁置撤销、派发摘掉(拿回即脱离会话);若由已完成降级,
-    ///   顺手清 `completed_at_ms`。
-    /// - `Suspended`:完成撤销、置搁置、摘派发(同「拿回」,搁置即不推进);若由
-    ///   已完成降级,顺手清 `completed_at_ms`。
-    /// - `Done`:置完成、搁置撤销、写 `completed_at_ms`(等价勾选)。
-    ///   只下已存储字段;`进行中`(存活派发)派生状态不在本函数管辖。
+    /// (覆盖 `done`/`paused`/`work_state`/派发记录的组合,避免分两步落盘被打断
+    /// 的脏状态)。语义:
+    /// - `Todo`:撤销完成与搁置、清进行状态、摘派发(拿回即脱离会话)。
+    /// - `Suspended`:撤销完成、置搁置、清进行状态、摘派发。
+    /// - `InProgress` / `Review`:撤销完成与搁置、写进行状态,派发记录保留。
+    ///   只有用户能把**已完成**的任务改回这两种状态。
+    /// - `Done`:置完成、撤销搁置、清进行状态、写 `completed_at_ms`。
     pub fn set_status(
         &self,
         id: i64,
@@ -243,29 +247,51 @@ impl TodoStore {
     ) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
         let now = now_ms() as i64;
-        let (done, paused, unset_dispatch, completed): (i64, i64, bool, Option<i64>) = match status
-        {
-            TodoStoredStatus::Done => (1, 0, false, Some(now)),
-            TodoStoredStatus::Suspended => (0, 1, true, None),
-            TodoStoredStatus::Todo => (0, 0, true, None),
+        let (done, paused, unset_dispatch, completed, work) = match status {
+            TodoStoredStatus::Done => (1, 0, false, Some(now), None),
+            TodoStoredStatus::Suspended => (0, 1, true, None, None),
+            TodoStoredStatus::Todo => (0, 0, true, None, None),
+            TodoStoredStatus::InProgress => (0, 0, false, None, Some(TodoWorkState::InProgress)),
+            TodoStoredStatus::Review => (0, 0, false, None, Some(TodoWorkState::Review)),
         };
+        let keep_done = work.is_some() && actor != Some("user");
         let sql = format!(
             "UPDATE todos SET done = ?1, paused = ?2,
                 dispatch_session_id = CASE WHEN ?3 THEN NULL ELSE dispatch_session_id END,
                 dispatch_at_ms = CASE WHEN ?3 THEN NULL ELSE dispatch_at_ms END,
                 completed_at_ms = ?4,
-                updated_by = ?6
-             WHERE id = ?5 RETURNING {TODO_COLUMNS}"
+                updated_by = ?6,
+                work_state = ?7
+             WHERE id = ?5 AND (?8 = 0 OR done = 0) RETURNING {TODO_COLUMNS}"
         );
         conn.query_row(
             &sql,
-            params![done, paused, unset_dispatch, completed, id, actor],
+            params![
+                done,
+                paused,
+                unset_dispatch,
+                completed,
+                id,
+                actor,
+                work.map(TodoWorkState::as_str),
+                keep_done
+            ],
             row_to_todo,
         )
         .map_err(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows if keep_done => {
+                anyhow::anyhow!("任务不存在或已经完成,不能改状态: id={id}")
+            }
             rusqlite::Error::QueryReturnedNoRows => id_not_found(id),
             e => e.into(),
         })
+    }
+
+    /// 重新交给 agent 处理时清掉进行状态(否则界面还停在"待验收")。
+    pub fn clear_work_state(&self, id: i64) -> Result<()> {
+        let conn = self.conn.lock_recover("todo.db");
+        conn.execute("UPDATE todos SET work_state = NULL WHERE id = ?1", [id])?;
+        Ok(())
     }
 
     pub fn edit_text(&self, id: i64, text: &str, actor: Option<&str>) -> Result<TodoInfo> {
@@ -354,7 +380,7 @@ impl TodoStore {
         let conn = self.conn.lock_recover("todo.db");
         let now = now_ms() as i64;
         let sql = format!(
-            "UPDATE todos SET dispatch_session_id = ?1, dispatch_at_ms = ?2
+            "UPDATE todos SET dispatch_session_id = ?1, dispatch_at_ms = ?2, work_state = NULL
              WHERE id = ?3 RETURNING {TODO_COLUMNS}"
         );
         conn.query_row(&sql, params![session_id, now, id], row_to_todo)
@@ -370,6 +396,7 @@ impl TodoStore {
         let sql = format!(
             "SELECT {TODO_COLUMNS} FROM todos
              WHERE category_id = ?1 AND done = 0 AND assigned_agent IS NOT NULL
+               AND work_state IS NULL
              ORDER BY rank ASC"
         );
         let mut stmt = conn.prepare(&sql)?;
@@ -912,5 +939,39 @@ mod tests {
         assert_eq!(listed[0].text, "旧任务");
         assert_eq!(listed[0].created_by, None);
         assert_eq!(listed[0].updated_by, None);
+    }
+
+    #[test]
+    fn work_state_survives_and_agents_cannot_reopen_done_tasks() {
+        let (_dir, store) = store();
+        let t = store.add(1, "任务", Some("claude")).unwrap();
+        assert!(t.paused, "agent 记的是建议");
+        let t = store
+            .set_status(t.id, TodoStoredStatus::InProgress, Some("claude"))
+            .unwrap();
+        assert_eq!(t.work_state, Some(TodoWorkState::InProgress));
+        assert!(!t.paused && !t.done);
+        let t = store
+            .set_status(t.id, TodoStoredStatus::Review, Some("claude"))
+            .unwrap();
+        assert_eq!(t.work_state, Some(TodoWorkState::Review));
+        // 重新派发 = 再做一轮。
+        let t = store.set_dispatch_session(t.id, "s1").unwrap();
+        assert_eq!(t.work_state, None);
+        let t = store.toggle(t.id, true, Some("user")).unwrap();
+        assert!(
+            store
+                .set_status(t.id, TodoStoredStatus::Review, Some("claude"))
+                .is_err()
+        );
+        assert!(store.get(t.id).unwrap().done);
+        let t = store
+            .set_status(t.id, TodoStoredStatus::Review, Some("user"))
+            .unwrap();
+        assert!(!t.done);
+        let t = store
+            .set_status(t.id, TodoStoredStatus::Todo, Some("user"))
+            .unwrap();
+        assert_eq!(t.work_state, None);
     }
 }

@@ -15,8 +15,8 @@ pub use dozer_model::{
     RuleFileChange, RuleResolution, RuntimeCapabilities, SessionInfo, SessionSummaryPayload,
     StreamMode, SummaryBatchInfo, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus,
     SummaryProviderInfo, SummaryStatus, SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus,
-    TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, ToolCallInfo, TurnRecord,
-    UsagePayload,
+    TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, TodoWorkState, ToolCallInfo,
+    TurnRecord, UsagePayload,
 };
 
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
@@ -2498,6 +2498,7 @@ mod tests {
             assigned_agent: None,
             created_by: None,
             updated_by: None,
+            work_state: None,
         };
         let reply = Reply::Todo { todo: todo.clone() };
         let line = encode_line(&reply);
@@ -2818,6 +2819,7 @@ mod tests {
             assigned_agent: Some(AgentKind::Claude),
             created_by: None,
             updated_by: None,
+            work_state: None,
         };
         let reply = Reply::TodoDetail {
             info: todo,

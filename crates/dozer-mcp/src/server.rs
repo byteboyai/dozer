@@ -7,7 +7,8 @@ use crate::features::McpFeatures;
 use dozer_client::Client;
 use dozer_core::protocol::{
     CapabilityConcurrency, CapabilityErrorClass, CapabilityRequest, CapabilityStatus,
-    PreviewCommand, PreviewCommandAction, PreviewCommandTarget, PreviewContext,
+    PreviewCommand, PreviewCommandAction, PreviewCommandTarget, PreviewContext, TodoStoredStatus,
+    TodoWorkState,
 };
 use rmcp::handler::server::ServerHandler;
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -46,8 +47,8 @@ pub use dozer_panel_files::capabilities::{
 };
 pub use dozer_panel_project::capabilities::{GetMemoryParams, WriteMemoryParams};
 pub use dozer_panel_todo::capabilities::{
-    AddTodoCategoryParams, AddTodoParams, EditTodoTextParams, SetTodoCategoryParams,
-    ToggleTodoParams,
+    AddTodoCategoryParams, AddTodoParams, AgentTodoStatus, EditTodoTextParams,
+    SetTodoCategoryParams, SetTodoStatusParams, ToggleTodoParams,
 };
 
 const SUMMARY_TITLE_MAX_CHARS: usize = 200;
@@ -79,7 +80,19 @@ fn todo_json(todo: &dozer_core::protocol::TodoInfo) -> serde_json::Value {
         "category_id": todo.category_id,
         "created_by": todo.created_by,
         "updated_by": todo.updated_by,
+        "state": todo_state(todo),
+        "plan_date": todo.plan_date,
     })
+}
+
+/// 给 agent 看的状态名。派发会话是否存活只有界面知道,这里只看保存下来的值。
+fn todo_state(todo: &dozer_core::protocol::TodoInfo) -> &'static str {
+    match todo.work_state {
+        _ if todo.done => "done",
+        _ if todo.paused => "suggested",
+        Some(state) => state.as_str(),
+        None => "pending",
+    }
 }
 
 /// `list_todos` 默认与上限条数。
@@ -94,12 +107,21 @@ fn select_todos<'a>(
     params: &dozer_panel_todo::capabilities::ListTodosParams,
 ) -> (Vec<&'a dozer_core::protocol::TodoInfo>, usize) {
     use dozer_panel_todo::capabilities::TodoStatusFilter as F;
-    let status = params.status.unwrap_or_default();
+    // 点名要某几条时,连已完成的一起给,免得看起来像"不存在"。
+    let status = params.status.unwrap_or(if params.ids.is_some() {
+        F::All
+    } else {
+        F::Open
+    });
     let mut matched: Vec<_> = todos
         .iter()
         .filter(|t| match status {
             F::Open => !t.done,
-            F::Pending => !t.done && !t.paused,
+            F::Pending => !t.done && !t.paused && t.work_state.is_none(),
+            F::InProgress => {
+                !t.done && !t.paused && t.work_state == Some(TodoWorkState::InProgress)
+            }
+            F::Review => !t.done && !t.paused && t.work_state == Some(TodoWorkState::Review),
             F::Suggested => !t.done && t.paused,
             F::Done => t.done,
             F::All => true,
@@ -110,6 +132,13 @@ fn select_todos<'a>(
                 .as_deref()
                 .is_none_or(|who| t.created_by.as_deref() == Some(who))
         })
+        .filter(|t| {
+            params
+                .plan_date
+                .as_deref()
+                .is_none_or(|day| t.plan_date.as_deref() == Some(day))
+        })
+        .filter(|t| params.ids.as_ref().is_none_or(|ids| ids.contains(&t.id)))
         .collect();
     if status == F::Done {
         matched.sort_by_key(|t| std::cmp::Reverse(t.completed_at_ms));
@@ -132,7 +161,7 @@ fn category_json(category: &dozer_core::protocol::CategoryInfo) -> serde_json::V
 }
 
 impl DozerMcpServer {
-    /// 全部能力路由(声明驱动,P6):五个面板库的 44 个工具 + `git_log` 的 3 个。
+    /// 全部能力路由(声明驱动,P6):五个面板库的 45 个工具 + `git_log` 的 3 个。
     ///
     /// `with_profile` 在这份完整清单上按开关/profile 裁剪。
     pub fn tool_router() -> ToolRouter<Self> {
@@ -171,6 +200,11 @@ impl DozerMcpServer {
                 todo::SET_TODO_CATEGORY,
                 set_todo_category,
                 todo::SetTodoCategoryParams
+            ));
+            router.add_route(route!(
+                todo::SET_TODO_STATUS,
+                set_todo_status,
+                todo::SetTodoStatusParams
             ));
         }
         {
@@ -2163,6 +2197,27 @@ impl DozerMcpServer {
         Ok(CallToolResult::structured(todo_json(&todo)))
     }
 
+    pub async fn set_todo_status(
+        &self,
+        Parameters(SetTodoStatusParams { id, status }): Parameters<SetTodoStatusParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.require_own_todo(id).await?;
+        let (_, actor) = self
+            .resolve_project_and_actor()
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        let status = match status {
+            AgentTodoStatus::InProgress => TodoStoredStatus::InProgress,
+            AgentTodoStatus::Review => TodoStoredStatus::Review,
+        };
+        let todo = self
+            .client
+            .set_todo_status_as(id, status, &actor)
+            .await
+            .map_err(|e| McpError::invalid_params(format!("{e}"), None))?;
+        Ok(CallToolResult::structured(todo_json(&todo)))
+    }
+
     pub async fn toggle_todo(
         &self,
         Parameters(ToggleTodoParams { id, done }): Parameters<ToggleTodoParams>,
@@ -3040,6 +3095,7 @@ mod tests {
             assigned_agent: None,
             created_by: by.map(str::to_string),
             updated_by: None,
+            work_state: None,
         }
     }
 
@@ -3084,6 +3140,37 @@ mod tests {
             ids(&with(TodoStatusFilter::All), &todos).0,
             vec![1, 2, 3, 4]
         );
+    }
+
+    #[test]
+    fn list_todos_filters_by_work_state_plan_date_and_ids() {
+        use dozer_core::protocol::TodoWorkState;
+        let mut todos = vec![
+            todo(1, false, false, None, None),
+            todo(2, false, false, None, None),
+            todo(3, false, false, None, None),
+            todo(4, true, false, None, Some(1)),
+        ];
+        todos[1].work_state = Some(TodoWorkState::InProgress);
+        todos[2].work_state = Some(TodoWorkState::Review);
+        todos[2].plan_date = Some("12-23".into());
+        let with = |status| ListTodosParams {
+            status: Some(status),
+            ..ListTodosParams::default()
+        };
+        assert_eq!(ids(&with(TodoStatusFilter::Pending), &todos).0, [1]);
+        assert_eq!(ids(&with(TodoStatusFilter::InProgress), &todos).0, [2]);
+        assert_eq!(ids(&with(TodoStatusFilter::Review), &todos).0, [3]);
+        let by_day = ListTodosParams {
+            plan_date: Some("12-23".into()),
+            ..ListTodosParams::default()
+        };
+        assert_eq!(ids(&by_day, &todos).0, [3]);
+        let by_ids = ListTodosParams {
+            ids: Some(vec![4, 2]),
+            ..ListTodosParams::default()
+        };
+        assert_eq!(ids(&by_ids, &todos).0, [2, 4]);
     }
 
     #[test]

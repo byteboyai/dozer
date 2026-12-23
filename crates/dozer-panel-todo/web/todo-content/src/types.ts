@@ -1,4 +1,4 @@
-export type TodoState = 'pending' | 'in_progress' | 'suspended' | 'done';
+export type TodoState = 'pending' | 'in_progress' | 'suspended' | 'review' | 'done';
 export type SegmentKey = 'active' | 'paused' | 'done';
 export type StatusFilter = 'all' | TodoState;
 
@@ -52,7 +52,7 @@ export interface ViewPayload {
   view: 'list' | 'board';
 }
 
-export type SetStatusTarget = 'pending' | 'suspended' | 'done';
+export type SetStatusTarget = TodoState;
 
 export type OutEvent =
   | { kind: 'ready' }

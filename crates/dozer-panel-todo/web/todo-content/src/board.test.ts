@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boardColumns, canDropInto, dropTarget } from './board.ts';
+import { boardColumns, dropTarget } from './board.ts';
 import { card } from './fixtures.ts';
 
 test('boardColumns groups by state and keeps order', () => {
@@ -16,20 +16,16 @@ test('boardColumns groups by state and keeps order', () => {
   assert.deepEqual(c.suspended, []);
 });
 
-test('in progress column rejects drops', () => {
-  assert.equal(canDropInto('in_progress'), false);
-  assert.equal(canDropInto('done'), true);
-});
-
 test('dropTarget', () => {
   assert.equal(dropTarget('pending', 'done'), 'done');
   assert.equal(dropTarget('in_progress', 'suspended'), 'suspended');
   assert.equal(dropTarget('pending', 'pending'), null);
-  assert.equal(dropTarget('pending', 'in_progress'), null);
+  assert.equal(dropTarget('pending', 'in_progress'), 'in_progress');
+  assert.equal(dropTarget('in_progress', 'review'), 'review');
   assert.equal(dropTarget('pending', null), null);
 });
 
 test('board column order puts suspended left of pending', async () => {
   const { BOARD_STATES } = await import('./board.ts');
-  assert.deepEqual(BOARD_STATES, ['suspended', 'pending', 'in_progress', 'done']);
+  assert.deepEqual(BOARD_STATES, ['suspended', 'pending', 'in_progress', 'review', 'done']);
 });

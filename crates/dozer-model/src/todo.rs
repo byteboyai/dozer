@@ -14,7 +14,36 @@ use serde::{Deserialize, Serialize};
 pub enum TodoStoredStatus {
     Todo,
     Suspended,
+    /// 进行中(保存下来的,会话结束 / 重启后仍在)。
+    InProgress,
+    /// 待验收:做完了,等人看过后勾选完成。
+    Review,
     Done,
+}
+
+/// `todos.work_state`:进行到哪了。只对未完成、未搁置的任务有意义。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoWorkState {
+    InProgress,
+    Review,
+}
+
+impl TodoWorkState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::InProgress => "in_progress",
+            Self::Review => "review",
+        }
+    }
+
+    pub fn from_wire(value: &str) -> Option<Self> {
+        match value {
+            "in_progress" => Some(Self::InProgress),
+            "review" => Some(Self::Review),
+            _ => None,
+        }
+    }
 }
 
 /// 一条任务(`dozerd` 的 `todos` 表一行)。`id` 是稳定身份,取代 v1 时
@@ -55,6 +84,9 @@ pub struct TodoInfo {
     /// 最后改动文字或状态的人,取值同上;排序/计划日期/分类/指派不更新它。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_by: Option<String>,
+    /// 保存下来的进行状态;`None` = 没有。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_state: Option<TodoWorkState>,
 }
 
 /// 一次任务执行 attempt 的状态(独立于 `TodoInfo.done/paused`,后者是人工

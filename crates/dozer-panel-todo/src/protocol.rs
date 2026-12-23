@@ -31,6 +31,7 @@ pub enum StateKey {
     Pending,
     InProgress,
     Suspended,
+    Review,
     Done,
 }
 
@@ -40,6 +41,7 @@ impl From<TodoState> for StateKey {
             TodoState::Pending => StateKey::Pending,
             TodoState::InProgress => StateKey::InProgress,
             TodoState::Suspended => StateKey::Suspended,
+            TodoState::Review => StateKey::Review,
             TodoState::Done => StateKey::Done,
         }
     }
@@ -268,6 +270,8 @@ pub fn encode_todo_push(
 pub enum SetStatusTarget {
     Pending,
     Suspended,
+    InProgress,
+    Review,
     Done,
 }
 
@@ -276,6 +280,8 @@ impl From<SetStatusTarget> for TodoState {
         match t {
             SetStatusTarget::Pending => TodoState::Pending,
             SetStatusTarget::Suspended => TodoState::Suspended,
+            SetStatusTarget::InProgress => TodoState::InProgress,
+            SetStatusTarget::Review => TodoState::Review,
             SetStatusTarget::Done => TodoState::Done,
         }
     }
@@ -562,6 +568,7 @@ mod tests {
             assigned_agent: None,
             created_by: None,
             updated_by: None,
+            work_state: None,
         }
     }
 

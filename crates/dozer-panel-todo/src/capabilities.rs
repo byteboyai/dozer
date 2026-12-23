@@ -14,8 +14,12 @@ pub enum TodoStatusFilter {
     /// 未完成:待办 + 建议(默认)。
     #[default]
     Open,
-    /// 只要待办(未完成且不是建议)。
+    /// 只要待办(未完成、不是建议、也没开始做)。
     Pending,
+    /// 只要进行中。
+    InProgress,
+    /// 只要待验收。
+    Review,
     /// 只要建议(agent 或外部渠道记下、用户还没接受的任务)。
     Suggested,
     /// 只要已完成,最近完成的在前。
@@ -27,7 +31,7 @@ pub enum TodoStatusFilter {
 /// `list_todos` 的参数。全部可省略;省略即「未完成的前 50 条」。
 #[derive(Debug, Default, serde::Deserialize, schemars::JsonSchema)]
 pub struct ListTodosParams {
-    /// 状态筛选,默认 `open`(待办 + 建议,不含已完成)。
+    /// 状态筛选,默认 `open`(所有未完成);给了 `ids` 时默认 `all`。
     #[serde(default)]
     pub status: Option<TodoStatusFilter>,
     /// 只要某个创建者的任务:`user`、agent 名(如 `claude`)或 `external`。
@@ -36,6 +40,29 @@ pub struct ListTodosParams {
     /// 最多返回几条,默认 50,上限 200。返回里的 `total` 是符合条件的总数。
     #[serde(default)]
     pub limit: Option<u32>,
+    /// 只要计划日期为这一天的任务,格式 `MM-DD`。
+    #[serde(default)]
+    pub plan_date: Option<String>,
+    /// 只要这些 id 的任务。
+    #[serde(default)]
+    pub ids: Option<Vec<i64>>,
+}
+
+/// `set_todo_status` 能设的状态(完成由用户勾选,不在其中)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentTodoStatus {
+    /// 进行中:开始做之前设。
+    InProgress,
+    /// 待验收:做完后设,等用户验收。
+    Review,
+}
+
+/// `set_todo_status` 的参数。
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct SetTodoStatusParams {
+    pub id: i64,
+    pub status: AgentTodoStatus,
 }
 
 /// `add_todo` 的参数。
@@ -115,10 +142,14 @@ fn set_category_schema() -> serde_json::Value {
     dozer_capability::schema_of::<SetTodoCategoryParams>()
 }
 
+fn set_status_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SetTodoStatusParams>()
+}
+
 /// 列出当前项目的任务列表。
 pub const LIST_TODOS: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("list_todos", CapabilityPolicy::ReadOnly),
-    description: "列出当前项目的任务(id/文字/是否完成/是否建议/所在分类/创建者)。默认只返回未完成的前 50 条(待办 + 建议),不含已完成;可用 status(open/pending/suggested/done/all)、created_by、limit 筛选。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
+    description: "列出当前项目的任务(id/文字/状态 state/计划日期/是否完成/是否建议/所在分类/创建者),顺序同面板列表。默认只返回未完成的前 50 条,不含已完成;可用 status(open/pending/suggested/in_progress/review/done/all)、plan_date(MM-DD)、ids、created_by、limit 筛选。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
     params_schema: list_schema,
 };
 
@@ -164,6 +195,13 @@ pub const SET_TODO_CATEGORY: CapabilityToolSpec = CapabilityToolSpec {
     params_schema: set_category_schema,
 };
 
+/// 设为进行中 / 待验收。
+pub const SET_TODO_STATUS: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("set_todo_status", CapabilityPolicy::Write),
+    description: "把一条任务设为进行中(in_progress,开始做之前)或待验收(review,做完后)。状态会一直保留到用户改动;完成只能由用户勾选,已完成的任务不能改。",
+    params_schema: set_status_schema,
+};
+
 /// 本面板全部声明(顺序即 `McpFeatures::todos` 组的工具顺序)。
 pub const SPECS: &[&CapabilityToolSpec] = &[
     &LIST_TODOS,
@@ -173,6 +211,7 @@ pub const SPECS: &[&CapabilityToolSpec] = &[
     &LIST_TODO_CATEGORIES,
     &ADD_TODO_CATEGORY,
     &SET_TODO_CATEGORY,
+    &SET_TODO_STATUS,
 ];
 
 #[cfg(test)]
@@ -192,6 +231,7 @@ mod tests {
                 "list_todo_categories",
                 "add_todo_category",
                 "set_todo_category",
+                "set_todo_status",
             ]
         );
         for spec in SPECS {

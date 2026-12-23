@@ -180,7 +180,6 @@ body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -
 .board-col { flex: 1 0 230px; min-width: 230px; display: flex; flex-direction: column; min-height: 0;
   border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
 .board-col.is-over { border-color: var(--gold); background: var(--card); }
-.board-col.is-blocked { border-color: #c0504d; cursor: not-allowed; }
 .board-col-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; font-size: 12px; font-weight: 600; }
 .board-col-count { color: var(--dim); font-weight: 400; }
 .board-col-body { flex: 1; overflow-y: auto; padding: 0 8px; min-height: 0; }

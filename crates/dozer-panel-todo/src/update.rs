@@ -129,6 +129,7 @@ pub fn insert_optimistic_todo(ws_state: &mut WorkspaceState, project_id: i64, te
             assigned_agent: None,
             created_by: None,
             updated_by: None,
+            work_state: None,
         },
     );
     ws_state.start_flash(0);
@@ -535,7 +536,8 @@ pub fn update(
                 TodoState::Pending => dozer_model::TodoStoredStatus::Todo,
                 TodoState::Done => dozer_model::TodoStoredStatus::Done,
                 TodoState::Suspended => dozer_model::TodoStoredStatus::Suspended,
-                TodoState::InProgress => return,
+                TodoState::InProgress => dozer_model::TodoStoredStatus::InProgress,
+                TodoState::Review => dozer_model::TodoStoredStatus::Review,
             };
             let service = service.clone();
             let id = item.id;

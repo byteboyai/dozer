@@ -51,6 +51,7 @@ fn each_feature_group_removes_exactly_its_tools() {
                 "list_todo_categories",
                 "add_todo_category",
                 "set_todo_category",
+                "set_todo_status",
             ],
         ),
         (

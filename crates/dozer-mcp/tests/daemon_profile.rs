@@ -123,6 +123,7 @@ fn daemon_respects_the_feature_switches() {
         "list_todo_categories",
         "add_todo_category",
         "set_todo_category",
+        "set_todo_status",
     ] {
         assert!(
             !names.contains(&todo.to_string()),

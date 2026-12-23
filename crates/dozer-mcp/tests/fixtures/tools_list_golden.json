@@ -2294,7 +2294,7 @@
   },
   {
     "name": "list_todos",
-    "description": "列出当前项目的任务(id/文字/是否完成/是否建议/所在分类/创建者)。默认只返回未完成的前 50 条(待办 + 建议),不含已完成;可用 status(open/pending/suggested/done/all)、created_by、limit 筛选。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
+    "description": "列出当前项目的任务(id/文字/状态 state/计划日期/是否完成/是否建议/所在分类/创建者),顺序同面板列表。默认只返回未完成的前 50 条,不含已完成;可用 status(open/pending/suggested/in_progress/review/done/all)、plan_date(MM-DD)、ids、created_by、limit 筛选。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
     "inputSchema": {
       "$defs": {
         "TodoStatusFilter": {
@@ -2307,7 +2307,17 @@
             },
             {
               "const": "pending",
-              "description": "只要待办(未完成且不是建议)。",
+              "description": "只要待办(未完成、不是建议、也没开始做)。",
+              "type": "string"
+            },
+            {
+              "const": "in_progress",
+              "description": "只要进行中。",
+              "type": "string"
+            },
+            {
+              "const": "review",
+              "description": "只要待验收。",
               "type": "string"
             },
             {
@@ -2338,6 +2348,18 @@
             "null"
           ]
         },
+        "ids": {
+          "default": null,
+          "description": "只要这些 id 的任务。",
+          "items": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "limit": {
           "default": null,
           "description": "最多返回几条,默认 50,上限 200。返回里的 `total` 是符合条件的总数。",
@@ -2345,6 +2367,14 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "plan_date": {
+          "default": null,
+          "description": "只要计划日期为这一天的任务,格式 `MM-DD`。",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -2357,7 +2387,7 @@
               "type": "null"
             }
           ],
-          "description": "状态筛选,默认 `open`(待办 + 建议,不含已完成)。"
+          "description": "状态筛选,默认 `open`(所有未完成);给了 `ids` 时默认 `all`。"
         }
       },
       "type": "object"
@@ -2451,6 +2481,44 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "name": "set_todo_status",
+    "description": "把一条任务设为进行中(in_progress,开始做之前)或待验收(review,做完后)。状态会一直保留到用户改动;完成只能由用户勾选,已完成的任务不能改。",
+    "inputSchema": {
+      "$defs": {
+        "AgentTodoStatus": {
+          "description": "`set_todo_status` 能设的状态(完成由用户勾选,不在其中)。",
+          "oneOf": [
+            {
+              "const": "in_progress",
+              "description": "进行中:开始做之前设。",
+              "type": "string"
+            },
+            {
+              "const": "review",
+              "description": "待验收:做完后设,等用户验收。",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "status": {
+          "$ref": "#/$defs/AgentTodoStatus"
+        }
+      },
+      "required": [
+        "id",
+        "status"
       ],
       "type": "object"
     }

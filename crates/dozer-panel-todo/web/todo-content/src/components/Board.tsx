@@ -1,8 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import type { TodoCard as Card, TodoState } from '../types.ts';
-import { BOARD_STATES, boardColumns, canDropInto } from '../board.ts';
+import { BOARD_STATES, boardColumns } from '../board.ts';
 import { STATUS_META, statusLabel } from '../statusMeta.ts';
-import { t } from '../i18n.ts';
 
 interface Props {
   items: Card[];
@@ -17,14 +16,12 @@ export function Board(p: Props) {
   return (
     <div class="board">
       {BOARD_STATES.map((s) => {
-        const blocked = p.dragId !== null && !canDropInto(s);
         const over = p.dragId !== null && p.overState === s;
         return (
           <div
             key={s}
-            class={`board-col${over ? (blocked ? ' is-blocked' : ' is-over') : ''}`}
+            class={`board-col${over ? ' is-over' : ''}`}
             data-state={s}
-            title={over && blocked ? t('board.drop_blocked', 'Cards cannot be dropped here') : undefined}
           >
             <div class="board-col-head" style={{ color: STATUS_META[s].color }}>
               <span>{statusLabel(s)}</span>

@@ -763,6 +763,7 @@ pub fn todo_detail_card<'a>(
         TodoState::Pending => ("status.pending", "Pending"),
         TodoState::InProgress => ("status.in_progress", "In progress"),
         TodoState::Suspended => ("status.suspended", "Suggested"),
+        TodoState::Review => ("status.review", "In review"),
         TodoState::Done => ("status.done", "Done"),
     };
     let category_name = item
@@ -1150,6 +1151,8 @@ fn detail_menu_overlay<'a>(
             for (state, key, fallback) in [
                 (TodoState::Pending, "status.pending", "Pending"),
                 (TodoState::Suspended, "status.suspended", "Suggested"),
+                (TodoState::InProgress, "status.in_progress", "In progress"),
+                (TodoState::Review, "status.review", "In review"),
                 (TodoState::Done, "status.done", "Done"),
             ] {
                 let color = if current == state {

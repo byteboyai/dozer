@@ -31,6 +31,8 @@ pub enum DetailMenu {
 pub enum TodoState {
     Pending,
     InProgress,
+    /// 待验收:agent 做完了,等用户看过后勾选完成。
+    Review,
     Done,
     /// 搁置(用户主动"拿回/暂停",服务端存储位 `paused`)。优先级在
     /// `Done` 之下、`InProgress` 之上:一个既完成又(残留)搁置的按完成算;
@@ -62,10 +64,12 @@ pub fn todo_display_state(item: &TodoInfo, target_alive: bool) -> TodoState {
     if item.paused {
         return TodoState::Suspended;
     }
-    if item.dispatch_session_id.is_some() && target_alive {
-        TodoState::InProgress
-    } else {
-        TodoState::Pending
+    match item.work_state {
+        // 保存下来的状态不看会话死活。
+        Some(dozer_model::TodoWorkState::Review) => TodoState::Review,
+        Some(dozer_model::TodoWorkState::InProgress) => TodoState::InProgress,
+        None if item.dispatch_session_id.is_some() && target_alive => TodoState::InProgress,
+        None => TodoState::Pending,
     }
 }
 

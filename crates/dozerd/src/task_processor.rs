@@ -110,6 +110,10 @@ pub fn start_task(
         .path_of(todo.project_id)
         .map_err(|e| AdmissionError::Other(anyhow::anyhow!(e.to_string())))?
         .ok_or_else(|| AdmissionError::Other(anyhow::anyhow!("找不到该任务所属的项目")))?;
+    // 重新交给 agent:撤掉上一轮留下的进行中 / 待验收。
+    todos
+        .clear_work_state(todo.id)
+        .map_err(|e| AdmissionError::Other(anyhow::anyhow!(e.to_string())))?;
     let session_id = match &todo.dispatch_session_id {
         Some(id) => id.clone(),
         None => {
