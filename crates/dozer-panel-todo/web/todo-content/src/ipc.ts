@@ -18,6 +18,11 @@ export function installCursorReporter(doc: Document = document): void {
   let sentAt = 0;
   // 拖拽期间由 App 经 `setDragCursor` 覆盖;非拖拽时回到指针命中元素的 CSS 光标。
   let forced = '';
+  // 最近一次指针位置/命中元素:按下选中等 DOM class 变化后没有 pointermove,
+  // 也要按当前位置重算一次光标(见下面 pointerdown/refresh)。
+  let lastX = 0;
+  let lastY = 0;
+  let lastTarget: Element | null = null;
   const report = (name: string) => {
     const now = Date.now();
     // 变化时立刻报;没变也每 150ms 补报一次,宿主那边可能已在指针移出又移回时
@@ -27,22 +32,53 @@ export function installCursorReporter(doc: Document = document): void {
     sentAt = now;
     window.ipc?.postMessage(`{"kind":"cursor","value":"${name}"}`);
   };
+  const cursorOf = (el: Element | null): string => {
+    if (!el || !el.closest) return 'default';
+    // 按钮(含里面的文字/图标)一律手型,不依赖命中的是哪个子节点。
+    const clickable = el.closest('button, [role="button"], a[href], .menu-item, .calendar-cell');
+    if (clickable && !(clickable as HTMLButtonElement).disabled) return 'pointer';
+    const css = getComputedStyle(el).cursor;
+    // `auto` 在输入框上浏览器会显示 I 形,这里要显式报 text。
+    return css === 'auto' && el.closest('input, textarea') ? 'text' : css;
+  };
+  const targetAtPointer = (): Element | null => {
+    if (lastX !== 0 || lastY !== 0) {
+      const hit = doc.elementFromPoint(lastX, lastY);
+      if (hit) return hit;
+    }
+    return lastTarget;
+  };
+  const reportAtPointer = () => {
+    if (forced) return report(forced);
+    report(cursorOf(targetAtPointer()));
+  };
   doc.addEventListener(
     'pointermove',
     (e) => {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      lastTarget = e.target as Element | null;
       if (forced) return report(forced);
-      const el = e.target as Element | null;
-      if (!el || !el.closest) return report('default');
-      // 按钮(含里面的文字/图标)一律手型,不依赖命中的是哪个子节点。
-      const clickable = el.closest('button, [role="button"], a[href], .menu-item, .calendar-cell');
-      if (clickable && !(clickable as HTMLButtonElement).disabled) return report('pointer');
-      const css = getComputedStyle(el).cursor;
-      // `auto` 在输入框上浏览器会显示 I 形,这里要显式报 text。
-      report(css === 'auto' && el.closest('input, textarea') ? 'text' : css);
+      report(cursorOf(lastTarget));
+    },
+    true,
+  );
+  // 按下卡片会立刻切到选中态(金色边框):等 Preact 重渲染把 class 落上后
+  // 按当前指针位置重算光标,不等下一次 pointermove 才变成移动十字。
+  doc.addEventListener(
+    'pointerdown',
+    (e) => {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      lastTarget = e.target as Element | null;
+      window.setTimeout(reportAtPointer, 0);
     },
     true,
   );
   const leave = () => {
+    lastX = 0;
+    lastY = 0;
+    lastTarget = null;
     last = '';
     report('default');
   };
@@ -53,7 +89,8 @@ export function installCursorReporter(doc: Document = document): void {
   window.setDragCursor = (name: string) => {
     forced = name;
     last = '';
-    report(name || 'default');
+    if (name) report(name);
+    else reportAtPointer();
   };
 }
 

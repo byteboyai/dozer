@@ -77,6 +77,9 @@ button:disabled, button:disabled * { cursor: default !important; }
 .todo-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
   margin-bottom: 8px; box-shadow: var(--shadow); user-select: none; }
 .todo-card.is-selected { border-color: var(--gold); }
+/* 选中的可拖动卡片:指针悬停即显示移动十字(按下选中即生效,不等拖动);
+   卡片内按钮仍是手型、编辑框仍是 I 形(各自规则覆盖/cursor 上报按元素判定)。 */
+.todo-card.is-selected.is-draggable { cursor: move; }
 /* 拖拽进行中整页禁止选中文字(否则划过的其他卡片会被高亮);
    指针走宿主 IPC 上报 `move`(十字箭头),见 ipc.ts / window_events.rs。 */
 body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -webkit-user-select: none !important; cursor: move !important; }
@@ -91,7 +94,8 @@ body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -
 .card-text { flex: 1; min-width: 0; color: var(--body); white-space: pre-wrap; word-break: break-word; user-select: text; }
 .is-done .card-text { color: var(--dim); text-decoration: line-through; }
 .edit-area { flex: 1; min-width: 0; resize: none; padding: 6px 8px; font: inherit; color: var(--cream); background: transparent;
-  border: 1px solid var(--border); border-radius: 4px; outline: 0; field-sizing: content; min-height: 2.4em; }
+  border: 1px solid var(--border); border-radius: 4px; outline: 0; field-sizing: content; min-height: 2.4em;
+  cursor: text; }
 .card-bottom { display: flex; align-items: center; gap: 0; }
 .card-bottom .chip { padding: 4px 8px; }
 /* 分类 / 状态 / 详情三个按钮:无边框无底色,悬停只提亮 */
