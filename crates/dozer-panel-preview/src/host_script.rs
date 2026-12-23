@@ -35,6 +35,15 @@ pub fn cursor_report_script() -> &'static str {
     "(function(){var last='',sent=0;function report(name){var now=Date.now();if(name===last&&now-sent<150)return;last=name;sent=now;try{window.ipc&&window.ipc.postMessage('{\"kind\":\"cursor\",\"value\":\"'+name+'\"}')}catch(_){}}function overScrollbar(el,e){for(var n=el;n&&n.nodeType===1;n=n.parentElement){var cs=getComputedStyle(n);var oy=cs.overflowY,ox=cs.overflowX;var vs=(oy==='auto'||oy==='scroll')&&n.scrollHeight>n.clientHeight;var hs=(ox==='auto'||ox==='scroll')&&n.scrollWidth>n.clientWidth;if(!vs&&!hs)continue;var r=n.getBoundingClientRect();if(vs&&e.clientX-r.left>=n.clientWidth)return true;if(hs&&e.clientY-r.top>=n.clientHeight)return true;}return false;}function cursorAt(e){var el=e.target;if(!el||!el.closest)return 'default';if(overScrollbar(el,e))return 'default';if(el.closest('button,a[href],[role=\"button\"],[role=\"link\"],summary,select,label[for]'))return 'pointer';if(el.closest('input,textarea'))return 'text';var cm=el.closest('.cm-editor');if(cm){if(!cm.querySelector('.cm-content[contenteditable=\"true\"]'))return 'default';if(el.closest('.cm-content,.cm-line,.cm-gutters,.cm-gutter,.cm-gutterElement,.cm-scroller'))return 'text';return 'default';}var css=getComputedStyle(el).cursor;if(css==='pointer')return 'pointer';if(css==='text')return 'text';if(css==='auto'&&el.closest('[contenteditable=\"true\"]'))return 'text';return 'default';}document.addEventListener('pointermove',function(e){report(cursorAt(e))},true);document.addEventListener('mousedown',function(e){report(cursorAt(e))},true);function reset(){last='';report('default')}document.addEventListener('mouseleave',reset,true);document.documentElement.addEventListener('pointerleave',reset,true);window.addEventListener('blur',reset);document.addEventListener('visibilitychange',function(){if(document.hidden)reset()});})();"
 }
 
+/// 文本编辑段落里"全页文字显示 I 形"的那段样式。
+const TEXT_CURSOR_STYLE_JS: &str = "var s=document.createElement('style');s.textContent=\"html,body,body *{cursor:text!important}a,a *,button,*[role='link'],*[role='button'],summary,*[onclick],label[for]{cursor:pointer!important}\";(document.head||document.documentElement).appendChild(s);";
+
+/// 去掉"全页 I 形"样式,保留复制/剪切/粘贴/全选。给自己管光标的页面用:那条
+/// `body * { cursor: text !important }` 会盖掉页面的所有光标规则。
+pub fn without_text_cursor(script: &str) -> String {
+    script.replacen(TEXT_CURSOR_STYLE_JS, "", 1)
+}
+
 /// 生成一个预览 webview 的初始化脚本(焦点/缩放 + 文本编辑 + ⌘F)。
 pub fn preview_host_script(options: HostScriptOptions) -> String {
     let mut script = String::from(
@@ -52,8 +61,10 @@ pub fn preview_host_script(options: HostScriptOptions) -> String {
     //   都按,保证两套快捷键一致触发。用 `e.code` 判断,避免
     //   键盘布局差异影响 `e.key`。
     if options.text_editing {
+        script.push_str("(function(){");
+        script.push_str(TEXT_CURSOR_STYLE_JS);
         script.push_str(
-            "(function(){var s=document.createElement('style');s.textContent=\"html,body,body *{cursor:text!important}a,a *,button,*[role='link'],*[role='button'],summary,*[onclick],label[for]{cursor:pointer!important}\";(document.head||document.documentElement).appendChild(s);document.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&e.code==='KeyC'){e.preventDefault();var ok=false;try{ok=document.execCommand('copy')}catch(_){}if(!ok){var g=window.getSelection&&window.getSelection();if(g&&g.toString()){try{navigator.clipboard.writeText(g.toString()).then(function(){},function(){})}catch(_){}}}}});})();",
+            "document.addEventListener('keydown',function(e){if((e.ctrlKey||e.metaKey)&&e.code==='KeyC'){e.preventDefault();var ok=false;try{ok=document.execCommand('copy')}catch(_){}if(!ok){var g=window.getSelection&&window.getSelection();if(g&&g.toString()){try{navigator.clipboard.writeText(g.toString()).then(function(){},function(){})}catch(_){}}}}});})();",
         );
         // 剪切/粘贴/全选(所有 webview 的可编辑元素):本应用没有
         // macOS Edit 菜单,WKWebView 不派发 cut:/paste:/selectAll:,
@@ -151,6 +162,18 @@ mod tests {
         assert!(s.contains("pointerleave"));
         assert!(s.contains(r#"{"kind":"cursor","value":""#));
         assert!(s.contains("'pointer'") && s.contains("'text'") && s.contains("'default'"));
+    }
+
+    #[test]
+    fn without_text_cursor_drops_only_the_style() {
+        let full = preview_host_script(HostScriptOptions {
+            text_editing: true,
+            flyfish: false,
+        });
+        assert!(full.contains("cursor:text!important"));
+        let own = without_text_cursor(&full);
+        assert!(!own.contains("cursor:text!important"));
+        assert!(own.contains("KeyC") && own.contains("__dozerPaste"));
     }
 
     #[test]

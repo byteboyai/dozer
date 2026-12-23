@@ -624,7 +624,10 @@ pub(crate) fn sync_webview_pool(
                 // `host_cursor_update`)。
                 // Todo 页面自带上报器(认 move / grab / resize);再追加通用脚本会
                 // 互相覆盖,光标闪烁。
-                if spec.id != crate::app::TODO_CONTENT_ID_OFFSET {
+                // 它的光标全由自己的 CSS 决定,也不能带"全页 I 形"样式。
+                if spec.id == crate::app::TODO_CONTENT_ID_OFFSET {
+                    script = dozer_panel_preview::host_script::without_text_cursor(&script);
+                } else {
                     script.push_str(dozer_panel_preview::host_script::cursor_report_script());
                 }
                 let builder = wry::WebViewBuilder::new()
