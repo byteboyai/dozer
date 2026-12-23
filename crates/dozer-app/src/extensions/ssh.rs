@@ -12,7 +12,7 @@ use iced_widget::core::Length;
 use iced_widget::{MouseArea, Scrollable, button, column, container, row, scrollable, text};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 dozer_core::scope!(LOG, panel, "ssh");
 
@@ -371,7 +371,9 @@ pub(crate) fn pick_retry_message(reopen: &mut Option<String>, id: &str) -> Messa
     }
 }
 
-pub fn hosts_path(repo: &Path) -> PathBuf {
+/// 主机文件的磁盘路径;生产代码经 `dozer-file-io` 按相对路径读写,只有测试要直接碰它。
+#[cfg(test)]
+pub fn hosts_path(repo: &Path) -> std::path::PathBuf {
     repo.join(".dozer").join("ssh_hosts.json")
 }
 
