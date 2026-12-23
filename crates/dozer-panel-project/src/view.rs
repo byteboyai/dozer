@@ -978,15 +978,13 @@ fn memory_section<'a>(
                     false,
                     Message::MemoryCreateDescriptionInput,
                 ),
-                byteui::form::input_text::view(
-                    &t("memory.field.body", "Body", locale),
+                byteui::form::text_area::view(
                     &draft.body,
-                    false,
+                    &t("memory.field.body", "Body", locale),
                     Some(memory_field::CREATE_BODY.into()),
                     false,
                     None,
-                    false,
-                    Message::MemoryCreateBodyInput,
+                    Message::MemoryCreateBodyAction,
                 ),
                 row![
                     button(text(t("memory.save", "Save", locale)))
@@ -1339,15 +1337,13 @@ fn memory_detail_view<'a>(
                     false,
                     Message::MemoryEditDescriptionInput,
                 ),
-                byteui::form::input_text::view(
-                    &t("memory.field.body", "Body", locale),
+                byteui::form::text_area::view(
                     &draft.body,
-                    false,
+                    &t("memory.field.body", "Body", locale),
                     Some(memory_field::EDIT_BODY.into()),
                     false,
                     None,
-                    false,
-                    Message::MemoryEditBodyInput,
+                    Message::MemoryEditBodyAction,
                 ),
                 row![
                     save,
@@ -1401,6 +1397,32 @@ fn memory_detail_view<'a>(
             actions = actions.push(action);
         }
         col = col.push(actions.wrap());
+        // 规则条目存在仓库的 docs/dozer-rules.md 里:删除/驳回/标过时/采用修订
+        // 都会改那个文件;采用修订还会把新内容写进 git,一并给提醒。
+        if detail.review_state == ReviewState::Rule || ws_state.shown_rule().is_some() {
+            col = col.push(
+                text(t(
+                    "memory.rule.edit_affects_repo",
+                    "This rule is stored in docs/dozer-rules.md in your repository. Deleting, \
+                     rejecting, marking obsolete, or accepting a revision changes that file.",
+                    locale,
+                ))
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+            );
+            if detail.revision.is_some() {
+                col = col.push(
+                    text(t(
+                        "memory.rule.warning",
+                        "This goes into git, and every agent reads it before starting work. Do \
+                         not write passwords or keys; only write where to get them.",
+                        locale,
+                    ))
+                    .size(byteui::theme::font::caption_sm())
+                    .color(byteui::theme::color::current().body),
+                );
+            }
+        }
 
         // 不一致时现文已在上面的对照里。
         col = if drifted.is_some() {

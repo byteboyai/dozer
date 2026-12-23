@@ -92,6 +92,9 @@ pub struct RuleFileChange {
     /// 算改动时文件内容的 sha256;`None` = 那时文件必须不存在。
     #[serde(default)]
     pub base_hash: Option<String>,
+    /// 改动前该文件的内容(新建文件为 `None`),供预览显示将被替换/丢弃的原文。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_text: Option<String>,
 }
 
 /// 已确认条目上的待审修订(每条最多一份,后来者覆盖先前的)。

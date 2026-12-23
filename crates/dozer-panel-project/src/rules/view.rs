@@ -53,7 +53,26 @@ pub(crate) fn tab_label(rules: &[ProjectRule], unlinked: bool, locale: &str) -> 
     )
 }
 
+/// 旧 dozerd 不认识规则请求时回的是原始协议错误(unknown variant /
+/// 协议错误);面板改成提示重启 dozerd,不把协议细节甩给用户。
+pub(crate) fn looks_like_outdated_protocol(error: &str) -> bool {
+    error.contains("协议错误")
+        || error.contains("unknown variant")
+        || error.contains("unexpected reply")
+        || error.contains("Protocol")
+}
+
 pub(crate) fn load_error<'a>(error: &str, locale: &str) -> El<'a> {
+    if looks_like_outdated_protocol(error) {
+        return text(t(
+            "memory.rule.restart_dozerd",
+            "This panel needs the updated dozerd. Restart dozerd, then try again.",
+            locale,
+        ))
+        .size(font::caption())
+        .color(color::current().red)
+        .into();
+    }
     text(t_args(
         "memory.rule.load_failed",
         "Cannot read the project rules: {error}",
@@ -70,15 +89,24 @@ pub(crate) fn rule_list<'a>(mut col: Col<'a>, ws: &'a WorkspaceState, locale: &s
         return col.push(load_error(error, locale));
     }
     if let Some(error) = &ws.references_error {
-        col = col.push(
-            text(t_args(
+        let message = if looks_like_outdated_protocol(error) {
+            t(
+                "memory.rule.restart_dozerd",
+                "This panel needs the updated dozerd. Restart dozerd, then try again.",
+                locale,
+            )
+        } else {
+            t_args(
                 "memory.rule.refs_check_failed",
                 "Cannot check whether agents can see these rules: {error}",
                 locale,
                 &[("error", error)],
-            ))
-            .size(font::caption())
-            .color(color::current().red),
+            )
+        };
+        col = col.push(
+            text(message)
+                .size(font::caption())
+                .color(color::current().red),
         );
     }
     if !ws.reference_changes.is_empty() {
@@ -139,6 +167,17 @@ fn reference_warning<'a>(ws: &'a WorkspaceState, locale: &str) -> El<'a> {
                 &[("path", &change.path)],
             )))
             .push(note(super::written_text(change)));
+        if let Some(removed) = super::replaced_text(change) {
+            col = col
+                .push(heading(t(
+                    "memory.rule.replaced_text",
+                    "Original text inside the replaced block that will be removed:",
+                    locale,
+                )))
+                .push(text(removed)
+                    .size(font::caption())
+                    .color(color::current().red));
+        }
     }
     let buttons = if ws.references_pending {
         row![note(t("memory.rule.writing", "Writing…", locale))]
@@ -442,6 +481,17 @@ fn push_preview<'a>(
                 .size(font::caption())
                 .color(color::current().dim),
         );
+        if let Some(removed) = super::replaced_text(change) {
+            col = col
+                .push(heading(t(
+                    "memory.rule.replaced_text",
+                    "Original text inside the replaced block that will be removed:",
+                    locale,
+                )))
+                .push(text(removed)
+                    .size(font::caption())
+                    .color(color::current().red));
+        }
     }
     col
 }

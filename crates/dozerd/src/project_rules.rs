@@ -397,6 +397,7 @@ impl Planned {
             create: self.text.is_none(),
             text: updated,
             base_hash: self.text.as_deref().map(sha256),
+            previous_text: self.text.clone(),
         }))
     }
 }
@@ -905,6 +906,7 @@ mod tests {
                     create: dangling,
                     text: "x".into(),
                     base_hash: (!dangling).then(|| sha256("外部\n")),
+                    previous_text: None,
                 };
                 assert!(commit(dir.path(), &[forged]).is_err(), "{rel}");
                 assert_eq!((snapshot(dir.path()), snapshot(outside.path())), before);
@@ -1011,6 +1013,7 @@ mod tests {
             create: true,
             text: "x".into(),
             base_hash: None,
+            previous_text: None,
         };
         for path in [
             "src/main.rs",

@@ -194,6 +194,41 @@ pub(crate) fn written_text(change: &RuleFileChange) -> String {
     shown.join("\n").trim().to_string()
 }
 
+/// 预览里会被替换掉的旧受管块内容(用户手工留在引用块/规则块里的原文)。
+/// 旧文件里没有受管块、或旧内容在新块里全部保留时返回 `None`。
+pub(crate) fn replaced_text(change: &RuleFileChange) -> Option<String> {
+    const MARKER: &str = "<!-- dozer:";
+    const BLOCKS: [(&str, &str); 2] = [
+        (
+            "<!-- dozer:rule:new:begin -->",
+            "<!-- dozer:rule:new:end -->",
+        ),
+        ("<!-- dozer:rules:begin -->", "<!-- dozer:rules:end -->"),
+    ];
+    let old = change.previous_text.as_deref()?;
+    let old_lines: Vec<&str> = old.lines().collect();
+    let find = |marker: &str| old_lines.iter().position(|line| line.trim_end() == marker);
+    let (begin, end) = BLOCKS
+        .iter()
+        .find_map(|(begin, end)| Some((find(begin)?, find(end)?)))?;
+    let old_block = old_lines.get(begin + 1..end)?;
+    let new = written_text(change);
+    let new_lines: std::collections::HashSet<&str> = new.lines().collect();
+    let removed: Vec<&str> = old_block
+        .iter()
+        .copied()
+        .filter(|line| {
+            let trimmed = line.trim();
+            !trimmed.is_empty() && !line.starts_with(MARKER) && !new_lines.contains(line)
+        })
+        .collect();
+    if removed.is_empty() {
+        None
+    } else {
+        Some(removed.join("\n"))
+    }
+}
+
 /// 重读规则列表;服务不支持规则时什么都不做。
 pub fn request_rules_refresh(
     requests: &RequestTrackers,

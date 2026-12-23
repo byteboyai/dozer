@@ -295,7 +295,12 @@ pub fn update(
         }
         Message::MemoryCreateBodyInput(v) => {
             if let Some(d) = &mut ws_state.memory_create_draft {
-                d.body = v;
+                d.body = iced_widget::text_editor::Content::with_text(&v);
+            }
+        }
+        Message::MemoryCreateBodyAction(action) => {
+            if let Some(d) = &mut ws_state.memory_create_draft {
+                d.body.perform(action);
             }
         }
         Message::MemoryCreateSubmit => {
@@ -409,7 +414,7 @@ pub fn update(
                     title: detail.title.clone(),
                     kind: detail.kind.clone(),
                     description: detail.description.clone(),
-                    body: detail.body.clone(),
+                    body: iced_widget::text_editor::Content::with_text(&detail.body),
                     expected_ms: Some(detail.version_ms()),
                 });
             }
@@ -446,7 +451,12 @@ pub fn update(
         }
         Message::MemoryEditBodyInput(v) => {
             if let Some(d) = &mut ws_state.memory_edit_draft {
-                d.body = v;
+                d.body = iced_widget::text_editor::Content::with_text(&v);
+            }
+        }
+        Message::MemoryEditBodyAction(action) => {
+            if let Some(d) = &mut ws_state.memory_edit_draft {
+                d.body.perform(action);
             }
         }
         Message::MemoryEditSubmit => {

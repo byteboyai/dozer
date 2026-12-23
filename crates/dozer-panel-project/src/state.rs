@@ -91,12 +91,13 @@ impl ScaffoldRunState {
 /// 用具名结构体而不是四个散落的 `String` 局部变量,避免以后传参时顺序
 /// 传错(`title`/`kind`/`description` 三个 `String` 相邻,属于 CLAUDE.md
 /// 参数结构体裁决要规避的形状)。
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub struct MemoryDraft {
     pub title: String,
     pub kind: String,
     pub description: String,
-    pub body: String,
+    /// 正文用多行自增高编辑框(规则正文经常是多行 Markdown)。
+    pub body: iced_widget::text_editor::Content,
     /// 开始编辑时屏幕上那一份的版本;`None` = 新建。
     pub expected_ms: Option<u64>,
 }
@@ -107,7 +108,7 @@ impl MemoryDraft {
             title: self.title,
             kind: self.kind,
             description: self.description,
-            body: self.body,
+            body: self.body.text(),
             actor: "user".into(),
             expected_ms: self.expected_ms,
         }
@@ -599,6 +600,8 @@ pub enum Message {
     MemoryCreateKindInput(String),
     MemoryCreateDescriptionInput(String),
     MemoryCreateBodyInput(String),
+    /// 新建表单正文多行编辑框的编辑动作。
+    MemoryCreateBodyAction(iced_widget::text_editor::Action),
     /// 提交新建表单。
     MemoryCreateSubmit,
     /// 取消新建。
@@ -626,6 +629,8 @@ pub enum Message {
     MemoryEditKindInput(String),
     MemoryEditDescriptionInput(String),
     MemoryEditBodyInput(String),
+    /// 编辑表单正文多行编辑框的编辑动作。
+    MemoryEditBodyAction(iced_widget::text_editor::Action),
     MemoryEditSubmit,
     /// 看过变化后的内容,仍用草稿覆盖它。
     MemoryEditOverwrite,

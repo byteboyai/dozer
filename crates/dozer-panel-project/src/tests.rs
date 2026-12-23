@@ -1702,7 +1702,7 @@ fn a_refused_edit_keeps_the_draft_and_can_be_saved_over_what_is_now_shown() {
     );
     settle(&mut ws, Message::MemoryEditSubmit, &services, &rt);
     let draft = ws.memory_edit_draft.as_ref().expect("草稿要留着");
-    assert_eq!((draft.body.as_str(), draft.expected_ms), ("typed", Some(5)));
+    assert_eq!((draft.body.text().as_str(), draft.expected_ms), ("typed", Some(5)));
     assert!(stable(ws.error.as_ref().unwrap()).contains("请重新加载"));
     // 重读到了现在的版本(假服务回的是 updated_ms = 0),界面据此显示冲突。
     let calls = fake.calls();
@@ -1710,7 +1710,7 @@ fn a_refused_edit_keeps_the_draft_and_can_be_saved_over_what_is_now_shown() {
     assert!(calls.contains(&"list_memories(1)".to_string()), "{calls:?}");
     assert!(ws.edit_conflicts());
     run(&mut ws, Message::MemoryEditStart, 1, &services, &rt);
-    assert_eq!(ws.memory_edit_draft.as_ref().unwrap().body, "typed");
+    assert_eq!(ws.memory_edit_draft.as_ref().unwrap().body.text(), "typed");
 
     let before = calls.len();
     settle(&mut ws, Message::MemoryEditOverwrite, &services, &rt);
@@ -1901,6 +1901,7 @@ fn file_change(text: &str) -> RuleFileChange {
         create: false,
         text: text.into(),
         base_hash: None,
+        previous_text: None,
     }
 }
 
@@ -2225,7 +2226,7 @@ fn a_refused_new_memory_keeps_its_draft() {
     let typed = Message::MemoryCreateBodyInput("typed".into());
     run(&mut ws, typed, 1, &services, &rt);
     settle(&mut ws, Message::MemoryCreateSubmit, &services, &rt);
-    assert_eq!(ws.memory_create_draft.as_ref().unwrap().body, "typed");
+    assert_eq!(ws.memory_create_draft.as_ref().unwrap().body.text(), "typed");
     assert!(stable(ws.error.as_ref().unwrap()).contains("已有同名规则"));
 
     // 等回包时又开了一张新表单:不覆盖它。
@@ -2233,7 +2234,7 @@ fn a_refused_new_memory_keeps_its_draft() {
     let failed = recv_n(&rx, 1).remove(0);
     run(&mut ws, Message::MemoryCreateStart, 1, &services, &rt);
     settle(&mut ws, failed, &services, &rt);
-    assert_eq!(ws.memory_create_draft.as_ref().unwrap().body, "");
+    assert!(ws.memory_create_draft.as_ref().unwrap().body.text().is_empty());
 }
 
 #[test]

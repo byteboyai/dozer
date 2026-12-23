@@ -2734,6 +2734,7 @@ mod tests {
                     create: true,
                     text: "x".into(),
                     base_hash: None,
+                    previous_text: None,
                 }],
             },
         ];
