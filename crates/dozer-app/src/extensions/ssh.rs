@@ -1711,27 +1711,6 @@ pub fn ssh_host_card<'a>(
     ]
     .spacing(10);
 
-    let key_allows = draft.key_allows_trust();
-    col = col.push(
-        column![
-            radio_dot(
-                t(
-                    "form.agent_auto_approve",
-                    "Allow agent to run without asking",
-                    locale
-                ),
-                draft.agent_auto_approve,
-                (trust_available && key_allows).then_some(Message::DraftAgentAutoApproveToggled(
-                    !draft.agent_auto_approve
-                ))
-            ),
-            text(agent_auto_approve_hint(trust_available, key_allows, locale))
-                .size(byteui::theme::font::caption_sm())
-                .color(byteui::theme::color::current().dim),
-        ]
-        .spacing(4),
-    );
-
     if draft.use_private_key {
         col = col.push(wrap_ssh_field(
             byteui::form::input_text::view_on_bg(
@@ -1779,6 +1758,28 @@ pub fn ssh_host_card<'a>(
             true,
         ));
     }
+
+    // 认证方式单选 → 对应输入框 → “允许 agent 自动执行”开关和说明 → 底部按钮。
+    let key_allows = draft.key_allows_trust();
+    col = col.push(
+        column![
+            radio_dot(
+                t(
+                    "form.agent_auto_approve",
+                    "Allow agent to run without asking",
+                    locale
+                ),
+                draft.agent_auto_approve,
+                (trust_available && key_allows).then_some(Message::DraftAgentAutoApproveToggled(
+                    !draft.agent_auto_approve
+                ))
+            ),
+            text(agent_auto_approve_hint(trust_available, key_allows, locale))
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+        ]
+        .spacing(4),
+    );
 
     let text_btn = |label: String, color: iced_widget::core::Color, msg: Message| {
         button(text(label).size(byteui::theme::font::label()).color(color))
