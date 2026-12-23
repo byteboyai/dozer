@@ -1172,7 +1172,13 @@ fn editor_document_clean_clears_dirty_and_recovery_snapshot_unless_conflicted() 
         &mut st,
         Message::Host(HostEvent::Editor {
             binding: binding.clone(),
-            envelope: editor_event(&binding, generation, EditorEvent::DocumentClean { revision: generation }),
+            envelope: editor_event(
+                &binding,
+                generation,
+                EditorEvent::DocumentClean {
+                    revision: generation,
+                },
+            ),
         }),
         &c,
     );
@@ -1211,7 +1217,13 @@ fn editor_document_clean_clears_dirty_and_recovery_snapshot_unless_conflicted() 
         &mut st,
         Message::Host(HostEvent::Editor {
             binding: binding.clone(),
-            envelope: editor_event(&binding, generation, EditorEvent::DocumentClean { revision: generation }),
+            envelope: editor_event(
+                &binding,
+                generation,
+                EditorEvent::DocumentClean {
+                    revision: generation,
+                },
+            ),
         }),
         &c,
     );

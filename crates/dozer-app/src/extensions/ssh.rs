@@ -1154,7 +1154,10 @@ pub fn update(
             let password = if !draft.password.is_empty() {
                 Some(draft.password.clone())
             } else {
-                draft.id.as_deref().and_then(|id| keyring_password(project_id, id))
+                draft
+                    .id
+                    .as_deref()
+                    .and_then(|id| keyring_password(project_id, id))
             };
             ws_state.draft_test_status = TestStatus::Testing;
             handle.spawn(async move {
@@ -1262,7 +1265,10 @@ pub fn update(
                 return;
             };
             let Some((host, port)) = ws_state.editing.as_ref().map(|d| {
-                (d.host.trim().to_string(), d.port.parse::<u16>().unwrap_or(22))
+                (
+                    d.host.trim().to_string(),
+                    d.port.parse::<u16>().unwrap_or(22),
+                )
             }) else {
                 return;
             };

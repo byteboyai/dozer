@@ -570,9 +570,9 @@ pub(crate) fn degrade_to_plain_text_readonly(
         // 只处理"编辑器/文本查看器打不开"的降级;渲染类(Markdown/HTML 等)
         // 的失败仍走它自己的 fallback。
         let editor_like = match &tab.backend {
-            Some(PreviewBackend::Code(_) | PreviewBackend::Json(_) | PreviewBackend::Streamed(_)) => {
-                true
-            }
+            Some(
+                PreviewBackend::Code(_) | PreviewBackend::Json(_) | PreviewBackend::Streamed(_),
+            ) => true,
             Some(PreviewBackend::Rendered(r)) => r.mode == crate::RenderedMode::Source,
             _ => false,
         };

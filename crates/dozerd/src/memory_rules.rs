@@ -158,7 +158,12 @@ impl MemoryRules<'_> {
 
     /// 认领规则文件里一条还没有本机条目的规则(项目移除后重开等情况)。
     /// `seen_hash` 是用户看到的 `ProjectRule::file_hash`,文件已变则拒绝。
-    pub fn claim(&self, project_id: i64, uuid: &str, seen_hash: &str) -> Result<MemoryDetail, String> {
+    pub fn claim(
+        &self,
+        project_id: i64,
+        uuid: &str,
+        seen_hash: &str,
+    ) -> Result<MemoryDetail, String> {
         let serial = serial(project_id);
         let _serial = serial.lock();
         let root = self.root(project_id)?;

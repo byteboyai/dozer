@@ -174,9 +174,11 @@ fn reference_warning<'a>(ws: &'a WorkspaceState, locale: &str) -> El<'a> {
                     "Original text inside the replaced block that will be removed:",
                     locale,
                 )))
-                .push(text(removed)
-                    .size(font::caption())
-                    .color(color::current().red));
+                .push(
+                    text(removed)
+                        .size(font::caption())
+                        .color(color::current().red),
+                );
         }
     }
     let buttons = if ws.references_pending {
@@ -507,9 +509,11 @@ fn push_preview<'a>(
                     "Original text inside the replaced block that will be removed:",
                     locale,
                 )))
-                .push(text(removed)
-                    .size(font::caption())
-                    .color(color::current().red));
+                .push(
+                    text(removed)
+                        .size(font::caption())
+                        .color(color::current().red),
+                );
         }
     }
     col

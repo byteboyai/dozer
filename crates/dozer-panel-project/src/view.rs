@@ -1043,7 +1043,11 @@ fn memory_section<'a>(
 
     let mut category_row = row![].spacing(4);
     for (value, key, fallback) in [
-        (MemoryCategoryFilter::All, "memory.category.all", "All categories"),
+        (
+            MemoryCategoryFilter::All,
+            "memory.category.all",
+            "All categories",
+        ),
         (
             MemoryCategoryFilter::Project,
             "memory.category.project",
@@ -1077,14 +1081,12 @@ fn memory_section<'a>(
         };
         col = col.push(
             row![
-                text(
-                    t_args(
-                        "memory.batch.selected",
-                        "{n} selected",
-                        locale,
-                        &[("n", &n)]
-                    )
-                )
+                text(t_args(
+                    "memory.batch.selected",
+                    "{n} selected",
+                    locale,
+                    &[("n", &n)]
+                ))
                 .size(byteui::theme::font::caption_sm())
                 .color(byteui::theme::color::current().dim),
                 batch_btn(

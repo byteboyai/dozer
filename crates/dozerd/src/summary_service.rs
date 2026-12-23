@@ -874,7 +874,13 @@ mod finalization_recovery_tests {
         drop(conn);
         service.resume_finalizations().unwrap();
         assert_eq!(service.jobs.pending_finalization_count().unwrap(), 0);
-        assert!(service.jobs.list_jobs_by_conversation("c").unwrap().is_empty());
+        assert!(
+            service
+                .jobs
+                .list_jobs_by_conversation("c")
+                .unwrap()
+                .is_empty()
+        );
         // 再跑一遍也没东西可重试。
         service.resume_finalizations().unwrap();
         assert_eq!(service.jobs.pending_finalization_count().unwrap(), 0);

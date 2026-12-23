@@ -46,7 +46,10 @@ pub enum RuleMessage {
     /// 重读规则文件(读不出来时的重试)。
     Reload,
     /// 认领规则文件里一条没有本机条目的规则。
-    Claim { uuid: String, seen_hash: String },
+    Claim {
+        uuid: String,
+        seen_hash: String,
+    },
     Claimed(Result<MemoryDetail, String>),
     /// 对屏幕上的规则:降级,或处理不一致。
     Resolve(RuleResolution),
