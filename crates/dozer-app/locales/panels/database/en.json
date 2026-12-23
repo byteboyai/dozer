@@ -26,6 +26,7 @@
   "footer.add_source": "New Data Source",
   "footer.manage_drivers": "Manage Drivers",
   "form.cancel": "Cancel",
+  "form.close": "Close",
   "form.database": "database",
   "form.edit_title": "Edit Data Source",
   "form.file_path": "File Path",

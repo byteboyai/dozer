@@ -26,6 +26,7 @@
   "footer.add_source": "新增数据源",
   "footer.manage_drivers": "管理驱动",
   "form.cancel": "取消",
+  "form.close": "关闭",
   "form.database": "database",
   "form.edit_title": "编辑数据源",
   "form.file_path": "文件路径",

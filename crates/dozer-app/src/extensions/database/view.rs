@@ -277,6 +277,7 @@ pub fn database_source_card<'a>(
     draft: &'a DataSourceDraft,
     app_state: &'a AppState,
     test_status: &'a TestStatus,
+    close_hover: bool,
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let title_text = if draft.id.is_some() {
@@ -295,6 +296,25 @@ pub fn database_source_card<'a>(
             .color(byteui::theme::color::current().cream),
     ]
     .spacing(6)
+    .align_y(iced_widget::core::Alignment::Center);
+    let close_btn = icons::icon_button_entry(
+        icons::IconKind::X,
+        byteui::theme::icon_size::row(),
+        false,
+        false,
+        if close_hover { 1.0 } else { 0.0 },
+        false,
+        byteui::theme::geometry::tab_button_size(),
+        true,
+        Message::DraftCancel,
+        Message::DraftCloseHover,
+        t("form.close", "Close", locale),
+    );
+    let header = row![
+        title,
+        iced_widget::Space::new().width(Length::Fill),
+        close_btn
+    ]
     .align_y(iced_widget::core::Alignment::Center);
 
     let mut driver_options: Vec<DriverOption> = Vec::new();
@@ -328,7 +348,7 @@ pub fn database_source_card<'a>(
         |opt: DriverOption| Message::DraftDriverChanged(opt.driver),
     );
 
-    let mut col = column![title, driver_select].spacing(8);
+    let mut col = column![header, driver_select].spacing(8);
     col = col.push(wrap_form_input(
         byteui::form::input_text::view_on_bg(
             &t("form.name", "Name", locale),
@@ -547,23 +567,13 @@ pub fn database_source_card<'a>(
         );
     }
 
-    // 边框/底色统一成原生预览"文件内搜索"风格(`find_field_shell`/`find_rows`
-    // 外层组合的既有配色):底色 panel、边框普通态 `colors.border`(不再恒描
-    // 金)——2026-09-11 需求,数据库/主机新增表单跟文件内搜索输入框对齐。
+    // 统一弹窗卡片样式:panel 底 + 金色 1.5px 边框(同 `byteui::feedback::dialog::card_style`)。
     // 宽度撑满宿主窗口(整窗逻辑尺寸由
     // `database_source_overlay::card_logical_size` 给定)。
     let dialog = container(col)
         .padding(12)
         .width(Length::Fill)
-        .style(|_t: &iced_widget::Theme| iced_widget::container::Style {
-            background: Some(byteui::theme::color::current().panel.into()),
-            border: iced_widget::core::Border {
-                color: byteui::theme::color::current().border,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..iced_widget::container::Style::default()
-        });
+        .style(byteui::feedback::dialog::card_style);
 
     container(dialog)
         .width(iced_widget::core::Length::Fill)

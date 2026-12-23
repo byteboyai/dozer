@@ -21,6 +21,7 @@
   "form.delete": "删除",
   "form.save": "保存",
   "form.cancel": "取消",
+  "form.close": "关闭",
   "status.testing": "测试中…",
   "status.ok": "✓ 连接成功",
   "status.unknown_host_key": "⚠ 未知主机,指纹 {fingerprint}",

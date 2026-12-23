@@ -88,9 +88,12 @@ pub fn update(
         Message::AddSourceStart => {
             ws_state.editing = Some(DataSourceDraft::default());
             ws_state.draft_test_status = TestStatus::Idle;
+            ws_state.draft_close_hover = false;
         }
+        Message::DraftCloseHover(v) => ws_state.draft_close_hover = v,
         Message::EditSourceStart(id) => {
             ws_state.draft_test_status = TestStatus::Idle;
+            ws_state.draft_close_hover = false;
             if let Some(src) = ws_state.sources.iter().find(|s| s.id == id) {
                 ws_state.editing = Some(DataSourceDraft {
                     id: Some(src.id.clone()),
@@ -155,10 +158,12 @@ pub fn update(
             }
             persist_sources(ws_state, repo_path);
             ws_state.draft_test_status = TestStatus::Idle;
+            ws_state.draft_close_hover = false;
         }
         Message::DraftCancel => {
             ws_state.editing = None;
             ws_state.draft_test_status = TestStatus::Idle;
+            ws_state.draft_close_hover = false;
         }
         Message::DraftTestConnection => {
             let Some(draft) = ws_state.editing.clone() else {

@@ -296,6 +296,8 @@ pub struct WorkspaceState {
     draft_test_seq: u64,
     /// 弹窗内测试撞到未知 host key 时的公钥字节(供「信任并重试」使用)。
     draft_unknown_key: Option<Vec<u8>>,
+    /// 弹窗右上角关闭按钮当前是否悬停(图标由 dim 过渡到 gold)。
+    draft_close_hover: bool,
     /// 信任 host key 后要不要自动重开终端(而不是阶段 1 默认的"重新测试
     /// 连接")——存的是"上一次点'终端'按钮、连接过程中撞上未知 key 那台
     /// 主机的 id"。`TrustHostKey` 分支里核对是否等于本次信任的 host id,
@@ -368,6 +370,10 @@ impl WorkspaceState {
         self.draft_test_status = TestStatus::Idle;
         self.draft_unknown_key = None;
         self.draft_test_seq = self.draft_test_seq.wrapping_add(1);
+    }
+
+    pub fn draft_close_hover(&self) -> bool {
+        self.draft_close_hover
     }
     /// 主机卡片当前悬停的图标按钮(`(host_id, 按钮位)`),给 `view()` 传进
     /// `host_card` 算每颗按钮的高亮。
@@ -901,6 +907,8 @@ pub enum Message {
     /// 弹窗内「信任并重试」:把刚看到的公钥写进 known_hosts,再用表单当前值
     /// 重新测试一次。
     TrustDraftHostKey,
+    /// 弹窗右上角关闭按钮悬停进入/离开。
+    DraftCloseHover(bool),
     /// 异步测试结果。带 `project_id`,理由同数据库面板(异步结果不能假设
     /// 聚焦项目没变)。`Result` 的 `Err` 用一个精简过的字符串描述——真正
     /// 携带指纹/公钥字节的是下面 `UnknownKeyDetected`,这两条经常一起触发
@@ -990,12 +998,15 @@ pub fn update(
         Message::AddHostStart => {
             ws_state.editing = Some(SshHostDraft::default());
             ws_state.reset_draft_test();
+            ws_state.draft_close_hover = false;
         }
         Message::HoverAction(v) => ws_state.hover_action = v,
+        Message::DraftCloseHover(v) => ws_state.draft_close_hover = v,
         Message::EditHostStart(id) => {
             let host = ws_state.hosts.iter().find(|h| h.id == id).cloned();
             if let Some(h) = host {
                 ws_state.reset_draft_test();
+                ws_state.draft_close_hover = false;
                 let (use_private_key, key_path) = match &h.auth {
                     AuthMethod::Password => (false, String::new()),
                     AuthMethod::PrivateKey { key_path } => (true, key_path.clone()),
@@ -1063,6 +1074,7 @@ pub fn update(
                 return;
             };
             ws_state.reset_draft_test();
+            ws_state.draft_close_hover = false;
             if draft.name.trim().is_empty() || draft.host.trim().is_empty() {
                 ws_state.editing = Some(draft);
                 return;
@@ -1115,6 +1127,7 @@ pub fn update(
         Message::DraftCancel => {
             ws_state.editing = None;
             ws_state.reset_draft_test();
+            ws_state.draft_close_hover = false;
         }
         Message::DeleteHostRequest(id) => ws_state.request_delete(id),
         Message::DeleteHostCancel => ws_state.cancel_delete(),
@@ -1810,6 +1823,7 @@ pub fn ssh_host_card<'a>(
     draft: &'a SshHostDraft,
     status: &'a TestStatus,
     trust_available: bool,
+    close_hover: bool,
     locale: &str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let title_text = if draft.id.is_some() {
@@ -1828,6 +1842,25 @@ pub fn ssh_host_card<'a>(
             .color(byteui::theme::color::current().cream),
     ]
     .spacing(6)
+    .align_y(iced_widget::core::Alignment::Center);
+    let close_btn = icons::icon_button_entry(
+        icons::IconKind::X,
+        byteui::theme::icon_size::row(),
+        false,
+        false,
+        if close_hover { 1.0 } else { 0.0 },
+        false,
+        byteui::theme::geometry::tab_button_size(),
+        true,
+        Message::DraftCancel,
+        Message::DraftCloseHover,
+        t("form.close", "Close", locale),
+    );
+    let header = row![
+        title,
+        iced_widget::Space::new().width(Length::Fill),
+        close_btn
+    ]
     .align_y(iced_widget::core::Alignment::Center);
 
     let name_label = t("form.name", "Host name", locale);
@@ -1863,7 +1896,7 @@ pub fn ssh_host_card<'a>(
     let private_key_label = t("form.auth_private_key", "Private key", locale);
 
     let mut col = column![
-        title,
+        header,
         wrap_ssh_field(
             byteui::form::input_text::view_on_bg(
                 &name_label,
@@ -2124,23 +2157,12 @@ pub fn ssh_host_card<'a>(
         ));
     }
 
-    // 边框/底色统一成原生预览"文件内搜索"风格(`find_field_shell`/`find_rows`
-    // 外层组合的既有配色):底色 panel、边框普通态 `colors.border`(不再恒描
-    // 金)——2026-09-11 需求,同步 `database::view::database_source_card` 的改法。
-    // 宽度撑满宿主窗口(整窗逻辑尺寸由 `ssh_host_overlay::card_logical_size`
-    // 给定)。
+    // 统一弹窗卡片样式:panel 底 + 金色 1.5px 边框(同 `byteui::feedback::dialog::card_style`)。
+    // 宽度撑满宿主窗口(整窗逻辑尺寸由 `ssh_host_overlay::card_logical_size` 给定)。
     let dialog = container(col)
         .padding(12)
         .width(Length::Fill)
-        .style(|_t: &iced_widget::Theme| iced_widget::container::Style {
-            background: Some(byteui::theme::color::current().panel.into()),
-            border: iced_widget::core::Border {
-                color: byteui::theme::color::current().border,
-                width: 1.0,
-                radius: 8.0.into(),
-            },
-            ..iced_widget::container::Style::default()
-        });
+        .style(byteui::feedback::dialog::card_style);
 
     container(dialog)
         .width(iced_widget::core::Length::Fill)

@@ -21,6 +21,7 @@
   "form.delete": "Delete",
   "form.save": "Save",
   "form.cancel": "Cancel",
+  "form.close": "Close",
   "status.testing": "Testing…",
   "status.ok": "✓ Connected",
   "status.unknown_host_key": "⚠ Unknown host, fingerprint {fingerprint}",

@@ -138,6 +138,7 @@ impl DatabaseSourceOverlay {
             draft,
             app_state,
             ws.database.draft_test_status(),
+            ws.database.draft_close_hover(),
             locale,
         ))
     }

@@ -129,6 +129,7 @@ impl SshHostOverlay {
             draft,
             ws.ssh.draft_test_status(),
             ws.ssh.agent_trust_available(),
+            ws.ssh.draft_close_hover(),
             locale,
         ))
     }

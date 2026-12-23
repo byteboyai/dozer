@@ -369,6 +369,8 @@ pub struct WorkspaceState {
     /// 表单打开/关闭(`AddSourceStart`/`EditSourceStart`/`DraftCancel`/
     /// `DraftSave`)时重置,不跨表单会话保留。
     pub(crate) draft_test_status: TestStatus,
+    /// 新增/编辑弹窗右上角关闭按钮当前是否悬停。
+    pub(crate) draft_close_hover: bool,
 }
 
 impl std::fmt::Debug for WorkspaceState {
@@ -416,6 +418,10 @@ impl WorkspaceState {
     /// 表单里"测试连接"按钮的测试状态,见 `draft_test_status` 字段文档。
     pub fn draft_test_status(&self) -> &TestStatus {
         &self.draft_test_status
+    }
+
+    pub fn draft_close_hover(&self) -> bool {
+        self.draft_close_hover
     }
 
     /// 该数据源在树里是否已展开(header 行 chevron 状态 + 右键菜单"刷新"
@@ -500,6 +506,8 @@ pub enum Message {
     DraftSave,
     /// 取消表单,丢弃草稿。
     DraftCancel,
+    /// 弹窗右上角关闭按钮悬停进入/离开。
+    DraftCloseHover(bool),
     /// 表单里的"测试连接"按钮:直接拿当前草稿里的字段值去连,不要求先
     /// 保存——跟 `TestConnection` 的区别是后者只能测已保存的数据源(按
     /// id 查 `ws_state.sources`),新增数据源这时候还没有 id,编辑数据源
