@@ -831,6 +831,40 @@ async function reloadDocument(): Promise<void> {
   post({ kind: 'document_loaded', revision, bytes, error: null });
 }
 
+/** 让编辑器重新拿到焦点,同时把 focus 引起的滚动恢复原样。
+ *
+ *  macOS WKWebView 上给 contenteditable 调 focus() 会滚回旧 DOM 选区(即使
+ *  preventScroll);CodeMirror 对没有 `Version/` UA 的 WebKit 不做回滚,
+ *  长文件拖滚动条后点代码就会跳回上次光标并拖出一大段选区。在主按钮按下
+ *  命中正文(且编辑器未聚焦)时先聚焦并保存/恢复各层滚动位置,CodeMirror
+ *  自己的 mousedown 处理器随后按用户实际看到的视口放置光标。 */
+function focusEditorKeepingScroll(): void {
+  const saved: Array<{ el: Element; top: number; left: number }> = [];
+  for (let el = view.contentDOM.parentElement; el; el = el.parentElement) {
+    saved.push({ el, top: el.scrollTop, left: el.scrollLeft });
+  }
+  view.focus();
+  for (const { el, top, left } of saved) {
+    if (el.scrollTop !== top) el.scrollTop = top;
+    if (el.scrollLeft !== left) el.scrollLeft = left;
+  }
+}
+
+function installFocusKeepingScroll(): void {
+  document.addEventListener(
+    'mousedown',
+    (e) => {
+      if (e.button !== 0 || windowed || diffMode) return;
+      if (view.hasFocus) return;
+      const target = e.target as Node | null;
+      // 只在正文/行号区按下时接管;滚动条区域本身不是内容点击,不主动聚焦。
+      if (!target || !view.contentDOM.contains(target)) return;
+      focusEditorKeepingScroll();
+    },
+    true,
+  );
+}
+
 (window as unknown as { __dozer?: unknown }).__dozer = { dispatch: applyCommand };
 
 async function boot(): Promise<void> {
@@ -850,6 +884,8 @@ async function boot(): Promise<void> {
     }),
     parent: document.getElementById('editor')!,
   });
+
+  installFocusKeepingScroll();
 
   // 在已渲染范围内滚动不会让 CodeMirror 的 viewport 变化,可见范围要靠滚动事件更新。
   // `scrollDOM` 跨 `setState` 不换,装一次即可(diff 模式同一个视图)。
