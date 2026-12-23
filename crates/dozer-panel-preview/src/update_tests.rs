@@ -1124,6 +1124,104 @@ fn editor_save_requested_emits_save_file_and_save_finished_clears_dirty() {
 }
 
 #[test]
+fn editor_document_clean_clears_dirty_and_recovery_snapshot_unless_conflicted() {
+    let dir = tempfile::tempdir().unwrap();
+    let rs = file(dir.path(), "a.rs", "fn main() {}\n");
+    let caps = PreviewCapabilities::all();
+    let mut c = ctx(&caps, None);
+    c.failures_path = dir.path().join("preview_failures.json");
+    c.recovery_dir = Some(dir.path());
+    let mut st = PreviewPanelState::default();
+    let (id, generation) = open_markdown(&mut st, &c, &rs);
+    let binding = editor_binding(ViewerPanel::Files, id, &rs);
+    let _ = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(
+                &binding,
+                generation,
+                EditorEvent::Ready {
+                    read_only: false,
+                    language: "rust".into(),
+                },
+            ),
+        }),
+        &c,
+    );
+    let _ = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(
+                &binding,
+                generation,
+                EditorEvent::DocumentChanged {
+                    revision: generation,
+                    length: 24,
+                    changes: Vec::new(),
+                },
+            ),
+        }),
+        &c,
+    );
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.dirty);
+
+    let fx = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(&binding, generation, EditorEvent::DocumentClean { revision: generation }),
+        }),
+        &c,
+    );
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(!tab.dirty, "改回原样应清掉未保存标记");
+    assert!(!tab.recovery_written);
+    assert!(fx.iter().any(|e| matches!(
+        e,
+        Effect::ClearRecoverySnapshot { path, .. } if *path == rs
+    )));
+
+    // 磁盘冲突态下不能因内容改回而自动清脏。
+    let _ = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(
+                &binding,
+                generation,
+                EditorEvent::DocumentChanged {
+                    revision: generation,
+                    length: 24,
+                    changes: Vec::new(),
+                },
+            ),
+        }),
+        &c,
+    );
+    st.pane
+        .tabs_mut()
+        .iter_mut()
+        .find(|t| t.id == id)
+        .unwrap()
+        .mark_disk_conflict();
+    let _ = update(
+        &mut st,
+        Message::Host(HostEvent::Editor {
+            binding: binding.clone(),
+            envelope: editor_event(&binding, generation, EditorEvent::DocumentClean { revision: generation }),
+        }),
+        &c,
+    );
+    assert!(
+        st.pane.tabs().iter().find(|t| t.id == id).unwrap().dirty,
+        "冲突态仍应保持脏标"
+    );
+}
+
+#[test]
 fn save_finished_durability_unknown_marks_saved_with_warning() {
     let dir = tempfile::tempdir().unwrap();
     let rs = file(dir.path(), "a.rs", "fn main() {}\n");

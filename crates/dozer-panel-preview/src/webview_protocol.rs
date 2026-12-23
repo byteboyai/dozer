@@ -100,6 +100,11 @@ pub enum EditorEvent {
         length: u64,
         changes: Vec<TextChange>,
     },
+    /// 正文已改回与磁盘基准完全一致:清掉脏标记与恢复快照(磁盘冲突态下
+    /// Rust 侧仍保留脏标记)。
+    DocumentClean {
+        revision: u64,
+    },
     SaveRequested {
         revision: u64,
         text: String,

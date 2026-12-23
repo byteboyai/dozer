@@ -50,6 +50,7 @@ export type EditorEvent =
       length: number;
       changes: { from: number; to: number; insert: string }[];
     }
+  | { kind: 'document_clean'; revision: number }
   | { kind: 'save_requested'; revision: number; text: string }
   | { kind: 'snapshot'; revision: number; text: string }
   | { kind: 'focus_changed'; focused: boolean }

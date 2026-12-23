@@ -414,6 +414,26 @@ fn editor_event(
                     tab.dirty = true;
                 }
             }
+            EditorEvent::DocumentClean {
+                revision: doc_revision,
+            } => {
+                if doc_revision == revision && doc_revision >= tab.web_revision {
+                    tab.web_revision = doc_revision;
+                    // 磁盘冲突态下不因内容改回原样就自动清除标记。
+                    if tab.conflict.is_none() {
+                        tab.dirty = false;
+                        tab.recovery_written = false;
+                        if let (Some(dir), Some(project_id)) = (ctx.recovery_dir, ctx.project_id) {
+                            fx.push(Effect::ClearRecoverySnapshot {
+                                dir: dir.to_path_buf(),
+                                project_id,
+                                path: path.clone(),
+                            });
+                        }
+                        context_changed = true;
+                    }
+                }
+            }
             EditorEvent::SaveRequested {
                 revision: save_revision,
                 text: save_text,

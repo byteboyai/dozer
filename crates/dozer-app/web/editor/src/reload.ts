@@ -7,7 +7,7 @@
 // - 其余 ⇒ 用新内容替换。
 
 /** 把 CRLF / CR 归一成 LF;CodeMirror 的 doc 本来就是这样存的。 */
-function normalizeLineEndings(text: string): string {
+export function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n?/g, '\n');
 }
 
