@@ -85,6 +85,7 @@ export type EditorCommand =
       total_lines: number;
       revision: number;
       truncated?: boolean;
+      degraded?: boolean;
     }
   | {
       kind: 'set_diff_document';

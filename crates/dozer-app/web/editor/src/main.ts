@@ -106,6 +106,7 @@ let lastWindowRequest = 0;
 let applyingWindow = false;
 let globalScrollbar: HTMLInputElement | null = null;
 let truncationBanner: HTMLDivElement | null = null;
+let degradedBanner: HTMLDivElement | null = null;
 
 function updateGlobalScrollbar(): void {
   if (!globalScrollbar || windowTotal <= 0) return;
@@ -130,6 +131,26 @@ function updateTruncationBanner(truncated: boolean): void {
   } else if (truncationBanner) {
     truncationBanner.remove();
     truncationBanner = null;
+  }
+}
+
+/** 降级只读查看的常驻提示条:说明已自动降级、只读且禁止保存。 */
+function updateDegradedBanner(degraded: boolean): void {
+  const editorRoot = document.getElementById('editor');
+  if (!editorRoot) return;
+  if (degraded) {
+    if (!degradedBanner) {
+      degradedBanner = document.createElement('div');
+      degradedBanner.className = 'windowed-truncation-banner';
+      degradedBanner.textContent = t(
+        'editor.degraded_notice',
+        'Opened read-only in windowed mode because the file is too large or has extremely long lines; saving is disabled',
+      );
+      editorRoot.appendChild(degradedBanner);
+    }
+  } else if (degradedBanner) {
+    degradedBanner.remove();
+    degradedBanner = null;
   }
 }
 
@@ -654,6 +675,7 @@ function applyCommand(raw: string): void {
       windowHeldEnd = windowBase + view.state.doc.lines - 1;
       applyingWindow = false;
       updateGlobalScrollbar();
+      updateDegradedBanner(cmd.degraded === true);
       updateTruncationBanner(cmd.truncated === true);
       emitViewport();
       // T4:正文已真正挂上 → 回报 Rust 作为窗口化 Ready 边界(收到前 host 保

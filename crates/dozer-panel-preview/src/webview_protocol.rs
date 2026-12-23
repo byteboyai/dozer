@@ -187,6 +187,10 @@ pub enum EditorCommand {
         revision: u64,
         #[serde(default)]
         truncated: bool,
+        /// 窗口化只读是降级查看(超大/超长行/编辑器打不开),host 顶部显示
+        /// 常驻提示条说明原因。
+        #[serde(default)]
+        degraded: bool,
     },
     /// Git Log diff pane 专用:CodeMirror `unifiedMergeView` 需要旧/新两份
     /// 完整文档自己跑 diff 算法,不是 unified patch 文本。恒只读
@@ -1137,6 +1141,7 @@ mod tests {
                 total_lines: 500_000,
                 revision: 3,
                 truncated: false,
+                degraded: true,
             },
         );
         let v: serde_json::Value = serde_json::from_str(&s).unwrap();

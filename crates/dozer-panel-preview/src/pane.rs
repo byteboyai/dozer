@@ -150,10 +150,11 @@ fn route_and_backend_from_profile_inner(
     //   显示"空文件"而不是交给解析器报错;
     // - 其余文本类格式(含 csv/tsv、md/html/svg/puml、json5/jsonl 等)改为
     //   可编辑纯文本,能直接输入并保存空白内容。
-    if apply_empty_policy
-        && profile.content_kind == ContentKind::Empty
-        && !is_strict_json_extension(path)
-    {
+    // 只在文件真实存在且大小确为 0 时套用空文件规则;测试/失败回退用的
+    // 空画像(路径不存在)仍按扩展名路由。
+    let real_empty_file = profile.content_kind == ContentKind::Empty
+        && std::fs::metadata(path).is_ok_and(|m| m.len() == 0);
+    if apply_empty_policy && real_empty_file && !is_strict_json_extension(path) {
         let ext = path
             .extension()
             .and_then(|e| e.to_str())
@@ -190,6 +191,33 @@ fn route_and_backend_from_profile_inner(
         && let PreviewBackend::Json(json) = &mut backend
     {
         json.mode = JsonMode::Text;
+    }
+    // 窗口化只读兜底(超大 / 超长单行 / 超预算):任何文本类专用的查看器都不能
+    // 整载进 WebView。JSON/JSONL 改成文本窗口;渲染类(大 Markdown/HTML/
+    // PlantUML 等)改走只读纯文本窗口;二进制媒体不受影响。
+    if policy.is_windowed() && !non_text {
+        match route.kind {
+            PreviewKind::Json => {
+                if let PreviewBackend::Json(json) = &mut backend {
+                    json.mode = JsonMode::Text;
+                }
+            }
+            PreviewKind::Streamed => {
+                if let PreviewBackend::Streamed(streamed) = &mut backend {
+                    streamed.mode = StreamedMode::Text;
+                }
+            }
+            PreviewKind::Rendered => {
+                route.kind = PreviewKind::Code;
+                route.default_mode = PreviewMode::Code;
+                route.alternate_modes.clear();
+                backend = PreviewBackend::Code(CodeBackend {
+                    mode: CodeMode::ReadOnly,
+                    language: crate::native_editor::extension_to_syntax(path),
+                });
+            }
+            _ => {}
+        }
     }
     (route, backend, read_only)
 }
@@ -315,6 +343,7 @@ impl PreviewPane {
                     total_lines: index.total_lines(),
                     revision: tab.web_revision,
                     truncated: window.truncated,
+                    degraded: true,
                 },
                 window.start_line,
                 window.truncated,
@@ -3167,21 +3196,36 @@ impl PreviewPane {
     /// route 保持原样(它记录"为什么落到这里"),只覆盖 backend——这是用户
     /// 显式选择的退路,有意让 route.kind 与 backend.kind 分叉。
     pub fn force_plain_text(&mut self, tab_id: usize) -> bool {
+        let capabilities = self.capabilities.clone();
         let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
             return false;
         };
         let TabKind::File(path) = &tab.kind else {
             return false;
         };
-        let language = crate::native_editor::extension_to_syntax(path);
+        let path = path.clone();
+        let language = crate::native_editor::extension_to_syntax(&path);
+        let windowed = path_is_windowed(&path, &capabilities);
         tab.backend = Some(PreviewBackend::Code(CodeBackend {
             mode: CodeMode::ReadOnly,
             language,
         }));
+        // 超大/超长单行文件:只读纯文本也必须走窗口化(分段读取),否则非窗口化
+        // editor host 试图整载整行会空白/卡死。
+        tab.windowed = windowed;
+        tab.runtime = if windowed {
+            PreviewRuntime::Windowed(WindowedRuntime::default())
+        } else {
+            PreviewRuntime::None
+        };
         tab.web_error = None;
         tab.web_revision = 0;
+        tab.cancel_background();
         let _ = tab.backend_state.try_transition(BackendState::Loading);
         let _ = tab.backend_state.try_transition(BackendState::Ready);
+        if tab.load_state.is_active() {
+            tab.load_state.finish();
+        }
         true
     }
 
@@ -5439,6 +5483,61 @@ mod tests {
             .find(|s| s.id == id)
             .expect("窗口化应产出 editor spec");
         assert!(spec.url.contains("windowed=1"));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn huge_single_line_json_opens_as_windowed_plain_text_with_degraded_notice() {
+        let dir = std::env::temp_dir().join(format!("big_json_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("big_test.json");
+        // 超过单行 5MiB 上限的单行 JSON(内容不是合法 JSON 也不应进 Tree 解析器)。
+        std::fs::write(&path, format!("[{}\n", "1,".repeat(3 * 1024 * 1024))).unwrap();
+        let mut pane = PreviewPane::default();
+        let id = pane.open_path(path.clone());
+        let tab = pane.tabs().iter().find(|t| t.id == id).unwrap();
+        assert!(tab.windowed);
+        assert!(tab.uses_editor_host(), "应走 CodeMirror 文本窗口");
+        assert!(!tab.uses_json_editor(), "不能进 vanilla-jsoneditor 整载");
+        assert!(!tab.can_save(), "降级只读视图不允许保存");
+        assert!(
+            pane.desired_json_webviews(1, ViewerPanel::Files, "en")
+                .iter()
+                .all(|s| s.id != id)
+        );
+        let spec = pane
+            .desired_editor_webviews(1, ViewerPanel::Files, "en")
+            .into_iter()
+            .find(|s| s.id == id)
+            .expect("应有窗口化 editor spec");
+        assert!(spec.url.contains("windowed=1"));
+        assert!(spec.url.contains("ro=1"));
+
+        let idx = LineIndex::build(&path, 1000, 0).unwrap();
+        assert!(pane.apply_window_index(id, std::sync::Arc::new(idx)));
+        assert!(pane.queue_windowed_view(id, 1));
+        let cmds = pane.take_pending_editor_commands();
+        let Some((_, EditorCommand::SetWindow { text, degraded, .. })) =
+            cmds.into_iter().find(|(tid, _)| *tid == id)
+        else {
+            panic!("应为 SetWindow");
+        };
+        assert!(degraded, "降级提示条要亮");
+        assert!(!text.is_empty(), "超长单行窗口不能是空白");
+        assert!(text.len() <= WINDOW_MAX_BYTES);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn force_plain_text_on_huge_file_keeps_windowed_mode() {
+        let path = windowed_fixture("t296_force_plain");
+        let mut pane = PreviewPane::default();
+        let id = pane.open_path(path.clone());
+        assert!(pane.force_plain_text(id));
+        let tab = pane.tabs().iter().find(|t| t.id == id).unwrap();
+        assert!(tab.windowed);
+        assert!(tab.uses_windowed_editor());
+        assert!(!tab.can_save());
         std::fs::remove_file(&path).ok();
     }
 

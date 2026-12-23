@@ -12,8 +12,9 @@ use crate::message::{Message, TabKey};
 use crate::panel::PreviewPanelState;
 use crate::view_model::tab_close_selects_instead;
 use crate::{
-    PANEL_OWNER, PreviewBackend, PreviewKind, PreviewLoadStage, PreviewMode, PreviewPane,
-    PreviewPersistence, RouteReason, TabKind, UnsupportedBackend, ViewerPanel,
+    BackendState, CodeBackend, CodeMode, PANEL_OWNER, PreviewBackend, PreviewKind,
+    PreviewLoadStage, PreviewMode, PreviewPane, PreviewPersistence, PreviewRuntime, RouteReason,
+    TabKind, UnsupportedBackend, ViewerPanel, WindowedRuntime,
 };
 use byteui::interaction::tab_bar::TabBarEvent;
 
@@ -183,20 +184,22 @@ pub fn update(state: &mut PreviewPanelState, msg: Message, ctx: &UpdateCtx<'_>) 
             // 只有仍在该 generation **且仍停在同 stage**的加载才判超时;否则静默丢弃,
             // 避免迟到超时误杀。
             if state.pane.load_timeout_matches(tab_id, generation, stage) {
-                tracing::warn!(target: "dozer::module::preview", panel = ?ctx.panel, tab_id, generation, stage = ?stage, "预览加载阶段超时,进入可重试失败");
-                state.pane.fail_load(
-                    tab_id,
-                    generation,
-                    crate::PreviewError::new(
-                        crate::i18n::panel_text(
-                            PANEL_OWNER,
-                            "preview.load_timeout_retry",
-                            "Preview load timed out; please retry",
-                            ctx.locale,
+                tracing::warn!(target: "dozer::module::preview", panel = ?ctx.panel, tab_id, generation, stage = ?stage, "预览加载阶段超时,尝试降级为只读纯文本");
+                if !degrade_to_plain_text_readonly(&mut state.pane, tab_id, &mut fx) {
+                    state.pane.fail_load(
+                        tab_id,
+                        generation,
+                        crate::PreviewError::new(
+                            crate::i18n::panel_text(
+                                PANEL_OWNER,
+                                "preview.load_timeout_retry",
+                                "Preview load timed out; please retry",
+                                ctx.locale,
+                            ),
+                            true,
                         ),
-                        true,
-                    ),
-                );
+                    );
+                }
             }
         }
         Message::WindowIndex { tab_id, result } => {
@@ -533,17 +536,87 @@ fn find_open(pane: &mut PreviewPane, ctx: &UpdateCtx<'_>, with_replace: bool) {
 }
 
 fn plain_text_open(pane: &mut PreviewPane, tab_id: usize, fx: &mut Vec<Effect>) {
+    if !pane.force_plain_text(tab_id) {
+        return;
+    }
     let windowed = pane
         .tabs()
         .iter()
         .find(|t| t.id == tab_id)
         .is_some_and(|t| t.windowed && matches!(t.kind, TabKind::File(_)));
-    if !pane.force_plain_text(tab_id) {
-        return;
-    }
     if windowed {
         spawn_window_index(pane, tab_id, fx);
     }
+}
+
+/// 编辑器/JSON 等模式打不开时的自动降级:文本类文件切到只读窗口化纯文本
+/// (分段读取、禁止保存),并起后台行索引;降级成功返回 true。非文本(二进制/
+/// 媒体)或已处于该降级态返回 false,由调用方走统一失败页。
+pub(crate) fn degrade_to_plain_text_readonly(
+    pane: &mut PreviewPane,
+    tab_id: usize,
+    fx: &mut Vec<Effect>,
+) -> bool {
+    let ok = {
+        let Some(tab) = pane.tabs_mut().iter_mut().find(|t| t.id == tab_id) else {
+            return false;
+        };
+        let TabKind::File(path) = &tab.kind else {
+            return false;
+        };
+        if !tab.route.as_ref().is_some_and(|r| r.content_is_text) {
+            return false;
+        }
+        // 只处理"编辑器/文本查看器打不开"的降级;渲染类(Markdown/HTML 等)
+        // 的失败仍走它自己的 fallback。
+        let editor_like = match &tab.backend {
+            Some(PreviewBackend::Code(_) | PreviewBackend::Json(_) | PreviewBackend::Streamed(_)) => {
+                true
+            }
+            Some(PreviewBackend::Rendered(r)) => r.mode == crate::RenderedMode::Source,
+            _ => false,
+        };
+        if !editor_like {
+            return false;
+        }
+        if tab.windowed
+            && matches!(
+                tab.backend,
+                Some(PreviewBackend::Code(CodeBackend {
+                    mode: CodeMode::ReadOnly,
+                    ..
+                }))
+            )
+        {
+            return false;
+        }
+        let language = crate::native_editor::extension_to_syntax(path);
+        tab.backend = Some(PreviewBackend::Code(CodeBackend {
+            mode: CodeMode::ReadOnly,
+            language,
+        }));
+        if let Some(route) = tab.route.as_mut() {
+            route.kind = PreviewKind::Code;
+            route.default_mode = PreviewMode::Code;
+            route.alternate_modes.clear();
+        }
+        tab.windowed = true;
+        tab.runtime = PreviewRuntime::Windowed(WindowedRuntime::default());
+        tab.web_error = None;
+        tab.web_revision = 0;
+        tab.reload_nonce = tab.reload_nonce.wrapping_add(1);
+        tab.cancel_background();
+        let _ = tab.backend_state.try_transition(BackendState::Loading);
+        let _ = tab.backend_state.try_transition(BackendState::Ready);
+        if tab.load_state.is_active() {
+            tab.load_state.finish();
+        }
+        true
+    };
+    if ok {
+        spawn_window_index(pane, tab_id, fx);
+    }
+    ok
 }
 
 fn spawn_window_index(pane: &PreviewPane, tab_id: usize, fx: &mut Vec<Effect>) {

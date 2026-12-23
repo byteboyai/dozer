@@ -229,6 +229,7 @@ fn editor_event(
     let mut reload_failed_path: Option<PathBuf> = None;
     let mut find_request: Option<usize> = None;
     let mut window_applied: Option<usize> = None;
+    let mut degrade_requested: Option<usize> = None;
     {
         let Some(tab) = pane
             .tabs_mut()
@@ -293,6 +294,7 @@ fn editor_event(
             } => {
                 tab.web_revision = revision;
                 let reload = tab.reload_pending.take();
+                let is_reload = reload.is_some();
                 // 与本次装入是否在途无关:重建的页面装完正文时加载早已结束。
                 if !tab.uses_windowed_editor() && doc_rev == revision {
                     tab.editor_doc_ready = error.is_none();
@@ -320,6 +322,11 @@ fn editor_event(
                             .backend_state
                             .try_transition(BackendState::Failed(PreviewError::new(message, true)));
                         tab.load_state.finish();
+                        // 文本类文件初次打开失败:尝试自动降级为只读窗口化纯文本;
+                        // 已有页面的重读失败保留旧正文与错误提示,不降级。
+                        if !is_reload {
+                            degrade_requested = Some(tab.id);
+                        }
                     } else if !tab.uses_windowed_editor() && doc_rev == revision {
                         tab.web_error = None;
                         crate::reset_failure_to(&ctx.failures_path, &path);
@@ -588,6 +595,7 @@ fn editor_event(
                 if tab.load_state.is_active() {
                     tab.load_state.finish();
                 }
+                degrade_requested = Some(tab.id);
             }
             EditorEvent::FocusChanged { .. } => {}
             EditorEvent::ContextMenuRequested {
@@ -607,6 +615,9 @@ fn editor_event(
                 });
             }
         }
+    }
+    if let Some(tab_id) = degrade_requested {
+        let _ = crate::update::degrade_to_plain_text_readonly(pane, tab_id, fx);
     }
     if let Some((tab_id, line)) = pending_reveal {
         pane.queue_editor_command(
