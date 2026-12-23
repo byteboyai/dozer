@@ -16,6 +16,8 @@ export function send(event: OutEvent): void {
 export function installCursorReporter(doc: Document = document): void {
   let last = '';
   let sentAt = 0;
+  // 拖拽期间由 App 经 `setDragCursor` 覆盖;非拖拽时回到指针命中元素的 CSS 光标。
+  let forced = '';
   const report = (name: string) => {
     const now = Date.now();
     // 变化时立刻报;没变也每 150ms 补报一次,宿主那边可能已在指针移出又移回时
@@ -28,6 +30,7 @@ export function installCursorReporter(doc: Document = document): void {
   doc.addEventListener(
     'pointermove',
     (e) => {
+      if (forced) return report(forced);
       const el = e.target as Element | null;
       if (!el || !el.closest) return report('default');
       // 按钮(含里面的文字/图标)一律手型,不依赖命中的是哪个子节点。
@@ -45,4 +48,18 @@ export function installCursorReporter(doc: Document = document): void {
   };
   doc.documentElement.addEventListener('pointerleave', leave);
   doc.addEventListener('mouseleave', leave);
+
+  /** 拖拽期间覆盖光标:`move` = 十字移动箭头;传空串恢复跟随命中元素。 */
+  window.setDragCursor = (name: string) => {
+    forced = name;
+    last = '';
+    report(name || 'default');
+  };
+}
+
+declare global {
+  interface Window {
+    /** 拖拽进行中由面板 App 调用,覆盖光标;空串恢复。见 `installCursorReporter`。 */
+    setDragCursor?(name: string): void;
+  }
 }

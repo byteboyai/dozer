@@ -514,6 +514,13 @@ impl TodoService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn delete_todo(&self, id: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+        Box::pin(async move {
+            Client::delete_todo(self, id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
     fn reorder_todo(
         &self,
         id: i64,

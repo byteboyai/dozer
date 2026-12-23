@@ -24,6 +24,8 @@ mod protocol;
 #[cfg(feature = "ui")]
 mod state;
 #[cfg(feature = "ui")]
+pub use state::DetailFileView;
+#[cfg(feature = "ui")]
 mod update;
 #[cfg(feature = "ui")]
 pub mod view;

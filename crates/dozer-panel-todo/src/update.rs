@@ -435,7 +435,59 @@ pub fn update(
             });
         }
         Message::DetailClose => ws_state.close_detail(),
+        // 组内上下条导航:本地算邻居并切下标;有未提交内容时不动(按钮同时置灰)。
+        // 回合/执行状态的回填由 `App::todo_detail_navigate` 拉。
+        Message::DetailNavigate(delta) => {
+            if ws_state.detail_has_draft() {
+                return;
+            }
+            let Some(next_idx) = ws_state
+                .detail_open_id()
+                .and_then(|id| ws_state.detail_group_neighbor(id, delta))
+                .and_then(|next| ws_state.items.iter().position(|t| t.id == next))
+            else {
+                return;
+            };
+            ws_state.detail_menu = None;
+            ws_state.open_detail(next_idx, Vec::new());
+        }
+        Message::DetailDeleteRequest => {
+            ws_state.detail_menu = None;
+            ws_state.detail_delete_confirm = !ws_state.detail_is_executing();
+        }
+        Message::DetailDeleteCancel => ws_state.detail_delete_confirm = false,
+        Message::DetailDeleteConfirm => {
+            ws_state.detail_delete_confirm = false;
+            if ws_state.detail_is_executing() {
+                return;
+            }
+            let Some(item) = ws_state.detail_open.and_then(|idx| ws_state.items.get(idx)) else {
+                return;
+            };
+            let id = item.id;
+            let service = service.clone();
+            handle.spawn(async move {
+                let res = service.delete_todo(id).await.map_err(|e| e.message);
+                emit(Message::Mutated(res));
+            });
+        }
         Message::DetailMenuClose => ws_state.detail_menu = None,
+        // "返回任务":清掉文件预览,正文回到任务内容(滚动位置由网页恢复)。
+        Message::DetailCloseFile => {
+            ws_state.detail_file = None;
+            ws_state.begin_detail_file();
+        }
+        Message::DetailFileLoaded(_, seq, view) => {
+            if seq == ws_state.detail_file_seq && ws_state.detail_open.is_some() {
+                ws_state.detail_file = Some(view);
+            }
+        }
+        Message::DetailPathsChecked(_, todo_id, paths) => {
+            if ws_state.detail_open_id() == Some(todo_id) {
+                ws_state.detail_paths = paths;
+            }
+        }
+        Message::DetailEditDirty(dirty) => ws_state.detail_edit_dirty = dirty,
         Message::DetailMenuToggle(menu) => {
             if ws_state.detail_menu == Some(menu) {
                 ws_state.detail_menu = None;

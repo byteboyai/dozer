@@ -30,6 +30,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::AddTodo { .. }
             | Request::ToggleTodo { .. }
             | Request::EditTodoText { .. }
+            | Request::DeleteTodo { .. }
             | Request::ReorderTodo { .. }
             | Request::SetTodoPlanDate { .. }
             | Request::AssignTodoAgent { .. }
@@ -307,6 +308,12 @@ pub(crate) fn handle(
                 },
             }
         }
+        Request::DeleteTodo { id, actor } => match todos.delete(id, actor.as_deref()) {
+            Ok(()) => Reply::Ok,
+            Err(e) => Reply::Error {
+                message: format!("删除任务失败: {e}"),
+            },
+        },
         Request::ReorderTodo { id, after_id } => match todos.reorder(id, after_id) {
             Ok(todo) => Reply::Todo { todo },
             Err(e) => Reply::Error {

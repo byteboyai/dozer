@@ -11,7 +11,9 @@ import {
   cursorName,
   encodeCursor,
   encodeEvent,
+  lineWindow,
   type DetailPayload,
+  type DetailFilePayload,
   type OutEvent,
 } from './protocol.ts';
 
@@ -26,6 +28,8 @@ const app = document.getElementById('app')!;
 let payload: DetailPayload | null = null;
 let mode: 'view' | 'edit' = 'view';
 let editor: EditorView | null = null;
+// 查看文件前任务正文的滚动位置,返回任务时恢复。
+let taskScrollTop = 0;
 
 function post(event: OutEvent): void {
   window.ipc?.postMessage(encodeEvent(event));
@@ -42,16 +46,131 @@ function destroyEditor(): void {
   editor = null;
 }
 
+// 弹窗内文件最多渲染多少行。
+const MAX_ROWS = 5000;
+// 当前任务正文里已经请宿主核对过的路径(换任务/改正文后重新核对)。
+let checkedKey = '';
+let dirty = false;
+
+function setDirty(next: boolean): void {
+  if (dirty === next) return;
+  dirty = next;
+  post({ kind: 'edit_dirty', dirty });
+}
+
 function showView(): void {
   if (!payload) return;
   mode = 'view';
   destroyEditor();
+  setDirty(false);
+  // 先记下任务正文的滚动位置,再拆 DOM。
+  const current = app.querySelector<HTMLElement>('.task');
+  if (current) taskScrollTop = current.scrollTop;
   app.replaceChildren();
+  if (payload.file) {
+    showFileView(payload.file);
+    return;
+  }
   const view = document.createElement('div');
-  view.className = 'md';
+  view.className = 'md task';
   view.innerHTML = renderMarkdown(payload.text);
+  markPaths(view);
   view.addEventListener('dblclick', () => startEdit());
+  view.addEventListener('click', onPathClick);
   app.appendChild(view);
+  view.scrollTop = taskScrollTop;
+  requestPathCheck(view);
+}
+
+/** 宿主确认存在的路径才显示为可点。 */
+function markPaths(view: HTMLElement): void {
+  const known = new Set(payload?.paths ?? []);
+  view.querySelectorAll<HTMLElement>('[data-path]').forEach((el) => {
+    el.classList.toggle('md-path', known.has(el.getAttribute('data-path') ?? ''));
+  });
+}
+
+function requestPathCheck(view: HTMLElement): void {
+  const paths = [...new Set([...view.querySelectorAll('[data-path]')].map((el) => el.getAttribute('data-path') ?? ''))];
+  const key = `${payload?.id}\n${paths.join('\n')}`;
+  if (key === checkedKey) return;
+  checkedKey = key;
+  if (paths.length > 0) post({ kind: 'check_paths', paths });
+}
+
+function onPathClick(e: MouseEvent): void {
+  if (mode !== 'view') return;
+  const el = (e.target as Element | null)?.closest<HTMLElement>('.md-path');
+  const path = el?.getAttribute('data-path');
+  if (!el || !path) return;
+  const line = Number(el.getAttribute('data-line')) || null;
+  post({ kind: 'open_file', path, line });
+}
+
+function showFileView(file: DetailFilePayload): void {
+  const wrap = document.createElement('div');
+  wrap.className = 'file-view';
+
+  const bar = document.createElement('div');
+  bar.className = 'file-bar';
+  const pathEl = document.createElement('span');
+  pathEl.className = 'file-path';
+  pathEl.textContent = file.rel_path;
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.textContent = payload?.labels.back ?? 'Back';
+  back.addEventListener('click', () => post({ kind: 'close_file' }));
+  const openBtn = document.createElement('button');
+  openBtn.type = 'button';
+  openBtn.className = 'primary';
+  openBtn.textContent = payload?.labels.openInPreview ?? 'Open in preview';
+  openBtn.addEventListener('click', () => post({ kind: 'open_in_preview' }));
+  bar.append(pathEl, back);
+  // 找不到的文件没有可在预览面板打开的东西。
+  if (file.text !== null || file.kind === 'unsupported') bar.append(openBtn);
+
+  wrap.append(bar);
+  let hitRow: HTMLElement | null = null;
+  if (file.notice) {
+    const notice = document.createElement('div');
+    notice.className = 'file-notice';
+    notice.textContent = file.notice;
+    wrap.append(notice);
+  } else if (file.text !== null) {
+    const body = document.createElement('div');
+    body.className = file.kind === 'markdown' ? 'md' : 'file-body';
+    if (file.kind === 'markdown') {
+      body.innerHTML = renderMarkdown(file.text);
+    } else {
+      const lines = file.text.split('\n');
+      const [start, end] = lineWindow(lines.length, file.line, MAX_ROWS);
+      for (let i = start; i < end; i += 1) {
+        const row = document.createElement('div');
+        row.className = 'file-row';
+        const ln = document.createElement('span');
+        ln.className = 'ln';
+        ln.textContent = String(i + 1);
+        const code = document.createElement('span');
+        code.textContent = lines[i] ?? '';
+        row.append(ln, code);
+        if (i + 1 === file.line) {
+          row.classList.add('hit');
+          hitRow = row;
+        }
+        body.appendChild(row);
+      }
+      if (end - start < lines.length) {
+        const more = document.createElement('div');
+        more.className = 'file-notice';
+        more.textContent = payload?.labels.truncated ?? '';
+        wrap.append(more);
+      }
+    }
+    wrap.append(body);
+  }
+  app.appendChild(wrap);
+  // 元素进了文档才滚得动。
+  hitRow?.scrollIntoView({ block: 'center' });
 }
 
 function startEdit(): void {
@@ -107,6 +226,9 @@ function startEdit(): void {
       extensions: [
         history(),
         drawSelection(),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) setDirty(u.state.doc.toString() !== current.text);
+        }),
         markdown(),
         EditorView.lineWrapping,
         ...themeFor(current.scheme),
@@ -130,8 +252,26 @@ function setPayload(next: DetailPayload): void {
     // 编辑中:不覆盖用户正在改的内容;只更新基准文本(保存时用来判断“没改动”)。
     return;
   }
+  if (previous && previous.id !== next.id) {
+    // 换了任务:滚动回顶部,旧正文不再参与记忆滚动位置。
+    taskScrollTop = 0;
+    checkedKey = '';
+    app.replaceChildren();
+  }
   showView();
 }
+
+// 查看文件时:Esc 先返回任务,再按一次才关弹窗;编辑态 Esc 由编辑器取消。
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || mode !== 'view') return;
+  if (payload?.file) {
+    e.preventDefault();
+    post({ kind: 'close_file' });
+  } else {
+    e.preventDefault();
+    post({ kind: 'close' });
+  }
+});
 
 window.__dozerDetail = {
   set(json: string) {
@@ -142,14 +282,6 @@ window.__dozerDetail = {
     }
   },
 };
-
-// 查看模式下 Esc 关闭整个弹窗(编辑模式的 Esc 由编辑器取消编辑)。
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && mode === 'view') {
-    e.preventDefault();
-    post({ kind: 'close' });
-  }
-});
 
 // 页面想要的鼠标光标:窗口级 cursor rect 会盖掉 WebKit 自己设的,所以报给宿主去设。
 let lastCursor = '';

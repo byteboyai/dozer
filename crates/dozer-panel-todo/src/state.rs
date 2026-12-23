@@ -132,6 +132,23 @@ impl Drop for DetailWatch {
     }
 }
 
+/// 弹窗内只读预览的一个本地文件(安全校验通过后宿主写入)。
+#[derive(Debug, Clone, PartialEq)]
+pub struct DetailFileView {
+    /// 解析后的绝对路径(项目目录内,符号链接已解析)。
+    pub abs_path: String,
+    /// 展示用的项目相对路径。
+    pub rel_path: String,
+    /// 目标行(1-based),仅代码/纯文本生效。
+    pub line: Option<usize>,
+    /// 可读的纯文本内容(UTF-8 有损解码);不可读/二进制/超大文件为 `None`。
+    pub text: Option<String>,
+    /// 不可直接内嵌查看时的降级提示文案(keyed 已在宿主解析)。
+    pub notice: Option<String>,
+    /// 扩展名归类:`code` / `markdown` / `unsupported`。
+    pub kind: &'static str,
+}
+
 /// Todo 面板挂在每个 `Workspace` 上的状态。
 #[derive(Default)]
 pub struct WorkspaceState {
@@ -197,6 +214,23 @@ pub struct WorkspaceState {
     pub detail_watch: Option<DetailWatch>,
     pub detail_execution: Option<dozer_model::TaskExecutionInfo>,
     pub detail_execution_error: Option<String>,
+    /// 打开详情弹窗时锁定的"同组"任务 id 顺序:即当时当前分类/来源/状态/搜索
+    /// 叠加后可见的列表(跨分段)。导航上一条/下一条只在这组里找;弹窗期间
+    /// 状态变化、新增、被删都不改这组顺序,已被删的 id 跳过。`None` = 弹窗未开。
+    pub detail_group: Vec<i64>,
+    /// 弹窗内当前只读预览的文件(宿主解析后的绝对路径、行号、分类/文本)。
+    /// `None` = 正文回到任务内容。
+    pub detail_file: Option<DetailFileView>,
+    /// 详情弹窗"删除任务"确认框是否展开。危险操作不可撤销:先在详情弹窗里
+    /// 点删除按钮武装(`DetailDeleteRequest`),确认框里再点"删除"才真正发起
+    /// `DeleteTodo` RPC;取消/遮罩收起。
+    pub detail_delete_confirm: bool,
+    /// 弹窗正文编辑器里有未保存的改动(网页上报);为真时禁止上下条导航。
+    pub detail_edit_dirty: bool,
+    /// 文件预览请求序号:过期的后台读取结果按它丢弃。
+    pub detail_file_seq: u64,
+    /// 当前任务正文引用到、且确实存在于项目内的路径(网页据此标为可点)。
+    pub detail_paths: Vec<String>,
     /// "清空列表"确认弹窗是否展开。点 footbar「清空列表」按钮先弹这个
     /// 确认框(危险操作,不可撤销),取消/遮罩收起,确认才真正触发
     /// `Message::ClearListConfirm`。
@@ -447,6 +481,11 @@ impl WorkspaceState {
         self.clear_confirm
     }
 
+    /// 详情弹窗"删除任务"确认框是否打开。
+    pub fn detail_delete_confirm_open(&self) -> bool {
+        self.detail_delete_confirm
+    }
+
     pub fn detail_turns(&self) -> &[dozer_model::TurnRecord] {
         &self.detail_turns
     }
@@ -496,6 +535,76 @@ impl WorkspaceState {
         self.detail_open = Some(idx);
         self.detail_turns = turns;
         self.detail_reply_draft.clear();
+        self.detail_delete_confirm = false;
+        self.reset_detail_content();
+    }
+
+    /// 换任务/关弹窗时清掉只属于当前任务的正文状态。
+    pub(crate) fn reset_detail_content(&mut self) {
+        self.detail_file = None;
+        self.detail_file_seq = self.detail_file_seq.wrapping_add(1);
+        self.detail_paths.clear();
+        self.detail_edit_dirty = false;
+    }
+
+    /// 当前弹窗任务的 id。
+    pub fn detail_open_id(&self) -> Option<i64> {
+        self.items.get(self.detail_open?).map(|t| t.id)
+    }
+
+    /// 发起一次文件读取:返回本次序号。
+    pub fn begin_detail_file(&mut self) -> u64 {
+        self.detail_file_seq = self.detail_file_seq.wrapping_add(1);
+        self.detail_file_seq
+    }
+
+    /// 有未提交的回复或未保存的正文时,切换任务会丢内容。
+    pub fn detail_has_draft(&self) -> bool {
+        self.detail_edit_dirty || !self.detail_reply_draft.trim().is_empty()
+    }
+
+    /// 当前任务是否正在被无头执行(执行中不允许删除)。
+    pub fn detail_is_executing(&self) -> bool {
+        self.detail_processing
+            || self.detail_execution.as_ref().is_some_and(|i| {
+                matches!(
+                    i.status,
+                    dozer_model::TaskExecutionStatus::Running
+                        | dozer_model::TaskExecutionStatus::Queued
+                )
+            })
+    }
+
+    /// 打开详情弹窗时锁定当前可见组(`detail_group`)。由宿主在调用 `open_detail`
+    /// 之后紧接着写入;组顺序 = 推送载荷里前端可见的任务顺序,与 `items` 当前
+    /// 下标不一定一致(前端还有搜索/状态筛选),所以这里存 id 而不是下标。
+    pub fn set_detail_group(&mut self, ids: Vec<i64>) {
+        self.detail_group = ids;
+    }
+
+    /// 当前在组内的位置(按下标在 `detail_group` 里找),供上一条/下一条导航。
+    pub fn detail_group_position(&self, id: i64) -> Option<usize> {
+        self.detail_group.iter().position(|g| *g == id)
+    }
+
+    /// 宿主解析并校验通过后写入当前文件预览。
+    pub fn set_detail_file(&mut self, file: Option<DetailFileView>) {
+        self.detail_file = file;
+    }
+
+    /// 组内第 `offset` 个仍存在于 `items` 的任务 id(用于导航;`offset` 为 -1/1)。
+    /// 已被删除的 id 跳过;组边界之外返回 `None`(按钮置灰,不循环)。
+    pub fn detail_group_neighbor(&self, current: i64, offset: isize) -> Option<i64> {
+        let pos = self.detail_group_position(current)?;
+        let mut i = pos as isize + offset;
+        while i >= 0 && i < self.detail_group.len() as isize {
+            let candidate = self.detail_group[i as usize];
+            if self.items.iter().any(|t| t.id == candidate) {
+                return Some(candidate);
+            }
+            i += offset;
+        }
+        None
     }
 
     pub fn close_detail(&mut self) {
@@ -508,6 +617,9 @@ impl WorkspaceState {
         self.detail_turns.clear();
         self.detail_reply_draft.clear();
         self.detail_processing = false;
+        self.detail_delete_confirm = false;
+        self.detail_group.clear();
+        self.reset_detail_content();
     }
 
     /// 乐观本地插入一条人类回合(提交回复时,不等 RPC 回来就先看到)。
@@ -560,6 +672,24 @@ pub enum Message {
     TextInputMenuOpen(crate::adapter::TextInputTarget),
     /// 关闭详情弹窗(Esc / 点外部 / 点关闭按钮)。
     DetailClose,
+    /// 详情弹窗上一条/下一条导航(`-1` / `+1`,组内顺序,不循环)。
+    /// 内核拦截,转发到 `App::todo_detail_navigate`;本地 `update` 只在
+    /// 草稿为空时切下标,有未提交回复时不动(防丢草稿)。
+    DetailNavigate(isize),
+    /// 弹窗内"返回任务":清掉当前文件预览。
+    DetailCloseFile,
+    /// 后台读完弹窗内要查看的文件:`(项目 id, 请求序号, 内容)`。过期序号丢弃。
+    DetailFileLoaded(i64, u64, DetailFileView),
+    /// 后台校验完正文引用的路径:`(项目 id, 任务 id, 存在的路径)`。
+    DetailPathsChecked(i64, i64, Vec<String>),
+    /// 网页上报正文编辑器是否有未保存改动。
+    DetailEditDirty(bool),
+    /// 详情弹窗删除按钮:打开删除确认框(不直接删)。
+    DetailDeleteRequest,
+    /// 确认框"取消"/点遮罩:收起确认框,任务不动。
+    DetailDeleteCancel,
+    /// 确认框"删除":发起删除 RPC,成功后关闭弹窗。
+    DetailDeleteConfirm,
     /// 详情弹窗里的“发送给 Agent”(带任务 id):内核拦截,转发到
     /// `App::todo_send_to_agent`,发完关闭弹窗。
     DetailSendToAgent(i64),
@@ -804,7 +934,57 @@ impl Message {
     pub fn result_project(&self) -> Option<i64> {
         match self {
             Self::AsyncResult(token, _) => dozer_panel_host::project_of(token.scope()),
+            Self::DetailFileLoaded(project_id, ..) | Self::DetailPathsChecked(project_id, ..) => {
+                Some(*project_id)
+            }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod detail_popup_tests {
+    use super::*;
+
+    fn item(id: i64) -> dozer_model::TodoInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "project_id": 1, "text": "t", "done": false, "created_ms": 0,
+            "completed_ms": null, "dispatch_session_id": null, "plan_date": null,
+            "assigned_agent": null,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn neighbors_follow_the_locked_group_and_skip_deleted_tasks() {
+        let mut ws = WorkspaceState {
+            items: vec![item(1), item(3)],
+            ..Default::default()
+        };
+        ws.set_detail_group(vec![3, 2, 1]);
+        assert_eq!(ws.detail_group_neighbor(3, 1), Some(1));
+        assert_eq!(ws.detail_group_neighbor(3, -1), None);
+        assert_eq!(ws.detail_group_neighbor(1, 1), None);
+    }
+
+    #[test]
+    fn switching_task_resets_content_state_and_drops_stale_loads() {
+        let mut ws = WorkspaceState {
+            items: vec![item(1), item(2)],
+            ..Default::default()
+        };
+        ws.open_detail(0, Vec::new());
+        let seq = ws.begin_detail_file();
+        ws.detail_edit_dirty = true;
+        ws.detail_delete_confirm = true;
+        ws.detail_paths = vec!["a".into()];
+        assert!(ws.detail_has_draft());
+
+        ws.open_detail(1, Vec::new());
+        assert_ne!(ws.detail_file_seq, seq, "旧的后台读取要被丢弃");
+        assert!(!ws.detail_has_draft());
+        assert!(!ws.detail_delete_confirm_open());
+        assert!(ws.detail_paths.is_empty());
+        assert_eq!(ws.detail_open_id(), Some(2));
     }
 }

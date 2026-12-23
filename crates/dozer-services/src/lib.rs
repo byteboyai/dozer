@@ -126,6 +126,8 @@ pub trait TodoService: Send + Sync {
     fn add_todo(&self, project_id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>>;
     fn toggle_todo(&self, id: i64, done: bool) -> BoxFuture<'_, Result<(), ServiceError>>;
     fn edit_todo_text(&self, id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>>;
+    /// 删除一条任务(只由用户在界面发起;MCP 不暴露)。`id` 不存在 → 错误。
+    fn delete_todo(&self, id: i64) -> BoxFuture<'_, Result<(), ServiceError>>;
     fn reorder_todo(
         &self,
         id: i64,
@@ -782,6 +784,9 @@ mod tests {
             unit()
         }
         fn edit_todo_text(&self, _i: i64, _t: String) -> BoxFuture<'_, Result<(), ServiceError>> {
+            unit()
+        }
+        fn delete_todo(&self, _i: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
             unit()
         }
         fn reorder_todo(

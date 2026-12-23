@@ -4,6 +4,7 @@ import { send } from '../ipc.ts';
 import { UiStore } from '../uiStore.ts';
 import { visibleItems } from '../filter.ts';
 import { splitSegments } from '../segments.ts';
+import { boardColumns } from '../board.ts';
 import { afterIdForSlot, isNoopMove, moveToSlot, reconcilePendingOrder, slotFromY } from '../reorder.ts';
 import { decideAdd, decideEdit } from '../limits.ts';
 import { Toolbar } from './Toolbar.tsx';
@@ -90,6 +91,14 @@ export function App({ payload }: { payload: ViewPayload }) {
       : settledPending ?? activeIds;
   const activeById = new Map(segs.active.map((i) => [i.id, i]));
   const activeOrdered = previewIds.map((id) => activeById.get(id)!).filter(Boolean);
+  // 详情弹窗"同组":列表视图 = 当前筛选可见、跨分段按显示顺序;看板视图 = 卡片所在那一列。
+  const detailGroupFor = (it: CardData): number[] => {
+    if (payload.view === 'board') {
+      const cols = boardColumns(visible);
+      return (cols[it.state] ?? []).map((c) => c.id);
+    }
+    return visible.map((c) => c.id);
+  };
 
   // 服务端顺序追上预览(或条目集合变了)后清掉待定预览。
   useEffect(() => {
@@ -202,6 +211,23 @@ export function App({ payload }: { payload: ViewPayload }) {
     };
   }, [bdrag?.id]);
 
+  // 越过阈值进入拖拽后:整个面板显示移动光标、禁止选中文字;放下/取消时恢复。
+  const dragging = !!drag?.active || !!bdrag?.active;
+  useEffect(() => {
+    if (!dragging) return;
+    const block = (e: Event) => e.preventDefault();
+    document.body.classList.add('is-card-dragging');
+    // 越过阈值之前可能已经划出了一点选区。
+    window.getSelection()?.removeAllRanges();
+    document.addEventListener('selectstart', block);
+    window.setDragCursor?.('move');
+    return () => {
+      document.body.classList.remove('is-card-dragging');
+      document.removeEventListener('selectstart', block);
+      window.setDragCursor?.('');
+    };
+  }, [dragging]);
+
   const openPopover = (p: PopoverState) => {
     setEditingId(null);
     setPopover(p);
@@ -235,7 +261,7 @@ export function App({ payload }: { payload: ViewPayload }) {
         setPopover(null);
         send({ kind: 'send_to_agent', id: it.id });
       }}
-      onOpenDetail={() => send({ kind: 'open_detail', id: it.id })}
+      onOpenDetail={() => send({ kind: 'open_detail', id: it.id, group: detailGroupFor(it) })}
       onPointerDown={onCardPointerDown(it.id)}
     />
   );

@@ -77,7 +77,10 @@ button:disabled, button:disabled * { cursor: default !important; }
 .todo-card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
   margin-bottom: 8px; box-shadow: var(--shadow); user-select: none; }
 .todo-card.is-selected { border-color: var(--gold); }
-.todo-card.is-dragging { opacity: .55; cursor: grabbing; }
+/* 拖拽进行中整页禁止选中文字(否则划过的其他卡片会被高亮);
+   指针走宿主 IPC 上报 `move`(十字箭头),见 ipc.ts / window_events.rs。 */
+body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -webkit-user-select: none !important; cursor: move !important; }
+.todo-card.is-dragging { opacity: .55; }
 .card-top { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--dim); }
 .card-number { color: var(--cream); }
 .spacer { flex: 1; }

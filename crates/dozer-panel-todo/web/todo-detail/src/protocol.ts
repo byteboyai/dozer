@@ -6,9 +6,20 @@ export interface DetailLabels {
   hint: string;
   empty: string;
   tooLong: string;
+  back: string;
+  openInPreview: string;
+  truncated: string;
 }
 
 /** 宿主推来的整份状态。`colors` 是 CSS 变量名 -> 色值(宿主主题的真实取值)。 */
+export interface DetailFilePayload {
+  rel_path: string;
+  line: number | null;
+  text: string | null;
+  notice: string | null;
+  kind: 'code' | 'markdown' | 'unsupported';
+}
+
 export interface DetailPayload {
   id: number;
   text: string;
@@ -16,12 +27,20 @@ export interface DetailPayload {
   scheme: 'dark' | 'light';
   labels: DetailLabels;
   colors: Record<string, string>;
+  /** 正文引用里确实存在于项目内的路径(宿主核对后回填)。 */
+  paths: string[];
+  file: DetailFilePayload | null;
 }
 
 export type OutEvent =
   | { kind: 'ready' }
   | { kind: 'close' }
-  | { kind: 'edit_text'; id: number; text: string };
+  | { kind: 'edit_text'; id: number; text: string }
+  | { kind: 'open_file'; path: string; line: number | null }
+  | { kind: 'open_in_preview' }
+  | { kind: 'check_paths'; paths: string[] }
+  | { kind: 'edit_dirty'; dirty: boolean }
+  | { kind: 'close_file' };
 
 export type EditCheck =
   | { ok: true; text: string }
@@ -34,6 +53,45 @@ export function checkEdit(draft: string, original: string, maxChars: number): Ed
   if ([...text].length > maxChars) return { ok: false, reason: 'too_long' };
   if (text === original.trim()) return { ok: false, reason: 'unchanged' };
   return { ok: true, text };
+}
+
+/** 从链接地址/反引号片段里抽出本地相对路径与可选 `:行号`。
+ * 带 scheme、绝对路径、`~`、`..` 一律不认;是否真的存在由宿主核对。 */
+export function parsePathRef(raw: string): { path: string; line: number | null } | null {
+  let s = raw.trim();
+  let line: number | null = null;
+  const suffix = /^(.+?):(\d+)$/.exec(s);
+  if (suffix && Number(suffix[2]) > 0) {
+    s = suffix[1]!;
+    line = Number(suffix[2]);
+  }
+  if (!s || s.startsWith('/') || s.startsWith('~')) return null;
+  if (/[\u0000-\u001f<>:"|?*\\#]/.test(s)) return null;
+  if (s.split('/').includes('..') || s.endsWith('/')) return null;
+  return { path: s, line };
+}
+
+/** 链接地址版:marked 会把中文、空格百分号编码,先解回来。 */
+export function parseHref(href: string): { path: string; line: number | null } | null {
+  try {
+    return parsePathRef(decodeURI(href));
+  } catch {
+    return null;
+  }
+}
+
+/** 行内代码版:只有长得像路径(带目录或扩展名)的才算,避免把每个标识符都拿去核对。 */
+export function parseCodeRef(text: string): { path: string; line: number | null } | null {
+  const ref = parsePathRef(text);
+  return ref && /\/|\.[A-Za-z0-9]{1,10}$/.test(ref.path) ? ref : null;
+}
+
+/** 大文件只渲染一段行,保证目标行落在段内。返回 `[start, end)`(0 起)。 */
+export function lineWindow(total: number, target: number | null, max: number): [number, number] {
+  if (total <= max) return [0, total];
+  const wanted = (target ?? 1) - 1 - Math.floor(max / 2);
+  const start = Math.min(Math.max(wanted, 0), total - max);
+  return [start, start + max];
 }
 
 /** 悬停元素 -> 要宿主设的鼠标光标名。 */

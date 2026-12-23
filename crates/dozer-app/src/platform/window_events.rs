@@ -88,6 +88,8 @@ pub(crate) fn web_cursor_code(name: &str) -> u8 {
         "grab" => 3,
         "grabbing" => 4,
         "ns-resize" => 5,
+        // 拖拽移动卡片:十字箭头(网页在拖拽期间经 cursor IPC 上报 `move`)。
+        "move" => 6,
         _ => 0,
     }
 }
@@ -99,6 +101,7 @@ pub(crate) fn web_cursor_icon(code: u8) -> CursorIcon {
         3 => CursorIcon::Grab,
         4 => CursorIcon::Grabbing,
         5 => CursorIcon::NsResize,
+        6 => CursorIcon::Move,
         _ => CursorIcon::Default,
     }
 }

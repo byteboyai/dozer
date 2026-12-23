@@ -287,17 +287,62 @@ impl From<SetStatusTarget> for TodoState {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TodoWebviewEvent {
     Ready,
-    Failed { reason: String },
-    Add { text: String },
-    Toggle { id: i64 },
-    EditText { id: i64, text: String },
-    Reorder { id: i64, after_id: Option<i64> },
-    SetStatus { id: i64, state: SetStatusTarget },
-    SetPlanDate { id: i64, date: String },
-    SendToAgent { id: i64 },
-    SetCategory { id: i64, category_id: Option<i64> },
-    OpenDetail { id: i64 },
-    AddHeight { px: f32 },
+    Failed {
+        reason: String,
+    },
+    Add {
+        text: String,
+    },
+    Toggle {
+        id: i64,
+    },
+    EditText {
+        id: i64,
+        text: String,
+    },
+    Reorder {
+        id: i64,
+        after_id: Option<i64>,
+    },
+    SetStatus {
+        id: i64,
+        state: SetStatusTarget,
+    },
+    SetPlanDate {
+        id: i64,
+        date: String,
+    },
+    SendToAgent {
+        id: i64,
+    },
+    SetCategory {
+        id: i64,
+        category_id: Option<i64>,
+    },
+    OpenDetail {
+        id: i64,
+        group: Option<Vec<i64>>,
+    },
+    /// 详情弹窗内点击了一个本地文件路径(相对项目根,可带 `:行号`)。
+    OpenFile {
+        path: String,
+        line: Option<usize>,
+    },
+    /// 正文里像路径的引用,请宿主核对哪些确实存在。
+    CheckPaths {
+        paths: Vec<String>,
+    },
+    /// 正文编辑器是否有未保存改动。
+    EditDirty {
+        dirty: bool,
+    },
+    /// 弹窗内"返回任务"(清掉当前文件预览)。
+    CloseFile,
+    /// 详情弹窗内"在预览面板打开"当前文件。
+    OpenInPreview,
+    AddHeight {
+        px: f32,
+    },
 }
 
 pub fn parse_todo_event(body: &str) -> Result<TodoWebviewEvent, String> {
@@ -309,8 +354,23 @@ pub fn parse_todo_event(body: &str) -> Result<TodoWebviewEvent, String> {
 #[derive(Debug, Clone)]
 pub enum Routed {
     Message(Message),
-    SendToAgent { id: i64 },
-    OpenDetail { idx: usize },
+    SendToAgent {
+        id: i64,
+    },
+    OpenDetail {
+        idx: usize,
+        group: Vec<i64>,
+    },
+    /// 详情弹窗内查看/在预览面板打开本地文件。宿主拿到后做项目目录内安全校验。
+    OpenFile {
+        path: String,
+        line: Option<usize>,
+    },
+    CheckPaths {
+        paths: Vec<String>,
+    },
+    CloseFile,
+    OpenInPreview,
 }
 
 fn index_of(items: &[TodoInfo], id: i64) -> Option<usize> {
@@ -378,9 +438,18 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
             index_of(items, id)?;
             Some(Routed::Message(Message::SetCategory(id, category_id)))
         }
-        Ev::OpenDetail { id } => Some(Routed::OpenDetail {
+        Ev::OpenDetail { id, group } => Some(Routed::OpenDetail {
             idx: index_of(items, id)?,
+            group: group.unwrap_or_default(),
         }),
+        Ev::OpenFile { path, line } => {
+            let line = line.filter(|l| *l > 0);
+            Some(Routed::OpenFile { path, line })
+        }
+        Ev::CheckPaths { paths } => Some(Routed::CheckPaths { paths }),
+        Ev::EditDirty { dirty } => Some(Routed::Message(Message::DetailEditDirty(dirty))),
+        Ev::CloseFile => Some(Routed::CloseFile),
+        Ev::OpenInPreview => Some(Routed::OpenInPreview),
         Ev::AddHeight { px } => px
             .is_finite()
             .then_some(Routed::Message(Message::AddHeight(px))),
@@ -708,8 +777,11 @@ mod tests {
                 },
             ),
             (
-                r#"{"kind":"open_detail","id":3}"#,
-                TodoWebviewEvent::OpenDetail { id: 3 },
+                r#"{"kind":"open_detail","id":3,"group":[1,2,3]}"#,
+                TodoWebviewEvent::OpenDetail {
+                    id: 3,
+                    group: Some(vec![1, 2, 3]),
+                },
             ),
             (
                 r#"{"kind":"add_height","px":120.0}"#,
@@ -764,7 +836,10 @@ mod tests {
                 id: 999,
                 category_id: None,
             },
-            TodoWebviewEvent::OpenDetail { id: 999 },
+            TodoWebviewEvent::OpenDetail {
+                id: 999,
+                group: None,
+            },
         ] {
             assert!(route_event(&items, ev.clone()).is_none(), "{ev:?}");
         }
@@ -775,8 +850,8 @@ mod tests {
         let items = items3();
         let r = route_event(&items, TodoWebviewEvent::Toggle { id: 3 }).unwrap();
         assert!(matches!(r, Routed::Message(Message::Toggle(2))));
-        let r = route_event(&items, TodoWebviewEvent::OpenDetail { id: 2 }).unwrap();
-        assert!(matches!(r, Routed::OpenDetail { idx: 1 }));
+        let r = route_event(&items, TodoWebviewEvent::OpenDetail { id: 2, group: None }).unwrap();
+        assert!(matches!(r, Routed::OpenDetail { idx: 1, .. }));
         let r = route_event(
             &items,
             TodoWebviewEvent::SetStatus {
@@ -972,7 +1047,10 @@ mod tests {
                     id: temp,
                     category_id: None,
                 },
-                TodoWebviewEvent::OpenDetail { id: temp },
+                TodoWebviewEvent::OpenDetail {
+                    id: temp,
+                    group: None,
+                },
             ] {
                 assert!(
                     route_event(&items, ev.clone()).is_none(),

@@ -17,6 +17,7 @@ mod layout;
 mod locale;
 mod message;
 mod state;
+mod todo_detail_file;
 mod todo_execution;
 mod update;
 mod view;

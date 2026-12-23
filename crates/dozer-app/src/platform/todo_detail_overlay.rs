@@ -256,7 +256,12 @@ impl TodoDetailOverlay {
                         Message::Noop
                     }
                     Some("close") => Message::Todo(todo::Message::DetailClose),
-                    Some("edit_text") => match todo::parse_todo_event(body) {
+                    Some("edit_text")
+                    | Some("open_file")
+                    | Some("open_in_preview")
+                    | Some("close_file")
+                    | Some("check_paths")
+                    | Some("edit_dirty") => match todo::parse_todo_event(body) {
                         Ok(event) => Message::TodoContentWebviewEvent(event),
                         Err(error) => {
                             dozer_core::log_warn!(LOG, %error, "无法解析 todo-detail IPC");
@@ -324,7 +329,16 @@ impl TodoDetailOverlay {
             && key_event.logical_key
                 == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
         {
-            return vec![Message::Todo(todo::Message::DetailClose)];
+            // Esc 逐层退:删除确认 → 文件预览 → 关弹窗。
+            let ws = app.active_workspace();
+            let message = if ws.is_some_and(|ws| ws.todo.detail_delete_confirm_open()) {
+                todo::Message::DetailDeleteCancel
+            } else if ws.is_some_and(|ws| ws.todo.detail_file.is_some()) {
+                todo::Message::DetailCloseFile
+            } else {
+                todo::Message::DetailClose
+            };
+            return vec![Message::Todo(message)];
         }
         let Some(iced_event) =
             self.gpu

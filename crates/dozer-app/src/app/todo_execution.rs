@@ -1,4 +1,5 @@
 //! Task execution requests, polling lifetime and project/task/revision routing.
+use super::todo_detail_file;
 use super::*;
 use crate::extensions::{toast, todo};
 impl App {
@@ -6,28 +7,41 @@ impl App {
     /// 异步拉 `GetTodoDetail`。RPC 结果经专门的 `Message::TodoDetailLoaded`
     /// 落地——`todo::Message::Mutated` 那条通用刷新链路只刷 `items`/
     /// `categories`,不携带回合数据,不能复用。
-    pub(crate) fn todo_detail_open(&mut self, idx: usize) {
-        let Some((id, project_id, has_conversation)) = self
+    pub(crate) fn todo_detail_open(&mut self, idx: usize, group: Vec<i64>) {
+        if self
             .active_workspace()
             .and_then(|ws| ws.todo.items().get(idx))
-            .map(|item| {
-                (
-                    item.id,
+            .is_none()
+        {
+            return;
+        }
+        self.with_focused_project(|ws, _io| {
+            ws.todo.open_detail(idx, Vec::new());
+            ws.todo.set_detail_group(group);
+        });
+        self.todo_detail_fetch();
+    }
+
+    /// 拉当前弹窗任务的回合与执行状态(打开、上下条切换共用)。
+    fn todo_detail_fetch(&mut self) {
+        let Some((project_id, id, has_conversation, nonce)) =
+            self.active_workspace().and_then(|ws| {
+                let idx = ws.todo.detail_open_idx()?;
+                let item = ws.todo.items().get(idx)?;
+                Some((
                     item.project_id,
+                    item.id,
                     item.assigned_agent.is_some() || item.dispatch_session_id.is_some(),
-                )
+                    ws.todo.detail_nonce,
+                ))
             })
         else {
             return;
         };
-        self.with_focused_project(|ws, _io| {
-            ws.todo.open_detail(idx, Vec::new());
-        });
         // 没被指派过、也没有派发会话的任务,详情只是看全文,没有回合/执行状态可拉。
         if !has_conversation {
             return;
         }
-        let nonce = self.active_workspace().unwrap().todo.detail_nonce;
         let handle = self.handle.clone();
         let client = self.client.clone();
         let proxy = self.proxy.clone();
@@ -118,6 +132,102 @@ impl App {
         self.with_project(project_id, |ws, _| {
             ws.todo.set_detail_watch(watch.abort_handle())
         });
+    }
+
+    /// 详情弹窗上一条/下一条导航:先让 `todo::update` 切任务,切成了再补拉数据。
+    pub(crate) fn todo_detail_navigate(&mut self, delta: isize) {
+        let open_id = |app: &Self| app.active_workspace()?.todo.detail_open_id();
+        let before = open_id(self);
+        self.todo_message(todo::Message::DetailNavigate(delta));
+        if open_id(self) != before {
+            self.todo_detail_fetch();
+        }
+    }
+
+    /// 当前项目 id 与根目录。
+    fn todo_detail_repo(&self) -> Option<(i64, std::path::PathBuf)> {
+        let project = self.active_workspace()?.project.as_ref()?;
+        Some((project.id, std::path::PathBuf::from(&project.path)))
+    }
+
+    /// 详情弹窗内点击本地路径:后台做目录内校验与有界读取。
+    pub(crate) fn todo_detail_open_file(&mut self, raw: String, line: Option<usize>) {
+        let Some((project_id, repo)) = self.todo_detail_repo() else {
+            return;
+        };
+        let locale = self.locale.active_locale();
+        let text = |key: &str, fallback: &str| {
+            crate::i18n::panel_text("dozer.todo", key, fallback, locale)
+        };
+        let notices = todo_detail_file::Notices {
+            not_found: text("detail.file.not_found", "File not found in this project"),
+            too_large: text(
+                "detail.file.too_large",
+                "File is too large to preview inline",
+            ),
+            binary: text(
+                "detail.file.binary",
+                "Binary or non-text file; open it in the preview panel",
+            ),
+            unreadable: text("detail.file.unreadable", "File could not be read"),
+            unsupported_type: text(
+                "detail.file.unsupported_type",
+                "This file type is not shown inline; open it in the preview panel",
+            ),
+        };
+        let mut seq = None;
+        self.with_project(project_id, |ws, _| seq = Some(ws.todo.begin_detail_file()));
+        let Some(seq) = seq else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        self.handle.spawn_blocking(move || {
+            let view = todo_detail_file::load(&repo, &raw, line, notices);
+            let _ = proxy.send_event(Message::Todo(todo::Message::DetailFileLoaded(
+                project_id, seq, view,
+            )));
+        });
+    }
+
+    /// 核对正文引用的路径哪些存在(存在的才在网页上显示为可点)。
+    pub(crate) fn todo_detail_check_paths(&mut self, paths: Vec<String>) {
+        let Some((project_id, repo)) = self.todo_detail_repo() else {
+            return;
+        };
+        let Some(todo_id) = self
+            .active_workspace()
+            .and_then(|ws| ws.todo.detail_open_id())
+        else {
+            return;
+        };
+        let proxy = self.proxy.clone();
+        self.handle.spawn_blocking(move || {
+            let found = todo_detail_file::existing_paths(&repo, paths);
+            let _ = proxy.send_event(Message::Todo(todo::Message::DetailPathsChecked(
+                project_id, todo_id, found,
+            )));
+        });
+    }
+
+    /// "在预览面板打开"当前文件:关弹窗、切到 Files 面板,带行号定位。
+    pub(crate) fn todo_detail_open_in_preview(&mut self) {
+        let Some(file) = self
+            .active_workspace()
+            .and_then(|ws| ws.todo.detail_file.as_ref())
+            .filter(|f| !f.abs_path.is_empty())
+        else {
+            return;
+        };
+        let path = std::path::PathBuf::from(&file.abs_path);
+        let line = file.line;
+        self.todo_message(todo::Message::DetailClose);
+        // `panel_select` 对已选中的面板是收起,先判断两侧。
+        if self.left_view != PanelKind::Files && self.right_view != PanelKind::Files {
+            self.panel_select(PanelKind::Files);
+            // 不是用户按住图标,别让它进入拖拽待定。
+            self.rail_drag = None;
+        }
+        self.preview_open_path_at(path, line);
     }
 
     /// 详情弹窗"处理"按钮:乐观插入已经在 `todo::update`(`DetailReplySubmit`

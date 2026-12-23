@@ -280,6 +280,41 @@ impl TodoStore {
             })
     }
 
+    /// 删除一条任务(只由用户在界面发起;`dozer-mcp` 不暴露删除工具)。
+    /// 不可恢复;`id` 不存在 → `Err`;有排队中/执行中的无头执行 → `Err`
+    /// (删掉后 agent 仍会改项目文件,且界面上再也看不到、停不掉)。
+    pub fn delete(&self, id: i64, _actor: Option<&str>) -> Result<()> {
+        let conn = self.conn.lock_recover("todo.db");
+        // attempt 表与 todos 同库,由 `TaskExecutionStore` 建;单独开 todo 库时没有。
+        let has_attempts: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master
+             WHERE type = 'table' AND name = 'task_execution_attempts')",
+            [],
+            |row| row.get(0),
+        )?;
+        // 判断与删除在同一条语句里,中间插不进新的准入。
+        let sql = if has_attempts {
+            "DELETE FROM todos WHERE id = ?1 AND NOT EXISTS (
+                SELECT 1 FROM task_execution_attempts
+                WHERE todo_id = ?1 AND status IN ('queued', 'running'))"
+        } else {
+            "DELETE FROM todos WHERE id = ?1"
+        };
+        if conn.execute(sql, [id])? == 0 {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM todos WHERE id = ?1)",
+                [id],
+                |row| row.get(0),
+            )?;
+            return Err(if exists {
+                anyhow::anyhow!("任务正在执行中,无法删除")
+            } else {
+                id_not_found(id)
+            });
+        }
+        Ok(())
+    }
+
     pub fn set_plan_date(&self, id: i64, plan_date: Option<&str>) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
         let sql = format!("UPDATE todos SET plan_date = ?1 WHERE id = ?2 RETURNING {TODO_COLUMNS}");
@@ -467,6 +502,38 @@ impl TodoStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_refuses_a_task_with_an_active_execution() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.db");
+        let todos = TodoStore::new(&db).unwrap();
+        crate::task_execution::TaskExecutionStore::open(&db).unwrap();
+        let id = todos.add(1, "跑着的任务", None).unwrap().id;
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO task_execution_attempts
+             (attempt_id, todo_id, input_generation, input_fingerprint, status, created_ms)
+             VALUES ('a', ?1, 1, 'f', 'running', 0)",
+            [id],
+        )
+        .unwrap();
+
+        assert!(
+            todos
+                .delete(id, None)
+                .unwrap_err()
+                .to_string()
+                .contains("执行中")
+        );
+        conn.execute(
+            "UPDATE task_execution_attempts SET status = 'succeeded'",
+            [],
+        )
+        .unwrap();
+        todos.delete(id, None).unwrap();
+        assert!(todos.delete(id, None).is_err(), "已删除的 id 应报不存在");
+    }
 
     fn store() -> (tempfile::TempDir, TodoStore) {
         let dir = tempfile::tempdir().unwrap();

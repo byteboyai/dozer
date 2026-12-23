@@ -68,6 +68,9 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "hint": t("detail.edit_hint", "Markdown · ⌘↩ save · Esc cancel"),
                 "empty": t("detail.edit_empty", "Content cannot be empty"),
                 "tooLong": t("detail.edit_too_long", "Content is too long"),
+                "back": t("detail.file.back", "Back to task"),
+                "openInPreview": t("detail.file.open_in_preview", "Open in preview"),
+                "truncated": t("detail.file.truncated", "Only part of the file is shown"),
             },
             "colors": {
                 "bg": hex(colors.panel),
@@ -80,6 +83,16 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "card": hex(colors.card),
                 "tab-hover": hex(colors.tab_hover),
             },
+            "paths": todo.detail_paths,
+            "file": todo.detail_file.as_ref().map(|f| {
+                serde_json::json!({
+                    "rel_path": f.rel_path,
+                    "line": f.line,
+                    "text": f.text,
+                    "notice": f.notice,
+                    "kind": f.kind,
+                })
+            }),
         })
         .to_string(),
     )

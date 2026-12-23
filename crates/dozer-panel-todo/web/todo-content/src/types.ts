@@ -65,5 +65,5 @@ export type OutEvent =
   | { kind: 'set_plan_date'; id: number; date: string }
   | { kind: 'send_to_agent'; id: number }
   | { kind: 'set_category'; id: number; category_id: number | null }
-  | { kind: 'open_detail'; id: number }
+  | { kind: 'open_detail'; id: number; group?: number[] }
   | { kind: 'add_height'; px: number };

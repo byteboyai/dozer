@@ -420,7 +420,13 @@ pub fn category_tree_nav<'a>(
     app: &impl PanelDisplay,
     ws_state: &'a WorkspaceState,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let mut col = column![].spacing(2).padding([4, 8]);
+    let mut col = column![
+        text(t(app, "category.title", "Category"))
+            .size(byteui::theme::font::caption())
+            .color(byteui::theme::color::current().dim)
+    ]
+    .spacing(2)
+    .padding([4, 8]);
 
     let drag_confirmed = ws_state.category_drag_confirmed();
 
@@ -780,6 +786,68 @@ pub fn todo_detail_card<'a>(
             .style(byteui::feedback::dialog::card_style),
         iced_widget::tooltip::Position::Bottom,
     );
+    let delete_tip = if todo.detail_is_executing() {
+        crate::i18n::t(
+            "detail_delete.running",
+            "The task is running and cannot be deleted",
+            locale,
+        )
+    } else {
+        crate::i18n::t("detail_delete.button", "Delete task", locale)
+    };
+    let delete_btn = button(icons::view(
+        icons::IconKind::Trash,
+        byteui::theme::icon_size::row(),
+        colors.red,
+    ))
+    .on_press_maybe((!todo.detail_is_executing()).then_some(Message::DetailDeleteRequest))
+    .padding(4)
+    .style(ghost(colors.red));
+    let delete_btn = iced_widget::tooltip(
+        delete_btn,
+        container(text(delete_tip).size(byteui::theme::font::caption()))
+            .padding([4, 8])
+            .style(byteui::feedback::dialog::card_style),
+        iced_widget::tooltip::Position::Bottom,
+    );
+    // 上一条/下一条导航:组内顺序,边界置灰、不循环;有未提交回复时本地 update 忽略。
+    let can_leave = !todo.detail_has_draft();
+    let prev_id = todo
+        .detail_group_neighbor(item.id, -1)
+        .filter(|_| can_leave);
+    let next_id = todo.detail_group_neighbor(item.id, 1).filter(|_| can_leave);
+    let prev_tip = crate::i18n::t("detail.nav.prev", "Previous task", locale);
+    let next_tip = crate::i18n::t("detail.nav.next", "Next task", locale);
+    let nav_btn = |kind: icons::IconKind, enabled: bool, msg: Message, tip: String| {
+        let icon_color = if enabled { colors.cream } else { colors.dim };
+        let inner = button(icons::view(
+            kind,
+            byteui::theme::icon_size::row(),
+            icon_color,
+        ))
+        .padding(4)
+        .style(ghost(icon_color));
+        let inner = if enabled { inner.on_press(msg) } else { inner };
+        iced_widget::tooltip(
+            inner,
+            container(text(tip).size(byteui::theme::font::caption()))
+                .padding([4, 8])
+                .style(byteui::feedback::dialog::card_style),
+            iced_widget::tooltip::Position::Bottom,
+        )
+    };
+    let prev_btn = nav_btn(
+        icons::IconKind::ChevronLeft,
+        prev_id.is_some(),
+        Message::DetailNavigate(-1),
+        prev_tip,
+    );
+    let next_btn = nav_btn(
+        icons::IconKind::ChevronRight,
+        next_id.is_some(),
+        Message::DetailNavigate(1),
+        next_tip,
+    );
     let caption = byteui::theme::font::caption();
     let created_at = crate::format_todo_datetime(item.created_ms);
     let created_info = match item.created_by.as_deref() {
@@ -844,10 +912,42 @@ pub fn todo_detail_card<'a>(
             colors.cream,
             Message::DetailMenuToggle(DetailMenu::Status)
         ),
+        prev_btn,
+        next_btn,
+        delete_btn,
         send_btn,
     ]
     .spacing(0)
     .align_y(iced_widget::core::Alignment::Center);
+    // 删除确认就地占用底部行(不另开浮层:另开窗口会让本弹窗失焦关闭)。
+    let bottom_row: Element<'a, Message, iced_widget::Theme, iced_widget::Renderer> =
+        if todo.detail_delete_confirm_open() {
+            row![
+                text(crate::i18n::t(
+                    "detail_delete.description",
+                    "This task will be permanently deleted and cannot be restored.",
+                    locale,
+                ))
+                .size(caption)
+                .color(colors.red),
+                iced_widget::Space::new().width(Length::Fill),
+                menu_button(
+                    crate::i18n::t("detail_delete.cancel", "Cancel", locale),
+                    colors.cream,
+                    Message::DetailDeleteCancel
+                ),
+                menu_button(
+                    crate::i18n::t("detail_delete.confirm", "Delete", locale),
+                    colors.red,
+                    Message::DetailDeleteConfirm
+                ),
+            ]
+            .spacing(8)
+            .align_y(iced_widget::core::Alignment::Center)
+            .into()
+        } else {
+            bottom_row.into()
+        };
     let bottom_row = container(bottom_row)
         .height(Length::Fixed(row_h))
         .align_y(iced_widget::core::alignment::Vertical::Center);

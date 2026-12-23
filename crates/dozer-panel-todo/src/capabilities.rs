@@ -125,7 +125,7 @@ pub const LIST_TODOS: CapabilityToolSpec = CapabilityToolSpec {
 /// 新增一条任务。
 pub const ADD_TODO: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("add_todo", CapabilityPolicy::Write),
-    description: "新增一条任务,置顶到列表最前。发现需要后续跟进、但不在当前任务范围内的事项时调用(而不是顺手去改);用户一次提出多件事时先拆成多条。新增前先 list_todos 查重,一条只写一件事。",
+    description: "新增一条任务,置顶到列表最前。发现需要后续跟进、但不在当前任务范围内的事项时调用(而不是顺手去改);用户一次提出多件事时先拆成多条。新增前先 list_todos 查重,一条只写一件事。正文用 Markdown 语法(标题、加粗、反引号、列表按需使用),代码与文件路径放进反引号,项目内文件写相对项目根的路径。",
     params_schema: add_schema,
 };
 
@@ -139,7 +139,7 @@ pub const TOGGLE_TODO: CapabilityToolSpec = CapabilityToolSpec {
 /// 修改任务文字。
 pub const EDIT_TODO_TEXT: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("edit_todo_text", CapabilityPolicy::Write),
-    description: "修改一条任务的文字内容。",
+    description: "修改一条任务的文字内容。新正文沿用 Markdown 语法(标题、加粗、反引号、列表按需使用),代码与文件路径放进反引号。",
     params_schema: edit_schema,
 };
 

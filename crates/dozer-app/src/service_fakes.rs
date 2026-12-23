@@ -107,6 +107,9 @@ impl TodoService for FakeTodo {
     fn edit_todo_text(&self, id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>> {
         self.write(format!("edit_todo_text({id},{text})"))
     }
+    fn delete_todo(&self, id: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+        self.write(format!("delete_todo({id})"))
+    }
     fn reorder_todo(
         &self,
         id: i64,

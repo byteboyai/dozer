@@ -330,6 +330,9 @@ impl App {
                 self.todo_send_to_agent(id);
                 self.update_todo_ui(todo::Message::DetailClose);
             }
+            Message::Todo(todo::Message::DetailNavigate(delta)) => {
+                self.todo_detail_navigate(delta);
+            }
             Message::Todo(msg) => self.update_todo_ui(msg),
             Message::GroupChatContentWebviewEvent(event) => self.on_group_chat_webview_event(event),
             Message::GroupChatShell(crate::extensions::group_chat::ShellMessage::Retry) => {
@@ -1527,7 +1530,11 @@ impl App {
         match routed {
             Some(todo::Routed::Message(msg)) => self.todo_message(msg),
             Some(todo::Routed::SendToAgent { id }) => self.todo_send_to_agent(id),
-            Some(todo::Routed::OpenDetail { idx }) => self.todo_detail_open(idx),
+            Some(todo::Routed::OpenDetail { idx, group }) => self.todo_detail_open(idx, group),
+            Some(todo::Routed::OpenFile { path, line }) => self.todo_detail_open_file(path, line),
+            Some(todo::Routed::CloseFile) => self.todo_message(todo::Message::DetailCloseFile),
+            Some(todo::Routed::CheckPaths { paths }) => self.todo_detail_check_paths(paths),
+            Some(todo::Routed::OpenInPreview) => self.todo_detail_open_in_preview(),
             None => {}
         }
     }

@@ -570,6 +570,9 @@ impl dozer_services::TodoService for NoopTodo {
     fn edit_todo_text(&self, _id: i64, _text: String) -> BoxFuture<'_, Result<(), ServiceError>> {
         never()
     }
+    fn delete_todo(&self, _id: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+        never()
+    }
     fn reorder_todo(
         &self,
         _id: i64,

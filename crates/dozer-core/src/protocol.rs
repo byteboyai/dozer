@@ -394,6 +394,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
     },
+    /// 删除一条任务(只由用户在详情弹窗里发起;`dozer-mcp` 不注册对应工具)。
+    /// 不可恢复,`id` 不存在 → `Reply::Error`。成功 → 裸 `Reply::Ok`。
+    DeleteTodo {
+        id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        actor: Option<String>,
+    },
     /// 把 `id` 挪到 `after_id` 之后(`None` = 待办块最前);只在待办子集内
     /// 生效,服务端对该 project 的待办子集做一次完整 rank 重编号。
     ReorderTodo {

@@ -882,6 +882,20 @@ impl Client {
         }
     }
 
+    pub async fn delete_todo(&self, id: i64) -> Result<()> {
+        match self
+            .roundtrip(&Request::DeleteTodo {
+                id,
+                actor: Some("user".into()),
+            })
+            .await?
+        {
+            Reply::Ok => Ok(()),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     pub async fn reorder_todo(&self, id: i64, after_id: Option<i64>) -> Result<TodoInfo> {
         match self
             .roundtrip(&Request::ReorderTodo { id, after_id })
