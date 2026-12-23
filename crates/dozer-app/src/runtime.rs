@@ -612,13 +612,17 @@ pub(crate) fn sync_webview_pool(
                 // `dozer-panel-preview::host_script`(搬迁前后由同一份黄金钉住)。
                 // 只服务可信预览;浏览器面板的网页是不可信内容,走 `browser_native`(bytehost `WebPool`),
                 // 不在这里建、也不注入任何脚本。
-                let script = dozer_panel_preview::host_script::preview_host_script(
+                let mut script = dozer_panel_preview::host_script::preview_host_script(
                     dozer_panel_preview::host_script::HostScriptOptions {
                         text_editing: ipc_context.kind.wants_text_editing(),
                         flyfish: ipc_context.kind
                             == dozer_panel_preview::host_ipc::WebviewKind::Flyfish,
                     },
                 );
+                // 光标上报(编辑器/JSON/表格/Markdown 等所有可信预览页):
+                // 网页按命中元素报 CSS 光标,宿主据此 set_cursor(见
+                // `host_cursor_update`)。
+                script.push_str(dozer_panel_preview::host_script::cursor_report_script());
                 let builder = wry::WebViewBuilder::new()
                     .with_url(&spec.url)
                     .with_bounds(logical_rect(&geometry))
@@ -642,12 +646,12 @@ pub(crate) fn sync_webview_pool(
                         use dozer_panel_preview::host_ipc::IpcMessage;
                         // 网页上报"它想要的鼠标光标"(见 `host_cursor_update`):
                         // 只记下来,事件环下一次刷新光标时按它设;不走消息分派。
-                        if webview_id == crate::app::TODO_CONTENT_ID_OFFSET
-                            && let Some(name) = _req
-                                .body()
-                                .as_str()
-                                .strip_prefix(r#"{"kind":"cursor","value":""#)
-                                .and_then(|rest| rest.strip_suffix(r#""}"#))
+                        // 预览池里的编辑器/JSON/表格/Markdown 页面都走这条通道。
+                        if let Some(name) = _req
+                            .body()
+                            .as_str()
+                            .strip_prefix(r#"{"kind":"cursor","value":""#)
+                            .and_then(|rest| rest.strip_suffix(r#""}"#))
                         {
                             crate::platform::window_events::WEB_CURSOR_CODE.store(
                                 crate::platform::window_events::web_cursor_code(name),

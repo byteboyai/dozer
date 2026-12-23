@@ -23,6 +23,18 @@ pub struct HostScriptOptions {
     pub flyfish: bool,
 }
 
+/// 光标上报脚本(追加到预览 webview 注入脚本之后)。WKWebView 自己设的
+/// 光标会被主窗口级 cursor rect 盖回箭头,所以由网页按指针命中的元素算出
+/// 想要的 CSS 光标(`text`/`pointer`/`default`)经 IPC 报给宿主设置。
+///
+/// - CodeMirror 编辑器:可编辑时正文/行号区/滚动区为 I 形,只读时为箭头;
+///   滚动条区域箭头;按钮/链接手型。
+/// - 其它预览页(JSON/Markdown/表格等):沿注入的 CSS 光标规则(正文 I 形、
+///   可点元素手型;滚动条箭头)。
+pub fn cursor_report_script() -> &'static str {
+    "(function(){var last='',sent=0;function report(name){var now=Date.now();if(name===last&&now-sent<150)return;last=name;sent=now;try{window.ipc&&window.ipc.postMessage('{\"kind\":\"cursor\",\"value\":\"'+name+'\"}')}catch(_){}}function overScrollbar(el,e){for(var n=el;n&&n.nodeType===1;n=n.parentElement){var cs=getComputedStyle(n);var oy=cs.overflowY,ox=cs.overflowX;var vs=(oy==='auto'||oy==='scroll')&&n.scrollHeight>n.clientHeight;var hs=(ox==='auto'||ox==='scroll')&&n.scrollWidth>n.clientWidth;if(!vs&&!hs)continue;var r=n.getBoundingClientRect();if(vs&&e.clientX-r.left>=n.clientWidth)return true;if(hs&&e.clientY-r.top>=n.clientHeight)return true;}return false;}function cursorAt(e){var el=e.target;if(!el||!el.closest)return 'default';if(overScrollbar(el,e))return 'default';if(el.closest('button,a[href],[role=\"button\"],[role=\"link\"],summary,select,label[for]'))return 'pointer';if(el.closest('input,textarea'))return 'text';var cm=el.closest('.cm-editor');if(cm){if(!cm.querySelector('.cm-content[contenteditable=\"true\"]'))return 'default';if(el.closest('.cm-content,.cm-line,.cm-gutters,.cm-gutter,.cm-gutterElement,.cm-scroller'))return 'text';return 'default';}var css=getComputedStyle(el).cursor;if(css==='pointer')return 'pointer';if(css==='text')return 'text';if(css==='auto'&&el.closest('[contenteditable=\"true\"]'))return 'text';return 'default';}document.addEventListener('pointermove',function(e){report(cursorAt(e))},true);document.addEventListener('mousedown',function(e){report(cursorAt(e))},true);function reset(){last='';report('default')}document.addEventListener('mouseleave',reset,true);document.documentElement.addEventListener('pointerleave',reset,true);window.addEventListener('blur',reset);document.addEventListener('visibilitychange',function(){if(document.hidden)reset()});})();"
+}
+
 /// 生成一个预览 webview 的初始化脚本(焦点/缩放 + 文本编辑 + ⌘F)。
 pub fn preview_host_script(options: HostScriptOptions) -> String {
     let mut script = String::from(
@@ -127,6 +139,18 @@ mod tests {
         assert!(!s.contains("KeyC"));
         assert!(!s.contains("find_page"));
         assert!(!s.contains("find_preview"));
+    }
+
+    #[test]
+    fn cursor_report_handles_editor_roles_scrollbars_and_leave() {
+        let s = cursor_report_script();
+        assert!(s.contains(".cm-content[contenteditable=\"true\"]"));
+        assert!(s.contains(".cm-gutters"));
+        assert!(s.contains(".cm-scroller"));
+        assert!(s.contains("overScrollbar"));
+        assert!(s.contains("pointerleave"));
+        assert!(s.contains(r#"{"kind":"cursor","value":""#));
+        assert!(s.contains("'pointer'") && s.contains("'text'") && s.contains("'default'"));
     }
 
     #[test]
