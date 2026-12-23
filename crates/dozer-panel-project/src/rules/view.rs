@@ -232,6 +232,25 @@ fn rule_row<'a>(rule: &'a ProjectRule, locale: &str) -> El<'a> {
                     .color(color::current().dim),
             )
             .push(text(body).size(font::caption()).color(color::current().dim));
+        if let Some(seen_hash) = &rule.file_hash {
+            content = content
+                .push(
+                    text(t(
+                        "memory.rule.claim_hint",
+                        "Add this repository rule to shared memory so it can be edited and managed here.",
+                        locale,
+                    ))
+                    .size(font::caption_sm())
+                    .color(color::current().dim),
+                )
+                .push(action(
+                    t("memory.rule.claim", "Claim rule", locale),
+                    RuleMessage::Claim {
+                        uuid: rule.uuid.clone(),
+                        seen_hash: seen_hash.clone(),
+                    },
+                ));
+        }
         // 与可点的行左对齐。
         return iced_widget::container(content)
             .padding(button::DEFAULT_PADDING)

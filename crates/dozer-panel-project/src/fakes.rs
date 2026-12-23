@@ -281,6 +281,24 @@ impl MemoryService for FakeMemory {
         let r = s.rules.clone().expect("不支持规则时不该来读");
         Box::pin(async move { r })
     }
+    fn claim_project_rule(
+        &self,
+        project_id: i64,
+        uuid: String,
+        seen_hash: String,
+    ) -> BoxFuture<'_, Result<MemoryDetail, ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls
+            .push(format!("claim({project_id},{uuid},{seen_hash})"));
+        let r = match &s.rule_error {
+            Some(e) => Err(e.clone()),
+            None => Ok(s
+                .detail
+                .clone()
+                .unwrap_or_else(|| memory_detail(3, "claimed rule"))),
+        };
+        Box::pin(async move { r })
+    }
     fn preview_rule_references(
         &self,
         project_id: i64,

@@ -726,6 +726,78 @@ impl MemoryStore {
             .optional()?)
     }
 
+    /// 认领规则文件里一条还没有本机条目的规则:新建一条状态为 `Rule` 的记忆
+    /// 并链接到该小节。已被别的条目认领、或标题与已有记忆冲突时拒绝。
+    pub fn claim_rule(
+        &self,
+        project_id: i64,
+        title: &str,
+        body: &str,
+        link: &RuleLink,
+        actor: &str,
+    ) -> Result<MemoryDetail> {
+        if title.trim().is_empty() {
+            return Err(anyhow::anyhow!("这条规则没有标题,无法认领"));
+        }
+        if body.trim().is_empty() {
+            return Err(anyhow::anyhow!("这条规则没有正文,无法认领"));
+        }
+        let mut conn = self.conn.lock().expect("db lock");
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let linked: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM memories WHERE project_id = ?1 AND rule_uuid = ?2",
+                params![project_id, link.uuid],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if linked.is_some() {
+            return Err(anyhow::anyhow!("这条规则已被本机记忆认领"));
+        }
+        let same_title: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM memories WHERE project_id = ?1 AND title = ?2",
+                params![project_id, title],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if same_title.is_some() {
+            return Err(anyhow::anyhow!(
+                "已有同名记忆「{title}」,请先处理它再认领这条规则"
+            ));
+        }
+        let now = now_ms() as i64;
+        let content = Content {
+            kind: "project",
+            description: "",
+            body,
+        };
+        tx.execute(
+            "INSERT INTO memories
+                (project_id, title, kind, description, body, created_ms, created_by,
+                 updated_ms, updated_by, review_state, source, rule_uuid, rule_hash)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?6, ?7, ?8, ?9, ?10, ?11)",
+            params![
+                project_id,
+                title,
+                content.kind,
+                content.description,
+                content.body,
+                now,
+                actor,
+                state_str(ReviewState::Rule),
+                source_str(MemorySource::User),
+                link.uuid,
+                link.hash
+            ],
+        )?;
+        let entry = entry_by_id(&tx, project_id, tx.last_insert_rowid())?;
+        record_history(&tx, &entry, &content, now, actor, "created")?;
+        let claimed = detail(&tx, project_id, entry.id)?;
+        tx.commit()?;
+        Ok(claimed)
+    }
+
     /// 规则条目经 `save`/`review` 改过正文后更新小节哈希,别的都不动。
     pub fn set_rule_hash(&self, project_id: i64, id: i64, hash: &str) -> Result<()> {
         let conn = self.conn.lock().expect("db lock");

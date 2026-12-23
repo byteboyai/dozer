@@ -59,6 +59,8 @@
   "memory.revision.current": "现文",
   "memory.revision.proposed": "{author} 于 {time} 提出的修订",
   "memory.rule.blank": "请先填写标题和正文。",
+  "memory.rule.claim": "认领这条规则",
+  "memory.rule.claim_hint": "把仓库里的这条规则加入共享记忆,之后就能在这里编辑和管理它。",
   "memory.rule.confirm": "写入项目规则",
   "memory.rule.demote": "降级(移出项目规则)",
   "memory.rule.drift_with_revision": "它还有待审修订。请先丢弃修订再选择版本,或把它移出项目规则。",

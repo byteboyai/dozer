@@ -45,6 +45,9 @@ pub enum RuleMessage {
     Cancel,
     /// 重读规则文件(读不出来时的重试)。
     Reload,
+    /// 认领规则文件里一条没有本机条目的规则。
+    Claim { uuid: String, seen_hash: String },
+    Claimed(Result<MemoryDetail, String>),
     /// 对屏幕上的规则:降级,或处理不一致。
     Resolve(RuleResolution),
     /// 提升/降级/处理不一致的结果,带条目 id。
@@ -423,6 +426,28 @@ pub(crate) fn update(
         RuleMessage::Reload => {
             request_rules_refresh(&ws.requests, project_id, &services.memory, handle, emit);
         }
+        RuleMessage::Claim { uuid, seen_hash } => {
+            let emit = ws
+                .requests
+                .scope(Some(project_id))
+                .wrap(emit, Message::AsyncResult);
+            let memory = services.memory.clone();
+            handle.spawn(async move {
+                let res = memory
+                    .claim_project_rule(project_id, uuid, seen_hash)
+                    .await
+                    .map_err(|e| e.message);
+                emit(Message::Rule(RuleMessage::Claimed(res)));
+            });
+        }
+        RuleMessage::Claimed(res) => match res {
+            Ok(detail) => {
+                ws.error = None;
+                ws.memory_detail = Some(detail);
+                reload_memories(ws, project_id, services, handle, emit);
+            }
+            Err(e) => rule_failed(ws, &e),
+        },
         RuleMessage::Resolve(choice) => {
             let Some(actions) = ws.detail_actions() else {
                 return;

@@ -1031,6 +1031,27 @@ impl Client {
         }
     }
 
+    /// 认领规则文件里的某条规则(新建本机记忆条目并链接)。
+    pub async fn claim_project_rule(
+        &self,
+        project_id: i64,
+        uuid: String,
+        seen_hash: String,
+    ) -> Result<dozer_core::protocol::MemoryDetail> {
+        match self
+            .roundtrip(&Request::ClaimProjectRule {
+                project_id,
+                uuid,
+                seen_hash,
+            })
+            .await?
+        {
+            Reply::MemoryDetail { detail } => Ok(detail),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     /// 补回丢失的规则引用会改动哪些文件,只算不写。
     pub async fn preview_rule_references(
         &self,

@@ -13,7 +13,7 @@ use dozer_core::protocol::{
 };
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// 预览时还没有真正的 uuid。
 const PREVIEW_UUID: &str = "new";
@@ -30,9 +30,27 @@ dozer_core::scope!(LOG, module, "memory");
 
 /// 规则操作与一切记忆写入共用的锁:核对条目之后、写文件之前,agent 若能插进一条
 /// 修订,文件写完库就改不了了。持锁期间不要再调用本模块的公开方法。
-pub(crate) fn serial() -> MutexGuard<'static, ()> {
-    static SERIAL: Mutex<()> = Mutex::new(());
-    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+pub(crate) struct ProjectSerial(Arc<Mutex<()>>);
+
+impl ProjectSerial {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, ()> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// 每个项目各一把串行锁:锁内会读项目文件,一个项目挂在卡死的网络盘上时
+/// 不能阻塞其它项目的记忆与规则操作。
+pub(crate) fn serial(project_id: i64) -> ProjectSerial {
+    use std::collections::HashMap;
+    use std::sync::{Arc, OnceLock};
+    static LOCKS: OnceLock<Mutex<HashMap<i64, Arc<Mutex<()>>>>> = OnceLock::new();
+    let locks = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut map = locks.lock().unwrap_or_else(|e| e.into_inner());
+    let gate = map
+        .entry(project_id)
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone();
+    ProjectSerial(gate)
 }
 
 pub(crate) struct MemoryRules<'a> {
@@ -43,7 +61,8 @@ pub(crate) struct MemoryRules<'a> {
 impl MemoryRules<'_> {
     /// 文件里每个小节一条,再加上有链接但文件里没有的条目。只读。
     pub fn list(&self, project_id: i64) -> Result<Vec<ProjectRule>, String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         let sections = project_rules::read_sections(&self.root(project_id)?)?;
         let mut links = self.memories.rule_links(project_id).map_err(text)?;
         let mut rules = Vec::new();
@@ -83,7 +102,8 @@ impl MemoryRules<'_> {
 
     /// 补回丢失的引用会改动哪些文件。只读。
     pub fn preview_references(&self, project_id: i64) -> Result<Vec<RuleFileChange>, String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         project_rules::plan_references(&self.root(project_id)?)
     }
 
@@ -92,7 +112,8 @@ impl MemoryRules<'_> {
         project_id: i64,
         expected: &[RuleFileChange],
     ) -> Result<(), String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         let root = self.root(project_id)?;
         let changes = project_rules::plan_references(&root)?;
         if changes != expected {
@@ -135,6 +156,30 @@ impl MemoryRules<'_> {
         }
     }
 
+    /// 认领规则文件里一条还没有本机条目的规则(项目移除后重开等情况)。
+    /// `seen_hash` 是用户看到的 `ProjectRule::file_hash`,文件已变则拒绝。
+    pub fn claim(&self, project_id: i64, uuid: &str, seen_hash: &str) -> Result<MemoryDetail, String> {
+        let serial = serial(project_id);
+        let _serial = serial.lock();
+        let root = self.root(project_id)?;
+        let section = project_rules::read_sections(&root)?
+            .into_iter()
+            .find(|s| s.uuid == uuid)
+            .ok_or_else(|| format!("{RULES_PATH} 里已没有这条规则,请重新加载后再认领"))?;
+        if section.hash != seen_hash {
+            return Err(format!(
+                "{RULES_PATH} 里的这条规则已变化,请重新加载后再认领"
+            ));
+        }
+        let link = RuleLink {
+            uuid: section.uuid.clone(),
+            hash: section.hash.clone(),
+        };
+        self.memories
+            .claim_rule(project_id, &section.title, &section.body, &link, "user")
+            .map_err(text)
+    }
+
     pub fn preview(
         &self,
         project_id: i64,
@@ -142,7 +187,8 @@ impl MemoryRules<'_> {
         title: &str,
         body: &str,
     ) -> Result<Vec<RuleFileChange>, String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         let version = self.entry(project_id, id)?.version_ms();
         self.memories
             .check_set_rule(project_id, id, version, title)
@@ -162,7 +208,8 @@ impl MemoryRules<'_> {
         title: &str,
         body: &str,
     ) -> Result<MemoryDetail, String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         self.memories
             .check_set_rule(project_id, id, expected_ms, title)
             .map_err(text)?;
@@ -224,7 +271,8 @@ impl MemoryRules<'_> {
         expected_ms: u64,
         seen_hash: Option<&str>,
     ) -> Result<MemoryDetail, String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         self.demote_locked(project_id, id, expected_ms, seen_hash)
     }
 
@@ -251,7 +299,8 @@ impl MemoryRules<'_> {
         seen_hash: Option<&str>,
         choice: RuleResolution,
     ) -> Result<MemoryDetail, String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         // 移出规则不换版本号,所以链接还在不在要单独看:否则旧界面上的处理会把
         // 已移出的条目又变回规则。
         let (entry, link) = self.rule(project_id, id)?;
@@ -307,7 +356,8 @@ impl MemoryRules<'_> {
     /// `MemoryStore::save`;人编辑规则条目时同步小节,新建撞上规则的标题则拒绝:人没
     /// 看着那条规则,不能替他改仓库里的文件。agent 的写入只产生修订,不碰文件。
     pub fn save(&self, project_id: i64, write: &MemoryWrite) -> Result<MemoryDetail, String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         let save = || self.memories.save(project_id, write);
         if write.actor != "user" {
             return save().map_err(text);
@@ -335,7 +385,8 @@ impl MemoryRules<'_> {
         action: ReviewAction,
         expected_ms: u64,
     ) -> Result<MemoryDetail, String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         let review = || self.memories.review(project_id, id, action, expected_ms);
         if self.link(project_id, id)?.is_none() {
             return review().map_err(text);
@@ -372,7 +423,8 @@ impl MemoryRules<'_> {
         actor: &str,
         expected_ms: Option<u64>,
     ) -> Result<(), String> {
-        let _serial = serial();
+        let serial = serial(project_id);
+        let _serial = serial.lock();
         let delete = || self.memories.delete(project_id, id, actor, expected_ms);
         match self.link(project_id, id)? {
             Some(link) => {

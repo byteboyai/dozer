@@ -694,6 +694,18 @@ impl MemoryService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn claim_project_rule(
+        &self,
+        project_id: i64,
+        uuid: String,
+        seen_hash: String,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::MemoryDetail, ServiceError>> {
+        Box::pin(async move {
+            Client::claim_project_rule(self, project_id, uuid, seen_hash)
+                .await
+                .map_err(into_service_error)
+        })
+    }
     fn preview_rule_references(
         &self,
         project_id: i64,

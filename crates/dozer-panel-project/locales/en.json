@@ -59,6 +59,8 @@
   "memory.revision.current": "Current version",
   "memory.revision.proposed": "Proposed revision by {author} at {time}",
   "memory.rule.blank": "Fill in the title and the body first.",
+  "memory.rule.claim": "Claim rule",
+  "memory.rule.claim_hint": "Add this repository rule to shared memory so it can be edited and managed here.",
   "memory.rule.confirm": "Write to project rules",
   "memory.rule.demote": "Remove from project rules",
   "memory.rule.drift_with_revision": "It also has a proposed revision. Discard the revision first to choose a version, or remove it from the project rules.",

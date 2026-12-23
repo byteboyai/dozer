@@ -235,6 +235,20 @@ pub trait MemoryService: Send + Sync {
             ))
         })
     }
+    /// 认领规则文件里的某条规则(新建本机记忆条目并链接)。
+    fn claim_project_rule(
+        &self,
+        _project_id: i64,
+        _uuid: String,
+        _seen_hash: String,
+    ) -> BoxFuture<'_, Result<dozer_model::MemoryDetail, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "claim_project_rule is not supported",
+            ))
+        })
+    }
     /// 补回丢失的规则引用会改动哪些文件,只算不写;不缺则为空。
     fn preview_rule_references(
         &self,

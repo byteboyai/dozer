@@ -45,6 +45,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::ReviewMemory { .. }
             | Request::ImportAgentMemories { .. }
             | Request::ListProjectRules { .. }
+            | Request::ClaimProjectRule { .. }
             | Request::PreviewRulePromotion { .. }
             | Request::PreviewRuleReferences { .. }
             | Request::RestoreRuleReferences { .. }
@@ -465,6 +466,14 @@ pub(crate) fn handle(
                 message: format!("列项目规则失败: {e}"),
             },
         },
+        Request::ClaimProjectRule {
+            project_id,
+            uuid,
+            seen_hash,
+        } => detail_or(
+            rules.claim(project_id, &uuid, &seen_hash),
+            "认领项目规则失败",
+        ),
         Request::PreviewRuleReferences { project_id } => {
             match rules.preview_references(project_id) {
                 Ok(changes) => Reply::RulePreview { changes },

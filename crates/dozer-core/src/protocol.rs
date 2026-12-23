@@ -492,6 +492,13 @@ pub enum Request {
     ListProjectRules {
         project_id: i64,
     },
+    /// 认领规则文件里的某条规则(新建本机记忆条目并链接),应答
+    /// `Reply::MemoryDetail`。`seen_hash` 是用户看到的 `ProjectRule::file_hash`。
+    ClaimProjectRule {
+        project_id: i64,
+        uuid: String,
+        seen_hash: String,
+    },
     /// 规则文件里有规则、而 `CLAUDE.md`/`AGENTS.md` 读不到它时,补回引用会改动
     /// 哪些文件,只算不写。应答 `Reply::RulePreview`,不缺则为空。
     PreviewRuleReferences {
