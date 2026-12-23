@@ -124,7 +124,8 @@ pub fn route_and_backend_provisional(
     capabilities: &dozer_preview_core::capabilities::ClientCapabilities,
 ) -> (PreviewRoute, PreviewBackend, bool) {
     let profile = analyze(&[], None, 0, None);
-    route_and_backend_from_profile(path, &profile, capabilities)
+    // 临时画像恒为空(还没读盘),不能套"空文件"改判规则;等真实画像回灌再定。
+    route_and_backend_from_profile_inner(path, &profile, capabilities, false)
 }
 
 /// 由画像计算 route/backend/read_only(纯函数,不碰磁盘)。`read_only` 表示
@@ -134,7 +135,45 @@ pub fn route_and_backend_from_profile(
     profile: &FileProfile,
     capabilities: &dozer_preview_core::capabilities::ClientCapabilities,
 ) -> (PreviewRoute, PreviewBackend, bool) {
-    let route = classify_preview(path, profile, capabilities, None);
+    route_and_backend_from_profile_inner(path, profile, capabilities, true)
+}
+
+fn route_and_backend_from_profile_inner(
+    path: &std::path::Path,
+    profile: &FileProfile,
+    capabilities: &dozer_preview_core::capabilities::ClientCapabilities,
+    apply_empty_policy: bool,
+) -> (PreviewRoute, PreviewBackend, bool) {
+    let mut route = classify_preview(path, profile, capabilities, None);
+    // 空文件(含只有空白字符的 JSON 不在此列,仍走 JSON 查看器由 host 处理):
+    // - 只读格式(图片/PDF/Office/表格工作簿/压缩包)改走统一 fallback 页,
+    //   显示"空文件"而不是交给解析器报错;
+    // - 其余文本类格式(含 csv/tsv、md/html/svg/puml、json5/jsonl 等)改为
+    //   可编辑纯文本,能直接输入并保存空白内容。
+    if apply_empty_policy
+        && profile.content_kind == ContentKind::Empty
+        && !is_strict_json_extension(path)
+    {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let read_only = matches!(ext.as_str(), "xlsx" | "xls" | "ods")
+            || dozer_preview_core::router::is_known_media_extension(path)
+            || dozer_preview_core::router::is_archive_extension(path);
+        if read_only {
+            route.kind = PreviewKind::Unsupported;
+            route.default_mode = PreviewMode::Unsupported;
+            route.alternate_modes.clear();
+            route.reason = dozer_preview_core::router::RouteReason::EmptyFile;
+        } else {
+            route.kind = PreviewKind::Code;
+            route.default_mode = PreviewMode::Code;
+            route.alternate_modes.clear();
+            route.reason = dozer_preview_core::router::RouteReason::EmptyFile;
+        }
+    }
     // 只读档:非 UTF-8/二进制(CodeMirror fetch().text() 会丢字节)或
     // `file_policy` 判定非 EditableCode(超 30MiB / 超预算)一律只读。
     let non_text = matches!(profile.utf8, Utf8Status::Invalid)
@@ -5401,6 +5440,70 @@ mod tests {
             .expect("窗口化应产出 editor spec");
         assert!(spec.url.contains("windowed=1"));
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn empty_files_open_blank_editable_or_fall_back_with_empty_reason() {
+        let dir = std::env::temp_dir().join(format!("empty_files_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pane = PreviewPane::default();
+        for name in [
+            "empty.json",
+            "empty.json5",
+            "empty.jsonc",
+            "empty.jsonl",
+            "empty.csv",
+            "empty.tsv",
+            "empty.md",
+            "empty.html",
+            "empty.svg",
+            "empty.puml",
+            "empty.rs",
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, "").unwrap();
+            let id = pane.open_path(p.clone());
+            let tab = pane.tabs().iter().find(|t| t.id == id).unwrap();
+            let expected = if name == "empty.json" {
+                PreviewKind::Json
+            } else {
+                PreviewKind::Code
+            };
+            assert_eq!(tab.backend.as_ref().unwrap().kind(), expected, "{name}");
+            assert!(
+                tab.route.as_ref().unwrap().reason
+                    == dozer_preview_core::router::RouteReason::EmptyFile
+                    || name == "empty.json",
+                "{name} 空文件应标 EmptyFile(严格 JSON 进查看器)"
+            );
+            std::fs::remove_file(&p).ok();
+        }
+        for name in [
+            "empty.xlsx",
+            "empty.xls",
+            "empty.ods",
+            "empty.png",
+            "empty.pdf",
+            "empty.docx",
+            "empty.pptx",
+            "empty.zip",
+        ] {
+            let p = dir.join(name);
+            std::fs::write(&p, "").unwrap();
+            let id = pane.open_path(p.clone());
+            let tab = pane.tabs().iter().find(|t| t.id == id).unwrap();
+            assert_eq!(
+                tab.backend.as_ref().unwrap().kind(),
+                PreviewKind::Unsupported,
+                "{name}"
+            );
+            assert_eq!(
+                tab.route.as_ref().unwrap().reason,
+                dozer_preview_core::router::RouteReason::EmptyFile,
+                "{name}"
+            );
+            std::fs::remove_file(&p).ok();
+        }
     }
 
     /// T2:runtime 容器反映 viewer 种类——代码 tab `None`、表格 `Tabular`、

@@ -64,14 +64,14 @@ function onEditorChange(content: Content): void {
   post({ kind: 'document_changed', revision, text });
 }
 
-function mountEditor(content: Content): void {
+function mountEditor(content: Content, mode: 'tree' | 'text' = 'tree'): void {
   const target = document.getElementById('json-editor-root')!;
   target.innerHTML = '';
   editor = createJSONEditor({
     target,
     props: {
       content,
-      mode: 'tree',
+      mode,
       readOnly: initialReadOnly,
       mainMenuBar: false,
       // 导航栏承载搜索框(Ctrl+F)与当前路径;关闭它搜索功能会一并消失。
@@ -134,12 +134,16 @@ async function boot(): Promise<void> {
       error: String(err),
     });
   }
-  if (error === null) {
+  const rawText = text ?? '';
+  // 空文件(或只有空白字符的 JSON):正常打开为空白内容,不报解析错误;
+  // 用文本模式挂载,便于直接输入合法 JSON 并保存。非空但非法仍按原样报错。
+  const blank = rawText.trim() === '';
+  if (error === null && !blank) {
     // Tree 视图要求合法 JSON:先显式解析,把非法 JSON 作为 `document_loaded.error`
     // 上报(而不是挂载后由 vanilla-jsoneditor 同步 `onError`)——否则 `failed`
     // 之后紧跟的成功 `document_loaded` 会覆盖错误态。
     try {
-      JSON.parse(text ?? '');
+      JSON.parse(rawText);
     } catch (err) {
       error = t('editor.json_parse_failed', 'JSON parse failed: {error}', {
         error: String(err),
@@ -147,8 +151,8 @@ async function boot(): Promise<void> {
     }
   }
   if (error === null) {
-    mountEditor({ text: text ?? '' });
-    post({ kind: 'document_loaded', revision, bytes: (text ?? '').length, error: null });
+    mountEditor({ text: blank ? '' : rawText }, blank ? 'text' : 'tree');
+    post({ kind: 'document_loaded', revision, bytes: rawText.length, error: null });
   } else {
     post({ kind: 'document_loaded', revision, bytes: 0, error });
   }
