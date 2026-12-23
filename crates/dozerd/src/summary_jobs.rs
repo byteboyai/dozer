@@ -208,6 +208,15 @@ impl SummaryJobStore {
         )?;
         Ok(())
     }
+    /// 删除一条早于 `cutoff_ms` 创建、仍在等待的结束记录(transcript 文件已
+    /// 永久不存在、无法再完成的情况)。返回是否真的删了一条。
+    pub fn drop_finalization_older_than(&self, session_id: &str, cutoff_ms: u64) -> Result<bool> {
+        let changed = self.conn.lock_recover("summary_jobs.db").execute(
+            "DELETE FROM session_finalizations WHERE session_id=?1 AND job_id IS NULL AND created_ms < ?2",
+            rusqlite::params![session_id, cutoff_ms],
+        )?;
+        Ok(changed > 0)
+    }
     pub fn pending_finalizations_after(&self, after: &str) -> Result<Vec<SessionFinalization>> {
         let conn = self.conn.lock_recover("summary_jobs.db");
         let mut query=conn.prepare("SELECT session_id,conversation_id,agent,transcript_path,trigger FROM session_finalizations WHERE job_id IS NULL AND session_id>?1 AND retry_after_ms<=?2 ORDER BY session_id LIMIT 64")?;

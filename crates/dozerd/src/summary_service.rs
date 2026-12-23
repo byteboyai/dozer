@@ -163,6 +163,9 @@ impl SummaryService {
         Ok(Some(job_id))
     }
     pub fn resume_finalizations(&self) -> anyhow::Result<()> {
+        /// transcript 文件在结束后短暂缺失(flush 竞态)还可以等;超过这个
+        /// 时间仍不存在就认定永远无法完成,停止重试并丢掉这条待办记录。
+        const MISSING_TRANSCRIPT_GRACE_MS: u64 = 24 * 60 * 60 * 1000;
         let mut after = String::new();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
         while !*self.jobs.cancellation().borrow() && std::time::Instant::now() < deadline {
@@ -176,8 +179,37 @@ impl SummaryService {
                     return Ok(());
                 }
                 if let Err(error) = self.finalize_session(&pending) {
-                    let _ = self.jobs.defer_finalization(&pending.session_id);
-                    dozer_core::log_warn!(LOG,session_id=%pending.session_id,error=%error,"session finalization remains pending");
+                    let missing_file = error.chain().any(|cause| {
+                        cause
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                    });
+                    let expired = missing_file
+                        && self
+                            .jobs
+                            .drop_finalization_older_than(
+                                &pending.session_id,
+                                now_ms().saturating_sub(MISSING_TRANSCRIPT_GRACE_MS),
+                            )
+                            .unwrap_or(false);
+                    if expired {
+                        dozer_core::log_warn!(
+                            LOG,
+                            session_id = %pending.session_id,
+                            transcript_path = %pending.transcript_path,
+                            error = %error,
+                            "session finalization abandoned: transcript file missing for over 24h"
+                        );
+                    } else {
+                        let _ = self.jobs.defer_finalization(&pending.session_id);
+                        dozer_core::log_warn!(
+                            LOG,
+                            session_id = %pending.session_id,
+                            transcript_path = %pending.transcript_path,
+                            error = %error,
+                            "session finalization remains pending"
+                        );
+                    }
                 }
             }
         }
@@ -809,7 +841,41 @@ mod finalization_recovery_tests {
         let service = service(dir.path());
         assert!(service.finalize_session(&spec(dir.path())).is_err());
         assert_eq!(service.jobs.pending_finalization_count().unwrap(), 1);
+        // 刚结束的会话文件暂时还没写完:仍在宽限期内,继续保留待办。
+        service.resume_finalizations().unwrap();
+        assert_eq!(service.jobs.pending_finalization_count().unwrap(), 1);
+        // 模拟 30s 重试冷却时间已过、文件也已写好。
+        let conn = rusqlite::Connection::open(dir.path().join("t.db")).unwrap();
+        conn.execute(
+            "UPDATE session_finalizations SET retry_after_ms = 0 WHERE session_id = 'pty-s'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
         write_source(dir.path());
+        service.resume_finalizations().unwrap();
+        assert_eq!(service.jobs.pending_finalization_count().unwrap(), 0);
+    }
+
+    #[test]
+    fn missing_transcript_older_than_grace_is_abandoned_and_not_retried() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("t.db");
+        let service = service(dir.path());
+        assert!(service.finalize_session(&spec(dir.path())).is_err());
+        assert_eq!(service.jobs.pending_finalization_count().unwrap(), 1);
+        // 把记录改成一天多以前创建的:transcript 已永久缺失,不能再无限重试。
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "UPDATE session_finalizations SET created_ms = created_ms - 25*60*60*1000 WHERE session_id = 'pty-s'",
+            [],
+        )
+        .unwrap();
+        drop(conn);
+        service.resume_finalizations().unwrap();
+        assert_eq!(service.jobs.pending_finalization_count().unwrap(), 0);
+        assert!(service.jobs.list_jobs_by_conversation("c").unwrap().is_empty());
+        // 再跑一遍也没东西可重试。
         service.resume_finalizations().unwrap();
         assert_eq!(service.jobs.pending_finalization_count().unwrap(), 0);
     }
