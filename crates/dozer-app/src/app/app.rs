@@ -782,6 +782,25 @@ fn project_name_in(
     })
 }
 
+/// 某个面板是否在左栏或右栏"正被看着":在某一侧显示、该侧未收起,且没有被
+/// 另一侧的放大态盖住(轮询/动画唤醒用)。
+fn panel_visible_on_sides(
+    left_view: PanelKind,
+    left_collapsed: bool,
+    right_view: PanelKind,
+    right_collapsed: bool,
+    maximized: Option<MaximizedPane>,
+    kind: PanelKind,
+) -> bool {
+    let left = left_view == kind && !left_collapsed;
+    let right = right_view == kind && !right_collapsed;
+    match maximized {
+        Some(MaximizedPane::Left) => left,
+        Some(MaximizedPane::Right) => right,
+        None => left || right,
+    }
+}
+
 impl App {
     /// 启动序列成功路径:建好外壳态,再把上次退出时开着的**整份**项目页签
     /// 集合恢复出来。
@@ -1783,7 +1802,17 @@ impl App {
     /// 唤醒的判断条件（`main.rs::about_to_wait`），跟
     /// `any_hover_anim_active` 同一层级。
     pub fn todo_panel_visible(&self) -> bool {
-        self.left_view == PanelKind::Todo && self.active_workspace().is_some()
+        if self.active_workspace().is_none() {
+            return false;
+        }
+        panel_visible_on_sides(
+            self.left_view,
+            self.left_collapsed,
+            self.right_view,
+            self.right_collapsed,
+            self.maximized,
+            PanelKind::Todo,
+        )
     }
 
     /// `main.rs` 定时唤醒调用：只在 `todo_panel_visible()` 时真的拉取一次
@@ -1836,13 +1865,14 @@ impl App {
         if self.active_workspace().is_none() {
             return false;
         }
-        let left = self.left_view == PanelKind::GroupChat && !self.left_collapsed;
-        let right = self.right_view == PanelKind::GroupChat && !self.right_collapsed;
-        match self.maximized {
-            Some(MaximizedPane::Left) => left,
-            Some(MaximizedPane::Right) => right,
-            None => left || right,
-        }
+        panel_visible_on_sides(
+            self.left_view,
+            self.left_collapsed,
+            self.right_view,
+            self.right_collapsed,
+            self.maximized,
+            PanelKind::GroupChat,
+        )
     }
 
     /// `about_to_wait` 是否需要为群聊排下一拍唤醒:面板可见,且(需要加载群列表 或
@@ -5485,6 +5515,36 @@ mod tests {
             Some(byteui::theme::color::current().green),
             "真实 agent 在跑,应该显示绿点,不受纯 shell 的 Idle 干扰"
         );
+    }
+
+    #[test]
+    fn panel_visibility_checks_both_sides_collapse_and_maximize() {
+        let v = |lv, lc, rv, rc, m| panel_visible_on_sides(lv, lc, rv, rc, m, PanelKind::Todo);
+        assert!(v(PanelKind::Todo, false, PanelKind::Agent, false, None));
+        assert!(v(PanelKind::Files, false, PanelKind::Todo, false, None));
+        assert!(!v(PanelKind::Files, false, PanelKind::Todo, true, None));
+        assert!(!v(PanelKind::Todo, true, PanelKind::Agent, false, None));
+        assert!(!v(
+            PanelKind::Todo,
+            false,
+            PanelKind::Agent,
+            false,
+            Some(MaximizedPane::Right)
+        ));
+        assert!(v(
+            PanelKind::Todo,
+            false,
+            PanelKind::Agent,
+            false,
+            Some(MaximizedPane::Left)
+        ));
+        assert!(v(
+            PanelKind::Files,
+            false,
+            PanelKind::Todo,
+            false,
+            Some(MaximizedPane::Right)
+        ));
     }
 
     /// 测试基准态:默认布局、左=文件列表、右=Agent、两侧都展开。
