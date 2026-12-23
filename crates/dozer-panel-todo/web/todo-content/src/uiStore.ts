@@ -1,4 +1,5 @@
 import type { StatusFilter, ViewPayload } from './types.ts';
+import { DONE_PAGE } from './segments.ts';
 
 /** 每个项目各自保留的纯前端视图状态(不回传 Rust)。 */
 export interface ProjectUi {
@@ -8,6 +9,14 @@ export interface ProjectUi {
   searchDraft: string;
   status: StatusFilter;
   addDraft: string;
+  /** “已完成”当前最多显示几条;换分类/来源/状态/项目回到默认 */
+  doneLimit: number;
+  /** 添加框选的分类(null = 未分类)与计划日期(null = 不填) */
+  addCategory: number | null;
+  addDate: string | null;
+  /** 上一次用来定默认分类的左栏选中值 */
+  addCategoryKey: string | null;
+  addFailedSeq: number;
   /** 新增框当前高度(px);null = 用 payload.add_height_px */
   addHeight: number | null;
   /** 上一次见到的 category_key;null = 还没收到过推送 */
@@ -25,6 +34,11 @@ function fresh(): ProjectUi {
     searchDraft: '',
     status: 'all',
     addDraft: '',
+    doneLimit: DONE_PAGE,
+    addCategory: null,
+    addDate: null,
+    addCategoryKey: null,
+    addFailedSeq: 0,
     addHeight: null,
     categoryKey: null,
     selectedId: null,
@@ -36,6 +50,7 @@ function fresh(): ProjectUi {
 
 export class UiStore {
   private m = new Map<number, ProjectUi>();
+  private lastProject: number | null = null;
 
   get(projectId: number): ProjectUi {
     let ui = this.m.get(projectId);
@@ -49,12 +64,33 @@ export class UiStore {
   /** 应用一条推送带来的、需要前端状态响应的变化。返回是否应滚回顶部。 */
   onPayload(p: ViewPayload): { scrollToTop: boolean } {
     const ui = this.get(p.project_id);
+    if (this.lastProject !== p.project_id) {
+      this.lastProject = p.project_id;
+      ui.doneLimit = DONE_PAGE;
+    }
     // 分类切换:清搜索(草稿与生效词),沿用原生 `clear_search` 语义;不动新增草稿。
     if (ui.categoryKey !== null && ui.categoryKey !== p.category_key) {
       ui.search = '';
       ui.searchDraft = '';
+      ui.doneLimit = DONE_PAGE;
     }
     ui.categoryKey = p.category_key;
+    // 添加框的默认分类跟着左栏走;只有左栏换了分类才覆盖用户在框里的选择
+    // (来源筛选变化拼在 `|` 后面,不算)。
+    const node = p.category_key.split('|')[0]!;
+    if (node !== ui.addCategoryKey) {
+      ui.addCategoryKey = node;
+      ui.addCategory = node.startsWith('node:') ? Number(node.slice(5)) : null;
+    }
+    // 添加失败:框里没有新草稿时把原样内容填回去。
+    if (p.add_failed && p.add_failed.seq !== ui.addFailedSeq) {
+      ui.addFailedSeq = p.add_failed.seq;
+      if (ui.addDraft === '') {
+        ui.addDraft = p.add_failed.text;
+        ui.addCategory = p.add_failed.category_id;
+        ui.addDate = p.add_failed.plan_date;
+      }
+    }
     // Rust 的 selected_id 只在它"变化"时覆盖本地选择(新增后 2 秒高亮)。
     if (p.selected_id !== ui.lastRustSelected) {
       ui.selectedId = p.selected_id;

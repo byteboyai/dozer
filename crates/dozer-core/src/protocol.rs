@@ -378,6 +378,11 @@ pub enum Request {
         /// 写入方声明的归属(`"user"` / agent 标签 / `"external"`),缺省即未知。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
+        /// 新任务直接归入的分类 / 计划日期(`MM-DD`),随任务一次写入。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        category_id: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan_date: Option<String>,
     },
     /// 勾选/取消勾选;`done` 从假变真时服务端顺带写 `completed_at_ms`,
     /// 真变假时清空。`id` 不存在 → `Reply::Error`。
@@ -2461,6 +2466,8 @@ mod tests {
             project_id: 1,
             text: "写完 spec".into(),
             actor: None,
+            category_id: None,
+            plan_date: None,
         };
         let line = encode_line(&add_req);
         let back: Request = decode_line(&line).unwrap();

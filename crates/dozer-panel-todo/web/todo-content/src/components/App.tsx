@@ -3,7 +3,7 @@ import type { ViewPayload, StatusFilter, SetStatusTarget, TodoState, TodoCard as
 import { send } from '../ipc.ts';
 import { UiStore } from '../uiStore.ts';
 import { visibleItems } from '../filter.ts';
-import { splitSegments } from '../segments.ts';
+import { splitSegments, limitDone, DONE_PAGE } from '../segments.ts';
 import { boardColumns } from '../board.ts';
 import { afterIdForSlot, isNoopMove, moveToSlot, reconcilePendingOrder, slotFromY } from '../reorder.ts';
 import { decideAdd, decideEdit } from '../limits.ts';
@@ -11,6 +11,7 @@ import { NewTaskTracker } from '../newTasks.ts';
 import { Toolbar } from './Toolbar.tsx';
 import { TodoCard } from './TodoCard.tsx';
 import { AddBox } from './AddBox.tsx';
+import { loadCollapsed, saveCollapsed } from '../addCollapsed.ts';
 import { Popover, type PopoverState } from './Popovers.tsx';
 import { SegmentDivider, EmptyHint } from './Segment.tsx';
 import { Board } from './Board.tsx';
@@ -46,6 +47,7 @@ export function App({ payload }: { payload: ViewPayload }) {
   const rerender = () => bump((n) => n + 1);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<PopoverState | null>(null);
+  const [addCollapsed, setAddCollapsed] = useState(() => loadCollapsed());
   const [editingId, setEditingId] = useState<number | null>(null);
   const [drag, setDrag] = useState<DragState | null>(null);
   // 放下后保持的预览顺序,直到权威推送到达(见 `reconcilePendingOrder`)。
@@ -157,7 +159,23 @@ export function App({ payload }: { payload: ViewPayload }) {
     () => visibleItems(payload.items, ui.search, payload.view === 'board' ? 'all' : ui.status),
     [payload.items, ui.search, ui.status, payload.view],
   );
-  const segs = splitSegments(visible);
+  const { shown, doneTotal } = limitDone(visible, ui.doneLimit);
+  const segs = splitSegments(shown);
+  const moreDone =
+    doneTotal > ui.doneLimit ? (
+      <button
+        type="button"
+        class="icon-btn done-more"
+        title={t('done.more', 'Show more')}
+        aria-label={t('done.more', 'Show more')}
+        onClick={() => {
+          ui.doneLimit += DONE_PAGE;
+          rerender();
+        }}
+      >
+        …
+      </button>
+    ) : null;
 
   // 拖动期间的预览顺序(只在进行中段)
   const activeIds = segs.active.map((i) => i.id);
@@ -171,10 +189,10 @@ export function App({ payload }: { payload: ViewPayload }) {
   // 详情弹窗"同组":列表视图 = 当前筛选可见、跨分段按显示顺序;看板视图 = 卡片所在那一列。
   const detailGroupFor = (it: CardData): number[] => {
     if (payload.view === 'board') {
-      const cols = boardColumns(visible);
+      const cols = boardColumns(shown);
       return (cols[it.state] ?? []).map((c) => c.id);
     }
-    return visible.map((c) => c.id);
+    return [...segs.active, ...segs.paused, ...segs.done].map((c) => c.id);
   };
 
   // 服务端顺序追上预览(或条目集合变了)后清掉待定预览。
@@ -196,8 +214,10 @@ export function App({ payload }: { payload: ViewPayload }) {
   const submitAdd = () => {
     const d = decideAdd(ui.addDraft);
     if (d.action !== 'send') return; // 空草稿不发;超长保留草稿(不静默丢字)
-    send({ kind: 'add', text: d.text });
+    send({ kind: 'add', text: d.text, category_id: ui.addCategory, plan_date: ui.addDate });
+    // 分类保留上次选择,日期清空。
     ui.addDraft = '';
+    ui.addDate = null;
     rerender();
   };
 
@@ -369,7 +389,9 @@ export function App({ payload }: { payload: ViewPayload }) {
       {payload.view === 'board' ? (
         <div class="todo-board-wrap">
           <Board
-            items={visible}
+            items={shown}
+            doneTotal={doneTotal}
+            doneFooter={moreDone}
             dragId={bdrag && bdrag.active ? bdrag.id : null}
             overState={bdrag ? bdrag.over : null}
             renderCard={(it) => renderCard(it, true)}
@@ -392,6 +414,7 @@ export function App({ payload }: { payload: ViewPayload }) {
               <div class="segment segment-done">
                 <SegmentDivider label={t('status.done', 'Done')} />
                 {segs.done.map((it) => renderCard(it, false))}
+                {moreDone}
               </div>
             ) : null}
           </>
@@ -411,6 +434,20 @@ export function App({ payload }: { payload: ViewPayload }) {
           rerender();
         }}
         onSubmit={submitAdd}
+        collapsed={addCollapsed}
+        onCollapsed={(v) => {
+          setAddCollapsed(v);
+          saveCollapsed(v);
+          setPopover(null);
+        }}
+        categoryName={payload.categories.find((c) => c.id === ui.addCategory)?.name ?? t('category.uncategorized', 'Uncategorized')}
+        date={ui.addDate}
+        onOpenCategory={(a) => openPopover({ kind: 'addCategory', anchor: rect(a), currentId: ui.addCategory })}
+        onOpenDate={(a) => openPopover({ kind: 'addCalendar', anchor: rect(a), planDate: ui.addDate })}
+        onClearDate={() => {
+          ui.addDate = null;
+          rerender();
+        }}
         onHeight={(px, commit) => {
           ui.addHeight = px;
           rerender();
@@ -431,6 +468,17 @@ export function App({ payload }: { payload: ViewPayload }) {
           }}
           onPickStatusFilter={(f) => {
             ui.status = f;
+            ui.doneLimit = DONE_PAGE;
+            setPopover(null);
+            rerender();
+          }}
+          onPickAddDate={(date) => {
+            ui.addDate = date;
+            setPopover(null);
+            rerender();
+          }}
+          onPickAddCategory={(categoryId) => {
+            ui.addCategory = categoryId;
             setPopover(null);
             rerender();
           }}

@@ -806,20 +806,42 @@ impl Client {
             .await
     }
 
+    /// 带分类与计划日期新增(界面添加框用)。
+    pub async fn add_todo_with(
+        &self,
+        project_id: i64,
+        text: &str,
+        category_id: Option<i64>,
+        plan_date: Option<String>,
+    ) -> Result<TodoInfo> {
+        self.send_add_todo(Request::AddTodo {
+            project_id,
+            text: text.into(),
+            actor: Some("user".into()),
+            category_id,
+            plan_date,
+        })
+        .await
+    }
+
     async fn add_todo_with_actor(
         &self,
         project_id: i64,
         text: &str,
         actor: Option<&str>,
     ) -> Result<TodoInfo> {
-        match self
-            .roundtrip(&Request::AddTodo {
-                project_id,
-                text: text.into(),
-                actor: actor.map(str::to_owned),
-            })
-            .await?
-        {
+        self.send_add_todo(Request::AddTodo {
+            project_id,
+            text: text.into(),
+            actor: actor.map(str::to_owned),
+            category_id: None,
+            plan_date: None,
+        })
+        .await
+    }
+
+    async fn send_add_todo(&self, request: Request) -> Result<TodoInfo> {
+        match self.roundtrip(&request).await? {
             Reply::Todo { todo } => Ok(todo),
             Reply::Error { message } => Err(anyhow::anyhow!(message)),
             other => bail!("意外应答: {other:?}"),

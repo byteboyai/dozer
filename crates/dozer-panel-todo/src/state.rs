@@ -40,6 +40,15 @@ pub enum TodoState {
     Suspended,
 }
 
+/// 添加框提交的一条新任务。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewTask {
+    pub text: String,
+    pub category_id: Option<i64>,
+    /// `MM-DD`
+    pub plan_date: Option<String>,
+}
+
 /// 右区当前展示的视图模式。`List` 是现有的一列一列的任务列表(卡片逐行
 /// 堆叠/可拖拽排序);`Kanban` 是看板视图,按状态分列展示同批任务——**一期
 /// 只占位,暂无渲染实现**(见下方 `kanban_placeholder`),先让用户在两种视图
@@ -176,6 +185,8 @@ pub struct WorkspaceState {
     /// 每次 `start_flash`(新增任务后要滚回顶部)时递增;随推送带给 webview,
     /// 前端据此滚回顶部。取代旧 iced `scrollable::scroll_to` 的一次性标记。
     pub scroll_nonce: u32,
+    /// 最近一次添加失败的内容(连同序号),下发给网页恢复草稿。
+    pub add_failed: Option<(u32, NewTask)>,
     /// 乐观新增的临时 id 序号(见 `alloc_optimistic_id`)。
     pub optimistic_seq: u32,
     /// 当前项目全部分类节点,随 `ListTodos` 同一轮轮询一并拉取
@@ -789,7 +800,9 @@ pub enum Message {
     /// 左键松开的收尾(窗口事件在 `dragging_category()` 时发)。
     CategoryDragRelease((f32, f32)),
     /// webview `Add`:新增任务文本(已 trim、非空、未超长)。
-    AddText(String),
+    AddTask(NewTask),
+    /// 添加失败:带回原样内容,让添加框恢复草稿与所选项。
+    AddFailed(NewTask, String),
     /// webview `EditText`:按 id 改文字。
     EditText(i64, String),
     /// webview `Reorder`:把 `id` 挪到 `after_id` 之后(`None` = 进行中段最前)。

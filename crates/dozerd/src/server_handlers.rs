@@ -289,7 +289,15 @@ pub(crate) fn handle(
             project_id,
             text,
             actor,
-        } => match todos.add(project_id, &text, actor.as_deref()) {
+            category_id,
+            plan_date,
+        } => match todos.add_with(
+            project_id,
+            &text,
+            actor.as_deref(),
+            category_id,
+            plan_date.as_deref(),
+        ) {
             Ok(todo) => Reply::Todo { todo },
             Err(e) => Reply::Error {
                 message: format!("新增任务失败: {e}"),

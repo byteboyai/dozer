@@ -187,6 +187,17 @@ impl TodoStore {
     /// 在面板里接受(改成待办)或删除;`"user"` 与未声明写入方(`None`,旧客户端)
     /// 照旧直接是待办。
     pub fn add(&self, project_id: i64, text: &str, actor: Option<&str>) -> Result<TodoInfo> {
+        self.add_with(project_id, text, actor, None, None)
+    }
+
+    pub fn add_with(
+        &self,
+        project_id: i64,
+        text: &str,
+        actor: Option<&str>,
+        category_id: Option<i64>,
+        plan_date: Option<&str>,
+    ) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
         let min_rank: Option<i64> = conn.query_row(
             "SELECT MIN(rank) FROM todos WHERE project_id = ?1 AND done = 0",
@@ -196,13 +207,23 @@ impl TodoStore {
         let rank = min_rank.map(|r| r - 1).unwrap_or(0);
         let now = now_ms() as i64;
         let sql = format!(
-            "INSERT INTO todos (project_id, text, done, paused, rank, created_ms, created_by, updated_by)
-             VALUES (?1, ?2, 0, ?6, ?3, ?4, ?5, ?5) RETURNING {TODO_COLUMNS}"
+            "INSERT INTO todos (project_id, text, done, paused, rank, created_ms, created_by, updated_by,
+                                category_id, plan_date)
+             VALUES (?1, ?2, 0, ?6, ?3, ?4, ?5, ?5, ?7, ?8) RETURNING {TODO_COLUMNS}"
         );
         let suggested = matches!(actor, Some(who) if who != "user");
         conn.query_row(
             &sql,
-            params![project_id, text, rank, now, actor, suggested],
+            params![
+                project_id,
+                text,
+                rank,
+                now,
+                actor,
+                suggested,
+                category_id,
+                plan_date
+            ],
             row_to_todo,
         )
         .map_err(Into::into)
@@ -588,6 +609,16 @@ mod tests {
         let untoggled = store.toggle(t.id, false, None).unwrap();
         assert!(!untoggled.done);
         assert_eq!(untoggled.completed_at_ms, None);
+    }
+
+    #[test]
+    fn add_with_writes_category_and_plan_date_together() {
+        let (_dir, store) = store();
+        let t = store
+            .add_with(1, "带选项", None, Some(7), Some("12-23"))
+            .unwrap();
+        assert_eq!(t.category_id, Some(7));
+        assert_eq!(t.plan_date.as_deref(), Some("12-23"));
     }
 
     #[test]

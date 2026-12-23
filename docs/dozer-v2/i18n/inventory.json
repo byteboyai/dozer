@@ -1,7 +1,7 @@
 {
  "_comment": "由 scripts/i18n/build_inventory.py 生成;每次覆盖重写,勿手改结构。",
  "counts": {
-  "excluded": 3526,
+  "excluded": 3527,
   "migrated": 0,
   "unresolved": 0
  },
@@ -14925,7 +14925,7 @@
    "path": "crates/dozer-app/src/runtime.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30642",
+   "symbol_hint": "string@offset 30812",
    "task": null,
    "text": "无法解析 usage-content IPC",
    "usage": "log"
@@ -14939,7 +14939,7 @@
    "path": "crates/dozer-app/src/runtime.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 31248",
+   "symbol_hint": "string@offset 31418",
    "task": null,
    "text": "无法解析 codehealth-content IPC",
    "usage": "log"
@@ -14967,7 +14967,7 @@
    "path": "crates/dozer-app/src/runtime.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 31826",
+   "symbol_hint": "string@offset 31996",
    "task": null,
    "text": "无法解析 todo-content IPC",
    "usage": "log"
@@ -14981,7 +14981,7 @@
    "path": "crates/dozer-app/src/runtime.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 32421",
+   "symbol_hint": "string@offset 32591",
    "task": null,
    "text": "无法解析 group-chat-content IPC",
    "usage": "log"
@@ -14995,7 +14995,7 @@
    "path": "crates/dozer-app/src/runtime.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 32886",
+   "symbol_hint": "string@offset 33056",
    "task": null,
    "text": "丢弃预览 host IPC",
    "usage": "log"
@@ -15009,7 +15009,7 @@
    "path": "crates/dozer-app/src/runtime.rs",
    "reason": "开发期诊断宏(assert/expect/panic);不面向用户",
    "status": "excluded",
-   "symbol_hint": "string@offset 33438",
+   "symbol_hint": "string@offset 33608",
    "task": null,
    "text": "allowed_files 锁",
    "usage": "diag"
@@ -15023,7 +15023,7 @@
    "path": "crates/dozer-app/src/runtime.rs",
    "reason": "开发期诊断宏(assert/expect/panic);不面向用户",
    "status": "excluded",
-   "symbol_hint": "string@offset 33530",
+   "symbol_hint": "string@offset 33700",
    "task": null,
    "text": "review snapshot 锁",
    "usage": "diag"
@@ -15037,24 +15037,10 @@
    "path": "crates/dozer-app/src/runtime.rs",
    "reason": "开发期诊断宏(assert/expect/panic);不面向用户",
    "status": "excluded",
-   "symbol_hint": "string@offset 34104",
+   "symbol_hint": "string@offset 34274",
    "task": null,
    "text": "构造协议应答",
    "usage": "diag"
-  },
-  {
-   "evidence": null,
-   "id": "cand-9289190a1dda",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozer-app/src/runtime.rs",
-   "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
-   "status": "excluded",
-   "symbol_hint": "string@offset 35031",
-   "task": null,
-   "text": "创建预览 webview 失败: {e}",
-   "usage": "log"
   },
   {
    "evidence": null,
@@ -15068,6 +15054,20 @@
    "symbol_hint": "string@offset 3506",
    "task": null,
    "text": "检测到上次启动未完成,进入安全启动(仅恢复 tab 壳)",
+   "usage": "log"
+  },
+  {
+   "evidence": null,
+   "id": "cand-9289190a1dda",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozer-app/src/runtime.rs",
+   "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
+   "status": "excluded",
+   "symbol_hint": "string@offset 35201",
+   "task": null,
+   "text": "创建预览 webview 失败: {e}",
    "usage": "log"
   },
   {
@@ -18943,7 +18943,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 27246",
+   "symbol_hint": "string@offset 27827",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -18957,7 +18957,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 28085",
+   "symbol_hint": "string@offset 28666",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -18971,7 +18971,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 28954",
+   "symbol_hint": "string@offset 29535",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -18985,7 +18985,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 29357",
+   "symbol_hint": "string@offset 29938",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -18999,7 +18999,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 29741",
+   "symbol_hint": "string@offset 30322",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19013,7 +19013,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 30315",
+   "symbol_hint": "string@offset 30896",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19027,7 +19027,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 31058",
+   "symbol_hint": "string@offset 31639",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19041,7 +19041,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 31664",
+   "symbol_hint": "string@offset 32245",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19055,7 +19055,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 32355",
+   "symbol_hint": "string@offset 32936",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19069,7 +19069,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 33055",
+   "symbol_hint": "string@offset 33636",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19083,7 +19083,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 33529",
+   "symbol_hint": "string@offset 34110",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19097,7 +19097,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 34130",
+   "symbol_hint": "string@offset 34711",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19111,7 +19111,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 34618",
+   "symbol_hint": "string@offset 35199",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19125,7 +19125,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 35146",
+   "symbol_hint": "string@offset 35727",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19139,7 +19139,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 35781",
+   "symbol_hint": "string@offset 36362",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19153,7 +19153,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 36450",
+   "symbol_hint": "string@offset 37031",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19167,7 +19167,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 37086",
+   "symbol_hint": "string@offset 37667",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19181,7 +19181,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 37809",
+   "symbol_hint": "string@offset 38390",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19195,7 +19195,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 38369",
+   "symbol_hint": "string@offset 38950",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19209,7 +19209,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 38819",
+   "symbol_hint": "string@offset 39400",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19223,7 +19223,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 39162",
+   "symbol_hint": "string@offset 39743",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19237,7 +19237,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 39472",
+   "symbol_hint": "string@offset 40053",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19251,7 +19251,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 40084",
+   "symbol_hint": "string@offset 40665",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19265,7 +19265,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 40655",
+   "symbol_hint": "string@offset 41236",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19279,7 +19279,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 41037",
+   "symbol_hint": "string@offset 41618",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19293,7 +19293,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 41742",
+   "symbol_hint": "string@offset 42323",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19307,7 +19307,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 42422",
+   "symbol_hint": "string@offset 43003",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19321,7 +19321,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 42798",
+   "symbol_hint": "string@offset 43379",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19335,7 +19335,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 43200",
+   "symbol_hint": "string@offset 43781",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19349,7 +19349,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 43741",
+   "symbol_hint": "string@offset 44322",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19363,7 +19363,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 44321",
+   "symbol_hint": "string@offset 44902",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19377,7 +19377,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 44935",
+   "symbol_hint": "string@offset 45516",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19391,7 +19391,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 46083",
+   "symbol_hint": "string@offset 46664",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19405,7 +19405,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 46694",
+   "symbol_hint": "string@offset 47275",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19419,7 +19419,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 47068",
+   "symbol_hint": "string@offset 47649",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19433,7 +19433,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 47513",
+   "symbol_hint": "string@offset 48094",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19447,7 +19447,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 48143",
+   "symbol_hint": "string@offset 48724",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19461,7 +19461,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 48614",
+   "symbol_hint": "string@offset 49195",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19475,7 +19475,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 48999",
+   "symbol_hint": "string@offset 49580",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19489,7 +19489,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 49408",
+   "symbol_hint": "string@offset 49989",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19503,7 +19503,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 49986",
+   "symbol_hint": "string@offset 50567",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19517,7 +19517,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 50783",
+   "symbol_hint": "string@offset 51364",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19531,7 +19531,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 51175",
+   "symbol_hint": "string@offset 51756",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19545,7 +19545,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 51538",
+   "symbol_hint": "string@offset 52119",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19559,7 +19559,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 52699",
+   "symbol_hint": "string@offset 53280",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19573,7 +19573,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 53099",
+   "symbol_hint": "string@offset 53680",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19587,7 +19587,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 53648",
+   "symbol_hint": "string@offset 54229",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19601,7 +19601,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 54097",
+   "symbol_hint": "string@offset 54678",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19615,7 +19615,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 54401",
+   "symbol_hint": "string@offset 54982",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19629,7 +19629,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 54852",
+   "symbol_hint": "string@offset 55433",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19643,7 +19643,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 55312",
+   "symbol_hint": "string@offset 55893",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19657,7 +19657,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 55711",
+   "symbol_hint": "string@offset 56292",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19671,7 +19671,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 56258",
+   "symbol_hint": "string@offset 56839",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19685,21 +19685,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 56794",
-   "task": null,
-   "text": "意外应答: {other:?}",
-   "usage": "ui"
-  },
-  {
-   "evidence": null,
-   "id": "cand-3fabb26c2fa4",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozer-client/src/lib.rs",
-   "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
-   "status": "excluded",
-   "symbol_hint": "string@offset 57669",
+   "symbol_hint": "string@offset 57375",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19727,7 +19713,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 57900",
+   "symbol_hint": "string@offset 58250",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19741,7 +19727,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 58249",
+   "symbol_hint": "string@offset 58481",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19755,7 +19741,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 58931",
+   "symbol_hint": "string@offset 58830",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19769,7 +19755,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 59384",
+   "symbol_hint": "string@offset 59512",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19783,7 +19769,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 59798",
+   "symbol_hint": "string@offset 59965",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19797,7 +19783,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 60137",
+   "symbol_hint": "string@offset 60379",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19811,7 +19797,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 63680",
+   "symbol_hint": "string@offset 60718",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19825,7 +19811,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 64099",
+   "symbol_hint": "string@offset 64261",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19839,7 +19825,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 64496",
+   "symbol_hint": "string@offset 64680",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19867,7 +19853,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 64839",
+   "symbol_hint": "string@offset 65077",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19881,7 +19867,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 65383",
+   "symbol_hint": "string@offset 65420",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19895,7 +19881,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 65880",
+   "symbol_hint": "string@offset 65964",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19909,7 +19895,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 66379",
+   "symbol_hint": "string@offset 66461",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19923,7 +19909,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 66882",
+   "symbol_hint": "string@offset 66960",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19937,7 +19923,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 67317",
+   "symbol_hint": "string@offset 67463",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19951,7 +19937,21 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 67696",
+   "symbol_hint": "string@offset 67898",
+   "task": null,
+   "text": "意外应答: {other:?}",
+   "usage": "ui"
+  },
+  {
+   "evidence": null,
+   "id": "cand-3fabb26c2fa4",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozer-client/src/lib.rs",
+   "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
+   "status": "excluded",
+   "symbol_hint": "string@offset 68277",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -19965,7 +19965,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 68132",
+   "symbol_hint": "string@offset 68713",
    "task": null,
    "text": "连接 daemon 超时",
    "usage": "ui"
@@ -19979,7 +19979,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 68470",
+   "symbol_hint": "string@offset 69051",
    "task": null,
    "text": "写入 daemon 超时",
    "usage": "ui"
@@ -19993,7 +19993,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 68733",
+   "symbol_hint": "string@offset 69314",
    "task": null,
    "text": "attach 握手超时",
    "usage": "ui"
@@ -20007,7 +20007,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 68790",
+   "symbol_hint": "string@offset 69371",
    "task": null,
    "text": "daemon 断开",
    "usage": "ui"
@@ -20021,7 +20021,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 69099",
+   "symbol_hint": "string@offset 69680",
    "task": null,
    "text": "attach 失败: {message}",
    "usage": "ui"
@@ -20035,7 +20035,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 69151",
+   "symbol_hint": "string@offset 69732",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -20049,7 +20049,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 69740",
+   "symbol_hint": "string@offset 70321",
    "task": null,
    "text": "attach receiver 已关闭，读任务退出",
    "usage": "log"
@@ -20063,7 +20063,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 71156",
+   "symbol_hint": "string@offset 71737",
    "task": null,
    "text": "attach 读任务退出（发送失败或会话结束）",
    "usage": "log"
@@ -20077,7 +20077,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 71392",
+   "symbol_hint": "string@offset 71973",
    "task": null,
    "text": "attach 读任务退出（daemon 断开）",
    "usage": "log"
@@ -20091,7 +20091,7 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 72042",
+   "symbol_hint": "string@offset 72623",
    "task": null,
    "text": "等待 dozerd 停止超时",
    "usage": "ui"
@@ -20105,10 +20105,24 @@
    "path": "crates/dozer-client/src/lib.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 72166",
+   "symbol_hint": "string@offset 72747",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
+  },
+  {
+   "evidence": null,
+   "id": "cand-f3dfec82c7b0",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozer-client/src/services.rs",
+   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
+   "status": "excluded",
+   "symbol_hint": "string@offset 100210",
+   "task": null,
+   "text": "会话",
+   "usage": "test"
   },
   {
    "evidence": null,
@@ -20203,7 +20217,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 41033",
+   "symbol_hint": "string@offset 41465",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -20217,21 +20231,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 41544",
-   "task": null,
-   "text": "意外应答: {other:?}",
-   "usage": "ui"
-  },
-  {
-   "evidence": null,
-   "id": "cand-1a683f005d46",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozer-client/src/services.rs",
-   "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
-   "status": "excluded",
-   "symbol_hint": "string@offset 42052",
+   "symbol_hint": "string@offset 41976",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "ui"
@@ -20252,6 +20252,20 @@
   },
   {
    "evidence": null,
+   "id": "cand-1a683f005d46",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozer-client/src/services.rs",
+   "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
+   "status": "excluded",
+   "symbol_hint": "string@offset 42484",
+   "task": null,
+   "text": "意外应答: {other:?}",
+   "usage": "ui"
+  },
+  {
+   "evidence": null,
    "id": "cand-fd1c0f93d33c",
    "key": null,
    "kind": "string",
@@ -20259,7 +20273,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 44288",
+   "symbol_hint": "string@offset 44720",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20273,7 +20287,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 44461",
+   "symbol_hint": "string@offset 44893",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20287,7 +20301,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 44598",
+   "symbol_hint": "string@offset 45030",
    "task": null,
    "text": "意外应答: Ok",
    "usage": "test"
@@ -20301,7 +20315,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 44698",
+   "symbol_hint": "string@offset 45130",
    "task": null,
    "text": "意外应答: Ok",
    "usage": "test"
@@ -20343,7 +20357,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 48061",
+   "symbol_hint": "string@offset 48493",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20357,7 +20371,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 48597",
+   "symbol_hint": "string@offset 49029",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20371,7 +20385,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 50652",
+   "symbol_hint": "string@offset 51084",
    "task": null,
    "text": "协议错误: unknown variant `get_locale`",
    "usage": "test"
@@ -20413,7 +20427,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 59338",
+   "symbol_hint": "string@offset 59770",
    "task": null,
    "text": "坏文件",
    "usage": "test"
@@ -20427,7 +20441,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 60323",
+   "symbol_hint": "string@offset 60755",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20441,7 +20455,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 60866",
+   "symbol_hint": "string@offset 61298",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20455,7 +20469,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 62833",
+   "symbol_hint": "string@offset 63265",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20469,7 +20483,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 63293",
+   "symbol_hint": "string@offset 63725",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20483,7 +20497,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 64536",
+   "symbol_hint": "string@offset 64968",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20497,7 +20511,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 65077",
+   "symbol_hint": "string@offset 65509",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20511,7 +20525,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 66780",
+   "symbol_hint": "string@offset 67212",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20525,7 +20539,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 67434",
+   "symbol_hint": "string@offset 67866",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20539,7 +20553,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 68797",
+   "symbol_hint": "string@offset 69229",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20553,7 +20567,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 69354",
+   "symbol_hint": "string@offset 69786",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20567,7 +20581,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 70605",
+   "symbol_hint": "string@offset 71037",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20581,7 +20595,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 71155",
+   "symbol_hint": "string@offset 71587",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20595,7 +20609,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 73943",
+   "symbol_hint": "string@offset 74375",
    "task": null,
    "text": "撤销:改",
    "usage": "test"
@@ -20609,7 +20623,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 74864",
+   "symbol_hint": "string@offset 75296",
    "task": null,
    "text": "服务端应收到请求",
    "usage": "test"
@@ -20623,7 +20637,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 75781",
+   "symbol_hint": "string@offset 76213",
    "task": null,
    "text": "outcome 原样带回",
    "usage": "test"
@@ -20637,7 +20651,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 75853",
+   "symbol_hint": "string@offset 76285",
    "task": null,
    "text": "服务端应收到请求",
    "usage": "test"
@@ -20651,7 +20665,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 76836",
+   "symbol_hint": "string@offset 77268",
    "task": null,
    "text": "撤销:改",
    "usage": "test"
@@ -20665,7 +20679,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 77418",
+   "symbol_hint": "string@offset 77850",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20679,7 +20693,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 77972",
+   "symbol_hint": "string@offset 78404",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20693,7 +20707,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 80886",
+   "symbol_hint": "string@offset 81318",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -20707,7 +20721,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 81429",
+   "symbol_hint": "string@offset 81861",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -20721,7 +20735,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 85198",
+   "symbol_hint": "string@offset 85630",
    "task": null,
    "text": "会话协议编码变了: {name}",
    "usage": "test"
@@ -20735,7 +20749,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 85683",
+   "symbol_hint": "string@offset 86115",
    "task": null,
    "text": "TermEvent 必须是 dozer_model::SessionEvent 的重新导出",
    "usage": "test"
@@ -20749,7 +20763,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 91980",
+   "symbol_hint": "string@offset 92412",
    "task": null,
    "text": "会话-1",
    "usage": "test"
@@ -20763,7 +20777,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 92707",
+   "symbol_hint": "string@offset 93139",
    "task": null,
    "text": "会话-1",
    "usage": "test"
@@ -20777,7 +20791,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 92889",
+   "symbol_hint": "string@offset 93321",
    "task": null,
    "text": "会话-1",
    "usage": "test"
@@ -20791,7 +20805,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 93250",
+   "symbol_hint": "string@offset 93682",
    "task": null,
    "text": "会话-1",
    "usage": "test"
@@ -20805,7 +20819,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 95859",
+   "symbol_hint": "string@offset 96291",
    "task": null,
    "text": "会话",
    "usage": "test"
@@ -20819,7 +20833,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 95977",
+   "symbol_hint": "string@offset 96409",
    "task": null,
    "text": "拒绝读取",
    "usage": "test"
@@ -20833,7 +20847,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 96179",
+   "symbol_hint": "string@offset 96611",
    "task": null,
    "text": "会话",
    "usage": "test"
@@ -20847,49 +20861,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 96479",
-   "task": null,
-   "text": "会话",
-   "usage": "test"
-  },
-  {
-   "evidence": null,
-   "id": "cand-f3dfec82c7b0",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozer-client/src/services.rs",
-   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
-   "status": "excluded",
-   "symbol_hint": "string@offset 96560",
-   "task": null,
-   "text": "会话",
-   "usage": "test"
-  },
-  {
-   "evidence": null,
-   "id": "cand-d4ccb317b02c",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozer-client/src/services.rs",
-   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
-   "status": "excluded",
-   "symbol_hint": "string@offset 96725",
-   "task": null,
-   "text": "拒绝读取",
-   "usage": "test"
-  },
-  {
-   "evidence": null,
-   "id": "cand-f3dfec82c7b0",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozer-client/src/services.rs",
-   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
-   "status": "excluded",
-   "symbol_hint": "string@offset 96815",
+   "symbol_hint": "string@offset 96911",
    "task": null,
    "text": "会话",
    "usage": "test"
@@ -20917,23 +20889,51 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 97510",
+   "symbol_hint": "string@offset 96992",
    "task": null,
    "text": "会话",
    "usage": "test"
   },
   {
    "evidence": null,
-   "id": "cand-c5efac165959",
+   "id": "cand-d4ccb317b02c",
    "key": null,
    "kind": "string",
    "owner": "dozer.host",
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 98207",
+   "symbol_hint": "string@offset 97157",
    "task": null,
-   "text": "不能提交",
+   "text": "拒绝读取",
+   "usage": "test"
+  },
+  {
+   "evidence": null,
+   "id": "cand-f3dfec82c7b0",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozer-client/src/services.rs",
+   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
+   "status": "excluded",
+   "symbol_hint": "string@offset 97247",
+   "task": null,
+   "text": "会话",
+   "usage": "test"
+  },
+  {
+   "evidence": null,
+   "id": "cand-f3dfec82c7b0",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozer-client/src/services.rs",
+   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
+   "status": "excluded",
+   "symbol_hint": "string@offset 97942",
+   "task": null,
+   "text": "会话",
    "usage": "test"
   },
   {
@@ -20952,6 +20952,20 @@
   },
   {
    "evidence": null,
+   "id": "cand-c5efac165959",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozer-client/src/services.rs",
+   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
+   "status": "excluded",
+   "symbol_hint": "string@offset 98639",
+   "task": null,
+   "text": "不能提交",
+   "usage": "test"
+  },
+  {
+   "evidence": null,
    "id": "cand-e1ce7ca7eba6",
    "key": null,
    "kind": "string",
@@ -20959,7 +20973,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 98312",
+   "symbol_hint": "string@offset 98744",
    "task": null,
    "text": "不能查询",
    "usage": "test"
@@ -20973,7 +20987,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 98578",
+   "symbol_hint": "string@offset 99010",
    "task": null,
    "text": "会话",
    "usage": "test"
@@ -20987,7 +21001,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 99022",
+   "symbol_hint": "string@offset 99454",
    "task": null,
    "text": "会话",
    "usage": "test"
@@ -21001,21 +21015,7 @@
    "path": "crates/dozer-client/src/services.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 99557",
-   "task": null,
-   "text": "会话",
-   "usage": "test"
-  },
-  {
-   "evidence": null,
-   "id": "cand-f3dfec82c7b0",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozer-client/src/services.rs",
-   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
-   "status": "excluded",
-   "symbol_hint": "string@offset 99778",
+   "symbol_hint": "string@offset 99989",
    "task": null,
    "text": "会话",
    "usage": "test"
@@ -21547,7 +21547,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 38695",
+   "symbol_hint": "string@offset 38946",
    "task": null,
    "text": "标题",
    "usage": "test"
@@ -21561,7 +21561,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 38909",
+   "symbol_hint": "string@offset 39160",
    "task": null,
    "text": "你好",
    "usage": "test"
@@ -21575,7 +21575,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 39192",
+   "symbol_hint": "string@offset 39443",
    "task": null,
    "text": "先看看现有实现",
    "usage": "test"
@@ -21589,7 +21589,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 41620",
+   "symbol_hint": "string@offset 41871",
    "task": null,
    "text": "标题",
    "usage": "test"
@@ -21603,7 +21603,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 41916",
+   "symbol_hint": "string@offset 42167",
    "task": null,
    "text": "总结标题",
    "usage": "test"
@@ -21617,7 +21617,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 41952",
+   "symbol_hint": "string@offset 42203",
    "task": null,
    "text": "总结全文",
    "usage": "test"
@@ -21631,7 +21631,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 43288",
+   "symbol_hint": "string@offset 43539",
    "task": null,
    "text": "文件损坏",
    "usage": "test"
@@ -21645,7 +21645,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 45014",
+   "symbol_hint": "string@offset 45265",
    "task": null,
    "text": "主线",
    "usage": "test"
@@ -21659,7 +21659,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 48300",
+   "symbol_hint": "string@offset 48551",
    "task": null,
    "text": "你好",
    "usage": "test"
@@ -21673,7 +21673,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 48405",
+   "symbol_hint": "string@offset 48656",
    "task": null,
    "text": "先想想",
    "usage": "test"
@@ -21687,7 +21687,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 51306",
+   "symbol_hint": "string@offset 51557",
    "task": null,
    "text": "新名字",
    "usage": "test"
@@ -21701,7 +21701,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 54013",
+   "symbol_hint": "string@offset 54264",
    "task": null,
    "text": "主线",
    "usage": "test"
@@ -21715,7 +21715,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 56554",
+   "symbol_hint": "string@offset 56805",
    "task": null,
    "text": "改了个函数",
    "usage": "test"
@@ -21729,7 +21729,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 56591",
+   "symbol_hint": "string@offset 56842",
    "task": null,
    "text": "用户让改 README,agent 改完了",
    "usage": "test"
@@ -21743,7 +21743,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 57724",
+   "symbol_hint": "string@offset 57975",
    "task": null,
    "text": "应解码为 SubmitSummaryJob,得到 {other:?}",
    "usage": "test"
@@ -21757,7 +21757,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 73137",
+   "symbol_hint": "string@offset 73388",
    "task": null,
    "text": "空选区视为无选区",
    "usage": "test"
@@ -21771,7 +21771,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 78390",
+   "symbol_hint": "string@offset 78641",
    "task": null,
    "text": "写完 spec",
    "usage": "test"
@@ -21785,7 +21785,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 79198",
+   "symbol_hint": "string@offset 79509",
    "task": null,
    "text": "写完 spec",
    "usage": "test"
@@ -21799,7 +21799,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 80576",
+   "symbol_hint": "string@offset 80887",
    "task": null,
    "text": "前端",
    "usage": "test"
@@ -21813,7 +21813,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 80868",
+   "symbol_hint": "string@offset 81179",
    "task": null,
    "text": "前端",
    "usage": "test"
@@ -21827,7 +21827,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 81846",
+   "symbol_hint": "string@offset 82157",
    "task": null,
    "text": "标题A",
    "usage": "test"
@@ -21841,7 +21841,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 81921",
+   "symbol_hint": "string@offset 82232",
    "task": null,
    "text": "一句话摘要",
    "usage": "test"
@@ -21855,7 +21855,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 81955",
+   "symbol_hint": "string@offset 82266",
    "task": null,
    "text": "正文内容",
    "usage": "test"
@@ -21869,7 +21869,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 83859",
+   "symbol_hint": "string@offset 84170",
    "task": null,
    "text": "标题A",
    "usage": "test"
@@ -21883,7 +21883,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 84502",
+   "symbol_hint": "string@offset 84813",
    "task": null,
    "text": "标题A",
    "usage": "test"
@@ -21897,7 +21897,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 84610",
+   "symbol_hint": "string@offset 84921",
    "task": null,
    "text": "正文",
    "usage": "test"
@@ -21911,7 +21911,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 85049",
+   "symbol_hint": "string@offset 85360",
    "task": null,
    "text": "标题A",
    "usage": "test"
@@ -21925,7 +21925,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 85169",
+   "symbol_hint": "string@offset 85480",
    "task": null,
    "text": "正文",
    "usage": "test"
@@ -21939,7 +21939,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 85433",
+   "symbol_hint": "string@offset 85744",
    "task": null,
    "text": "新正文",
    "usage": "test"
@@ -21953,7 +21953,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 86221",
+   "symbol_hint": "string@offset 86532",
    "task": null,
    "text": "标题",
    "usage": "test"
@@ -21967,7 +21967,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 86256",
+   "symbol_hint": "string@offset 86567",
    "task": null,
    "text": "正文",
    "usage": "test"
@@ -21981,7 +21981,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 86430",
+   "symbol_hint": "string@offset 86741",
    "task": null,
    "text": "标题",
    "usage": "test"
@@ -21995,7 +21995,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 86465",
+   "symbol_hint": "string@offset 86776",
    "task": null,
    "text": "正文",
    "usage": "test"
@@ -22009,7 +22009,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 87294",
+   "symbol_hint": "string@offset 87605",
    "task": null,
    "text": "标题",
    "usage": "test"
@@ -22023,7 +22023,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 87343",
+   "symbol_hint": "string@offset 87654",
    "task": null,
    "text": "正文",
    "usage": "test"
@@ -22037,7 +22037,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 88992",
+   "symbol_hint": "string@offset 89303",
    "task": null,
    "text": "继续吧",
    "usage": "test"
@@ -22051,7 +22051,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 89392",
+   "symbol_hint": "string@offset 89703",
    "task": null,
    "text": "先看看这个 bug",
    "usage": "test"
@@ -22065,7 +22065,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 89826",
+   "symbol_hint": "string@offset 90137",
    "task": null,
    "text": "修个 bug",
    "usage": "test"
@@ -22079,7 +22079,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 92178",
+   "symbol_hint": "string@offset 92489",
    "task": null,
    "text": "修正拼写",
    "usage": "test"
@@ -22093,7 +22093,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 94150",
+   "symbol_hint": "string@offset 94461",
    "task": null,
    "text": "改",
    "usage": "test"
@@ -22107,7 +22107,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 95042",
+   "symbol_hint": "string@offset 95353",
    "task": null,
    "text": "实际内容",
    "usage": "test"
@@ -22121,7 +22121,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 95223",
+   "symbol_hint": "string@offset 95534",
    "task": null,
    "text": "非 UTF-8",
    "usage": "test"
@@ -22135,7 +22135,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 95630",
+   "symbol_hint": "string@offset 95941",
    "task": null,
    "text": "@claude 看下这个方案",
    "usage": "test"
@@ -22149,7 +22149,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 95966",
+   "symbol_hint": "string@offset 96277",
    "task": null,
    "text": "好的",
    "usage": "test"
@@ -22163,7 +22163,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 96087",
+   "symbol_hint": "string@offset 96398",
    "task": null,
    "text": "超时",
    "usage": "test"
@@ -22177,7 +22177,7 @@
    "path": "crates/dozer-core/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 96779",
+   "symbol_hint": "string@offset 97090",
    "task": null,
    "text": "意外应答: {other:?}",
    "usage": "test"
@@ -31893,7 +31893,7 @@
    "path": "crates/dozer-panel-todo/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 13117",
+   "symbol_hint": "string@offset 13187",
    "task": null,
    "text": "第一条",
    "usage": "test"
@@ -31907,7 +31907,7 @@
    "path": "crates/dozer-panel-todo/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 13194",
+   "symbol_hint": "string@offset 13396",
    "task": null,
    "text": "第二条",
    "usage": "test"
@@ -31921,7 +31921,7 @@
    "path": "crates/dozer-panel-todo/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 13425",
+   "symbol_hint": "string@offset 13689",
    "task": null,
    "text": "闪光落在最新一条上",
    "usage": "test"
@@ -31935,7 +31935,7 @@
    "path": "crates/dozer-panel-todo/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 14547",
+   "symbol_hint": "string@offset 14811",
    "task": null,
    "text": "不存在的目标 id 应被拒绝",
    "usage": "test"
@@ -32229,7 +32229,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 18118",
+   "symbol_hint": "string@offset 19321",
    "task": null,
    "text": "前端",
    "usage": "test"
@@ -32243,7 +32243,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 18440",
+   "symbol_hint": "string@offset 19643",
    "task": null,
    "text": "分类与来源取交集",
    "usage": "test"
@@ -32257,7 +32257,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 18872",
+   "symbol_hint": "string@offset 20075",
    "task": null,
    "text": "后端",
    "usage": "test"
@@ -32271,7 +32271,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 18902",
+   "symbol_hint": "string@offset 20105",
    "task": null,
    "text": "接口",
    "usage": "test"
@@ -32285,7 +32285,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 19307",
+   "symbol_hint": "string@offset 20510",
    "task": null,
    "text": "后端",
    "usage": "test"
@@ -32299,7 +32299,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 19423",
+   "symbol_hint": "string@offset 20626",
    "task": null,
    "text": "搁置",
    "usage": "test"
@@ -32313,7 +32313,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 19491",
+   "symbol_hint": "string@offset 20694",
    "task": null,
    "text": "完成",
    "usage": "test"
@@ -32327,7 +32327,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 19605",
+   "symbol_hint": "string@offset 20808",
    "task": null,
    "text": "进行",
    "usage": "test"
@@ -32341,7 +32341,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 20799",
+   "symbol_hint": "string@offset 22002",
    "task": null,
    "text": "后端",
    "usage": "test"
@@ -32355,7 +32355,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 20829",
+   "symbol_hint": "string@offset 22032",
    "task": null,
    "text": "接口",
    "usage": "test"
@@ -32369,7 +32369,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 21273",
+   "symbol_hint": "string@offset 22476",
    "task": null,
    "text": "新",
    "usage": "test"
@@ -32383,7 +32383,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 21287",
+   "symbol_hint": "string@offset 22490",
    "task": null,
    "text": "旧",
    "usage": "test"
@@ -32397,7 +32397,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 21649",
+   "symbol_hint": "string@offset 22852",
    "task": null,
    "text": "写文档",
    "usage": "test"
@@ -32411,7 +32411,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 22137",
+   "symbol_hint": "string@offset 23340",
    "task": null,
    "text": "写文档",
    "usage": "test"
@@ -32425,7 +32425,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 22562",
+   "symbol_hint": "string@offset 23765",
    "task": null,
    "text": "缺字段 {key}",
    "usage": "test"
@@ -32439,7 +32439,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 22684",
+   "symbol_hint": "string@offset 23887",
    "task": null,
    "text": "写文档",
    "usage": "test"
@@ -32453,7 +32453,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 25936",
+   "symbol_hint": "string@offset 27252",
    "task": null,
    "text": "搁置",
    "usage": "test"
@@ -32467,7 +32467,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 26004",
+   "symbol_hint": "string@offset 27320",
    "task": null,
    "text": "完成",
    "usage": "test"
@@ -32481,7 +32481,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 26058",
+   "symbol_hint": "string@offset 27374",
    "task": null,
    "text": "进行",
    "usage": "test"
@@ -32495,7 +32495,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 28446",
+   "symbol_hint": "string@offset 29835",
    "task": null,
    "text": "新任务",
    "usage": "test"
@@ -32509,7 +32509,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 28568",
+   "symbol_hint": "string@offset 30150",
    "task": null,
    "text": "字",
    "usage": "test"
@@ -32523,7 +32523,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 31831",
+   "symbol_hint": "string@offset 33606",
    "task": null,
    "text": "又一个进行中",
    "usage": "test"
@@ -32537,7 +32537,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 32460",
+   "symbol_hint": "string@offset 34235",
    "task": null,
    "text": "乐观新增",
    "usage": "test"
@@ -32551,7 +32551,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 33883",
+   "symbol_hint": "string@offset 35658",
    "task": null,
    "text": "temp={temp} 不能当 after_id",
    "usage": "test"
@@ -32565,7 +32565,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 35270",
+   "symbol_hint": "string@offset 37045",
    "task": null,
    "text": "未 ready 不推送",
    "usage": "test"
@@ -32579,7 +32579,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 35361",
+   "symbol_hint": "string@offset 37136",
    "task": null,
    "text": "ready 后应推送",
    "usage": "test"
@@ -32593,7 +32593,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 35467",
+   "symbol_hint": "string@offset 37242",
    "task": null,
    "text": "内容没变不重复推送",
    "usage": "test"
@@ -32607,7 +32607,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 35561",
+   "symbol_hint": "string@offset 37336",
    "task": null,
    "text": "内容变了(换项目)要推送",
    "usage": "test"
@@ -32621,7 +32621,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 36005",
+   "symbol_hint": "string@offset 37780",
    "task": null,
    "text": "revision 单调递增",
    "usage": "test"
@@ -32635,7 +32635,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 37107",
+   "symbol_hint": "string@offset 38882",
    "task": null,
    "text": "完全同值不重推",
    "usage": "test"
@@ -32649,7 +32649,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 37416",
+   "symbol_hint": "string@offset 39191",
    "task": null,
    "text": "仅语言变也要重推",
    "usage": "test"
@@ -32663,7 +32663,7 @@
    "path": "crates/dozer-panel-todo/src/protocol.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 38106",
+   "symbol_hint": "string@offset 39881",
    "task": null,
    "text": "旧 Host 无语言上下文时不内联字段",
    "usage": "test"
@@ -32677,38 +32677,10 @@
    "path": "crates/dozer-panel-todo/src/state.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 32552",
+   "symbol_hint": "string@offset 32896",
    "task": null,
    "text": "旧的后台读取要被丢弃",
    "usage": "test"
-  },
-  {
-   "evidence": null,
-   "id": "cand-200a6204cf72",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.todo",
-   "path": "crates/dozer-panel-todo/src/update.rs",
-   "reason": "新建分类的默认名,是**用户数据的初始值**(落库后立即进入改名态);按计划「保留用户分类名」,不本地化",
-   "status": "excluded",
-   "symbol_hint": "string@offset 13279",
-   "task": null,
-   "text": "新分类",
-   "usage": "ui"
-  },
-  {
-   "evidence": null,
-   "id": "cand-200a6204cf72",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.todo",
-   "path": "crates/dozer-panel-todo/src/update.rs",
-   "reason": "新建分类的默认名,是**用户数据的初始值**(落库后立即进入改名态);按计划「保留用户分类名」,不本地化",
-   "status": "excluded",
-   "symbol_hint": "string@offset 13950",
-   "task": null,
-   "text": "新分类",
-   "usage": "ui"
   },
   {
    "evidence": null,
@@ -32719,9 +32691,37 @@
    "path": "crates/dozer-panel-todo/src/update.rs",
    "reason": "只进 `WorkspaceState.diagnostics`,由宿主 `drain_outboxes` 写 debug 日志;不面向用户(原先是 `log_debug!` 参数,抽库后库不依赖 `dozer-core`,改走诊断通道)",
    "status": "excluded",
-   "symbol_hint": "string@offset 9753",
+   "symbol_hint": "string@offset 10292",
    "task": null,
    "text": "任务/分类读取失败(dozerd 不可用): {message}",
+   "usage": "ui"
+  },
+  {
+   "evidence": null,
+   "id": "cand-200a6204cf72",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.todo",
+   "path": "crates/dozer-panel-todo/src/update.rs",
+   "reason": "新建分类的默认名,是**用户数据的初始值**(落库后立即进入改名态);按计划「保留用户分类名」,不本地化",
+   "status": "excluded",
+   "symbol_hint": "string@offset 13818",
+   "task": null,
+   "text": "新分类",
+   "usage": "ui"
+  },
+  {
+   "evidence": null,
+   "id": "cand-200a6204cf72",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.todo",
+   "path": "crates/dozer-panel-todo/src/update.rs",
+   "reason": "新建分类的默认名,是**用户数据的初始值**(落库后立即进入改名态);按计划「保留用户分类名」,不本地化",
+   "status": "excluded",
+   "symbol_hint": "string@offset 14489",
+   "task": null,
+   "text": "新分类",
    "usage": "ui"
   },
   {
@@ -35575,7 +35575,7 @@
    "path": "crates/dozer-services/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 22529",
+   "symbol_hint": "string@offset 22859",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -35589,7 +35589,7 @@
    "path": "crates/dozer-services/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 22583",
+   "symbol_hint": "string@offset 22913",
    "task": null,
    "text": "daemon 错误: boom",
    "usage": "test"
@@ -35603,7 +35603,7 @@
    "path": "crates/dozer-services/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 45991",
+   "symbol_hint": "string@offset 46321",
    "task": null,
    "text": "撤销:改",
    "usage": "test"
@@ -35617,7 +35617,7 @@
    "path": "crates/dozer-services/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 56200",
+   "symbol_hint": "string@offset 56530",
    "task": null,
    "text": "daemon 断开",
    "usage": "test"
@@ -35631,7 +35631,7 @@
    "path": "crates/dozer-services/src/lib.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 56811",
+   "symbol_hint": "string@offset 57141",
    "task": null,
    "text": "daemon 错误: Busy: full",
    "usage": "test"
@@ -42883,7 +42883,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 11301",
+   "symbol_hint": "string@offset 11460",
    "task": null,
    "text": "新增任务失败: {e}",
    "usage": "ui"
@@ -42897,7 +42897,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 11559",
+   "symbol_hint": "string@offset 11718",
    "task": null,
    "text": "切换完成态失败: {e}",
    "usage": "ui"
@@ -42911,7 +42911,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 11850",
+   "symbol_hint": "string@offset 12009",
    "task": null,
    "text": "改任务文字失败: {e}",
    "usage": "ui"
@@ -42925,7 +42925,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 12101",
+   "symbol_hint": "string@offset 12260",
    "task": null,
    "text": "删除任务失败: {e}",
    "usage": "ui"
@@ -42939,7 +42939,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 12344",
+   "symbol_hint": "string@offset 12503",
    "task": null,
    "text": "排序失败: {e}",
    "usage": "ui"
@@ -42953,7 +42953,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 12634",
+   "symbol_hint": "string@offset 12793",
    "task": null,
    "text": "设置计划日期失败: {e}",
    "usage": "ui"
@@ -42967,7 +42967,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 12899",
+   "symbol_hint": "string@offset 13058",
    "task": null,
    "text": "指派任务失败: {e}",
    "usage": "ui"
@@ -42981,7 +42981,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 13197",
+   "symbol_hint": "string@offset 13356",
    "task": null,
    "text": "设置自动轮询失败: {e}",
    "usage": "ui"
@@ -42995,7 +42995,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 13467",
+   "symbol_hint": "string@offset 13626",
    "task": null,
    "text": "查询任务执行状态失败: {e}",
    "usage": "ui"
@@ -43009,7 +43009,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 13980",
+   "symbol_hint": "string@offset 14139",
    "task": null,
    "text": "获取任务详情失败: {e}",
    "usage": "ui"
@@ -43023,7 +43023,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 14277",
+   "symbol_hint": "string@offset 14436",
    "task": null,
    "text": "设置任务状态失败: {e}",
    "usage": "ui"
@@ -43037,7 +43037,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 14779",
+   "symbol_hint": "string@offset 14938",
    "task": null,
    "text": "开工简报读取共享记忆失败",
    "usage": "log"
@@ -43051,7 +43051,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 15020",
+   "symbol_hint": "string@offset 15179",
    "task": null,
    "text": "开工简报读取任务失败",
    "usage": "log"
@@ -43065,7 +43065,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 16278",
+   "symbol_hint": "string@offset 16437",
    "task": null,
    "text": "列共享记忆失败: {e}",
    "usage": "ui"
@@ -43079,7 +43079,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 16770",
+   "symbol_hint": "string@offset 16929",
    "task": null,
    "text": "写共享记忆失败",
    "usage": "ui"
@@ -43093,7 +43093,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 17177",
+   "symbol_hint": "string@offset 17336",
    "task": null,
    "text": "查共享记忆失败: {e}",
    "usage": "ui"
@@ -43107,7 +43107,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 17436",
+   "symbol_hint": "string@offset 17595",
    "task": null,
    "text": "review 共享记忆失败",
    "usage": "ui"
@@ -43121,7 +43121,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 17673",
+   "symbol_hint": "string@offset 17832",
    "task": null,
    "text": "列项目规则失败: {e}",
    "usage": "ui"
@@ -43135,7 +43135,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 17909",
+   "symbol_hint": "string@offset 18068",
    "task": null,
    "text": "认领项目规则失败",
    "usage": "ui"
@@ -43149,7 +43149,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 18189",
+   "symbol_hint": "string@offset 18348",
    "task": null,
    "text": "检查规则引用失败: {e}",
    "usage": "ui"
@@ -43163,7 +43163,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 18509",
+   "symbol_hint": "string@offset 18668",
    "task": null,
    "text": "补回规则引用失败: {e}",
    "usage": "ui"
@@ -43177,7 +43177,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 18865",
+   "symbol_hint": "string@offset 19024",
    "task": null,
    "text": "预览项目规则失败: {e}",
    "usage": "ui"
@@ -43191,7 +43191,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 19151",
+   "symbol_hint": "string@offset 19310",
    "task": null,
    "text": "提升为项目规则失败",
    "usage": "ui"
@@ -43205,7 +43205,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 19408",
+   "symbol_hint": "string@offset 19567",
    "task": null,
    "text": "移出项目规则失败",
    "usage": "ui"
@@ -43219,7 +43219,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 19697",
+   "symbol_hint": "string@offset 19856",
    "task": null,
    "text": "处理项目规则失败",
    "usage": "ui"
@@ -43233,7 +43233,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 20206",
+   "symbol_hint": "string@offset 20365",
    "task": null,
    "text": "导入记忆文件失败: 项目不存在: {project_id}",
    "usage": "ui"
@@ -43247,7 +43247,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 20325",
+   "symbol_hint": "string@offset 20484",
    "task": null,
    "text": "导入记忆文件失败: {e}",
    "usage": "ui"
@@ -43261,7 +43261,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 20659",
+   "symbol_hint": "string@offset 20818",
    "task": null,
    "text": "删共享记忆失败: {e}",
    "usage": "ui"
@@ -43275,7 +43275,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 20957",
+   "symbol_hint": "string@offset 21116",
    "task": null,
    "text": "新建群聊失败: {e}",
    "usage": "ui"
@@ -43289,7 +43289,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 21231",
+   "symbol_hint": "string@offset 21390",
    "task": null,
    "text": "列群聊失败: {e}",
    "usage": "ui"
@@ -43303,7 +43303,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 21458",
+   "symbol_hint": "string@offset 21617",
    "task": null,
    "text": "删除群聊失败: {e}",
    "usage": "ui"
@@ -43317,7 +43317,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 21898",
+   "symbol_hint": "string@offset 22057",
    "task": null,
    "text": "添加成员失败: {e}",
    "usage": "ui"
@@ -43331,7 +43331,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 22337",
+   "symbol_hint": "string@offset 22496",
    "task": null,
    "text": "修改成员失败: {e}",
    "usage": "ui"
@@ -43345,7 +43345,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 22615",
+   "symbol_hint": "string@offset 22774",
    "task": null,
    "text": "移除成员失败: {e}",
    "usage": "ui"
@@ -43359,7 +43359,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 23007",
+   "symbol_hint": "string@offset 23166",
    "task": null,
    "text": "发送失败: {e}",
    "usage": "ui"
@@ -43373,7 +43373,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 23538",
+   "symbol_hint": "string@offset 23697",
    "task": null,
    "text": "取群消息失败: {e}",
    "usage": "ui"
@@ -43387,7 +43387,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 23943",
+   "symbol_hint": "string@offset 24102",
    "task": null,
    "text": "重试失败: {e}",
    "usage": "ui"
@@ -43401,7 +43401,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 24190",
+   "symbol_hint": "string@offset 24349",
    "task": null,
    "text": "待办内容不能为空",
    "usage": "ui"
@@ -43415,7 +43415,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 24397",
+   "symbol_hint": "string@offset 24556",
    "task": null,
    "text": "推送待办失败: {e}",
    "usage": "ui"
@@ -43429,7 +43429,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 24540",
+   "symbol_hint": "string@offset 24699",
    "task": null,
    "text": "该消息已转为待办",
    "usage": "ui"
@@ -43443,7 +43443,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 24754",
+   "symbol_hint": "string@offset 24913",
    "task": null,
    "text": "推送待办失败: {e}",
    "usage": "ui"
@@ -43457,7 +43457,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 24993",
+   "symbol_hint": "string@offset 25152",
    "task": null,
    "text": "新增任务失败: {e}",
    "usage": "ui"
@@ -43471,7 +43471,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 25352",
+   "symbol_hint": "string@offset 25511",
    "task": null,
    "text": "待办已创建但记录关联失败",
    "usage": "log"
@@ -43485,7 +43485,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 25477",
+   "symbol_hint": "string@offset 25636",
    "task": null,
    "text": "待办已创建,但记录来源失败: {e}",
    "usage": "ui"
@@ -43499,7 +43499,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 25915",
+   "symbol_hint": "string@offset 26074",
    "task": null,
    "text": "列分类失败: {e}",
    "usage": "ui"
@@ -43513,7 +43513,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 26246",
+   "symbol_hint": "string@offset 26405",
    "task": null,
    "text": "新增分类失败: {e}",
    "usage": "ui"
@@ -43527,7 +43527,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 26501",
+   "symbol_hint": "string@offset 26660",
    "task": null,
    "text": "重命名分类失败: {e}",
    "usage": "ui"
@@ -43541,7 +43541,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 26719",
+   "symbol_hint": "string@offset 26878",
    "task": null,
    "text": "删除分类失败: {e}",
    "usage": "ui"
@@ -43555,7 +43555,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 27021",
+   "symbol_hint": "string@offset 27180",
    "task": null,
    "text": "移动分类失败: {e}",
    "usage": "ui"
@@ -43569,7 +43569,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 27339",
+   "symbol_hint": "string@offset 27498",
    "task": null,
    "text": "调整分类顺序失败: {e}",
    "usage": "ui"
@@ -43583,7 +43583,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 28108",
+   "symbol_hint": "string@offset 28267",
    "task": null,
    "text": "分类 id={cat_id} 不存在或不属于该项目",
    "usage": "ui"
@@ -43597,7 +43597,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 28405",
+   "symbol_hint": "string@offset 28564",
    "task": null,
    "text": "设置任务分类失败: {e}",
    "usage": "ui"
@@ -43611,7 +43611,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 31384",
+   "symbol_hint": "string@offset 31543",
    "task": null,
    "text": "列对话失败: {e}",
    "usage": "ui"
@@ -43625,7 +43625,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 31835",
+   "symbol_hint": "string@offset 31994",
    "task": null,
    "text": "查询回合失败: {e}",
    "usage": "ui"
@@ -43639,7 +43639,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 32381",
+   "symbol_hint": "string@offset 32540",
    "task": null,
    "text": "删除项目失败: {e}",
    "usage": "ui"
@@ -43653,7 +43653,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 32703",
+   "symbol_hint": "string@offset 32862",
    "task": null,
    "text": "删除 agent 历史失败: {e}",
    "usage": "ui"
@@ -43667,7 +43667,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 35212",
+   "symbol_hint": "string@offset 35371",
    "task": null,
    "text": "列对话失败: {e}",
    "usage": "ui"
@@ -43681,7 +43681,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 35511",
+   "symbol_hint": "string@offset 35670",
    "task": null,
    "text": "查询用量失败: {e}",
    "usage": "ui"
@@ -43695,7 +43695,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 35789",
+   "symbol_hint": "string@offset 35948",
    "task": null,
    "text": "会话不存在: {session_id}",
    "usage": "ui"
@@ -43709,7 +43709,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 36708",
+   "symbol_hint": "string@offset 36867",
    "task": null,
    "text": "会话总结落库失败: {e}",
    "usage": "ui"
@@ -43723,7 +43723,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 37020",
+   "symbol_hint": "string@offset 37179",
    "task": null,
    "text": "查询会话总结失败: {e}",
    "usage": "ui"
@@ -43737,7 +43737,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 37219",
+   "symbol_hint": "string@offset 37378",
    "task": null,
    "text": "会话不存在: {session_id}",
    "usage": "ui"
@@ -43751,7 +43751,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 37591",
+   "symbol_hint": "string@offset 37750",
    "task": null,
    "text": "提交关闭总结任务失败",
    "usage": "log"
@@ -43765,7 +43765,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 37757",
+   "symbol_hint": "string@offset 37916",
    "task": null,
    "text": "关闭会话失败(可能已死亡)",
    "usage": "log"
@@ -43779,7 +43779,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 38505",
+   "symbol_hint": "string@offset 38664",
    "task": null,
    "text": "未配置 summary provider(需 summary 配置或 default_agent)",
    "usage": "ui"
@@ -43793,7 +43793,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 39203",
+   "symbol_hint": "string@offset 39362",
    "task": null,
    "text": "提交总结任务失败: {e}",
    "usage": "ui"
@@ -43807,7 +43807,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 39627",
+   "symbol_hint": "string@offset 39786",
    "task": null,
    "text": "提交批次失败: {e}",
    "usage": "ui"
@@ -43821,7 +43821,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 39879",
+   "symbol_hint": "string@offset 40038",
    "task": null,
    "text": "查询任务失败: {e}",
    "usage": "ui"
@@ -43835,7 +43835,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 40145",
+   "symbol_hint": "string@offset 40304",
    "task": null,
    "text": "查询批次失败: {e}",
    "usage": "ui"
@@ -43849,7 +43849,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 40419",
+   "symbol_hint": "string@offset 40578",
    "task": null,
    "text": "重试失败: {e}",
    "usage": "ui"
@@ -43863,7 +43863,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 40661",
+   "symbol_hint": "string@offset 40820",
    "task": null,
    "text": "取消失败: {e}",
    "usage": "ui"
@@ -43877,7 +43877,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 42450",
+   "symbol_hint": "string@offset 42609",
    "task": null,
    "text": "查询结果失败: {e}",
    "usage": "ui"
@@ -43891,7 +43891,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 42924",
+   "symbol_hint": "string@offset 43083",
    "task": null,
    "text": "项目不存在",
    "usage": "ui"
@@ -43905,7 +43905,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 43894",
+   "symbol_hint": "string@offset 44053",
    "task": null,
    "text": "项目不存在",
    "usage": "ui"
@@ -43919,7 +43919,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 45125",
+   "symbol_hint": "string@offset 45284",
    "task": null,
    "text": "项目不存在",
    "usage": "ui"
@@ -43933,7 +43933,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "日志宏参数;机器日志不翻译(可另行保留原文)",
    "status": "excluded",
-   "symbol_hint": "string@offset 46764",
+   "symbol_hint": "string@offset 46923",
    "task": null,
    "text": "file_edit_history 写入失败(文件已改盘,仅历史记录丢失)",
    "usage": "log"
@@ -43947,7 +43947,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "开发期诊断宏(assert/expect/panic);不面向用户",
    "status": "excluded",
-   "symbol_hint": "string@offset 49652",
+   "symbol_hint": "string@offset 49811",
    "task": null,
    "text": "apply_precise_edit 不会产生 EmptyQuery",
    "usage": "diag"
@@ -43961,7 +43961,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 50272",
+   "symbol_hint": "string@offset 50431",
    "task": null,
    "text": "项目不存在",
    "usage": "ui"
@@ -43975,7 +43975,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 50894",
+   "symbol_hint": "string@offset 51053",
    "task": null,
    "text": "添加上下文项失败: {e}",
    "usage": "ui"
@@ -43989,7 +43989,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 51282",
+   "symbol_hint": "string@offset 51441",
    "task": null,
    "text": "移除上下文项失败: {e}",
    "usage": "ui"
@@ -44003,7 +44003,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 51604",
+   "symbol_hint": "string@offset 51763",
    "task": null,
    "text": "列上下文项失败: {e}",
    "usage": "ui"
@@ -44017,7 +44017,7 @@
    "path": "crates/dozerd/src/server_handlers.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 51999",
+   "symbol_hint": "string@offset 52158",
    "task": null,
    "text": "查修改历史失败: {e}",
    "usage": "ui"
@@ -46915,7 +46915,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 11167",
+   "symbol_hint": "string@offset 11668",
    "task": null,
    "text": "任务不存在或已经完成,不能改状态: id={id}",
    "usage": "ui"
@@ -46929,7 +46929,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "后端 crate 非 UI 字符串(错误/协议/日志);如经服务边界展示给用户,由 Task 07 适配稳定 code + 本地化摘要",
    "status": "excluded",
-   "symbol_hint": "string@offset 13303",
+   "symbol_hint": "string@offset 13804",
    "task": null,
    "text": "任务正在执行中,无法删除",
    "usage": "ui"
@@ -46943,7 +46943,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 21394",
+   "symbol_hint": "string@offset 21895",
    "task": null,
    "text": "跑着的任务",
    "usage": "test"
@@ -46957,7 +46957,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 21902",
+   "symbol_hint": "string@offset 22403",
    "task": null,
    "text": "执行中",
    "usage": "test"
@@ -46971,7 +46971,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 22148",
+   "symbol_hint": "string@offset 22649",
    "task": null,
    "text": "已删除的 id 应报不存在",
    "usage": "test"
@@ -46985,7 +46985,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 22501",
+   "symbol_hint": "string@offset 23002",
    "task": null,
    "text": "写 spec",
    "usage": "test"
@@ -46999,9 +46999,23 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 22554",
+   "symbol_hint": "string@offset 23055",
    "task": null,
    "text": "写 spec",
+   "usage": "test"
+  },
+  {
+   "evidence": null,
+   "id": "cand-e01dc2da73aa",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozerd/src/todo.rs",
+   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
+   "status": "excluded",
+   "symbol_hint": "string@offset 23723",
+   "task": null,
+   "text": "带选项",
    "usage": "test"
   },
   {
@@ -47013,7 +47027,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 23355",
+   "symbol_hint": "string@offset 24181",
    "task": null,
    "text": "第一条",
    "usage": "test"
@@ -47027,7 +47041,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 23412",
+   "symbol_hint": "string@offset 24238",
    "task": null,
    "text": "第二条",
    "usage": "test"
@@ -47041,7 +47055,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 23524",
+   "symbol_hint": "string@offset 24350",
    "task": null,
    "text": "后加的排最前",
    "usage": "test"
@@ -47055,7 +47069,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 23928",
+   "symbol_hint": "string@offset 24754",
    "task": null,
    "text": "待办在前",
    "usage": "test"
@@ -47069,7 +47083,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 23976",
+   "symbol_hint": "string@offset 24802",
    "task": null,
    "text": "已完成沉底",
    "usage": "test"
@@ -47083,7 +47097,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 24122",
+   "symbol_hint": "string@offset 24948",
    "task": null,
    "text": "旧文字",
    "usage": "test"
@@ -47097,7 +47111,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 24188",
+   "symbol_hint": "string@offset 25014",
    "task": null,
    "text": "新文字",
    "usage": "test"
@@ -47111,7 +47125,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 24243",
+   "symbol_hint": "string@offset 25069",
    "task": null,
    "text": "新文字",
    "usage": "test"
@@ -47125,7 +47139,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 24436",
+   "symbol_hint": "string@offset 25262",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47139,7 +47153,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 24849",
+   "symbol_hint": "string@offset 25675",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47153,7 +47167,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 25248",
+   "symbol_hint": "string@offset 26074",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47167,7 +47181,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 25660",
+   "symbol_hint": "string@offset 26486",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47181,7 +47195,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 26211",
+   "symbol_hint": "string@offset 27037",
    "task": null,
    "text": "派发1",
    "usage": "test"
@@ -47195,7 +47209,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 26263",
+   "symbol_hint": "string@offset 27089",
    "task": null,
    "text": "派发2",
    "usage": "test"
@@ -47209,7 +47223,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 26315",
+   "symbol_hint": "string@offset 27141",
    "task": null,
    "text": "已完成派发",
    "usage": "test"
@@ -47223,37 +47237,9 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 27010",
+   "symbol_hint": "string@offset 27836",
    "task": null,
    "text": "已指派未完成",
-   "usage": "test"
-  },
-  {
-   "evidence": null,
-   "id": "cand-4e0f4e056cd9",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozerd/src/todo.rs",
-   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
-   "status": "excluded",
-   "symbol_hint": "string@offset 27183",
-   "task": null,
-   "text": "未指派",
-   "usage": "test"
-  },
-  {
-   "evidence": null,
-   "id": "cand-5f051e0c4016",
-   "key": null,
-   "kind": "string",
-   "owner": "dozer.host",
-   "path": "crates/dozerd/src/todo.rs",
-   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
-   "status": "excluded",
-   "symbol_hint": "string@offset 27290",
-   "task": null,
-   "text": "已指派已完成",
    "usage": "test"
   },
   {
@@ -47269,6 +47255,34 @@
    "task": null,
    "text": "建库目录",
    "usage": "ui"
+  },
+  {
+   "evidence": null,
+   "id": "cand-4e0f4e056cd9",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozerd/src/todo.rs",
+   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
+   "status": "excluded",
+   "symbol_hint": "string@offset 28009",
+   "task": null,
+   "text": "未指派",
+   "usage": "test"
+  },
+  {
+   "evidence": null,
+   "id": "cand-5f051e0c4016",
+   "key": null,
+   "kind": "string",
+   "owner": "dozer.host",
+   "path": "crates/dozerd/src/todo.rs",
+   "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
+   "status": "excluded",
+   "symbol_hint": "string@offset 28116",
+   "task": null,
+   "text": "已指派已完成",
+   "usage": "test"
   },
   {
    "evidence": null,
@@ -47293,7 +47307,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 28887",
+   "symbol_hint": "string@offset 29713",
    "task": null,
    "text": "项目1的任务",
    "usage": "test"
@@ -47307,7 +47321,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 28934",
+   "symbol_hint": "string@offset 29760",
    "task": null,
    "text": "项目2的任务",
    "usage": "test"
@@ -47321,7 +47335,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 29201",
+   "symbol_hint": "string@offset 30027",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47335,7 +47349,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 29479",
+   "symbol_hint": "string@offset 30305",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47349,7 +47363,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30095",
+   "symbol_hint": "string@offset 30921",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47363,7 +47377,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30248",
+   "symbol_hint": "string@offset 31074",
    "task": null,
    "text": "搁置任务",
    "usage": "test"
@@ -47377,7 +47391,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30304",
+   "symbol_hint": "string@offset 31130",
    "task": null,
    "text": "完成后沉底",
    "usage": "test"
@@ -47391,7 +47405,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30509",
+   "symbol_hint": "string@offset 31335",
    "task": null,
    "text": "进行中或待办",
    "usage": "test"
@@ -47405,7 +47419,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30722",
+   "symbol_hint": "string@offset 31548",
    "task": null,
    "text": "进行中或待办",
    "usage": "test"
@@ -47419,7 +47433,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30790",
+   "symbol_hint": "string@offset 31616",
    "task": null,
    "text": "搁置任务",
    "usage": "test"
@@ -47433,7 +47447,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30856",
+   "symbol_hint": "string@offset 31682",
    "task": null,
    "text": "完成后沉底",
    "usage": "test"
@@ -47447,7 +47461,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30898",
+   "symbol_hint": "string@offset 31724",
    "task": null,
    "text": "活动待办在搁置前",
    "usage": "test"
@@ -47461,7 +47475,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 30934",
+   "symbol_hint": "string@offset 31760",
    "task": null,
    "text": "搁置在已完成前",
    "usage": "test"
@@ -47475,7 +47489,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 31126",
+   "symbol_hint": "string@offset 31952",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47489,7 +47503,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 32385",
+   "symbol_hint": "string@offset 33211",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47503,7 +47517,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 32627",
+   "symbol_hint": "string@offset 33453",
    "task": null,
    "text": "已完成时不应残留搁置",
    "usage": "test"
@@ -47517,7 +47531,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 32772",
+   "symbol_hint": "string@offset 33598",
    "task": null,
    "text": "取消勾选回到待办(不残留搁置)",
    "usage": "test"
@@ -47531,7 +47545,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 35995",
+   "symbol_hint": "string@offset 36821",
    "task": null,
    "text": "旧任务",
    "usage": "test"
@@ -47545,7 +47559,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 36251",
+   "symbol_hint": "string@offset 37077",
    "task": null,
    "text": "任务",
    "usage": "test"
@@ -47559,7 +47573,7 @@
    "path": "crates/dozerd/src/todo.rs",
    "reason": "测试/fixture 内文案;协议相关者随协议迁移(Task 08/09/11)",
    "status": "excluded",
-   "symbol_hint": "string@offset 36309",
+   "symbol_hint": "string@offset 37135",
    "task": null,
    "text": "agent 记的是建议",
    "usage": "test"
@@ -49372,7 +49386,7 @@
   }
  ],
  "schema": 1,
- "total": 3526,
+ "total": 3527,
  "unassigned_unresolved": 0,
  "unresolved_by_task": {}
 }

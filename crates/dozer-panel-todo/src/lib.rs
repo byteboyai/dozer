@@ -387,8 +387,22 @@ mod tests {
             items: vec![todo_info(10, "已有", false)],
             ..WorkspaceState::default()
         };
-        let first = insert_optimistic_todo(&mut ws_state, 1, "第一条".into());
-        let second = insert_optimistic_todo(&mut ws_state, 1, "第二条".into());
+        let first = insert_optimistic_todo(
+            &mut ws_state,
+            1,
+            &NewTask {
+                text: "第一条".into(),
+                ..Default::default()
+            },
+        );
+        let second = insert_optimistic_todo(
+            &mut ws_state,
+            1,
+            &NewTask {
+                text: "第二条".into(),
+                ..Default::default()
+            },
+        );
         assert!(first != second);
         let ids: Vec<i64> = ws_state.items.iter().map(|i| i.id).collect();
         assert_eq!(ids, vec![second, first, 10]);

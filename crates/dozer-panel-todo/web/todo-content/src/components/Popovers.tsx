@@ -9,6 +9,8 @@ export type PopoverState =
   | { kind: 'status'; id: number; anchor: Rect; current: string }
   | { kind: 'calendar'; id: number; anchor: Rect; planDate: string | null }
   | { kind: 'statusFilter'; anchor: Rect }
+  | { kind: 'addCalendar'; anchor: Rect; planDate: string | null }
+  | { kind: 'addCategory'; anchor: Rect; currentId: number | null }
   | { kind: 'category'; id: number; anchor: Rect; currentId: number | null };
 
 interface Props {
@@ -21,6 +23,8 @@ interface Props {
   onPickDate(id: number, date: string): void;
   onPickStatusFilter(f: StatusFilter): void;
   onPickCategory(id: number, categoryId: number | null): void;
+  onPickAddDate(date: string): void;
+  onPickAddCategory(categoryId: number | null): void;
 }
 
 export function Popover(p: Props) {
@@ -55,7 +59,7 @@ export function Popover(p: Props) {
     <div class="popover-layer" onPointerDown={() => p.onClose()}>
       <div
         ref={ref}
-        class={`popover popover-${p.state.kind}`}
+        class={`popover popover-${p.state.kind.startsWith('add') ? p.state.kind.slice(3).toLowerCase() : p.state.kind}`}
         style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
         onPointerDown={(e) => e.stopPropagation()}
       >
@@ -90,10 +94,14 @@ function renderBody(p: Props) {
           {statusFilterLabel(f)}
         </button>
       ));
-    case 'category':
+    case 'addCalendar':
+      return <Calendar id={0} planDate={s.planDate} today={p.today} onPick={(_, date) => p.onPickAddDate(date)} />;
+    case 'addCategory':
+    case 'category': {
+      const pick = (c: number | null) => (s.kind === 'category' ? p.onPickCategory(s.id, c) : p.onPickAddCategory(c));
       return (
         <>
-          <button type="button" class={`menu-item${s.currentId === null ? ' is-current' : ''}`} onClick={() => p.onPickCategory(s.id, null)}>
+          <button type="button" class={`menu-item${s.currentId === null ? ' is-current' : ''}`} onClick={() => pick(null)}>
             {t('category.uncategorized', 'Uncategorized')}
           </button>
           {p.categories.map((c) => (
@@ -101,13 +109,14 @@ function renderBody(p: Props) {
               type="button"
               class={`menu-item${s.currentId === c.id ? ' is-current' : ''}`}
               style={{ paddingLeft: `${10 + c.depth * 14}px` }}
-              onClick={() => p.onPickCategory(s.id, c.id)}
+              onClick={() => pick(c.id)}
             >
               {c.name}
             </button>
           ))}
         </>
       );
+    }
     case 'calendar':
       return <Calendar id={s.id} planDate={s.planDate} today={p.today} onPick={p.onPickDate} />;
   }

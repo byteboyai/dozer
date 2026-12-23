@@ -109,23 +109,27 @@ pub fn parse_month_day(s: &str) -> Option<(u32, u32)> {
 }
 
 /// 插入一条乐观新增项(置顶)并起闪光,返回它的临时 id。纯状态操作,便于单测。
-pub fn insert_optimistic_todo(ws_state: &mut WorkspaceState, project_id: i64, text: String) -> i64 {
+pub fn insert_optimistic_todo(
+    ws_state: &mut WorkspaceState,
+    project_id: i64,
+    task: &NewTask,
+) -> i64 {
     let id = ws_state.alloc_optimistic_id();
     ws_state.items.insert(
         0,
         TodoInfo {
             id,
             project_id,
-            text,
+            text: task.text.clone(),
             done: false,
             paused: false,
             rank: 0,
             created_ms: 0,
             completed_at_ms: None,
-            plan_date: None,
+            plan_date: task.plan_date.clone(),
             dispatch_session_id: None,
             dispatch_at_ms: None,
-            category_id: None,
+            category_id: task.category_id,
             assigned_agent: None,
             created_by: None,
             updated_by: None,
@@ -140,21 +144,48 @@ pub fn insert_optimistic_todo(ws_state: &mut WorkspaceState, project_id: i64, te
 /// 草稿)与 `AddText`(webview 文本)共用。
 fn submit_new_todo(
     ws_state: &mut WorkspaceState,
-    text: String,
+    mut task: NewTask,
     project_id: i64,
     service: &Arc<dyn TodoService>,
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + Sync + 'static,
 ) {
-    insert_optimistic_todo(ws_state, project_id, text.clone());
+    // 网页拿着的分类可能已经被删掉;分类列表还没到时原样带过去。
+    if !ws_state.categories.is_empty()
+        && task
+            .category_id
+            .is_some_and(|id| ws_state.categories.iter().all(|c| c.id != id))
+    {
+        task.category_id = None;
+    }
+    insert_optimistic_todo(ws_state, project_id, &task);
     let service = service.clone();
     handle.spawn(async move {
         let res = service
-            .add_todo(project_id, text)
-            .await
-            .map_err(|e| e.message);
-        emit(Message::Mutated(res));
+            .add_todo_with(
+                project_id,
+                task.text.clone(),
+                task.category_id,
+                task.plan_date.clone(),
+            )
+            .await;
+        match res {
+            Ok(()) => emit(Message::Mutated(Ok(()))),
+            Err(e) => emit(Message::AddFailed(task, e.message)),
+        }
     });
+}
+
+fn report_action_failed(ws_state: &mut WorkspaceState, error: &str) {
+    ws_state.outbox.push(
+        dozer_panel_host::NoticeLevel::Error,
+        dozer_model::LocalizedText::keyed(
+            TODO_OWNER,
+            "error.action_failed",
+            "Todo operation failed: {e}",
+        )
+        .with_arg("e", error.to_string()),
+    );
 }
 
 /// 处理除 `DispatchToExisting` 之外的消息。`DispatchToExisting` 涉及终端
@@ -229,7 +260,7 @@ pub fn update(
         Message::StatusPick(..)
             | Message::CalendarPick(..)
             | Message::Toggle(_)
-            | Message::AddText(_)
+            | Message::AddTask(_)
             | Message::EditText(..)
             | Message::ReorderTo { .. }
     ) {
@@ -270,15 +301,7 @@ pub fn update(
         Message::Mutated(res) => {
             // 失败时列表随后会按磁盘状态刷新回旧样子,用户会以为没生效——Toast 说明。
             if let Err(e) = &res {
-                ws_state.outbox.push(
-                    dozer_panel_host::NoticeLevel::Error,
-                    dozer_model::LocalizedText::keyed(
-                        TODO_OWNER,
-                        "error.action_failed",
-                        "Todo operation failed: {e}",
-                    )
-                    .with_arg("e", e.to_string()),
-                );
+                report_action_failed(ws_state, e);
             }
             request_todos_refresh(&ws_state.requests, project_id, service, handle, emit);
         }
@@ -587,8 +610,14 @@ pub fn update(
                 emit(Message::Mutated(res));
             });
         }
-        Message::AddText(text) => {
-            submit_new_todo(ws_state, text, project_id, service, handle, emit);
+        Message::AddTask(task) => {
+            submit_new_todo(ws_state, task, project_id, service, handle, emit);
+        }
+        Message::AddFailed(task, error) => {
+            let seq = ws_state.add_failed.as_ref().map_or(0, |(n, _)| *n) + 1;
+            ws_state.add_failed = Some((seq, task));
+            report_action_failed(ws_state, &error);
+            request_todos_refresh(&ws_state.requests, project_id, service, handle, emit);
         }
         Message::EditText(id, text) => {
             let text = text.trim().to_string();

@@ -124,6 +124,17 @@ pub trait TodoService: Send + Sync {
         project_id: i64,
     ) -> BoxFuture<'_, Result<Vec<CategoryInfo>, ServiceError>>;
     fn add_todo(&self, project_id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>>;
+    /// 带分类与计划日期新增。默认实现只给不支持这两项的宿主兜底。
+    fn add_todo_with(
+        &self,
+        project_id: i64,
+        text: String,
+        category_id: Option<i64>,
+        plan_date: Option<String>,
+    ) -> BoxFuture<'_, Result<(), ServiceError>> {
+        let _ = (category_id, plan_date);
+        self.add_todo(project_id, text)
+    }
     fn toggle_todo(&self, id: i64, done: bool) -> BoxFuture<'_, Result<(), ServiceError>>;
     fn edit_todo_text(&self, id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>>;
     /// 删除一条任务(只由用户在界面发起;MCP 不暴露)。`id` 不存在 → 错误。

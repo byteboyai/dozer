@@ -498,6 +498,21 @@ impl TodoService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn add_todo_with(
+        &self,
+        project_id: i64,
+        text: String,
+        category_id: Option<i64>,
+        plan_date: Option<String>,
+    ) -> BoxFuture<'_, Result<(), ServiceError>> {
+        Box::pin(async move {
+            Client::add_todo_with(self, project_id, &text, category_id, plan_date)
+                .await
+                .map(|_| ())
+                .map_err(into_service_error)
+        })
+    }
+
     fn toggle_todo(&self, id: i64, done: bool) -> BoxFuture<'_, Result<(), ServiceError>> {
         Box::pin(async move {
             Client::toggle_todo_as(self, id, done, "user")

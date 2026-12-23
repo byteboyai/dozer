@@ -65,6 +65,9 @@ pub struct TodoCardVm {
     pub plan_date: Option<String>,
     /// 已完成时的完成日期("MM-DD"或 "-"),否则 `None`。
     pub completed_label: Option<String>,
+    /// 完成时间;网页按它给“已完成”分段倒序。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_at_ms: Option<u64>,
     pub category_id: Option<i64>,
     pub category_name: Option<String>,
     pub assigned_agent: Option<AgentKind>,
@@ -89,6 +92,14 @@ pub struct TodayVm {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct AddFailedVm {
+    pub seq: u32,
+    pub text: String,
+    pub category_id: Option<i64>,
+    pub plan_date: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct TodoViewPayload {
     pub project_id: i64,
     /// `all` / `uncategorized` / `node:<id>`;前端据此在分类切换时重置搜索。
@@ -98,6 +109,9 @@ pub struct TodoViewPayload {
     /// 全展开拍平,供分类选择器按 `depth` 缩进。
     pub categories: Vec<CategoryRowVm>,
     pub add_height_px: f32,
+    /// 最近一次添加失败的内容;`seq` 变化时网页把它填回添加框。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub add_failed: Option<AddFailedVm>,
     pub today: TodayVm,
     /// 新增后 2 秒高亮的任务 id(沿用 `Flash` 计时)。
     pub selected_id: Option<i64>,
@@ -172,6 +186,7 @@ pub fn build_payload(
                 state: states.get(i).copied().unwrap_or(TodoState::Pending).into(),
                 segment,
                 plan_date: item.plan_date.clone(),
+                completed_at_ms: item.completed_at_ms.filter(|_| item.done),
                 completed_label: item.done.then(|| {
                     item.completed_at_ms
                         .map(format_todo_month_day)
@@ -222,6 +237,12 @@ pub fn build_payload(
         items,
         categories,
         add_height_px: todo.add_input_height(),
+        add_failed: todo.add_failed.as_ref().map(|(seq, task)| AddFailedVm {
+            seq: *seq,
+            text: task.text.clone(),
+            category_id: task.category_id,
+            plan_date: task.plan_date.clone(),
+        }),
         today: TodayVm {
             year: today.0,
             month: today.1,
@@ -298,6 +319,10 @@ pub enum TodoWebviewEvent {
     },
     Add {
         text: String,
+        #[serde(default)]
+        category_id: Option<i64>,
+        #[serde(default)]
+        plan_date: Option<String>,
     },
     Toggle {
         id: i64,
@@ -400,7 +425,18 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
     use TodoWebviewEvent as Ev;
     match event {
         Ev::Ready | Ev::Failed { .. } => None,
-        Ev::Add { text } => Some(Routed::Message(Message::AddText(clean_text(&text)?))),
+        Ev::Add {
+            text,
+            category_id,
+            plan_date,
+        } => Some(Routed::Message(Message::AddTask(crate::NewTask {
+            text: clean_text(&text)?,
+            category_id,
+            plan_date: plan_date.and_then(|d| {
+                let (m, d) = parse_month_day(&d)?;
+                (1..=31).contains(&d).then(|| format!("{m:02}-{d:02}"))
+            }),
+        }))),
         Ev::Toggle { id } => Some(Routed::Message(Message::Toggle(index_of(items, id)?))),
         Ev::EditText { id, text } => {
             index_of(items, id)?;
@@ -731,7 +767,11 @@ mod tests {
             ),
             (
                 r#"{"kind":"add","text":"a"}"#,
-                TodoWebviewEvent::Add { text: "a".into() },
+                TodoWebviewEvent::Add {
+                    text: "a".into(),
+                    category_id: None,
+                    plan_date: None,
+                },
             ),
             (
                 r#"{"kind":"toggle","id":3}"#,
@@ -887,13 +927,35 @@ mod tests {
             &items,
             TodoWebviewEvent::Add {
                 text: "  新任务\n".into(),
+                category_id: None,
+                plan_date: None,
             },
         )
         .unwrap();
-        assert!(matches!(r, Routed::Message(Message::AddText(ref t)) if t == "新任务"));
-        assert!(route_event(&items, TodoWebviewEvent::Add { text: "   ".into() }).is_none());
+        assert!(matches!(r, Routed::Message(Message::AddTask(ref t)) if t.text == "新任务"));
+        assert!(
+            route_event(
+                &items,
+                TodoWebviewEvent::Add {
+                    text: "   ".into(),
+                    category_id: None,
+                    plan_date: None
+                }
+            )
+            .is_none()
+        );
         let huge = "字".repeat(MAX_TEXT_CHARS + 1);
-        assert!(route_event(&items, TodoWebviewEvent::Add { text: huge.clone() }).is_none());
+        assert!(
+            route_event(
+                &items,
+                TodoWebviewEvent::Add {
+                    text: huge.clone(),
+                    category_id: None,
+                    plan_date: None
+                }
+            )
+            .is_none()
+        );
         assert!(route_event(&items, TodoWebviewEvent::EditText { id: 1, text: huge }).is_none());
     }
 

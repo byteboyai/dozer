@@ -9,6 +9,9 @@ interface Props {
   dragId: number | null;
   overState: TodoState | null;
   renderCard(it: Card): ComponentChildren;
+  /** 已完成列的总数与“更多”按钮(列里只放了最近的一部分) */
+  doneTotal?: number;
+  doneFooter?: ComponentChildren;
 }
 
 export function Board(p: Props) {
@@ -25,9 +28,12 @@ export function Board(p: Props) {
           >
             <div class="board-col-head" style={{ color: STATUS_META[s].color }}>
               <span>{statusLabel(s)}</span>
-              <span class="board-col-count">{cols[s].length}</span>
+              <span class="board-col-count">{s === 'done' ? p.doneTotal ?? cols[s].length : cols[s].length}</span>
             </div>
-            <div class="board-col-body">{cols[s].map((it) => p.renderCard(it))}</div>
+            <div class="board-col-body">
+              {cols[s].map((it) => p.renderCard(it))}
+              {s === 'done' ? p.doneFooter : null}
+            </div>
           </div>
         );
       })}

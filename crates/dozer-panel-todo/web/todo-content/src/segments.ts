@@ -17,3 +17,15 @@ export function splitSegments(items: TodoCard[]): Segments {
 export function formatNumber(n: number): string {
   return `#${String(n).padStart(3, '0')}`;
 }
+
+/** “已完成”分段一次显示的条数。 */
+export const DONE_PAGE = 50;
+
+/** 已完成的按完成时间倒序排(没有时间的旧数据在最后),只留前 `limit` 条;其余任务原样不动。 */
+export function limitDone(items: TodoCard[], limit: number): { shown: TodoCard[]; doneTotal: number } {
+  const rest = items.filter((i) => i.segment !== 'done');
+  const done = items
+    .filter((i) => i.segment === 'done')
+    .sort((a, b) => (b.completed_at_ms ?? -1) - (a.completed_at_ms ?? -1));
+  return { shown: [...rest, ...done.slice(0, limit)], doneTotal: done.length };
+}

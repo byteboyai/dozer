@@ -129,6 +129,12 @@ body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -
 .add-box { padding: 4px var(--content-inset) 0; border-top: 1px solid var(--border); }
 .add-resize-handle { height: 6px; margin: 0 auto 4px; width: 48px; border-radius: 3px; background: var(--border); cursor: ns-resize; }
 .add-row { position: relative; }
+.done-more { display: block; margin: 4px auto 8px; padding: 2px 16px; }
+.add-options { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.add-bar { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px var(--content-inset); font: inherit;
+  color: var(--dim); background: transparent; border: 0; border-top: 1px solid var(--border); text-align: left; flex: none; }
+.add-bar:hover { color: var(--gold); }
+.add-bar-draft { font-size: 11px; color: var(--gold); }
 /* `display: block`:textarea 默认按行内元素排版,下面会多出几像素基线留白,输入框到面板底部
    的间隙就比左栏「清空列表」按钮的大。 */
 .add-input { display: block; overflow-x: hidden; width: 100%; resize: none; padding: 8px 40px 8px 10px; font: inherit; color: var(--cream); background: var(--bg);

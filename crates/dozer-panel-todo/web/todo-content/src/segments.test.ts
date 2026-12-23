@@ -1,6 +1,7 @@
+import { card } from './fixtures.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { splitSegments, formatNumber } from './segments.ts';
+import { splitSegments, formatNumber, limitDone } from './segments.ts';
 import type { TodoCard } from './types.ts';
 
 const c = (id: number, segment: TodoCard['segment']): TodoCard => ({
@@ -20,4 +21,12 @@ test('formatNumber pads to three digits', () => {
   assert.equal(formatNumber(1), '#001');
   assert.equal(formatNumber(42), '#042');
   assert.equal(formatNumber(1234), '#1234');
+});
+
+test('done tasks are newest first and capped, other segments untouched', () => {
+  const done = (id: number, at?: number) => card(id, 't', { state: 'done', segment: 'done', completed_at_ms: at });
+  const r = limitDone([card(9, 'a'), done(1, 100), done(2), done(3, 300), card(8, 'b')], 2);
+  assert.deepEqual(r.shown.map((i) => i.id), [9, 8, 3, 1]);
+  assert.equal(r.doneTotal, 3);
+  assert.deepEqual(limitDone([done(2), done(1, 5)], 10).shown.map((i) => i.id), [1, 2]);
 });

@@ -11,6 +11,7 @@ export interface TodoCard {
   plan_date: string | null;
   /** 已完成时的完成日期("MM-DD"),否则 null */
   completed_label: string | null;
+  completed_at_ms?: number;
   category_id: number | null;
   /** null = 未分类 */
   category_name: string | null;
@@ -43,6 +44,8 @@ export interface ViewPayload {
   items: TodoCard[];
   categories: CategoryRow[];
   add_height_px: number;
+  /** 最近一次添加失败的内容;seq 变化时填回添加框 */
+  add_failed?: { seq: number; text: string; category_id: number | null; plan_date: string | null };
   today: TodayInfo;
   /** Rust 在新增后高亮的卡片 id(沿用 Flash 计时),否则 null */
   selected_id: number | null;
@@ -57,7 +60,7 @@ export type SetStatusTarget = TodoState;
 export type OutEvent =
   | { kind: 'ready' }
   | { kind: 'failed'; reason: string }
-  | { kind: 'add'; text: string }
+  | { kind: 'add'; text: string; category_id: number | null; plan_date: string | null }
   | { kind: 'toggle'; id: number }
   | { kind: 'edit_text'; id: number; text: string }
   | { kind: 'reorder'; id: number; after_id: number | null }

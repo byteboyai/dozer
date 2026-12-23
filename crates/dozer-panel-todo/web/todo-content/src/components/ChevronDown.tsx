@@ -1,5 +1,5 @@
 /** Lucide `chevron-down`(https://lucide.dev/icons/chevron-down),描边随文字色。 */
-export function ChevronDown() {
+export function ChevronDown({ up = false }: { up?: boolean } = {}) {
   return (
     <svg
       class="chevron"
@@ -13,7 +13,7 @@ export function ChevronDown() {
       stroke-linecap="round"
       stroke-linejoin="round"
     >
-      <path d="m6 9 6 6 6-6" />
+      <path d={up ? 'm18 15-6-6-6 6' : 'm6 9 6 6 6-6'} />
     </svg>
   );
 }
