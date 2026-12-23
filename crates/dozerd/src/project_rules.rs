@@ -509,6 +509,41 @@ pub fn plan_section(
     Ok(change.into_iter().collect())
 }
 
+/// 这个引用文件能不能让 agent 读到规则。用户自己写的引用也算数;`CLAUDE.md`
+/// 靠 `@` 导入,所以反引号里或注明用的文字不算。
+fn references_rules(path: &str, text: &str, needs_agents: bool) -> bool {
+    let imports = text
+        .split_whitespace()
+        .any(|word| word == CLAUDE_REF.trim() || word == "@./docs/dozer-rules.md");
+    let mentions = text.contains(RULES_PATH);
+    match path {
+        // 两个名字指向同一个文件时两种读法都要满足。
+        CLAUDE_PATH => imports && (!needs_agents || text.contains(AGENTS_REF.trim())),
+        _ => mentions,
+    }
+}
+
+/// 规则文件里有规则、而某个引用文件读不到它时,补回引用所需的改动;只算不写,
+/// 同样会动 `CLAUDE.md`/`AGENTS.md`,只用于有预览的补回。没有规则或不缺则为空。
+pub fn plan_references(root: &Path) -> Result<Vec<RuleFileChange>, String> {
+    let (rules, references) = survey(root)?;
+    if rules.spans.is_empty() {
+        return Ok(Vec::new());
+    }
+    // 只有一项 = `CLAUDE.md` 与 `AGENTS.md` 是同一个文件。
+    let shared = references.len() == 1;
+    let mut changes = Vec::new();
+    for (file, inner) in references {
+        if references_rules(file.path, file.text(), shared) {
+            continue;
+        }
+        let span = file.spans.first();
+        let updated = put_block(file.text(), span, REFS_BEGIN, REFS_END, &inner);
+        changes.extend(file.change_to(updated)?);
+    }
+    Ok(changes)
+}
+
 /// 删掉一条规则所需的改动,只算不写。引用与(可能变空的)规则文件保留;没有这条则为空。
 pub fn plan_remove(root: &Path, uuid: &str) -> Result<Vec<RuleFileChange>, String> {
     let (rules, _) = survey(root)?;
@@ -1122,5 +1157,76 @@ mod tests {
         put(root, "CLAUDE.md", "# mine\n");
         promote(root, "u1", "t", "d").unwrap();
         assert!(!get(root, "CLAUDE.md").contains("@AGENTS.md"));
+    }
+
+    #[test]
+    fn references_are_not_needed_without_any_rule() {
+        let dir = project();
+        assert_eq!(plan_references(dir.path()).unwrap(), Vec::new());
+        put(dir.path(), RULES_PATH, "# 项目规则\n");
+        assert_eq!(plan_references(dir.path()).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn missing_references_are_restored_without_touching_the_rules_file() {
+        let dir = project();
+        let root = dir.path();
+        promote(root, "u1", "标题", "正文").unwrap();
+        assert_eq!(plan_references(root).unwrap(), Vec::new(), "刚提升完不缺");
+        let rules = get(root, RULES_PATH);
+        put(root, "CLAUDE.md", "# 我的说明\n");
+        fs::remove_file(root.join("AGENTS.md")).unwrap();
+
+        let changes = plan_references(root).unwrap();
+        assert_eq!(paths(&changes), ["CLAUDE.md", "AGENTS.md"]);
+        commit(root, &changes).unwrap();
+        assert!(get(root, "CLAUDE.md").starts_with("# 我的说明\n"));
+        assert!(get(root, "CLAUDE.md").contains(CLAUDE_REF));
+        assert!(get(root, "AGENTS.md").contains(AGENTS_REF));
+        assert_eq!(get(root, RULES_PATH), rules);
+        assert_eq!(plan_references(root).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn hand_written_references_count() {
+        let dir = project();
+        let root = dir.path();
+        promote(root, "u1", "标题", "正文").unwrap();
+        put(root, "CLAUDE.md", "规则见下\n\n- @./docs/dozer-rules.md\n");
+        put(root, "AGENTS.md", "Read docs/dozer-rules.md first.\n");
+        assert_eq!(plan_references(root).unwrap(), Vec::new());
+    }
+
+    #[test]
+    fn a_quoted_mention_in_claude_md_is_not_an_import() {
+        let dir = project();
+        let root = dir.path();
+        promote(root, "u1", "标题", "正文").unwrap();
+        put(root, "CLAUDE.md", "不要删 `@docs/dozer-rules.md` 这一行\n");
+        assert_eq!(paths(&plan_references(root).unwrap()), ["CLAUDE.md"]);
+    }
+
+    #[test]
+    fn a_line_removed_from_the_managed_block_is_put_back() {
+        let dir = project();
+        let root = dir.path();
+        promote(root, "u1", "标题", "正文").unwrap();
+        put(root, "CLAUDE.md", &format!("{REFS_BEGIN}\n{REFS_END}\n"));
+        commit(root, &plan_references(root).unwrap()).unwrap();
+        assert_eq!(get(root, "CLAUDE.md"), format!("{REFS_BEGIN}\n{CLAUDE_REF}{REFS_END}\n"));
+    }
+
+    #[test]
+    fn one_file_serving_both_needs_both_references() {
+        let dir = project();
+        let root = dir.path();
+        put(root, "AGENTS.md", "说明\n");
+        symlink("AGENTS.md", root.join("CLAUDE.md")).unwrap();
+        promote(root, "u1", "标题", "正文").unwrap();
+        put(root, "AGENTS.md", "只提到 docs/dozer-rules.md\n");
+        let changes = plan_references(root).unwrap();
+        assert_eq!(changes.len(), 1);
+        commit(root, &changes).unwrap();
+        assert!(get(root, "AGENTS.md").contains(CLAUDE_REF));
     }
 }

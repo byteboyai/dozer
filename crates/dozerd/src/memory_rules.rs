@@ -4,11 +4,12 @@
 //! 顺序固定为:核对一切拒绝条件 → 写文件 → 改库。改库失败时文件已经改了,下次
 //! 列表会显示不一致;反过来(库改了而文件没改)哈希仍然相符,就看不出来了。
 
+use std::collections::HashSet;
 use crate::memory::{MemoryStore, RuleLink};
 use crate::project_rules::{self, RULES_PATH, Section};
 use crate::projects::ProjectStore;
 use dozer_core::protocol::{
-    MemoryDetail, MemoryWrite, ProjectRule, ReviewAction, RuleDrift, RuleFileChange, RuleResolution,
+    MemoryDetail, MemoryInfo, ReviewState, MemoryWrite, ProjectRule, ReviewAction, RuleDrift, RuleFileChange, RuleResolution,
 };
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -23,6 +24,8 @@ const DRIFTED: &str = "里的这条规则被改动或删除过,请先在项目�
 /// 同上,但条目还挂着修订:处理不一致又要求先没有修订,得把出路说清楚。
 const DRIFTED_WITH_REVISION: &str =
     "里的这条规则被改动或删除过,不能接受修订;请先丢弃修订再处理规则,或把它移出规则";
+
+dozer_core::scope!(LOG, module, "memory");
 
 /// 规则操作与一切记忆写入共用的锁:核对条目之后、写文件之前,agent 若能插进一条
 /// 修订,文件写完库就改不了了。持锁期间不要再调用本模块的公开方法。
@@ -75,6 +78,60 @@ impl MemoryRules<'_> {
             });
         }
         Ok(rules)
+    }
+
+    /// 补回丢失的引用会改动哪些文件。只读。
+    pub fn preview_references(&self, project_id: i64) -> Result<Vec<RuleFileChange>, String> {
+        let _serial = serial();
+        project_rules::plan_references(&self.root(project_id)?)
+    }
+
+    pub fn restore_references(
+        &self,
+        project_id: i64,
+        expected: &[RuleFileChange],
+    ) -> Result<(), String> {
+        let _serial = serial();
+        let root = self.root(project_id)?;
+        let changes = project_rules::plan_references(&root)?;
+        if changes != expected {
+            return Err("文件在预览之后变过,请重新查看再写入".into());
+        }
+        project_rules::commit(&root, &changes)
+    }
+
+    /// 本机标为规则、但 agent 从项目文件里读不到的条目:引用缺了(全部),或
+    /// 小节不在文件里(那一条)。开工简报用它把这些条目放回索引;读不出来时
+    /// 按读不到算。不加锁:只读,且不能让简报等在别的项目的规则操作后面。
+    pub fn unread_rules(&self, project_id: i64, memories: &[MemoryInfo]) -> HashSet<i64> {
+        let rules: HashSet<i64> = memories
+            .iter()
+            .filter(|m| m.review_state == ReviewState::Rule)
+            .map(|m| m.id)
+            .collect();
+        if rules.is_empty() {
+            return rules;
+        }
+        let readable = || -> Result<HashSet<i64>, String> {
+            let root = self.root(project_id)?;
+            if !project_rules::plan_references(&root)?.is_empty() {
+                return Ok(HashSet::new());
+            }
+            let sections = project_rules::read_sections(&root)?;
+            let links = self.memories.rule_links(project_id).map_err(text)?;
+            Ok(links
+                .into_iter()
+                .filter(|(_, link)| sections.iter().any(|s| s.uuid == link.uuid))
+                .map(|(id, _)| id)
+                .collect())
+        };
+        match readable() {
+            Ok(readable) => rules.difference(&readable).copied().collect(),
+            Err(error) => {
+                dozer_core::log_warn!(LOG, %error, "检查项目规则引用失败");
+                rules
+            }
+        }
     }
 
     pub fn preview(

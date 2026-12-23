@@ -485,6 +485,17 @@ pub enum Request {
     ListProjectRules {
         project_id: i64,
     },
+    /// 规则文件里有规则、而 `CLAUDE.md`/`AGENTS.md` 读不到它时,补回引用会改动
+    /// 哪些文件,只算不写。应答 `Reply::RulePreview`,不缺则为空。
+    PreviewRuleReferences {
+        project_id: i64,
+    },
+    /// 补回引用。`expected` 是用户看过的那份预览,与现在算出来的不同则拒绝。
+    /// 应答 `Reply::Ok`。
+    RestoreRuleReferences {
+        project_id: i64,
+        expected: Vec<RuleFileChange>,
+    },
     /// 按 `title`/`body` 提升(或改写已是规则的)条目会改动哪些文件,只算不写。
     /// 应答 `Reply::RulePreview`;内容仅供展示,`PromoteMemory` 会重新计算。
     PreviewRulePromotion {

@@ -1,4 +1,5 @@
 //! 同步领域请求。只在共享有界 IO 池中运行，不占 Tokio executor。
+use std::collections::HashSet;
 use crate::memory_rules::MemoryRules;
 use crate::preview_context::PreviewContextStore;
 use crate::server::{
@@ -44,6 +45,8 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::ImportAgentMemories { .. }
             | Request::ListProjectRules { .. }
             | Request::PreviewRulePromotion { .. }
+            | Request::PreviewRuleReferences { .. }
+            | Request::RestoreRuleReferences { .. }
             | Request::PromoteMemory { .. }
             | Request::DemoteMemory { .. }
             | Request::ResolveRuleDrift { .. }
@@ -387,7 +390,10 @@ pub(crate) fn handle(
                             suggested: count(true),
                         }
                     });
-                crate::briefing::build_briefing(memories.as_deref(), todos)
+                let unread = memories.as_deref().map_or_else(HashSet::new, |memories| {
+                    rules.unread_rules(project_id, memories)
+                });
+                crate::briefing::build_briefing(memories.as_deref(), &unread, todos)
             });
             Reply::SessionBriefing { text }
         }
@@ -450,6 +456,23 @@ pub(crate) fn handle(
             Ok(rules) => Reply::ProjectRules { rules },
             Err(e) => Reply::Error {
                 message: format!("列项目规则失败: {e}"),
+            },
+        },
+        Request::PreviewRuleReferences { project_id } => {
+            match rules.preview_references(project_id) {
+                Ok(changes) => Reply::RulePreview { changes },
+                Err(e) => Reply::Error {
+                    message: format!("检查规则引用失败: {e}"),
+                },
+            }
+        }
+        Request::RestoreRuleReferences {
+            project_id,
+            expected,
+        } => match rules.restore_references(project_id, &expected) {
+            Ok(()) => Reply::Ok,
+            Err(e) => Reply::Error {
+                message: format!("补回规则引用失败: {e}"),
             },
         },
         Request::PreviewRulePromotion {

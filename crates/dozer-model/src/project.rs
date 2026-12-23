@@ -84,7 +84,7 @@ pub struct ProjectRule {
 }
 
 /// 一次规则操作将对某个文件做的改动。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuleFileChange {
     pub path: String,
     pub create: bool,

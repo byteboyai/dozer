@@ -2,7 +2,7 @@
 
 use dozer_core::protocol::{
     AgentKind, MemoryDetail, ProjectRule, Reply, Request, ReviewAction, ReviewState, RuleDrift,
-    RuleResolution, decode_line, encode_line,
+    RuleFileChange, RuleResolution, decode_line, encode_line,
 };
 use dozerd::memory::{MemoryStore, MirrorWrite};
 use std::path::PathBuf;
@@ -914,4 +914,82 @@ async fn promotion_adopts_an_unowned_identical_section() {
     assert_eq!(rules.len(), 2);
     assert_eq!(rules[0].memory_id, Some(rule.id));
     assert_eq!(rules[1].memory_id, Some(second.id));
+}
+
+impl Project {
+    async fn reference_changes(&self) -> Vec<RuleFileChange> {
+        match self
+            .d
+            .send(&Request::PreviewRuleReferences {
+                project_id: self.id,
+            })
+            .await
+        {
+            Reply::RulePreview { changes } => changes,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn restore_references(&self, expected: Vec<RuleFileChange>) -> Reply {
+        self.d
+            .send(&Request::RestoreRuleReferences {
+                project_id: self.id,
+                expected,
+            })
+            .await
+    }
+}
+
+#[tokio::test]
+async fn lost_references_are_reported_and_restored_only_as_previewed() {
+    let p = Project::start().await;
+    p.rule("发版", "先 bump").await;
+    assert!(p.reference_changes().await.is_empty());
+    p.put("CLAUDE.md", "# 重写过的说明\n");
+    let seen = p.reference_changes().await;
+    assert_eq!(
+        seen.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(),
+        ["CLAUDE.md"]
+    );
+    assert_eq!(p.read("CLAUDE.md"), "# 重写过的说明\n", "预览不落盘");
+
+    // 看过预览之后文件又变了:不写。
+    p.put("CLAUDE.md", "# 又改了\n");
+    let refused = p.restore_references(seen).await;
+    assert!(matches!(refused, Reply::Error { .. }), "{refused:?}");
+    assert_eq!(p.read("CLAUDE.md"), "# 又改了\n");
+
+    let seen = p.reference_changes().await;
+    assert_eq!(p.restore_references(seen).await, Reply::Ok);
+    assert!(p.read("CLAUDE.md").contains("@docs/dozer-rules.md"));
+    assert!(p.reference_changes().await.is_empty());
+}
+
+#[tokio::test]
+async fn briefing_lists_a_rule_only_when_agents_cannot_read_it() {
+    let p = Project::start().await;
+    p.rule("发版", "先 bump").await;
+    p.rule("测试", "跑全量").await;
+    let listed = |text: &str, title: &str| text.contains(&format!("- {title} | d | project | 项目规则"));
+    let text = p.d.briefing().await;
+    assert!(!text.contains("项目规则\n") && !listed(&text, "发版"), "{text}");
+
+    // 引用丢了:全部规则都读不到。
+    let agents = p.read("AGENTS.md");
+    p.put("AGENTS.md", "");
+    let text = p.d.briefing().await;
+    assert!(listed(&text, "发版") && listed(&text, "测试"), "{text}");
+    p.put("AGENTS.md", &agents);
+
+    // 只缺一个小节:只列它。
+    let rules = p.rules().await;
+    let gone = rules.iter().find(|r| r.title == "测试").unwrap();
+    p.hand_edit(&section(&gone.uuid, "测试", "跑全量"), "");
+    let text = p.d.briefing().await;
+    assert!(listed(&text, "测试") && !listed(&text, "发版"), "{text}");
+
+    // 规则文件读不出来:宁可多列。
+    p.put(RULES, "<!-- dozer:rule:x:begin -->\n");
+    let text = p.d.briefing().await;
+    assert!(listed(&text, "发版") && listed(&text, "测试"), "{text}");
 }
