@@ -182,6 +182,7 @@ NON_UI_STRINGS = {
     ("crates/dozer-app/src/extensions/ssh/agent/lookup.rs", "不能写入 Dozer 自己的数据目录"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/lookup.rs", "本地目标无法访问"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/lookup.rs", "本地目标是符号链接,不会写入"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent/local.rs", "本地路径检查超时(项目所在的磁盘没有及时响应),没有执行"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/local.rs", "本地文件无法读取,或不是普通文件"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/local.rs", "无法在本地目标目录里新建文件"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/local.rs", "写入本地文件失败(空间不足或没有权限)"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",

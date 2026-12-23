@@ -10,6 +10,7 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use dozer_panel_ssh::SFTP_TRANSFER_MAX_BYTES;
 use sha2::{Digest, Sha256};
@@ -65,9 +66,42 @@ pub(crate) struct ResolvedDestination {
     pub(super) shown: String,
 }
 
+/// 本地路径检查最多等多久。项目放在卡死的网络盘上时,文件系统调用会一直不返回;
+/// 检查跑在界面线程上(门禁是同步的),不能让它拖住界面。
+const LOCAL_CHECK_BUDGET: Duration = Duration::from_secs(2);
+
+pub(crate) const LOCAL_CHECK_TIMEOUT: &str =
+    "本地路径检查超时(项目所在的磁盘没有及时响应),没有执行";
+
+/// 在专门的线程上跑一次本地文件系统检查,超过 `budget` 就放弃等待。卡住的线程留在
+/// 内核里,不影响界面;每次检查只占一个线程,所以不会越积越多地阻塞别的请求。
+fn within<T: Send + 'static>(
+    budget: Duration,
+    check: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("ssh-local-check".into())
+        .spawn(move || {
+            let _ = tx.send(check());
+        });
+    if spawned.is_err() {
+        return Err(LOCAL_CHECK_TIMEOUT.to_string());
+    }
+    rx.recv_timeout(budget)
+        .unwrap_or_else(|_| Err(LOCAL_CHECK_TIMEOUT.to_string()))
+}
+
 impl LocalScope {
     /// 上传的来源:项目内已存在、大小在上限以内、没有其它硬链接的普通文件。
     pub(super) fn resolve_source(&self, requested: &Path) -> Result<ResolvedSource, String> {
+        let (scope, requested) = (self.clone(), requested.to_path_buf());
+        within(LOCAL_CHECK_BUDGET, move || {
+            scope.resolve_source_now(&requested)
+        })
+    }
+
+    fn resolve_source_now(&self, requested: &Path) -> Result<ResolvedSource, String> {
         let path = check_local_path(&self.project_root, requested)?;
         // lstat:规范化之后才换成符号链接的,在这里就不是普通文件。
         let metadata = path.symlink_metadata().map_err(|_| SOURCE_UNREADABLE)?;
@@ -86,6 +120,13 @@ impl LocalScope {
         &self,
         requested: &Path,
     ) -> Result<ResolvedDestination, String> {
+        let (scope, requested) = (self.clone(), requested.to_path_buf());
+        within(LOCAL_CHECK_BUDGET, move || {
+            scope.resolve_destination_now(&requested)
+        })
+    }
+
+    fn resolve_destination_now(&self, requested: &Path) -> Result<ResolvedDestination, String> {
         let path = check_local_destination(&self.project_root, &self.trust_file, requested)?;
         let (parent, name) = split(&path).ok_or(TARGET_UNAVAILABLE)?;
         let metadata = parent.symlink_metadata().map_err(|_| TARGET_UNAVAILABLE)?;
@@ -388,6 +429,23 @@ fn split(path: &Path) -> Option<(&Path, CString)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_hung_local_check_gives_up_instead_of_blocking() {
+        let started = std::time::Instant::now();
+        let result: Result<(), String> = within(Duration::from_millis(50), || {
+            std::thread::sleep(Duration::from_secs(5));
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err(), LOCAL_CHECK_TIMEOUT);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // 正常的检查照常返回结果与错误。
+        assert_eq!(within(Duration::from_secs(5), || Ok(7)), Ok(7));
+        assert_eq!(
+            within(Duration::from_secs(5), || Err::<(), _>("no".to_string())),
+            Err("no".to_string())
+        );
+    }
+
     use super::*;
     use std::io::Read;
     use std::os::unix::fs::{PermissionsExt, symlink};
