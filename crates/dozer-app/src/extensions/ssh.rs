@@ -2251,6 +2251,17 @@ mod tests {
     }
 
     #[test]
+    fn an_external_edit_that_removes_a_host_invalidates_queued_calls() {
+        let (fixture, mut ws) = TrustFixture::granted(&[host("h1")]);
+        let before = agent::host_limiter().config_epoch();
+        // 用户在编辑器里把主机从文件里删了,没有经过面板。
+        save_hosts(fixture.repo.path(), &[]).unwrap();
+        reload_from_disk(&mut ws, fixture.repo.path(), 1);
+        assert!(ws.hosts.is_empty());
+        assert_ne!(agent::host_limiter().config_epoch(), before);
+    }
+
+    #[test]
     fn only_a_narrower_authorization_invalidates_queued_calls() {
         let before = [state("a", "f1", true), state("b", "f2", false)];
         // 没变、授予信任、新增主机:不作废。

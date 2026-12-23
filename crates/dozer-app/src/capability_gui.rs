@@ -467,6 +467,7 @@ impl App {
         let io = self.shell_io();
         let mut browser_requests = Vec::new();
         for request in requests {
+            self.refresh_ssh_authorization(project_id, &request);
             let decision = {
                 let workspace = match self.projects.get(&project_id) {
                     Some(WorkspaceSlot::Loaded(ws)) => Some(&**ws),
@@ -621,6 +622,21 @@ impl App {
         Some(result)
     }
 
+    /// 门禁看的是内存里的主机与信任状态;手工改了 `ssh_hosts.json` 或信任库
+    /// (撤销、删主机)要在这里读回来,否则要等切进 SSH 面板才生效。读文件有界
+    /// (见 `ssh::read_hosts_file`),真有变窄时会让排队中的调用作废。
+    fn refresh_ssh_authorization(&mut self, project_id: i64, request: &CapabilityRequest) {
+        if gated_panel(&request.capability) != Some("ssh") {
+            return;
+        }
+        if let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id)
+            && let Some(project) = ws.project.as_ref()
+        {
+            let (path, id) = (std::path::PathBuf::from(&project.path), project.id);
+            ssh::reload_from_disk(&mut ws.ssh, &path, id);
+        }
+    }
+
     /// Serve one `ssh_*` capability from the project's loaded workspace.
     /// `None` when a spawned task will report the result.
     fn run_ssh_capability(
@@ -630,6 +646,8 @@ impl App {
         request: &CapabilityRequest,
         bound: Option<&str>,
     ) -> Option<CapabilityResult> {
+        // 经审批等了一会儿再执行的请求,也要对着磁盘上最新的主机与信任来核对。
+        self.refresh_ssh_authorization(project_id, request);
         let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id) else {
             return Some(CapabilityResult::failed(
                 &request.request_id,

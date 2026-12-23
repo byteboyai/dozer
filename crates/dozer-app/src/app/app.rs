@@ -563,6 +563,8 @@ pub(crate) fn take_project_tab(
     id: i64,
 ) -> Option<WorkspaceSlot> {
     let slot = projects.remove(&id)?;
+    // 排队等名额的 SSH 调用不该在项目关掉后还去连主机。
+    crate::extensions::ssh::agent::note_config_changed();
     if *active_project_id == Some(id) {
         *active_project_id = next_active_after_close(project_order, id);
     }
@@ -5351,6 +5353,20 @@ mod tests {
         assert_eq!(active, Some(1), "关后台页签不该改前台");
         assert_eq!(order, vec![1]);
         assert_eq!(slot_marker(projects.get(&1)).as_deref(), Some("A"));
+    }
+
+    /// 关掉项目页签会让还在排队的 SSH 调用作废。
+    #[test]
+    fn closing_a_project_tab_invalidates_queued_ssh_calls() {
+        let mut projects = HashMap::new();
+        projects.insert(1, loaded_slot("A"));
+        let (mut order, mut active) = (vec![1], Some(1));
+        let before = crate::extensions::ssh::agent::host_limiter().config_epoch();
+        take_project_tab(&mut projects, &mut order, &mut active, 1);
+        assert_ne!(
+            crate::extensions::ssh::agent::host_limiter().config_epoch(),
+            before
+        );
     }
 
     /// 关的正好是前台页签时焦点顺延到邻居;关光最后一个则回到"未打开任何
