@@ -241,6 +241,7 @@ NON_UI_STRINGS = {
     ("crates/dozer-app/src/preview/webview_protocol.rs", "tab_id 不匹配(收到 {got},期望 {expected})"): "IPC 校验错误的 `Display` 实现,只在 `log_warn!` 里格式化;不面向用户(日志保持原文)",
     ("crates/dozer-app/src/preview/webview_protocol.rs", "document_id 不匹配(收到 {got},期望 {expected})"): "IPC 校验错误的 `Display` 实现,只在 `log_warn!` 里格式化;不面向用户(日志保持原文)",
     ("crates/dozer-app/src/preview/webview_protocol.rs", "未知 payload kind: {k}"): "IPC 校验错误的 `Display` 实现,只在 `log_warn!` 里格式化;不面向用户(日志保持原文)",
+    ("crates/dozer-panel-project/src/rules/view.rs", "协议错误"): "匹配旧 dozerd 返回的错误文本;不面向用户",
     ("crates/dozer-panel-project/src/rules.rs", "规则列表读取失败(dozerd 不可用)"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/rules.rs", "规则写入失败(已离开该条目)"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/rules.rs", "规则引用检查失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
