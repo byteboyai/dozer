@@ -3,6 +3,7 @@
 use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest};
 
 use super::action::{self, Action};
+use super::dispatch::KEY_NOT_FOUND;
 use super::local::LocalScope;
 use super::lookup::{join_bound, target_host};
 use crate::approval::{
@@ -21,14 +22,34 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
         .workspace
         .is_some_and(|ws| ws.ssh.agent_trust_available());
     let scope = ctx.workspace.map(|ws| ws.ssh.local_scope().clone());
-    decide_for(
+    let mut decision = decide_for(
         ctx.request,
         hosts,
         trust_available,
         &scope.unwrap_or_default(),
         ctx.locale,
         ctx.bound,
-    )
+    );
+    // 后台项目的请求也会弹框:说明是哪个项目发起的。
+    if let (Decision::Ask(ask), Some(project)) = (
+        &mut decision,
+        ctx.workspace.and_then(|ws| ws.project.as_ref()),
+    ) {
+        add_project_field(&mut ask.summary.fields, &project.name, ctx.locale);
+    }
+    decision
+}
+
+/// 放在「发起 agent」之前:谁在哪个项目里要什么,读起来连在一起。
+fn add_project_field(fields: &mut Vec<(String, String)>, project: &str, locale: &str) {
+    let at = fields.len().saturating_sub(1);
+    fields.insert(
+        at,
+        (
+            t("agent.field_project", "Project", locale),
+            project.to_string(),
+        ),
+    );
 }
 
 /// [`decide`] 的纯逻辑;`hosts` 为 `None` 表示项目尚未载入;`trust_available`
@@ -54,6 +75,10 @@ pub(in crate::extensions::ssh) fn decide_for(
         Ok(target) => target,
         Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
     };
+    // 私钥找不到时批准后必然失败:不拿去问用户。
+    if matches!(host.auth, AuthMethod::PrivateKey { .. }) && host.resolved_key.is_none() {
+        return Decision::Fail(CapabilityErrorClass::InvalidParams, KEY_NOT_FOUND.into());
+    }
     let trust_available = trust_available && host.key_allows_trust();
     if trust_available && host.agent_auto_approve {
         return Decision::Auto;
@@ -69,7 +94,9 @@ pub(in crate::extensions::ssh) fn decide_for(
     ];
     if let AuthMethod::PrivateKey { key_path } = &host.auth {
         // 先列真正会用的文件;配置的路径不同(经过符号链接)时也列出来。
+        // 找不到私钥的主机已在上面被拒绝,走不到这里。
         match &host.resolved_key {
+            None => {}
             Some(key) => {
                 fields.push((
                     t("agent.field_key_file", "Private key file", locale),
@@ -98,14 +125,6 @@ pub(in crate::extensions::ssh) fn decide_for(
                     );
                 }
             }
-            None => fields.push((
-                t(
-                    "agent.field_key_unresolved",
-                    "Private key file (not found, this will fail)",
-                    locale,
-                ),
-                key_path.clone(),
-            )),
         }
     }
     let ActionSummary {
@@ -191,13 +210,36 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
         )
     };
     match action {
-        Action::Exec { command, .. } => ActionSummary {
+        Action::Exec {
+            command,
+            timeout_secs,
+        } => ActionSummary {
             title: args(
                 "agent.exec_title",
                 "Run a command on {host}",
                 &[("host", host)],
             ),
-            fields: Vec::new(),
+            fields: vec![
+                (
+                    t("agent.field_command_size", "Command size", locale),
+                    args(
+                        "agent.command_size",
+                        "{lines} lines, {bytes} bytes",
+                        &[
+                            ("lines", &command.lines().count().to_string()),
+                            ("bytes", &command.len().to_string()),
+                        ],
+                    ),
+                ),
+                (
+                    t("agent.field_timeout", "Timeout", locale),
+                    args(
+                        "agent.timeout_secs",
+                        "{n} seconds",
+                        &[("n", &timeout_secs.to_string())],
+                    ),
+                ),
+            ],
             detail: Some(command),
         },
         Action::List { path } => ActionSummary {
@@ -209,13 +251,35 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
             fields: vec![path_field(&path)],
             detail: None,
         },
-        Action::Read { path, .. } => ActionSummary {
+        Action::Read {
+            path,
+            offset,
+            max_bytes,
+        } => ActionSummary {
             title: args(
                 "agent.read_title",
                 "Read a file on {host}: {path}",
                 &[("host", host), ("path", &title_path(&path))],
             ),
-            fields: vec![path_field(&path)],
+            fields: vec![
+                path_field(&path),
+                (
+                    t("agent.field_offset", "Start offset", locale),
+                    args(
+                        "agent.size_bytes",
+                        "{n} bytes",
+                        &[("n", &offset.to_string())],
+                    ),
+                ),
+                (
+                    t("agent.field_max_bytes", "Read at most", locale),
+                    args(
+                        "agent.size_bytes",
+                        "{n} bytes",
+                        &[("n", &max_bytes.to_string())],
+                    ),
+                ),
+            ],
             detail: None,
         },
         Action::Write {
@@ -491,7 +555,10 @@ mod tests {
         assert_eq!(ask.panel, "ssh");
         assert_eq!(ask.summary.title, "在 web 上执行命令");
         let values: Vec<&str> = ask.summary.fields.iter().map(|(_, v)| v.as_str()).collect();
-        assert_eq!(values, ["web", "u@h:22", "Claude"]);
+        // 主机、地址在前,命令大小与超时居中,发起方在最后。
+        assert_eq!(values[..2], ["web", "u@h:22"]);
+        assert_eq!(values.last(), Some(&"Claude"));
+        assert_eq!(values.len(), 5, "{values:?}");
         assert_eq!(ask.summary.detail.as_deref(), Some(long.as_str()));
 
         request.actor = None;
@@ -503,7 +570,8 @@ mod tests {
             "zh-CN",
             None,
         ));
-        assert_eq!(ask.summary.fields[2].1, "未知");
+        let last = ask.summary.fields.last().expect("fields");
+        assert_eq!(last.1, "未知");
     }
 
     #[test]
@@ -555,6 +623,88 @@ mod tests {
     }
 
     #[test]
+    fn the_key_file_warning_comes_before_every_other_field() {
+        let mut host = key_host("/keys/deploy");
+        host.resolved_key.as_mut().unwrap().outside_project = false;
+        let fields = ask_for(&[host], "web").summary.fields;
+        assert_eq!(fields[0].0, "私钥文件提示");
+    }
+
+    #[test]
+    fn an_unresolved_key_is_refused_instead_of_asked() {
+        let mut unresolved = key_host("/keys/deploy");
+        unresolved.resolved_key = None;
+        for host in [unresolved.clone(), {
+            let mut h = unresolved;
+            h.agent_auto_approve = true;
+            h
+        }] {
+            let decision = decide_for(
+                &exec_request("web"),
+                Some(&[host]),
+                true,
+                &LocalScope::default(),
+                "zh-CN",
+                None,
+            );
+            assert!(
+                matches!(&decision, Decision::Fail(CapabilityErrorClass::InvalidParams, m) if m == KEY_NOT_FOUND),
+                "{decision:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_dialog_shows_the_command_size_and_timeout() {
+        let fields = ask_for(&[host("a1", "web")], "web").summary.fields;
+        let value = |label: &str| {
+            fields
+                .iter()
+                .find(|(l, _)| l == label)
+                .map(|(_, v)| v.clone())
+        };
+        let size = value("命令大小").expect("a size row");
+        assert!(size.contains("行") && size.contains("字节"), "{size}");
+        assert!(value("超时").expect("a timeout row").contains('秒'));
+    }
+
+    #[test]
+    fn a_read_shows_its_offset_and_limit() {
+        let request = sftp_request(
+            "ssh_sftp_read",
+            serde_json::json!({ "host": "web", "path": "/etc/hosts", "offset": 4096, "max_bytes": 100 }),
+        );
+        let hosts = [host("a1", "web")];
+        let fields = expect_ask(decide_for(
+            &request,
+            Some(&hosts),
+            true,
+            &LocalScope::default(),
+            "zh-CN",
+            None,
+        ))
+        .summary
+        .fields;
+        let value = |label: &str| {
+            fields
+                .iter()
+                .find(|(l, _)| l == label)
+                .map(|(_, v)| v.clone())
+        };
+        assert_eq!(value("起始偏移").as_deref(), Some("4096 字节"));
+        assert_eq!(value("最多读取").as_deref(), Some("100 字节"));
+    }
+
+    #[test]
+    fn the_project_row_sits_right_before_the_agent() {
+        let mut fields = ask_for(&[host("a1", "web")], "web").summary.fields;
+        add_project_field(&mut fields, "我的项目", "zh-CN");
+        let n = fields.len();
+        assert_eq!(fields[n - 2], ("项目".to_string(), "我的项目".to_string()));
+        assert_eq!(fields[n - 1].0, "发起 agent");
+    }
+
+    #[test]
     fn a_waiting_request_is_not_auto_approved_by_another_hosts_flag() {
         let bound = ask_for(&[host("a1", "web")], "web").bound.unwrap();
         // 名字现在指向已放行的 b2,但用户看到的是 a1。
@@ -572,10 +722,7 @@ mod tests {
 
     #[test]
     fn the_binding_has_no_key_path() {
-        let mut h = host("a1", "web");
-        h.auth = AuthMethod::PrivateKey {
-            key_path: "/home/me/id_secret".into(),
-        };
+        let h = key_host("/home/me/id_secret");
         let bound = ask_for(&[h], "web").bound.unwrap();
         assert!(!bound.contains("id_secret"), "{bound}");
     }

@@ -128,6 +128,10 @@ pub(crate) fn host_limiter() -> &'static HostLimiter {
     &LIMITER
 }
 
+/// 主机用私钥登录、但配置的路径没有指向一个存在的文件。
+pub(crate) const KEY_NOT_FOUND: &str =
+    "找不到这台主机的私钥文件:请让用户在 Dozer 的 SSH 面板里改成已存在文件的绝对路径";
+
 /// 排队等名额期间主机配置或信任设置变了。
 pub(crate) const CONFIG_CHANGED_WHILE_QUEUED: &str =
     "主机配置或信任设置在排队等待期间变了,没有执行;请重新发起调用";
@@ -176,10 +180,7 @@ pub(crate) fn prepare_job(
     let mut host = target_host(hosts, &host_key, bound)?.clone();
     if let AuthMethod::PrivateKey { key_path } = &mut host.auth {
         let Some(key) = &host.resolved_key else {
-            return Err(
-                "找不到这台主机的私钥文件:请让用户在 Dozer 的 SSH 面板里改成已存在文件的绝对路径"
-                    .to_string(),
-            );
+            return Err(KEY_NOT_FOUND.to_string());
         };
         // 任务从此只认解析到的文件,配置的路径不再起作用。
         key_path.clone_from(&key.path);

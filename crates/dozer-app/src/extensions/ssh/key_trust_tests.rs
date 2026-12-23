@@ -82,7 +82,12 @@ impl Fixture {
         self.forge_trust(&ws);
         self.reload(&mut ws);
         assert!(!ws.hosts[0].agent_auto_approve, "forged: {key_path:?}");
-        assert!(ask(&ws).remember.is_none(), "{key_path:?}");
+        match decide(&ws) {
+            Decision::Ask(ask) => assert!(ask.remember.is_none(), "{key_path:?}"),
+            // 找不到的私钥根本不会进审批框。
+            Decision::Fail(..) => {}
+            other => panic!("expected Ask or Fail for {key_path:?}, got {other:?}"),
+        }
 
         std::fs::remove_file(self.root.join("trust.json")).unwrap();
         let grant = Message::AgentAutoApprove {
@@ -186,8 +191,9 @@ fn relative_tilde_missing_and_dangling_key_paths_fail_closed() {
     ] {
         f.assert_never_trusted(path);
         let ws = f.load(path);
-        let bound = ask(&ws).bound.unwrap();
-        assert!(exec_key(&ws, Some(&bound)).is_err(), "{path:?}");
+        // 私钥找不到:不问用户,直接拒绝;执行侧同样失败。
+        assert!(matches!(decide(&ws), Decision::Fail(..)), "{path:?}");
+        assert!(exec_key(&ws, None).is_err(), "{path:?}");
     }
 }
 
