@@ -125,14 +125,9 @@ impl SshHostOverlay {
         iced_widget::core::Element<'a, ssh::Message, iced_widget::Theme, iced_renderer::Renderer>,
     > {
         let draft = ws.ssh.editing()?;
-        let status = draft
-            .id
-            .as_deref()
-            .map(|id| ws.ssh.test_status(id))
-            .unwrap_or(&ssh::TestStatus::Idle);
         Some(ssh::ssh_host_card(
             draft,
-            status,
+            ws.ssh.draft_test_status(),
             ws.ssh.agent_trust_available(),
             locale,
         ))

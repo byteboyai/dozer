@@ -40,6 +40,7 @@
   "error.os_untrusted": "未知主机,指纹 {fingerprint}——需要确认信任",
   "error.key_changed_short": "主机指纹已变化({fingerprint}),拒绝连接",
   "error.timeout": "连接超时(5秒)",
+  "error.missing_host": "请填写主机地址",
   "error.timeout_terminal": "连接超时(10 秒)",
   "error.save_failed": "SSH 主机未能保存到磁盘: {e}",
   "error.trust_save_failed": "保存 agent 自动执行设置失败:{e}",

@@ -40,6 +40,7 @@
   "error.os_untrusted": "Unknown host, fingerprint {fingerprint} — trust confirmation required",
   "error.key_changed_short": "Host key changed ({fingerprint}), refusing to connect",
   "error.timeout": "Connection timed out (5s)",
+  "error.missing_host": "Enter a host address",
   "error.timeout_terminal": "Connection timed out (10s)",
   "error.save_failed": "Failed to save SSH hosts to disk: {e}",
   "error.trust_save_failed": "Failed to save the agent auto-run setting: {e}",

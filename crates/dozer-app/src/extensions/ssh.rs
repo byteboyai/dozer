@@ -242,6 +242,30 @@ impl SshHostDraft {
     fn key_allows_trust(&self) -> bool {
         key_allows_trust(self.use_private_key, &self.resolved_key)
     }
+
+    /// 用表单当前填写的内容构造一次测试连接用的 [`SshHost`](不落盘、不要求
+    /// 已保存);主机地址为空时返回给弹窗显示的提示。
+    fn test_host(&self, repo_path: &Path) -> Result<SshHost, dozer_model::LocalizedText> {
+        if self.host.trim().is_empty() {
+            return Err(crate::i18n::panel_keyed(
+                SSH_OWNER,
+                "error.missing_host",
+                "Enter a host address",
+            ));
+        }
+        let auth = self.auth();
+        let resolved_key = key_file::ResolvedKey::of(&auth, repo_path);
+        Ok(SshHost {
+            id: self.id.clone().unwrap_or_else(|| "__draft__".to_string()),
+            name: self.name.clone(),
+            host: self.host.trim().to_string(),
+            port: self.port.parse().unwrap_or(22),
+            username: self.username.trim().to_string(),
+            auth,
+            agent_auto_approve: false,
+            resolved_key,
+        })
+    }
 }
 
 /// 挂在每个 `Workspace` 上:当前项目配置的 SSH 主机列表 + 编辑态 + 每台
@@ -264,6 +288,14 @@ pub struct WorkspaceState {
     editing: Option<SshHostDraft>,
     test_status: HashMap<String, TestStatus>,
     pending_unknown_keys: HashMap<String, Vec<u8>>,
+    /// 添加/编辑弹窗里「测试连接」的状态:按表单当前填写的内容测试,不要求先
+    /// 保存;与卡片上按已保存主机测试的 `test_status` 分开存。
+    draft_test_status: TestStatus,
+    /// 每次弹窗内测试的序号;表单改动/关闭/重新测试都会递增,旧结果回来时
+    /// 序号对不上就丢弃,避免把上一次测试的结果盖到改过的表单上。
+    draft_test_seq: u64,
+    /// 弹窗内测试撞到未知 host key 时的公钥字节(供「信任并重试」使用)。
+    draft_unknown_key: Option<Vec<u8>>,
     /// 信任 host key 后要不要自动重开终端(而不是阶段 1 默认的"重新测试
     /// 连接")——存的是"上一次点'终端'按钮、连接过程中撞上未知 key 那台
     /// 主机的 id"。`TrustHostKey` 分支里核对是否等于本次信任的 host id,
@@ -325,6 +357,17 @@ impl WorkspaceState {
     }
     pub fn test_status(&self, host_id: &str) -> &TestStatus {
         self.test_status.get(host_id).unwrap_or(&TestStatus::Idle)
+    }
+
+    /// 添加/编辑弹窗内「测试连接」的状态(按表单当前值测试)。
+    pub fn draft_test_status(&self) -> &TestStatus {
+        &self.draft_test_status
+    }
+
+    fn reset_draft_test(&mut self) {
+        self.draft_test_status = TestStatus::Idle;
+        self.draft_unknown_key = None;
+        self.draft_test_seq = self.draft_test_seq.wrapping_add(1);
     }
     /// 主机卡片当前悬停的图标按钮(`(host_id, 按钮位)`),给 `view()` 传进
     /// `host_card` 算每颗按钮的高亮。
@@ -847,6 +890,17 @@ pub enum Message {
     /// 用户确认删除:真正从 `hosts` 里移除记录并清理附属状态/磁盘。
     DeleteHost(String),
     TestConnection(String),
+    /// 弹窗内「测试连接」:用表单当前填写的内容(不要求先保存)发起一次测试。
+    TestDraftConnection,
+    /// 弹窗内测试的异步结果(带 `project_id` 与发起时的序号 `seq`)。
+    TestDraftConnectionResult(i64, u64, Result<(), dozer_model::LocalizedText>),
+    /// 弹窗内测试撞到未知 host key(带 `project_id` 与序号 `seq`)。
+    DraftUnknownKeyDetected(i64, u64, String, Vec<u8>),
+    /// 弹窗内测试发现 host key 变了(带 `project_id` 与序号 `seq`)。
+    DraftKeyChanged(i64, u64, String),
+    /// 弹窗内「信任并重试」:把刚看到的公钥写进 known_hosts,再用表单当前值
+    /// 重新测试一次。
+    TrustDraftHostKey,
     /// 异步测试结果。带 `project_id`,理由同数据库面板(异步结果不能假设
     /// 聚焦项目没变)。`Result` 的 `Err` 用一个精简过的字符串描述——真正
     /// 携带指纹/公钥字节的是下面 `UnknownKeyDetected`,这两条经常一起触发
@@ -933,10 +987,15 @@ pub fn update(
     match msg {
         // 卡片悬停由内核 `App::update` 拦截转发到 `set_hover`,不会到这。
         Message::Hover(_, _) => {}
-        Message::AddHostStart => ws_state.editing = Some(SshHostDraft::default()),
+        Message::AddHostStart => {
+            ws_state.editing = Some(SshHostDraft::default());
+            ws_state.reset_draft_test();
+        }
         Message::HoverAction(v) => ws_state.hover_action = v,
         Message::EditHostStart(id) => {
-            if let Some(h) = ws_state.hosts.iter().find(|h| h.id == id) {
+            let host = ws_state.hosts.iter().find(|h| h.id == id).cloned();
+            if let Some(h) = host {
+                ws_state.reset_draft_test();
                 let (use_private_key, key_path) = match &h.auth {
                     AuthMethod::Password => (false, String::new()),
                     AuthMethod::PrivateKey { key_path } => (true, key_path.clone()),
@@ -1003,6 +1062,7 @@ pub fn update(
             let Some(draft) = ws_state.editing.take() else {
                 return;
             };
+            ws_state.reset_draft_test();
             if draft.name.trim().is_empty() || draft.host.trim().is_empty() {
                 ws_state.editing = Some(draft);
                 return;
@@ -1052,13 +1112,158 @@ pub fn update(
                 trust.record(project_id, &saved, trusted)
             });
         }
-        Message::DraftCancel => ws_state.editing = None,
+        Message::DraftCancel => {
+            ws_state.editing = None;
+            ws_state.reset_draft_test();
+        }
         Message::DeleteHostRequest(id) => ws_state.request_delete(id),
         Message::DeleteHostCancel => ws_state.cancel_delete(),
         Message::DeleteHost(id) => {
             remove_host(ws_state, project_id, &id);
             forget_host_password(&crate::secrets::KeyringStore, ws_state, project_id, &id);
             persist_hosts(ws_state, repo_path);
+        }
+        Message::TestDraftConnection => {
+            let Some(draft) = ws_state.editing.clone() else {
+                return;
+            };
+            ws_state.draft_test_seq = ws_state.draft_test_seq.wrapping_add(1);
+            let seq = ws_state.draft_test_seq;
+            ws_state.draft_unknown_key = None;
+            let host = match draft.test_host(repo_path) {
+                Ok(host) => host,
+                Err(err) => {
+                    ws_state.draft_test_status = TestStatus::Err(err);
+                    return;
+                }
+            };
+            // 表单里新填的密码/口令优先;留空时编辑已有主机沿用钥匙串里的旧值。
+            let password = if !draft.password.is_empty() {
+                Some(draft.password.clone())
+            } else {
+                draft.id.as_deref().and_then(|id| keyring_password(project_id, id))
+            };
+            ws_state.draft_test_status = TestStatus::Testing;
+            handle.spawn(async move {
+                let result = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    test_connection(host, password),
+                )
+                .await;
+                match result {
+                    Ok(Ok(())) => {
+                        emit(Message::TestDraftConnectionResult(project_id, seq, Ok(())));
+                    }
+                    Ok(Err(SshError::UnknownHostKey {
+                        fingerprint,
+                        key_bytes,
+                    })) => {
+                        emit(Message::DraftUnknownKeyDetected(
+                            project_id,
+                            seq,
+                            fingerprint.clone(),
+                            key_bytes,
+                        ));
+                        emit(Message::TestDraftConnectionResult(
+                            project_id,
+                            seq,
+                            Err(crate::i18n::panel_keyed_args(
+                                SSH_OWNER,
+                                "error.os_untrusted",
+                                "Unknown host, fingerprint {fingerprint} — trust confirmation required",
+                                &[("fingerprint", &fingerprint)],
+                            )),
+                        ));
+                    }
+                    Ok(Err(SshError::KeyChanged { fingerprint })) => {
+                        emit(Message::DraftKeyChanged(
+                            project_id,
+                            seq,
+                            fingerprint.clone(),
+                        ));
+                        emit(Message::TestDraftConnectionResult(
+                            project_id,
+                            seq,
+                            Err(crate::i18n::panel_keyed_args(
+                                SSH_OWNER,
+                                "error.key_changed_short",
+                                "Host key changed ({fingerprint}), refusing to connect",
+                                &[("fingerprint", &fingerprint)],
+                            )),
+                        ));
+                    }
+                    Ok(Err(e)) => {
+                        emit(Message::TestDraftConnectionResult(
+                            project_id,
+                            seq,
+                            Err(ssh_error_localized(&e)),
+                        ));
+                    }
+                    Err(_) => {
+                        emit(Message::TestDraftConnectionResult(
+                            project_id,
+                            seq,
+                            Err(crate::i18n::panel_keyed(
+                                SSH_OWNER,
+                                "error.timeout",
+                                "Connection timed out (5s)",
+                            )),
+                        ));
+                    }
+                }
+            });
+        }
+        Message::TestDraftConnectionResult(_project_id, seq, result) => {
+            if ws_state.draft_test_seq != seq {
+                return;
+            }
+            let status = match result {
+                Ok(()) => TestStatus::Ok,
+                Err(e) => {
+                    if matches!(
+                        ws_state.draft_test_status,
+                        TestStatus::UnknownHostKey { .. } | TestStatus::KeyChanged { .. }
+                    ) {
+                        return;
+                    }
+                    TestStatus::Err(e)
+                }
+            };
+            ws_state.draft_test_status = status;
+        }
+        Message::DraftUnknownKeyDetected(_project_id, seq, fingerprint, key_bytes) => {
+            if ws_state.draft_test_seq != seq {
+                return;
+            }
+            ws_state.draft_test_status = TestStatus::UnknownHostKey { fingerprint };
+            ws_state.draft_unknown_key = Some(key_bytes);
+        }
+        Message::DraftKeyChanged(_project_id, seq, fingerprint) => {
+            if ws_state.draft_test_seq != seq {
+                return;
+            }
+            ws_state.draft_test_status = TestStatus::KeyChanged { fingerprint };
+        }
+        Message::TrustDraftHostKey => {
+            let Some(key_bytes) = ws_state.draft_unknown_key.take() else {
+                return;
+            };
+            let Some((host, port)) = ws_state.editing.as_ref().map(|d| {
+                (d.host.trim().to_string(), d.port.parse::<u16>().unwrap_or(22))
+            }) else {
+                return;
+            };
+            if let Ok(key) = russh::keys::ssh_key::PublicKey::from_bytes(&key_bytes) {
+                let _ = russh::keys::known_hosts::learn_known_hosts(&host, port, &key);
+            }
+            update(
+                ws_state,
+                Message::TestDraftConnection,
+                project_id,
+                repo_path,
+                handle,
+                emit,
+            );
         }
         Message::TestConnection(id) => {
             let Some(host) = ws_state.hosts.iter().find(|h| h.id == id).cloned() else {
@@ -1252,8 +1457,15 @@ fn remove_host(ws_state: &mut WorkspaceState, project_id: i64, id: &str) {
 }
 
 fn set_draft(ws_state: &mut WorkspaceState, f: impl FnOnce(&mut SshHostDraft)) {
-    if let Some(draft) = ws_state.editing.as_mut() {
+    let edited = if let Some(draft) = ws_state.editing.as_mut() {
         f(draft);
+        true
+    } else {
+        false
+    };
+    if edited {
+        // 表单内容变了,上一次测试结果(含进行中的)不再对应当前填写值。
+        ws_state.reset_draft_test();
     }
 }
 
@@ -1822,12 +2034,10 @@ pub fn ssh_host_card<'a>(
     let left = row![text_btn(
         t("form.test", "Test connection", locale),
         byteui::theme::color::current().cream,
-        Message::TestConnection(draft.id.clone().unwrap_or_default(),)
+        Message::TestDraftConnection
     )]
     .spacing(6);
-    // 新建主机(没有 id)时"测试连接"点了也是 no-op(TestConnection 在
-    // ws_state.hosts 里查不到这个空字符串 id,直接 return——见
-    // ssh::update 的既有实现),"删除"按钮干脆不渲染,没有可删的对象。
+    // 新建主机没有可删的对象,不渲染"删除"按钮。
     let mut right = row![].spacing(6);
     if let Some(id) = &draft.id {
         right = right.push(text_btn(
@@ -1906,13 +2116,11 @@ pub fn ssh_host_card<'a>(
                 .color(status_color),
         );
     }
-    if matches!(status, TestStatus::UnknownHostKey { .. })
-        && let Some(id) = &draft.id
-    {
+    if matches!(status, TestStatus::UnknownHostKey { .. }) {
         col = col.push(text_btn(
             t("card.trust_retry", "Trust and retry", locale),
             byteui::theme::color::current().cream,
-            Message::TrustHostKey(id.clone()),
+            Message::TrustDraftHostKey,
         ));
     }
 
@@ -2885,6 +3093,109 @@ mod tests {
         assert_eq!(info.project_id, Some(7));
         assert!(info.alive);
         assert_eq!(info.agent, dozer_model::AgentKind::Unknown);
+    }
+
+    #[test]
+    fn draft_test_host_uses_current_form_values_for_new_and_edited_hosts() {
+        let new_draft = SshHostDraft {
+            id: None,
+            name: "n".into(),
+            host: " 10.0.0.2 ".into(),
+            port: "2222".into(),
+            username: " u ".into(),
+            use_private_key: false,
+            key_path: String::new(),
+            password: "pw".into(),
+            agent_auto_approve: false,
+            agent_auto_approve_chosen: false,
+            resolved_key: None,
+        };
+        let host = new_draft.test_host(Path::new(".")).unwrap();
+        assert_eq!(host.host, "10.0.0.2");
+        assert_eq!(host.port, 2222);
+        assert_eq!(host.username, "u");
+        assert_eq!(host.auth, AuthMethod::Password);
+        assert_eq!(host.id, "__draft__");
+
+        let edited = SshHostDraft {
+            id: Some("h1".into()),
+            use_private_key: true,
+            key_path: " /tmp/new_key ".into(),
+            ..new_draft
+        };
+        let host = edited.test_host(Path::new(".")).unwrap();
+        assert_eq!(host.id, "h1");
+        assert_eq!(
+            host.auth,
+            AuthMethod::PrivateKey {
+                key_path: "/tmp/new_key".into()
+            }
+        );
+
+        let blank = SshHostDraft::default();
+        assert!(blank.test_host(Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn draft_test_results_are_sequence_guarded_and_record_unknown_fingerprint() {
+        let mut ws_state = WorkspaceState::default();
+        ws_state.editing = Some(SshHostDraft::default());
+        let handle = tokio::runtime::Runtime::new().unwrap().handle().clone();
+        let repo = Path::new(".");
+        ws_state.draft_test_seq = 5;
+        update(
+            &mut ws_state,
+            Message::DraftUnknownKeyDetected(1, 5, "SHA256:abc".into(), vec![7]),
+            1,
+            repo,
+            &handle,
+            |_| {},
+        );
+        assert!(matches!(
+            ws_state.draft_test_status(),
+            TestStatus::UnknownHostKey { fingerprint } if fingerprint == "SHA256:abc"
+        ));
+        assert_eq!(ws_state.draft_unknown_key, Some(vec![7]));
+        // 旧序号的泛化结果不能覆盖未知 host key 状态。
+        update(
+            &mut ws_state,
+            Message::TestDraftConnectionResult(1, 4, Ok(())),
+            1,
+            repo,
+            &handle,
+            |_| {},
+        );
+        assert!(matches!(
+            ws_state.draft_test_status(),
+            TestStatus::UnknownHostKey { .. }
+        ));
+        // 同序号的泛化失败同样不能盖掉已记录的指纹状态。
+        update(
+            &mut ws_state,
+            Message::TestDraftConnectionResult(
+                1,
+                5,
+                Err(dozer_model::LocalizedText::literal("x", "failed")),
+            ),
+            1,
+            repo,
+            &handle,
+            |_| {},
+        );
+        assert!(matches!(
+            ws_state.draft_test_status(),
+            TestStatus::UnknownHostKey { .. }
+        ));
+        // 当前序号的成功结果生效。
+        update(
+            &mut ws_state,
+            Message::TestDraftConnectionResult(1, 5, Ok(())),
+            1,
+            repo,
+            &handle,
+            |_| {},
+        );
+        assert_eq!(ws_state.draft_test_status(), &TestStatus::Ok);
     }
 
     #[test]

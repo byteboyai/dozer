@@ -36,6 +36,20 @@ pub(super) fn ssh_tab_action(
 }
 
 impl App {
+    /// 把一条自带 `project_id` 的 SSH 消息落到指定项目(异步结果不能假设
+    /// 聚焦项目没变,同 `TestConnectionResult` 的口径)。
+    fn ssh_project_event(&mut self, project_id: i64, msg: ssh::Message) {
+        self.with_project(project_id, move |ws, io| {
+            let handle = io.handle.clone();
+            let repo_path = ws
+                .project
+                .as_ref()
+                .map(|p| PathBuf::from(&p.path))
+                .unwrap_or_default();
+            ssh::update(&mut ws.ssh, msg, project_id, &repo_path, &handle, |_| {});
+        });
+    }
+
     pub(super) fn update_ssh_ui(&mut self, msg: ssh::Message) {
         match msg {
             ssh::Message::TestConnectionResult(project_id, host_id, result) => {
@@ -62,6 +76,11 @@ impl App {
             }
             ssh::Message::KeyChanged(project_id, host_id, fingerprint) => {
                 self.ssh_key_changed(project_id, host_id, fingerprint)
+            }
+            msg @ (ssh::Message::TestDraftConnectionResult(project_id, _, _)
+            | ssh::Message::DraftUnknownKeyDetected(project_id, _, _, _)
+            | ssh::Message::DraftKeyChanged(project_id, _, _)) => {
+                self.ssh_project_event(project_id, msg)
             }
             // 点"终端"按钮:与既有 `TestConnection`/其它同步交互消息不同,
             // 这个消息不走 `ssh::update`(它要新建一个 tab,需要 `&mut
