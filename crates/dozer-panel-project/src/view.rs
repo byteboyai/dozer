@@ -330,7 +330,6 @@ pub fn view<'a, M: 'a>(
             locale,
             ws_state,
             hover.memory_import,
-            now_ms(),
             display.tree_row_font_size(),
             display.line_height_factor(),
         )
@@ -1132,7 +1131,6 @@ fn memory_section<'a>(
     locale: &'a str,
     ws_state: &'a WorkspaceState,
     hover_t: f32,
-    now_ms: u64,
     row_font_size: f32,
     line_height_factor: f32,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
@@ -1169,38 +1167,6 @@ fn memory_section<'a>(
         .spacing(6)
         .align_y(iced_widget::core::Alignment::Center),
     );
-    let category = ws_state.memory_category;
-    let mut category_row = row![].spacing(4);
-    for (value, key, fallback) in [
-        (
-            MemoryCategoryFilter::All,
-            "memory.category.all",
-            "All categories",
-        ),
-        (
-            MemoryCategoryFilter::Project,
-            "memory.category.project",
-            "project",
-        ),
-        (
-            MemoryCategoryFilter::Feedback,
-            "memory.category.feedback",
-            "feedback",
-        ),
-        (
-            MemoryCategoryFilter::Reference,
-            "memory.category.reference",
-            "reference",
-        ),
-    ] {
-        category_row = category_row.push(filter_tab(
-            t(key, fallback, locale),
-            value == category,
-            Message::MemoryCategoryFilterSelect(value),
-        ));
-    }
-    col = col.push(category_row.wrap());
-
     if let Some(draft) = &ws_state.memory_create_draft {
         col = col.push(
             column![
@@ -1264,57 +1230,16 @@ fn memory_section<'a>(
         );
     }
 
-    if !ws_state.memory_checked.is_empty() {
-        let n = ws_state.memory_checked.len().to_string();
-        let batch_btn = |label: String, action: ReviewAction, color: Color| {
-            dialog_action(label, color, Message::MemoryBatch(action))
-        };
-        col = col.push(
-            row![
-                text(t_args(
-                    "memory.batch.selected",
-                    "{n} selected",
-                    locale,
-                    &[("n", &n)]
-                ))
-                .size(byteui::theme::font::caption_sm())
-                .color(byteui::theme::color::current().dim),
-                batch_btn(
-                    t("memory.batch.confirm", "Confirm selected", locale),
-                    ReviewAction::Confirm,
-                    byteui::theme::color::current().gold,
-                ),
-                batch_btn(
-                    t("memory.batch.reject", "Reject selected", locale),
-                    ReviewAction::Reject,
-                    byteui::theme::color::current().red,
-                ),
-                batch_btn(
-                    t("memory.batch.obsolete", "Mark selected obsolete", locale),
-                    ReviewAction::MarkObsolete,
-                    byteui::theme::color::current().dim,
-                ),
-            ]
-            .spacing(4)
-            .wrap(),
-        );
-    }
-
     let mut tree = column![]
         .spacing(byteui::theme::icon_size::tree_row_gap())
         .width(Length::Fill);
     let mut has_rows = false;
-    let visible_memories: Vec<&dozer_model::MemoryInfo> = memories
-        .iter()
-        .filter(|m| ws_state.memory_category.matches(&m.kind))
-        .collect();
 
     for state in MemoryStateFolder::ENTRIES {
         let mut by_kind: std::collections::BTreeMap<(u8, &str), Vec<&dozer_model::MemoryInfo>> =
             Default::default();
-        for m in visible_memories
+        for m in memories
             .iter()
-            .copied()
             .filter(|m| MemoryStateFolder::of(m.review_state) == state)
         {
             by_kind.entry(kind_order(&m.kind)).or_default().push(m);
@@ -1373,14 +1298,7 @@ fn memory_section<'a>(
                 continue;
             }
             for m in entries {
-                tree = tree.push(memory_row(
-                    locale,
-                    ws_state,
-                    m,
-                    now_ms,
-                    row_font_size,
-                    line_height_factor,
-                ));
+                tree = tree.push(memory_row(ws_state, m, row_font_size, line_height_factor));
             }
         }
     }
@@ -1546,12 +1464,10 @@ fn folder_row<'a>(
         .into()
 }
 
-/// 记忆条目:勾选框 + 作为树叶子行的标题、摘要、来源与更新信息。
+/// 记忆条目:作为树叶子行只显示图标 + 标题,缩进/样式与文件树叶子行一致。
 fn memory_row<'a>(
-    locale: &'a str,
     ws_state: &'a WorkspaceState,
     m: &'a dozer_model::MemoryInfo,
-    now_ms: u64,
     font_size: f32,
     line_height_factor: f32,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
@@ -1562,48 +1478,8 @@ fn memory_row<'a>(
         == Some(m.id);
     let icon_color = if selected { colors.cream } else { colors.dim };
     let name_color = if selected { colors.cream } else { colors.body };
-    let mut status = vec![
-        state_label(m.review_state, locale),
-        source_label(m.source, locale),
-    ];
-    if m.update_count > 0 {
-        status.push(t_args(
-            "memory.update_count",
-            "updated {n}×",
-            locale,
-            &[("n", &m.update_count.to_string())],
-        ));
-    }
-    if m.has_revision {
-        status.push(t("memory.has_revision", "has a proposed revision", locale));
-    }
-    let updated_line = t_args(
-        "memory.updated_by",
-        "Last updated by {author} at {time}",
-        locale,
-        &[
-            ("author", &m.updated_by),
-            ("time", &relative_time_text(locale, m.updated_ms, now_ms)),
-        ],
-    );
-    let checked = ws_state.memory_checked.contains_key(&m.id);
-    let check_btn = button(
-        text(if checked { "☑" } else { "☐" })
-            .size(byteui::theme::font::body())
-            .color(if checked { colors.gold } else { colors.dim }),
-    )
-    .on_press(Message::MemoryToggleChecked(m.id))
-    .padding([2, 4]);
-    let leaf_indent = font_size * 0.6 * 2.0 * 3.0
-        + byteui::theme::icon_size::chevron()
-        + byteui::theme::icon_size::tree_row_gap()
-        + byteui::theme::icon_size::row()
-        + 12.0;
-    let title_row = row![
-        text("  ".repeat(2))
-            .size(font_size)
-            .line_height(LineHeight::Relative(line_height_factor))
-            .color(name_color),
+    // 与文件树叶子行相同:按深度缩进,再给星标列留一个 chevron 宽的空位。
+    let row_icon: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = row![
         iced_widget::Space::new().width(Length::Fixed(
             byteui::theme::icon_size::chevron() + byteui::theme::icon_size::tree_row_gap()
         )),
@@ -1612,44 +1488,27 @@ fn memory_row<'a>(
             byteui::theme::icon_size::row(),
             icon_color
         ),
+    ]
+    .spacing(0)
+    .align_y(iced_widget::core::Alignment::Center)
+    .into();
+    let line = row![
+        text("  ".repeat(2))
+            .size(font_size)
+            .line_height(LineHeight::Relative(line_height_factor))
+            .color(name_color),
+        row_icon,
         text(m.title.clone())
             .size(font_size)
             .line_height(LineHeight::Relative(line_height_factor))
             .color(name_color)
             .width(Length::Fill)
             .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
-        text(format!("[{}]", m.kind))
-            .size(byteui::theme::font::caption_sm())
-            .color(colors.dim)
-            .wrapping(iced_widget::core::text::Wrapping::None),
     ]
     .spacing(6)
-    .align_y(iced_widget::core::Alignment::Center);
-    let row_content = column![
-        title_row.width(Length::Fill),
-        container(
-            column![
-                text(m.description.clone())
-                    .size(byteui::theme::font::caption())
-                    .line_height(LineHeight::Relative(line_height_factor))
-                    .color(colors.dim)
-                    .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
-                text(status.join(" · "))
-                    .size(byteui::theme::font::caption_sm())
-                    .line_height(LineHeight::Relative(line_height_factor))
-                    .color(colors.dim),
-                text(updated_line)
-                    .size(byteui::theme::font::caption_sm())
-                    .line_height(LineHeight::Relative(line_height_factor))
-                    .color(colors.dim),
-            ]
-            .spacing(2),
-        )
-        .padding(iced_widget::core::Padding::ZERO.left(leaf_indent)),
-    ]
-    .spacing(2)
+    .align_y(iced_widget::core::Alignment::Center)
     .width(Length::Fill);
-    let open_btn = button(row_content)
+    button(line)
         .width(Length::Fill)
         .on_press(Message::MemoryDetailOpen(m.id))
         .style(move |_t, status| {
@@ -1658,42 +1517,6 @@ fn memory_row<'a>(
                 iced_widget::button::Status::Hovered | iced_widget::button::Status::Pressed
             );
             tree_row_button_style(selected, hovered)
-        });
-    let check_slot: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
-        if m.review_state == ReviewState::Rule {
-            iced_widget::Space::new().width(Length::Fixed(0.0)).into()
-        } else {
-            container(check_btn)
-                .padding(iced_widget::core::Padding::ZERO.top(2.0))
-                .into()
-        };
-    row![check_slot, open_btn]
-        .spacing(4)
-        .align_y(iced_widget::core::Alignment::Start)
-        .into()
-}
-
-/// 一个列表页签,外观同面板页签(选中 = 卡片底 + 描边)。
-fn filter_tab<'a>(
-    label: String,
-    active: bool,
-    on_press: Message,
-) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    button(text(label).size(byteui::theme::font::caption()))
-        .on_press(on_press)
-        .padding([2, 8])
-        .style(move |theme: &iced_widget::Theme, status| {
-            let hover = match status {
-                button::Status::Hovered | button::Status::Pressed => 1.0,
-                _ => 0.0,
-            };
-            let tab = byteui::interaction::panel_tabs::tab_container_style(active, hover)(theme);
-            button::Style {
-                background: tab.background,
-                border: tab.border,
-                text_color: byteui::interaction::panel_tabs::title_color(active, hover),
-                ..button::Style::default()
-            }
         })
         .into()
 }

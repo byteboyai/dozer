@@ -6,7 +6,7 @@
 //! - 转录服务入参是 `Option<Arc<dyn TranscriptService>>`——产品没有转录能力
 //!   (Digger)时跳过补录/总结批次/转录删除,其余步骤照常。
 
-use dozer_model::{ReviewAction, ReviewState};
+use dozer_model::ReviewAction;
 use dozer_panel_host::ActivationCtx;
 use dozer_panel_host::RequestTokenWrapExt;
 use dozer_services::{
@@ -511,19 +511,6 @@ pub fn update(
             }
         }
         Message::MemoriesLoaded(memories) => {
-            // 只保留仍在当前页签 / 分类里、且内容没变过的勾选:看不见或变过的
-            // 条目不能被批量操作波及。
-            let toggled = &ws_state.memory_toggled;
-            let category = ws_state.memory_category;
-            ws_state.memory_checked.retain(|id, seen_ms| {
-                memories.iter().any(|m| {
-                    m.id == *id
-                        && m.updated_ms == *seen_ms
-                        && memory_shown(toggled, m)
-                        && category.matches(&m.kind)
-                        && m.review_state != ReviewState::Rule
-                })
-            });
             ws_state.memories = memories;
         }
         Message::MemoryCreateStart => {
@@ -785,24 +772,11 @@ pub fn update(
         Message::MemoryDeleteCancel => {
             ws_state.memory_delete_pending = None;
         }
-        Message::MemoryCategoryFilterSelect(category) => {
-            ws_state.memory_category = category;
-            ws_state.memory_checked.clear();
-        }
         Message::MemoryFolderToggle(folder) => {
             let rules = folder == MemoryFolder::State(MemoryStateFolder::Rules);
             if !ws_state.memory_toggled.remove(&folder) {
                 ws_state.memory_toggled.insert(folder.clone());
             }
-            // 收起后看不见的条目不能被批量操作波及。
-            let toggled = &ws_state.memory_toggled;
-            let memories = &ws_state.memories;
-            let category = ws_state.memory_category;
-            ws_state.memory_checked.retain(|id, _| {
-                memories
-                    .iter()
-                    .any(|m| m.id == *id && memory_shown(toggled, m) && category.matches(&m.kind))
-            });
             if rules && folder_open(&ws_state.memory_toggled, &folder) {
                 request_rules_refresh(
                     &ws_state.requests,
@@ -812,70 +786,6 @@ pub fn update(
                     emit,
                 );
             }
-        }
-        Message::MemoryToggleChecked(id) => {
-            if ws_state.memory_checked.remove(&id).is_none()
-                // 规则条目不参与批量:驳回 / 过时会改仓库里的规则文件,只能在详情页做。
-                && let Some(m) = ws_state
-                    .memories
-                    .iter()
-                    .find(|m| m.id == id && m.review_state != ReviewState::Rule)
-            {
-                ws_state.memory_checked.insert(id, m.updated_ms);
-            }
-        }
-        Message::MemoryBatch(action) => {
-            if !matches!(
-                action,
-                ReviewAction::Confirm | ReviewAction::Reject | ReviewAction::MarkObsolete
-            ) {
-                return;
-            }
-            let mut checked: Vec<(i64, u64)> = ws_state
-                .memory_checked
-                .iter()
-                .map(|(id, ms)| (*id, *ms))
-                .collect();
-            checked.sort_unstable();
-            if checked.is_empty() {
-                return;
-            }
-            let emit = ws_state
-                .requests
-                .scope(Some(project_id))
-                .wrap(emit, Message::AsyncResult);
-            let memory = services.memory.clone();
-            handle.spawn(async move {
-                let mut done = 0usize;
-                let mut first_error = None;
-                // 版本用勾选时的那一份,不重读:期间被改过(或带着没看过的
-                // 修订)的条目由存储层拒绝。
-                for (id, expected_ms) in checked {
-                    match memory
-                        .review_memory(project_id, id, action, expected_ms)
-                        .await
-                    {
-                        Ok(_) => done += 1,
-                        Err(e) => {
-                            first_error.get_or_insert(e.message);
-                        }
-                    }
-                }
-                emit(Message::MemoryBatchDone(done, first_error));
-            });
-        }
-        Message::MemoryBatchDone(done, error) => {
-            ws_state.memory_checked.clear();
-            if let Some(error) = error {
-                ws_state.error = Some(i18n::keyed_args(
-                    "error.memory_review_failed",
-                    "Failed to review memory: {error}",
-                    &[("error", &format!("{error} (succeeded: {done})"))],
-                ));
-            } else {
-                ws_state.error = None;
-            }
-            reload_memories(ws_state, project_id, services, handle, emit);
         }
         Message::Rule(msg) => {
             rules::update(ws_state, msg, project_id, services, handle, emit);

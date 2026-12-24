@@ -1476,45 +1476,10 @@ fn failing_memory_list_emits_load_failed_instead_of_an_empty_loaded() {
 }
 
 #[test]
-fn batch_review_reviews_each_checked_memory_with_its_own_version() {
+fn memory_folder_toggle_tracks_expanded_state() {
     let rt = runtime();
-    let fake = FakeMemory::ok(vec![]);
-    let services = fake.clone().into_services();
+    let services = FakeMemory::ok(vec![]).into_services();
     let mut ws = new_ws();
-    let mut rule = memory_info(5, "规则");
-    rule.review_state = dozer_model::ReviewState::Rule;
-    ws.memories = vec![memory_info(3, "甲"), memory_info(4, "乙"), rule];
-    // 版本取勾选时列表里的这一份,批量执行时不重读。
-    ws.memories[0].updated_ms = 7;
-    ws.memories[1].updated_ms = 9;
-    // 规则条目不能进批量。
-    run(&mut ws, Message::MemoryToggleChecked(5), 1, &services, &rt);
-    assert!(ws.memory_checked.is_empty());
-    run(&mut ws, Message::MemoryToggleChecked(3), 1, &services, &rt);
-    run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
-    run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
-    assert_eq!(ws.memory_checked.keys().copied().collect::<Vec<_>>(), [3]);
-    run(&mut ws, Message::MemoryToggleChecked(4), 1, &services, &rt);
-    settle(
-        &mut ws,
-        Message::MemoryBatch(ReviewAction::Confirm),
-        &services,
-        &rt,
-    );
-    let calls = fake.calls();
-    assert!(
-        calls
-            .iter()
-            .any(|c| c.contains("review_memory(1,3,Confirm,7)")),
-        "{calls:?}"
-    );
-    assert!(
-        calls
-            .iter()
-            .any(|c| c.contains("review_memory(1,4,Confirm,9)")),
-        "{calls:?}"
-    );
-    assert!(ws.memory_checked.is_empty());
     // 收起分类子文件夹只影响显示状态。
     let folder = MemoryFolder::Kind(MemoryStateFolder::Pending, "feedback".into());
     assert!(folder_open(&ws.memory_toggled, &folder), "子文件夹默认展开");
@@ -1972,38 +1937,17 @@ fn reviewable_detail(id: i64) -> dozer_model::MemoryDetail {
 }
 
 #[test]
-fn pending_filter_includes_entries_with_revisions() {
+fn memory_review_state_maps_to_tree_folder() {
     use dozer_model::ReviewState as S;
-    let entry = |state, has_revision| dozer_model::MemoryInfo {
-        review_state: state,
-        has_revision,
-        ..memory_info(1, "a")
-    };
-    for (state, folder, shown) in [
-        (S::Pending, MemoryStateFolder::Pending, true),
-        (S::Confirmed, MemoryStateFolder::Confirmed, false),
-        (S::Rule, MemoryStateFolder::Confirmed, false),
-        (S::Rejected, MemoryStateFolder::Rejected, false),
-        (S::Obsolete, MemoryStateFolder::Obsolete, false),
+    for (state, folder) in [
+        (S::Pending, MemoryStateFolder::Pending),
+        (S::Confirmed, MemoryStateFolder::Confirmed),
+        (S::Rule, MemoryStateFolder::Confirmed),
+        (S::Rejected, MemoryStateFolder::Rejected),
+        (S::Obsolete, MemoryStateFolder::Obsolete),
     ] {
         assert_eq!(MemoryStateFolder::of(state), folder, "{state:?}");
-        // 默认只有“待审”展开。
-        let m = entry(state, false);
-        assert_eq!(memory_shown(&Default::default(), &m), shown, "{state:?}");
     }
-    let mut ws = new_ws();
-    let rt = runtime();
-    ws.memories = vec![entry(S::Pending, false)];
-    ws.memory_checked.insert(ws.memories[0].id, 0);
-    // 收起后看不见的条目取消勾选。
-    run(
-        &mut ws,
-        Message::MemoryFolderToggle(MemoryFolder::State(MemoryStateFolder::Pending)),
-        1,
-        &test_services(),
-        &rt,
-    );
-    assert!(ws.memory_checked.is_empty());
 }
 
 #[test]
@@ -3033,57 +2977,6 @@ fn rules_folder_is_hidden_when_empty_and_shown_when_it_needs_attention() {
     ws.rules.clear();
     ws.supports_rules = false;
     assert!(!rules_folder_visible(&ws), "不支持规则时不显示");
-}
-
-#[test]
-fn category_filter_limits_what_can_be_checked_and_batched() {
-    use dozer_model::ReviewAction;
-    let rt = runtime();
-    let fake = FakeMemory::ok(vec![]);
-    let services = fake.clone().into_services();
-    let mut ws = new_ws();
-    let mut project = memory_info(1, "project");
-    project.kind = "project".into();
-    let mut feedback = memory_info(2, "feedback");
-    feedback.kind = "feedback".into();
-    let mut reference = memory_info(3, "reference");
-    reference.kind = "reference".into();
-    ws.memories = vec![project, feedback, reference];
-    // 默认全部分类可见。
-    assert!(MemoryCategoryFilter::All.matches("project"));
-    assert!(MemoryCategoryFilter::All.matches("weird"));
-    assert!(MemoryCategoryFilter::Project.matches("project"));
-    assert!(!MemoryCategoryFilter::Project.matches("feedback"));
-    assert!(MemoryCategoryFilter::Feedback.matches("feedback"));
-    assert!(MemoryCategoryFilter::Reference.matches("reference"));
-    // 勾选两条,切到 feedback 分类后不在当前分类的勾选被清掉。
-    run(&mut ws, Message::MemoryToggleChecked(1), 1, &services, &rt);
-    run(&mut ws, Message::MemoryToggleChecked(2), 1, &services, &rt);
-    assert_eq!(ws.memory_checked.len(), 2);
-    run(
-        &mut ws,
-        Message::MemoryCategoryFilterSelect(MemoryCategoryFilter::Feedback),
-        1,
-        &services,
-        &rt,
-    );
-    assert_eq!(ws.memory_category, MemoryCategoryFilter::Feedback);
-    assert!(ws.memory_checked.is_empty());
-    run(&mut ws, Message::MemoryToggleChecked(2), 1, &services, &rt);
-    assert_eq!(ws.memory_checked.keys().copied().collect::<Vec<_>>(), [2]);
-    settle(
-        &mut ws,
-        Message::MemoryBatch(ReviewAction::Confirm),
-        &services,
-        &rt,
-    );
-    assert!(
-        fake.calls()
-            .iter()
-            .any(|c| c.contains("review_memory(1,2,Confirm,")),
-        "{:?}",
-        fake.calls()
-    );
 }
 
 #[test]

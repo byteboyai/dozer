@@ -160,27 +160,6 @@ impl MemoryDraft {
     }
 }
 
-/// 共享记忆列表的分类筛选(按 `kind`)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MemoryCategoryFilter {
-    #[default]
-    All,
-    Project,
-    Feedback,
-    Reference,
-}
-
-impl MemoryCategoryFilter {
-    pub(crate) fn matches(self, kind: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::Project => kind == "project",
-            Self::Feedback => kind == "feedback",
-            Self::Reference => kind == "reference",
-        }
-    }
-}
-
 /// 记忆树的第一层:审阅状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MemoryStateFolder {
@@ -308,16 +287,6 @@ pub(crate) fn folder_open(
     folder.open_by_default() != toggled.contains(folder)
 }
 
-/// 这条记忆此刻在树里看得见(两层文件夹都展开着)。
-pub(crate) fn memory_shown(
-    toggled: &std::collections::HashSet<MemoryFolder>,
-    m: &dozer_model::MemoryInfo,
-) -> bool {
-    let state = MemoryStateFolder::of(m.review_state);
-    folder_open(toggled, &MemoryFolder::State(state))
-        && folder_open(toggled, &MemoryFolder::Kind(state, m.kind.clone()))
-}
-
 /// 记忆树里的「规则」文件夹是否显示:有规则,或有需要人处理的提示
 /// (引用缺失 / 规则文件读不出来)时才显示,空文件夹按记忆树约定隐藏。
 pub(crate) fn rules_folder_visible(ws: &WorkspaceState) -> bool {
@@ -389,8 +358,6 @@ pub struct WorkspaceState {
     pub(crate) supports_import: bool,
     /// 记忆树里展开状态与默认相反的文件夹(只在本次运行内保留)。
     pub memory_toggled: std::collections::HashSet<MemoryFolder>,
-    /// 共享记忆树当前分类筛选。
-    pub memory_category: MemoryCategoryFilter,
     /// 右侧“记忆”页签是否在前台(只在打开了记忆时有意义)。
     pub memory_tab_active: bool,
     /// 右侧打开的记忆页签(与文件预览各自独立)。
@@ -409,9 +376,6 @@ pub struct WorkspaceState {
     pub(crate) memory_markdown: MemoryMarkdown,
     /// 处理完当前这条后要接着打开的记忆。
     pub(crate) memory_advance: Option<i64>,
-    /// 批量裁示勾选的记忆 id。
-    /// 值是勾选时列表里那一版的 `updated_ms`:批量裁示只认人看过的版本。
-    pub memory_checked: std::collections::HashMap<i64, u64>,
     /// 待发提示;产品每条消息后统一排空成自己的 Toast。
     pub outbox: NoticeOutbox,
     /// 新建记忆的表单草稿(`None` = 表单未打开)。
@@ -996,8 +960,6 @@ pub enum Message {
     MemoryDeleted(i64, Result<(), String>),
     /// 切换记忆列表页签。
     MemoryFolderToggle(MemoryFolder),
-    /// 切换记忆列表分类筛选。
-    MemoryCategoryFilterSelect(MemoryCategoryFilter),
     /// 右侧切换条:`true` 看记忆,`false` 看文件(保留兼容,现由页签交互驱动)。
     MemoryTabSelect(bool),
     /// 记忆页签栏(byteui TabBar)事件。
@@ -1010,11 +972,6 @@ pub enum Message {
     MemoryTabCloseCancel,
     /// 正文里的链接:记忆是 agent 写的,一律不打开。
     MemoryLinkIgnored,
-    /// 勾选/取消勾选列表里的一条记忆(批量裁示)。
-    MemoryToggleChecked(i64),
-    /// 对勾选的多条记忆批量执行同一种裁示(确认/驳回/标为过时)。
-    MemoryBatch(ReviewAction),
-    MemoryBatchDone(usize, Option<String>),
     /// 对详情页正在展示的记忆做裁示。
     MemoryReview(i64, ReviewAction),
     MemoryReviewed(Result<dozer_model::MemoryDetail, String>),
