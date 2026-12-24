@@ -49,13 +49,9 @@ export function MessageItem({
   const isHuman = m.author.kind === 'human';
   const isSystem = m.author.kind === 'system';
   const canRetry = m.status === 'failed' || m.status === 'cancelled';
-  const colorClass = isHuman
-    ? 'is-human'
-    : isSystem
-      ? 'gc-c-none'
-      : m.author.color_slot !== null
-        ? `gc-c${m.author.color_slot}`
-        : 'gc-c-none';
+  // 已移除的成员与系统消息没有专属色,用灰色。
+  const accent = isHuman || isSystem ? null : m.author.agent_color;
+  const colorClass = isHuman ? 'is-human' : accent ? 'is-member' : 'is-muted';
   const dur = formatDuration(m.duration_ms);
   const icon = isHuman
     ? ICONS.user
@@ -64,7 +60,7 @@ export function MessageItem({
   const hasBubble = m.text !== '' || (m.status === 'running' && m.text === '');
 
   return (
-    <div class={`gc-msg ${colorClass}`} data-seq={m.seq}>
+    <div class={`gc-msg ${colorClass}`} style={accent ? { '--accent': accent } : undefined} data-seq={m.seq}>
       <div class="gc-msg-head">
         <span
           class="gc-avatar-icon"

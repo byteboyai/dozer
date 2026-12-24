@@ -85,10 +85,19 @@ test('composer placeholder explains @ and keys', () => {
   assert.match(out, /use @ to call on members/);
 });
 
+
 test('composer uses the shared height and an arrow send button', () => {
   const out = render(<App payload={conversationFixture} />);
   assert.match(out, /class="gc-input"[^>]*style="height:72px;?"/);
   assert.match(out, /class="gc-send"/);
   assert.match(out, /aria-label="Send"/);
   assert.match(out, />↑<\/button>/);
+});
+
+test('members and their messages are coloured by the agent colour, not by join order', () => {
+  const out = render(<App payload={conversationFixture} />);
+  for (const [cls, color] of [['gc-chip', '#47DEF0'], ['gc-chip', '#4D8CFF'], ['gc-msg', '#47DEF0'], ['gc-msg', '#4D8CFF']]) {
+    assert.match(out, new RegExp(`class="${cls}[^"]*" style="--accent:\\s*${color}`), `${cls} ${color}`);
+  }
+  assert.doesNotMatch(out, /gc-c[0-9]/);
 });

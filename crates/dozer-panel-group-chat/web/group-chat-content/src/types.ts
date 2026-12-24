@@ -24,7 +24,6 @@ export interface Author {
   /** 宿主按主题解析后的 agent 专属色 */
   agent_color: string | null;
   /** 0..3,已移除成员/非成员为 null */
-  color_slot: number | null;
 }
 
 export interface Member {
@@ -35,7 +34,6 @@ export interface Member {
   agent_color: string;
   handle: string;
   role_prompt: string;
-  color_slot: number;
 }
 
 export interface Group {

@@ -31,7 +31,7 @@ export function MemberBar({
   return (
     <div class="gc-memberbar">
       {members.map((m) => (
-        <span class={`gc-chip gc-c${m.color_slot}`} key={m.id}>
+        <span class="gc-chip gc-chip-member" style={{ '--accent': m.agent_color }} key={m.id}>
           <button
             type="button"
             class="gc-chip-main"

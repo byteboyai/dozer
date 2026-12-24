@@ -102,7 +102,8 @@ export function Composer({
         <div class="gc-mention-menu" role="listbox">
           {options.map((m, i) => (
             <button
-              class={`gc-mention-item gc-c${m.color_slot}${i === pick ? ' is-picked' : ''}`}
+              class={`gc-mention-item${i === pick ? ' is-picked' : ''}`}
+              style={{ '--accent': m.agent_color }}
               key={m.id}
               onMouseDown={(e) => { e.preventDefault(); choose(m.handle); }}
             >

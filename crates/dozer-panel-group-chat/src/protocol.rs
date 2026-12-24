@@ -1,13 +1,13 @@
 //! 群聊面板 webview 推送协议:把 `WorkspaceState` 算成要序列化推给 webview 的
 //! `GroupChatViewPayload`,并解析、校验 webview 发回的事件。前端只渲染与保存纯视图
-//! 状态(草稿、对话框开关、滚动),**不做任何业务判断**——作者显示名、成员颜色
-//! 槽位、状态映射、提示文案都在这里算好。形态仿 `extensions/todo/protocol.rs`
+//! 状态(草稿、对话框开关、滚动),**不做任何业务判断**——作者显示名、agent
+//! 专属色、状态映射、提示文案都在这里算好。形态仿 `extensions/todo/protocol.rs`
 //! (声明式比较 + 固定单槽)。
 
 use crate::{consts::CREATABLE_AGENTS, i18n, state::WorkspaceState};
 use dozer_model::{
-    AgentColor, AgentKind, GroupAuthor, GroupCancelScope, GroupInfo, GroupMessageStatus,
-    LocaleStamp, LocalizedText, Stamped,
+    AgentColor, AgentKind, GroupAuthor, GroupCancelScope, GroupMessageStatus, LocaleStamp,
+    LocalizedText, Stamped,
 };
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -23,9 +23,6 @@ pub const MAX_TOPIC_CHARS: usize = 200;
 pub const MAX_ROLE_CHARS: usize = 2_000;
 pub const MAX_POST_CHARS: usize = 20_000;
 const MAX_HANDLE_CHARS: usize = 32;
-
-/// 成员颜色槽位数(前端映射到 4 个 CSS 变量)。
-const COLOR_SLOTS: usize = 4;
 
 // ---------------------------------------------------------------------------
 // Rust → webview
@@ -60,8 +57,6 @@ pub struct AuthorVm {
     pub agent_label: Option<String>,
     /// 宿主按主题解析后的 agent 专属色 hex(来自 `AgentKind::color()`).
     pub agent_color: Option<String>,
-    /// 成员颜色槽位(0..COLOR_SLOTS),已移除成员/非成员为 `None`。
-    pub color_slot: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -73,7 +68,6 @@ pub struct MemberVm {
     pub agent_color: String,
     pub handle: String,
     pub role_prompt: String,
-    pub color_slot: u8,
 }
 
 fn agent_color_hex(agent: AgentKind) -> String {
@@ -138,14 +132,6 @@ pub struct GroupChatViewPayload {
 /// 没有宿主传入高度时的兜底(与 Todo 新增任务框默认高一致)。
 pub const DEFAULT_COMPOSER_HEIGHT_PX: f32 = 72.0;
 
-fn color_slot_of(group: &GroupInfo, member_id: i64) -> Option<u8> {
-    group
-        .members
-        .iter()
-        .position(|m| m.id == member_id)
-        .map(|i| (i % COLOR_SLOTS) as u8)
-}
-
 fn status_of(status: &GroupMessageStatus) -> StatusKey {
     match status {
         GroupMessageStatus::Queued => StatusKey::Queued,
@@ -179,15 +165,13 @@ pub fn current_view_payload_with_composer_height(
             members: g
                 .members
                 .iter()
-                .enumerate()
-                .map(|(i, m)| MemberVm {
+                .map(|m| MemberVm {
                     id: m.id,
                     agent: m.agent,
                     agent_label: m.agent.display_label(),
                     agent_color: agent_color_hex(m.agent),
                     handle: m.handle.clone(),
                     role_prompt: m.role_prompt.clone(),
-                    color_slot: (i % COLOR_SLOTS) as u8,
                 })
                 .collect(),
         })
@@ -208,7 +192,6 @@ pub fn current_view_payload_with_composer_height(
                     agent: None,
                     agent_label: None,
                     agent_color: None,
-                    color_slot: None,
                 },
                 GroupAuthor::System => AuthorVm {
                     kind: AuthorKind::System,
@@ -216,7 +199,6 @@ pub fn current_view_payload_with_composer_height(
                     agent: None,
                     agent_label: None,
                     agent_color: None,
-                    color_slot: None,
                 },
                 GroupAuthor::Member { member_id } => {
                     let found =
@@ -228,7 +210,6 @@ pub fn current_view_payload_with_composer_height(
                             agent: Some(mem.agent),
                             agent_label: Some(mem.agent.display_label().to_string()),
                             agent_color: Some(agent_color_hex(mem.agent)),
-                            color_slot: selected_group.and_then(|g| color_slot_of(g, mem.id)),
                         },
                         None => AuthorVm {
                             kind: AuthorKind::Member,
@@ -236,7 +217,6 @@ pub fn current_view_payload_with_composer_height(
                             agent: None,
                             agent_label: None,
                             agent_color: None,
-                            color_slot: None,
                         },
                     }
                 }
@@ -664,7 +644,7 @@ mod tests {
     }
 
     #[test]
-    fn payload_resolves_author_labels_agents_and_color_slots() {
+    fn payload_resolves_author_labels_and_agents() {
         let s = state_with_messages(vec![
             msg(1, 1, GroupAuthor::Human, None),
             msg(
@@ -691,11 +671,8 @@ mod tests {
         assert_eq!(p.messages[0].author.label, "You");
         assert_eq!(p.messages[1].author.label, "@架构师");
         assert_eq!(p.messages[1].author.agent_label.as_deref(), Some("Claude"));
-        assert_eq!(p.messages[1].author.color_slot, Some(0));
         assert_eq!(p.messages[2].author.agent_label.as_deref(), Some("Codex"));
-        assert_eq!(p.messages[2].author.color_slot, Some(1));
         assert_eq!(p.messages[3].author.label, "Removed member");
-        assert_eq!(p.messages[3].author.color_slot, None);
     }
 
     #[test]
