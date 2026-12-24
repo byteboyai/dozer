@@ -188,8 +188,8 @@ impl TodoDetailOverlay {
             let _ = view.set_bounds(bounds);
             self.web_rect = Some(rect);
         }
-        // 分类/状态/日历菜单打开时 webview 只缩窄到菜单左侧(见 `web_rect_with_menu`),
-        // 正文保持可见,菜单不会被盖住。
+        // 分类/状态/日历菜单打开时 webview 保持全宽、只缩短到底部菜单上方
+        // (见 `web_rect_with_menu`),正文保持可见且不会因变窄而重排。
         let visible = self.web_pushed.is_some();
         if self.web_visible != visible {
             let _ = view.set_visible(visible);

@@ -28,6 +28,21 @@ pub const MENU_CATEGORY_RIGHT: f32 = 110.0;
 pub const MENU_CALENDAR_RIGHT: f32 = 40.0;
 /// webview 与菜单面板之间留的缝。
 pub const MENU_GAP: f32 = 12.0;
+/// 菜单浮层在卡片上下各留的边距(`view::detail_menu_overlay` 的 padding)。
+pub const MENU_VERTICAL_PAD: f32 = 52.0;
+
+/// 菜单面板的保守高度(含面板内边距,不含 `MENU_VERTICAL_PAD`)。
+/// webview 改为在竖直方向避让(保持全宽,只让出底部菜单区域),按最坏情况
+/// 估算高度:宁可多让一点也不能让 webview 盖住菜单。
+pub fn menu_panel_height(menu: DetailMenu) -> f32 {
+    match menu {
+        DetailMenu::Status => 205.0,
+        // 分类列表本身 max_height(260) + 面板 padding 12。
+        DetailMenu::Category => 285.0,
+        // 月历 6 行日期 + 头部 + 星期行 + 间距 + 面板 padding。
+        DetailMenu::Calendar => 255.0,
+    }
+}
 
 pub fn menu_content_width(menu: DetailMenu) -> f32 {
     match menu {
@@ -76,9 +91,9 @@ pub fn web_rect(card_w: f32, card_h: f32, has_conversation: bool) -> (f32, f32, 
     (x, y, w, h)
 }
 
-/// 同上,但下拉菜单展开时把 webview 缩到菜单面板左侧(避开菜单区域)。
-/// wry 子视图恒在原生 iced 内容之上,如果不避让就会把菜单盖住;缩窄后正文
-/// 仍然保持显示,菜单叠在右侧空白区之上。
+/// 同上,但下拉菜单展开时把 webview 的底边缩到菜单面板上方(避开菜单区域)。
+/// wry 子视图恒在原生 iced 内容之上,如果不避让就会把菜单盖住;菜单统一贴底
+/// 弹出,这里保持正文全宽、只缩短高度,避免正文被挤成窄栏后整段重排。
 pub fn web_rect_with_menu(
     card_w: f32,
     card_h: f32,
@@ -89,8 +104,8 @@ pub fn web_rect_with_menu(
     let Some(menu) = menu else {
         return (x, y, w, h);
     };
-    let menu_left = menu_panel_left(card_w, menu);
-    let w = (menu_left - MENU_GAP - x).min(w).max(0.0);
+    let menu_top = card_h - MENU_VERTICAL_PAD - menu_panel_height(menu);
+    let h = (menu_top - MENU_GAP - y).min(h).max(0.0);
     (x, y, w, h)
 }
 
@@ -183,18 +198,21 @@ mod tests {
     }
 
     #[test]
-    fn open_menu_narrows_the_webview_instead_of_hiding_it() {
+    fn open_menu_shortens_the_webview_but_keeps_full_width() {
+        let (px, py, pw, ph) = web_rect(576.0, 480.0, false);
         for menu in [
             DetailMenu::Status,
             DetailMenu::Category,
             DetailMenu::Calendar,
         ] {
-            let (x, _, w, _) = web_rect_with_menu(576.0, 480.0, false, Some(menu));
-            assert!(w > 0.0, "{menu:?} 打开时正文仍应可见");
-            let right = x + w;
+            let (x, y, w, h) = web_rect_with_menu(576.0, 480.0, false, Some(menu));
+            assert_eq!((x, w), (px, pw), "{menu:?} 打开时正文保持全宽");
+            assert!(h < ph, "{menu:?} 打开时正文高度应缩短");
+            assert!(h > 0.0, "{menu:?} 打开时正文仍应可见");
+            let menu_top = 480.0 - MENU_VERTICAL_PAD - menu_panel_height(menu);
             assert!(
-                right <= menu_panel_left(576.0, menu) - MENU_GAP + 0.01,
-                "{menu:?} webview 右缘不能盖住菜单"
+                y + h <= menu_top - MENU_GAP + 0.01,
+                "{menu:?} webview 底边不能盖住菜单"
             );
         }
         let plain = web_rect_with_menu(576.0, 480.0, false, None);

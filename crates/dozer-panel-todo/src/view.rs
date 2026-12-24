@@ -61,7 +61,14 @@ pub fn view<'a>(
 
     // ---- 左栏 pane：header + 状态筛选 + 分类筛选 + 来源筛选 + 底部「清空列表」栏 ----
     // 三组筛选都支持多选:同组取并集,组间取交集,一组都不选等于全部。
-    let status_nav = status_nav(app, ws_state);
+    // 看板视图按状态分列、忽略状态筛选,因此这一组在看板视图下不显示,避免出现
+    // 点了没有任何效果的可选筛选行(切回列表视图后原选择仍生效)。
+    let status_nav: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        if ws_state.view() == TodoView::List {
+            status_nav(app, ws_state)
+        } else {
+            space::Space::new().height(Length::Fixed(0.0)).into()
+        };
     let category_nav = category_tree_nav(app, ws_state);
     let source_nav = source_nav(app, ws_state);
     let sidebar_pane: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
@@ -1299,7 +1306,7 @@ fn detail_menu_overlay<'a>(
                 container(grid)
                     .width(Length::Fixed(crate::detail_web::MENU_CALENDAR_W))
                     .into(),
-                Vertical::Top,
+                Vertical::Bottom,
                 crate::detail_web::MENU_CALENDAR_RIGHT,
             )
         }
@@ -1320,9 +1327,9 @@ fn detail_menu_overlay<'a>(
         .align_x(Horizontal::Right)
         .align_y(vertical)
         .padding(Padding {
-            top: 52.0,
+            top: crate::detail_web::MENU_VERTICAL_PAD,
             right: right_pad,
-            bottom: 52.0,
+            bottom: crate::detail_web::MENU_VERTICAL_PAD,
             left: 0.0,
         });
     Some(
