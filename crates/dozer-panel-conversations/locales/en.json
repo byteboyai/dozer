@@ -5,7 +5,6 @@
   "empty.no_sessions": "No conversations yet",
   "empty.no_match": "No matching results",
   "filter.all": "All",
-  "row.current": "{time} ● Current",
   "row.normal": "{time}",
   "row.task_suffix": " · Linked todo: {text}",
   "row.task_suffix_truncated": " · Linked todo: {text}…",

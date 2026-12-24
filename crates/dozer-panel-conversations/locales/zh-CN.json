@@ -5,7 +5,6 @@
   "empty.no_sessions": "暂无对话记录",
   "empty.no_match": "无匹配结果",
   "filter.all": "全部",
-  "row.current": "{time} ● 当前",
   "row.normal": "{time}",
   "row.task_suffix": " · 关联任务: {text}",
   "row.task_suffix_truncated": " · 关联任务: {text}…",

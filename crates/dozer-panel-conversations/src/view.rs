@@ -323,23 +323,10 @@ pub fn conversations_list<'a, M: Clone + 'a>(
         .spacing(6)
         .align_y(iced_widget::core::Alignment::Center);
         let time = app.relative_time(g.last_ts, now_ms);
-        // 第三行:时间在最前,当前标记与关联任务后缀跟在时间后面。
-        let time_label = if current {
-            t_args(
-                "row.current",
-                "{time} ● Current",
-                locale,
-                &[("time", time.as_str())],
-            )
-        } else {
-            t_args("row.normal", "{time}", locale, &[("time", time.as_str())])
-        };
+        // 第三行:时间在最前,关联任务后缀跟在时间后面。选中只由金色边框表示。
+        let time_label = t_args("row.normal", "{time}", locale, &[("time", time.as_str())]);
         let time_line = format!("{time_label}{task_suffix}");
-        let time_color = if current {
-            byteui::theme::color::current().green
-        } else {
-            byteui::theme::color::current().dim
-        };
+        let time_color = byteui::theme::color::current().dim;
         let row_btn = button(
             column![
                 agent_line,
