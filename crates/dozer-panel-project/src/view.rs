@@ -1155,9 +1155,7 @@ fn memory_section<'a>(
     let mut col = column![].spacing(6).width(Length::Fill);
     let import = ws_state.supports_import.then(|| {
         icons::icon_button_entry(
-            // byteui v0.5.6 还没有 lucide `import` 图标;先用语义最接近的
-            // `FolderSync`(文件夹 + 同步箭头),返回包升级后可换成 Import。
-            icons::IconKind::FolderSync,
+            icons::IconKind::Import,
             byteui::theme::icon_size::row(),
             false,
             false,
