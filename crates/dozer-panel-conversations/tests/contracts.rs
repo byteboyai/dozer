@@ -11,6 +11,7 @@ fn review() -> ReviewView {
         }],
         error: None,
         agent: AgentKind::Claude,
+        agent_color: None,
         nonce: 42,
         summary_title: None,
         summary_text: None,
@@ -28,6 +29,7 @@ fn review_snapshot_through_the_library_matches_the_golden() {
     let snapshot = ReviewSnapshot {
         entries: &entries,
         agent_label: AgentKind::Claude.label(),
+        agent_color: None,
         summary_title: Some("审阅 👋".into()),
         summary_text: Some("第一行\n第二行 �\u{200b}".into()),
         summary_time: Some("3 分钟前".into()),

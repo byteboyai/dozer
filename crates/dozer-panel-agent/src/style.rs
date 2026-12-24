@@ -4,7 +4,7 @@
 use crate::i18n;
 use crate::tabs::SessionTab;
 use byteui::interaction::icons::IconKind;
-use dozer_model::{AgentKind, AgentState};
+use dozer_model::{AgentColor, AgentKind, AgentState};
 use iced_widget::core::Color;
 
 /// agent 四态文案(按 locale 渲染)。
@@ -51,23 +51,26 @@ pub fn format_model_label(raw: &str) -> String {
     }
 }
 
+/// 语义色名 → 当前主题色值。agent 专属颜色只在 `AgentKind::color()` 定义一次。
+pub fn agent_color(color: AgentColor) -> Color {
+    let c = byteui::theme::color::current();
+    match color {
+        AgentColor::Cyan => c.cyan,
+        AgentColor::Purple => c.purple,
+        AgentColor::Green => c.green,
+        AgentColor::Blue => c.blue,
+        AgentColor::Teal => c.teal,
+        AgentColor::Magenta => c.magenta,
+        AgentColor::Lime => c.lime,
+        AgentColor::Red => c.red,
+        AgentColor::Orange => c.orange,
+        AgentColor::Dim => c.dim,
+    }
+}
+
 /// agent → 对话列表圆点颜色(避开金,甲方动作专属色)。
 pub fn agent_dot_color(agent: AgentKind) -> Color {
-    let c = byteui::theme::color::current();
-    match agent {
-        AgentKind::Claude => c.cyan,
-        AgentKind::Codebuddy => c.purple,
-        AgentKind::Opencode => c.green,
-        AgentKind::Codex => c.blue,
-        AgentKind::Goose => c.teal,
-        AgentKind::Aider => c.magenta,
-        AgentKind::V8agent => c.lime,
-        AgentKind::Qodercn => c.red,
-        // `orange` 是最后一块没被八家分掉的语义色;byteui 目前没有 agent
-        // 专用色板,新 agent 只能借(见 `docs/dozer-v2/adding-an-agent.md` §2.4)。
-        AgentKind::Doubao => c.orange,
-        AgentKind::Unknown => c.dim,
-    }
+    agent_color(agent.color())
 }
 
 /// agent → 品牌图标。Goose/Qoder 按当前明暗主题选固定色剪影。

@@ -547,6 +547,7 @@ mod review_golden_tests {
         let snapshot = crate::snapshot::ReviewSnapshot {
             entries: &entries,
             agent_label: dozer_model::AgentKind::Claude.label(),
+            agent_color: None,
             summary_title: Some("审阅 👋".into()),
             summary_text: Some("第一行\n第二行 �\u{200b}".into()),
             summary_time: Some("3 分钟前".into()),

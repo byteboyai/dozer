@@ -38,5 +38,7 @@ export type TraceEntry =
 
 export interface TraceData {
   agent_label?: AgentLabel;
+  /** 宿主按当前主题解析后的 agent 颜色(如 #47DEF0)。 */
+  agent_color?: string | null;
   entries: TraceEntry[];
 }

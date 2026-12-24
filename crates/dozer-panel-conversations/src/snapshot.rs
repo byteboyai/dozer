@@ -10,6 +10,9 @@ pub struct ReviewSnapshot<'a> {
     /// `AgentKind::label()`(如 `"claude"`)——AI 气泡的头像名字标签用它
     /// 替代写死的"AI"。
     pub agent_label: &'static str,
+    /// 宿主按主题解析后的 agent 颜色(如 `#47DEF0`);web 端不再写死颜色。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_color: Option<String>,
     /// session 详情顶部总结区标题/全文/相对时间(2026-08-27 起标题/全文;
     /// 2026-08-28 加时间;没有总结时为 `None`)。
     pub summary_title: Option<String>,
@@ -32,6 +35,8 @@ pub struct ReviewView {
     /// 这份 transcript 归属的 agent——面板里"AI"气泡的头像/名字标签用它
     /// 而不是写死的"AI"(P2b 多 agent 支持)。
     pub agent: AgentKind,
+    /// 宿主解析后的该 agent 主题色 hex,随快照传给 web 端。
+    pub agent_color: Option<String>,
     /// 审阅 webview 的重新加载水位:每次 `ReviewLoaded` 成功都从
     /// 面板状态的 `review_nonce` 拷一份新值,写进 `dozer://review-trace/
     /// host.html?_r=<nonce>` 的查询参数,逼 wry 在内容变化时重新导航
@@ -82,6 +87,7 @@ pub fn refresh_open_conversation_summary(
     let snapshot = ReviewSnapshot {
         entries: &rv.entries,
         agent_label: rv.agent.label(),
+        agent_color: rv.agent_color.clone(),
         summary_title: rv.summary_title.clone(),
         summary_text: rv.summary_text.clone(),
         summary_time: rv.summary_time.clone(),
@@ -154,6 +160,7 @@ mod review_trace_tests {
             entries: vec![ReviewEntry::Human { text: "hi".into() }],
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce,
             summary_title: None,
             summary_text: None,
@@ -251,6 +258,7 @@ mod review_pane_state_tests {
             entries: vec![ReviewEntry::Human { text: "hi".into() }],
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce,
             summary_title: None,
             summary_text: None,
@@ -322,6 +330,7 @@ mod legacy_spec_tests {
             entries: vec![],
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce: 0,
             summary_title: None,
             summary_text: None,
@@ -341,6 +350,7 @@ mod legacy_spec_tests {
             entries: vec![ReviewEntry::Human { text: "hi".into() }],
             error: Some("boom".into()),
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce: 3,
             summary_title: None,
             summary_text: None,
@@ -354,6 +364,7 @@ mod legacy_spec_tests {
             entries: Vec::new(),
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce: 3,
             summary_title: None,
             summary_text: None,
@@ -369,6 +380,7 @@ mod legacy_spec_tests {
             entries: vec![ReviewEntry::Human { text: "hi".into() }],
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce: 7,
             summary_title: None,
             summary_text: None,
@@ -390,6 +402,7 @@ mod legacy_spec_tests {
             entries: vec![ReviewEntry::Human { text: "hi".into() }],
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce: 3,
             summary_title: None,
             summary_text: None,
@@ -411,6 +424,7 @@ mod legacy_spec_tests {
             entries: vec![ReviewEntry::Human { text: "hi".into() }],
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce: 3,
             summary_title: None,
             summary_text: None,
@@ -430,6 +444,7 @@ mod legacy_spec_tests {
             entries: Vec::new(),
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce: 3,
             summary_title: None,
             summary_text: None,

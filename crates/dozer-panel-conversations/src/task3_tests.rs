@@ -23,6 +23,9 @@ const TIMEOUT: Duration = Duration::from_secs(3);
 fn relative_time(last: u64, now: u64, locale: &str) -> String {
     format!("{locale}:{last}:{now}")
 }
+fn agent_color(_: AgentKind) -> String {
+    "#47DEF0".into()
+}
 struct Fixture {
     rt: tokio::runtime::Runtime,
     conversation: Arc<dyn ConversationService>,
@@ -54,6 +57,7 @@ impl Fixture {
             locale: "zh-CN",
             now_ms: 200,
             relative_time: &relative_time,
+            agent_color: &agent_color,
         }
     }
     fn send(&self, state: &mut WorkspaceState, msg: Message) -> mpsc::Receiver<Message> {
@@ -103,6 +107,7 @@ fn opening_a_row_loads_turns_and_publishes_a_snapshot_with_summary_fields() {
     assert_eq!(json["summary_title"], "标题");
     assert_eq!(json["summary_text"], "总结");
     assert_eq!(json["summary_time"], "zh-CN:0:200");
+    assert_eq!(json["agent_color"], "#47DEF0");
     assert_eq!(state.review.as_ref().unwrap().entries, entries("hello"));
     assert_eq!(fake.calls(), vec!["get_conversation_turns(a,-1,200)"]);
 }

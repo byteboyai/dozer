@@ -11,6 +11,23 @@ pub enum AgentState {
     TurnEnded,
 }
 
+/// agent 专属颜色的语义名(不绑定具体色值,实际色值由主题按名解析,
+/// 从而同一 agent 在各面板/主题下取色一致且只有这一处分配)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentColor {
+    Cyan,
+    Purple,
+    Green,
+    Blue,
+    Teal,
+    Magenta,
+    Lime,
+    Red,
+    Orange,
+    Dim,
+}
+
 /// 会话当前归属的 agent（协议层从 P1e-P1j 时代的"隐式恒 Claude"升级为
 /// 显式字段；P2b 多 agent 支持第一步）。`Unknown` 是首个 hook 事件到达前
 /// 的默认值，也是老协议帧缺该字段时的回落值。
@@ -81,6 +98,24 @@ impl AgentKind {
             AgentKind::V8agent => "v8agent",
             AgentKind::Qodercn => "qodercn",
             AgentKind::Doubao => "doubao",
+        }
+    }
+
+    /// 该 agent 专属颜色的语义名(实际色值由各 UI 按当前主题解析)。
+    /// 分配保持既有 `agent_dot_color`:八家 agent 互不撞色,且都不用金
+    /// (甲方动作专属);`Unknown` 用 dim。
+    pub const fn color(&self) -> AgentColor {
+        match self {
+            AgentKind::Claude => AgentColor::Cyan,
+            AgentKind::Codebuddy => AgentColor::Purple,
+            AgentKind::Opencode => AgentColor::Green,
+            AgentKind::Codex => AgentColor::Blue,
+            AgentKind::Goose => AgentColor::Teal,
+            AgentKind::Aider => AgentColor::Magenta,
+            AgentKind::V8agent => AgentColor::Lime,
+            AgentKind::Qodercn => AgentColor::Red,
+            AgentKind::Doubao => AgentColor::Orange,
+            AgentKind::Unknown => AgentColor::Dim,
         }
     }
 
@@ -207,6 +242,22 @@ mod tests {
         for a in AgentKind::known() {
             assert_eq!(AgentKind::from_label(a.label()), Some(a), "{a:?}");
         }
+    }
+
+    #[test]
+    fn every_agent_has_a_distinct_semantic_color() {
+        let mut seen = std::collections::HashSet::new();
+        for a in AgentKind::ALL {
+            let color = a.color();
+            if a != AgentKind::Unknown {
+                assert!(seen.insert(color), "{a:?} 与已有 agent 撞色");
+            }
+        }
+        assert_eq!(AgentKind::Unknown.color(), AgentColor::Dim);
+        assert_eq!(AgentKind::Claude.color(), AgentColor::Cyan);
+        assert_eq!(AgentKind::Codex.color(), AgentColor::Blue);
+        assert_eq!(AgentKind::Goose.color(), AgentColor::Teal);
+        assert_eq!(AgentKind::Aider.color(), AgentColor::Magenta);
     }
 
     #[test]

@@ -147,6 +147,12 @@ impl LinkedTodos for WorkspaceTodos<'_> {
             .map(|item| item.text.clone())
     }
 }
+fn agent_color_hex(agent: AgentKind) -> String {
+    let c = crate::workspace::agent_dot_color(agent);
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
+}
+
 pub(crate) fn update_ctx<'a>(
     project_id: i64,
     path: &'a Path,
@@ -167,6 +173,7 @@ pub(crate) fn update_ctx<'a>(
             .map(|d| d.as_millis() as u64)
             .unwrap_or(0),
         relative_time: &relative_time_text,
+        agent_color: &agent_color_hex,
     }
 }
 impl App {

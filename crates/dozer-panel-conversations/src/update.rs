@@ -25,6 +25,8 @@ pub struct UpdateCtx<'a> {
     pub locale: &'a str,
     pub now_ms: u64,
     pub relative_time: &'a dyn Fn(u64, u64, &str) -> String,
+    /// 宿主解析后的 agent 主题色(如 `#47DEF0`),随数据传给网页面板。
+    pub agent_color: &'a dyn Fn(AgentKind) -> String,
 }
 /// Panel messages. The library owns list, review and summary transitions;
 /// the host maps hover and text input menu messages to its desktop facilities.
@@ -150,6 +152,7 @@ pub fn update(
                 entries: vec![],
                 error: None,
                 agent,
+                agent_color: Some((ctx.agent_color)(agent)),
                 nonce: 0,
                 summary_title: Some(row.display_title.clone()),
                 summary_text: row.summary.clone(),
@@ -181,6 +184,7 @@ pub fn update(
                     let snapshot = ReviewSnapshot {
                         entries: &rv.entries,
                         agent_label: rv.agent.label(),
+                        agent_color: rv.agent_color.clone(),
                         summary_title: rv.summary_title.clone(),
                         summary_text: rv.summary_text.clone(),
                         summary_time: rv.summary_time.clone(),

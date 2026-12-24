@@ -1,5 +1,5 @@
 import type { AgentLabel, AiTurnData, ToolResult, TraceEntry } from '../types.ts';
-import { AGENT_STYLE, ICONS } from '../agentIcons.ts';
+import { AGENT_ICONS, ICONS } from '../agentIcons.ts';
 import { renderMarkdown } from '../markdown.ts';
 import { ToolResultRow } from './ToolResultRow.tsx';
 import { TraceToggle } from './TraceToggle.tsx';
@@ -11,7 +11,15 @@ function roleLabel(kind: string): string {
   return kind;
 }
 
-export function Entry({ entry, agentLabel }: { entry: TraceEntry; agentLabel?: AgentLabel }) {
+export function Entry({
+  entry,
+  agentLabel,
+  agentColor,
+}: {
+  entry: TraceEntry;
+  agentLabel?: AgentLabel;
+  agentColor?: string | null;
+}) {
   const kind = Object.keys(entry)[0] as 'Human' | 'AiTurn' | 'ToolResult';
   const isErrorResult = kind === 'ToolResult' && (entry as { ToolResult: ToolResult }).ToolResult.is_error;
 
@@ -24,10 +32,10 @@ export function Entry({ entry, agentLabel }: { entry: TraceEntry; agentLabel?: A
       </div>
     );
   } else if (kind === 'AiTurn') {
-    const style = (agentLabel && AGENT_STYLE[agentLabel]) || { icon: ICONS.bot, color: null };
+    const icon = (agentLabel && AGENT_ICONS[agentLabel]) || ICONS.bot;
     head = (
       <div class="msg-head">
-        <AvatarIcon svg={style.icon} color={style.color} />
+        <AvatarIcon svg={icon} color={agentColor ?? null} />
         <span>{agentLabel || 'AI'}</span>
       </div>
     );

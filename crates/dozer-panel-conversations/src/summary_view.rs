@@ -447,6 +447,7 @@ mod tests {
             entries: vec![ReviewEntry::Human { text: "hi".into() }],
             error: None,
             agent: AgentKind::Claude,
+            agent_color: None,
             nonce: 1,
             summary_title: Some(title.into()),
             summary_text: summary.map(str::to_string),

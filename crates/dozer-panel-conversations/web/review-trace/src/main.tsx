@@ -74,7 +74,12 @@ function App() {
   return (
     <RenderErrorBoundary>
       {data.entries.map((entry, i) => (
-        <Entry entry={entry} agentLabel={data.agent_label} key={i} />
+        <Entry
+          entry={entry}
+          agentLabel={data.agent_label}
+          agentColor={data.agent_color}
+          key={i}
+        />
       ))}
     </RenderErrorBoundary>
   );
