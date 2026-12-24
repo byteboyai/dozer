@@ -16,6 +16,21 @@ const DIVIDER_H: f32 = 1.0;
 const BUTTON_H: f32 = 28.0;
 const LOADER_H: f32 = 24.0;
 const LOADER_SIZE: f32 = 22.0;
+/// 折叠/展开入口行的高度。
+const TOGGLE_H: f32 = 22.0;
+
+/// 总结区的布局结果:高度、是否需要折叠/展开入口、展开后是否滚动。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SummaryLayout {
+    /// 总结区最终高度(含分隔线)。
+    pub height: f32,
+    /// 全部内容放得下折叠上限(面板三分之一)时不显示展开/收起入口。
+    pub toggle: bool,
+    /// 实际按"展开"渲染(内容放得下折叠上限但标记了展开时按内容自然高度)。
+    pub expanded: bool,
+    /// 只有展开后内容超过整个面板高度时才允许滚动。
+    pub scroll: bool,
+}
 
 fn has_summary(rv: &ReviewView) -> bool {
     rv.summary_text
@@ -87,23 +102,15 @@ fn markdown_height(s: &str, width: f32, size: f32) -> f32 {
     total
 }
 
-/// 总结区高度(逻辑像素)。`caps.summaries` 为假且没有总结时返回 0(整块隐藏)。
-/// 最大约为可用内容高度的三分之一,超出部分在区内滚动。
-pub fn summary_area_height(
+/// 未按折叠上限裁剪前的内容自然高度(含上下内边距、各区块间距与分隔线)。
+fn summary_content_height(
     state: &WorkspaceState,
     caps: ConversationsCapabilities,
     locale: &str,
     content_width: f32,
-    content_height: f32,
     can_restore: bool,
-) -> f32 {
-    let Some(rv) = visible(state, caps, can_restore) else {
-        return 0.0;
-    };
-    if content_width <= 0.0 || content_height <= 0.0 {
-        return 0.0;
-    }
-    let max_h = content_height / 3.0;
+) -> Option<f32> {
+    let rv = visible(state, caps, can_restore)?;
     let width = (content_width - 2.0 * PAD_X).max(40.0);
     let body_size = byteui::theme::font::body() as f32;
     let caption_size = byteui::theme::font::caption_sm() as f32;
@@ -174,7 +181,91 @@ pub fn summary_area_height(
         total += GAP * (sections - 1) as f32;
     }
     total += DIVIDER_H;
-    total.min(max_h).max(0.0)
+    Some(total)
+}
+
+/// 计算总结区布局:
+/// - **折叠(默认)**:高度不超过面板可用高度的三分之一,放不下的内容截断且不出
+///   滚动条;需要时在底部显示"展开"入口。
+/// - **展开**:显示全部内容,最高可占满整个面板高度;入口变为"收起";只有内容
+///   超过整个面板高度时才在正文区滚动。
+/// - 内容本来就在折叠上限内放得下时:不显示展开入口,高度就是内容自然高度。
+pub(crate) fn summary_layout(
+    state: &WorkspaceState,
+    caps: ConversationsCapabilities,
+    locale: &str,
+    content_width: f32,
+    content_height: f32,
+    can_restore: bool,
+) -> SummaryLayout {
+    let hidden = SummaryLayout {
+        height: 0.0,
+        toggle: false,
+        expanded: false,
+        scroll: false,
+    };
+    if state.review.is_none() || content_width <= 0.0 || content_height <= 0.0 {
+        return hidden;
+    }
+    let Some(base) = summary_content_height(state, caps, locale, content_width, can_restore) else {
+        return hidden;
+    };
+    let max_collapsed = content_height / 3.0;
+    if base <= max_collapsed {
+        // 内容本来就放得下:不显示展开入口,也不裁剪。
+        return SummaryLayout {
+            height: base.max(0.0),
+            toggle: false,
+            expanded: false,
+            scroll: false,
+        };
+    }
+    let needed = base + GAP + TOGGLE_H;
+    if state.summary_expanded() {
+        if needed <= content_height {
+            SummaryLayout {
+                height: needed,
+                toggle: true,
+                expanded: true,
+                scroll: false,
+            }
+        } else {
+            SummaryLayout {
+                height: content_height,
+                toggle: true,
+                expanded: true,
+                scroll: true,
+            }
+        }
+    } else {
+        SummaryLayout {
+            height: max_collapsed,
+            toggle: true,
+            expanded: false,
+            scroll: false,
+        }
+    }
+}
+
+/// 总结区高度(逻辑像素)。`caps.summaries` 为假且没有总结时返回 0(整块隐藏)。
+/// 折叠时最大约为可用内容高度的三分之一,展开时最高占满整个面板高度。
+pub fn summary_area_height(
+    state: &WorkspaceState,
+    caps: ConversationsCapabilities,
+    locale: &str,
+    content_width: f32,
+    content_height: f32,
+    can_restore: bool,
+) -> f32 {
+    summary_layout(
+        state,
+        caps,
+        locale,
+        content_width,
+        content_height,
+        can_restore,
+    )
+    .height
 }
 
 struct SummaryMarkdownViewer;
@@ -299,7 +390,8 @@ pub fn summary_area<'a, M: Clone + 'a>(
     let can_restore = app.supports_conversation_restore(rv.agent, cid);
     let rv = visible(state, caps, can_restore)?;
     let (content_w, content_h) = app.conversation_content_size().unwrap_or((0.0, 0.0));
-    let height = summary_area_height(state, caps, app.locale(), content_w, content_h, can_restore);
+    let layout = summary_layout(state, caps, app.locale(), content_w, content_h, can_restore);
+    let height = layout.height;
     if height <= 0.0 {
         return None;
     }
@@ -336,17 +428,27 @@ pub fn summary_area<'a, M: Clone + 'a>(
         inner = inner.push(head);
     }
 
-    // 正文或空态提示。正文放进滚动区,超出总结区最大高度时在区内滚动。
+    // 正文或空态提示。折叠时不滚动(超出部分直接截断);只有展开后内容仍
+    // 超过整个面板高度时才在正文区滚动。
     if has_summary {
         let body = markdown_body(&state.summary_markdown).map(|m| app.wrap(m));
-        let scroll = Scrollable::new(body)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .direction(scrollable::Direction::Vertical(
-                byteui::interaction::scrollbar::scrollbar(),
-            ))
-            .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
-        inner = inner.push(container(scroll).width(Length::Fill).height(Length::Fill));
+        if layout.scroll {
+            let scroll = Scrollable::new(body)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .direction(scrollable::Direction::Vertical(
+                    byteui::interaction::scrollbar::scrollbar(),
+                ))
+                .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
+            inner = inner.push(container(scroll).width(Length::Fill).height(Length::Fill));
+        } else {
+            inner = inner.push(
+                container(body)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .clip(true),
+            );
+        }
     } else {
         inner = inner.push(
             container(
@@ -418,6 +520,29 @@ pub fn summary_area<'a, M: Clone + 'a>(
             container(actions)
                 .width(Length::Fill)
                 .height(Length::Fixed(BUTTON_H))
+                .align_y(iced_widget::core::Alignment::Center),
+        );
+    }
+
+    // 内容超过折叠上限时底部给"展开/收起"入口(内容本来就放得下时不显示)。
+    if layout.toggle {
+        let (key, fallback) = if layout.expanded {
+            ("summary.collapse", "Collapse")
+        } else {
+            ("summary.expand", "Expand")
+        };
+        let toggle = button(
+            text(t(key, fallback, locale))
+                .size(byteui::theme::font::caption())
+                .color(colors.gold),
+        )
+        .on_press(app.wrap(Message::SummaryToggleExpand))
+        .padding([2, 6])
+        .style(byteui::feedback::dialog::action_button_style(colors.gold));
+        inner = inner.push(
+            container(toggle)
+                .width(Length::Fill)
+                .height(Length::Fixed(TOGGLE_H))
                 .align_y(iced_widget::core::Alignment::Center),
         );
     }
@@ -598,6 +723,60 @@ mod tests {
             false,
         );
         assert!(failed > base);
+    }
+
+    #[test]
+    fn collapsed_by_default_and_expand_shows_all_without_scroll_until_panel_height() {
+        let long_text = "很长的总结。\n".repeat(15);
+        let mut s = state(Some(&long_text), "标题");
+        let (w, h) = (800.0, 600.0);
+        let collapsed = summary_layout(&s, ConversationsCapabilities::all(), "zh-CN", w, h, false);
+        assert!(collapsed.toggle, "超过折叠上限要有展开入口");
+        assert!(!collapsed.expanded);
+        assert!(!collapsed.scroll, "折叠时不允许滚动条");
+        assert!(collapsed.height <= h / 3.0 + 0.01);
+
+        s.summary_expanded = true;
+        let expanded = summary_layout(&s, ConversationsCapabilities::all(), "zh-CN", w, h, false);
+        assert!(expanded.toggle, "展开后入口变为收起");
+        assert!(expanded.expanded);
+        assert!(!expanded.scroll);
+        assert!(expanded.height > collapsed.height);
+        assert!(expanded.height <= h + 0.01);
+
+        // 内容超过整个面板高度:展开后封顶到面板高度并允许正文滚动。
+        let huge_text = "很长的总结。\n".repeat(300);
+        let mut huge = state(Some(&huge_text), "标题");
+        huge.summary_expanded = true;
+        let huge_layout = summary_layout(
+            &huge,
+            ConversationsCapabilities::all(),
+            "zh-CN",
+            w,
+            h,
+            false,
+        );
+        assert!(huge_layout.expanded);
+        assert!(huge_layout.scroll, "超过整个面板高度才允许滚动");
+        assert!((huge_layout.height - h).abs() < 0.01);
+    }
+
+    #[test]
+    fn short_summary_has_no_expand_entry_even_when_marked_expanded() {
+        let mut s = state(Some("一句话总结"), "标题");
+        s.summary_expanded = true;
+        let layout = summary_layout(
+            &s,
+            ConversationsCapabilities::all(),
+            "zh-CN",
+            800.0,
+            600.0,
+            false,
+        );
+        assert!(!layout.toggle, "内容本来就放得下时不显示展开入口");
+        assert!(!layout.expanded);
+        assert!(!layout.scroll);
+        assert!(layout.height > 0.0 && layout.height < 600.0 / 3.0);
     }
 
     #[test]

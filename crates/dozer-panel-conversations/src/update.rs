@@ -60,6 +60,8 @@ pub enum Message {
     TextInputMenuOpen(TextInputTarget),
     /// 原生总结区里 Markdown 链接的点击(不打开外部链接,仅消费消息)。
     SummaryLinkIgnored,
+    /// 折叠/展开总结区。
+    SummaryToggleExpand,
 }
 
 pub fn update(
@@ -145,10 +147,12 @@ pub fn update(
         Message::SessionOpen(cid, agent) => {
             let Some(row) = ws_state
                 .sessions()
-                .and_then(|rows| rows.iter().find(|row| row.conversation_id == cid))
+                .and_then(|rows| rows.iter().find(|row| row.conversation_id == cid).cloned())
             else {
                 return;
             };
+            // 切换到别的对话时总结区回到默认的折叠状态。
+            ws_state.summary_expanded = false;
             ws_state.review = Some(ReviewView {
                 source: ReviewSource::Conversation(cid.clone()),
                 entries: vec![],
@@ -235,6 +239,9 @@ pub fn update(
                     conversation_id,
                     agent,
                 });
+        }
+        Message::SummaryToggleExpand => {
+            ws_state.summary_expanded = !ws_state.summary_expanded;
         }
         Message::Hover(..) | Message::TextInputMenuOpen(..) | Message::SummaryLinkIgnored => {}
     }

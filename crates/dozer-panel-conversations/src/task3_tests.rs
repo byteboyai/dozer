@@ -112,6 +112,19 @@ fn opening_a_row_loads_turns_and_publishes_a_snapshot_with_summary_fields() {
     assert_eq!(fake.calls(), vec!["get_conversation_turns(a,-1,200)"]);
 }
 #[test]
+fn summary_toggle_expands_and_switching_conversation_resets_to_collapsed() {
+    let fake = FakeConversation::default();
+    let f = Fixture::new(fake, FakeSummary::default());
+    let mut state = state();
+    open(&f, &mut state, "a");
+    assert!(!state.summary_expanded(), "默认折叠");
+    f.send(&mut state, Message::SummaryToggleExpand);
+    assert!(state.summary_expanded());
+    open(&f, &mut state, "b");
+    assert!(!state.summary_expanded(), "切换到别的对话回到折叠");
+}
+
+#[test]
 fn restore_conversation_requests_the_host_to_open_the_agent_tab() {
     let f = Fixture::new(FakeConversation::default(), FakeSummary::default());
     let mut state = state();

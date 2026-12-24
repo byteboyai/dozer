@@ -25,6 +25,8 @@ pub struct WorkspaceState {
     pub(crate) summary_errors: HashMap<String, dozer_model::LocalizedText>,
     /// 当前会话总结解析后的原生 Markdown 块(总结区由 iced 原生渲染)。
     pub(crate) summary_markdown: Vec<iced_widget::markdown::Item>,
+    /// 总结区当前是否展开(默认折叠;切换对话会重置为折叠)。
+    pub(crate) summary_expanded: bool,
     /// 待发提示;`App::drain_outboxes` 排空成 Toast。
     pub(crate) outbox: dozer_panel_host::NoticeOutbox,
 }
@@ -36,6 +38,10 @@ impl WorkspaceState {
 
     pub fn summary_generating(&self, conversation_id: &str) -> bool {
         self.summary_generating.contains(conversation_id)
+    }
+
+    pub fn summary_expanded(&self) -> bool {
+        self.summary_expanded
     }
 
     pub fn summary_error(&self, conversation_id: &str) -> Option<&dozer_model::LocalizedText> {
