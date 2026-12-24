@@ -65,6 +65,7 @@ import { setLocale, t } from './i18n';
 import { reloadDecision, normalizeLineEndings } from './reload';
 import { Baseline } from './baseline';
 import { firstVisibleLine, visibleLines } from './view_state';
+import { needsSoftWrap } from './wrap';
 import './editor.css';
 
 interface Binding {
@@ -127,7 +128,8 @@ function updateTruncationBanner(truncated: boolean): void {
         'editor.long_line_truncated',
         'This line is too long; only the beginning is shown',
       );
-      editorRoot.appendChild(truncationBanner);
+      // 放在编辑器前面(普通文档流):提示条占的高度把正文自然下推,不再盖住正文。
+      editorRoot.insertBefore(truncationBanner, editorRoot.firstChild);
     }
   } else if (truncationBanner) {
     truncationBanner.remove();
@@ -147,7 +149,7 @@ function updateDegradedBanner(degraded: boolean): void {
         'editor.degraded_notice',
         'Opened read-only in windowed mode because the file is too large or has extremely long lines; saving is disabled',
       );
-      editorRoot.appendChild(degradedBanner);
+      editorRoot.insertBefore(degradedBanner, editorRoot.firstChild);
     }
   } else if (degradedBanner) {
     degradedBanner.remove();
@@ -443,8 +445,9 @@ function maybeRequestWindow(): void {
   }
 }
 
-function buildExtensions(): Extension[] {
+function buildExtensions(options: { softWrap?: boolean } = {}): Extension[] {
   return [
+    ...(options.softWrap ? [EditorView.lineWrapping] : []),
     lineNumberCompartment.of(windowed ? lineNumbers({ formatNumber: globalLineFormatter }) : lineNumbers()),
     highlightActiveLineGutter(),
     highlightSpecialChars(),
@@ -652,7 +655,7 @@ function applyCommand(raw: string): void {
         EditorState.create({
           doc: cmd.text,
           extensions: [
-            ...buildExtensions(),
+            ...buildExtensions({ softWrap: needsSoftWrap(cmd.text) }),
             languageCompartment.of(languageFor(cmd.language) ?? []),
             readOnlyCompartment.of(readOnlyExtensions(cmd.read_only)),
           ],
@@ -679,8 +682,13 @@ function applyCommand(raw: string): void {
       windowBase = cmd.start_line;
       windowTotal = cmd.total_lines;
       applyingWindow = true;
+      // 只对含超长行的文件开启 soft wrap(只改显示,不向正文插换行符);
+      // 普通代码文件维持不换行。
       view.setState(
-        EditorState.create({ doc: cmd.text, extensions: buildExtensions() }),
+        EditorState.create({
+          doc: cmd.text,
+          extensions: buildExtensions({ softWrap: needsSoftWrap(cmd.text) }),
+        }),
       );
       windowHeldEnd = windowBase + view.state.doc.lines - 1;
       applyingWindow = false;
@@ -788,10 +796,10 @@ function applyCommand(raw: string): void {
  *  ⌘Z 在没有任何用户编辑前无事可撤。 */
 function loadDocumentText(text: string): void {
   const extensions = windowed
-    ? buildExtensions()
+    ? buildExtensions({ softWrap: needsSoftWrap(text) })
     : diffMode
       ? buildDiffExtensions('', languageToken, initialReadOnly)
-      : buildExtensions();
+      : buildExtensions({ softWrap: needsSoftWrap(text) });
   view.setState(EditorState.create({ doc: text, extensions }));
   // 正文刚与磁盘对齐:更新基准、清 dirty 并让下次失焦不再补写"未修改"快照。
   baseline.reset(view.state.doc.toString());
@@ -963,7 +971,7 @@ async function boot(): Promise<void> {
           'editor.utf16_readonly',
           'This file is UTF-16; it has been transcoded to read-only text and saving is disabled to preserve the original encoding',
         );
-    editorRoot.appendChild(banner);
+    editorRoot.insertBefore(banner, editorRoot.firstChild);
   }
 
   if (windowed) {

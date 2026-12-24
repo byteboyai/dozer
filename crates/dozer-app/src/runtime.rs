@@ -339,6 +339,15 @@ pub(crate) struct AppliedState {
 /// - Todo 页面自带上报器(认 move / grab / resize),再追加通用脚本会互相
 ///   覆盖,光标闪烁。
 /// - Todo 与 Git 提交详情的光标全由自己的 CSS 决定,不能带"全页 I 形"样式。
+/// 池里的 webview 能否只换地址继续用。IPC 处理器与注入脚本按创建时的 host 类型
+/// 固定下来,类型变了(如 JSON 树视图换成代码编辑器、表格换成原文)必须重建,
+/// 否则新页面的消息会按旧类型解析而被丢掉。
+fn can_reuse_webview(loaded_url: &str, new_url: &str, expects_editor: bool) -> bool {
+    use dozer_panel_preview::host_ipc::WebviewKind;
+    expects_editor == crate::preview::is_host_url(loaded_url)
+        && WebviewKind::of_url(loaded_url) == WebviewKind::of_url(new_url)
+}
+
 fn with_cursor_handling(id: usize, mut script: String) -> String {
     let own_css =
         id == crate::app::TODO_CONTENT_ID_OFFSET || id == crate::app::GIT_COMMIT_CONTENT_ID_OFFSET;
@@ -518,17 +527,16 @@ pub(crate) fn sync_webview_pool(
     );
     drop(manager);
     let specs = approved;
-    let desired_hosts: std::collections::HashMap<usize, bool> = specs
+    let desired_hosts: std::collections::HashMap<usize, (bool, &str)> = specs
         .iter()
-        .map(|(spec, _)| (spec.id, spec.editor_binding.is_some()))
+        .map(|(spec, _)| (spec.id, (spec.editor_binding.is_some(), spec.url.as_str())))
         .collect();
-    // IPC handler 捕获了创建时的 editor binding，因此同一个池 key 从
-    // flyfish 切成 editor（或反向）时必须重建，不能只 load_url。
+    // 不在期望清单里的,以及换了 host 类型的(见 `can_reuse_webview`),都要丢掉。
     let removed_for_kind: Vec<usize> = pool
         .iter()
         .filter(|(id, entry)| {
-            !desired_hosts.get(id).is_some_and(|expects_editor| {
-                *expects_editor == crate::preview::is_host_url(&entry.loaded_url)
+            !desired_hosts.get(id).is_some_and(|(expects_editor, url)| {
+                can_reuse_webview(&entry.loaded_url, url, *expects_editor)
             })
         })
         .map(|(id, _)| *id)
@@ -815,6 +823,33 @@ pub(crate) fn sync_webview_pool(
 
 #[cfg(test)]
 mod tests {
+    /// 空 `.json` 先按树视图建 webview,读盘后换成代码编辑器;IPC 处理器按旧类型
+    /// 解析,保存请求会被整条丢掉。类型变了必须重建。
+    #[test]
+    fn a_pooled_webview_is_rebuilt_when_the_host_kind_changes() {
+        let json = "dozer://json-editor/index.html?tab=1";
+        let editor = "dozer://editor/index.html?tab=1";
+        let grid = "dozer://tabular/index.html?tab=1";
+        let flyfish = "dozer://flyfish/index.html?tab=1";
+        for (from, to) in [
+            (json, editor),
+            (editor, json),
+            (grid, editor),
+            (editor, grid),
+        ] {
+            assert!(!super::can_reuse_webview(from, to, true), "{from} -> {to}");
+        }
+        assert!(!super::can_reuse_webview(flyfish, editor, true));
+        assert!(!super::can_reuse_webview(editor, flyfish, false));
+        // 同一类型只是换了地址:照旧只导航。
+        assert!(super::can_reuse_webview(
+            editor,
+            "dozer://editor/index.html?tab=1&r=2",
+            true
+        ));
+        assert!(super::can_reuse_webview(flyfish, flyfish, false));
+    }
+
     #[test]
     fn cursor_is_reported_by_every_trusted_page_without_its_own_reporter() {
         let report = dozer_panel_preview::host_script::cursor_report_script();

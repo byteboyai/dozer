@@ -24,8 +24,18 @@ html[data-theme='light'] body {
   height: 100%;
 }
 
+/* 提示条放在普通文档流里(编辑器前面)、编辑器占满剩余高度:
+   提示条出现时正文整体下移让出它的高度,不再被绝对定位的条盖住。 */
 #editor {
   position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+#editor > .cm-editor {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
 }
 
 /* 窗口化文件的 CodeMirror 原生滚动条只代表当前窗口；这个独立 range
@@ -75,13 +85,11 @@ html[data-theme='light'] body {
 
 
 
-/* 超长单行被字节上限截断时的顶部提示条。 */
+/* 超长单行被字节上限截断时的顶部提示条(普通文档流,占高度把正文下推)。 */
 .windowed-truncation-banner {
-  position: absolute;
+  position: relative;
   z-index: 6;
-  top: 0;
-  left: 0;
-  right: 0;
+  flex: none;
   padding: 3px 10px;
   font: 11px/1.6 -apple-system, BlinkMacSystemFont, sans-serif;
   color: #0a0e16;
