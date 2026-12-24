@@ -86,6 +86,16 @@ pub fn todo_display_state(item: &TodoInfo, target_alive: bool) -> TodoState {
     }
 }
 
+/// 状态选择（任务详情下拉、左栏状态筛选、卡片状态菜单）里「受阻」按
+/// 「进行中」归并：这些入口不再单独提供「受阻」选项，但受阻任务仍能被
+/// 「进行中」筛出来/选中。任务的真实 `TodoState` 不变（看板仍靠它画红标）。
+pub fn status_choice_state(state: TodoState) -> TodoState {
+    match state {
+        TodoState::Blocked => TodoState::InProgress,
+        other => other,
+    }
+}
+
 /// 正在"谈/进行"（等于总能在"活动段"里被拖拽重排的子集）：`!done && !paused`。
 /// 搁置（`paused`）是中间第三个不可拖放的段，完成是沉底段——都不可拖。
 pub fn is_active_todo(item: &TodoInfo) -> bool {
@@ -380,8 +390,10 @@ impl WorkspaceState {
         }
     }
 
-    /// 点一项:没选中则加入,已选中则移除。
+    /// 点一项:没选中则加入,已选中则移除。状态筛选不单独提供「受阻」,
+    /// 统一归并到「进行中」。
     pub fn toggle_status_filter(&mut self, state: TodoState) {
+        let state = status_choice_state(state);
         if !self.status_selected.remove(&state) {
             self.status_selected.insert(state);
         }

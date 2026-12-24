@@ -23,3 +23,17 @@ const STATUS_FALLBACK: Record<TodoState, string> = {
 export function statusLabel(s: TodoState): string {
   return t(STATUS_META[s].labelKey, STATUS_FALLBACK[s]);
 }
+
+/** 状态菜单与列表卡片状态下拉里「受阻」归入「进行中」(与 Rust `status_choice_state` 对齐)。 */
+export function statusChoiceState(s: TodoState): TodoState {
+  return s === 'blocked' ? 'in_progress' : s;
+}
+
+/** 状态菜单可选的状态(不含「受阻」;受阻归进行中)。 */
+export const STATUS_CHOICES: readonly TodoState[] = [
+  'pending',
+  'suspended',
+  'in_progress',
+  'review',
+  'done',
+];

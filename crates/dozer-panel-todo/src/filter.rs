@@ -172,16 +172,25 @@ pub fn filter_todos_by_source(
 
 /// 按状态多选集合筛选,返回符合条件的任务 id 集合(与 `states` 等长、按下标
 /// 对齐 `todos`)。空集表示不过滤(全部状态);同组多选取并集。
+/// 状态选择里「受阻」按「进行中」归并(见 `status_choice_state`):筛选
+/// 「进行中」时同时包含受阻任务,旧的「受阻」选中项也按「进行中」生效。
 pub fn filter_todos_by_status(
     todos: &[TodoInfo],
     states: &[TodoState],
     selected: &std::collections::BTreeSet<TodoState>,
 ) -> std::collections::HashSet<i64> {
+    let selected: std::collections::BTreeSet<TodoState> = selected
+        .iter()
+        .map(|s| crate::status_choice_state(*s))
+        .collect();
     todos
         .iter()
         .enumerate()
         .filter(|(i, _)| {
-            selected.is_empty() || states.get(*i).is_some_and(|s| selected.contains(s))
+            selected.is_empty()
+                || states
+                    .get(*i)
+                    .is_some_and(|s| selected.contains(&crate::status_choice_state(*s)))
         })
         .map(|(_, t)| t.id)
         .collect()

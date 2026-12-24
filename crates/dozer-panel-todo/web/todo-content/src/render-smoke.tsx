@@ -142,6 +142,26 @@ test('board highlights the hovered column while dragging', () => {
   assert.match(out, /is-over/);
 });
 
+test('list cards treat blocked as in-progress; the status menu has no blocked option', () => {
+  setLocale('en');
+  const fixture: ViewPayload = {
+    ...threeSegmentsFixture,
+    items: [
+      ...threeSegmentsFixture.items,
+      {
+        ...threeSegmentsFixture.items[0]!,
+        id: 51,
+        state: 'blocked',
+        text: '卡住了',
+      },
+    ],
+  };
+  const out = html(fixture);
+  assert.match(out, /卡住了/);
+  assert.doesNotMatch(out, />Blocked</);
+  assert.match(out, />In progress</);
+});
+
 test('blocked cards on the board show the red left border and the blocked label', () => {
   setLocale('en');
   const out = html({

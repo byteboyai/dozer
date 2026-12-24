@@ -187,12 +187,16 @@ fn filter_key(todo: &WorkspaceState) -> String {
     }
     if !todo.status_selected.is_empty() {
         key.push_str("|status:");
+        let buckets: std::collections::BTreeSet<TodoState> = todo
+            .status_selected
+            .iter()
+            .map(|s| crate::status_choice_state(*s))
+            .collect();
         key.push_str(
-            &todo
-                .status_selected
-                .iter()
+            &buckets
+                .into_iter()
                 .map(|s| {
-                    let key: StateKey = (*s).into();
+                    let key: StateKey = s.into();
                     serde_json::to_value(key)
                         .ok()
                         .and_then(|v| v.as_str().map(str::to_string))
@@ -763,7 +767,8 @@ mod tests {
         ws.status_selected.insert(TodoState::Blocked);
         assert_eq!(
             key(&ws),
-            "node:7+node:42|source:claude+?|status:pending+blocked"
+            "node:7+node:42|source:claude+?|status:pending+in_progress",
+            "「受阻」按「进行中」归并"
         );
     }
 

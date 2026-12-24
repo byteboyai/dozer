@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import type { TodoCard as Card } from '../types.ts';
-import { statusLabel } from '../statusMeta.ts';
+import { statusChoiceState, statusLabel } from '../statusMeta.ts';
 import { formatNumber } from '../segments.ts';
 import { isCancel, isInlineCommit } from '../compose.ts';
 import { MAX_TEXT_CHARS } from '../limits.ts';
@@ -106,7 +106,7 @@ export function TodoCard(p: CardProps) {
             class="status-btn"
             onClick={(e) => p.onOpenStatus(rectOf(e))}
           >
-            <span>{statusLabel(item.state)}</span>
+            <span>{statusLabel(statusChoiceState(item.state))}</span>
             <ChevronDown />
           </button>
         )}

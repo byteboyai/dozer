@@ -395,10 +395,22 @@ mod tests {
             filter_todos_by_status(&todos, &states, &std::collections::BTreeSet::new()),
             std::collections::HashSet::from([1, 2, 3])
         );
-        let selected = std::collections::BTreeSet::from([TodoState::Pending, TodoState::Blocked]);
+        let selected = std::collections::BTreeSet::from([TodoState::Pending]);
         assert_eq!(
             filter_todos_by_status(&todos, &states, &selected),
-            std::collections::HashSet::from([1, 3])
+            std::collections::HashSet::from([1])
+        );
+        // 没有「受阻」选项:选「进行中」时同时包含受阻任务。
+        let selected = std::collections::BTreeSet::from([TodoState::InProgress]);
+        assert_eq!(
+            filter_todos_by_status(&todos, &states, &selected),
+            std::collections::HashSet::from([2, 3])
+        );
+        // 旧的「受阻」选中项按「进行中」生效。
+        let selected = std::collections::BTreeSet::from([TodoState::Blocked]);
+        assert_eq!(
+            filter_todos_by_status(&todos, &states, &selected),
+            std::collections::HashSet::from([2, 3])
         );
     }
 
@@ -421,6 +433,8 @@ mod tests {
         ws.toggle_status_filter(TodoState::Pending);
         ws.toggle_status_filter(TodoState::Blocked);
         assert_eq!(ws.status_selected().len(), 2);
+        assert!(ws.status_selected().contains(&TodoState::InProgress));
+        assert!(!ws.status_selected().contains(&TodoState::Blocked));
         ws.toggle_status_filter(TodoState::Pending);
         assert!(!ws.status_selected().contains(&TodoState::Pending));
     }

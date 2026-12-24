@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { CategoryRow, SetStatusTarget } from '../types.ts';
-import { STATUS_META, statusLabel } from '../statusMeta.ts';
+import { STATUS_CHOICES, STATUS_META, statusLabel } from '../statusMeta.ts';
 import { t } from '../i18n.ts';
 import { placePopover, type Rect } from '../popover.ts';
 import {
@@ -82,7 +82,7 @@ function renderBody(p: Props) {
   const s = p.state;
   switch (s.kind) {
     case 'status':
-      return (['pending', 'suspended', 'in_progress', 'blocked', 'review', 'done'] as const).map((st) => (
+      return STATUS_CHOICES.map((st) => (
         <button
           type="button"
           class="menu-item"

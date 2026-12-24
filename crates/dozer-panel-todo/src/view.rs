@@ -397,7 +397,6 @@ pub fn status_nav<'a>(
         (TodoState::Pending, "status.pending", "To do"),
         (TodoState::Suspended, "status.suspended", "Suggested"),
         (TodoState::InProgress, "status.in_progress", "In progress"),
-        (TodoState::Blocked, "status.blocked", "Blocked"),
         (TodoState::Review, "status.review", "In review"),
         (TodoState::Done, "status.done", "Done"),
     ] {
@@ -782,7 +781,7 @@ pub fn todo_detail_card<'a>(
     // 版式与任务卡一致:上方 id + 计划日期(+ 关闭),中间正文,最下面一行固定:
     // 左边“创建者 @ 创建时间”,右边分类、状态、发送给 Agent。
     // 状态与分类在这里只是展示,要改回卡片上改。
-    let state_key = match state {
+    let state_key = match crate::status_choice_state(state) {
         TodoState::Pending => ("status.pending", "Pending"),
         TodoState::InProgress => ("status.in_progress", "In progress"),
         TodoState::Suspended => ("status.suspended", "Suggested"),

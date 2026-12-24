@@ -74,7 +74,8 @@ impl App {
                     .chain(ws.ssh_tabs.iter())
                     .any(|t| t.alive && t.info.id == sid)
             });
-            let current = todo::todo_display_state(item, alive);
+            // 状态选择里不提供「受阻」;受阻任务按下拉里的「进行中」算。
+            let current = todo::status_choice_state(todo::todo_display_state(item, alive));
             [
                 (todo::TodoState::Pending, "status.pending", "To do"),
                 (todo::TodoState::Suspended, "status.suspended", "Suggested"),
@@ -83,7 +84,6 @@ impl App {
                     "status.in_progress",
                     "In progress",
                 ),
-                (todo::TodoState::Blocked, "status.blocked", "Blocked"),
                 (todo::TodoState::Review, "status.review", "In review"),
                 (todo::TodoState::Done, "status.done", "Done"),
             ]
