@@ -285,6 +285,10 @@ impl App {
                 shown = true;
                 return;
             }
+            if ws.agent.restore_pending(&conversation_id) {
+                shown = true;
+                return;
+            }
             let launch = PickerLaunch::Resume {
                 agent,
                 conversation_id: conversation_id.clone(),

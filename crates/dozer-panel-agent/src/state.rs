@@ -99,6 +99,17 @@ impl AgentPanelState {
         self.restored_conversations.insert(tab_id, conversation_id);
     }
 
+    /// 这条会话的恢复页签还在建(会话未 attach,页签列表里还没有它)。
+    pub fn restore_pending(&self, conversation_id: &str) -> bool {
+        self.restored_conversations.iter().any(|(tab_id, cid)| {
+            cid == conversation_id
+                && self
+                    .pending
+                    .get(tab_id)
+                    .is_some_and(|task| !task.is_finished())
+        })
+    }
+
     /// 该会话是否已在某个存活页签里运行;有则返回页签下标供直接切换。
     /// 除了本面板恢复过的页签,也认 hook 上报的转写路径(手工在终端里
     /// `resume` 同一会话时,文件名 stem 就是 conversation_id)。
