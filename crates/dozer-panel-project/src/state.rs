@@ -45,6 +45,8 @@ pub struct BackfillProgress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackfillStepState {
     Pending,
+    /// 开始修复后正在统计待补总结的会话数(`preview_summary_batch` 在途)。
+    Counting,
     Running(BackfillProgress),
     Done(BackfillProgress),
     /// 已有补总结批次在后台运行时开始修复:其他步骤照常执行,本次不再新建批次。
@@ -52,29 +54,19 @@ pub enum BackfillStepState {
     Failed(LocalizedText),
 }
 
-/// 打开"修复项目"弹窗时只读拉取的补总结预览状态。
-#[derive(Debug, Clone, PartialEq)]
-pub enum ScaffoldPreviewState {
-    Loading,
-    Loaded(dozer_model::SummaryBatchPreview),
-    Failed(LocalizedText),
-}
-
 /// 一次"修复项目"弹窗跑的完整状态:4 个同步步骤 + 转录历史补录 + 补总结
 /// 聚合进度。`steps` 里固定 5 项,顺序 = `scaffold::scaffold_steps()`
 /// 的 4 项 + 追加的"agent 历史"转录补录(与既有 `spawn_scaffold_run` 的
-/// 拼接顺序一致)。打开弹窗只创建状态并做只读预览;用户点"开始修复"后才
-/// `started = true` 并真正执行写操作。
+/// 拼接顺序一致)。打开弹窗只创建状态并列出步骤,不做任何统计/写操作;
+/// 用户点"开始修复"后才 `started = true` 并真正执行。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScaffoldRunState {
     pub steps: Vec<(&'static str, ScaffoldStepState)>,
     pub backfill: BackfillStepState,
     /// 用户点过"开始修复"。
     pub started: bool,
-    /// 开始修复时跳过补总结(已有进行中的补总结批次)。
+    /// 已有进行中的补总结批次,本次跳过补总结(由后台批次跟踪/取消)。
     pub skip_summary: bool,
-    /// 提交前显示的补总结预览。
-    pub preview: ScaffoldPreviewState,
     /// 当前跟踪/提交的补总结批次 id。
     pub batch_id: Option<i64>,
     /// 取消请求在途。
@@ -97,7 +89,6 @@ impl ScaffoldRunState {
             backfill: BackfillStepState::Pending,
             started: false,
             skip_summary: false,
-            preview: ScaffoldPreviewState::Loading,
             batch_id: None,
             cancel_pending: false,
         }
@@ -118,14 +109,16 @@ impl ScaffoldRunState {
     /// 补总结批次是否仍在后台排队/运行(弹窗关着时面板上显示进度条)。
     pub fn background_running(&self) -> bool {
         self.started
-            && (matches!(self.backfill, BackfillStepState::Running(_))
-                || self.batch_id.is_some()
-                    && !matches!(
-                        self.backfill,
-                        BackfillStepState::Done(_)
-                            | BackfillStepState::Skipped
-                            | BackfillStepState::Failed(_)
-                    ))
+            && (matches!(
+                self.backfill,
+                BackfillStepState::Counting | BackfillStepState::Running(_)
+            ) || self.batch_id.is_some()
+                && !matches!(
+                    self.backfill,
+                    BackfillStepState::Done(_)
+                        | BackfillStepState::Skipped
+                        | BackfillStepState::Failed(_)
+                ))
     }
 }
 
@@ -917,11 +910,9 @@ pub enum Message {
     TranscriptBackfillStarted(i64),
     /// 同上,携带终态。
     TranscriptBackfillFinished(i64, scaffold::ScaffoldStepResult),
-    /// 打开弹窗时只读预览补总结批次的异步结果。
-    ScaffoldPreviewed(i64, Result<dozer_model::SummaryBatchPreview, String>),
-    /// 预览失败后的重试。
-    ScaffoldPreviewRetry,
-    /// 用户点"开始修复"(弹窗已展示步骤与将生成条数)。
+    /// 补总结统计失败后只重试"补总结"这一步(不重跑其它步骤)。
+    ScaffoldSummaryRetry,
+    /// 用户点"开始修复"(弹窗只列步骤,不提前统计)。
     ScaffoldStart,
     /// 补总结批次已提交/已认领。
     SummaryBatchStarted(i64, i64, u32),

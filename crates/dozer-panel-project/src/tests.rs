@@ -605,34 +605,23 @@ fn repair_project_sets_pending_scaffold_run() {
 }
 
 #[test]
-fn opening_repair_popup_only_previews_and_writes_nothing() {
-    use dozer_model::SummaryBatchPreview;
+fn opening_repair_popup_lists_steps_without_counting_or_writing() {
     let rt = runtime();
-    let fake = FakeProject::default().with_preview(Ok(SummaryBatchPreview {
-        total: 10,
-        to_generate: 4,
-        skipped: 6,
-        active_batch: None,
-    }));
+    let fake = FakeProject::default();
     let services = fake.clone().into_services();
     let dir = tempfile::tempdir().unwrap();
     let mut ws = new_ws();
     let rx = run(&mut ws, Message::RepairProject, 1, &services, &rt);
-    let reply = rx.recv_timeout(TIMEOUT).unwrap();
-    run(&mut ws, reply, 1, &services, &rt);
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(20))
+            .is_err(),
+        "打开弹窗不应起任何统计/写操作"
+    );
     let run = ws.scaffold_run.as_ref().unwrap();
     assert!(!run.started);
     assert!(ws.scaffold_popup_open);
-    assert_eq!(
-        run.preview,
-        ScaffoldPreviewState::Loaded(SummaryBatchPreview {
-            total: 10,
-            to_generate: 4,
-            skipped: 6,
-            active_batch: None,
-        })
-    );
-    assert_eq!(fake.calls(), ["preview_summary_batch(/tmp/demo)"]);
+    assert_eq!(run.backfill, BackfillStepState::Pending);
+    assert!(fake.calls().is_empty(), "{:?}", fake.calls());
     assert!(!dir.path().join("README.md").exists());
 }
 
@@ -694,14 +683,7 @@ fn starting_repair_runs_once_and_ignores_duplicate_start() {
         .with_batches(vec![Ok(Some(batch(1, 0, 0, 1, 0, 0)))]);
     let services = fake.clone().into_services();
     let mut ws = new_ws();
-    let mut run_state = ScaffoldRunState::pending(true);
-    run_state.preview = ScaffoldPreviewState::Loaded(SummaryBatchPreview {
-        total: 1,
-        to_generate: 1,
-        skipped: 0,
-        active_batch: None,
-    });
-    ws.scaffold_run = Some(run_state);
+    ws.scaffold_run = Some(ScaffoldRunState::pending(true));
     ws.scaffold_popup_open = true;
     let rx = run(&mut ws, Message::ScaffoldStart, 1, &services, &rt);
     // 第二次开始被 `started` 拦下,不产生任何任务/回包。
@@ -712,6 +694,11 @@ fn starting_repair_runs_once_and_ignores_duplicate_start() {
             .is_err()
     );
     assert!(ws.scaffold_run.as_ref().unwrap().started);
+    assert_eq!(
+        ws.scaffold_run.as_ref().unwrap().backfill,
+        BackfillStepState::Counting,
+        "开始后补总结先显示正在统计"
+    );
     let mut finished = false;
     while !finished {
         let msg = rx.recv_timeout(TIMEOUT).expect("修复流程应在超时内结束");
@@ -735,37 +722,22 @@ fn starting_repair_runs_once_and_ignores_duplicate_start() {
 }
 
 #[test]
-fn active_batch_in_preview_blocks_start_and_cancel_targets_it() {
-    use dozer_model::SummaryBatchPreview;
+fn known_background_batch_is_visible_and_cancel_targets_it_before_start() {
     let rt = runtime();
-    let active = batch(5, 3, 1, 1, 0, 0);
-    let fake = FakeProject::default()
-        .with_preview(Ok(SummaryBatchPreview {
-            total: 5,
-            to_generate: 2,
-            skipped: 3,
-            active_batch: Some(active.clone()),
-        }))
-        .with_cancel(Ok(()));
+    let fake = FakeProject::default().with_cancel(Ok(()));
     let services = fake.clone().into_services();
     let mut ws = new_ws();
     ws.scaffold_run = Some(ScaffoldRunState::pending(true));
     ws.scaffold_popup_open = true;
-    run(
-        &mut ws,
-        Message::ScaffoldPreviewed(
-            1,
-            Ok(SummaryBatchPreview {
-                total: 5,
-                to_generate: 2,
-                skipped: 3,
-                active_batch: Some(active),
-            }),
-        ),
-        1,
-        &services,
-        &rt,
-    );
+    ws.background_batch = Some(BackgroundSummaryBatch {
+        batch_id: 7,
+        backfill: BackfillStepState::Running(BackfillProgress {
+            completed: 1,
+            total: 5,
+            ..Default::default()
+        }),
+        cancel_pending: false,
+    });
     let rx = run(&mut ws, Message::SummaryBackfillCancel, 1, &services, &rt);
     let reply = recv_n(&rx, 1).remove(0);
     run(&mut ws, reply, 1, &services, &rt);
@@ -789,19 +761,15 @@ fn active_batch_allows_start_but_skips_summarizing() {
     }));
     let services = fake.clone().into_services();
     let mut ws = new_ws();
-    let mut run_state = ScaffoldRunState::pending(true);
-    run_state.preview = ScaffoldPreviewState::Loaded(SummaryBatchPreview {
-        total: 5,
-        to_generate: 2,
-        skipped: 3,
-        active_batch: Some(batch(5, 3, 1, 1, 0, 0)),
-    });
-    ws.scaffold_run = Some(run_state);
+    ws.scaffold_run = Some(ScaffoldRunState::pending(true));
     ws.scaffold_popup_open = true;
 
     let rx = run(&mut ws, Message::ScaffoldStart, 1, &services, &rt);
     assert!(ws.scaffold_run.as_ref().unwrap().started);
-    assert!(ws.scaffold_run.as_ref().unwrap().skip_summary);
+    assert_eq!(
+        ws.scaffold_run.as_ref().unwrap().backfill,
+        BackfillStepState::Counting
+    );
     let mut skipped = false;
     while !skipped {
         let msg = rx.recv_timeout(TIMEOUT).expect("修复流程应在超时内结束");
@@ -810,6 +778,12 @@ fn active_batch_allows_start_but_skips_summarizing() {
         }
         run(&mut ws, msg, 1, &services, &rt);
     }
+    // Skipped 之后还有 BackgroundBatchFound 认领批次;收完直到认领落地。
+    while ws.background_batch.is_none() {
+        let msg = rx.recv_timeout(TIMEOUT).expect("应认领进行中的批次");
+        run(&mut ws, msg, 1, &services, &rt);
+    }
+    assert!(ws.scaffold_run.as_ref().unwrap().skip_summary);
     assert_eq!(
         ws.scaffold_run.as_ref().unwrap().backfill,
         BackfillStepState::Skipped
@@ -824,6 +798,97 @@ fn active_batch_allows_start_but_skips_summarizing() {
         ws.background_batch.as_ref().map(|bg| bg.batch_id),
         Some(7),
         "跳过补总结时认领进行中的批次,进度与取消才看得到"
+    );
+}
+
+#[test]
+fn summary_count_failure_only_fails_summary_step_and_retry_continues() {
+    let rt = runtime();
+    let failing = FakeProject::default().with_preview(Err(ServiceError::new(
+        ServiceErrorKind::Unavailable,
+        "统计失败",
+    )));
+    let services = failing.clone().into_services();
+    let mut ws = new_ws();
+    ws.scaffold_run = Some(ScaffoldRunState::pending(true));
+    ws.scaffold_popup_open = true;
+    let rx = run(&mut ws, Message::ScaffoldStart, 1, &services, &rt);
+    let mut failed = false;
+    while !failed {
+        let msg = rx
+            .recv_timeout(TIMEOUT)
+            .expect("统计失败应发出 SummaryBackfillFailed");
+        if matches!(msg, Message::SummaryBackfillFailed(1, _)) {
+            failed = true;
+        }
+        run(&mut ws, msg, 1, &services, &rt);
+    }
+    let state_run = ws.scaffold_run.as_ref().unwrap();
+    assert!(matches!(state_run.backfill, BackfillStepState::Failed(_)));
+    assert!(
+        state_run
+            .steps
+            .iter()
+            .all(|(_, s)| matches!(s, ScaffoldStepState::Done(_))),
+        "统计失败不影响其它步骤"
+    );
+    assert!(
+        failing
+            .calls()
+            .iter()
+            .any(|c| c == "preview_summary_batch(/tmp/demo)"),
+        "开始后先统计: {:?}",
+        failing.calls()
+    );
+    assert!(
+        failing
+            .calls()
+            .iter()
+            .all(|c| !c.starts_with("submit_summary_batch(")),
+        "统计失败不应提交批次: {:?}",
+        failing.calls()
+    );
+
+    // 重试只重跑补总结这一步:重新统计并直接提交批次。
+    let retrying = FakeProject::default()
+        .with_submit(Ok((7, 2)))
+        .with_batches(vec![Ok(Some(batch(2, 0, 0, 2, 0, 0)))]);
+    let retry_services = retrying.clone().into_services();
+    let rx = run(
+        &mut ws,
+        Message::ScaffoldSummaryRetry,
+        1,
+        &retry_services,
+        &rt,
+    );
+    assert_eq!(
+        ws.scaffold_run.as_ref().unwrap().backfill,
+        BackfillStepState::Counting
+    );
+    let mut done = false;
+    while !done {
+        let msg = rx.recv_timeout(TIMEOUT).expect("重试应完成补总结");
+        done = matches!(&msg, Message::SummaryBackfillProgress(_, c, t, ..) if c >= t);
+        run(&mut ws, msg, 1, &retry_services, &rt);
+    }
+    let state_run = ws.scaffold_run.as_ref().unwrap();
+    assert!(matches!(state_run.backfill, BackfillStepState::Done(_)));
+    assert_eq!(state_run.batch_id, Some(7));
+    assert!(
+        retrying
+            .calls()
+            .iter()
+            .any(|c| c == "preview_summary_batch(/tmp/demo)"),
+        "{:?}",
+        retrying.calls()
+    );
+    assert!(
+        retrying
+            .calls()
+            .iter()
+            .any(|c| c == "submit_summary_batch(/tmp/demo)"),
+        "{:?}",
+        retrying.calls()
     );
 }
 

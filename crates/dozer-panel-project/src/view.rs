@@ -456,6 +456,11 @@ fn background_repair_row<'a>(
             colors.gold,
             t("scaffold.background_running", "Repairing project…", locale),
         ),
+        BackfillStepState::Counting => (
+            "…",
+            colors.gold,
+            t("scaffold.preview.loading", "Counting summaries…", locale),
+        ),
         BackfillStepState::Running(p) => (
             "…",
             colors.gold,
@@ -683,6 +688,11 @@ fn scaffold_backfill_row<'a>(
             byteui::theme::color::current().dim,
             String::new(),
         ),
+        BackfillStepState::Counting => (
+            "…".to_string(),
+            byteui::theme::color::current().gold,
+            t("scaffold.preview.loading", "Counting summaries…", locale),
+        ),
         BackfillStepState::Running(p) => (
             "…".to_string(),
             byteui::theme::color::current().gold,
@@ -770,75 +780,6 @@ pub struct CardOptions<'a> {
     pub product: &'a str,
 }
 
-fn scaffold_preview_note<'a>(
-    preview: &'a ScaffoldPreviewState,
-    locale: &'a str,
-) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let colors = byteui::theme::color::current();
-    match preview {
-        ScaffoldPreviewState::Loading => {
-            text(t("scaffold.preview.loading", "Counting summaries…", locale))
-                .size(byteui::theme::font::caption())
-                .color(colors.dim)
-                .into()
-        }
-        ScaffoldPreviewState::Failed(error) => {
-            text(format!("! {}", crate::i18n::t_from(error, locale)))
-                .size(byteui::theme::font::caption())
-                .color(colors.red)
-                .into()
-        }
-        ScaffoldPreviewState::Loaded(preview) => {
-            let mut col = column![].spacing(4).width(Length::Fill);
-            if let Some(active) = &preview.active_batch {
-                let completed = active
-                    .total
-                    .saturating_sub(active.queued)
-                    .saturating_sub(active.running);
-                col = col.push(
-                    text(t_args(
-                        "scaffold.preview.active",
-                        "A summary batch is already running ({completed}/{total}). Starting repair will skip summarizing.",
-                        locale,
-                        &[
-                            ("completed", &completed.to_string()),
-                            ("total", &active.total.to_string()),
-                        ],
-                    ))
-                    .size(byteui::theme::font::caption())
-                    .color(colors.gold),
-                );
-            } else if preview.to_generate == 0 {
-                col = col.push(
-                    text(t_args(
-                        "scaffold.preview.up_to_date",
-                        "No summaries need generating (skipped {skipped}).",
-                        locale,
-                        &[("skipped", &preview.skipped.to_string())],
-                    ))
-                    .size(byteui::theme::font::caption())
-                    .color(colors.body),
-                );
-            } else {
-                col = col.push(
-                    text(t_args(
-                        "scaffold.preview.count",
-                        "Will generate {n} summaries (skipped {skipped}).",
-                        locale,
-                        &[
-                            ("n", &preview.to_generate.to_string()),
-                            ("skipped", &preview.skipped.to_string()),
-                        ],
-                    ))
-                    .size(byteui::theme::font::caption())
-                    .color(colors.body),
-                );
-            }
-            col.into()
-        }
-    }
-}
-
 fn scaffold_action_maybe<'a>(
     label: String,
     color: iced_widget::core::Color,
@@ -877,24 +818,41 @@ pub fn project_scaffold_card<'a>(
     for (label_key, state) in &run.steps {
         rows = rows.push(scaffold_step_row(label_key, state, locale));
     }
+    let bg_running = ws_state
+        .background_batch
+        .as_ref()
+        .is_some_and(|bg| matches!(bg.backfill, BackfillStepState::Running(_)));
     if options.agent_history {
-        rows = rows.push(scaffold_backfill_row(&run.backfill, locale));
-        if !run.started {
-            rows = rows.push(scaffold_preview_note(&run.preview, locale));
+        // 弹窗打开时若已知/已接管进行中的后台批次(或修复跳过补总结),
+        // 补总结这一行直接显示它的进度,取消按钮也指向它。
+        let show_external = !run.started || run.skip_summary;
+        if show_external && bg_running {
+            let bg = ws_state.background_batch.as_ref().expect("刚判断存在");
+            rows = rows.push(scaffold_backfill_row(&bg.backfill, locale));
+        } else {
+            rows = rows.push(scaffold_backfill_row(&run.backfill, locale));
         }
     }
 
-    let active_batch = match &run.preview {
-        ScaffoldPreviewState::Loaded(preview) => preview.active_batch.is_some(),
-        _ => false,
+    // 打开弹窗只列步骤,"开始修复"立即可点(不提前统计)。
+    let can_start = !run.started;
+    let run_tracks_batch =
+        run.batch_id.is_some() && !(run.skip_summary && ws_state.background_batch.is_some());
+    let can_cancel = if run_tracks_batch {
+        !run.cancel_pending
+            && !matches!(
+                run.backfill,
+                BackfillStepState::Done(_)
+                    | BackfillStepState::Skipped
+                    | BackfillStepState::Failed(_)
+            )
+    } else {
+        bg_running
+            && !ws_state
+                .background_batch
+                .as_ref()
+                .is_some_and(|bg| bg.cancel_pending)
     };
-    let can_start = !run.started && matches!(&run.preview, ScaffoldPreviewState::Loaded(_));
-    let can_cancel = !run.cancel_pending
-        && (run.batch_id.is_some() || active_batch)
-        && !matches!(
-            run.backfill,
-            BackfillStepState::Done(_) | BackfillStepState::Skipped | BackfillStepState::Failed(_)
-        );
     let close_btn = scaffold_action_maybe(
         t("scaffold.close", "Close", locale),
         colors.dim,
@@ -907,13 +865,13 @@ pub fn project_scaffold_card<'a>(
             colors.gold,
             can_start.then_some(Message::ScaffoldStart),
         ));
-        if matches!(run.preview, ScaffoldPreviewState::Failed(_)) {
-            buttons = buttons.push(scaffold_action_maybe(
-                t("scaffold.preview.retry", "Try again", locale),
-                colors.dim,
-                Some(Message::ScaffoldPreviewRetry),
-            ));
-        }
+    }
+    if run.started && matches!(run.backfill, BackfillStepState::Failed(_)) {
+        buttons = buttons.push(scaffold_action_maybe(
+            t("scaffold.preview.retry", "Try again", locale),
+            colors.dim,
+            Some(Message::ScaffoldSummaryRetry),
+        ));
     }
     if can_cancel {
         buttons = buttons.push(scaffold_action_maybe(

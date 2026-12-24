@@ -249,46 +249,28 @@ pub fn update(
                 ws_state.scaffold_popup_open = true;
                 return;
             }
+            // 打开弹窗只列步骤,不提前统计待补总结数量("开始修复"立即可点)。
             ws_state.scaffold_run = Some(ScaffoldRunState::pending(true));
             ws_state.scaffold_popup_open = true;
-            spawn_scaffold_preview(
-                project_id,
-                repo_path.to_path_buf(),
-                services.transcript.clone(),
-                handle,
-                emit,
-            );
         }
-        Message::ScaffoldPreviewed(_, result) => {
-            let Some(run) = ws_state.scaffold_run.as_mut() else {
+        Message::ScaffoldSummaryRetry => {
+            let Some(run) = ws_state.scaffold_run.as_ref() else {
                 return;
             };
-            if run.started {
+            if !run.started || !matches!(run.backfill, BackfillStepState::Failed(_)) {
                 return;
             }
-            run.preview = match result {
-                Ok(preview) => ScaffoldPreviewState::Loaded(preview),
-                Err(error) => ScaffoldPreviewState::Failed(i18n::keyed_args(
-                    "error.summary_preview_failed",
-                    "Failed to count summaries: {error}",
-                    &[("error", &error)],
-                )),
-            };
-        }
-        Message::ScaffoldPreviewRetry => {
-            let Some(run) = ws_state.scaffold_run.as_mut() else {
-                return;
-            };
-            if run.started {
-                return;
+            if let Some(run) = ws_state.scaffold_run.as_mut() {
+                run.backfill = BackfillStepState::Counting;
+                run.cancel_pending = false;
+                run.batch_id = None;
             }
-            run.preview = ScaffoldPreviewState::Loading;
-            spawn_scaffold_preview(
-                project_id,
+            spawn_summary_phase(
                 repo_path.to_path_buf(),
+                project_id,
                 services.transcript.clone(),
                 handle,
-                emit,
+                shared(emit),
             );
         }
         Message::ScaffoldStart => {
@@ -299,19 +281,24 @@ pub fn update(
             if run.started {
                 return;
             }
-            let Some(preview) = (match &run.preview {
-                ScaffoldPreviewState::Loaded(preview) => Some(preview),
-                _ => None,
-            }) else {
-                return;
-            };
-            // 已有进行中的补总结批次时,其他修复步骤照常执行,只跳过补总结
-            // (避免重复提交批次;进行中的批次继续由后台进度条跟踪/取消)。
-            let active_batch = preview.active_batch.clone();
-            let skip_summary = active_batch.is_some();
+            // 打开弹窗时若已知有进行中的后台补总结批次,沿用既有处理:其它
+            // 步骤照常执行,本次跳过补总结,接管并显示该批次的进度/取消。
+            let known_batch_running = ws_state
+                .background_batch
+                .as_ref()
+                .is_some_and(|bg| matches!(bg.backfill, BackfillStepState::Running(_)));
+            let skip_summary = known_batch_running;
             if let Some(run) = ws_state.scaffold_run.as_mut() {
                 run.started = true;
                 run.skip_summary = skip_summary;
+                run.backfill = if skip_summary {
+                    BackfillStepState::Skipped
+                } else {
+                    // 点开始后补总结先显示"正在统计…",统计完直接提交批次。
+                    BackfillStepState::Counting
+                };
+                run.batch_id = None;
+                run.cancel_pending = false;
             }
             spawn_repair_run(
                 repo_path.to_path_buf(),
@@ -319,11 +306,8 @@ pub fn update(
                 Some(services.transcript.clone()),
                 skip_summary,
                 handle,
-                emit.clone(),
+                emit,
             );
-            if let Some(batch) = active_batch {
-                claim_background_batch(ws_state, project_id, batch, services, handle, emit);
-            }
         }
         Message::DeleteProjectRequest => {
             ws_state.delete_pending = Some(delete::DeleteScope::DozerOnly);
@@ -392,6 +376,7 @@ pub fn update(
         }
         Message::SummaryBackfillSkipped(_) => {
             if let Some(run) = &mut ws_state.scaffold_run {
+                run.skip_summary = true;
                 run.backfill = BackfillStepState::Skipped;
                 run.cancel_pending = false;
             }
@@ -423,24 +408,17 @@ pub fn update(
             }
         }
         Message::SummaryBackfillCancel => {
-            // 跳过了补总结的修复不跟踪批次,取消走后台批次那一条。
-            let run = ws_state
-                .scaffold_run
-                .as_ref()
-                .filter(|run| !(run.skip_summary && ws_state.background_batch.is_some()));
-            let batch_id = if let Some(run) = run {
+            // 本次修复自己提交/跟踪的批次优先;跳过了补总结、或弹窗里只看到
+            // 已知/认领的后台批次时,取消走后台批次那一条。
+            let run_tracks_batch = ws_state.scaffold_run.as_ref().is_some_and(|run| {
+                run.batch_id.is_some() && !(run.skip_summary && ws_state.background_batch.is_some())
+            });
+            let batch_id = if run_tracks_batch {
+                let run = ws_state.scaffold_run.as_ref().expect("刚判断存在");
                 if run.cancel_pending {
                     return;
                 }
-                let id = run.batch_id.or_else(|| match &run.preview {
-                    ScaffoldPreviewState::Loaded(preview) => {
-                        preview.active_batch.as_ref().map(|b| b.batch_id)
-                    }
-                    _ => None,
-                });
-                let Some(id) = id else {
-                    return;
-                };
+                let id = run.batch_id.expect("刚判断有 batch_id");
                 if let Some(run) = ws_state.scaffold_run.as_mut() {
                     run.cancel_pending = true;
                 }
@@ -495,41 +473,21 @@ pub fn update(
             }
         }
         Message::SummaryBackfillCancelDone(_, result) => {
-            let external_batch = ws_state
-                .scaffold_run
-                .as_ref()
-                .is_some_and(|run| run.batch_id.is_none() && !run.started);
             if let Some(run) = ws_state.scaffold_run.as_mut() {
                 run.cancel_pending = false;
             }
             if let Some(bg) = ws_state.background_batch.as_mut() {
                 bg.cancel_pending = false;
             }
-            match result {
-                Ok(()) => {
-                    if external_batch {
-                        if let Some(run) = ws_state.scaffold_run.as_mut() {
-                            run.preview = ScaffoldPreviewState::Loading;
-                        }
-                        spawn_scaffold_preview(
-                            project_id,
-                            repo_path.to_path_buf(),
-                            services.transcript.clone(),
-                            handle,
-                            emit,
-                        );
-                    }
-                }
-                Err(error) => {
-                    ws_state.outbox.push(
-                        dozer_panel_host::NoticeLevel::Error,
-                        i18n::keyed_args(
-                            "error.summary_cancel_failed",
-                            "Failed to cancel summary batch: {error}",
-                            &[("error", &error)],
-                        ),
-                    );
-                }
+            if let Err(error) = result {
+                ws_state.outbox.push(
+                    dozer_panel_host::NoticeLevel::Error,
+                    i18n::keyed_args(
+                        "error.summary_cancel_failed",
+                        "Failed to cancel summary batch: {error}",
+                        &[("error", &error)],
+                    ),
+                );
             }
         }
         Message::ScaffoldPopupClose => {
@@ -1434,21 +1392,108 @@ pub fn spawn_scaffold_run(
     });
 }
 
-/// 只读预览补总结批次规模(打开"修复项目"弹窗时调用,不创建批次/任务)。
-pub fn spawn_scaffold_preview(
-    project_id: i64,
+/// 补总结这一步:先统计待补总结的会话(preview_summary_batch),统计失败只
+/// 让这一步失败(可重试);统计完成若有进行中的批次就跳过并接管(认领它的
+/// 进度/取消),否则直接提交批次并轮询进度。
+pub fn spawn_summary_phase(
     repo_path: std::path::PathBuf,
+    project_id: i64,
     transcript: Arc<dyn TranscriptService>,
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + 'static,
 ) {
+    let emit = shared(emit);
     let cwd = repo_path.to_string_lossy().into_owned();
     handle.spawn(async move {
-        let res = transcript
-            .preview_summary_batch(cwd)
+        let preview = match transcript.preview_summary_batch(cwd.clone()).await {
+            Ok(preview) => preview,
+            Err(e) => {
+                crate::log::warn("统计待补总结数量失败", &e.to_string());
+                emit(Message::SummaryBackfillFailed(
+                    project_id,
+                    i18n::keyed_args(
+                        "error.summary_preview_failed",
+                        "Failed to count summaries: {error}",
+                        &[("error", &e.message)],
+                    ),
+                ));
+                return;
+            }
+        };
+        if let Some(active) = preview.active_batch {
+            // 已有进行中的补总结批次:不重复提交,跳过并交给后台批次跟踪。
+            emit(Message::SummaryBackfillSkipped(project_id));
+            emit(Message::BackgroundBatchFound(project_id, active));
+            return;
+        }
+
+        // 总结步骤改用 V2 批次协议:提交批次 → 轮询批次状态,展示成功/失败/
+        // 跳过计数,不再用旧 0/0 进度掩盖失败(spec 2026-09-26 A7)。
+        let (batch_id, total) = match transcript
+            .submit_summary_batch(cwd.clone(), None, None)
             .await
-            .map_err(|e| e.message);
-        emit(Message::ScaffoldPreviewed(project_id, res));
+        {
+            Ok(pair) => pair,
+            Err(e) => {
+                crate::log::warn("提交总结批次失败", &e.to_string());
+                emit(Message::SummaryBackfillFailed(
+                    project_id,
+                    i18n::keyed_args(
+                        "error.summary_failed",
+                        "Failed to summarize: {error}",
+                        &[("error", &e.message)],
+                    ),
+                ));
+                return;
+            }
+        };
+        emit(Message::SummaryBatchStarted(project_id, batch_id, total));
+        loop {
+            tokio::time::sleep(SUMMARY_BACKFILL_POLL_INTERVAL).await;
+            match transcript.get_summary_batch(batch_id).await {
+                Ok(Some(batch)) => {
+                    let completed = batch
+                        .total
+                        .saturating_sub(batch.queued)
+                        .saturating_sub(batch.running);
+                    emit(Message::SummaryBackfillProgress(
+                        project_id,
+                        completed,
+                        batch.total,
+                        batch.succeeded,
+                        batch.failed,
+                        batch.skipped,
+                        batch.cancelled,
+                    ));
+                    if batch.queued == 0 && batch.running == 0 {
+                        break;
+                    }
+                }
+                Ok(None) => {
+                    crate::log::warn("批次不存在,停止轮询", &batch_id.to_string());
+                    emit(Message::SummaryBackfillFailed(
+                        project_id,
+                        i18n::keyed(
+                            "error.summary_batch_missing",
+                            "Summary batch not found, please retry",
+                        ),
+                    ));
+                    break;
+                }
+                Err(e) => {
+                    crate::log::warn("查询总结批次失败,停止轮询", &e.to_string());
+                    emit(Message::SummaryBackfillFailed(
+                        project_id,
+                        i18n::keyed_args(
+                            "error.summary_failed",
+                            "Failed to summarize: {error}",
+                            &[("error", &e.message)],
+                        ),
+                    ));
+                    break;
+                }
+            }
+        }
     });
 }
 
@@ -1655,6 +1700,8 @@ pub fn spawn_repair_run(
     emit: impl Fn(Message) + Send + 'static,
 ) {
     let cwd = repo_path.to_string_lossy().into_owned();
+    let handle = handle.clone();
+    let summary_handle = handle.clone();
     handle.spawn(async move {
         let steps = scaffold::scaffold_steps();
         for (idx, step) in steps.into_iter().enumerate() {
@@ -1696,73 +1743,8 @@ pub fn spawn_repair_run(
             return;
         }
 
-        // 总结步骤改用 V2 批次协议:提交批次 → 轮询批次状态,展示成功/失败/
-        // 跳过计数,不再用旧 0/0 进度掩盖失败(spec 2026-09-26 A7)。
-        let (batch_id, total) = match transcript
-            .submit_summary_batch(cwd.clone(), None, None)
-            .await
-        {
-            Ok(pair) => pair,
-            Err(e) => {
-                crate::log::warn("提交总结批次失败", &e.to_string());
-                emit(Message::SummaryBackfillFailed(
-                    project_id,
-                    i18n::keyed_args(
-                        "error.summary_failed",
-                        "Failed to summarize: {error}",
-                        &[("error", &e.message)],
-                    ),
-                ));
-                return;
-            }
-        };
-        emit(Message::SummaryBatchStarted(project_id, batch_id, total));
-        loop {
-            tokio::time::sleep(SUMMARY_BACKFILL_POLL_INTERVAL).await;
-            match transcript.get_summary_batch(batch_id).await {
-                Ok(Some(batch)) => {
-                    let completed = batch
-                        .total
-                        .saturating_sub(batch.queued)
-                        .saturating_sub(batch.running);
-                    emit(Message::SummaryBackfillProgress(
-                        project_id,
-                        completed,
-                        batch.total,
-                        batch.succeeded,
-                        batch.failed,
-                        batch.skipped,
-                        batch.cancelled,
-                    ));
-                    if batch.queued == 0 && batch.running == 0 {
-                        break;
-                    }
-                }
-                Ok(None) => {
-                    crate::log::warn("批次不存在,停止轮询", &batch_id.to_string());
-                    emit(Message::SummaryBackfillFailed(
-                        project_id,
-                        i18n::keyed(
-                            "error.summary_batch_missing",
-                            "Summary batch not found, please retry",
-                        ),
-                    ));
-                    break;
-                }
-                Err(e) => {
-                    crate::log::warn("查询总结批次失败,停止轮询", &e.to_string());
-                    emit(Message::SummaryBackfillFailed(
-                        project_id,
-                        i18n::keyed_args(
-                            "error.summary_failed",
-                            "Failed to summarize: {error}",
-                            &[("error", &e.message)],
-                        ),
-                    ));
-                    break;
-                }
-            }
-        }
+        // 统计 + 提交/接管补总结批次(统计失败只让补总结这一步失败可重试)。
+        spawn_summary_phase(repo_path, project_id, transcript, &summary_handle, emit);
     });
 }
 

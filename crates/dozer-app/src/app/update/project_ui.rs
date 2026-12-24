@@ -16,7 +16,6 @@ impl App {
             | project::Message::ScaffoldStepFinished(project_id, ..)
             | project::Message::TranscriptBackfillStarted(project_id, ..)
             | project::Message::TranscriptBackfillFinished(project_id, ..)
-            | project::Message::ScaffoldPreviewed(project_id, ..)
             | project::Message::SummaryBatchStarted(project_id, ..)
             | project::Message::SummaryBackfillProgress(project_id, ..)
             | project::Message::SummaryBackfillFailed(project_id, ..)
