@@ -18,6 +18,15 @@ impl App {
             todo::Message::CategoryContextMenuOpen(id) => {
                 self.todo_category_context_menu(id);
             }
+            todo::Message::DetailMenuToggle(todo::DetailMenu::Status) => {
+                self.todo_detail_status_menu();
+            }
+            todo::Message::DetailMenuToggle(todo::DetailMenu::Category) => {
+                self.todo_detail_category_menu();
+            }
+            // 日历由任务详情弹窗宿主(独立窗口)用原生 NSDatePicker 弹出,
+            // 不到这里;真走到了就忽略。
+            todo::Message::DetailMenuToggle(todo::DetailMenu::Calendar) => {}
             // 分类行被按下:内核拦截以取 `last_cursor`(同文件树
             // `TreeRowPress` 的做法),武装 `Pending`。之后是否确认、松手
             // 收尾、Esc 取消都交给窗口事件与 `todo::update`。
@@ -40,6 +49,114 @@ impl App {
                 self.todo_message(msg);
             }
             other => self.todo_message(other),
+        }
+    }
+
+    /// 任务详情弹窗状态下拉:macOS 原生菜单(当前项带 ✓,颜色区分)。
+    /// 弹窗内容保持不动(不再靠缩小 webview 让位)。
+    fn todo_detail_status_menu(&mut self) {
+        use crate::chrome::native_menu::Item;
+        let locale = self.locale.active_locale();
+        let colors = byteui::theme::color::current();
+        let items: Vec<Item<Message>> = {
+            let Some(ws) = self.active_workspace() else {
+                return;
+            };
+            let Some(idx) = ws.todo.detail_open_idx() else {
+                return;
+            };
+            let Some(item) = ws.todo.items().get(idx) else {
+                return;
+            };
+            let alive = item.dispatch_session_id.as_deref().is_some_and(|sid| {
+                ws.tabs
+                    .iter()
+                    .chain(ws.ssh_tabs.iter())
+                    .any(|t| t.alive && t.info.id == sid)
+            });
+            let current = todo::todo_display_state(item, alive);
+            [
+                (todo::TodoState::Pending, "status.pending", "To do"),
+                (todo::TodoState::Suspended, "status.suspended", "Suggested"),
+                (
+                    todo::TodoState::InProgress,
+                    "status.in_progress",
+                    "In progress",
+                ),
+                (todo::TodoState::Blocked, "status.blocked", "Blocked"),
+                (todo::TodoState::Review, "status.review", "In review"),
+                (todo::TodoState::Done, "status.done", "Done"),
+            ]
+            .into_iter()
+            .map(|(state, key, fallback)| {
+                let selected = state == current;
+                let label = dozer_panel_todo::i18n::t(key, fallback, locale);
+                Item::Entry {
+                    icon: None,
+                    icon_color: None,
+                    label: if selected {
+                        format!("✓ {label}")
+                    } else {
+                        label
+                    },
+                    color: if selected { colors.gold } else { colors.body },
+                    enabled: true,
+                    msg: Message::Todo(todo::Message::DetailSetStatus(state)),
+                }
+            })
+            .collect()
+        };
+        let pos = self.last_cursor;
+        if let Some(msg) = self.menu_show(items, pos) {
+            self.update(msg);
+        }
+    }
+
+    /// 任务详情弹窗分类下拉:macOS 原生菜单(树形缩进,当前项带 ✓)。
+    fn todo_detail_category_menu(&mut self) {
+        use crate::chrome::native_menu::Item;
+        let locale = self.locale.active_locale();
+        let colors = byteui::theme::color::current();
+        let mut items: Vec<Item<Message>> = Vec::new();
+        {
+            let Some(ws) = self.active_workspace() else {
+                return;
+            };
+            let Some(idx) = ws.todo.detail_open_idx() else {
+                return;
+            };
+            let Some(item) = ws.todo.items().get(idx) else {
+                return;
+            };
+            let current = item.category_id;
+            let entry = |label: String, selected: bool, category_id: Option<i64>| Item::Entry {
+                icon: None,
+                icon_color: None,
+                label: if selected {
+                    format!("✓ {label}")
+                } else {
+                    label
+                },
+                color: if selected { colors.gold } else { colors.body },
+                enabled: true,
+                msg: Message::Todo(todo::Message::DetailSetCategory(category_id)),
+            };
+            items.push(entry(
+                dozer_panel_todo::i18n::t("category.uncategorized", "Uncategorized", locale),
+                current.is_none(),
+                None,
+            ));
+            for (depth, category) in todo::category_rows(ws.todo.categories()) {
+                items.push(entry(
+                    format!("{}{}", "    ".repeat(depth), category.name),
+                    current == Some(category.id),
+                    Some(category.id),
+                ));
+            }
+        }
+        let pos = self.last_cursor;
+        if let Some(msg) = self.menu_show(items, pos) {
+            self.update(msg);
         }
     }
 }

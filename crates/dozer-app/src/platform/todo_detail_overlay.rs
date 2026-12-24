@@ -87,6 +87,8 @@ pub(crate) struct TodoDetailOverlay {
     /// 最近一次下发的矩形(弹窗客户区逻辑坐标)与可见性。
     web_rect: Option<(f32, f32, f32, f32)>,
     web_visible: bool,
+    /// 日历:叠在内容视图上的原生 `NSDatePicker`(不缩 webview、不出 iced 浮层)。
+    date_picker: Option<crate::platform::native_date_picker::NativeDatePicker>,
 }
 
 impl TodoDetailOverlay {
@@ -140,7 +142,64 @@ impl TodoDetailOverlay {
             web_pushed: None,
             web_rect: None,
             web_visible: true,
+            date_picker: None,
         }
+    }
+
+    /// 用户选完日期后 `NSDatePicker` 会自己从父视图摘掉;清掉我们持有的引用。
+    fn prune_date_picker(&mut self) {
+        if self
+            .date_picker
+            .as_ref()
+            .is_some_and(|picker| !picker.attached())
+        {
+            self.date_picker = None;
+        }
+    }
+
+    fn close_date_picker(&mut self) {
+        if let Some(mut picker) = self.date_picker.take() {
+            picker.hide();
+        }
+    }
+
+    /// 点日期按钮:开/关原生日期选择器。日历浮在正文上方,正文矩形不变。
+    fn toggle_date_picker(&mut self, app: &App) {
+        if self.date_picker.is_some() {
+            self.close_date_picker();
+            return;
+        }
+        let Some(ws) = app.active_workspace() else {
+            return;
+        };
+        let Some(item) = ws
+            .todo
+            .detail_open_idx()
+            .and_then(|i| ws.todo.items().get(i))
+        else {
+            return;
+        };
+        let window_logical: LogicalSize<f32> = self
+            .window
+            .inner_size()
+            .to_logical(self.window.scale_factor());
+        let card = card_logical_size(&self.window);
+        let offset = centered_card_offset(window_logical, card);
+        // 日历大约 240×200,贴在卡片右上日期按钮下方:靠卡片右缘、顶部行下。
+        let cal_w = 240.0;
+        let cal_h = 200.0;
+        let x = offset.x + card.width - crate::extensions::todo::detail_web::CARD_PAD - cal_w;
+        let y = offset.y
+            + crate::extensions::todo::detail_web::CARD_PAD
+            + crate::extensions::todo::detail_web::chrome_row_h()
+            + crate::extensions::todo::detail_web::CARD_GAP;
+        let rect = (x.max(0.0), y.max(0.0), cal_w, cal_h);
+        self.date_picker = crate::platform::native_date_picker::NativeDatePicker::show(
+            &self.window,
+            rect,
+            item.plan_date.as_deref(),
+            self.proxy.clone(),
+        );
     }
 
     /// 建/摆正文 webview,并在状态变化时把任务内容推给页面。每次重绘调一次:
@@ -163,12 +222,7 @@ impl TodoDetailOverlay {
             .to_logical(self.window.scale_factor());
         let card = card_logical_size(&self.window);
         let offset = centered_card_offset(window_logical, card);
-        let (x, y, w, h) = todo::detail_web::web_rect_with_menu(
-            card.width,
-            card.height,
-            has_conversation,
-            ws.todo.detail_menu,
-        );
+        let (x, y, w, h) = todo::detail_web::web_rect(card.width, card.height, has_conversation);
         let rect = (x + offset.x, y + offset.y, w, h);
         let bounds = wry::Rect {
             position: wry::dpi::LogicalPosition::new(rect.0 as f64, rect.1 as f64).into(),
@@ -309,6 +363,7 @@ impl TodoDetailOverlay {
     }
 
     pub(crate) fn redraw(&mut self, app: &mut App) {
+        self.prune_date_picker();
         self.sync_web(app);
         let Some(ws) = app.active_workspace() else {
             return;
@@ -325,6 +380,7 @@ impl TodoDetailOverlay {
     }
 
     pub(crate) fn handle_input(&mut self, app: &mut App, event: &WindowEvent) -> Vec<Message> {
+        self.prune_date_picker();
         if let WindowEvent::KeyboardInput {
             event: key_event,
             is_synthetic: false,
@@ -334,6 +390,11 @@ impl TodoDetailOverlay {
             && key_event.logical_key
                 == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
         {
+            // 日历开着时 Esc 先收起日历,不关弹窗。
+            if self.date_picker.is_some() {
+                self.close_date_picker();
+                return Vec::new();
+            }
             // Esc 逐层退:删除确认 → 文件预览 → 关弹窗。
             let ws = app.active_workspace();
             let message = if ws.is_some_and(|ws| ws.todo.detail_delete_confirm_open()) {
@@ -351,6 +412,26 @@ impl TodoDetailOverlay {
         else {
             return Vec::new();
         };
+        // 详情弹窗里的原生菜单(状态/分类)要用点击位置,同步给 App。
+        if let Some(point) = self.cursor.position() {
+            app.last_cursor = (point.x, point.y);
+        }
+        // 点击日历外部:收起日历(点击本身继续照常派发)。
+        if let WindowEvent::MouseInput {
+            state: winit::event::ElementState::Pressed,
+            button: winit::event::MouseButton::Left,
+            ..
+        } = event
+            && let Some(picker) = &self.date_picker
+        {
+            let inside = self.cursor.position().is_some_and(|p| {
+                let (x, y, w, h) = picker.rect;
+                p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+            });
+            if !inside {
+                self.close_date_picker();
+            }
+        }
         let Some(ws) = app.active_workspace() else {
             return Vec::new();
         };
@@ -365,7 +446,18 @@ impl TodoDetailOverlay {
             iced_event,
         );
         self.keep_web_cursor();
-        messages
+        let mut out = Vec::new();
+        for message in messages {
+            if matches!(
+                message,
+                Message::Todo(todo::Message::DetailMenuToggle(todo::DetailMenu::Calendar))
+            ) {
+                self.toggle_date_picker(app);
+            } else {
+                out.push(message);
+            }
+        }
+        out
     }
 
     /// iced 每个事件都会按自己那一层的交互态重设窗口光标;指针在正文 webview 上时

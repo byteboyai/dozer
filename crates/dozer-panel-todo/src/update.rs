@@ -243,29 +243,22 @@ pub fn update(
         }
         msg = *inner;
     }
-    // 详情弹窗里的菜单:选中项先收起菜单,再换成卡片上同一条写入消息往下走。
+    // 详情弹窗里选中的菜单项换成卡片上同一条写入消息往下走。
     let msg = match msg {
-        Message::DetailSetStatus(target) => {
-            ws_state.detail_menu = None;
-            match ws_state.detail_open {
-                Some(idx) => Message::StatusPick(idx, target),
-                None => return,
-            }
-        }
+        Message::DetailSetStatus(target) => match ws_state.detail_open {
+            Some(idx) => Message::StatusPick(idx, target),
+            None => return,
+        },
         Message::DetailSetCategory(category_id) => {
-            ws_state.detail_menu = None;
             match ws_state.detail_open.and_then(|i| ws_state.items.get(i)) {
                 Some(item) => Message::SetCategory(item.id, category_id),
                 None => return,
             }
         }
-        Message::DetailSetDate(day) => {
-            ws_state.detail_menu = None;
-            match ws_state.detail_open {
-                Some(idx) => Message::CalendarPick(idx, day),
-                None => return,
-            }
-        }
+        Message::DetailSetDate(day) => match ws_state.detail_open {
+            Some(idx) => Message::CalendarPick(idx, day),
+            None => return,
+        },
         other => other,
     };
     if matches!(
@@ -503,11 +496,9 @@ pub fn update(
             else {
                 return;
             };
-            ws_state.detail_menu = None;
             ws_state.open_detail(next_idx, Vec::new());
         }
         Message::DetailDeleteRequest => {
-            ws_state.detail_menu = None;
             ws_state.detail_delete_confirm = !ws_state.detail_is_executing();
         }
         Message::DetailDeleteCancel => ws_state.detail_delete_confirm = false,
@@ -526,7 +517,6 @@ pub fn update(
                 emit(Message::Mutated(res));
             });
         }
-        Message::DetailMenuClose => ws_state.detail_menu = None,
         // "返回任务":清掉文件预览,正文回到任务内容(滚动位置由网页恢复)。
         Message::DetailCloseFile => {
             ws_state.detail_file = None;
@@ -543,30 +533,9 @@ pub fn update(
             }
         }
         Message::DetailEditDirty(dirty) => ws_state.detail_edit_dirty = dirty,
-        Message::DetailMenuToggle(menu) => {
-            if ws_state.detail_menu == Some(menu) {
-                ws_state.detail_menu = None;
-            } else {
-                if menu == DetailMenu::Calendar {
-                    let (this_year, this_month, _) = today_ymd();
-                    let planned = ws_state
-                        .detail_open
-                        .and_then(|i| ws_state.items.get(i))
-                        .and_then(|item| item.plan_date.as_deref())
-                        .and_then(parse_plan_date);
-                    ws_state.detail_cal = match planned {
-                        Some((y, m, _)) => (y, m),
-                        None => (this_year, this_month),
-                    };
-                }
-                ws_state.detail_menu = Some(menu);
-            }
-        }
-        Message::DetailCalShift(delta) => {
-            let (y, m) = ws_state.detail_cal;
-            let index = y * 12 + (m as i32 - 1) + delta;
-            ws_state.detail_cal = (index.div_euclid(12), index.rem_euclid(12) as u32 + 1);
-        }
+        // 点击详情弹窗里的菜单入口由宿主拦截(状态/分类弹原生菜单,日历弹原生
+        // 日期选择器),不会走到库的 update;留空分支兜底。
+        Message::DetailMenuToggle(_) => {}
         // 已在上面被换成 StatusPick / SetCategory / CalendarPick。
         Message::DetailSetStatus(_) | Message::DetailSetCategory(_) | Message::DetailSetDate(_) => {
         }

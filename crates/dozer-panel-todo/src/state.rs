@@ -19,7 +19,8 @@ use super::*;
 pub const ADD_INPUT_MIN_HEIGHT: f32 = 72.0;
 pub const ADD_INPUT_MAX_HEIGHT: f32 = 400.0;
 
-/// 详情弹窗里当前展开的菜单(同时只有一个)。
+/// 详情弹窗里点击的菜单入口:状态/分类由宿主弹 macOS 原生菜单,日历由宿主
+/// 弹原生日期选择器(不再在弹窗里自绘浮层,网页正文也就无需让位)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetailMenu {
     Category,
@@ -214,10 +215,6 @@ pub struct WorkspaceState {
     /// 详情弹窗展开态(卡片下标),`None` = 未展开。跟 `dispatch_open`/
     /// `calendar_open` 同一种"同时只能有一个"模型。
     pub detail_open: Option<usize>,
-    /// 详情弹窗里展开的菜单(分类 / 状态 / 日历),关闭弹窗时清空。
-    pub detail_menu: Option<DetailMenu>,
-    /// 详情弹窗日历当前显示的 (年, 月)。
-    pub detail_cal: (i32, u32),
     /// 详情弹窗拉到的回合列表(`GetTodoDetail` 应答),弹窗关闭时清空。
     pub detail_turns: Vec<dozer_model::TurnRecord>,
     /// 回复框草稿(`text_input` 的 value)。
@@ -677,7 +674,6 @@ impl WorkspaceState {
         self.detail_execution = None;
         self.detail_execution_error = None;
         self.detail_open = None;
-        self.detail_menu = None;
         self.detail_turns.clear();
         self.detail_reply_draft.clear();
         self.detail_processing = false;
@@ -757,12 +753,10 @@ pub enum Message {
     /// 详情弹窗里的“发送给 Agent”(带任务 id):内核拦截,转发到
     /// `App::todo_send_to_agent`,发完关闭弹窗。
     DetailSendToAgent(i64),
-    /// 详情弹窗底部/顶部的菜单按钮:展开,再点一次收起。
+    /// 详情弹窗底部/顶部的菜单按钮:请求宿主打开对应菜单(状态/分类走原生
+    /// 菜单,日历走原生日期选择器);不再在弹窗里自绘浮层。
     DetailMenuToggle(DetailMenu),
-    DetailMenuClose,
-    /// 日历翻月(±1)。
-    DetailCalShift(i32),
-    /// 从详情弹窗里改状态 / 分类 / 计划日期(`YYYY-MM-DD`):收起菜单并转成卡片上同样的写入。
+    /// 从详情弹窗里改状态 / 分类 / 计划日期(`YYYY-MM-DD`):转成卡片上同样的写入。
     DetailSetStatus(TodoState),
     DetailSetCategory(Option<i64>),
     DetailSetDate(String),
