@@ -332,13 +332,6 @@ pub(crate) struct AppliedState {
     pub(crate) visible: bool,
 }
 
-/// 给可信页面的常驻脚本配上光标处理:网页按命中元素报 CSS 光标,宿主据此
-/// set_cursor(见 `host_cursor_update`);主窗口会盖掉网页自己设的光标,所以
-/// 不上报的页面只能看到箭头。
-///
-/// - Todo 页面自带上报器(认 move / grab / resize),再追加通用脚本会互相
-///   覆盖,光标闪烁。
-/// - Todo 与 Git 提交详情的光标全由自己的 CSS 决定,不能带"全页 I 形"样式。
 /// 池里的 webview 能否只换地址继续用。IPC 处理器与注入脚本按创建时的 host 类型
 /// 固定下来,类型变了(如 JSON 树视图换成代码编辑器、表格换成原文)必须重建,
 /// 否则新页面的消息会按旧类型解析而被丢掉。
@@ -348,6 +341,13 @@ fn can_reuse_webview(loaded_url: &str, new_url: &str, expects_editor: bool) -> b
         && WebviewKind::of_url(loaded_url) == WebviewKind::of_url(new_url)
 }
 
+/// 给可信页面的常驻脚本配上光标处理:网页按命中元素报 CSS 光标,宿主据此
+/// set_cursor(见 `host_cursor_update`);主窗口会盖掉网页自己设的光标,所以
+/// 不上报的页面只能看到箭头。
+///
+/// - Todo 页面自带上报器(认 move / grab / resize),再追加通用脚本会互相
+///   覆盖,光标闪烁。
+/// - Todo 与 Git 提交详情的光标全由自己的 CSS 决定,不能带"全页 I 形"样式。
 fn with_cursor_handling(id: usize, mut script: String) -> String {
     let own_css =
         id == crate::app::TODO_CONTENT_ID_OFFSET || id == crate::app::GIT_COMMIT_CONTENT_ID_OFFSET;

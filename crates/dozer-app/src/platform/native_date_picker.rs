@@ -59,7 +59,7 @@ mod imp {
     fn initial_date(selected: Option<&str>) -> Retained<NSDate> {
         selected
             .and_then(|s| formatter().dateFromString(&NSString::from_str(s)))
-            .unwrap_or_else(|| NSDate::now())
+            .unwrap_or_else(NSDate::now)
     }
 
     pub(crate) struct NativeDatePicker {
@@ -71,6 +71,7 @@ mod imp {
     }
 
     impl NativeDatePicker {
+        /// `rect` 只用来定位:日历的右上角对齐它的右上角,尺寸取控件固有尺寸。
         pub(crate) fn show(
             window: &Window,
             rect: (f32, f32, f32, f32),
@@ -87,21 +88,32 @@ mod imp {
                 return None;
             }
             let content = unsafe { &*ptr };
-            let (x, y_top, w, h) = rect;
-            let bounds = content.bounds();
-            let origin = if content.isFlipped() {
-                NSPoint::new(x as f64, y_top as f64)
-            } else {
-                NSPoint::new(x as f64, bounds.size.height - y_top as f64 - h as f64)
-            };
-            let frame = NSRect::new(origin, NSSize::new(w as f64, h as f64));
-            let picker = NSDatePicker::initWithFrame(NSDatePicker::alloc(mtm), frame);
+            let picker = NSDatePicker::initWithFrame(
+                NSDatePicker::alloc(mtm),
+                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
+            );
             picker.setDatePickerStyle(NSDatePickerStyle::ClockAndCalendar);
             picker.setDatePickerElements(NSDatePickerElementFlags::YearMonthDay);
             picker.setDatePickerMode(NSDatePickerMode::Single);
             picker.setDateValue(&initial_date(selected));
             picker.setBezeled(true);
             picker.setDrawsBackground(true);
+
+            // 日历按固有尺寸绘制,框给大了会画在框的左下角:按固有尺寸摆放,
+            // 右上角对齐调用方给的矩形。
+            let size = picker.fittingSize();
+            let (x, y_top, w) = (rect.0, rect.1, rect.2);
+            let (width, height) = (size.width as f32, size.height as f32);
+            let rect = ((x + w - width).max(0.0), y_top, width, height);
+            let origin = if content.isFlipped() {
+                NSPoint::new(rect.0 as f64, rect.1 as f64)
+            } else {
+                NSPoint::new(
+                    rect.0 as f64,
+                    content.bounds().size.height - rect.1 as f64 - rect.3 as f64,
+                )
+            };
+            picker.setFrame(NSRect::new(origin, size));
 
             let target = mtm.alloc::<DatePickerTarget>().set_ivars(TargetIvars {
                 on_pick: Box::new(move |day| {

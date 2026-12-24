@@ -89,6 +89,9 @@ pub(crate) struct TodoDetailOverlay {
     web_visible: bool,
     /// 日历:叠在内容视图上的原生 `NSDatePicker`(不缩 webview、不出 iced 浮层)。
     date_picker: Option<crate::platform::native_date_picker::NativeDatePicker>,
+    /// 本次按下鼠标是否已经把日历收起:按钮在松开时才发消息,若正好点在日期
+    /// 按钮上,不记这一笔就会刚收起又打开。
+    date_picker_closed_by_press: bool,
 }
 
 impl TodoDetailOverlay {
@@ -143,6 +146,7 @@ impl TodoDetailOverlay {
             web_rect: None,
             web_visible: true,
             date_picker: None,
+            date_picker_closed_by_press: false,
         }
     }
 
@@ -422,13 +426,16 @@ impl TodoDetailOverlay {
             button: winit::event::MouseButton::Left,
             ..
         } = event
-            && let Some(picker) = &self.date_picker
         {
-            let inside = self.cursor.position().is_some_and(|p| {
+            let outside = self.date_picker.as_ref().is_some_and(|picker| {
                 let (x, y, w, h) = picker.rect;
-                p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h
+                !self
+                    .cursor
+                    .position()
+                    .is_some_and(|p| p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h)
             });
-            if !inside {
+            self.date_picker_closed_by_press = outside;
+            if outside {
                 self.close_date_picker();
             }
         }
@@ -452,7 +459,9 @@ impl TodoDetailOverlay {
                 message,
                 Message::Todo(todo::Message::DetailMenuToggle(todo::DetailMenu::Calendar))
             ) {
-                self.toggle_date_picker(app);
+                if !std::mem::take(&mut self.date_picker_closed_by_press) {
+                    self.toggle_date_picker(app);
+                }
             } else {
                 out.push(message);
             }

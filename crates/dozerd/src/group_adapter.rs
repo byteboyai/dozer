@@ -38,7 +38,6 @@ const QODERCN_POINTER: &str = "请严格按上文给出的群聊记录与规则�
 /// 群聊 MCP 配置里使用的服务器名;Claude/Codebuddy/Qodercn 里的 MCP 工具名
 /// 因此是 `mcp__dozer__add_todo` / `mcp__dozer__list_todos`。
 const GROUP_MCP_SERVER: &str = "dozer";
-const GROUP_MCP_TOOLS: &str = "mcp__dozer__add_todo,mcp__dozer__list_todos";
 
 /// 只读文件/命令、允许联网(WebSearch/WebFetch)、可调用任务 MCP。
 /// Claude 工具白/黑名单。
@@ -60,7 +59,8 @@ const CODEBUDDY_ALLOWED_TOOLS: [&str; 8] = [
     "mcp__dozer__add_todo",
     "mcp__dozer__list_todos",
 ];
-const CODEBUDDY_DISALLOWED_TOOLS: &str = "Bash,Edit,Write,NotebookEdit,PowerShell";
+const CODEBUDDY_DISALLOWED_TOOLS: &str =
+    "Bash,Edit,Write,NotebookEdit,PowerShell,LibraryUpload,SendMessage";
 
 /// Qodercn:`--tools` 限定内置工具集(读/搜/联网),黑名单第二道防线;
 /// `--allowed-tools` 放行联网与任务 MCP,`--allowed-mcp-server-names` 只留群聊。
@@ -127,15 +127,15 @@ pub trait GroupAgentRunner: Send + Sync {
 fn group_mcp_exe() -> String {
     let name = dozer_core::paths::ProductId::dozer().mcp_bin();
     let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            if dir.file_name().is_some_and(|n| n == "deps") {
-                if let Some(parent) = dir.parent() {
-                    candidates.push(parent.join(&name));
-                }
-            }
-            candidates.push(dir.join(&name));
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        if dir.file_name().is_some_and(|n| n == "deps")
+            && let Some(parent) = dir.parent()
+        {
+            candidates.push(parent.join(&name));
         }
+        candidates.push(dir.join(&name));
     }
     candidates
         .into_iter()
@@ -176,6 +176,10 @@ pub(crate) fn build_turn_command(
                 .arg("-p")
                 .arg(CLAUDE_STDIN_POINTER)
                 .arg("--no-session-persistence")
+                // 盖掉用户/项目配置里的默认权限模式(如 bypassPermissions/auto),
+                // 保证白名单之外的工具在非交互调用里拿不到批准。
+                .arg("--permission-mode")
+                .arg("default")
                 .arg("--allowedTools")
                 .arg(CLAUDE_ALLOWED_TOOLS)
                 .arg("--disallowedTools")
@@ -213,6 +217,11 @@ pub(crate) fn build_turn_command(
                 .arg("-p")
                 .arg(CLAUDE_STDIN_POINTER)
                 .arg("--no-session-persistence")
+                // 同 Claude;子代理的权限模式单独再钉一次。
+                .arg("--permission-mode")
+                .arg("default")
+                .arg("--subagent-permission-mode")
+                .arg("default")
                 .arg("--disallowedTools")
                 .arg(CODEBUDDY_DISALLOWED_TOOLS)
                 .arg("--allowedTools");
@@ -436,6 +445,8 @@ mod tests {
         assert_eq!(server["args"][1], "--profile");
         assert_eq!(server["args"][2], "group-chat");
         assert!(args.contains(&"--strict-mcp-config".to_string()));
+        let m = args.iter().position(|a| a == "--permission-mode").unwrap();
+        assert_eq!(args[m + 1], "default");
     }
 
     #[test]
@@ -521,10 +532,9 @@ mod tests {
             assert!(args[a + 1].contains(t), "允许工具缺 {t}: {}", args[a + 1]);
         }
         assert!(
-            !args.iter().any(|a| a.contains("dangerously")
-                || a.contains("bypass")
-                || a == "-y"
-                || a == "--permission-mode"),
+            !args
+                .iter()
+                .any(|a| a.contains("dangerously") || a.contains("bypass") || a == "-y"),
             "群聊不得放宽权限: {args:?}"
         );
         assert_eq!(stdin.as_deref(), Some("提示词".as_bytes()));
@@ -553,8 +563,20 @@ mod tests {
         assert!(!args.iter().any(|a| a == "--tools"));
         let i = args.iter().position(|a| a == "--disallowedTools").unwrap();
         let denied: Vec<&str> = args[i + 1].split(',').collect();
-        for t in ["Bash", "Edit", "Write", "NotebookEdit", "PowerShell"] {
+        for t in [
+            "Bash",
+            "Edit",
+            "Write",
+            "NotebookEdit",
+            "PowerShell",
+            "LibraryUpload",
+            "SendMessage",
+        ] {
             assert!(denied.contains(&t), "黑名单缺 {t}: {denied:?}");
+        }
+        for flag in ["--permission-mode", "--subagent-permission-mode"] {
+            let m = args.iter().position(|a| a == flag).unwrap();
+            assert_eq!(args[m + 1], "default", "{flag}");
         }
         assert!(!denied.contains(&"WebFetch"));
         assert!(!denied.contains(&"WebSearch"));
@@ -579,10 +601,9 @@ mod tests {
         assert!(!allowed.contains(&"Bash"));
         assert!(!allowed.contains(&"Write"));
         assert!(
-            !args.iter().any(|a| a.contains("dangerously")
-                || a.contains("bypass")
-                || a == "-y"
-                || a == "--permission-mode"),
+            !args
+                .iter()
+                .any(|a| a.contains("dangerously") || a.contains("bypass") || a == "-y"),
             "群聊不得放宽权限: {args:?}"
         );
         assert_eq!(stdin.as_deref(), Some("提示词".as_bytes()));

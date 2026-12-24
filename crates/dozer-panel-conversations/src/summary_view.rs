@@ -574,19 +574,21 @@ mod tests {
     use dozer_model::AgentKind;
 
     fn state(summary: Option<&str>, title: &str) -> WorkspaceState {
-        let mut state = WorkspaceState::default();
-        state.review = Some(ReviewView {
-            source: ReviewSource::Conversation("c1".into()),
-            entries: vec![ReviewEntry::Human { text: "hi".into() }],
-            error: None,
-            agent: AgentKind::Claude,
-            agent_color: None,
-            nonce: 1,
-            summary_title: Some(title.into()),
-            summary_text: summary.map(str::to_string),
-            summary_time: Some("3 分钟前".into()),
-            loaded_nonce: Some(1),
-        });
+        let mut state = WorkspaceState {
+            review: Some(ReviewView {
+                source: ReviewSource::Conversation("c1".into()),
+                entries: vec![ReviewEntry::Human { text: "hi".into() }],
+                error: None,
+                agent: AgentKind::Claude,
+                agent_color: None,
+                nonce: 1,
+                summary_title: Some(title.into()),
+                summary_text: summary.map(str::to_string),
+                summary_time: Some("3 分钟前".into()),
+                loaded_nonce: Some(1),
+            }),
+            ..Default::default()
+        };
         state.sync_summary_markdown();
         state
     }

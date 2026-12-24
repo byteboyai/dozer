@@ -249,6 +249,7 @@ NON_UI_STRINGS = {
     ("crates/dozer-panel-project/src/rules.rs", "规则引用检查失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "记忆列表读取失败(dozerd 不可用)"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "补录转录失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
+    ("crates/dozer-panel-project/src/update.rs", "统计待补总结数量失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "提交总结批次失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "批次不存在,停止轮询"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "查询总结批次失败,停止轮询"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",

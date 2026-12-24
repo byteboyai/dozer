@@ -1495,12 +1495,14 @@ impl App {
         let scripts = dozer_panel_group_chat::host::take_content_script(
             &ws.group_chat,
             &mut push,
-            project_id,
-            available,
-            now,
-            stamp,
-            locale,
-            ws.todo.add_input_height(),
+            dozer_panel_group_chat::host::ContentScriptInput {
+                project_id,
+                webview_available: available,
+                now,
+                stamp,
+                locale,
+                composer_height_px: ws.todo.add_input_height(),
+            },
         );
         self.group_chat_webview = push;
         scripts.into_iter().map(|s| (webview_id, s)).collect()

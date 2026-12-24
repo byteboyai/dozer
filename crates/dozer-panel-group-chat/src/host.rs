@@ -52,18 +52,32 @@ pub fn handle_webview_event(
     }
 }
 
+/// Host-side facts for one [`take_content_script`] call.
+pub struct ContentScriptInput<'a> {
+    pub project_id: i64,
+    pub webview_available: bool,
+    pub now: Instant,
+    pub stamp: LocaleStamp,
+    pub locale: &'a str,
+    /// Shared with the Todo composer so both inputs stay the same height.
+    pub composer_height_px: f32,
+}
+
 /// Scripts to inject after the webview has been created / hidden / restored.
 /// Draft restore is one-shot; the payload uses the declarative push state.
 pub fn take_content_script(
     state: &WorkspaceState,
     push: &mut WebviewPushState,
-    project_id: i64,
-    webview_available: bool,
-    now: Instant,
-    stamp: LocaleStamp,
-    locale: &str,
-    composer_height_px: f32,
+    input: ContentScriptInput<'_>,
 ) -> Vec<String> {
+    let ContentScriptInput {
+        project_id,
+        webview_available,
+        now,
+        stamp,
+        locale,
+        composer_height_px,
+    } = input;
     push.observe_availability(webview_available, now);
     if !webview_available || push.failed().is_some() {
         return Vec::new();
@@ -147,12 +161,14 @@ mod tests {
             take_content_script(
                 &state,
                 &mut push,
-                7,
-                false,
-                Instant::now(),
-                stamp.clone(),
-                "en",
-                72.0
+                ContentScriptInput {
+                    project_id: 7,
+                    webview_available: false,
+                    now: Instant::now(),
+                    stamp: stamp.clone(),
+                    locale: "en",
+                    composer_height_px: 72.0,
+                },
             )
             .is_empty()
         );
@@ -161,12 +177,14 @@ mod tests {
             take_content_script(
                 &state,
                 &mut push,
-                7,
-                true,
-                Instant::now(),
-                stamp,
-                "en",
-                72.0
+                ContentScriptInput {
+                    project_id: 7,
+                    webview_available: true,
+                    now: Instant::now(),
+                    stamp,
+                    locale: "en",
+                    composer_height_px: 72.0,
+                },
             )
             .is_empty()
         );
@@ -193,12 +211,14 @@ mod tests {
         let first = take_content_script(
             &state,
             &mut push,
-            7,
-            true,
-            Instant::now(),
-            stamp.clone(),
-            "en",
-            96.0,
+            ContentScriptInput {
+                project_id: 7,
+                webview_available: true,
+                now: Instant::now(),
+                stamp: stamp.clone(),
+                locale: "en",
+                composer_height_px: 96.0,
+            },
         );
         assert_eq!(first.len(), 2, "draft + payload");
         assert!(
@@ -210,12 +230,14 @@ mod tests {
         let second = take_content_script(
             &state,
             &mut push,
-            7,
-            true,
-            Instant::now(),
-            stamp,
-            "en",
-            96.0,
+            ContentScriptInput {
+                project_id: 7,
+                webview_available: true,
+                now: Instant::now(),
+                stamp,
+                locale: "en",
+                composer_height_px: 96.0,
+            },
         );
         assert!(second.is_empty(), "same state is not re-pushed");
         let _ = Duration::ZERO;

@@ -86,7 +86,7 @@ human 发消息（含 `@claude @codex`）→ dozerd 落库该消息并为每个�
 - **Codex**：`codex --search exec --ephemeral --sandbox read-only --skip-git-repo-check --ignore-user-config -c 'mcp_servers={dozer={command=…,args=["serve","--profile","group-chat"],default_tools_approval_mode="approve"}}' --output-last-message <file>`（最终文本取文件，回退 stdout），提示词走位置参数；同样禁止持久化 session。`--ignore-user-config` 不加载用户其它 MCP/hooks/插件；Codex 原生只提供 web search。
 - **Codebuddy / Qodercn**：`--no-session-persistence`、`--mcp-config <JSON> --strict-mcp-config`、`--allowedTools/--allowed-tools` 放行读/搜/联网与 MCP 工具、`--disallowedTools/--disallowed-tools` 拒绝 Bash/Edit/Write/NotebookEdit（Codebuddy 的 MCP 调用需放行 `DeferExecuteTool`；Qodercn 加 `--allowed-mcp-server-names dozer`）。
 
-**只读文件/命令约束必须靠执行层**（Codex sandbox、各家工具白名单/黑名单），不能只靠提示词：群历史含其他 agent 的输出，不应被当作可信指令。MCP 只允许经 `serve --profile group-chat`（只暴露 `add_todo`/`list_todos`，不要求会话环境变量，按进程工作目录归属项目）；**严禁**加 `--dangerously-skip-permissions`/`-y`。已知风险：联网后文件或网页里夹带的指令可能诱导 agent 把项目内容发到外部。
+**只读文件/命令约束必须靠执行层**（Codex sandbox、各家工具白名单/黑名单），不能只靠提示词：群历史含其他 agent 的输出，不应被当作可信指令。MCP 只允许经 `serve --profile group-chat`（只暴露 `add_todo`/`list_todos`，不要求会话环境变量，按进程工作目录归属项目）；**严禁**加 `--dangerously-skip-permissions`/`-y`；Claude 与 Codebuddy 显式带 `--permission-mode default`（Codebuddy 子代理同），盖掉用户配置里的默认权限模式，Codebuddy 另禁 `LibraryUpload`/`SendMessage`。已知风险：联网后文件或网页里夹带的指令可能诱导 agent 把项目内容发到外部。
 
 ### 前置核实项（实现计划第 0 步，冒烟验证，**已由 Task 0 实测**）
 
