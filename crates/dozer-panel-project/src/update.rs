@@ -292,6 +292,7 @@ pub fn update(
             );
         }
         Message::ScaffoldStart => {
+            let emit = shared(emit);
             let Some(run) = ws_state.scaffold_run.as_ref() else {
                 return;
             };
@@ -306,7 +307,8 @@ pub fn update(
             };
             // 已有进行中的补总结批次时,其他修复步骤照常执行,只跳过补总结
             // (避免重复提交批次;进行中的批次继续由后台进度条跟踪/取消)。
-            let skip_summary = preview.active_batch.is_some();
+            let active_batch = preview.active_batch.clone();
+            let skip_summary = active_batch.is_some();
             if let Some(run) = ws_state.scaffold_run.as_mut() {
                 run.started = true;
                 run.skip_summary = skip_summary;
@@ -317,8 +319,11 @@ pub fn update(
                 Some(services.transcript.clone()),
                 skip_summary,
                 handle,
-                emit,
+                emit.clone(),
             );
+            if let Some(batch) = active_batch {
+                claim_background_batch(ws_state, project_id, batch, services, handle, emit);
+            }
         }
         Message::DeleteProjectRequest => {
             ws_state.delete_pending = Some(delete::DeleteScope::DozerOnly);
@@ -418,7 +423,12 @@ pub fn update(
             }
         }
         Message::SummaryBackfillCancel => {
-            let batch_id = if let Some(run) = &ws_state.scaffold_run {
+            // 跳过了补总结的修复不跟踪批次,取消走后台批次那一条。
+            let run = ws_state
+                .scaffold_run
+                .as_ref()
+                .filter(|run| !(run.skip_summary && ws_state.background_batch.is_some()));
+            let batch_id = if let Some(run) = run {
                 if run.cancel_pending {
                     return;
                 }
@@ -461,39 +471,7 @@ pub fn update(
             });
         }
         Message::BackgroundBatchFound(_, batch) => {
-            // 批次已结束、或本会话正在跟踪同一批次时忽略(避免重复轮询)。
-            if batch.queued == 0 && batch.running == 0 {
-                return;
-            }
-            if ws_state
-                .scaffold_run
-                .as_ref()
-                .is_some_and(|run| run.batch_id == Some(batch.batch_id) && run.background_running())
-            {
-                return;
-            }
-            if ws_state
-                .background_batch
-                .as_ref()
-                .is_some_and(|bg| bg.batch_id == batch.batch_id)
-            {
-                return;
-            }
-            let progress = backfill_progress(&batch);
-            let batch_id = batch.batch_id;
-            ws_state.background_batch = Some(BackgroundSummaryBatch {
-                batch_id,
-                backfill: BackfillStepState::Running(progress),
-                cancel_pending: false,
-            });
-            let emit = shared(emit);
-            spawn_background_batch_poll(
-                project_id,
-                batch_id,
-                services.transcript.clone(),
-                handle,
-                emit,
-            );
+            claim_background_batch(ws_state, project_id, batch, services, handle, emit);
         }
         Message::BackgroundBatchProgress(_, batch) => {
             let Some(bg) = ws_state.background_batch.as_mut() else {
@@ -1513,7 +1491,11 @@ pub fn on_activate(state: &WorkspaceState, ctx: &ActivationCtx<Message>) {
         ctx.io.handle(),
         ctx.io.emitter(),
     );
-    if state.background_batch.is_none()
+    let claimed_running = state
+        .background_batch
+        .as_ref()
+        .is_some_and(|bg| matches!(bg.backfill, BackfillStepState::Running(_)));
+    if !claimed_running
         && !state
             .scaffold_run
             .as_ref()
@@ -1528,6 +1510,44 @@ pub fn on_activate(state: &WorkspaceState, ctx: &ActivationCtx<Message>) {
             ctx.io.emitter(),
         );
     }
+}
+
+/// 认领一个仍在后台运行的批次并开始轮询;已结束或已在跟踪的忽略。
+fn claim_background_batch(
+    ws_state: &mut WorkspaceState,
+    project_id: i64,
+    batch: dozer_model::SummaryBatchInfo,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    if batch.queued == 0 && batch.running == 0 {
+        return;
+    }
+    let tracked_by_run = ws_state
+        .scaffold_run
+        .as_ref()
+        .is_some_and(|run| run.batch_id == Some(batch.batch_id) && run.background_running());
+    let already_claimed = ws_state
+        .background_batch
+        .as_ref()
+        .is_some_and(|bg| bg.batch_id == batch.batch_id);
+    if tracked_by_run || already_claimed {
+        return;
+    }
+    let batch_id = batch.batch_id;
+    ws_state.background_batch = Some(BackgroundSummaryBatch {
+        batch_id,
+        backfill: BackfillStepState::Running(backfill_progress(&batch)),
+        cancel_pending: false,
+    });
+    spawn_background_batch_poll(
+        project_id,
+        batch_id,
+        services.transcript.clone(),
+        handle,
+        emit,
+    );
 }
 
 fn backfill_progress(batch: &dozer_model::SummaryBatchInfo) -> BackfillProgress {

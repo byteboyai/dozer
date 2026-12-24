@@ -356,6 +356,7 @@ pub fn view<'a, M: 'a>(
     if !ws_state.scaffold_popup_open {
         if let Some(run) = &ws_state.scaffold_run
             && run.started
+            && !(run.skip_summary && ws_state.background_batch.is_some())
         {
             body = body.push(
                 background_repair_row(&run.backfill, run.batch_id, run.cancel_pending, locale)

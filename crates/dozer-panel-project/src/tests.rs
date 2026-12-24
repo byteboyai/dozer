@@ -820,6 +820,11 @@ fn active_batch_allows_start_but_skips_summarizing() {
         "有进行中批次时不应重复提交: {:?}",
         fake.calls()
     );
+    assert_eq!(
+        ws.background_batch.as_ref().map(|bg| bg.batch_id),
+        Some(7),
+        "跳过补总结时认领进行中的批次,进度与取消才看得到"
+    );
 }
 
 #[test]
