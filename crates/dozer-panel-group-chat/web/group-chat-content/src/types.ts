@@ -1,4 +1,15 @@
-export type AgentKey = 'claude' | 'codex';
+export type AgentKey =
+  | 'claude'
+  | 'codex'
+  | 'codebuddy'
+  | 'opencode'
+  | 'qodercn'
+  | 'doubao'
+  | 'aider'
+  | 'goose'
+  | 'v8agent'
+  | 'unknown'
+  | 'shell';
 export type StatusKey = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 export type AuthorKind = 'human' | 'member' | 'system';
 
@@ -8,6 +19,10 @@ export interface Author {
   label: string;
   /** "Claude" / "Codex",成员消息才有 */
   agent_label: string | null;
+  /** 成员 agent 类型(图标表键),成员消息才有 */
+  agent: AgentKey | null;
+  /** 宿主按主题解析后的 agent 专属色 */
+  agent_color: string | null;
   /** 0..3,已移除成员/非成员为 null */
   color_slot: number | null;
 }
@@ -16,6 +31,8 @@ export interface Member {
   id: number;
   agent: AgentKey;
   agent_label: string;
+  /** 宿主按主题解析后的 agent 专属色 */
+  agent_color: string;
   handle: string;
   role_prompt: string;
   color_slot: number;

@@ -37,7 +37,7 @@ export function validateHandle(handle: string, takenKeys: string[]): string | nu
   return null;
 }
 
-export function suggestHandle(agent: 'claude' | 'codex', takenKeys: string[]): string {
+export function suggestHandle(agent: string, takenKeys: string[]): string {
   if (!takenKeys.includes(agent)) return agent;
   for (let n = 2; ; n++) {
     const cand = `${agent}${n}`;

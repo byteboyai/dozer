@@ -6,14 +6,14 @@ export const unloadedFixture: ViewPayload = {
 export const noGroupsFixture: ViewPayload = { ...unloadedFixture, loaded: true };
 
 const members = [
-  { id: 10, agent: 'claude' as const, agent_label: 'Claude', handle: 'architect', role_prompt: 'Owns the overall plan', color_slot: 0 },
-  { id: 11, agent: 'codex' as const, agent_label: 'Codex', handle: 'reviewer', role_prompt: '', color_slot: 1 },
+  { id: 10, agent: 'claude' as const, agent_label: 'Claude', agent_color: '#47DEF0', handle: 'architect', role_prompt: 'Owns the overall plan', color_slot: 0 },
+  { id: 11, agent: 'codex' as const, agent_label: 'Codex', agent_color: '#4D8CFF', handle: 'reviewer', role_prompt: '', color_slot: 1 },
 ];
 const group: Group = { id: 1, topic: 'Review the login plan', members };
 
 const human = (id: number, seq: number, text: string): Message => ({
   id, seq, text, status: null, reason: null, duration_ms: null, todo_id: null,
-  author: { kind: 'human', label: 'You', agent_label: null, color_slot: null },
+  author: { kind: 'human', label: 'You', agent_label: null, agent: null, agent_color: null, color_slot: null },
 });
 const agent = (
   id: number, seq: number, memberIdx: number, text: string, status: Message['status'],
@@ -22,7 +22,10 @@ const agent = (
   id, seq, text, status, reason: null, duration_ms: 2300, todo_id: null,
   author: {
     kind: 'member', label: `@${members[memberIdx].handle}`,
-    agent_label: members[memberIdx].agent_label, color_slot: members[memberIdx].color_slot,
+    agent_label: members[memberIdx].agent_label,
+    agent: members[memberIdx].agent,
+    agent_color: members[memberIdx].agent_color,
+    color_slot: members[memberIdx].color_slot,
   },
   ...extra,
 });

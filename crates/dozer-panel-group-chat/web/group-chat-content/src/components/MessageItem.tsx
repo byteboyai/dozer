@@ -5,6 +5,7 @@ import { cancelEvent } from '../events.ts';
 import { renderMarkdown } from '../markdown.ts';
 import { formatDuration, formatElapsed, runningPhase } from '../format.ts';
 import { t } from '../i18n.ts';
+import { AGENT_ICONS, ICONS } from '../agentIcons.ts';
 
 function statusLabel(status: string): string {
   switch (status) {
@@ -46,15 +47,32 @@ export function MessageItem({
   m, groupId, onPushTodo,
 }: { m: Message; groupId: number; onPushTodo: (m: Message) => void }) {
   const isHuman = m.author.kind === 'human';
+  const isSystem = m.author.kind === 'system';
   const pending = m.status === 'queued' || m.status === 'running';
   const canRetry = m.status === 'failed' || m.status === 'cancelled';
   const canPush = !pending && m.todo_id === null && m.text.trim() !== '';
-  const colorClass = isHuman ? 'is-human' : m.author.color_slot !== null ? `gc-c${m.author.color_slot}` : 'gc-c-none';
+  const colorClass = isHuman
+    ? 'is-human'
+    : isSystem
+      ? 'gc-c-none'
+      : m.author.color_slot !== null
+        ? `gc-c${m.author.color_slot}`
+        : 'gc-c-none';
   const dur = formatDuration(m.duration_ms);
+  const icon = isHuman
+    ? ICONS.user
+    : (m.author.agent && AGENT_ICONS[m.author.agent]) || ICONS.bot;
+  const iconColor = isHuman ? null : m.author.agent_color;
+  const hasBubble = m.text !== '' || (m.status === 'running' && m.text === '');
 
   return (
     <div class={`gc-msg ${colorClass}`} data-seq={m.seq}>
       <div class="gc-msg-head">
+        <span
+          class="gc-avatar-icon"
+          style={iconColor ? { color: iconColor } : undefined}
+          dangerouslySetInnerHTML={{ __html: icon }}
+        />
         <span class="gc-author">{m.author.label}</span>
         {m.author.agent_label && <span class="gc-agent">{m.author.agent_label}</span>}
         {m.status && m.status !== 'done' && (
@@ -65,10 +83,14 @@ export function MessageItem({
         )}
         {dur && m.status === 'done' && <span class="gc-dim">{dur}</span>}
       </div>
-      {m.status === 'running' && m.text === '' && <RunningIndicator id={m.id} />}
       {m.status === 'failed' && m.reason && <div class="gc-reason">{m.reason}</div>}
-      {m.text !== '' && (
-        <div class="gc-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.text) }} />
+      {hasBubble && (
+        <div class="gc-bubble">
+          {m.status === 'running' && m.text === '' && <RunningIndicator id={m.id} />}
+          {m.text !== '' && (
+            <div class="gc-body" dangerouslySetInnerHTML={{ __html: renderMarkdown(m.text) }} />
+          )}
+        </div>
       )}
       <div class="gc-msg-actions">
         {m.status === 'running' && (

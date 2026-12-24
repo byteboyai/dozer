@@ -6,8 +6,8 @@
 
 use crate::{consts::CREATABLE_AGENTS, i18n, state::WorkspaceState};
 use dozer_model::{
-    AgentKind, GroupAuthor, GroupCancelScope, GroupInfo, GroupMessageStatus, LocaleStamp,
-    LocalizedText, Stamped,
+    AgentColor, AgentKind, GroupAuthor, GroupCancelScope, GroupInfo, GroupMessageStatus,
+    LocaleStamp, LocalizedText, Stamped,
 };
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -55,8 +55,12 @@ pub struct AuthorVm {
     pub kind: AuthorKind,
     /// 显示名:"You" / "@handle" / "Removed member" / "System",按 locale 解析。
     pub label: String,
+    /// agent 类型(小写 label,对应图标表的键);成员消息才有。
+    pub agent: Option<AgentKind>,
     /// "Claude"/"Codex"(品牌名,不翻译),成员消息才有。
     pub agent_label: Option<String>,
+    /// 宿主按主题解析后的 agent 专属色 hex(来自 `AgentKind::color()`).
+    pub agent_color: Option<String>,
     /// 成员颜色槽位(0..COLOR_SLOTS),已移除成员/非成员为 `None`。
     pub color_slot: Option<u8>,
 }
@@ -66,9 +70,29 @@ pub struct MemberVm {
     pub id: i64,
     pub agent: AgentKind,
     pub agent_label: &'static str,
+    /// 宿主按主题解析后的 agent 专属色 hex(来自 `AgentKind::color()`).
+    pub agent_color: String,
     pub handle: String,
     pub role_prompt: String,
     pub color_slot: u8,
+}
+
+fn agent_color_hex(agent: AgentKind) -> String {
+    let c = byteui::theme::color::current();
+    let color = match agent.color() {
+        AgentColor::Cyan => c.cyan,
+        AgentColor::Purple => c.purple,
+        AgentColor::Green => c.green,
+        AgentColor::Blue => c.blue,
+        AgentColor::Teal => c.teal,
+        AgentColor::Magenta => c.magenta,
+        AgentColor::Lime => c.lime,
+        AgentColor::Red => c.red,
+        AgentColor::Orange => c.orange,
+        AgentColor::Dim => c.dim,
+    };
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    format!("#{:02X}{:02X}{:02X}", byte(color.r), byte(color.g), byte(color.b))
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -143,6 +167,7 @@ pub fn current_view_payload(
                     id: m.id,
                     agent: m.agent,
                     agent_label: m.agent.display_label(),
+                    agent_color: agent_color_hex(m.agent),
                     handle: m.handle.clone(),
                     role_prompt: m.role_prompt.clone(),
                     color_slot: (i % COLOR_SLOTS) as u8,
@@ -163,13 +188,17 @@ pub fn current_view_payload(
                 GroupAuthor::Human => AuthorVm {
                     kind: AuthorKind::Human,
                     label: i18n::t("author.you", "You", locale),
+                    agent: None,
                     agent_label: None,
+                    agent_color: None,
                     color_slot: None,
                 },
                 GroupAuthor::System => AuthorVm {
                     kind: AuthorKind::System,
                     label: i18n::t("author.system", "System", locale),
+                    agent: None,
                     agent_label: None,
+                    agent_color: None,
                     color_slot: None,
                 },
                 GroupAuthor::Member { member_id } => {
@@ -179,13 +208,17 @@ pub fn current_view_payload(
                         Some(mem) => AuthorVm {
                             kind: AuthorKind::Member,
                             label: format!("@{}", mem.handle),
+                            agent: Some(mem.agent),
                             agent_label: Some(mem.agent.display_label().to_string()),
+                            agent_color: Some(agent_color_hex(mem.agent)),
                             color_slot: selected_group.and_then(|g| color_slot_of(g, mem.id)),
                         },
                         None => AuthorVm {
                             kind: AuthorKind::Member,
                             label: i18n::t("author.removed", "Removed member", locale),
+                            agent: None,
                             agent_label: None,
+                            agent_color: None,
                             color_slot: None,
                         },
                     }
