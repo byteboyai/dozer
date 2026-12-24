@@ -88,7 +88,8 @@ export type CommitView =
   | { kind: 'empty' }
   | { kind: 'loading'; commit: string; short_id: string }
   | { kind: 'error'; message: string }
-  | { kind: 'ready'; detail: CommitDetail };
+  | { kind: 'ready'; detail: CommitDetail }
+  | { kind: 'file_diff'; path: string; short_id: string; body: DiffBody };
 
 export interface Payload {
   mode: DiffMode;

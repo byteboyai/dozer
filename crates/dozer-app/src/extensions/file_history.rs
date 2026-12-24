@@ -10,7 +10,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytegit::{CommitId, LogOptions};
 
-use crate::extensions::diff_content::{DiffBlobContent, open_project_repo, workdir_content};
+use crate::extensions::diff_content::{
+    DiffBlobContent, WorkdirDiff, open_project_repo, workdir_diff,
+};
 use byteui::interaction::icons;
 use iced_widget::core::{Element, Length};
 use iced_widget::{button, column, container, row, scrollable, text};
@@ -66,6 +68,9 @@ pub struct FileHistoryTarget {
 pub struct LoadedDiff {
     pub oid: CommitId,
     pub content: DiffBlobContent,
+    /// 网页 diff(git-commit-content)直接消费的结构化 hunk:当前工作区文件
+    /// vs 选中版本的旧/新行号与增删标记。
+    pub body: bytegit::DiffBody,
 }
 
 /// 弹窗全部状态。整体以 `Option<State>` 挂在顶层 `App`(同
@@ -138,6 +143,11 @@ impl State {
         self.diff_sent_for
     }
 
+    /// 当前加载代次(也作为网页载荷的单调 revision)。
+    pub fn diff_content_generation(&self) -> u64 {
+        self.diff_content_generation
+    }
+
     pub(crate) fn set_diff_sent_for(&mut self, oid: CommitId) {
         self.diff_sent_for = Some(oid);
     }
@@ -176,13 +186,9 @@ pub enum Message {
     /// 第四个 `u64` 是发起时的 `diff_content_generation` 快照,见该字段
     /// 文档——同一个 `oid` 可能被两条不同代的加载各自请求过一次(选中后
     /// 又快速回滚),只有跟当前代匹配的结果才落地。
-    DiffContentLoaded(
-        PathBuf,
-        PathBuf,
-        CommitId,
-        u64,
-        Result<DiffBlobContent, String>,
-    ),
+    DiffContentLoaded(PathBuf, PathBuf, CommitId, u64, Result<WorkdirDiff, String>),
+    /// 网页 diff(git-commit-content 页面)初始化完成,可以推送内容了。
+    DiffWebviewReady,
     RollbackRequest(CommitId),
     RollbackDone(CommitId, Result<(), String>),
 }
@@ -263,8 +269,12 @@ pub fn update(
                 return; // 有更新一代的加载已经发出(比如快速回滚),这条结果已经过期。
             }
             match result {
-                Ok(content) => {
-                    s.loaded_diff = Some(LoadedDiff { oid, content });
+                Ok(diff) => {
+                    s.loaded_diff = Some(LoadedDiff {
+                        oid,
+                        content: diff.content,
+                        body: diff.body,
+                    });
                 }
                 Err(_) => {
                     s.loaded_diff = None;
@@ -274,6 +284,11 @@ pub fn update(
                     s.diff_webview_ready = false;
                     s.diff_sent_for = None;
                 }
+            }
+        }
+        Message::DiffWebviewReady => {
+            if let Some(s) = state {
+                s.set_diff_webview_ready(true);
             }
         }
         Message::RollbackRequest(oid) => {
@@ -383,7 +398,7 @@ fn spawn_diff_content<E>(
         let file_path2 = file_path.clone();
         let result = tokio::task::spawn_blocking(move || {
             let project = open_project_repo(&repo_path2)?;
-            workdir_content(&project.repo, oid, &project.in_repo(&file_path2))
+            workdir_diff(&project.repo, oid, &project.in_repo(&file_path2))
         })
         .await
         .unwrap_or_else(|e| {
@@ -534,6 +549,24 @@ pub fn previous_commit(repo_path: &Path, file_path: &Path) -> Result<Option<Comm
 /// `window_width`/`window_height` 算 `Length::Fixed` 像素值再居中的
 /// 语义(那部分逻辑挪进 `FileHistoryOverlay::open`/`reposition` 的
 /// 窗口尺寸计算,不在这里)。
+/// 弹窗卡片布局常量:视图与 `platform::file_history_overlay` 的 webview 矩形
+/// 计算共用同一组值,避免标题/header 被 diff 网页盖住(此前按字号近似算 y,
+/// 漏了按钮内边距,网页顶上来压住标题和回滚按钮一半)。
+pub(crate) const CARD_PADDING: f32 = 16.0;
+pub(crate) const LIST_WIDTH: f32 = 240.0;
+pub(crate) const ROW_SPACING: f32 = 12.0;
+pub(crate) const SECTION_SPACING: f32 = 8.0;
+
+/// 标题行固定高度(含关闭按钮的默认内边距)。
+pub(crate) fn title_row_height() -> f32 {
+    (byteui::theme::font::subtitle() as f32 * 1.2).max(byteui::theme::icon_size::row()) + 10.0
+}
+
+/// 「当前 vs 版本 + 回滚按钮」这一行的固定高度(含按钮上下内边距)。
+pub(crate) fn header_row_height() -> f32 {
+    byteui::theme::font::label() as f32 * 1.2 + 12.0
+}
+
 pub fn file_history_card<'a>(
     state: &'a State,
     locale: &'a str,
@@ -565,21 +598,22 @@ pub fn file_history_card<'a>(
         }),
     ]
     .spacing(6)
-    .align_y(iced_widget::core::Alignment::Center);
+    .align_y(iced_widget::core::Alignment::Center)
+    .height(Length::Fixed(title_row_height()));
 
     let body = row![
         container(commit_list_view(state, locale))
-            .width(Length::Fixed(240.0))
+            .width(Length::Fixed(LIST_WIDTH))
             .height(Length::Fill),
         diff_area_view(state, locale),
     ]
-    .spacing(12)
+    .spacing(ROW_SPACING)
     .height(Length::Fill);
 
-    container(column![title, body].spacing(12))
+    container(column![title, body].spacing(ROW_SPACING))
         .width(Length::Fill)
         .height(Length::Fill)
-        .padding(16)
+        .padding(CARD_PADDING)
         .style(byteui::feedback::dialog::card_style)
         .into()
 }
@@ -639,31 +673,44 @@ fn commit_list_view<'a>(
         .padding(8)
         .into();
     }
-    let mut col = column![].spacing(4);
+    // 卡片间距/对齐/选中样式与 Git 日志提交列表(commit_list_view)一致:
+    // 间距 8、内边距 10、button_card 三态;首行图标 + 作者(缺省回退短号)、
+    // 摘要、时间三行左缘对齐。
+    let mut col = column![].spacing(8);
     for entry in entries {
         let is_selected = state.selected() == Some(entry.oid);
-        let label = column![
-            text(entry.summary.clone())
+        let author_or_id = entry
+            .author
+            .clone()
+            .unwrap_or_else(|| entry.short_sha.clone());
+        let line1 = row![
+            icons::view(
+                icons::IconKind::GitCommitVertical,
+                byteui::theme::icon_size::row(),
+                byteui::theme::color::current().dim
+            ),
+            text(author_or_id)
                 .size(byteui::theme::font::body())
-                .color(byteui::theme::color::current().cream),
-            text(format_commit_time(entry.time))
-                .size(byteui::theme::font::caption_sm())
-                .color(byteui::theme::color::current().dim),
+                .color(byteui::theme::color::current().dim)
+                .font(iced_widget::core::Font::default()),
         ]
-        .spacing(2);
+        .spacing(8)
+        .align_y(iced_widget::core::Alignment::Center);
+        let summary_line = text(entry.summary.clone())
+            .size(byteui::theme::font::body())
+            .color(byteui::theme::color::current().cream);
+        let time_line = text(format_commit_time(entry.time))
+            .size(byteui::theme::font::caption_sm())
+            .color(byteui::theme::color::current().dim);
+        let label = column![line1, summary_line, time_line].spacing(4);
         let row_btn = button(label)
+            .padding(10)
             .on_press(Message::SelectCommit(entry.oid))
             .width(Length::Fill)
-            .padding(8)
-            .style(move |_t, _s| iced_widget::button::Style {
-                background: if is_selected {
-                    Some(byteui::theme::color::current().card.into())
-                } else {
-                    None
-                },
-                text_color: byteui::theme::color::current().body,
-                ..iced_widget::button::Style::default()
-            });
+            .style(byteui::interaction::cards::button_card(
+                is_selected,
+                byteui::theme::color::current().card,
+            ));
         col = col.push(row_btn);
     }
     scrollable(col)
@@ -709,7 +756,8 @@ fn diff_area_view<'a>(
         rollback_button(state, oid, locale),
     ]
     .spacing(8)
-    .align_y(iced_widget::core::Alignment::Center);
+    .align_y(iced_widget::core::Alignment::Center)
+    .height(Length::Fixed(header_row_height()));
 
     let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = match state
         .loaded_diff()
@@ -790,7 +838,7 @@ fn diff_area_view<'a>(
     };
 
     let mut col = column![header, content]
-        .spacing(8)
+        .spacing(SECTION_SPACING)
         .width(Length::Fill)
         .height(Length::Fill);
     if let Some(err) = state.rollback_error() {
@@ -873,6 +921,7 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extensions::diff_content::workdir_content;
     use bytegit::Repo;
     use std::process::Command;
 
@@ -972,6 +1021,27 @@ mod tests {
 
     fn fake_oid(byte: u8) -> CommitId {
         format!("{byte:02x}").repeat(20).parse().unwrap()
+    }
+
+    fn workdir_text(old: &str, new: &str) -> WorkdirDiff {
+        WorkdirDiff {
+            content: DiffBlobContent::Text {
+                old_text: old.into(),
+                new_text: new.into(),
+            },
+            body: bytegit::DiffBody::Hunks(Vec::new()),
+        }
+    }
+
+    fn fake_loaded_diff(oid: CommitId, old: &str, new: &str) -> LoadedDiff {
+        LoadedDiff {
+            oid,
+            content: DiffBlobContent::Text {
+                old_text: old.into(),
+                new_text: new.into(),
+            },
+            body: bytegit::DiffBody::Hunks(Vec::new()),
+        }
     }
 
     fn snapshot_with(entries: Vec<FileHistoryEntry>) -> FileHistorySnapshot {
@@ -1513,10 +1583,7 @@ mod tests {
                 target().file_path,
                 fake_oid(1),
                 0,
-                Ok(DiffBlobContent::Text {
-                    old_text: "a".into(),
-                    new_text: "b".into(),
-                }),
+                Ok(workdir_text("a", "b")),
             ),
             "zh-CN",
             &handle,
@@ -1542,10 +1609,7 @@ mod tests {
                 target().file_path,
                 fake_oid(1),
                 0,
-                Ok(DiffBlobContent::Text {
-                    old_text: "a".into(),
-                    new_text: "b".into(),
-                }),
+                Ok(workdir_text("a", "b")),
             ),
             "zh-CN",
             &handle,
@@ -1574,10 +1638,7 @@ mod tests {
                 target().file_path,
                 fake_oid(1),
                 0,
-                Ok(DiffBlobContent::Text {
-                    old_text: "a".into(),
-                    new_text: "b".into(),
-                }),
+                Ok(workdir_text("a", "b")),
             ),
             "zh-CN",
             &handle,
@@ -1598,13 +1659,11 @@ mod tests {
         if let Some(s) = &mut state {
             s.selected = Some(fake_oid(1));
             s.diff_content_generation = 2; // 已经又发出一次新的加载(第 2 代)。
-            s.loaded_diff = Some(LoadedDiff {
-                oid: fake_oid(1),
-                content: DiffBlobContent::Text {
-                    old_text: "post-rollback".into(),
-                    new_text: "post-rollback".into(),
-                },
-            });
+            s.loaded_diff = Some(fake_loaded_diff(
+                fake_oid(1),
+                "post-rollback",
+                "post-rollback",
+            ));
         }
         let handle = tokio::runtime::Handle::current();
         update(
@@ -1614,10 +1673,7 @@ mod tests {
                 target().file_path,
                 fake_oid(1),
                 1, // 第 1 代(回滚前发起)的结果,迟到。
-                Ok(DiffBlobContent::Text {
-                    old_text: "pre-rollback".into(),
-                    new_text: "pre-rollback".into(),
-                }),
+                Ok(workdir_text("pre-rollback", "pre-rollback")),
             ),
             "zh-CN",
             &handle,
@@ -1638,13 +1694,7 @@ mod tests {
     async fn select_commit_clears_stale_loaded_diff() {
         let mut state = Some(State::new(target()));
         if let Some(s) = &mut state {
-            s.loaded_diff = Some(LoadedDiff {
-                oid: fake_oid(9),
-                content: DiffBlobContent::Text {
-                    old_text: "old".into(),
-                    new_text: "old".into(),
-                },
-            });
+            s.loaded_diff = Some(fake_loaded_diff(fake_oid(9), "old", "old"));
         }
         let handle = tokio::runtime::Handle::current();
         update(
@@ -1665,13 +1715,7 @@ mod tests {
         let mut state = Some(State::new(target()));
         if let Some(s) = &mut state {
             s.selected = Some(fake_oid(3));
-            s.loaded_diff = Some(LoadedDiff {
-                oid: fake_oid(3),
-                content: DiffBlobContent::Text {
-                    old_text: "old".into(),
-                    new_text: "old".into(),
-                },
-            });
+            s.loaded_diff = Some(fake_loaded_diff(fake_oid(3), "old", "old"));
         }
         let handle = tokio::runtime::Handle::current();
         update(

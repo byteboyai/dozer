@@ -4,6 +4,7 @@ import { t } from '../i18n.ts';
 import { send } from '../ipc.ts';
 import { CommitDetailView } from './CommitDetailView.tsx';
 import { FileView } from './FileView.tsx';
+import { DiffView } from './DiffView.tsx';
 
 interface FileRequest {
   commit: string;
@@ -73,6 +74,21 @@ export function App({
   } else if (payload.view.kind === 'error') {
     content = (
       <div class="placeholder error">{payload.view.message}</div>
+    );
+  } else if (payload.view.kind === 'file_diff') {
+    // 文件历史弹窗:只显示单个文件的「当前 vs 选中版本」diff,复用提交详情
+    // 的 DiffView/样式(并排、+/− 着色、@@ 分段、行号、横向滚动条)。
+    content = (
+      <section class="file-card file-diff-card">
+        <DiffView
+          body={payload.view.body}
+          mode={payload.mode}
+          expanding={false}
+          expandable={false}
+          expandError={null}
+          onExpand={() => {}}
+        />
+      </section>
     );
   } else {
     content = (

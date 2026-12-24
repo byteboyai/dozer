@@ -5,13 +5,18 @@
 //! 内容读取与"能不能当文本"的判定在 `bytegit`,这里只负责把它的分类结果折成 UI 要的
 //! 二选一(可渲染 / 不可渲染)与占位文案。
 
-use bytegit::{CommitId, Content, ContentLimits, ContentPair, Repo};
+use bytegit::{
+    CommitId, Content, ContentLimits, ContentPair, DiffBody, DiffLine, Hunk, LineKind, Repo,
+};
 use std::path::Path;
 
 /// 单侧内容的字节上限(old/new 各自判定),超过就判定"不可渲染"。
 pub const MAX_DIFF_BLOB_BYTES: usize = 512 * 1024;
 
 const LIMITS: ContentLimits = ContentLimits::new(MAX_DIFF_BLOB_BYTES);
+
+/// 文件历史单文件 diff 的 patch 文本上限(网页端渲染,比原生彩色文本宽裕)。
+pub const MAX_WORKDIR_PATCH_BYTES: usize = 2 * 1024 * 1024;
 
 /// 提交 vs 磁盘的不可渲染占位文案(多一种"磁盘文件不存在"的原因)。
 const REASON_WORKDIR_KEY: (&str, &str) = ("dozer.host", "file_history.unrenderable_workdir");
@@ -91,5 +96,202 @@ pub fn workdir_content(
     match (old_text, new_text) {
         (Some(old_text), Some(new_text)) => Ok(DiffBlobContent::Text { old_text, new_text }),
         _ => Ok(not_renderable(REASON_WORKDIR_KEY)),
+    }
+}
+
+/// 文件历史弹窗网页 diff 用的数据:双侧内容(判定能否渲染) + 结构化 hunk
+/// (git-commit-content 的 DiffView 吃 `DiffBody`)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkdirDiff {
+    pub content: DiffBlobContent,
+    pub body: DiffBody,
+}
+
+/// 提交里的 `path`(旧侧)vs 磁盘实时内容(新侧),同时给出可渲染判定和
+/// 逐行 hunk(旧/新行号、增删标记)。
+pub fn workdir_diff(repo: &Repo, commit: CommitId, path: &Path) -> Result<WorkdirDiff, String> {
+    let content = workdir_content(repo, commit, path)?;
+    let body = match &content {
+        DiffBlobContent::Text { .. } => workdir_diff_body(repo, commit, path)?,
+        DiffBlobContent::NotRenderable { .. } => DiffBody::TooLarge,
+    };
+    Ok(WorkdirDiff { content, body })
+}
+
+/// `workdir_patch_limited` 的 unified patch → 结构化 [`DiffBody`]。
+/// 输入受限时返回 `TooLarge`;截断的 patch 按已有完整行尽量给出 hunk。
+pub fn workdir_diff_body(repo: &Repo, commit: CommitId, path: &Path) -> Result<DiffBody, String> {
+    let patch = repo
+        .workdir_patch_limited(
+            commit,
+            path,
+            &bytegit::PatchOptions {
+                max_output_bytes: MAX_WORKDIR_PATCH_BYTES,
+                ..bytegit::PatchOptions::default()
+            },
+        )
+        .map_err(|e| e.message().to_string())?;
+    if patch.input_limited {
+        return Ok(DiffBody::TooLarge);
+    }
+    Ok(patch_to_diff_body(&patch.text))
+}
+
+/// 解析 unified patch 里的 `@@ -a,b +c,d @@` 分段与逐行内容,忽略 `@@` 之前
+/// 的文件头以及截断提示等非 hunk 行。
+pub fn patch_to_diff_body(patch: &str) -> DiffBody {
+    let mut hunks: Vec<Hunk> = Vec::new();
+    let mut current: Option<(String, Vec<DiffLine>, u32, u32)> = None;
+    for raw in patch.lines() {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        if line.starts_with("@@ ") {
+            if let Some((header, lines, _, _)) = current.take() {
+                hunks.push(Hunk { header, lines });
+            }
+            if let Some((old_no, new_no)) = parse_hunk_starts(line) {
+                current = Some((line.to_string(), Vec::new(), old_no, new_no));
+            }
+            continue;
+        }
+        let Some((_, lines, old_no, new_no)) = current.as_mut() else {
+            continue;
+        };
+        let Some(first) = line.as_bytes().first().copied() else {
+            continue;
+        };
+        let entry = match first {
+            b' ' => {
+                let entry = DiffLine {
+                    kind: LineKind::Context,
+                    old_no: Some(*old_no),
+                    new_no: Some(*new_no),
+                    text: line[1..].to_string(),
+                    truncated: false,
+                };
+                *old_no += 1;
+                *new_no += 1;
+                entry
+            }
+            b'+' => {
+                let entry = DiffLine {
+                    kind: LineKind::Added,
+                    old_no: None,
+                    new_no: Some(*new_no),
+                    text: line[1..].to_string(),
+                    truncated: false,
+                };
+                *new_no += 1;
+                entry
+            }
+            b'-' => {
+                let entry = DiffLine {
+                    kind: LineKind::Removed,
+                    old_no: Some(*old_no),
+                    new_no: None,
+                    text: line[1..].to_string(),
+                    truncated: false,
+                };
+                *old_no += 1;
+                entry
+            }
+            b'\\' => DiffLine {
+                kind: LineKind::NoNewline,
+                old_no: None,
+                new_no: None,
+                text: line.trim_start_matches('\\').trim_start().to_string(),
+                truncated: false,
+            },
+            // 截断提示等非 hunk 行不显示成 diff 内容。
+            _ => continue,
+        };
+        lines.push(entry);
+    }
+    if let Some((header, lines, _, _)) = current.take() {
+        hunks.push(Hunk { header, lines });
+    }
+    DiffBody::Hunks(hunks)
+}
+
+fn parse_hunk_starts(header: &str) -> Option<(u32, u32)> {
+    let rest = header.strip_prefix("@@ -")?;
+    let mut parts = rest.split(' ');
+    let old = parts.next()?.split(',').next()?.parse().ok()?;
+    let new = parts
+        .next()?
+        .strip_prefix('+')?
+        .split(',')
+        .next()?
+        .parse()
+        .ok()?;
+    Some((old, new))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patch_to_diff_body_parses_hunks_and_line_numbers() {
+        let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n+extra\n three\n@@ -9 +10 @@\n-old last\n+new last\n\\ No newline at end of file\n… diff 过长,已截断显示\n";
+        let body = patch_to_diff_body(patch);
+        let DiffBody::Hunks(hunks) = body else {
+            panic!("应解析成 hunks");
+        };
+        assert_eq!(hunks.len(), 2);
+        assert_eq!(hunks[0].header, "@@ -1,3 +1,3 @@");
+        let kinds: Vec<LineKind> = hunks[0].lines.iter().map(|l| l.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                LineKind::Context,
+                LineKind::Removed,
+                LineKind::Added,
+                LineKind::Added,
+                LineKind::Context
+            ]
+        );
+        assert_eq!(
+            (
+                hunks[0].lines[0].old_no,
+                hunks[0].lines[0].new_no,
+                hunks[0].lines[0].text.as_str()
+            ),
+            (Some(1), Some(1), "one")
+        );
+        assert_eq!(
+            (
+                hunks[0].lines[1].old_no,
+                hunks[0].lines[1].new_no,
+                hunks[0].lines[1].text.as_str()
+            ),
+            (Some(2), None, "two")
+        );
+        assert_eq!(
+            (
+                hunks[0].lines[3].old_no,
+                hunks[0].lines[3].new_no,
+                hunks[0].lines[3].text.as_str()
+            ),
+            (None, Some(3), "extra")
+        );
+        assert_eq!(
+            (
+                hunks[0].lines[4].old_no,
+                hunks[0].lines[4].new_no,
+                hunks[0].lines[4].text.as_str()
+            ),
+            (Some(3), Some(4), "three")
+        );
+        assert_eq!(
+            (hunks[1].lines[0].old_no, hunks[1].lines[0].new_no),
+            (Some(9), None)
+        );
+        assert_eq!(hunks[1].lines[2].kind, LineKind::NoNewline);
+        assert_eq!(hunks[1].lines[2].text, "No newline at end of file");
+    }
+
+    #[test]
+    fn patch_to_diff_body_returns_empty_hunks_for_empty_patch() {
+        assert_eq!(patch_to_diff_body(""), DiffBody::Hunks(Vec::new()));
     }
 }

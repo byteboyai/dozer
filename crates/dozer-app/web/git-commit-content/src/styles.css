@@ -183,6 +183,7 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 
 /* 文件卡片 */
 .file-cards { display: flex; flex-direction: column; gap: 12px; }
+.file-diff-card { margin: 0; }
 .file-card {
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   /* 用 clip 而不是 hidden:不要成为滚动容器,否则 sticky 横向滚动条不跟着视口走。 */

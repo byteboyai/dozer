@@ -280,6 +280,39 @@ test('long lines wrap line text in scrollable inner spans with a per-file scroll
   assert.match(fileHtml, /class="hscroll-bar"/);
 });
 
+test('file history view renders a single split diff with the shared diff styles', () => {
+  const html = render(
+    <App
+      payload={payload({
+        mode: 'split',
+        view: {
+          kind: 'file_diff',
+          path: 'src/main.rs',
+          short_id: '0123456',
+          body: {
+            kind: 'hunks',
+            hunks: [
+              {
+                header: '@@ -1,2 +1,2 @@',
+                lines: [
+                  { kind: 'context', old_no: 1, new_no: 1, text: 'fn main() {', truncated: false },
+                  { kind: 'removed', old_no: 2, new_no: null, text: 'old();', truncated: false },
+                  { kind: 'added', old_no: null, new_no: 2, text: 'new();', truncated: false },
+                ],
+              },
+            ],
+          },
+        },
+      })}
+      nowSeconds={NOW}
+    />,
+  );
+  assert.match(html, /class="file-card file-diff-card"/);
+  assert.match(html, /class="split-row"/);
+  assert.match(html, /@@ -1,2 \+1,2 @@/);
+  assert.match(html, /new\(\)/);
+});
+
 test('empty/loading/error placeholder states', () => {
   assert.match(
     render(<App payload={payload({ view: { kind: 'empty' } })} />),

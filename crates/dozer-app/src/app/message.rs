@@ -411,18 +411,10 @@ pub enum Message {
     /// webview 池 key。副作用全在 `window_events::dispatch`,`App::update`
     /// 不处理(同 `WebViewFindFocus`)。
     WebViewPasteRequest(usize),
-    /// 文件历史弹窗 diff webview 发回的已校验协议事件。这扇窗口的 webview
-    /// 不进主窗口的 `webviews`/`browser_webviews` 池,绑定同样用轻量
-    /// `HostBinding`,不走 `HostEvent::Editor` 的 tab 查找路径(这个弹窗
-    /// 没有 tab)。
-    FileHistoryDiffWebviewEvent(
-        crate::preview::HostBinding,
-        crate::preview::WebviewEnvelope<crate::preview::EditorEvent>,
-    ),
     /// Agent 修改历史弹窗的全部消息,内核只转发不解读——见
     /// `extensions::edit_history::Message`。
     EditHistory(crate::extensions::edit_history::Message),
-    /// 修改历史弹窗 diff webview 发回的已校验协议事件(同 `FileHistoryDiffWebviewEvent`)。
+    /// 修改历史弹窗 diff webview 发回的已校验协议事件。
     EditHistoryDiffWebviewEvent(
         crate::preview::HostBinding,
         crate::preview::WebviewEnvelope<crate::preview::EditorEvent>,

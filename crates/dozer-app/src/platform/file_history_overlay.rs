@@ -53,14 +53,16 @@ fn card_logical_size(window_width: f32, window_height: f32) -> LogicalSize<f32> 
 /// `content` 之后再压一行文案,那种情况下这个矩形会比实际渲染区域略高,
 /// 已知的已接受偏差,不在这个函数里处理。
 fn diff_area_bounds(card_logical: LogicalSize<f32>) -> (f32, f32, f32, f32) {
-    let pad = 16.0;
-    let title_h = byteui::theme::font::subtitle() as f32 * 1.2;
-    let header_h = byteui::theme::font::label() as f32 * 1.2;
-    let list_w = 240.0;
-    let row_spacing = 12.0;
-    let col_spacing = 8.0;
+    // 与 `file_history::file_history_card` 的实际布局共用同一组常量与行高:
+    // 标题行 / header 行都是固定高度,网页矩形正好落在 header 下方,不再盖住
+    // 标题和「回滚」按钮。
+    let pad = file_history::CARD_PADDING;
+    let title_h = file_history::title_row_height();
+    let header_h = file_history::header_row_height();
+    let row_spacing = file_history::ROW_SPACING;
+    let col_spacing = file_history::SECTION_SPACING;
 
-    let x = pad + list_w + row_spacing;
+    let x = pad + file_history::LIST_WIDTH + row_spacing;
     let y = pad + title_h + row_spacing + header_h + col_spacing;
     let w = (card_logical.width - x - pad).max(0.0);
     let h = (card_logical.height - y - pad).max(0.0);
@@ -219,7 +221,7 @@ impl FileHistoryOverlay {
 
     /// 每帧调用:按 `app.file_history` 当前状态决定 diff webview 的存在/
     /// URL/矩形,并在 webview 已确认 ready 且有未送达内容时推一次
-    /// `SetDiffDocument`。不复用主窗口 `sync_webview_pool`(见本计划顶部
+    /// git-commit-content 载荷(`window.__dozer.dispatch`)。不复用主窗口 `sync_webview_pool`(见本计划顶部
     /// "Architecture"——那套的 IPC 路由按 `binding.panel` 分支,且池 key
     /// 空间是主窗口专属的,生搬到这扇独立窗口上要么错路由要么要新增
     /// `PanelKind` 变体,两者都不值当,这个槽位本来就只服务一个 webview)。
@@ -229,32 +231,25 @@ impl FileHistoryOverlay {
         allowed_files: Arc<std::sync::Mutex<dozer_panel_preview::assets::AllowedFiles>>,
         proxy: winit::event_loop::EventLoopProxy<Message>,
     ) {
-        let desired = app.file_history.as_ref().and_then(|s| {
-            let loaded = s.loaded_diff()?;
-            let crate::extensions::diff_content::DiffBlobContent::Text { .. } = &loaded.content
-            else {
-                return None;
-            };
-            let target = s.target()?;
-            Some((target.file_path.clone(), loaded.oid))
+        let desired = app.file_history.as_ref().is_some_and(|s| {
+            s.target().is_some()
+                && s.loaded_diff().is_some_and(|loaded| {
+                    matches!(
+                        &loaded.content,
+                        crate::extensions::diff_content::DiffBlobContent::Text { .. }
+                    )
+                })
         });
 
-        let Some((file_path, _oid)) = desired else {
+        if !desired {
             self.diff_webview = None;
             self.diff_webview_bounds = None;
             return;
         };
 
-        let binding = crate::preview::EditorHostBinding::new(
-            0,
-            crate::preview::ViewerPanel::Files,
-            0,
-            file_path,
-        );
-        let url = binding.diff_url(
-            crate::preview::scheme_query_value(),
-            app.locale.active_locale(),
-            crate::preview::editor_font(),
+        let url = format!(
+            "dozer://git-commit-content/host.html?theme={}",
+            crate::preview::scheme_query_value()
         );
         let logical_size: LogicalSize<f32> = self
             .window
@@ -283,18 +278,16 @@ impl FileHistoryOverlay {
             }
             None => {
                 let ipc_proxy = proxy;
-                let built = crate::platform::diff_webview::build_diff_webview(
+                let built = crate::platform::diff_webview::build_git_commit_webview(
                     &self.window,
-                    crate::platform::diff_webview::DiffWebviewConfig {
-                        url: url.clone(),
-                        bounds,
-                        allowed_files,
-                        expected_binding: binding.clone(),
-                        log_label: "file-history",
-                    },
-                    move |expected, event| {
-                        let _ = ipc_proxy
-                            .send_event(Message::FileHistoryDiffWebviewEvent(expected, event));
+                    url.clone(),
+                    bounds,
+                    allowed_files,
+                    "file-history",
+                    move || {
+                        let _ = ipc_proxy.send_event(Message::FileHistory(
+                            file_history::Message::DiffWebviewReady,
+                        ));
                     },
                 );
                 match built {
@@ -310,6 +303,7 @@ impl FileHistoryOverlay {
         // 内容推送:webview 已 ready 且当前内容还没送达才推。包一层闭包,让
         // 内部的早退 `return None` 只跳出这段计算,不会意外跳出整个
         // `sync_diff_webview`(万一以后有人在这段之后追加清理/日志代码)。
+        let locale = app.locale_stamp();
         let push: Option<(CommitId, String)> = (|| {
             let s = app.file_history.as_ref()?;
             if !s.diff_webview_ready() {
@@ -319,28 +313,27 @@ impl FileHistoryOverlay {
             if s.diff_sent_for() == Some(loaded.oid) {
                 return None;
             }
-            let crate::extensions::diff_content::DiffBlobContent::Text { old_text, new_text } =
-                &loaded.content
+            let crate::extensions::diff_content::DiffBlobContent::Text { .. } = &loaded.content
             else {
                 return None;
             };
-            let language = crate::preview::extension_to_syntax(std::path::Path::new(&binding.path));
-            let cmd = crate::preview::EditorCommand::SetDiffDocument {
-                old_text: old_text.clone(),
-                new_text: new_text.clone(),
-                language: language.to_string(),
-                revision: 0,
-                read_only: true,
+            let target = s.target()?;
+            let payload = crate::extensions::git_log::GitCommitViewPayload {
+                mode: crate::app::GitDiffMode::Split,
+                selected_file: None,
+                view: crate::extensions::git_log::CommitViewDto::FileDiff {
+                    path: target.file_path.display().to_string(),
+                    short_id: loaded.oid.short(7),
+                    body: loaded.body.clone().into(),
+                },
+                full_file: None,
             };
-            let script = crate::preview::dispatch_script(&crate::preview::encode_command(
-                binding.project_id,
-                binding.panel,
-                binding.tab_id,
-                &binding.document_id(),
-                0,
-                None,
-                cmd,
-            ));
+            let envelope = crate::extensions::git_log::encode_git_commit_push(
+                s.diff_content_generation(),
+                Some(locale),
+                payload,
+            );
+            let script = crate::preview::dispatch_script(&envelope);
             Some((loaded.oid, script))
         })();
         if let Some((oid, script)) = push

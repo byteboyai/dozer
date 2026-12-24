@@ -228,9 +228,22 @@ pub struct GitCommitViewPayload {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CommitViewDto {
     Empty,
-    Loading { commit: String, short_id: String },
-    Error { message: String },
-    Ready { detail: Box<CommitDetailDto> },
+    Loading {
+        commit: String,
+        short_id: String,
+    },
+    Error {
+        message: String,
+    },
+    Ready {
+        detail: Box<CommitDetailDto>,
+    },
+    /// 文件历史弹窗复用的单文件 diff 视图(当前工作区文件 vs 选中版本)。
+    FileDiff {
+        path: String,
+        short_id: String,
+        body: DiffBodyDto,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

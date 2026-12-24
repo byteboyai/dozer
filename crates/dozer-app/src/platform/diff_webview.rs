@@ -32,22 +32,16 @@ pub(crate) struct DiffWebviewConfig {
     pub log_label: &'static str,
 }
 
-/// 按统一策略创建 diff 子 webview:只认 `dozer://` 协议,页面事件必须通过
-/// `expected_binding` 的归属校验后才交给 `on_event`。
-pub(crate) fn build_diff_webview(
+/// 按统一策略创建 diff 子 webview:只认 `dozer://` 协议,原始 IPC 文本交给
+/// `on_ipc` 做协议解析/归属校验。
+fn create_diff_webview(
     window: &Arc<Window>,
-    config: DiffWebviewConfig,
-    on_event: impl Fn(HostBinding, WebviewEnvelope<EditorEvent>) + Send + 'static,
+    url: String,
+    bounds: wry::Rect,
+    allowed_files: Arc<Mutex<dozer_panel_preview::assets::AllowedFiles>>,
+    on_ipc: impl Fn(&str) + Send + 'static,
 ) -> Result<wry::WebView, String> {
-    let DiffWebviewConfig {
-        url,
-        bounds,
-        allowed_files,
-        expected_binding,
-        log_label,
-    } = config;
     let root = crate::assets::assets_root();
-
     wry::WebViewBuilder::new()
         .with_url(&url)
         .with_bounds(bounds)
@@ -62,28 +56,67 @@ pub(crate) fn build_diff_webview(
                 .body(std::borrow::Cow::Owned(reply.body))
                 .unwrap()
         })
-        .with_ipc_handler(move |req| {
-            let expected = HostBinding::new(
-                expected_binding.project_id,
-                expected_binding.panel,
-                expected_binding.tab_id,
-                expected_binding.document_id(),
-            );
-            match parse_event(req.body().as_str()) {
-                Ok(event) => {
-                    if let Err(error) = event.validate(&expected) {
-                        dozer_core::log_warn!(LOG, %error, "拒绝无效 {} diff IPC", log_label);
-                    } else {
-                        on_event(expected, event);
-                    }
-                }
-                Err(error) => {
-                    dozer_core::log_warn!(LOG, %error, "无法解析 {} diff IPC", log_label);
-                }
-            }
-        })
+        .with_ipc_handler(move |req| on_ipc(req.body().as_str()))
         .build_as_child(window)
         .map_err(|e| e.to_string())
+}
+
+/// 按统一策略创建 diff 子 webview:只认 `dozer://` 协议,页面事件必须通过
+/// `expected_binding` 的归属校验后才交给 `on_event`。
+pub(crate) fn build_diff_webview(
+    window: &Arc<Window>,
+    config: DiffWebviewConfig,
+    on_event: impl Fn(HostBinding, WebviewEnvelope<EditorEvent>) + Send + 'static,
+) -> Result<wry::WebView, String> {
+    let DiffWebviewConfig {
+        url,
+        bounds,
+        allowed_files,
+        expected_binding,
+        log_label,
+    } = config;
+
+    create_diff_webview(window, url, bounds, allowed_files, move |body| {
+        let expected = HostBinding::new(
+            expected_binding.project_id,
+            expected_binding.panel,
+            expected_binding.tab_id,
+            expected_binding.document_id(),
+        );
+        match parse_event(body) {
+            Ok(event) => {
+                if let Err(error) = event.validate(&expected) {
+                    dozer_core::log_warn!(LOG, %error, "拒绝无效 {} diff IPC", log_label);
+                } else {
+                    on_event(expected, event);
+                }
+            }
+            Err(error) => {
+                dozer_core::log_warn!(LOG, %error, "无法解析 {} diff IPC", log_label);
+            }
+        }
+    })
+}
+
+/// 创建内置面板页面(git-commit-content)的 diff 子 webview:页面发来的是
+/// 固定单槽面板的裸事件(不套 editor 信封),这里只关心 `ready` 握手。
+pub(crate) fn build_git_commit_webview(
+    window: &Arc<Window>,
+    url: String,
+    bounds: wry::Rect,
+    allowed_files: Arc<Mutex<dozer_panel_preview::assets::AllowedFiles>>,
+    log_label: &'static str,
+    on_ready: impl Fn() + Send + 'static,
+) -> Result<wry::WebView, String> {
+    create_diff_webview(window, url, bounds, allowed_files, move |body| {
+        match crate::extensions::git_log::parse_git_commit_event(body) {
+            Ok(crate::extensions::git_log::GitCommitWebviewEvent::Ready) => on_ready(),
+            Ok(_) => {}
+            Err(error) => {
+                dozer_core::log_warn!(LOG, %error, "无法解析 {} diff IPC", log_label);
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -93,20 +126,19 @@ mod tests {
     /// 真建 wry 子视图,用源码扫描钉住委派关系。
     #[test]
     fn both_history_overlays_delegate_to_the_shared_builder() {
-        for (name, source) in [
+        for (name, source, entry) in [
             (
                 "file_history_overlay.rs",
                 include_str!("file_history_overlay.rs"),
+                "diff_webview::build_git_commit_webview(",
             ),
             (
                 "edit_history_overlay.rs",
                 include_str!("edit_history_overlay.rs"),
+                "diff_webview::build_diff_webview(",
             ),
         ] {
-            assert!(
-                source.contains("diff_webview::build_diff_webview("),
-                "{name} 必须调用共用的 build_diff_webview"
-            );
+            assert!(source.contains(entry), "{name} 必须调用共用的 {entry}");
             for forbidden in [
                 "WebViewBuilder::new()",
                 "with_custom_protocol(",

@@ -250,8 +250,7 @@ impl App {
 
     fn update_inner(&mut self, message: Message) {
         match message {
-            m @ (Message::FileHistoryDiffWebviewEvent(..)
-            | Message::EditHistory(..)
+            m @ (Message::EditHistory(..)
             | Message::EditHistoryDiffWebviewEvent(..)
             | Message::UsageContentWebviewEvent(..)
             | Message::CodeHealthContentWebviewEvent(..)

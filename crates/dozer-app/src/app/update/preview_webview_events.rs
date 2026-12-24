@@ -9,14 +9,6 @@ use super::*;
 impl App {
     pub(super) fn update_preview_webview_events(&mut self, message: Message) {
         match message {
-            Message::FileHistoryDiffWebviewEvent(_binding, event) => {
-                if matches!(event.payload, crate::preview::EditorEvent::Ready { .. })
-                    && let Some(s) = self.file_history.as_mut()
-                {
-                    s.set_diff_webview_ready(true);
-                }
-                // 其余事件忽略(恒只读 diff 面板不需要 Agent 跳转/保存)。
-            }
             Message::EditHistory(msg) => self.edit_history_message(msg),
             Message::EditHistoryDiffWebviewEvent(_binding, event) => {
                 if matches!(event.payload, crate::preview::EditorEvent::Ready { .. })
