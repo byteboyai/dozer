@@ -61,7 +61,7 @@ export function Composer({
     const before = text.slice(0, start);
     const after = text.slice(end);
     const padBefore = before !== '' && !/\s$/.test(before) ? ' ' : '';
-    const padAfter = after !== '' && !/^\s/.test(after) ? ' ' : ' ';
+    const padAfter = /^\s/.test(after) ? '' : ' ';
     const inserted = `${padBefore}@${m.handle}${padAfter}`;
     const next = before + inserted + after;
     const c = before.length + inserted.length;

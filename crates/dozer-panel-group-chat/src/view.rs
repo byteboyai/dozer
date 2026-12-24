@@ -4,7 +4,7 @@ use crate::state::WorkspaceState;
 use crate::{Message, i18n};
 use byteui::interaction::icons;
 use iced_widget::core::{Border, Element, Length};
-use iced_widget::{button, column, container, text};
+use iced_widget::{Scrollable, button, column, container, scrollable, text};
 
 #[derive(Debug, Clone)]
 pub enum ShellMessage {
@@ -54,7 +54,15 @@ pub fn list_pane<'a>(
         for group in state.groups() {
             cards = cards.push(group_row(group, state, project_id, host, now_ms));
         }
-        content = content.push(cards);
+        content = content.push(
+            Scrollable::new(cards)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .direction(scrollable::Direction::Vertical(
+                    byteui::interaction::scrollbar::scrollbar(),
+                ))
+                .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style()),
+        );
     }
     container(content.padding(style.padding))
         .width(width)
@@ -99,53 +107,25 @@ fn group_row<'a>(
                 .color(c.dim)
                 .into()
         } else {
-            iced_widget::responsive(move |size| {
-                let avail = size.width.max(1.0);
-                let icon = byteui::theme::icon_size::row();
-                let font = byteui::theme::font::caption_sm() as f32;
-                let mut rows = column![].spacing(4).width(Length::Fill);
-                let mut line = iced_widget::row![]
-                    .spacing(8)
-                    .align_y(iced_widget::core::Alignment::Center);
-                let mut used = 0.0;
-                for (agent, label) in &members {
-                    let text_w: f32 = label
-                        .chars()
-                        .map(|ch| {
-                            if ch.is_ascii() {
-                                if ch.is_whitespace() { 0.33 } else { 0.55 }
-                            } else {
-                                1.0
-                            }
-                        })
-                        .sum::<f32>()
-                        * font;
-                    let chip_w = icon + 4.0 + text_w;
-                    if used > 0.0 && used + chip_w > avail {
-                        rows = rows.push(line);
-                        line = iced_widget::row![]
-                            .spacing(8)
-                            .align_y(iced_widget::core::Alignment::Center);
-                        used = 0.0;
-                    }
-                    line = line.push(
+            // 不能用 `responsive`:它默认高度 Fill,会让每张卡片撑满面板。
+            members
+                .into_iter()
+                .fold(iced_widget::row![].spacing(8), |line, (agent, label)| {
+                    line.push(
                         iced_widget::row![
-                            host.agent_icon(*agent, host.agent_icon_color(*agent)),
-                            text(label.clone())
+                            host.agent_icon(agent, host.agent_icon_color(agent)),
+                            text(label)
                                 .size(byteui::theme::font::caption_sm())
                                 .color(c.dim),
                         ]
                         .spacing(4)
                         .align_y(iced_widget::core::Alignment::Center),
-                    );
-                    used += chip_w + 8.0;
-                }
-                if used > 0.0 {
-                    rows = rows.push(line);
-                }
-                rows.into()
-            })
-            .into()
+                    )
+                })
+                .width(Length::Fill)
+                .wrap()
+                .vertical_spacing(4)
+                .into()
         };
 
     let ts = group.last_message_ms.unwrap_or(group.created_ms);
@@ -288,6 +268,23 @@ mod tests {
             let state = state(count);
             let _ = list_pane(&state, &Stub, 7, Length::Fill, Border::default());
         }
+    }
+
+    /// 卡片高度必须随内容收缩;某个子元素要求 Fill 会让每张卡片把面板高度均分。
+    #[test]
+    fn group_cards_shrink_to_their_content() {
+        let mut state = state(1);
+        let mut group = state.groups()[0].clone();
+        group.members = vec![dozer_model::GroupMemberInfo {
+            id: 1,
+            group_id: group.id,
+            agent: AgentKind::Claude,
+            handle: "claude".into(),
+            role_prompt: String::new(),
+        }];
+        update(&mut state, GcMessage::GroupsLoaded(7, Ok(vec![group])));
+        let row = group_row(&state.groups()[0], &state, 7, &Stub, 0);
+        assert!(!row.as_widget().size_hint().height.is_fill());
     }
 
     #[test]
