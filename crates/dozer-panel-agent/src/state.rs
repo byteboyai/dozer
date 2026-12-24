@@ -18,6 +18,9 @@ pub struct AgentPanelState {
     pub(crate) stream_errors: HashMap<usize, String>,
     pub stream_status: HashMap<usize, crate::stream::Status>,
     pub tabs: Vec<SessionTab>,
+    /// 由"恢复会话"打开的页签:`tab_id -> conversation_id`,用于再次点击时
+    /// 直接切回已打开的页签而不是重复恢复。
+    pub restored_conversations: HashMap<usize, String>,
     /// 当前显示的 tab 在 `tabs` 中的位置(不是 `tab_id`)。
     pub active: usize,
     pub next_tab_id: usize,
@@ -47,6 +50,7 @@ impl AgentPanelState {
             stream_status: HashMap::new(),
             stream_errors: HashMap::new(),
             tabs: Vec::new(),
+            restored_conversations: HashMap::new(),
             active: 0,
             next_tab_id: 0,
             pending: HashMap::new(),
@@ -88,6 +92,34 @@ impl AgentPanelState {
 
     pub fn tab_by_id(&self, id: usize) -> Option<&SessionTab> {
         self.tabs.iter().find(|t| t.tab_id == id)
+    }
+
+    /// 记住某个页签是恢复哪条会话打开的。
+    pub fn mark_restored_tab(&mut self, tab_id: usize, conversation_id: String) {
+        self.restored_conversations.insert(tab_id, conversation_id);
+    }
+
+    /// 该会话是否已在某个存活页签里运行;有则返回页签下标供直接切换。
+    /// 除了本面板恢复过的页签,也认 hook 上报的转写路径(手工在终端里
+    /// `resume` 同一会话时,文件名 stem 就是 conversation_id)。
+    pub fn restored_tab_index(&self, conversation_id: &str) -> Option<usize> {
+        self.tabs.iter().position(|t| {
+            if !t.alive {
+                return false;
+            }
+            if self
+                .restored_conversations
+                .get(&t.tab_id)
+                .is_some_and(|cid| cid == conversation_id)
+            {
+                return true;
+            }
+            t.transcript_path
+                .as_deref()
+                .and_then(|p| std::path::Path::new(p).file_stem())
+                .and_then(|s| s.to_str())
+                .is_some_and(|stem| stem == conversation_id)
+        })
     }
 
     pub fn active_app_cursor_mode(&self) -> bool {

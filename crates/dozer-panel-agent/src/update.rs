@@ -496,6 +496,7 @@ pub fn close_tab(state: &mut AgentPanelState, ctx: &UpdateCtx<'_>, idx: usize) {
         return;
     }
     let tab = state.tabs.remove(idx);
+    state.restored_conversations.remove(&tab.tab_id);
     state.stream_owners.remove(&tab.tab_id);
     state.stream_epochs.remove(&tab.tab_id);
     state.stream_versions.remove(&tab.tab_id);
@@ -559,9 +560,10 @@ pub fn spawn_new_tab(
     let svc = Arc::clone(ctx.svc);
     let hooks = Arc::clone(ctx.hooks);
     let caps = ctx.caps;
-    let hook_agent = match launch {
-        PickerLaunch::Agent(Some(agent)) => Some(agent),
-        _ => None,
+    let hook_agent = match &launch {
+        PickerLaunch::Agent(Some(agent)) => Some(*agent),
+        PickerLaunch::Resume { agent, .. } => Some(*agent),
+        PickerLaunch::Agent(None) | PickerLaunch::Git => None,
     };
 
     let emit_fail = emit.clone();
@@ -1721,7 +1723,7 @@ mod tests {
             let handle = tokio::runtime::Handle::current();
             let ctx = h.ctx(&svc, &handle, &|_| {});
             let mut state = AgentPanelState::new();
-            spawn_new_tab(&mut state, &ctx, |_| {}, launch, None);
+            spawn_new_tab(&mut state, &ctx, |_| {}, launch.clone(), None);
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             let hooks = h.hooks.calls.lock().unwrap().clone();
             let calls = h.svc.calls();

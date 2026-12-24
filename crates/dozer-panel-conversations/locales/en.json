@@ -25,6 +25,7 @@
   "pane_title": "Conversations",
   "generating": "Generating…",
   "generate_summary": "Generate Summary",
+  "restore_conversation": "Restore session",
   "summary.empty": "No summary has been generated for this conversation yet",
   "summary.generating": "Generating summary…",
   "no_review_content": "No review content—click a conversation in the list on the left to start reviewing",

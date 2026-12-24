@@ -112,6 +112,24 @@ fn opening_a_row_loads_turns_and_publishes_a_snapshot_with_summary_fields() {
     assert_eq!(fake.calls(), vec!["get_conversation_turns(a,-1,200)"]);
 }
 #[test]
+fn restore_conversation_requests_the_host_to_open_the_agent_tab() {
+    let f = Fixture::new(FakeConversation::default(), FakeSummary::default());
+    let mut state = state();
+    open(&f, &mut state, "a");
+    apply(
+        &mut state,
+        Message::RestoreConversation("a".into(), AgentKind::Claude),
+    );
+    assert_eq!(
+        state.take_requests(),
+        vec![ConversationsRequest::RestoreConversation {
+            conversation_id: "a".into(),
+            agent: AgentKind::Claude,
+        }]
+    );
+}
+
+#[test]
 fn load_more_appends_instead_of_replacing() {
     let fake =
         FakeConversation::default().with_turns("a", vec![turn(0, "first"), turn(2, "second")]);

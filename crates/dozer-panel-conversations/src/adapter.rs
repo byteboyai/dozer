@@ -26,6 +26,12 @@ pub enum ConversationsRequest {
         current: Option<AgentKind>,
         present: Vec<AgentKind>,
     },
+    /// 恢复历史会话:宿主在当前项目打开 agent 页签并执行该 agent 的恢复命令
+    /// (已在页签里运行则直接切换)。
+    RestoreConversation {
+        conversation_id: String,
+        agent: AgentKind,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConvHover {
@@ -92,5 +98,9 @@ pub trait PanelDisplay<M> {
     /// 保证两边算出的偏移一致;测试默认给一个常见尺寸。
     fn conversation_content_size(&self) -> Option<(f32, f32)> {
         Some((800.0, 600.0))
+    }
+    /// 该会话是否支持恢复(受支持 agent 且 conversation_id 是 CLI 认的会话 id)。
+    fn supports_conversation_restore(&self, _agent: AgentKind, _conversation_id: &str) -> bool {
+        false
     }
 }

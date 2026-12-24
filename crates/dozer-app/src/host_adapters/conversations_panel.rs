@@ -1,6 +1,6 @@
 //! Dozer presentation and native menu adapter for the neutral conversations panel.
 use crate::app::{App, HoverId, Message as AppMessage, PanelKind, Side};
-use crate::workspace::{agent_dot_color, agent_icon, relative_time_text};
+use crate::workspace::{PickerLaunch, agent_dot_color, agent_icon, relative_time_text};
 use byteui::interaction::icons::{self, IconKind};
 use dozer_model::AgentKind;
 use dozer_panel_conversations::{Message, adapter::*, update::UpdateCtx};
@@ -88,6 +88,9 @@ impl PanelDisplay<AppMessage> for App {
             &self.shell_state(),
         );
         (w > 0.0 && h > 0.0).then_some((w, h))
+    }
+    fn supports_conversation_restore(&self, agent: AgentKind, conversation_id: &str) -> bool {
+        dozer_panel_agent::launch::conversation_resume_command(agent, conversation_id).is_some()
     }
     fn menu_item<'a>(
         &self,
@@ -224,30 +227,75 @@ impl App {
         self.drain_conversations_requests();
     }
     fn drain_conversations_requests(&mut self) {
+        let Some(project_id) = self.active_project_id else {
+            return;
+        };
         let Some(ws) = self.active_workspace_mut() else {
             return;
         };
         let requests = ws.conversations.take_requests();
         for request in requests {
-            let ConversationsRequest::ShowAgentFilter {
-                at,
-                current,
-                present,
-            } = request;
-            #[cfg(target_os = "macos")]
-            {
-                let items = agent_picker_items_for(current, &present, self.locale.active_locale());
-                if let Some(msg) = self.menu_show(items, at) {
-                    self.update(AppMessage::Conversations(msg));
+            match request {
+                ConversationsRequest::ShowAgentFilter {
+                    at,
+                    current,
+                    present,
+                } => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        let items =
+                            agent_picker_items_for(current, &present, self.locale.active_locale());
+                        if let Some(msg) = self.menu_show(items, at) {
+                            self.update(AppMessage::Conversations(msg));
+                        }
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        let _ = (at, current, present);
+                        if let Some(ws) = self.active_workspace_mut() {
+                            ws.conversations.set_agent_picker_open(true);
+                        }
+                    }
                 }
+                ConversationsRequest::RestoreConversation {
+                    conversation_id,
+                    agent,
+                } => self.restore_conversation(project_id, conversation_id, agent),
             }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = (at, current, present);
-                if let Some(ws) = self.active_workspace_mut() {
-                    ws.conversations.set_agent_picker_open(true);
-                }
+        }
+    }
+
+    /// 恢复历史会话:若同一会话已在某 agent 页签里运行,直接切到该页签;否则
+    /// 在当前项目目录下新开一个 agent 页签并执行该 agent 的恢复命令,然后切到
+    /// Agent 面板。
+    pub(crate) fn restore_conversation(
+        &mut self,
+        project_id: i64,
+        conversation_id: String,
+        agent: AgentKind,
+    ) {
+        if dozer_panel_agent::launch::conversation_resume_command(agent, &conversation_id).is_none()
+        {
+            return;
+        }
+        let mut shown = false;
+        self.with_project(project_id, |ws, io| {
+            if let Some(idx) = ws.agent.restored_tab_index(&conversation_id) {
+                ws.agent.active = idx;
+                shown = true;
+                return;
             }
+            let launch = PickerLaunch::Resume {
+                agent,
+                conversation_id: conversation_id.clone(),
+            };
+            if let Some(tab_id) = ws.spawn_new_tab(io, launch, None) {
+                ws.agent.mark_restored_tab(tab_id, conversation_id.clone());
+                shown = true;
+            }
+        });
+        if shown {
+            self.show_panel(PanelKind::Agent);
         }
     }
 }

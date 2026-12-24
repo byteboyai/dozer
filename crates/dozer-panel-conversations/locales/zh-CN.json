@@ -25,6 +25,7 @@
   "pane_title": "对话",
   "generating": "生成中…",
   "generate_summary": "生成总结",
+  "restore_conversation": "恢复会话",
   "summary.empty": "该对话还没有生成总结",
   "summary.generating": "正在生成总结…",
   "no_review_content": "暂无审阅内容——点击左侧对话列表中的对话开始审阅",

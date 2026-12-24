@@ -970,7 +970,7 @@ fn agent_picker_items_separator_splits_agents_from_shells() {
             crate::chrome::native_menu::Item::Entry {
                 msg: Message::AgentPickerSelect(launch),
                 ..
-            } => Some(*launch),
+            } => Some(launch.clone()),
             _ => None,
         })
         .collect();

@@ -46,6 +46,8 @@ pub enum Message {
     ReviewTraceLoaded,
     SummaryGenerate(String, AgentKind),
     SummaryGenerateFinished(i64, String, Result<(), dozer_model::LocalizedText>),
+    /// 恢复历史会话(交给宿主打开/切换到 agent 页签)。
+    RestoreConversation(String, AgentKind),
     ListMore,
     SearchInput(String),
     SearchSubmit,
@@ -225,6 +227,14 @@ pub fn update(
         }
         Message::SummaryGenerateFinished(_, cid, result) => {
             ws_state.finish_summary_generation(cid, result)
+        }
+        Message::RestoreConversation(conversation_id, agent) => {
+            ws_state
+                .host_requests
+                .push(ConversationsRequest::RestoreConversation {
+                    conversation_id,
+                    agent,
+                });
         }
         Message::Hover(..) | Message::TextInputMenuOpen(..) | Message::SummaryLinkIgnored => {}
     }

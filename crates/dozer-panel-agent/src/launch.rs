@@ -6,10 +6,15 @@ use dozer_model::AgentKind;
 /// Agent 面板"＋"弹出菜单选择项的语义。`Agent` 复用原 `Option<AgentKind>`
 /// 语义(`None` = 纯 Shell);`Git` 在项目根开一个 shell 并自动跑 `git status`
 /// 看仓库状态。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PickerLaunch {
     Agent(Option<AgentKind>),
     Git,
+    /// 恢复历史会话:在当前项目工作目录下打开一个 agent 页签并执行恢复命令。
+    Resume {
+        agent: AgentKind,
+        conversation_id: String,
+    },
 }
 
 /// shell 单引号转义(`'` → `'\''`)。
@@ -47,6 +52,78 @@ pub fn picker_launch_command(launch: PickerLaunch, hook_exe: &str) -> Option<Str
         PickerLaunch::Agent(Some(agent)) => agent_launch_command(agent, hook_exe),
         PickerLaunch::Agent(None) => None,
         PickerLaunch::Git => Some("git status".to_string()),
+        PickerLaunch::Resume {
+            agent,
+            conversation_id,
+        } => conversation_resume_command(agent, &conversation_id),
+    }
+}
+
+fn safe_session_arg(id: &str) -> bool {
+    !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// 从 Codex rollout 文件名 stem(`rollout-<时间>-<uuid>`)里取 CLI 认的会话
+/// UUID;`codex resume <SESSION_ID>` 只认 UUID 或会话名,UUID 优先。
+fn codex_session_uuid(conversation_id: &str) -> Option<&str> {
+    let looks_uuid = |s: &str| {
+        let bytes = s.as_bytes();
+        bytes.len() == 36
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(i, b)| {
+                    if matches!(i, 8 | 13 | 18 | 23) {
+                        *b == b'-'
+                    } else {
+                        b.is_ascii_hexdigit()
+                    }
+                })
+    };
+    if looks_uuid(conversation_id) {
+        return Some(conversation_id);
+    }
+    if conversation_id.len() >= 36 {
+        let tail = &conversation_id[conversation_id.len() - 36..];
+        if looks_uuid(tail) {
+            return Some(tail);
+        }
+    }
+    None
+}
+
+/// 历史会话 → 恢复命令。只支持 `conversation_id` 本身就是该 CLI 认的会话 id
+/// 的 agent:
+/// - Claude / CodeBuddy:转写文件名 stem 就是 CLI 会话 id(`--resume <id>`);
+/// - Codex:rollout 文件名 stem = `rollout-<时间>-<uuid>`,取尾部 UUID 传给
+///   `codex resume <uuid>`;
+/// - OpenCode / Goose / Aider 等:转写文件名 stem 是 Dozer 自己的 PTY 会话 id
+///   (或没有可按 id 恢复的命令),不能当 CLI 会话 id 传给 `--session`/resume,
+///   返回 `None`(界面不显示恢复按钮)。
+///
+/// 恢复必须在原会话的工作目录下执行(Claude/CodeBuddy 按项目目录找会话,
+/// Codex resume 默认按当前 cwd 过滤),调用方在项目根目录起新页签。
+pub fn conversation_resume_command(agent: AgentKind, conversation_id: &str) -> Option<String> {
+    let id = conversation_id.trim();
+    if id.is_empty() {
+        return None;
+    }
+    match agent {
+        AgentKind::Claude => safe_session_arg(id).then(|| format!("claude --resume {id}")),
+        AgentKind::Codebuddy => safe_session_arg(id).then(|| format!("codebuddy --resume {id}")),
+        AgentKind::Codex => {
+            codex_session_uuid(id).map(|uuid| format!("codex resume {uuid}"))
+        }
+        AgentKind::Unknown
+        | AgentKind::Opencode
+        | AgentKind::Goose
+        | AgentKind::Aider
+        | AgentKind::V8agent
+        | AgentKind::Qodercn
+        | AgentKind::Doubao => None,
     }
 }
 
@@ -210,6 +287,53 @@ mod tests {
         assert_eq!(
             picker_launch_command(PickerLaunch::Git, "/x/dozer-hook"),
             Some("git status".to_string())
+        );
+    }
+
+    #[test]
+    fn conversation_resume_command_supports_agents_whose_transcript_id_is_the_cli_id() {
+        assert_eq!(
+            conversation_resume_command(AgentKind::Claude, "550e8400-e29b-41d4-a716-446655440000"),
+            Some("claude --resume 550e8400-e29b-41d4-a716-446655440000".into())
+        );
+        assert_eq!(
+            conversation_resume_command(AgentKind::Codebuddy, "sess-1"),
+            Some("codebuddy --resume sess-1".into())
+        );
+        assert_eq!(
+            conversation_resume_command(
+                AgentKind::Codex,
+                "rollout-2026-10-08T20-18-44-01a11b73-a014-7003-893d-5e82433c1f01"
+            ),
+            Some("codex resume 01a11b73-a014-7003-893d-5e82433c1f01".into())
+        );
+        assert_eq!(
+            conversation_resume_command(AgentKind::Codex, "01a11b73-a014-7003-893d-5e82433c1f01"),
+            Some("codex resume 01a11b73-a014-7003-893d-5e82433c1f01".into())
+        );
+    }
+
+    #[test]
+    fn conversation_resume_command_hides_unsupported_or_unsafe_ids() {
+        assert_eq!(
+            conversation_resume_command(AgentKind::Opencode, "dozer-session-id"),
+            None,
+            "OpenCode 转写 stem 是 Dozer 会话 id,不是 opencode --session 认的 id"
+        );
+        assert_eq!(
+            conversation_resume_command(AgentKind::Goose, "dozer-session-id"),
+            None
+        );
+        assert_eq!(conversation_resume_command(AgentKind::Aider, "dozer-session"), None);
+        assert_eq!(conversation_resume_command(AgentKind::Unknown, "x"), None);
+        assert_eq!(conversation_resume_command(AgentKind::Claude, ""), None);
+        assert_eq!(
+            conversation_resume_command(AgentKind::Claude, "x; rm -rf /"),
+            None
+        );
+        assert_eq!(
+            conversation_resume_command(AgentKind::Codex, "rollout-2026-10-08T20-18-44-short"),
+            None
         );
     }
 

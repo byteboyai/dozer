@@ -4626,12 +4626,19 @@ impl App {
             // 对话面板的总结区现在由 iced 原生画在标题栏下方、webview 上方:
             // 原生子视图不听 iced 绘制顺序,必须按同一份高度估算把 webview 下推。
             if kind == PanelKind::Conversations {
+                let can_restore = ws.conversations.review.as_ref().is_some_and(|rv| {
+                    ws.conversations.current_conversation_id().is_some_and(|cid| {
+                        dozer_panel_agent::launch::conversation_resume_command(rv.agent, cid)
+                            .is_some()
+                    })
+                });
                 let h = dozer_panel_conversations::summary_view::summary_area_height(
                     &ws.conversations,
                     dozer_panel_conversations::adapter::ConversationsCapabilities::all(),
                     locale,
                     bounds.2,
                     bounds.3,
+                    can_restore,
                 );
                 let summary_shift = if h > 0.0 {
                     h + crate::theme::region::review_content_pane().gap

@@ -25,9 +25,13 @@ fn has_summary(rv: &ReviewView) -> bool {
         .is_some_and(|s| !s.trim().is_empty())
 }
 
-fn visible(state: &WorkspaceState, caps: ConversationsCapabilities) -> Option<&ReviewView> {
+fn visible(
+    state: &WorkspaceState,
+    caps: ConversationsCapabilities,
+    can_restore: bool,
+) -> Option<&ReviewView> {
     let rv = state.review.as_ref()?;
-    let show = caps.summaries || has_summary(rv);
+    let show = caps.summaries || has_summary(rv) || can_restore;
     show.then_some(rv)
 }
 
@@ -97,8 +101,9 @@ pub fn summary_area_height(
     locale: &str,
     content_width: f32,
     content_height: f32,
+    can_restore: bool,
 ) -> f32 {
-    let Some(rv) = visible(state, caps) else {
+    let Some(rv) = visible(state, caps, can_restore) else {
         return 0.0;
     };
     if content_width <= 0.0 || content_height <= 0.0 {
@@ -165,8 +170,8 @@ pub fn summary_area_height(
         total += text_height(&text, width, caption_size);
     }
 
-    // 右下角按钮行(生成总结;恢复会话按钮 #348 之后同排)。
-    if caps.summaries {
+    // 右下角按钮行(恢复会话 / 生成总结同排)。
+    if caps.summaries || can_restore {
         sections += 1;
         total += BUTTON_H;
     }
@@ -291,15 +296,24 @@ pub fn summary_area<'a, M: Clone + 'a>(
     app: &'a impl PanelDisplay<M>,
     caps: ConversationsCapabilities,
 ) -> Option<Element<'a, M, iced_widget::Theme, iced_renderer::Renderer>> {
-    let rv = visible(state, caps)?;
+    let rv = state.review.as_ref()?;
+    let cid = state.current_conversation_id().unwrap_or("");
+    let can_restore = app.supports_conversation_restore(rv.agent, cid);
+    let rv = visible(state, caps, can_restore)?;
     let (content_w, content_h) = app.conversation_content_size().unwrap_or((0.0, 0.0));
-    let height = summary_area_height(state, caps, app.locale(), content_w, content_h);
+    let height = summary_area_height(
+        state,
+        caps,
+        app.locale(),
+        content_w,
+        content_h,
+        can_restore,
+    );
     if height <= 0.0 {
         return None;
     }
     let locale = app.locale();
     let colors = byteui::theme::color::current();
-    let cid = state.current_conversation_id().unwrap_or("");
     let generating = state.summary_generating(cid);
     let has_summary = has_summary(rv);
 
@@ -382,30 +396,44 @@ pub fn summary_area<'a, M: Clone + 'a>(
         );
     }
 
-    if caps.summaries {
+    if caps.summaries || can_restore {
         let mut actions = row![iced_widget::space::horizontal()]
             .width(Length::Fill)
-            .align_y(iced_widget::core::Alignment::Center);
-        let label = if generating {
-            t("generating", "Generating…", locale)
-        } else {
-            t("generate_summary", "Generate Summary", locale)
-        };
-        // 生成中不可点;不调用 `wrap` 以免仍生成可触发消息。
-        let msg = if generating {
-            None
-        } else {
-            Some(app.wrap(Message::SummaryGenerate(
-                cid.to_string(),
-                rv.agent,
-            )))
-        };
-        actions = actions.push(action_button(
-            label,
-            colors.gold,
-            !generating,
-            msg,
-        ));
+            .align_y(iced_widget::core::Alignment::Center)
+            .spacing(6);
+        if can_restore {
+            actions = actions.push(action_button(
+                t("restore_conversation", "Restore session", locale),
+                colors.gold,
+                true,
+                Some(app.wrap(Message::RestoreConversation(
+                    cid.to_string(),
+                    rv.agent,
+                ))),
+            ));
+        }
+        if caps.summaries {
+            let label = if generating {
+                t("generating", "Generating…", locale)
+            } else {
+                t("generate_summary", "Generate Summary", locale)
+            };
+            // 生成中不可点;不调用 `wrap` 以免仍生成可触发消息。
+            let msg = if generating {
+                None
+            } else {
+                Some(app.wrap(Message::SummaryGenerate(
+                    cid.to_string(),
+                    rv.agent,
+                )))
+            };
+            actions = actions.push(action_button(
+                label,
+                colors.gold,
+                !generating,
+                msg,
+            ));
+        }
         inner = inner.push(
             container(actions)
                 .width(Length::Fill)
@@ -467,6 +495,7 @@ mod tests {
                 "zh-CN",
                 800.0,
                 600.0,
+                false,
             ),
             0.0
         );
@@ -478,6 +507,7 @@ mod tests {
                 "zh-CN",
                 800.0,
                 600.0,
+                false,
             ),
             0.0
         );
@@ -488,6 +518,7 @@ mod tests {
                 "zh-CN",
                 800.0,
                 600.0,
+                false,
             ) > 0.0,
             "支持生成总结时即使没有总结也显示空态与按钮"
         );
@@ -499,8 +530,31 @@ mod tests {
                 "zh-CN",
                 800.0,
                 600.0,
+                false,
             ) > 0.0,
             "不支持生成但已有总结时仍显示总结正文"
+        );
+        assert_eq!(
+            summary_area_height(
+                &empty,
+                ConversationsCapabilities::default(),
+                "zh-CN",
+                800.0,
+                600.0,
+                false,
+            ),
+            0.0
+        );
+        assert!(
+            summary_area_height(
+                &empty,
+                ConversationsCapabilities::default(),
+                "zh-CN",
+                800.0,
+                600.0,
+                true,
+            ) > 0.0,
+            "可恢复会话时即使不支持生成且没有总结也显示按钮行"
         );
     }
 
@@ -515,6 +569,7 @@ mod tests {
             "zh-CN",
             800.0,
             600.0,
+            false,
         );
         let long_h = summary_area_height(
             &long,
@@ -522,6 +577,7 @@ mod tests {
             "zh-CN",
             800.0,
             600.0,
+            false,
         );
         assert!(short_h > 0.0);
         assert!(long_h > short_h);
@@ -537,6 +593,7 @@ mod tests {
             "zh-CN",
             800.0,
             600.0,
+            false,
         );
         s.start_summary_generation("c1".into());
         let generating = summary_area_height(
@@ -545,6 +602,7 @@ mod tests {
             "zh-CN",
             800.0,
             600.0,
+            false,
         );
         assert!(generating > base);
         s.finish_summary_generation(
@@ -557,6 +615,7 @@ mod tests {
             "zh-CN",
             800.0,
             600.0,
+            false,
         );
         assert!(failed > base);
     }
