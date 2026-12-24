@@ -258,6 +258,24 @@ mod tests {
     }
 
     #[test]
+    fn apply_early_returns_never_create_or_empty_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // 卸载不存在的文件:早退且不创建父目录/空文件。
+        let missing = dir.path().join("new-dir").join("CLAUDE.md");
+        assert_eq!(apply(&missing, "dozer", false), 0);
+        assert!(!missing.exists());
+        assert!(!missing.parent().unwrap().exists());
+
+        // 幂等安装:内容未变的早退不截断原文件。
+        let path = dir.path().join("CLAUDE.md");
+        assert_eq!(apply(&path, "dozer", true), 0);
+        let installed = std::fs::read_to_string(&path).unwrap();
+        assert!(!installed.is_empty());
+        assert_eq!(apply(&path, "dozer", true), 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), installed);
+    }
+
+    #[test]
     fn only_agents_with_a_known_rules_file_get_one() {
         assert!(rules_path_for("claude", "DOZER").is_some());
         assert!(rules_path_for("codex", "DOZER").is_some());

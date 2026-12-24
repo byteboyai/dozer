@@ -37,6 +37,91 @@ fn id_not_found(id: i64) -> anyhow::Error {
     anyhow::anyhow!("任务不存在: id={id}")
 }
 
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
+fn days_in_month(y: i64, m: u32) -> u32 {
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    (days_from_civil(ny, nm, 1) - days_from_civil(y, m, 1)) as u32
+}
+
+/// `YYYY-MM-DD` 严格格式(4 位年、2 位月日)且是合法公历日期。
+fn parse_plan_date(s: &str) -> Option<(i64, u32, u32)> {
+    let bytes = s.as_bytes();
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes
+            .iter()
+            .enumerate()
+            .all(|(i, b)| i == 4 || i == 7 || b.is_ascii_digit())
+    {
+        return None;
+    }
+    let y: i64 = s[0..4].parse().ok()?;
+    let m: u32 = s[5..7].parse().ok()?;
+    let d: u32 = s[8..10].parse().ok()?;
+    if !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+/// 把旧数据里的 `MM-DD`(也容忍缺前导零)补全为 `YYYY-MM-DD`:年份取任务
+/// 创建时的年份;若该月日早于创建日 6 个月以上,算作下一年。
+fn migrate_plan_date_value(value: &str, created_ms: u64) -> Option<String> {
+    if parse_plan_date(value).is_some() {
+        return None;
+    }
+    let (mm, dd) = value.split_once('-')?;
+    if dd.contains('-') {
+        return None;
+    }
+    let m: u32 = mm.trim().parse().ok()?;
+    let d: u32 = dd.trim().parse().ok()?;
+    if !(1..=12).contains(&m) || d == 0 {
+        return None;
+    }
+    let created_days = (created_ms / 86_400_000) as i64;
+    let (cy, cm, cd) = civil_from_days(created_days);
+    if d > days_in_month(cy, m) {
+        return None;
+    }
+    // 创建日往前推 6 个月(月末夹到当月最后一天)。候选日期严格早于该
+    // 阈值才算“早于创建日 6 个月以上”。
+    let idx = cy * 12 + (cm as i64 - 1) - 6;
+    let ty = idx.div_euclid(12);
+    let tm = (idx.rem_euclid(12) + 1) as u32;
+    let td = cd.min(days_in_month(ty, tm));
+    let threshold = days_from_civil(ty, tm, td);
+    let candidate = days_from_civil(cy, m, d);
+    let year = if candidate < threshold { cy + 1 } else { cy };
+    if d > days_in_month(year, m) {
+        return None;
+    }
+    Some(format!("{year:04}-{m:02}-{d:02}"))
+}
+
 /// `RETURNING`/`SELECT` 都用这份列顺序,`query_row`/`query_map` 的行映射
 /// 闭包与之一一对应。
 const TODO_COLUMNS: &str = "id, project_id, text, done, paused, rank, created_ms, \
@@ -152,6 +237,41 @@ impl TodoStore {
                     .with_context(|| format!("迁移 {column} 列"))?;
             }
         }
+        // 一次性数据迁移:计划日期从旧 `MM-DD` 改为 `YYYY-MM-DD`。
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS todo_migrations (version INTEGER PRIMARY KEY);",
+        )?;
+        let migrated: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM todo_migrations WHERE version = 1",
+            [],
+            |r| r.get(0),
+        )?;
+        if migrated == 0 {
+            let tx = conn.unchecked_transaction()?;
+            let rows: Vec<(i64, String, i64)> = {
+                let mut stmt = tx.prepare(
+                    "SELECT id, plan_date, created_ms FROM todos WHERE plan_date IS NOT NULL",
+                )?;
+                let mapped = stmt.query_map([], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })?;
+                mapped.collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            for (id, old, created_ms) in rows {
+                if let Some(new_date) = migrate_plan_date_value(&old, created_ms.max(0) as u64) {
+                    tx.execute(
+                        "UPDATE todos SET plan_date = ?1 WHERE id = ?2",
+                        params![new_date, id],
+                    )?;
+                }
+            }
+            tx.execute("INSERT INTO todo_migrations(version) VALUES (1)", [])?;
+            tx.commit()?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -217,6 +337,11 @@ impl TodoStore {
             plan_date,
             user_requested,
         } = options;
+        if let Some(plan_date) = plan_date
+            && parse_plan_date(plan_date).is_none()
+        {
+            anyhow::bail!("计划日期格式应为 YYYY-MM-DD: {plan_date}");
+        }
         let conn = self.conn.lock_recover("todo.db");
         let min_rank: Option<i64> = conn.query_row(
             "SELECT MIN(rank) FROM todos WHERE project_id = ?1 AND done = 0",
@@ -396,6 +521,11 @@ impl TodoStore {
     }
 
     pub fn set_plan_date(&self, id: i64, plan_date: Option<&str>) -> Result<TodoInfo> {
+        if let Some(plan_date) = plan_date
+            && parse_plan_date(plan_date).is_none()
+        {
+            anyhow::bail!("计划日期格式应为 YYYY-MM-DD: {plan_date}");
+        }
         let conn = self.conn.lock_recover("todo.db");
         let sql = format!("UPDATE todos SET plan_date = ?1 WHERE id = ?2 RETURNING {TODO_COLUMNS}");
         conn.query_row(&sql, params![plan_date, id], row_to_todo)
@@ -653,13 +783,13 @@ mod tests {
                 "带选项",
                 NewTodoOptions {
                     category_id: Some(7),
-                    plan_date: Some("12-23"),
+                    plan_date: Some("2026-12-23"),
                     ..Default::default()
                 },
             )
             .unwrap();
         assert_eq!(t.category_id, Some(7));
-        assert_eq!(t.plan_date.as_deref(), Some("12-23"));
+        assert_eq!(t.plan_date.as_deref(), Some("2026-12-23"));
     }
 
     #[test]
@@ -750,10 +880,98 @@ mod tests {
     fn set_plan_date_sets_and_clears() {
         let (_dir, store) = store();
         let t = store.add(1, "任务", None).unwrap();
-        let with_date = store.set_plan_date(t.id, Some("08-10")).unwrap();
-        assert_eq!(with_date.plan_date, Some("08-10".to_string()));
+        let with_date = store.set_plan_date(t.id, Some("2026-08-10")).unwrap();
+        assert_eq!(with_date.plan_date, Some("2026-08-10".to_string()));
+        assert!(store.set_plan_date(t.id, Some("08-10")).is_err());
+        assert!(store.set_plan_date(t.id, Some("2026-02-30")).is_err());
         let cleared = store.set_plan_date(t.id, None).unwrap();
         assert_eq!(cleared.plan_date, None);
+    }
+
+    fn ms_at_noon(y: i64, m: u32, d: u32) -> u64 {
+        let days = days_from_civil(y, m, d);
+        (days * 86_400_000 + 12 * 3_600_000) as u64
+    }
+
+    #[test]
+    fn legacy_month_day_plan_dates_migrate_once_with_cross_year_rules() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("migrate.db");
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE todos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    done INTEGER NOT NULL DEFAULT 0,
+                    paused INTEGER NOT NULL DEFAULT 0,
+                    rank INTEGER NOT NULL,
+                    created_ms INTEGER NOT NULL,
+                    completed_at_ms INTEGER,
+                    plan_date TEXT,
+                    dispatch_session_id TEXT,
+                    dispatch_at_ms INTEGER,
+                    category_id INTEGER,
+                    assigned_agent TEXT
+                 );",
+            )
+            .unwrap();
+            let rows = [
+                (1, "01-05", ms_at_noon(2026, 12, 20)),
+                (2, "07-05", ms_at_noon(2026, 12, 20)),
+                (3, "12-23", ms_at_noon(2026, 6, 15)),
+                (4, "10-09", ms_at_noon(2026, 6, 15)),
+                (5, "01-15", ms_at_noon(2025, 12, 1)),
+                // 恰好 6 个月之前不算「6 个月以上」,留在创建年。
+                (6, "01-01", ms_at_noon(2026, 7, 1)),
+            ];
+            for (id, plan_date, created_ms) in rows {
+                conn.execute(
+                    "INSERT INTO todos (id, project_id, text, done, rank, created_ms, plan_date)
+                     VALUES (?1, 1, '任务', 0, 0, ?2, ?3)",
+                    params![id, created_ms as i64, plan_date],
+                )
+                .unwrap();
+            }
+        }
+        let store = TodoStore::new(&db).unwrap();
+        let dates: Vec<(i64, Option<String>)> = store
+            .list(1)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.id, t.plan_date))
+            .collect();
+        assert_eq!(
+            dates,
+            vec![
+                (1, Some("2027-01-05".into())),
+                (2, Some("2026-07-05".into())),
+                (3, Some("2026-12-23".into())),
+                (4, Some("2026-10-09".into())),
+                (5, Some("2026-01-15".into())),
+                (6, Some("2026-01-01".into())),
+            ]
+        );
+        drop(store);
+        // 迁移只跑一次:之后即使库里再出现 MM-DD 也不会再被改写。
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute(
+                "INSERT INTO todos (project_id, text, done, rank, created_ms, plan_date)
+                 VALUES (1, '手动旧值', 0, 1, ?1, '03-04')",
+                params![ms_at_noon(2026, 12, 20) as i64],
+            )
+            .unwrap();
+        }
+        let reopened = TodoStore::new(&db).unwrap();
+        let old = reopened
+            .list(1)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.text == "手动旧值")
+            .unwrap();
+        assert_eq!(old.plan_date.as_deref(), Some("03-04"));
     }
 
     #[test]
@@ -1018,7 +1236,7 @@ mod tests {
     fn organising_a_task_does_not_move_updated_by() {
         let (_dir, store) = store();
         let id = store.add(1, "a", Some("claude")).unwrap().id;
-        store.set_plan_date(id, Some("01-02")).unwrap();
+        store.set_plan_date(id, Some("2026-01-02")).unwrap();
         store
             .assign_agent(id, dozer_core::protocol::AgentKind::Claude)
             .unwrap();

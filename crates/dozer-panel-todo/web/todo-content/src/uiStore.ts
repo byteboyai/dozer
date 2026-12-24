@@ -1,4 +1,4 @@
-import type { StatusFilter, ViewPayload } from './types.ts';
+import type { ViewPayload } from './types.ts';
 import { DONE_PAGE } from './segments.ts';
 
 /** 每个项目各自保留的纯前端视图状态(不回传 Rust)。 */
@@ -7,7 +7,9 @@ export interface ProjectUi {
   search: string;
   /** 搜索框草稿 */
   searchDraft: string;
-  status: StatusFilter;
+  /** 计划日期范围(YYYY-MM-DD),null = 该端不限 */
+  dateFrom: string | null;
+  dateTo: string | null;
   addDraft: string;
   /** “已完成”当前最多显示几条;换分类/来源/状态/项目回到默认 */
   doneLimit: number;
@@ -32,7 +34,8 @@ function fresh(): ProjectUi {
   return {
     search: '',
     searchDraft: '',
-    status: 'all',
+    dateFrom: null,
+    dateTo: null,
     addDraft: '',
     doneLimit: DONE_PAGE,
     addCategory: null,
@@ -86,12 +89,14 @@ export class UiStore {
       ui.doneLimit = DONE_PAGE;
     }
     ui.categoryKey = p.category_key;
-    // 添加框的默认分类跟着左栏走;只有左栏换了分类才覆盖用户在框里的选择
-    // (来源筛选变化拼在 `|` 后面,不算)。
-    const node = p.category_key.split('|')[0]!;
-    if (node !== ui.addCategoryKey) {
-      ui.addCategoryKey = node;
-      ui.addCategory = node.startsWith('node:') ? Number(node.slice(5)) : null;
+    // 添加框的默认分类跟着左栏走;只有左栏分类选择变了才覆盖用户在框里的选择
+    // (来源/状态筛选拼在 `|` 后面,不算)。只选中一个真实分类节点时默认它,
+    // 多选或未选分类时默认未分类。
+    const categoryKey = p.category_key.split('|')[0]!;
+    if (categoryKey !== ui.addCategoryKey) {
+      ui.addCategoryKey = categoryKey;
+      const single = /^node:(\d+)$/.exec(categoryKey);
+      ui.addCategory = single ? Number(single[1]) : null;
     }
     // 添加失败:框里没有新草稿时把原样内容填回去。
     if (p.add_failed && p.add_failed.seq !== ui.addFailedSeq) {

@@ -142,6 +142,21 @@ pub struct SummaryBatchInfo {
     pub updated_ts_ms: u64,
 }
 
+/// 提交前的补总结批次预览(只读):会生成多少条、跳过多少条,以及是否已有
+/// 同项目进行中的批次。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SummaryBatchPreview {
+    /// 项目里可选的会话总数。
+    pub total: u32,
+    /// 需要生成/更新的会话数。
+    pub to_generate: u32,
+    /// 已是最新而跳过的会话数。
+    pub skipped: u32,
+    /// 同 `cwd` 正在排队的批次;`None` = 没有进行中的批次。
+    #[serde(default)]
+    pub active_batch: Option<SummaryBatchInfo>,
+}
+
 /// summary provider 解析结果(spec 2026-09-26 第 5 节)。`required` 为真表示
 /// 未配置(UI 应提示选择已安装总结器);`source` 取值 `ui`/`summary`/
 /// `default_agent`,供 UI 明示来源。

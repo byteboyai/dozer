@@ -157,14 +157,18 @@ impl TodoDetailOverlay {
             return;
         };
         let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
-        let menu_open = ws.todo.detail_menu.is_some();
         let window_logical: LogicalSize<f32> = self
             .window
             .inner_size()
             .to_logical(self.window.scale_factor());
         let card = card_logical_size(&self.window);
         let offset = centered_card_offset(window_logical, card);
-        let (x, y, w, h) = todo::detail_web::web_rect(card.width, card.height, has_conversation);
+        let (x, y, w, h) = todo::detail_web::web_rect_with_menu(
+            card.width,
+            card.height,
+            has_conversation,
+            ws.todo.detail_menu,
+        );
         let rect = (x + offset.x, y + offset.y, w, h);
         let bounds = wry::Rect {
             position: wry::dpi::LogicalPosition::new(rect.0 as f64, rect.1 as f64).into(),
@@ -184,8 +188,9 @@ impl TodoDetailOverlay {
             let _ = view.set_bounds(bounds);
             self.web_rect = Some(rect);
         }
-        // 分类/状态/日历菜单叠在正文区上,webview 恒在原生内容之上盖不住,菜单开着时先藏起来。
-        let visible = !menu_open && self.web_pushed.is_some();
+        // 分类/状态/日历菜单打开时 webview 只缩窄到菜单左侧(见 `web_rect_with_menu`),
+        // 正文保持可见,菜单不会被盖住。
+        let visible = self.web_pushed.is_some();
         if self.web_visible != visible {
             let _ = view.set_visible(visible);
             self.web_visible = visible;
@@ -206,7 +211,7 @@ impl TodoDetailOverlay {
             self.web_pushed = Some(json);
         }
         // 首次推完内容后立刻显示(页面已 ready,不会再露白底)。
-        let visible = !menu_open && self.web_pushed.is_some();
+        let visible = self.web_pushed.is_some();
         if self.web_visible != visible {
             let _ = view.set_visible(visible);
             self.web_visible = visible;

@@ -16,7 +16,8 @@ where
 }
 use byteui::interaction::icons;
 use dozer_model::{MemorySource, ProjectInfo, ReviewAction, ReviewState};
-use iced_widget::core::{Border, Element, Length};
+use iced_widget::core::text::LineHeight;
+use iced_widget::core::{Border, Color, Element, Length};
 use iced_widget::{MouseArea, button, column, container, row};
 use std::path::PathBuf;
 
@@ -32,7 +33,8 @@ use crate::{delete, links, rules, scaffold, state::*};
 pub struct ProjectPaneHover {
     pub docs_add: f32,
     pub remote_add: f32,
-    pub memory_add: f32,
+    pub memory_import: f32,
+    pub refresh: f32,
 }
 
 /// 面板主入口——`project` 为 `None` 时内核不会真正走到这里
@@ -193,20 +195,34 @@ pub fn view<'a, M: 'a>(
             )
         })
         .unwrap_or_else(|| t("usage.label", "Project storage", locale));
-    content = content.push(
-        row![
-            icons::view(
-                icons::IconKind::CircleSmall,
-                byteui::theme::icon_size::row(),
-                byteui::theme::color::current().cream
-            ),
-            text(usage_label)
-                .size(byteui::theme::font::label())
-                .color(byteui::theme::color::current().cream),
-        ]
-        .spacing(6)
-        .align_y(iced_widget::core::Alignment::Center),
-    );
+    let usage_row: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> = row![
+        icons::view(
+            icons::IconKind::CircleSmall,
+            byteui::theme::icon_size::row(),
+            byteui::theme::color::current().cream
+        ),
+        text(usage_label)
+            .size(byteui::theme::font::label())
+            .color(byteui::theme::color::current().cream),
+        iced_widget::space::horizontal(),
+        icons::icon_button_entry(
+            icons::IconKind::RefreshCw,
+            byteui::theme::icon_size::row(),
+            false,
+            ws_state.refresh_pending,
+            hover.refresh,
+            false,
+            byteui::theme::geometry::tab_button_size(),
+            !ws_state.refresh_pending,
+            Message::RefreshProjectInfo,
+            |hovered| Message::ToolbarHover(ProjectToolbarTarget::Refresh, hovered),
+            t("refresh", "Refresh", locale),
+        ),
+    ]
+    .spacing(6)
+    .align_y(iced_widget::core::Alignment::Center)
+    .into();
+    content = content.push(usage_row.map(|m| display.wrap(m)));
 
     // 「项目文档」下的文件树项都包在 iced button 里,button 默认左内边距 10px;
     // 为与之左对齐,标签行统一左缩 10px,值文本缩进到与文件树文件名同列。
@@ -310,7 +326,15 @@ pub fn view<'a, M: 'a>(
         .map(|m| display.wrap(m)),
     );
     content = content.push(
-        memory_section(locale, ws_state, hover.memory_add, now_ms()).map(|m| display.wrap(m)),
+        memory_section(
+            locale,
+            ws_state,
+            hover.memory_import,
+            now_ms(),
+            display.tree_row_font_size(),
+            display.line_height_factor(),
+        )
+        .map(|m| display.wrap(m)),
     );
 
     if let Some(err) = &ws_state.error {
@@ -328,12 +352,14 @@ pub fn view<'a, M: 'a>(
             byteui::interaction::scrollbar::scrollbar(),
         ))
         .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
-    let body = column![
-        head,
-        scroll,
-        project_footer_bar(locale).map(|m| display.wrap(m))
-    ]
-    .spacing(0);
+    let mut body = column![head, scroll].spacing(0);
+    if let Some(run) = &ws_state.scaffold_run
+        && run.started
+        && !ws_state.scaffold_popup_open
+    {
+        body = body.push(background_repair_row(run, locale).map(|m| display.wrap(m)));
+    }
+    let body = body.push(project_footer_bar(locale).map(|m| display.wrap(m)));
 
     let base =
         container(body)
@@ -403,6 +429,114 @@ pub fn footer_min_width() -> f32 {
     let label_px = byteui::theme::font::label() as f32;
     let button_w = icon + 6.0 + label_px * 4.0 + 16.0;
     button_w * 2.0 + 6.0 + 16.0
+}
+
+/// 弹窗关掉后仍留在面板上的修复进度条:补总结在后台继续,并允许取消排队任务。
+fn background_repair_row<'a>(
+    run: &'a ScaffoldRunState,
+    locale: &'a str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
+    let (glyph, glyph_color, detail) = match &run.backfill {
+        BackfillStepState::Pending => (
+            "…",
+            colors.gold,
+            t("scaffold.background_running", "Repairing project…", locale),
+        ),
+        BackfillStepState::Running(p) => (
+            "…",
+            colors.gold,
+            t_args(
+                "scaffold.backfill_progress",
+                "Summarizing {completed}/{total}",
+                locale,
+                &[
+                    ("completed", &p.completed.to_string()),
+                    ("total", &p.total.to_string()),
+                ],
+            ),
+        ),
+        BackfillStepState::Failed(error) => ("!", colors.red, crate::i18n::t_from(error, locale)),
+        BackfillStepState::Done(p) if p.cancelled > 0 && p.failed == 0 => (
+            "!",
+            colors.gold,
+            t_args(
+                "scaffold.backfill_cancelled",
+                "Cancelled {cancelled}",
+                locale,
+                &[("cancelled", &p.cancelled.to_string())],
+            ),
+        ),
+        BackfillStepState::Done(p) if p.failed > 0 => (
+            "!",
+            colors.red,
+            t_args(
+                "scaffold.backfill_done_failed",
+                "Succeeded {succeeded} / failed {failed} / skipped {skipped}",
+                locale,
+                &[
+                    ("succeeded", &p.succeeded.to_string()),
+                    ("failed", &p.failed.to_string()),
+                    ("skipped", &p.skipped.to_string()),
+                ],
+            ),
+        ),
+        BackfillStepState::Done(p) => (
+            "✓",
+            colors.green,
+            t_args(
+                "scaffold.backfill_done",
+                "Succeeded {succeeded} / skipped {skipped}",
+                locale,
+                &[
+                    ("succeeded", &p.succeeded.to_string()),
+                    ("skipped", &p.skipped.to_string()),
+                ],
+            ),
+        ),
+    };
+    let mut row_content = row![
+        text(glyph)
+            .size(byteui::theme::font::body())
+            .color(glyph_color),
+        text(detail)
+            .size(byteui::theme::font::caption())
+            .color(colors.body)
+            .width(Length::Fill),
+    ]
+    .spacing(6)
+    .align_y(iced_widget::core::Alignment::Center);
+    let running = !matches!(
+        run.backfill,
+        BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+    );
+    if running && run.batch_id.is_some() {
+        row_content = row_content.push(scaffold_action_maybe(
+            t("scaffold.cancel_summary", "Cancel queued", locale),
+            colors.red,
+            (!run.cancel_pending).then_some(Message::SummaryBackfillCancel),
+        ));
+    }
+    if !running {
+        row_content = row_content.push(scaffold_action_maybe(
+            t("scaffold.close", "Close", locale),
+            colors.dim,
+            Some(Message::ScaffoldPopupClose),
+        ));
+    }
+    let top_line = container(iced_widget::Space::new())
+        .width(Length::Fill)
+        .height(Length::Fixed(1.0))
+        .style(
+            move |_t: &iced_widget::Theme| iced_widget::container::Style {
+                background: Some(colors.border.into()),
+                ..iced_widget::container::Style::default()
+            },
+        );
+    container(column![top_line, row_content].spacing(4))
+        .width(Length::Fill)
+        .padding([6, 8])
+        .into()
 }
 
 fn project_footer_bar<'a>(
@@ -542,6 +676,16 @@ fn scaffold_backfill_row<'a>(
             byteui::theme::color::current().green,
             t("scaffold.backfill_none", "Nothing to backfill", locale),
         ),
+        BackfillStepState::Done(p) if p.cancelled > 0 && p.failed == 0 => (
+            "!".to_string(),
+            byteui::theme::color::current().gold,
+            t_args(
+                "scaffold.backfill_cancelled",
+                "Cancelled {cancelled}",
+                locale,
+                &[("cancelled", &p.cancelled.to_string())],
+            ),
+        ),
         BackfillStepState::Done(p) if p.failed > 0 => (
             "!".to_string(),
             byteui::theme::color::current().red,
@@ -595,10 +739,100 @@ pub struct CardOptions<'a> {
     pub product: &'a str,
 }
 
-/// "修复项目"进度弹窗的内容(卡片本体):由独立原生窗口宿主
-/// `platform::project_scaffold_overlay` 渲染。进行中时"关闭"按钮不可点
-/// (`on_press_maybe`),全部完成(`ScaffoldRunState::all_done`)才激活。
-/// `scrim_blocking` 语义由宿主保留(进行中不可 Esc/失焦/关窗)。
+fn scaffold_preview_note<'a>(
+    preview: &'a ScaffoldPreviewState,
+    locale: &'a str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
+    match preview {
+        ScaffoldPreviewState::Loading => {
+            text(t("scaffold.preview.loading", "Counting summaries…", locale))
+                .size(byteui::theme::font::caption())
+                .color(colors.dim)
+                .into()
+        }
+        ScaffoldPreviewState::Failed(error) => {
+            text(format!("! {}", crate::i18n::t_from(error, locale)))
+                .size(byteui::theme::font::caption())
+                .color(colors.red)
+                .into()
+        }
+        ScaffoldPreviewState::Loaded(preview) => {
+            let mut col = column![].spacing(4).width(Length::Fill);
+            if let Some(active) = &preview.active_batch {
+                let completed = active
+                    .total
+                    .saturating_sub(active.queued)
+                    .saturating_sub(active.running);
+                col = col.push(
+                    text(t_args(
+                        "scaffold.preview.active",
+                        "A summary batch is already running ({completed}/{total}). Cancel it before starting.",
+                        locale,
+                        &[
+                            ("completed", &completed.to_string()),
+                            ("total", &active.total.to_string()),
+                        ],
+                    ))
+                    .size(byteui::theme::font::caption())
+                    .color(colors.gold),
+                );
+            } else if preview.to_generate == 0 {
+                col = col.push(
+                    text(t_args(
+                        "scaffold.preview.up_to_date",
+                        "No summaries need generating (skipped {skipped}).",
+                        locale,
+                        &[("skipped", &preview.skipped.to_string())],
+                    ))
+                    .size(byteui::theme::font::caption())
+                    .color(colors.body),
+                );
+            } else {
+                col = col.push(
+                    text(t_args(
+                        "scaffold.preview.count",
+                        "Will generate {n} summaries (skipped {skipped}).",
+                        locale,
+                        &[
+                            ("n", &preview.to_generate.to_string()),
+                            ("skipped", &preview.skipped.to_string()),
+                        ],
+                    ))
+                    .size(byteui::theme::font::caption())
+                    .color(colors.body),
+                );
+            }
+            col.into()
+        }
+    }
+}
+
+fn scaffold_action_maybe<'a>(
+    label: String,
+    color: iced_widget::core::Color,
+    msg: Option<Message>,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let enabled = msg.is_some();
+    button(
+        text(label)
+            .size(byteui::theme::font::label())
+            .color(if enabled {
+                color
+            } else {
+                byteui::theme::color::current().dim
+            }),
+    )
+    .on_press_maybe(msg)
+    .padding([6, 12])
+    .style(byteui::feedback::dialog::action_button_style(color))
+    .into()
+}
+
+/// "修复项目"弹窗的内容(卡片本体):由独立原生窗口宿主
+/// `platform::project_scaffold_overlay` 渲染。打开时只解释步骤并只读预览
+/// 将生成的摘要条数;点"开始修复"后才真正执行。弹窗可随时关闭,提交批次后
+/// 摘要在后台继续,进度在面板底部的进度条上可见。
 pub fn project_scaffold_card<'a>(
     ws_state: &'a WorkspaceState,
     locale: &'a str,
@@ -607,54 +841,76 @@ pub fn project_scaffold_card<'a>(
     let Some(run) = &ws_state.scaffold_run else {
         return container(column![]).into();
     };
+    let colors = byteui::theme::color::current();
     let mut rows = column![].spacing(10);
     for (label_key, state) in &run.steps {
         rows = rows.push(scaffold_step_row(label_key, state, locale));
     }
     if options.agent_history {
         rows = rows.push(scaffold_backfill_row(&run.backfill, locale));
+        if !run.started {
+            rows = rows.push(scaffold_preview_note(&run.preview, locale));
+        }
     }
 
-    let done = run.all_done();
-    let close_label = if done {
-        t("scaffold.close", "Close", locale)
-    } else {
-        t("scaffold.closing", "In progress…", locale)
+    let active_batch = match &run.preview {
+        ScaffoldPreviewState::Loaded(preview) => preview.active_batch.is_some(),
+        _ => false,
     };
-    let close_btn = button(
-        text(close_label)
-            .size(byteui::theme::font::label())
-            .color(byteui::theme::color::current().dim),
-    )
-    .on_press_maybe(done.then_some(Message::ScaffoldPopupClose))
-    .padding([6, 12])
-    .style(byteui::feedback::dialog::action_button_style(
-        byteui::theme::color::current().dim,
-    ));
+    let can_start = !run.started
+        && matches!(
+            &run.preview,
+            ScaffoldPreviewState::Loaded(preview) if preview.active_batch.is_none()
+        );
+    let can_cancel = !run.cancel_pending
+        && (run.batch_id.is_some() || active_batch)
+        && !matches!(
+            run.backfill,
+            BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+        );
+    let close_btn = scaffold_action_maybe(
+        t("scaffold.close", "Close", locale),
+        colors.dim,
+        Some(Message::ScaffoldPopupClose),
+    );
+    let mut buttons = row![].spacing(8);
+    if !run.started {
+        buttons = buttons.push(scaffold_action_maybe(
+            t("scaffold.start", "Start repair", locale),
+            colors.gold,
+            can_start.then_some(Message::ScaffoldStart),
+        ));
+        if matches!(run.preview, ScaffoldPreviewState::Failed(_)) {
+            buttons = buttons.push(scaffold_action_maybe(
+                t("scaffold.preview.retry", "Try again", locale),
+                colors.dim,
+                Some(Message::ScaffoldPreviewRetry),
+            ));
+        }
+    }
+    if can_cancel {
+        buttons = buttons.push(scaffold_action_maybe(
+            t("scaffold.cancel_summary", "Cancel queued", locale),
+            colors.red,
+            Some(Message::SummaryBackfillCancel),
+        ));
+    }
+    buttons = buttons.push(close_btn);
 
     let title = row![
         icons::view(
             icons::IconKind::Briefcase,
             byteui::theme::icon_size::row(),
-            byteui::theme::color::current().cream,
+            colors.cream,
         ),
         text(t("scaffold.title", "Repair project", locale))
-            .size(byteui::theme::font::body())
-            .color(byteui::theme::color::current().cream),
+            .size(byteui::theme::font::subtitle())
+            .color(colors.cream),
     ]
     .spacing(6)
     .align_y(iced_widget::core::Alignment::Center);
 
-    let card = column![
-        title,
-        rows,
-        // 之前 `container(close_btn).align_x(Right)` 没给容器显式宽度,
-        // 默认 `Shrink`——容器跟按钮本身一样宽,`align_x` 无从对齐起,视觉
-        // 上就是贴左(2026-09-15 用户反馈)。改用 `dialog::actions`(同其它
-        // 弹窗底部按钮行的既有约定),内部套了 `width(Fill)` 才会真正靠右。
-        byteui::feedback::dialog::actions(row![close_btn]),
-    ]
-    .spacing(14);
+    let card = column![title, rows, byteui::feedback::dialog::actions(buttons),].spacing(14);
 
     // 宽度撑满宿主窗口(整窗逻辑尺寸由
     // `project_scaffold_overlay::card_logical_size` 给定)。
@@ -885,26 +1141,34 @@ fn now_ms() -> u64 {
 }
 
 /// 共享记忆区:标题行(样式对齐「项目文档」的 `links_section`:CircleSmall
-/// 图标 + cream 标签 + `icon_button_entry` 的"＋"按钮)+ 可选的新建表单 +
-/// 列表。列表行点击进详情(`Message::MemoryDetailOpen`)。
+/// 图标 + cream 标签 + 导入图标按钮)+ 可选的新建表单 + 记忆树。
+/// 记忆树样式/交互对齐文件树;行点击进详情(`Message::MemoryDetailOpen`)。
 fn memory_section<'a>(
     locale: &'a str,
     ws_state: &'a WorkspaceState,
     hover_t: f32,
     now_ms: u64,
+    row_font_size: f32,
+    line_height_factor: f32,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let memories = &ws_state.memories;
     let mut col = column![].spacing(6).width(Length::Fill);
     let import = ws_state.supports_import.then(|| {
-        button(
-            text(t("memory.import", "Import existing", locale))
-                .size(byteui::theme::font::caption()),
+        icons::icon_button_entry(
+            // byteui v0.5.6 还没有 lucide `import` 图标;先用语义最接近的
+            // `FolderSync`(文件夹 + 同步箭头),返回包升级后可换成 Import。
+            icons::IconKind::FolderSync,
+            byteui::theme::icon_size::row(),
+            false,
+            false,
+            hover_t,
+            false,
+            byteui::theme::geometry::tab_button_size(),
+            true,
+            Message::MemoryImport,
+            |hovered| Message::ToolbarHover(ProjectToolbarTarget::MemoryImport, hovered),
+            t("memory.import", "Import existing", locale),
         )
-        .on_press(Message::MemoryImport)
-        .padding([2, 8])
-        .style(byteui::feedback::dialog::action_button_style(
-            byteui::theme::color::current().dim,
-        ))
     });
     col = col.push(
         row![
@@ -918,23 +1182,41 @@ fn memory_section<'a>(
                 .color(byteui::theme::color::current().cream),
             iced_widget::space::horizontal(),
             import,
-            icons::icon_button_entry(
-                icons::IconKind::Plus,
-                byteui::theme::icon_size::row(),
-                false,
-                false,
-                hover_t,
-                false,
-                byteui::theme::geometry::tab_button_size(),
-                true,
-                Message::MemoryCreateStart,
-                |hovered| Message::ToolbarHover(ProjectToolbarTarget::Memory, hovered),
-                t("memory.new", "New memory", locale),
-            ),
         ]
         .spacing(6)
         .align_y(iced_widget::core::Alignment::Center),
     );
+    let category = ws_state.memory_category;
+    let mut category_row = row![].spacing(4);
+    for (value, key, fallback) in [
+        (
+            MemoryCategoryFilter::All,
+            "memory.category.all",
+            "All categories",
+        ),
+        (
+            MemoryCategoryFilter::Project,
+            "memory.category.project",
+            "project",
+        ),
+        (
+            MemoryCategoryFilter::Feedback,
+            "memory.category.feedback",
+            "feedback",
+        ),
+        (
+            MemoryCategoryFilter::Reference,
+            "memory.category.reference",
+            "reference",
+        ),
+    ] {
+        category_row = category_row.push(filter_tab(
+            t(key, fallback, locale),
+            value == category,
+            Message::MemoryCategoryFilterSelect(value),
+        ));
+    }
+    col = col.push(category_row.wrap());
 
     if let Some(draft) = &ws_state.memory_create_draft {
         col = col.push(
@@ -982,10 +1264,16 @@ fn memory_section<'a>(
                     Message::MemoryCreateBodyAction,
                 ),
                 row![
-                    button(text(t("memory.save", "Save", locale)))
-                        .on_press(Message::MemoryCreateSubmit),
-                    button(text(t("memory.cancel", "Cancel", locale)))
-                        .on_press(Message::MemoryCreateCancel),
+                    dialog_action(
+                        t("memory.save", "Save", locale),
+                        byteui::theme::color::current().gold,
+                        Message::MemoryCreateSubmit,
+                    ),
+                    dialog_action(
+                        t("memory.cancel", "Cancel", locale),
+                        byteui::theme::color::current().dim,
+                        Message::MemoryCreateCancel,
+                    ),
                 ]
                 .spacing(8),
             ]
@@ -995,10 +1283,8 @@ fn memory_section<'a>(
 
     if !ws_state.memory_checked.is_empty() {
         let n = ws_state.memory_checked.len().to_string();
-        let batch_btn = |label: String, action: ReviewAction| {
-            button(text(label).size(byteui::theme::font::caption()))
-                .on_press(Message::MemoryBatch(action))
-                .padding([2, 8])
+        let batch_btn = |label: String, action: ReviewAction, color: Color| {
+            dialog_action(label, color, Message::MemoryBatch(action))
         };
         col = col.push(
             row![
@@ -1013,14 +1299,17 @@ fn memory_section<'a>(
                 batch_btn(
                     t("memory.batch.confirm", "Confirm selected", locale),
                     ReviewAction::Confirm,
+                    byteui::theme::color::current().gold,
                 ),
                 batch_btn(
                     t("memory.batch.reject", "Reject selected", locale),
                     ReviewAction::Reject,
+                    byteui::theme::color::current().red,
                 ),
                 batch_btn(
                     t("memory.batch.obsolete", "Mark selected obsolete", locale),
                     ReviewAction::MarkObsolete,
+                    byteui::theme::color::current().dim,
                 ),
             ]
             .spacing(4)
@@ -1028,19 +1317,21 @@ fn memory_section<'a>(
         );
     }
 
-    if memories.is_empty() && !ws_state.supports_rules {
-        col = col.push(
-            text(t("memory.empty", "Nothing here", locale))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().dim),
-        );
-    }
+    let mut tree = column![]
+        .spacing(byteui::theme::icon_size::tree_row_gap())
+        .width(Length::Fill);
+    let mut has_rows = false;
+    let visible_memories: Vec<&dozer_model::MemoryInfo> = memories
+        .iter()
+        .filter(|m| ws_state.memory_category.matches(&m.kind))
+        .collect();
 
     for state in MemoryStateFolder::ENTRIES {
         let mut by_kind: std::collections::BTreeMap<(u8, &str), Vec<&dozer_model::MemoryInfo>> =
             Default::default();
-        for m in memories
+        for m in visible_memories
             .iter()
+            .copied()
             .filter(|m| MemoryStateFolder::of(m.review_state) == state)
         {
             by_kind.entry(kind_order(&m.kind)).or_default().push(m);
@@ -1050,6 +1341,7 @@ fn memory_section<'a>(
         if count == 0 {
             continue;
         }
+        has_rows = true;
         let mut label = format!("{} ({count})", state_folder_label(state, locale));
         let revisions = by_kind
             .values()
@@ -1069,7 +1361,15 @@ fn memory_section<'a>(
         }
         let folder = MemoryFolder::State(state);
         let open = folder_open(&ws_state.memory_toggled, &folder);
-        col = col.push(folder_row(label, open, 0.0, folder));
+        tree = tree.push(folder_row(
+            label,
+            open,
+            0,
+            folder,
+            None,
+            row_font_size,
+            line_height_factor,
+        ));
         if !open {
             continue;
         }
@@ -1077,35 +1377,72 @@ fn memory_section<'a>(
             let folder = MemoryFolder::Kind(state, kind.to_string());
             let open = folder_open(&ws_state.memory_toggled, &folder);
             let label = format!("{kind} ({})", entries.len());
-            col = col.push(folder_row(label, open, 12.0, folder));
+            tree = tree.push(folder_row(
+                label,
+                open,
+                1,
+                folder,
+                Some(kind.to_string()),
+                row_font_size,
+                line_height_factor,
+            ));
             if !open {
                 continue;
             }
             for m in entries {
-                col = col.push(
-                    container(memory_row(locale, ws_state, m, now_ms))
-                        .padding(iced_widget::core::Padding::ZERO.left(24.0)),
-                );
+                tree = tree.push(memory_row(
+                    locale,
+                    ws_state,
+                    m,
+                    now_ms,
+                    row_font_size,
+                    line_height_factor,
+                ));
             }
         }
     }
 
-    if ws_state.supports_rules {
+    let rules_open = if rules_folder_visible(ws_state) {
+        has_rows = true;
         let folder = MemoryFolder::State(MemoryStateFolder::Rules);
         let open = folder_open(&ws_state.memory_toggled, &folder);
-        col = col.push(folder_row(
+        tree = tree.push(folder_row(
             rules::view::tab_label(
                 &ws_state.rules,
                 !ws_state.reference_changes.is_empty(),
                 locale,
             ),
             open,
-            0.0,
+            0,
             folder,
+            None,
+            row_font_size,
+            line_height_factor,
         ));
-        if open {
-            return rules::view::rule_list(col, ws_state, locale).into();
-        }
+        open
+    } else {
+        false
+    };
+
+    if !has_rows && (!memories.is_empty() || !ws_state.supports_rules) {
+        tree = tree.push(
+            container(
+                text(t("memory.empty", "Nothing here", locale))
+                    .size(byteui::theme::font::caption())
+                    .color(byteui::theme::color::current().dim),
+            )
+            .width(Length::Fill)
+            .padding([4, 6]),
+        );
+    }
+
+    // 整棵记忆树可右键"新建记忆";类型文件夹行内另有带该类型的右键目标
+    // (子 MouseArea 先捕获右键)。
+    let tree_area = MouseArea::new(tree).on_right_press(Message::MemoryContextMenu { kind: None });
+    col = col.push(tree_area);
+
+    if rules_open {
+        return rules::view::rule_list(col, ws_state, locale).into();
     }
 
     col.into()
@@ -1124,34 +1461,124 @@ fn state_folder_label(state: MemoryStateFolder, locale: &str) -> String {
     )
 }
 
-/// 记忆树里的一行文件夹。
+/// 树行按钮样式:与文件树同一套选中/hover 配色(选中 `cream` 半透明底,
+/// 悬停 `tab_hover` 半透明底,圆角 6px)。
+fn tree_row_button_style(selected: bool, hovered: bool) -> iced_widget::button::Style {
+    let colors = byteui::theme::color::current();
+    iced_widget::button::Style {
+        background: if selected {
+            Some(
+                Color {
+                    a: 0.3,
+                    ..colors.cream
+                }
+                .into(),
+            )
+        } else if hovered {
+            Some(
+                Color {
+                    a: 0.3,
+                    ..colors.tab_hover
+                }
+                .into(),
+            )
+        } else {
+            None
+        },
+        text_color: if selected { colors.cream } else { colors.body },
+        border: Border {
+            color: Color::TRANSPARENT,
+            width: 0.0,
+            radius: 6.0.into(),
+        },
+        ..iced_widget::button::Style::default()
+    }
+}
+
+/// 记忆树里的一行文件夹(样式/交互对齐文件树目录行)。
 fn folder_row<'a>(
     label: String,
     open: bool,
-    indent: f32,
+    depth: usize,
     folder: MemoryFolder,
+    right_click_kind: Option<String>,
+    font_size: f32,
+    line_height_factor: f32,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let colors = byteui::theme::color::current();
-    button(
-        text(format!("{} {label}", if open { "▾" } else { "▸" }))
-            .size(byteui::theme::font::caption())
-            .color(colors.cream)
-            .shaping(iced_widget::core::text::Shaping::Advanced),
-    )
-    .width(Length::Fill)
-    .padding(iced_widget::core::Padding::from([2, 4]).left(4.0 + indent))
-    .on_press(Message::MemoryFolderToggle(folder))
-    .style(|_t, _s| iced_widget::button::Style::default())
-    .into()
+    let icon_color = colors.dim;
+    let name_color = colors.body;
+    let chevron = if open {
+        icons::IconKind::ChevronDown
+    } else {
+        icons::IconKind::ChevronRight
+    };
+    let folder_icon = if open {
+        icons::IconKind::FolderOpen
+    } else {
+        icons::IconKind::Folder
+    };
+    let toggle_folder = folder.clone();
+    let chevron_el: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        MouseArea::new(icons::view(
+            chevron,
+            byteui::theme::icon_size::chevron(),
+            icon_color,
+        ))
+        .on_press(Message::MemoryFolderToggle(toggle_folder))
+        .interaction(iced_widget::core::mouse::Interaction::Pointer)
+        .into();
+    let line = row![
+        text("  ".repeat(depth))
+            .size(font_size)
+            .line_height(LineHeight::Relative(line_height_factor))
+            .color(name_color),
+        row![
+            chevron_el,
+            icons::view(folder_icon, byteui::theme::icon_size::row(), icon_color),
+        ]
+        .spacing(byteui::theme::icon_size::tree_row_gap())
+        .align_y(iced_widget::core::Alignment::Center),
+        text(label)
+            .size(font_size)
+            .line_height(LineHeight::Relative(line_height_factor))
+            .color(name_color),
+    ]
+    .spacing(6)
+    .align_y(iced_widget::core::Alignment::Center);
+    let row_btn = button(line)
+        .width(Length::Fill)
+        .on_press(Message::MemoryFolderToggle(folder))
+        .style(|_t, status| {
+            let hovered = matches!(
+                status,
+                iced_widget::button::Status::Hovered | iced_widget::button::Status::Pressed
+            );
+            tree_row_button_style(false, hovered)
+        });
+    MouseArea::new(row_btn)
+        .on_right_press(Message::MemoryContextMenu {
+            kind: right_click_kind,
+        })
+        .into()
 }
 
-/// 记忆条目:勾选框 + 标题、摘要、来源与更新信息。
+/// 记忆条目:勾选框 + 作为树叶子行的标题、摘要、来源与更新信息。
 fn memory_row<'a>(
     locale: &'a str,
     ws_state: &'a WorkspaceState,
     m: &'a dozer_model::MemoryInfo,
     now_ms: u64,
+    font_size: f32,
+    line_height_factor: f32,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
+    let selected = ws_state
+        .active_memory_id()
+        .or_else(|| ws_state.memory_detail.as_ref().map(|d| d.id))
+        == Some(m.id);
+    let icon_color = if selected { colors.cream } else { colors.dim };
+    let name_color = if selected { colors.cream } else { colors.body };
     let mut status = vec![
         state_label(m.review_state, locale),
         source_label(m.source, locale),
@@ -1180,55 +1607,111 @@ fn memory_row<'a>(
     let check_btn = button(
         text(if checked { "☑" } else { "☐" })
             .size(byteui::theme::font::body())
-            .color(if checked {
-                byteui::theme::color::current().gold
-            } else {
-                byteui::theme::color::current().dim
-            }),
+            .color(if checked { colors.gold } else { colors.dim }),
     )
     .on_press(Message::MemoryToggleChecked(m.id))
     .padding([2, 4]);
-    let row_content = column![
-        row![
-            text(m.title.clone())
-                .size(byteui::theme::font::body())
-                .color(byteui::theme::color::current().body)
-                .width(Length::Fill)
-                .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
-            text(format!(" [{}]", m.kind))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().dim)
-                .wrapping(iced_widget::core::text::Wrapping::None),
-        ]
-        .width(Length::Fill),
-        text(m.description.clone())
-            .size(byteui::theme::font::caption())
-            .color(byteui::theme::color::current().dim)
+    let leaf_indent = font_size * 0.6 * 2.0 * 3.0
+        + byteui::theme::icon_size::chevron()
+        + byteui::theme::icon_size::tree_row_gap()
+        + byteui::theme::icon_size::row()
+        + 12.0;
+    let title_row = row![
+        text("  ".repeat(2))
+            .size(font_size)
+            .line_height(LineHeight::Relative(line_height_factor))
+            .color(name_color),
+        iced_widget::Space::new().width(Length::Fixed(
+            byteui::theme::icon_size::chevron() + byteui::theme::icon_size::tree_row_gap()
+        )),
+        icons::view(
+            icons::IconKind::FileText,
+            byteui::theme::icon_size::row(),
+            icon_color
+        ),
+        text(m.title.clone())
+            .size(font_size)
+            .line_height(LineHeight::Relative(line_height_factor))
+            .color(name_color)
+            .width(Length::Fill)
             .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
-        text(status.join(" · "))
+        text(format!("[{}]", m.kind))
             .size(byteui::theme::font::caption_sm())
-            .color(byteui::theme::color::current().dim),
-        text(updated_line)
-            .size(byteui::theme::font::caption_sm())
-            .color(byteui::theme::color::current().dim),
+            .color(colors.dim)
+            .wrapping(iced_widget::core::text::Wrapping::None),
     ]
-    .spacing(2);
+    .spacing(6)
+    .align_y(iced_widget::core::Alignment::Center);
+    let row_content = column![
+        title_row.width(Length::Fill),
+        container(
+            column![
+                text(m.description.clone())
+                    .size(byteui::theme::font::caption())
+                    .line_height(LineHeight::Relative(line_height_factor))
+                    .color(colors.dim)
+                    .wrapping(iced_widget::core::text::Wrapping::WordOrGlyph),
+                text(status.join(" · "))
+                    .size(byteui::theme::font::caption_sm())
+                    .line_height(LineHeight::Relative(line_height_factor))
+                    .color(colors.dim),
+                text(updated_line)
+                    .size(byteui::theme::font::caption_sm())
+                    .line_height(LineHeight::Relative(line_height_factor))
+                    .color(colors.dim),
+            ]
+            .spacing(2),
+        )
+        .padding(iced_widget::core::Padding::ZERO.left(leaf_indent)),
+    ]
+    .spacing(2)
+    .width(Length::Fill);
     let open_btn = button(row_content)
         .width(Length::Fill)
         .on_press(Message::MemoryDetailOpen(m.id))
-        .style(move |_t, _s| iced_widget::button::Style {
-            text_color: byteui::theme::color::current().body,
-            ..iced_widget::button::Style::default()
+        .style(move |_t, status| {
+            let hovered = matches!(
+                status,
+                iced_widget::button::Status::Hovered | iced_widget::button::Status::Pressed
+            );
+            tree_row_button_style(selected, hovered)
         });
     let check_slot: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
         if m.review_state == ReviewState::Rule {
             iced_widget::Space::new().width(Length::Fixed(0.0)).into()
         } else {
-            check_btn.into()
+            container(check_btn)
+                .padding(iced_widget::core::Padding::ZERO.top(2.0))
+                .into()
         };
     row![check_slot, open_btn]
         .spacing(4)
         .align_y(iced_widget::core::Alignment::Start)
+        .into()
+}
+
+/// 一个列表页签,外观同面板页签(选中 = 卡片底 + 描边)。
+fn filter_tab<'a>(
+    label: String,
+    active: bool,
+    on_press: Message,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    button(text(label).size(byteui::theme::font::caption()))
+        .on_press(on_press)
+        .padding([2, 8])
+        .style(move |theme: &iced_widget::Theme, status| {
+            let hover = match status {
+                button::Status::Hovered | button::Status::Pressed => 1.0,
+                _ => 0.0,
+            };
+            let tab = byteui::interaction::panel_tabs::tab_container_style(active, hover)(theme);
+            button::Style {
+                background: tab.background,
+                border: tab.border,
+                text_color: byteui::interaction::panel_tabs::title_color(active, hover),
+                ..button::Style::default()
+            }
+        })
         .into()
 }
 
@@ -1337,14 +1820,118 @@ pub fn memory_pane<'a, M: 'a>(
     ws_state: &'a WorkspaceState,
     locale: &'a str,
 ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
-    match &ws_state.memory_detail {
-        Some(detail) => {
-            memory_detail_view(locale, ws_state, detail, now_ms()).map(|m| display.wrap(m))
-        }
-        None => container(iced_widget::Space::new())
+    let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        match &ws_state.memory_detail {
+            Some(detail) => memory_detail_view(locale, ws_state, detail, now_ms()),
+            None => container(iced_widget::Space::new())
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+        };
+    let content = if ws_state
+        .memory_close_confirm
+        .is_some_and(|id| Some(id) == ws_state.active_memory_tab)
+    {
+        let banner = container(
+            row![
+                text(t(
+                    "memory.tab.close_confirm",
+                    "This memory has unsaved changes. Close anyway?",
+                    locale,
+                ))
+                .size(byteui::theme::font::caption())
+                .color(byteui::theme::color::current().body)
+                .width(Length::Fill),
+                dialog_action(
+                    t("memory.tab.close_discard", "Close without saving", locale),
+                    byteui::theme::color::current().red,
+                    Message::MemoryTabCloseConfirm,
+                ),
+                dialog_action(
+                    t("memory.cancel", "Cancel", locale),
+                    byteui::theme::color::current().dim,
+                    Message::MemoryTabCloseCancel,
+                ),
+            ]
+            .spacing(8)
+            .align_y(iced_widget::core::Alignment::Center),
+        )
+        .width(Length::Fill)
+        .padding(8)
+        .style(|_t| iced_widget::container::Style {
+            background: Some(byteui::theme::color::current().card.into()),
+            border: Border {
+                color: byteui::theme::color::current().gold,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            ..iced_widget::container::Style::default()
+        });
+        column![banner, content]
             .width(Length::Fill)
             .height(Length::Fill)
-            .into(),
+            .into()
+    } else {
+        content
+    };
+    content.map(|m| display.wrap(m))
+}
+
+struct MemoryMarkdownViewer;
+
+impl<'a> iced_widget::markdown::Viewer<'a, Message, iced_widget::Theme, iced_renderer::Renderer>
+    for MemoryMarkdownViewer
+{
+    fn on_link_click(_url: iced_widget::markdown::Uri) -> Message {
+        Message::MemoryLinkIgnored
+    }
+
+    fn heading(
+        &self,
+        settings: iced_widget::markdown::Settings,
+        level: &'a iced_widget::markdown::HeadingLevel,
+        text: &'a iced_widget::markdown::Text,
+        index: usize,
+    ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+        let colors = byteui::theme::color::current();
+        container(iced_widget::markdown::heading(
+            settings,
+            level,
+            text,
+            index,
+            Self::on_link_click,
+        ))
+        .style(move |_t| iced_widget::container::Style {
+            text_color: Some(colors.cream),
+            ..iced_widget::container::Style::default()
+        })
+        .into()
+    }
+
+    fn code_block(
+        &self,
+        settings: iced_widget::markdown::Settings,
+        _language: Option<&'a str>,
+        _code: &'a str,
+        lines: &'a [iced_widget::markdown::Text],
+    ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+        let colors = byteui::theme::color::current();
+        container(iced_widget::markdown::code_block(
+            settings,
+            lines,
+            Self::on_link_click,
+        ))
+        .style(move |_t| iced_widget::container::Style {
+            background: Some(colors.card.into()),
+            border: Border {
+                color: colors.border,
+                width: 1.0,
+                radius: 6.0.into(),
+            },
+            text_color: Some(colors.body),
+            ..iced_widget::container::Style::default()
+        })
+        .into()
     }
 }
 
@@ -1352,13 +1939,44 @@ pub fn memory_pane<'a, M: 'a>(
 fn markdown_body(
     items: &[iced_widget::markdown::Item],
 ) -> Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
     let mut style = iced_widget::markdown::Style::from_palette(iced_widget::Theme::Dark.palette());
+    style.font = iced_widget::core::Font::default();
     style.inline_code_font = iced_widget::core::Font::default();
     style.code_block_font = iced_widget::core::Font::default();
-    style.link_color = byteui::theme::color::current().cyan;
+    style.inline_code_color = colors.cream;
+    style.inline_code_highlight = iced_widget::markdown::Highlight {
+        background: colors.card.into(),
+        border: Border {
+            color: colors.border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+    };
+    style.link_color = colors.cyan;
     let settings =
         iced_widget::markdown::Settings::with_text_size(byteui::theme::font::body(), style);
-    iced_widget::markdown::view(items, settings).map(|_| Message::MemoryLinkIgnored)
+    let body = iced_widget::markdown::view_with(items, settings, &MemoryMarkdownViewer);
+    container(body)
+        .width(Length::Fill)
+        .style(move |_t| iced_widget::container::Style {
+            text_color: Some(colors.body),
+            ..iced_widget::container::Style::default()
+        })
+        .into()
+}
+
+/// 主题化的对话框动作按钮:项目面板里的用户决定动作统一走这里。
+pub(crate) fn dialog_action<'a, M: Clone + 'a>(
+    label: String,
+    color: Color,
+    msg: M,
+) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
+    button(text(label).size(byteui::theme::font::label()).color(color))
+        .on_press(msg)
+        .padding([6, 12])
+        .style(byteui::feedback::dialog::action_button_style(color))
+        .into()
 }
 
 /// 现文;有待审修订时左右对比。
@@ -1430,20 +2048,34 @@ fn memory_detail_view<'a>(
         .shown_rule()
         .filter(|r| r.drift != dozer_model::RuleDrift::None);
 
+    let colors = byteui::theme::color::current();
     let edit = (offered.edit && ws_state.rule_draft.is_none()).then(|| {
-        button(text(t("memory.detail.edit", "Edit", locale))).on_press(Message::MemoryEditStart)
+        dialog_action(
+            t("memory.detail.edit", "Edit", locale),
+            colors.dim,
+            Message::MemoryEditStart,
+        )
     });
     let delete = offered.delete.then(|| {
-        button(text(t("memory.detail.delete", "Delete", locale)))
-            .on_press(Message::MemoryDeleteRequest(detail.id))
+        dialog_action(
+            t("memory.detail.delete", "Delete", locale),
+            colors.red,
+            Message::MemoryDeleteRequest(detail.id),
+        )
     });
     let mut actions = row![].spacing(8);
     if ws_state.rule_draft.is_none() && ws_state.memory_edit_draft.is_none() {
         for &action in &offered.review {
-            actions = actions.push(
-                button(text(review_label(action, locale)))
-                    .on_press(Message::MemoryReview(detail.id, action)),
-            );
+            let color = match action {
+                ReviewAction::Confirm | ReviewAction::AcceptRevision => colors.gold,
+                ReviewAction::Reject => colors.red,
+                ReviewAction::MarkObsolete | ReviewAction::DiscardRevision => colors.dim,
+            };
+            actions = actions.push(dialog_action(
+                review_label(action, locale),
+                color,
+                Message::MemoryReview(detail.id, action),
+            ));
         }
         for action in rules::view::detail_buttons(&offered, drifted.is_some(), locale) {
             actions = actions.push(action);
@@ -1475,10 +2107,16 @@ fn memory_detail_view<'a>(
         }
         head = head.push(
             row![
-                button(text(t("memory.delete.confirm", "Confirm delete", locale)))
-                    .on_press(Message::MemoryDeleteConfirm),
-                button(text(t("memory.cancel", "Cancel", locale)))
-                    .on_press(Message::MemoryDeleteCancel),
+                dialog_action(
+                    t("memory.delete.confirm", "Confirm delete", locale),
+                    byteui::theme::color::current().red,
+                    Message::MemoryDeleteConfirm,
+                ),
+                dialog_action(
+                    t("memory.cancel", "Cancel", locale),
+                    byteui::theme::color::current().dim,
+                    Message::MemoryDeleteCancel,
+                ),
             ]
             .spacing(8),
         );
@@ -1499,12 +2137,18 @@ fn memory_detail_view<'a>(
     } else if let Some(draft) = &ws_state.memory_edit_draft {
         // 规则与文件不一致时保存必然被拒:草稿留着,先处理上面的不一致。
         let save = offered.edit.then(|| {
-            button(text(t("memory.save", "Save", locale))).on_press(Message::MemoryEditSubmit)
+            dialog_action(
+                t("memory.save", "Save", locale),
+                byteui::theme::color::current().gold,
+                Message::MemoryEditSubmit,
+            )
         });
         col = col.push(
             column![
                 // 标题是条目的键(按标题写入),改标题会另建一条,所以只读。
-                text(draft.title.clone()).size(byteui::theme::font::title()),
+                text(draft.title.clone())
+                    .size(byteui::theme::font::title())
+                    .color(byteui::theme::color::current().cream),
                 byteui::form::input_text::view(
                     &t("memory.detail.kind", "Category", locale),
                     &draft.kind,
@@ -1535,8 +2179,11 @@ fn memory_detail_view<'a>(
                 ),
                 row![
                     save,
-                    button(text(t("memory.cancel", "Cancel", locale)))
-                        .on_press(Message::MemoryEditCancel),
+                    dialog_action(
+                        t("memory.cancel", "Cancel", locale),
+                        byteui::theme::color::current().dim,
+                        Message::MemoryEditCancel,
+                    ),
                 ]
                 .spacing(8),
             ]
@@ -1553,17 +2200,24 @@ fn memory_detail_view<'a>(
                 .color(byteui::theme::color::current().body),
             );
             col = col.push(offered.edit.then(|| {
-                button(text(t(
-                    "memory.edit.overwrite",
-                    "Overwrite it with my draft",
-                    locale,
-                )))
-                .on_press(Message::MemoryEditOverwrite)
+                dialog_action(
+                    t(
+                        "memory.edit.overwrite",
+                        "Overwrite it with my draft",
+                        locale,
+                    ),
+                    byteui::theme::color::current().gold,
+                    Message::MemoryEditOverwrite,
+                )
             }));
             col = push_versions(col, locale, detail, now_ms);
         }
     } else {
-        col = col.push(text(detail.title.clone()).size(byteui::theme::font::title()));
+        col = col.push(
+            text(detail.title.clone())
+                .size(byteui::theme::font::title())
+                .color(byteui::theme::color::current().cream),
+        );
         col = col.push(
             text(format!(
                 "{} · {}",
@@ -1814,7 +2468,8 @@ mod view_tests {
             ProjectPaneHover {
                 docs_add: 0.0,
                 remote_add: 0.0,
-                memory_add: 0.0,
+                memory_import: 0.0,
+                refresh: 0.0,
             },
             "en",
         );

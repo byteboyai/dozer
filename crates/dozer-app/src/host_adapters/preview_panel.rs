@@ -35,6 +35,9 @@ pub(crate) fn hover_id_of(panel: ViewerPanel, hover: PreviewHover) -> HoverId {
         PreviewHover::FindReplaceToggle => HoverId::named(kind, "find_replace_toggle"),
         PreviewHover::FindReplaceCurrent => HoverId::named(kind, "find_replace_current"),
         PreviewHover::FindReplaceAll => HoverId::named(kind, "find_replace_all"),
+        PreviewHover::LargeFileSearchPrev => HoverId::named(kind, "large_file_search_prev"),
+        PreviewHover::LargeFileSearchNext => HoverId::named(kind, "large_file_search_next"),
+        PreviewHover::LargeFileSearchClose => HoverId::named(kind, "large_file_search_close"),
     }
 }
 
@@ -228,7 +231,7 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
-    const ALL_HOVERS: [PreviewHover; 10] = [
+    const ALL_HOVERS: [PreviewHover; 13] = [
         PreviewHover::TabOverflow,
         PreviewHover::TabOverflowRow(3),
         PreviewHover::RenderMode,
@@ -239,6 +242,9 @@ mod tests {
         PreviewHover::FindReplaceToggle,
         PreviewHover::FindReplaceCurrent,
         PreviewHover::FindReplaceAll,
+        PreviewHover::LargeFileSearchPrev,
+        PreviewHover::LargeFileSearchNext,
+        PreviewHover::LargeFileSearchClose,
     ];
 
     /// 穷举:`PreviewHover` 新增变体时这里编译即报错,提醒补 `hover_id_of`。
@@ -253,7 +259,10 @@ mod tests {
             | PreviewHover::FindPrev
             | PreviewHover::FindReplaceToggle
             | PreviewHover::FindReplaceCurrent
-            | PreviewHover::FindReplaceAll => {}
+            | PreviewHover::FindReplaceAll
+            | PreviewHover::LargeFileSearchPrev
+            | PreviewHover::LargeFileSearchNext
+            | PreviewHover::LargeFileSearchClose => {}
         }
     }
 
@@ -280,6 +289,12 @@ mod tests {
                 (PreviewHover::FindReplaceToggle, "find_replace_toggle"),
                 (PreviewHover::FindReplaceCurrent, "find_replace_current"),
                 (PreviewHover::FindReplaceAll, "find_replace_all"),
+                (PreviewHover::LargeFileSearchPrev, "large_file_search_prev"),
+                (PreviewHover::LargeFileSearchNext, "large_file_search_next"),
+                (
+                    PreviewHover::LargeFileSearchClose,
+                    "large_file_search_close",
+                ),
             ] {
                 assert_eq!(hover_id_of(panel, h), HoverId::named(kind, name), "{h:?}");
             }

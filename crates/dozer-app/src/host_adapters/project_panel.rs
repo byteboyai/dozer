@@ -32,6 +32,14 @@ impl dozer_panel_project::adapter::PanelDisplay<crate::app::Message> for crate::
     fn locale(&self) -> &str {
         crate::panel_host::PanelHost::locale(self)
     }
+
+    fn tree_row_font_size(&self) -> f32 {
+        crate::workspace::tree_row_font_size()
+    }
+
+    fn line_height_factor(&self) -> f32 {
+        crate::theme::terminal_font::line_height_factor()
+    }
 }
 
 /// 本面板的悬停动画进度:从内核的 hover 动画表取值。
@@ -40,7 +48,8 @@ pub(crate) fn pane_hover(app: &crate::app::App) -> dozer_panel_project::view::Pr
     dozer_panel_project::view::ProjectPaneHover {
         docs_add: app.hover_progress(HoverId::named(PanelKind::Project, "docs_add")),
         remote_add: app.hover_progress(HoverId::named(PanelKind::Project, "remote_add")),
-        memory_add: app.hover_progress(HoverId::named(PanelKind::Project, "memory_add")),
+        memory_import: app.hover_progress(HoverId::named(PanelKind::Project, "memory_import")),
+        refresh: app.hover_progress(HoverId::named(PanelKind::Project, "refresh")),
     }
 }
 

@@ -904,6 +904,23 @@ impl TranscriptService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn preview_summary_batch(
+        &self,
+        cwd: String,
+    ) -> BoxFuture<'_, Result<dozer_model::SummaryBatchPreview, ServiceError>> {
+        Box::pin(async move {
+            Client::preview_summary_batch(self, &cwd)
+                .await
+                .map_err(into_service_error)
+        })
+    }
+    fn cancel_summary_batch(&self, batch_id: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+        Box::pin(async move {
+            Client::cancel_summary_batch(self, batch_id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
 }
 
 impl GroupChatService for Client {

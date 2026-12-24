@@ -59,18 +59,16 @@ pub fn view<'a>(
             ..app.header_padding()
         });
 
-    // ---- 左栏 pane：header + 分类导航 + 底部「清空列表」栏 ----
-    // 去掉按任务状态分类的列表(全部/待办/进行中/已完成),只保留下方的
-    // 自定义分类导航。原 content pane 右下角的 `todo_clear_footer_bar` 整体
-    // 迁到左栏:分类导航之下、靠底。计数与「清空列表」不再堆在内容区右下方,
-    // 改由左栏底部统一呈现——内容区底部只留「新增任务」输入框。
-    // ---- 分类树导航:左栏唯一的多类别入口 ----
+    // ---- 左栏 pane：header + 状态筛选 + 分类筛选 + 来源筛选 + 底部「清空列表」栏 ----
+    // 三组筛选都支持多选:同组取并集,组间取交集,一组都不选等于全部。
+    let status_nav = status_nav(app, ws_state);
     let category_nav = category_tree_nav(app, ws_state);
     let source_nav = source_nav(app, ws_state);
     let sidebar_pane: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
         container(
             column![
                 header,
+                status_nav,
                 category_nav,
                 source_nav,
                 space::Space::new().height(Length::Fill),
@@ -374,8 +372,41 @@ pub fn clear_confirm_spec(locale: &str) -> byteui::feedback::dialog::ConfirmDial
     }
 }
 
+/// 「状态」筛选区:放在「分类」上方,与分类/来源一样支持多选(点一项选中,
+/// 再点取消;一个不选等于全部)。列表视图生效,看板视图始终按列展示全部状态。
+pub fn status_nav<'a>(
+    app: &impl PanelDisplay,
+    ws_state: &'a WorkspaceState,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let selected = ws_state.status_selected();
+    let mut col = column![
+        text(t(app, "status_filter.title", "Status"))
+            .size(byteui::theme::font::caption())
+            .color(byteui::theme::color::current().dim)
+    ]
+    .spacing(2)
+    .padding([4, 8]);
+    for (state, key, fallback) in [
+        (TodoState::Pending, "status.pending", "To do"),
+        (TodoState::Suspended, "status.suspended", "Suggested"),
+        (TodoState::InProgress, "status.in_progress", "In progress"),
+        (TodoState::Blocked, "status.blocked", "Blocked"),
+        (TodoState::Review, "status.review", "In review"),
+        (TodoState::Done, "status.done", "Done"),
+    ] {
+        col = col.push(category_pseudo_row(
+            icons::IconKind::CircleSmall,
+            t(app, key, fallback),
+            selected.contains(&state),
+            Message::StatusSelect(state),
+        ));
+    }
+    col.into()
+}
+
 /// 「来源」筛选区:与分类树并列,按任务创建者(我 / 各 agent / 外部)筛选,
-/// 与分类筛选取交集。来源行随当前任务动态生成(`source_rows`)。
+/// 与分类/状态筛选取交集。来源行随当前任务动态生成(`source_rows`);多选,
+/// 空集即全部,不再有「全部来源」行。
 pub fn source_nav<'a>(
     app: &impl PanelDisplay,
     ws_state: &'a WorkspaceState,
@@ -388,12 +419,6 @@ pub fn source_nav<'a>(
     ]
     .spacing(2)
     .padding([4, 8]);
-    col = col.push(category_pseudo_row(
-        icons::IconKind::CircleSmall,
-        t(app, "source.all", "All sources"),
-        *selected == SourceFilter::All,
-        Message::SourceSelect(SourceFilter::All),
-    ));
     for (filter, count) in source_rows(ws_state.items()) {
         let name = match &filter {
             SourceFilter::Creator(who) if who == "user" => t(app, "source.user", "Me"),
@@ -401,79 +426,68 @@ pub fn source_nav<'a>(
                 t(app, "card.actor_external", "An outside agent")
             }
             SourceFilter::Creator(agent) => agent.clone(),
-            SourceFilter::Unknown | SourceFilter::All => t(app, "source.unknown", "Unknown"),
+            SourceFilter::Unknown => t(app, "source.unknown", "Unknown"),
         };
         col = col.push(category_pseudo_row(
             icons::IconKind::CircleSmall,
             format!("{name} ({count})"),
-            *selected == filter,
+            selected.contains(&filter),
             Message::SourceSelect(filter),
         ));
     }
     col.into()
 }
 
-/// 分类树导航区:钉顶的"全部"/"未分类"伪节点 + 用户自建分类节点(可
-/// 展开/收起、点选切过滤)。本函数只做展示 + 选中;右键菜单/增删改在
-/// 后续任务接入。
+/// 分类树导航区:钉顶的"未分类"伪节点 + 用户自建分类节点(可展开/收起、
+/// 点选/取消过滤)。本函数只做展示 + 选中;右键菜单/增删改在后续任务接入。
+/// 不显示「全部」行(一个都不选即全部);分组标题在拖拽时是移到顶层的落点。
 pub fn category_tree_nav<'a>(
     app: &impl PanelDisplay,
     ws_state: &'a WorkspaceState,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let mut col = column![
-        text(t(app, "category.title", "Category"))
-            .size(byteui::theme::font::caption())
-            .color(byteui::theme::color::current().dim)
-    ]
-    .spacing(2)
-    .padding([4, 8]);
-
     let drag_confirmed = ws_state.category_drag_confirmed();
-
-    // "全部"/"未分类"伪节点可右键弹出顶层"新建分类"(见
-    // `CategoryContextMenuOpen(None)` 的语义)。两者都新建的是顶层分类
-    // (新建后并不会真挂在哪个名字下面——全部/未分类只是视图桶)。
-    // 「全部」是"移到顶层"的合法放置目标(拖拽期间挂 `on_move` + 整行金色
-    // 描边);「未分类」不是,但拖到它上面时要清空悬停目标,免得上个目标的
-    // 高亮残留。
     let root_is_drop_target = ws_state
         .category_drag()
         .is_some_and(|d| d.over == Some(DropTarget::Root));
-    let mut all_area = MouseArea::new(category_pseudo_row(
-        icons::IconKind::CircleSmall,
-        t(app, "category.all", "All"),
-        ws_state.category_selected() == CategoryFilter::All,
-        Message::CategorySelect(CategoryFilter::All),
-    ));
-    if drag_confirmed {
-        all_area = all_area
-            .on_move(|_| Message::CategoryDragOver(Some(DropTarget::Root)))
-            .interaction(mouse::Interaction::Grabbing);
-    }
-    let all_el: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
-        if root_is_drop_target {
-            container(all_area)
-                .style(|_t: &iced_widget::Theme| container::Style {
+    let title = text(t(app, "category.title", "Category"))
+        .size(byteui::theme::font::caption())
+        .color(byteui::theme::color::current().dim);
+    let header: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        if drag_confirmed {
+            let area = MouseArea::new(container(title).width(Length::Fill))
+                .on_move(|_| Message::CategoryDragOver(Some(DropTarget::Root)))
+                .interaction(mouse::Interaction::Grabbing);
+            container(area)
+                .width(Length::Fill)
+                .style(move |_t: &iced_widget::Theme| container::Style {
                     border: Border {
-                        color: byteui::theme::color::current().gold,
-                        width: 1.0,
+                        color: if root_is_drop_target {
+                            byteui::theme::color::current().gold
+                        } else {
+                            Color::TRANSPARENT
+                        },
+                        width: if root_is_drop_target { 1.0 } else { 0.0 },
                         radius: 6.0.into(),
                     },
                     ..container::Style::default()
                 })
                 .into()
         } else {
-            all_area.into()
+            container(title).width(Length::Fill).into()
         };
-    col = col.push(byteui::interaction::context_menu::wrap(
-        all_el,
-        Some(Message::CategoryContextMenuOpen(None)),
-    ));
+    let mut col = column![header].spacing(2).padding([4, 8]);
 
+    // "未分类"伪节点可右键弹出顶层"新建分类"(见
+    // `CategoryContextMenuOpen(None)` 的语义:新建的是顶层分类,新建后并不会
+    // 真挂在哪个名字下面——未分类只是视图桶)。列表不再有「全部」行:一组
+    // 里一项都不选即等于全部。拖拽移到顶层的目标仍由拖拽态 `DropTarget::Root`
+    // 表达(见 update/view 里的拖拽逻辑)。
     let mut uncat_area = MouseArea::new(category_pseudo_row(
         icons::IconKind::CircleSmall,
         t(app, "category.uncategorized", "Uncategorized"),
-        ws_state.category_selected() == CategoryFilter::Uncategorized,
+        ws_state
+            .category_selected()
+            .contains(&CategoryFilter::Uncategorized),
         Message::CategorySelect(CategoryFilter::Uncategorized),
     ));
     if drag_confirmed {
@@ -492,7 +506,9 @@ pub fn category_tree_nav<'a>(
             col = col.push(category_rename_row(row.depth, draft));
             continue;
         }
-        let active = ws_state.category_selected() == CategoryFilter::Node(row.id);
+        let active = ws_state
+            .category_selected()
+            .contains(&CategoryFilter::Node(row.id));
         let fg = if active {
             byteui::theme::color::current().cream
         } else {
@@ -883,7 +899,7 @@ pub fn todo_detail_card<'a>(
         .padding([4, 8])
         .style(ghost(color))
     };
-    let plan_date_label = item.plan_date.clone().unwrap_or_else(|| "-".to_string());
+    let plan_date_label = display_plan_date(item.plan_date.as_deref(), today_ymd().0);
     let top_row = row![
         text(format!("#{:03}", item.id))
             .size(body)
@@ -1148,7 +1164,9 @@ fn detail_menu_overlay<'a>(
     let (content, vertical, right_pad): (DetailElement<'a>, Vertical, f32) = match menu {
         DetailMenu::Status => {
             let current = state_of_item(item);
-            let mut col = column![].spacing(2).width(Length::Fixed(150.0));
+            let mut col = column![]
+                .spacing(2)
+                .width(Length::Fixed(crate::detail_web::MENU_STATUS_W));
             for (state, key, fallback) in [
                 (TodoState::Pending, "status.pending", "Pending"),
                 (TodoState::Suspended, "status.suspended", "Suggested"),
@@ -1168,10 +1186,16 @@ fn detail_menu_overlay<'a>(
                     Message::DetailSetStatus(state),
                 ));
             }
-            (col.into(), Vertical::Bottom, 48.0)
+            (
+                col.into(),
+                Vertical::Bottom,
+                crate::detail_web::MENU_STATUS_RIGHT,
+            )
         }
         DetailMenu::Category => {
-            let mut col = column![].spacing(2).width(Length::Fixed(200.0));
+            let mut col = column![]
+                .spacing(2)
+                .width(Length::Fixed(crate::detail_web::MENU_CATEGORY_W));
             let uncategorized = item.category_id.is_none();
             col = col.push(entry(
                 crate::i18n::t("category.uncategorized", "Uncategorized", locale),
@@ -1200,7 +1224,7 @@ fn detail_menu_overlay<'a>(
             (
                 container(scroll).max_height(260.0).into(),
                 Vertical::Bottom,
-                110.0,
+                crate::detail_web::MENU_CATEGORY_RIGHT,
             )
         }
         DetailMenu::Calendar => {
@@ -1208,8 +1232,8 @@ fn detail_menu_overlay<'a>(
             let selected = item
                 .plan_date
                 .as_deref()
-                .and_then(parse_month_day)
-                .filter(|(m, _)| *m == month);
+                .and_then(parse_plan_date)
+                .filter(|(y, m, _)| *y == year && *m == month);
             let nav = |label: &'static str, delta: i32| {
                 button(text(label).size(body).color(colors.cream))
                     .on_press(Message::DetailCalShift(delta))
@@ -1251,7 +1275,7 @@ fn detail_menu_overlay<'a>(
                     }
                     let d = day;
                     day += 1;
-                    let is_selected = selected.is_some_and(|(_, sd)| sd == d);
+                    let is_selected = selected.is_some_and(|(_, _, sd)| sd == d);
                     button(
                         text(d.to_string())
                             .size(body)
@@ -1263,7 +1287,7 @@ fn detail_menu_overlay<'a>(
                             .width(Length::Fill)
                             .align_x(Horizontal::Center),
                     )
-                    .on_press(Message::DetailSetDate(format!("{month:02}-{d:02}")))
+                    .on_press(Message::DetailSetDate(format_plan_date(year, month, d)))
                     .width(Length::Fill)
                     .padding([4, 0])
                     .style(menu_style)
@@ -1272,9 +1296,11 @@ fn detail_menu_overlay<'a>(
                 grid = grid.push(row(cells).spacing(2));
             }
             (
-                container(grid).width(Length::Fixed(260.0)).into(),
+                container(grid)
+                    .width(Length::Fixed(crate::detail_web::MENU_CALENDAR_W))
+                    .into(),
                 Vertical::Top,
-                40.0,
+                crate::detail_web::MENU_CALENDAR_RIGHT,
             )
         }
     };
@@ -1286,7 +1312,7 @@ fn detail_menu_overlay<'a>(
     )
     .on_press(Message::DetailMenuClose);
     let panel = container(content)
-        .padding(6)
+        .padding(crate::detail_web::MENU_PANEL_PAD)
         .style(byteui::feedback::dialog::card_style);
     let positioned = container(panel)
         .width(Length::Fill)

@@ -66,6 +66,26 @@ pub(crate) fn project_link_menu_items(
     }]
 }
 
+/// Project 面板共享记忆树右键菜单的原生版本。仅 macOS 编译。
+#[cfg(target_os = "macos")]
+pub(crate) fn project_memory_menu_items(
+    kind: Option<String>,
+    locale: &str,
+) -> Vec<crate::chrome::native_menu::Item<Message>> {
+    let msg = match kind {
+        Some(kind) => project::Message::MemoryCreateStartWithKind(kind),
+        None => project::Message::MemoryCreateStart,
+    };
+    vec![crate::chrome::native_menu::Item::Entry {
+        icon: Some(icons::IconKind::FilePlus),
+        icon_color: None,
+        label: dozer_panel_project::i18n::t("memory.new", "New memory", locale),
+        color: byteui::theme::color::current().body,
+        enabled: true,
+        msg: Message::Project(msg),
+    }]
+}
+
 /// `text_input_menu_popup` 的原生菜单版本,纯数据组装——密码框场景锁定
 /// 剪切/复制,同旧版语义。仅 macOS 编译,非 mac 平台继续走 iced 弹层。
 #[cfg(target_os = "macos")]
@@ -382,6 +402,8 @@ pub struct App {
     /// Project 面板「项目文档 / Agent 记忆」链接行的右键菜单浮层状态,坐标
     /// 同样复用 `files.last_right_click`。
     pub(crate) project_link_menu: Option<ProjectLinkMenu>,
+    /// Project 面板共享记忆树右键菜单浮层状态(非 mac iced fallback)。
+    pub(crate) project_memory_menu: Option<ProjectMemoryMenu>,
     /// 预览内选区右键"发送给 Agent"浮层状态(非 mac iced fallback 用;
     /// mac 原生菜单弹完即清)。`None` 表示未打开。
     pub(crate) preview_context_menu: Option<PreviewSelectionContextMenu>,
@@ -974,6 +996,7 @@ impl App {
             rail_drag: None,
             files: files::AppState::default(),
             project_link_menu: None,
+            project_memory_menu: None,
             preview_context_menu: None,
             file_history: None,
             edit_history: None,
@@ -3866,6 +3889,7 @@ impl App {
         self.files.context_menu_is_some()
             || self.files.tab_context_menu_is_some()
             || self.project_link_menu.is_some()
+            || self.project_memory_menu.is_some()
             || self.text_input_menu.is_some()
             || self.database_source_menu.is_some()
             || self.preview_context_menu.is_some()
@@ -3901,6 +3925,31 @@ impl App {
     /// Project 面板链接行右键菜单是否打开(main.rs Esc 键路由用)。
     pub fn project_link_context_menu_open(&self) -> bool {
         self.project_link_menu.is_some()
+    }
+
+    /// Project 面板共享记忆树右键菜单是否打开(main.rs Esc 键路由用)。
+    pub fn project_memory_context_menu_open(&self) -> bool {
+        self.project_memory_menu.is_some()
+    }
+
+    /// 打开 Project 面板共享记忆树的"新建记忆"右键菜单。`kind` 为右键所在
+    /// 类型文件夹的分类(预填到新建表单)。
+    pub(crate) fn project_memory_context_menu(&mut self, kind: Option<String>) {
+        self.files.close_context_menu();
+        self.project_link_menu = None;
+        #[cfg(target_os = "macos")]
+        {
+            let (x, y) = self.files.last_right_click();
+            let items = project_memory_menu_items(kind.clone(), self.locale.active_locale());
+            if let Some(msg) = self.menu_show(items, (x, y)) {
+                self.update(msg);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let (x, y) = self.files.last_right_click();
+            self.project_memory_menu = Some(ProjectMemoryMenu { x, y, kind });
+        }
     }
 
     /// 数据库面板数据源树 header 行右键菜单是否打开(main.rs Esc 键路由用)。
@@ -4545,7 +4594,7 @@ impl App {
             let panel_popup_open = webview_hidden_by_panel_popup(
                 kind,
                 self.files.context_menu_is_some() || tab_menu_covers_this,
-                self.project_link_menu.is_some(),
+                self.project_link_menu.is_some() || self.project_memory_menu.is_some(),
                 ws.conversations.agent_picker_open(),
                 preview_menu_covers_this,
             );
@@ -4566,11 +4615,11 @@ impl App {
                 bounds.1 += h;
                 bounds.3 = (bounds.3 - h).max(0.0);
             }
-            // 项目面板的记忆页签:切换条占一行;记忆在前台时预览 webview 整个藏起。
-            let memory_open = kind == PanelKind::Project && ws.project_panel.memory_open();
-            let memory_in_front = memory_open && ws.project_panel.memory_tab_active;
-            if memory_open {
-                let h = crate::workspace::MEMORY_SWITCH_HEIGHT;
+            // 项目面板的记忆页签:记忆在前台时页签栏占一行、预览 webview 整个藏起;
+            // 已打开但切去看文件时仍显示文件预览,不占这份高度。
+            let memory_in_front = kind == PanelKind::Project && ws.project_panel.memory_front();
+            if memory_in_front {
+                let h = crate::workspace::MEMORY_TAB_BAR_HEIGHT;
                 bounds.1 += h;
                 bounds.3 = (bounds.3 - h).max(0.0);
             }

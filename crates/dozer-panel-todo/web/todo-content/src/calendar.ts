@@ -22,16 +22,26 @@ export function shiftMonth(y: number, m: number, delta: number): { y: number; m:
   return { y: Math.floor(idx / 12), m: (idx % 12) + 1 };
 }
 
-export function formatMonthDay(m: number, d: number): string {
-  return `${pad2(m)}-${pad2(d)}`;
+export function formatPlanDate(y: number, m: number, d: number): string {
+  return `${String(y).padStart(4, '0')}-${pad2(m)}-${pad2(d)}`;
 }
 
-export function parseMonthDay(s: string | null): { m: number; d: number } | null {
+export function parsePlanDate(s: string | null): { y: number; m: number; d: number } | null {
   if (!s) return null;
-  const parts = s.split('-');
-  if (parts.length !== 2) return null;
-  const m = Number(parts[0]);
-  const d = Number(parts[1]);
-  if (!Number.isInteger(m) || !Number.isInteger(d) || m < 1 || m > 12 || d < 1 || d > 31) return null;
-  return { m, d };
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m)) return null;
+  return { y, m, d };
+}
+
+/** 界面上显示的计划日期:今年只显示月日,其他年份显示完整 YYYY-MM-DD。 */
+export function displayPlanDate(s: string | null, currentYear: number): string {
+  if (!s) return '-';
+  const parsed = parsePlanDate(s);
+  if (!parsed) return s;
+  if (parsed.y === currentYear) return `${pad2(parsed.m)}-${pad2(parsed.d)}`;
+  return formatPlanDate(parsed.y, parsed.m, parsed.d);
 }

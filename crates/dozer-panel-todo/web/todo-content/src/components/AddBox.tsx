@@ -3,6 +3,7 @@ import { ChevronDown } from './ChevronDown.tsx';
 import { isAddSubmit } from '../compose.ts';
 import { MAX_TEXT_CHARS } from '../limits.ts';
 import { t } from '../i18n.ts';
+import { displayPlanDate } from '../calendar.ts';
 
 const MIN_H = 44;
 const MAX_H = 360;
@@ -17,6 +18,7 @@ interface Props {
   onCollapsed(v: boolean): void;
   categoryName: string;
   date: string | null;
+  todayYear: number;
   onOpenCategory(anchor: DOMRect): void;
   onOpenDate(anchor: DOMRect): void;
   onClearDate(): void;
@@ -102,20 +104,20 @@ export function AddBox(p: Props) {
           }}
         />
         <div class="add-options">
+          <span class="spacer" />
           <button type="button" class="chip add-category" onClick={(e) => p.onOpenCategory(rectOf(e))}>
             <span class="add-category-name">{p.categoryName}</span>
             <ChevronDown />
           </button>
           <button type="button" class="date-badge" title={t('add.plan_date', 'Plan date')} onClick={(e) => p.onOpenDate(rectOf(e))}>
             <span aria-hidden="true">▦</span>
-            <span>{p.date ?? '-'}</span>
+            <span>{displayPlanDate(p.date, p.todayYear)}</span>
           </button>
           {p.date ? (
             <button type="button" class="icon-btn" aria-label={t('add.clear_date', 'Clear date')} onClick={() => p.onClearDate()}>
               ×
             </button>
           ) : null}
-          <span class="spacer" />
           <button type="button" class="add-submit" aria-label={t('add.submit', 'Add')} onClick={() => p.onSubmit()}>
             ↑
           </button>

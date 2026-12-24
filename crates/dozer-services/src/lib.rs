@@ -7,8 +7,8 @@ use dozer_model::{
     GroupCancelScope, GroupInfo, GroupMessageInfo, LocalePreference, LocaleSnapshot,
     LocaleWriteOutcome, MemoryDetail, MemoryImportSummary, MemoryInfo, MemoryWrite,
     MutationOutcome, ProjectInfo, ProjectRule, ReviewAction, RuleFileChange, RuleResolution,
-    SessionEvent, SessionInfo, SessionSummaryPayload, SummaryBatchInfo, SummaryJobInfo,
-    TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord, UsagePayload,
+    SessionEvent, SessionInfo, SessionSummaryPayload, SummaryBatchInfo, SummaryBatchPreview,
+    SummaryJobInfo, TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord, UsagePayload,
 };
 use std::fmt;
 use std::future::Future;
@@ -405,6 +405,27 @@ pub trait TranscriptService: Send + Sync {
         &self,
         batch_id: i64,
     ) -> BoxFuture<'_, Result<Option<SummaryBatchInfo>, ServiceError>>;
+    /// 只读预览提交批次会生成多少条,以及同项目是否已有进行中批次。
+    fn preview_summary_batch(
+        &self,
+        _cwd: String,
+    ) -> BoxFuture<'_, Result<SummaryBatchPreview, ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "preview_summary_batch is not supported",
+            ))
+        })
+    }
+    /// 取消批次里未完成的任务。
+    fn cancel_summary_batch(&self, _batch_id: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ServiceErrorKind::Rejected,
+                "cancel_summary_batch is not supported",
+            ))
+        })
+    }
 }
 
 /// `post_group_message` 的结果:(人类消息, 排队中的 agent 占位消息, 未识别的 @ 句柄)。

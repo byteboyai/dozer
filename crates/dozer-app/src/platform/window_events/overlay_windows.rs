@@ -519,18 +519,16 @@ impl Runner {
         {
             #[cfg(target_os = "macos")]
             app.set_menu_window(overlay.window_arc());
-            // `scrim_blocking` 语义:故意不处理 `WindowEvent::Focused` 与
-            // `CloseRequested`——进行中不允许 Esc/失焦/点原生关闭按钮关窗,
-            // 两者都落进 `else` 兜底交给 `handle_input`,而它对这些事件本
-            // 就不产生任何消息(iced 侧没有 widget 响应),效果即"什么都不
-            // 做"。唯一能关闭的路径是内容里 `done` 后才可点的"关闭"按钮,
-            // 经 `handle_input` 返回 `ScaffoldPopupClose` 消息。
             if matches!(event, WindowEvent::RedrawRequested) {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
                     || overlay.redraw(app),
                 );
+            } else if matches!(event, WindowEvent::CloseRequested) {
+                self.dispatch(Message::Project(
+                    crate::extensions::project::Message::ScaffoldPopupClose,
+                ));
             } else {
                 for message in overlay.handle_input(app, event) {
                     self.dispatch(message);

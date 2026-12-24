@@ -58,6 +58,24 @@ test('done cards show completion date and strikethrough class', () => {
   assert.match(out, /is-done/);
 });
 
+test('plan dates in the current year show month-day, other years show the full date', () => {
+  setLocale('en');
+  const fixture: ViewPayload = {
+    ...threeSegmentsFixture,
+    items: [
+      ...threeSegmentsFixture.items,
+      {
+        ...threeSegmentsFixture.items[0]!,
+        id: 99,
+        plan_date: '2027-01-05',
+      },
+    ],
+  };
+  const out = html(fixture);
+  assert.match(out, />10-05</);
+  assert.match(out, />2027-01-05</);
+});
+
 test('long and english text render', () => {
   setLocale('en');
   assert.match(html(longTextFixture), /非常非常长/);
@@ -75,6 +93,26 @@ test('add box limits input length to the shared maximum', () => {
   assert.match(html(emptyFixture), /maxlength="10000"/);
 });
 
+test('list toolbar shows the plan date range selector; board hides it', () => {
+  setLocale('en');
+  assert.match(html(emptyFixture), /class="date-range-btn/);
+  const board = html({ ...emptyFixture, view: 'board' });
+  assert.doesNotMatch(board, /class="date-range-btn/);
+});
+
+test('add box options put the actions on the right: spacer, category, date, submit', () => {
+  setLocale('en');
+  const out = html(emptyFixture);
+  const options = out.slice(out.indexOf('class="add-options"'));
+  const order = ['class="spacer"', 'class="chip add-category"', 'class="date-badge"', 'class="add-submit"'];
+  let last = -1;
+  for (const token of order) {
+    const at = options.indexOf(token);
+    assert.ok(at > last, `${token} should come after previous action`);
+    last = at;
+  }
+});
+
 // spec §4.3:切换语言后重渲染即换文案(用户任务正文保持原文)。
 test('chrome switches to zh-CN while user text stays verbatim', () => {
   setLocale('zh-CN');
@@ -88,17 +126,37 @@ test('chrome switches to zh-CN while user text stays verbatim', () => {
   setLocale('en');
 });
 
-test('board renders one column per status with counts', () => {
+test('board renders five columns with blocked folded into in_progress', () => {
   setLocale('en');
   const out = render(
     <Board items={threeSegmentsFixture.items} dragId={null} overState={null} renderCard={(it) => <i>{it.id}</i>} />,
   );
-  assert.equal((out.match(/data-state="/g) ?? []).length, 6);
-  for (const s of ['pending', 'in_progress', 'suspended', 'blocked', 'review', 'done']) assert.match(out, new RegExp(`data-state="${s}"`));
+  assert.equal((out.match(/data-state="/g) ?? []).length, 5);
+  for (const s of ['pending', 'in_progress', 'suspended', 'review', 'done']) assert.match(out, new RegExp(`data-state="${s}"`));
+  assert.doesNotMatch(out, /data-state="blocked"/);
 });
 
 test('board highlights the hovered column while dragging', () => {
   setLocale('en');
   const out = render(<Board items={[]} dragId={1} overState="review" renderCard={() => null} />);
   assert.match(out, /is-over/);
+});
+
+test('blocked cards on the board show the red left border and the blocked label', () => {
+  setLocale('en');
+  const out = html({
+    ...threeSegmentsFixture,
+    view: 'board',
+    items: [
+      ...threeSegmentsFixture.items,
+      {
+        ...threeSegmentsFixture.items[0]!,
+        id: 50,
+        state: 'blocked',
+        text: '卡住了',
+      },
+    ],
+  });
+  assert.match(out, /class="todo-card[^"]* is-blocked/);
+  assert.match(out, /class="blocked-badge">Blocked</);
 });

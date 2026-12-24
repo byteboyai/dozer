@@ -463,6 +463,7 @@ impl App {
             | Message::ProjectTabPickFolder
             | Message::ProjectLinkPick(..)
             | Message::ProjectLinkContextMenuClose
+            | Message::ProjectMemoryContextMenuClose
             | Message::CategoryContextMenuClose
             | Message::DatabaseSourceContextMenuClose
             | Message::ProjectTabOpen(..)
@@ -2860,6 +2861,38 @@ impl App {
                 }),
             )];
 
+        let list: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> =
+            crate::chrome::menu::shell_frosted(items, Length::Shrink);
+        container(list)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(Padding {
+                top: menu.y,
+                left: menu.x,
+                right: 0.0,
+                bottom: 0.0,
+            })
+            .into()
+    }
+
+    /// Project 面板共享记忆树右键菜单浮层(非 mac iced fallback)。
+    pub(crate) fn project_memory_context_menu_popup<'a>(
+        &self,
+    ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+        let Some(menu) = &self.project_memory_menu else {
+            return column![].into();
+        };
+        let locale = self.locale.active_locale();
+        let msg = match menu.kind.clone() {
+            Some(kind) => project::Message::MemoryCreateStartWithKind(kind),
+            None => project::Message::MemoryCreateStart,
+        };
+        let items: Vec<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>> =
+            vec![crate::chrome::menu::item::<Message>(
+                Some(icons::IconKind::FilePlus),
+                dozer_panel_project::i18n::t("memory.new", "New memory", locale),
+                Message::Project(msg),
+            )];
         let list: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> =
             crate::chrome::menu::shell_frosted(items, Length::Shrink);
         container(list)

@@ -239,6 +239,15 @@ fn summary_group() {
         SummaryProviderInfo::default(),
         json!({"provider":null,"model":null,"source":null,"required":false}),
     );
+    golden(
+        SummaryBatchPreview {
+            total: 3,
+            to_generate: 2,
+            skipped: 1,
+            active_batch: None,
+        },
+        json!({"total":3,"to_generate":2,"skipped":1,"active_batch":null}),
+    );
 }
 
 #[test]

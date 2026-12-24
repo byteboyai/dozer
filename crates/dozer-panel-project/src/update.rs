@@ -57,9 +57,56 @@ pub fn update(
                 },
             );
         }
+        // Git 快照回得快,刷新按钮等占用空间算完(或失败)才放开。
         Message::SnapshotApplied(_, snapshot) => apply_git_snapshot(ws_state, snapshot),
         Message::DiskUsageLoaded(_, bytes) => {
             ws_state.disk_usage_bytes = Some(bytes);
+            ws_state.refresh_pending = false;
+        }
+        Message::RefreshProjectInfo => {
+            if ws_state.refresh_pending {
+                return;
+            }
+            ws_state.refresh_pending = true;
+            ws_state.error = None;
+            let repo = repo_path.to_path_buf();
+            let disk_repo = repo.clone();
+            let emit = shared(emit);
+            let disk_emit = emit.clone();
+            handle.spawn(async move {
+                let res = tokio::task::spawn_blocking(move || {
+                    if !disk_repo.exists() {
+                        return Err("project directory does not exist".to_string());
+                    }
+                    Ok(disk::dir_size_excluding(
+                        &disk_repo,
+                        &disk::DISK_USAGE_EXCLUDE,
+                    ))
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+                match res {
+                    Ok(bytes) => disk_emit(Message::DiskUsageLoaded(project_id, bytes)),
+                    Err(error) => disk_emit(Message::RefreshFailed(project_id, error)),
+                }
+            });
+            handle.spawn(async move {
+                let snapshot = tokio::task::spawn_blocking(move || panel_git_snapshot(&repo))
+                    .await
+                    .unwrap_or_default();
+                emit(Message::SnapshotApplied(project_id, snapshot));
+            });
+        }
+        Message::RefreshFailed(_, error) => {
+            ws_state.refresh_pending = false;
+            ws_state.outbox.push(
+                dozer_panel_host::NoticeLevel::Error,
+                i18n::keyed_args(
+                    "error.refresh_failed",
+                    "Failed to refresh project info: {error}",
+                    &[("error", &error)],
+                ),
+            );
         }
         Message::NameEditStart => {
             ws_state.name_editing = Some(current_name.to_string());
@@ -193,7 +240,74 @@ pub fn update(
             unreachable!("由内核拦截处理,见 files::Message::ContextMenuOpen 文档")
         }
         Message::RepairProject => {
+            // 已有未结束的修复运行时只重新打开弹窗,不重复提交。
+            if ws_state
+                .scaffold_run
+                .as_ref()
+                .is_some_and(|run| !run.all_done())
+            {
+                ws_state.scaffold_popup_open = true;
+                return;
+            }
             ws_state.scaffold_run = Some(ScaffoldRunState::pending(true));
+            ws_state.scaffold_popup_open = true;
+            spawn_scaffold_preview(
+                project_id,
+                repo_path.to_path_buf(),
+                services.transcript.clone(),
+                handle,
+                emit,
+            );
+        }
+        Message::ScaffoldPreviewed(_, result) => {
+            let Some(run) = ws_state.scaffold_run.as_mut() else {
+                return;
+            };
+            if run.started {
+                return;
+            }
+            run.preview = match result {
+                Ok(preview) => ScaffoldPreviewState::Loaded(preview),
+                Err(error) => ScaffoldPreviewState::Failed(i18n::keyed_args(
+                    "error.summary_preview_failed",
+                    "Failed to count summaries: {error}",
+                    &[("error", &error)],
+                )),
+            };
+        }
+        Message::ScaffoldPreviewRetry => {
+            let Some(run) = ws_state.scaffold_run.as_mut() else {
+                return;
+            };
+            if run.started {
+                return;
+            }
+            run.preview = ScaffoldPreviewState::Loading;
+            spawn_scaffold_preview(
+                project_id,
+                repo_path.to_path_buf(),
+                services.transcript.clone(),
+                handle,
+                emit,
+            );
+        }
+        Message::ScaffoldStart => {
+            let Some(run) = ws_state.scaffold_run.as_ref() else {
+                return;
+            };
+            if run.started {
+                return;
+            }
+            let can_start = matches!(
+                &run.preview,
+                ScaffoldPreviewState::Loaded(preview) if preview.active_batch.is_none()
+            );
+            if !can_start {
+                return;
+            }
+            if let Some(run) = ws_state.scaffold_run.as_mut() {
+                run.started = true;
+            }
             spawn_repair_run(
                 repo_path.to_path_buf(),
                 project_id,
@@ -245,12 +359,35 @@ pub fn update(
                 }
             }
         }
+        Message::SummaryBatchStarted(_, batch_id, total) => {
+            if let Some(run) = &mut ws_state.scaffold_run {
+                run.batch_id = Some(batch_id);
+                if !matches!(
+                    run.backfill,
+                    BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+                ) {
+                    run.backfill = BackfillStepState::Running(BackfillProgress {
+                        total,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
         Message::SummaryBackfillFailed(_, error) => {
             if let Some(run) = &mut ws_state.scaffold_run {
                 run.backfill = BackfillStepState::Failed(error);
+                run.cancel_pending = false;
             }
         }
-        Message::SummaryBackfillProgress(_, completed, total, succeeded, failed, skipped) => {
+        Message::SummaryBackfillProgress(
+            _,
+            completed,
+            total,
+            succeeded,
+            failed,
+            skipped,
+            cancelled,
+        ) => {
             if let Some(run) = &mut ws_state.scaffold_run {
                 let progress = BackfillProgress {
                     completed,
@@ -258,16 +395,90 @@ pub fn update(
                     succeeded,
                     failed,
                     skipped,
+                    cancelled,
                 };
                 run.backfill = if completed >= total {
+                    run.cancel_pending = false;
                     BackfillStepState::Done(progress)
                 } else {
                     BackfillStepState::Running(progress)
                 };
             }
         }
+        Message::SummaryBackfillCancel => {
+            let Some(run) = &ws_state.scaffold_run else {
+                return;
+            };
+            if run.cancel_pending {
+                return;
+            }
+            let batch_id = run.batch_id.or_else(|| match &run.preview {
+                ScaffoldPreviewState::Loaded(preview) => {
+                    preview.active_batch.as_ref().map(|b| b.batch_id)
+                }
+                _ => None,
+            });
+            let Some(batch_id) = batch_id else {
+                return;
+            };
+            if let Some(run) = ws_state.scaffold_run.as_mut() {
+                run.cancel_pending = true;
+            }
+            let emit = ws_state
+                .requests
+                .scope(Some(project_id))
+                .wrap(emit, Message::AsyncResult);
+            let transcript = services.transcript.clone();
+            handle.spawn(async move {
+                let res = transcript
+                    .cancel_summary_batch(batch_id)
+                    .await
+                    .map_err(|e| e.message);
+                emit(Message::SummaryBackfillCancelDone(project_id, res));
+            });
+        }
+        Message::SummaryBackfillCancelDone(_, result) => {
+            let external_batch = ws_state
+                .scaffold_run
+                .as_ref()
+                .is_some_and(|run| run.batch_id.is_none() && !run.started);
+            if let Some(run) = ws_state.scaffold_run.as_mut() {
+                run.cancel_pending = false;
+            }
+            match result {
+                Ok(()) => {
+                    if external_batch {
+                        if let Some(run) = ws_state.scaffold_run.as_mut() {
+                            run.preview = ScaffoldPreviewState::Loading;
+                        }
+                        spawn_scaffold_preview(
+                            project_id,
+                            repo_path.to_path_buf(),
+                            services.transcript.clone(),
+                            handle,
+                            emit,
+                        );
+                    }
+                }
+                Err(error) => {
+                    ws_state.outbox.push(
+                        dozer_panel_host::NoticeLevel::Error,
+                        i18n::keyed_args(
+                            "error.summary_cancel_failed",
+                            "Failed to cancel summary batch: {error}",
+                            &[("error", &error)],
+                        ),
+                    );
+                }
+            }
+        }
         Message::ScaffoldPopupClose => {
-            if matches!(&ws_state.scaffold_run, Some(run) if run.all_done()) {
+            ws_state.scaffold_popup_open = false;
+            let clear = ws_state
+                .scaffold_run
+                .as_ref()
+                .is_some_and(|run| !run.started || run.all_done());
+            if clear {
                 ws_state.scaffold_run = None;
             }
         }
@@ -275,11 +486,13 @@ pub fn update(
             // 只保留仍在当前页签 / 分类里、且内容没变过的勾选:看不见或变过的
             // 条目不能被批量操作波及。
             let toggled = &ws_state.memory_toggled;
+            let category = ws_state.memory_category;
             ws_state.memory_checked.retain(|id, seen_ms| {
                 memories.iter().any(|m| {
                     m.id == *id
                         && m.updated_ms == *seen_ms
                         && memory_shown(toggled, m)
+                        && category.matches(&m.kind)
                         && m.review_state != ReviewState::Rule
                 })
             });
@@ -287,6 +500,15 @@ pub fn update(
         }
         Message::MemoryCreateStart => {
             ws_state.memory_create_draft = Some(MemoryDraft::default());
+        }
+        Message::MemoryCreateStartWithKind(kind) => {
+            ws_state.memory_create_draft = Some(MemoryDraft {
+                kind,
+                ..MemoryDraft::default()
+            });
+        }
+        Message::MemoryContextMenu { .. } => {
+            unreachable!("由内核拦截处理,见 project::Message::MemoryContextMenu 文档")
         }
         Message::MemoryCreateCancel => {
             ws_state.memory_create_draft = None;
@@ -371,12 +593,6 @@ pub fn update(
         }
         Message::MemoryMutated(res) => {
             let emit = shared(emit);
-            if let Some(next) = ws_state.memory_advance.take()
-                && res.is_ok()
-                && ws_state.memory_detail.is_none()
-            {
-                advance_to(ws_state, next, project_id, services, handle, emit.clone());
-            }
             if let Err(e) = res {
                 ws_state.error = Some(save_failed(&e));
             } else {
@@ -401,6 +617,29 @@ pub fn update(
             }
         }
         Message::MemoryTabSelect(active) => ws_state.memory_tab_active = active,
+        Message::MemoryTabBar(event) => match event {
+            byteui::interaction::tab_bar::TabBarEvent::Select(id) => {
+                switch_memory_tab(ws_state, id, project_id, services, handle, emit);
+            }
+            byteui::interaction::tab_bar::TabBarEvent::Close(id) => {
+                request_close_memory_tab(ws_state, id, project_id, services, handle, emit);
+            }
+            byteui::interaction::tab_bar::TabBarEvent::Move { id, to } => {
+                move_memory_tab(ws_state, id, to);
+            }
+            byteui::interaction::tab_bar::TabBarEvent::ContextMenu(_) => {}
+            byteui::interaction::tab_bar::TabBarEvent::DragStart
+            | byteui::interaction::tab_bar::TabBarEvent::DragEnd => {}
+        },
+        Message::MemoryTabClose(id) => {
+            request_close_memory_tab(ws_state, id, project_id, services, handle, emit);
+        }
+        Message::MemoryTabCloseConfirm => {
+            if let Some(id) = ws_state.memory_close_confirm.take() {
+                close_memory_tab(ws_state, id, project_id, services, handle, emit);
+            }
+        }
+        Message::MemoryTabCloseCancel => ws_state.memory_close_confirm = None,
         Message::MemoryLinkIgnored => {}
         Message::MemoryDetailOpen(id) => {
             open_memory(ws_state, id, project_id, services, handle, emit);
@@ -409,16 +648,24 @@ pub fn update(
             ws_state.memory_markdown = MemoryMarkdown::of(&detail);
             ws_state.memory_detail = Some(detail);
             ws_state.memory_loading = false;
+            ws_state.sync_active_memory_tab_meta();
         }
         Message::MemoryDetailLoadFailed(e) => {
             ws_state.memory_loading = false;
+            ws_state.sync_active_memory_tab_meta();
             ws_state.error = Some(i18n::keyed_args(
                 "error.memory_read_failed",
                 "Failed to read memory: {error}",
                 &[("error", &e)],
             ));
         }
-        Message::MemoryDetailClose => ws_state.leave_detail(),
+        Message::MemoryDetailClose => {
+            if let Some(tab_id) = ws_state.active_memory_tab {
+                request_close_memory_tab(ws_state, tab_id, project_id, services, handle, emit);
+            } else {
+                ws_state.leave_detail();
+            }
+        }
         Message::MemoryEditStart => {
             // 编辑中再点"编辑"不重填,免得冲掉没存的草稿。
             if let Some(detail) = &ws_state.memory_detail
@@ -510,6 +757,10 @@ pub fn update(
         Message::MemoryDeleteCancel => {
             ws_state.memory_delete_pending = None;
         }
+        Message::MemoryCategoryFilterSelect(category) => {
+            ws_state.memory_category = category;
+            ws_state.memory_checked.clear();
+        }
         Message::MemoryFolderToggle(folder) => {
             let rules = folder == MemoryFolder::State(MemoryStateFolder::Rules);
             if !ws_state.memory_toggled.remove(&folder) {
@@ -518,10 +769,11 @@ pub fn update(
             // 收起后看不见的条目不能被批量操作波及。
             let toggled = &ws_state.memory_toggled;
             let memories = &ws_state.memories;
+            let category = ws_state.memory_category;
             ws_state.memory_checked.retain(|id, _| {
                 memories
                     .iter()
-                    .any(|m| m.id == *id && memory_shown(toggled, m))
+                    .any(|m| m.id == *id && memory_shown(toggled, m) && category.matches(&m.kind))
             });
             if rules && folder_open(&ws_state.memory_toggled, &folder) {
                 request_rules_refresh(
@@ -597,7 +849,10 @@ pub fn update(
             }
             reload_memories(ws_state, project_id, services, handle, emit);
         }
-        Message::Rule(msg) => rules::update(ws_state, msg, project_id, services, handle, emit),
+        Message::Rule(msg) => {
+            rules::update(ws_state, msg, project_id, services, handle, emit);
+            ws_state.sync_active_memory_tab_meta();
+        }
         Message::MemoryReview(id, action) => {
             // 版本必须是人眼前这一份的:此处不重读,过期由存储层拒绝。
             let Some(detail) = ws_state.memory_detail.as_ref().filter(|d| d.id == id) else {
@@ -634,6 +889,53 @@ pub fn update(
                     .map_err(|e| e.message);
                 emit(Message::MemoryReviewed(res));
             });
+        }
+        Message::MemoryDeleted(id, res) => {
+            let emit = shared(emit);
+            let tab = ws_state
+                .memory_tabs
+                .iter()
+                .find(|t| t.memory_id == id)
+                .map(|t| t.id);
+            // 删除时已清掉当前详情;详情还空着说明用户仍停在这条上。
+            let still_here = ws_state.active_memory_tab == tab && ws_state.memory_detail.is_none();
+            match res {
+                Ok(()) => {
+                    ws_state.error = None;
+                    let next = if still_here {
+                        ws_state.memory_advance.take()
+                    } else {
+                        None
+                    };
+                    if let Some(next) = next {
+                        advance_to(ws_state, next, project_id, services, handle, emit.clone());
+                    } else if let Some(tab_id) = tab {
+                        close_memory_tab(
+                            ws_state,
+                            tab_id,
+                            project_id,
+                            services,
+                            handle,
+                            emit.clone(),
+                        );
+                    }
+                }
+                Err(e) => {
+                    ws_state.error = Some(save_failed(&e));
+                    // 没删成:把正文读回来,不留一个空页签。
+                    if still_here && tab.is_some() {
+                        start_memory_tab_load(
+                            ws_state,
+                            id,
+                            project_id,
+                            services,
+                            handle,
+                            emit.clone(),
+                        );
+                    }
+                }
+            }
+            refresh_lists(ws_state, project_id, services, handle, emit);
         }
         Message::MemoryReviewed(res) => {
             let emit = shared(emit);
@@ -711,7 +1013,7 @@ pub fn update(
                 return;
             }
             let (id, expected_ms) = (detail.id, detail.version_ms());
-            ws_state.leave_detail();
+            ws_state.clear_active_memory_fields();
             ws_state.memory_advance = next_memory(&ws_state.memories, id, false);
             let memory = services.memory.clone();
             handle.spawn(async move {
@@ -719,14 +1021,14 @@ pub fn update(
                     .delete_memory(project_id, id, "user".to_string(), Some(expected_ms))
                     .await
                     .map_err(|e| e.message);
-                emit(Message::MemoryMutated(res));
+                emit(Message::MemoryDeleted(id, res));
             });
         }
     }
 }
 
-/// 打开一条记忆:右侧页签切到前台,拉取详情与规则。
-fn open_memory(
+/// 给当前激活页签拉取详情与规则。调用前该页签已就位为激活态。
+fn start_memory_tab_load(
     ws_state: &mut WorkspaceState,
     id: i64,
     project_id: i64,
@@ -734,10 +1036,10 @@ fn open_memory(
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + 'static,
 ) {
-    ws_state.leave_detail();
+    ws_state.requests.invalidate("detail");
+    ws_state.requests.invalidate(rules::PREVIEW_LANE);
     ws_state.memory_loading = true;
-    ws_state.memory_tab_active = true;
-    ws_state.memory_advance = None;
+    ws_state.sync_active_memory_tab_meta();
     let emit = ws_state
         .requests
         .scope(Some(project_id))
@@ -762,7 +1064,164 @@ fn open_memory(
     );
 }
 
-/// 处理完一条后接着打开下一条;已经切去看文件的不抢回来。
+/// 打开一条记忆:已有对应页签则切过去,否则新建页签并拉取详情与规则。
+fn open_memory(
+    ws_state: &mut WorkspaceState,
+    id: i64,
+    project_id: i64,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    if let Some(tab_id) = ws_state
+        .memory_tabs
+        .iter()
+        .find(|tab| tab.memory_id == id)
+        .map(|tab| tab.id)
+    {
+        ws_state.memory_close_confirm = None;
+        if ws_state.active_memory_tab != Some(tab_id) {
+            ws_state.stash_active_memory_tab();
+            ws_state.load_memory_tab(tab_id);
+        }
+        ws_state.memory_tab_active = true;
+        ws_state.memory_advance = None;
+        if ws_state.memory_detail.is_none() && !ws_state.memory_loading {
+            start_memory_tab_load(ws_state, id, project_id, services, handle, emit);
+        }
+        return;
+    }
+    ws_state.stash_active_memory_tab();
+    ws_state.clear_active_memory_fields();
+    let tab_id = ws_state.next_memory_tab_id;
+    ws_state.next_memory_tab_id += 1;
+    let title = ws_state
+        .memories
+        .iter()
+        .find(|m| m.id == id)
+        .map(|m| m.title.clone())
+        .unwrap_or_else(|| format!("Memory {id}"));
+    ws_state.memory_tabs.push(MemoryTabInfo {
+        id: tab_id,
+        memory_id: id,
+        title,
+        loading: true,
+    });
+    ws_state.active_memory_tab = Some(tab_id);
+    ws_state.memory_tab_active = true;
+    ws_state.memory_advance = None;
+    ws_state.memory_close_confirm = None;
+    start_memory_tab_load(ws_state, id, project_id, services, handle, emit);
+}
+
+/// 切换记忆页签;目标页签还没拉过详情就补拉。
+fn switch_memory_tab(
+    ws_state: &mut WorkspaceState,
+    tab_id: u64,
+    project_id: i64,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    let Some(memory_id) = ws_state
+        .memory_tabs
+        .iter()
+        .find(|tab| tab.id == tab_id)
+        .map(|tab| tab.memory_id)
+    else {
+        return;
+    };
+    ws_state.memory_close_confirm = None;
+    if ws_state.active_memory_tab == Some(tab_id) {
+        ws_state.memory_tab_active = true;
+        if ws_state.memory_detail.is_none() && !ws_state.memory_loading {
+            start_memory_tab_load(ws_state, memory_id, project_id, services, handle, emit);
+        }
+        return;
+    }
+    ws_state.stash_active_memory_tab();
+    ws_state.load_memory_tab(tab_id);
+    ws_state.memory_tab_active = true;
+    ws_state.memory_advance = None;
+    if ws_state.memory_detail.is_none() {
+        start_memory_tab_load(ws_state, memory_id, project_id, services, handle, emit);
+    }
+}
+
+fn move_memory_tab(ws_state: &mut WorkspaceState, tab_id: u64, to: usize) {
+    let Some(from) = ws_state.memory_tabs.iter().position(|tab| tab.id == tab_id) else {
+        return;
+    };
+    let tab = ws_state.memory_tabs.remove(from);
+    let to = to.min(ws_state.memory_tabs.len());
+    ws_state.memory_tabs.insert(to, tab);
+}
+
+/// 请求关闭记忆页签:有未保存编辑先切到该页签并询问;否则直接关闭。
+fn request_close_memory_tab(
+    ws_state: &mut WorkspaceState,
+    tab_id: u64,
+    project_id: i64,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    if !ws_state.memory_tabs.iter().any(|tab| tab.id == tab_id) {
+        return;
+    }
+    if ws_state.memory_tab_has_unsaved_edit(tab_id) {
+        if ws_state.active_memory_tab != Some(tab_id) {
+            switch_memory_tab(ws_state, tab_id, project_id, services, handle, emit);
+        }
+        ws_state.memory_tab_active = true;
+        ws_state.memory_close_confirm = Some(tab_id);
+        return;
+    }
+    close_memory_tab(ws_state, tab_id, project_id, services, handle, emit);
+}
+
+/// 关闭记忆页签(不再询问),并激活相邻页签;关掉最后一个则回到文件预览。
+fn close_memory_tab(
+    ws_state: &mut WorkspaceState,
+    tab_id: u64,
+    project_id: i64,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    let Some(pos) = ws_state.memory_tabs.iter().position(|tab| tab.id == tab_id) else {
+        return;
+    };
+    let was_active = ws_state.active_memory_tab == Some(tab_id);
+    ws_state.memory_tabs.remove(pos);
+    ws_state.memory_tab_views.remove(&tab_id);
+    if ws_state.memory_close_confirm == Some(tab_id) {
+        ws_state.memory_close_confirm = None;
+    }
+    if !was_active {
+        return;
+    }
+    ws_state.clear_active_memory_fields();
+    ws_state.memory_advance = None;
+    if ws_state.memory_tabs.is_empty() {
+        ws_state.active_memory_tab = None;
+        ws_state.memory_tab_active = false;
+        return;
+    }
+    let next_idx = pos.min(ws_state.memory_tabs.len() - 1);
+    let (next_tab_id, memory_id) = {
+        let tab = &ws_state.memory_tabs[next_idx];
+        (tab.id, tab.memory_id)
+    };
+    ws_state.load_memory_tab(next_tab_id);
+    ws_state.memory_tab_active = true;
+    if ws_state.memory_detail.is_none() {
+        start_memory_tab_load(ws_state, memory_id, project_id, services, handle, emit);
+    }
+}
+
+/// 处理完一条后接着打开下一条:在当前激活页签里替换内容,不新增页签;
+/// 已经切去看文件的不抢回来。
 fn advance_to(
     ws_state: &mut WorkspaceState,
     next: i64,
@@ -771,9 +1230,24 @@ fn advance_to(
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + 'static,
 ) {
-    let tab = ws_state.memory_tab_active;
-    open_memory(ws_state, next, project_id, services, handle, emit);
-    ws_state.memory_tab_active = tab;
+    let Some(tab_id) = ws_state.active_memory_tab else {
+        let active = ws_state.memory_tab_active;
+        open_memory(ws_state, next, project_id, services, handle, emit);
+        ws_state.memory_tab_active = active;
+        return;
+    };
+    let title = ws_state
+        .memories
+        .iter()
+        .find(|m| m.id == next)
+        .map(|m| m.title.clone())
+        .unwrap_or_else(|| format!("Memory {next}"));
+    ws_state.clear_active_memory_fields();
+    if let Some(tab) = ws_state.memory_tabs.iter_mut().find(|t| t.id == tab_id) {
+        tab.memory_id = next;
+        tab.title = title;
+    }
+    start_memory_tab_load(ws_state, next, project_id, services, handle, emit);
 }
 
 /// 让只要求 `Send` 的回调可以分给多个任务。
@@ -890,6 +1364,24 @@ pub fn spawn_scaffold_run(
     });
 }
 
+/// 只读预览补总结批次规模(打开"修复项目"弹窗时调用,不创建批次/任务)。
+pub fn spawn_scaffold_preview(
+    project_id: i64,
+    repo_path: std::path::PathBuf,
+    transcript: Arc<dyn TranscriptService>,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    let cwd = repo_path.to_string_lossy().into_owned();
+    handle.spawn(async move {
+        let res = transcript
+            .preview_summary_batch(cwd)
+            .await
+            .map_err(|e| e.message);
+        emit(Message::ScaffoldPreviewed(project_id, res));
+    });
+}
+
 /// 拉取某项目的共享记忆列表首屏数据,完成后 `emit(Message::MemoriesLoaded)`。
 /// 打开/切入 Project 面板时触发一次(同 Todo 面板的 `request_todos_refresh`
 /// 时机);之后的刷新走 `Message::MemoryMutated` 分支。
@@ -991,7 +1483,7 @@ pub fn spawn_repair_run(
 
         // 总结步骤改用 V2 批次协议:提交批次 → 轮询批次状态,展示成功/失败/
         // 跳过计数,不再用旧 0/0 进度掩盖失败(spec 2026-09-26 A7)。
-        let (batch_id, _total) = match transcript
+        let (batch_id, total) = match transcript
             .submit_summary_batch(cwd.clone(), None, None)
             .await
         {
@@ -1009,6 +1501,7 @@ pub fn spawn_repair_run(
                 return;
             }
         };
+        emit(Message::SummaryBatchStarted(project_id, batch_id, total));
         loop {
             tokio::time::sleep(SUMMARY_BACKFILL_POLL_INTERVAL).await;
             match transcript.get_summary_batch(batch_id).await {
@@ -1024,6 +1517,7 @@ pub fn spawn_repair_run(
                         batch.succeeded,
                         batch.failed,
                         batch.skipped,
+                        batch.cancelled,
                     ));
                     if batch.queued == 0 && batch.running == 0 {
                         break;
@@ -1060,6 +1554,31 @@ pub fn spawn_repair_run(
 /// 把组合快照里的 Project 部分落到状态;legacy `GitRefreshed` 与新入口共用。
 fn apply_git_snapshot(ws_state: &mut WorkspaceState, snapshot: GitSnapshot) {
     ws_state.apply_git_snapshot(snapshot);
+}
+
+/// 面板自己去读一次 Git 快照(供不接宿主 git runtime 的产品/单测用)。
+fn panel_git_snapshot(repo_path: &std::path::Path) -> GitSnapshot {
+    let Ok(repo) = bytegit::Repo::discover(repo_path) else {
+        return GitSnapshot::default();
+    };
+    let branch = repo.head().ok().and_then(|head| head.branch);
+    let dirty = repo
+        .is_dirty(bytegit::StatusOptions::default())
+        .unwrap_or(false);
+    let mut seen = std::collections::HashSet::new();
+    let mut remote_urls = Vec::new();
+    if let Ok(remotes) = repo.remotes() {
+        for remote in remotes {
+            if seen.insert(remote.url.clone()) {
+                remote_urls.push(remote.url);
+            }
+        }
+    }
+    GitSnapshot {
+        branch,
+        dirty,
+        remote_urls,
+    }
 }
 
 /// 项目名称编辑的共享提交逻辑:回车提交(`NameEditSubmit`)与失焦提交

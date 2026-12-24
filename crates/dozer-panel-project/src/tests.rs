@@ -221,6 +221,88 @@ fn disk_usage_loaded_sets_field() {
 }
 
 #[test]
+fn refresh_project_info_recomputes_disk_and_clears_pending() {
+    let rt = runtime();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "12345").unwrap();
+    let mut ws = new_ws();
+    let (emit, rx) = collect();
+    update(
+        &mut ws,
+        Message::RefreshProjectInfo,
+        1,
+        "demo",
+        dir.path(),
+        &test_services(),
+        rt.handle(),
+        emit,
+    );
+    assert!(ws.refresh_pending);
+    let mut saw_disk = false;
+    let mut saw_git = false;
+    while !(saw_disk && saw_git) {
+        let msg = rx.recv_timeout(TIMEOUT).expect("刷新应有结果");
+        if matches!(&msg, Message::DiskUsageLoaded(1, _)) {
+            saw_disk = true;
+        }
+        if matches!(&msg, Message::SnapshotApplied(1, _)) {
+            saw_git = true;
+        }
+        update(
+            &mut ws,
+            msg,
+            1,
+            "demo",
+            dir.path(),
+            &test_services(),
+            rt.handle(),
+            |_| {},
+        );
+    }
+    assert_eq!(ws.disk_usage_bytes, Some(5));
+    assert!(!ws.refresh_pending);
+}
+
+#[test]
+fn refresh_failure_clears_pending_and_reports_a_toast() {
+    let rt = runtime();
+    let mut ws = new_ws();
+    let (emit, rx) = collect();
+    update(
+        &mut ws,
+        Message::RefreshProjectInfo,
+        1,
+        "demo",
+        std::path::Path::new("/definitely/missing/dozer-project"),
+        &test_services(),
+        rt.handle(),
+        emit,
+    );
+    assert!(ws.refresh_pending);
+    let mut failed = None;
+    while failed.is_none() {
+        let msg = rx.recv_timeout(TIMEOUT).expect("应有刷新结果");
+        if matches!(&msg, Message::RefreshFailed(1, _)) {
+            failed = Some(msg);
+        }
+    }
+    update(
+        &mut ws,
+        failed.unwrap(),
+        1,
+        "demo",
+        std::path::Path::new("/definitely/missing/dozer-project"),
+        &test_services(),
+        rt.handle(),
+        |_| {},
+    );
+    assert!(!ws.refresh_pending);
+    let toasts = ws.take_outbox();
+    assert_eq!(toasts.len(), 1);
+    assert_eq!(toasts[0].level, NoticeLevel::Error);
+}
+
+#[test]
 fn description_edit_start_prefills_from_field() {
     let mut ws = new_ws();
     ws.description = Some("已有描述".to_string());
@@ -510,6 +592,7 @@ fn repair_project_sets_pending_scaffold_run() {
         rt.handle(),
         |_| {},
     );
+    assert!(ws.scaffold_popup_open);
     let run = ws.scaffold_run.expect("弹窗状态应已初始化");
     assert_eq!(run.steps.len(), 5);
     assert!(
@@ -518,6 +601,182 @@ fn repair_project_sets_pending_scaffold_run() {
             .all(|(_, s)| matches!(s, ScaffoldStepState::Pending))
     );
     assert_eq!(run.backfill, BackfillStepState::Pending);
+    assert!(!run.started, "打开弹窗只预览,点开始才执行");
+}
+
+#[test]
+fn opening_repair_popup_only_previews_and_writes_nothing() {
+    use dozer_model::SummaryBatchPreview;
+    let rt = runtime();
+    let fake = FakeProject::default().with_preview(Ok(SummaryBatchPreview {
+        total: 10,
+        to_generate: 4,
+        skipped: 6,
+        active_batch: None,
+    }));
+    let services = fake.clone().into_services();
+    let dir = tempfile::tempdir().unwrap();
+    let mut ws = new_ws();
+    let rx = run(&mut ws, Message::RepairProject, 1, &services, &rt);
+    let reply = rx.recv_timeout(TIMEOUT).unwrap();
+    run(&mut ws, reply, 1, &services, &rt);
+    let run = ws.scaffold_run.as_ref().unwrap();
+    assert!(!run.started);
+    assert!(ws.scaffold_popup_open);
+    assert_eq!(
+        run.preview,
+        ScaffoldPreviewState::Loaded(SummaryBatchPreview {
+            total: 10,
+            to_generate: 4,
+            skipped: 6,
+            active_batch: None,
+        })
+    );
+    assert_eq!(fake.calls(), ["preview_summary_batch(/tmp/demo)"]);
+    assert!(!dir.path().join("README.md").exists());
+}
+
+#[test]
+fn closing_popup_before_start_discards_without_writing() {
+    let rt = runtime();
+    let fake = FakeProject::default();
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    ws.scaffold_run = Some(ScaffoldRunState::pending(true));
+    ws.scaffold_popup_open = true;
+    run(&mut ws, Message::ScaffoldPopupClose, 1, &services, &rt);
+    assert!(ws.scaffold_run.is_none());
+    assert!(!ws.scaffold_popup_open);
+    assert!(fake.calls().is_empty());
+}
+
+#[test]
+fn closing_popup_after_start_keeps_background_run_and_cancel_calls_service() {
+    let rt = runtime();
+    let fake = FakeProject::default();
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    let mut run_state = ScaffoldRunState::pending(true);
+    run_state.started = true;
+    run_state.batch_id = Some(7);
+    run_state.backfill = BackfillStepState::Running(BackfillProgress {
+        total: 3,
+        ..Default::default()
+    });
+    ws.scaffold_run = Some(run_state);
+    ws.scaffold_popup_open = true;
+    run(&mut ws, Message::ScaffoldPopupClose, 1, &services, &rt);
+    assert!(!ws.scaffold_popup_open);
+    assert!(
+        ws.scaffold_run.as_ref().unwrap().background_running(),
+        "关闭弹窗只能收起,后台修复/补总结继续"
+    );
+    let rx = run(&mut ws, Message::SummaryBackfillCancel, 1, &services, &rt);
+    assert!(ws.scaffold_run.as_ref().unwrap().cancel_pending);
+    let reply = recv_n(&rx, 1).remove(0);
+    run(&mut ws, reply, 1, &services, &rt);
+    assert!(!ws.scaffold_run.as_ref().unwrap().cancel_pending);
+    assert_eq!(fake.calls(), ["cancel_summary_batch(7)"]);
+}
+
+#[test]
+fn starting_repair_runs_once_and_ignores_duplicate_start() {
+    use dozer_model::SummaryBatchPreview;
+    let rt = runtime();
+    let fake = FakeProject::default()
+        .with_preview(Ok(SummaryBatchPreview {
+            total: 1,
+            to_generate: 1,
+            skipped: 0,
+            active_batch: None,
+        }))
+        .with_submit(Ok((7, 1)))
+        .with_batches(vec![Ok(Some(batch(1, 0, 0, 1, 0, 0)))]);
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    let mut run_state = ScaffoldRunState::pending(true);
+    run_state.preview = ScaffoldPreviewState::Loaded(SummaryBatchPreview {
+        total: 1,
+        to_generate: 1,
+        skipped: 0,
+        active_batch: None,
+    });
+    ws.scaffold_run = Some(run_state);
+    ws.scaffold_popup_open = true;
+    let rx = run(&mut ws, Message::ScaffoldStart, 1, &services, &rt);
+    // 第二次开始被 `started` 拦下,不产生任何任务/回包。
+    let second = run(&mut ws, Message::ScaffoldStart, 1, &services, &rt);
+    assert!(
+        second
+            .recv_timeout(std::time::Duration::from_millis(20))
+            .is_err()
+    );
+    assert!(ws.scaffold_run.as_ref().unwrap().started);
+    let mut finished = false;
+    while !finished {
+        let msg = rx.recv_timeout(TIMEOUT).expect("修复流程应在超时内结束");
+        finished = matches!(
+            &msg,
+            Message::SummaryBackfillProgress(_, completed, total, ..) if completed >= total
+        );
+        run(&mut ws, msg, 1, &services, &rt);
+    }
+    let submits = fake
+        .calls()
+        .iter()
+        .filter(|c| c.starts_with("submit_summary_batch("))
+        .count();
+    assert_eq!(submits, 1, "重复点开始不能重复提交: {:?}", fake.calls());
+    assert_eq!(ws.scaffold_run.as_ref().unwrap().batch_id, Some(7));
+    assert!(matches!(
+        ws.scaffold_run.as_ref().unwrap().backfill,
+        BackfillStepState::Done(_)
+    ));
+}
+
+#[test]
+fn active_batch_in_preview_blocks_start_and_cancel_targets_it() {
+    use dozer_model::SummaryBatchPreview;
+    let rt = runtime();
+    let active = batch(5, 3, 1, 1, 0, 0);
+    let fake = FakeProject::default()
+        .with_preview(Ok(SummaryBatchPreview {
+            total: 5,
+            to_generate: 2,
+            skipped: 3,
+            active_batch: Some(active.clone()),
+        }))
+        .with_cancel(Ok(()));
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    ws.scaffold_run = Some(ScaffoldRunState::pending(true));
+    ws.scaffold_popup_open = true;
+    run(
+        &mut ws,
+        Message::ScaffoldPreviewed(
+            1,
+            Ok(SummaryBatchPreview {
+                total: 5,
+                to_generate: 2,
+                skipped: 3,
+                active_batch: Some(active),
+            }),
+        ),
+        1,
+        &services,
+        &rt,
+    );
+    run(&mut ws, Message::ScaffoldStart, 1, &services, &rt);
+    assert!(!ws.scaffold_run.as_ref().unwrap().started);
+    assert!(fake.calls().iter().all(|c| !c.starts_with("submit_")));
+    let rx = run(&mut ws, Message::SummaryBackfillCancel, 1, &services, &rt);
+    let reply = recv_n(&rx, 1).remove(0);
+    run(&mut ws, reply, 1, &services, &rt);
+    assert!(
+        fake.calls().iter().any(|c| c == "cancel_summary_batch(7)"),
+        "{:?}",
+        fake.calls()
+    );
 }
 
 #[test]
@@ -605,7 +864,7 @@ fn summary_backfill_progress_marks_done_when_completed_reaches_total() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     update(
         &mut ws,
-        Message::SummaryBackfillProgress(1, 2, 5, 2, 0, 0),
+        Message::SummaryBackfillProgress(1, 2, 5, 2, 0, 0, 0),
         1,
         "名字",
         &test_repo_path(),
@@ -621,12 +880,13 @@ fn summary_backfill_progress_marks_done_when_completed_reaches_total() {
             succeeded: 2,
             failed: 0,
             skipped: 0,
+            cancelled: 0,
         })
     );
 
     update(
         &mut ws,
-        Message::SummaryBackfillProgress(1, 5, 5, 5, 0, 0),
+        Message::SummaryBackfillProgress(1, 5, 5, 5, 0, 0, 0),
         1,
         "名字",
         &test_repo_path(),
@@ -642,6 +902,7 @@ fn summary_backfill_progress_marks_done_when_completed_reaches_total() {
             succeeded: 5,
             failed: 0,
             skipped: 0,
+            cancelled: 0,
         })
     );
 }
@@ -653,7 +914,7 @@ fn summary_backfill_progress_of_zero_total_is_immediately_done() {
     let rt = tokio::runtime::Runtime::new().unwrap();
     update(
         &mut ws,
-        Message::SummaryBackfillProgress(1, 0, 0, 0, 0, 0),
+        Message::SummaryBackfillProgress(1, 0, 0, 0, 0, 0, 0),
         1,
         "名字",
         &test_repo_path(),
@@ -669,26 +930,9 @@ fn summary_backfill_progress_of_zero_total_is_immediately_done() {
             succeeded: 0,
             failed: 0,
             skipped: 0,
+            cancelled: 0,
         })
     );
-}
-
-#[test]
-fn popup_close_only_clears_state_when_all_done() {
-    let mut ws = new_ws();
-    ws.scaffold_run = Some(ScaffoldRunState::pending(true));
-    let rt = tokio::runtime::Runtime::new().unwrap();
-    update(
-        &mut ws,
-        Message::ScaffoldPopupClose,
-        1,
-        "名字",
-        &test_repo_path(),
-        &test_services(),
-        rt.handle(),
-        |_| {},
-    );
-    assert!(ws.scaffold_run.is_some(), "未完成时点关闭不应清空状态");
 }
 
 #[test]
@@ -704,8 +948,10 @@ fn popup_close_clears_state_once_all_steps_and_backfill_are_done() {
         succeeded: 0,
         failed: 0,
         skipped: 0,
+        cancelled: 0,
     });
     ws.scaffold_run = Some(run);
+    ws.scaffold_popup_open = true;
     let rt = tokio::runtime::Runtime::new().unwrap();
     update(
         &mut ws,
@@ -718,6 +964,7 @@ fn popup_close_clears_state_once_all_steps_and_backfill_are_done() {
         |_| {},
     );
     assert!(ws.scaffold_run.is_none());
+    assert!(!ws.scaffold_popup_open);
 }
 
 #[test]
@@ -1155,9 +1402,14 @@ fn repair_run_success_reports_the_import_count_and_final_progress() {
     assert!(
         matches!(
             msgs.last().unwrap(),
-            Message::SummaryBackfillProgress(1, 3, 3, 3, 0, 0)
+            Message::SummaryBackfillProgress(1, 3, 3, 3, 0, 0, 0)
         ),
         "{msgs:?}"
+    );
+    assert!(
+        msgs.iter()
+            .any(|m| matches!(m, Message::SummaryBatchStarted(1, 7, 3))),
+        "提交后要广播批次 id 供取消按钮使用: {msgs:?}"
     );
 }
 
@@ -1791,6 +2043,22 @@ fn a_failed_edit_does_not_bring_its_draft_back_on_another_entry() {
     settle(&mut ws, reply, &services, &rt);
     assert!(ws.memory_edit_draft.is_none());
     assert!(ws.error.is_some());
+}
+
+#[test]
+fn creating_a_memory_from_a_kind_folder_prefills_the_kind() {
+    let rt = runtime();
+    let services = FakeMemory::writing_as(dozer_model::ReviewState::Pending).into_services();
+    let mut ws = new_ws();
+    run(
+        &mut ws,
+        Message::MemoryCreateStartWithKind("feedback".into()),
+        1,
+        &services,
+        &rt,
+    );
+    let draft = ws.memory_create_draft.as_ref().expect("表单应已打开");
+    assert_eq!(draft.kind, "feedback");
 }
 
 #[test]
@@ -2445,6 +2713,11 @@ fn lost_references_are_flagged_and_written_as_shown() {
     assert_eq!(p.ws.reference_changes.len(), 1);
     let label = rules::view::tab_label(&p.ws.rules, true, "en");
     assert_eq!(label, "Rules (1, not referenced)");
+    assert_eq!(
+        rules::view::tab_label(&p.ws.rules, true, "zh-CN"),
+        "规则 (1, 引用缺失)"
+    );
+    assert_eq!(rules::view::tab_label(&[], false, "zh-CN"), "规则 (0)");
 
     // 没看过预览不写。
     p.rule(RuleMessage::ReferencesWrite);
@@ -2498,6 +2771,89 @@ fn a_failed_reference_check_is_shown_not_swallowed() {
 }
 
 #[test]
+fn rules_folder_is_hidden_when_empty_and_shown_when_it_needs_attention() {
+    let mut ws = new_ws();
+    ws.supports_rules = true;
+    assert!(
+        !rules_folder_visible(&ws),
+        "0 条且无提示时不应显示规则文件夹"
+    );
+
+    ws.rules_error = Some("读不出来".into());
+    assert!(rules_folder_visible(&ws), "规则文件读失败需要提示");
+
+    ws.rules_error = None;
+    ws.references_error = Some("检查失败".into());
+    assert!(rules_folder_visible(&ws), "引用检查失败需要提示");
+
+    ws.references_error = None;
+    ws.reference_changes = vec![RuleFileChange {
+        path: "CLAUDE.md".into(),
+        ..file_change("x\n")
+    }];
+    assert!(rules_folder_visible(&ws), "引用缺失需要提示");
+
+    ws.reference_changes.clear();
+    ws.rules = vec![project_rule(RuleDrift::None)];
+    assert!(rules_folder_visible(&ws), "有规则时显示");
+
+    ws.rules.clear();
+    ws.supports_rules = false;
+    assert!(!rules_folder_visible(&ws), "不支持规则时不显示");
+}
+
+#[test]
+fn category_filter_limits_what_can_be_checked_and_batched() {
+    use dozer_model::ReviewAction;
+    let rt = runtime();
+    let fake = FakeMemory::ok(vec![]);
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    let mut project = memory_info(1, "project");
+    project.kind = "project".into();
+    let mut feedback = memory_info(2, "feedback");
+    feedback.kind = "feedback".into();
+    let mut reference = memory_info(3, "reference");
+    reference.kind = "reference".into();
+    ws.memories = vec![project, feedback, reference];
+    // 默认全部分类可见。
+    assert!(MemoryCategoryFilter::All.matches("project"));
+    assert!(MemoryCategoryFilter::All.matches("weird"));
+    assert!(MemoryCategoryFilter::Project.matches("project"));
+    assert!(!MemoryCategoryFilter::Project.matches("feedback"));
+    assert!(MemoryCategoryFilter::Feedback.matches("feedback"));
+    assert!(MemoryCategoryFilter::Reference.matches("reference"));
+    // 勾选两条,切到 feedback 分类后不在当前分类的勾选被清掉。
+    run(&mut ws, Message::MemoryToggleChecked(1), 1, &services, &rt);
+    run(&mut ws, Message::MemoryToggleChecked(2), 1, &services, &rt);
+    assert_eq!(ws.memory_checked.len(), 2);
+    run(
+        &mut ws,
+        Message::MemoryCategoryFilterSelect(MemoryCategoryFilter::Feedback),
+        1,
+        &services,
+        &rt,
+    );
+    assert_eq!(ws.memory_category, MemoryCategoryFilter::Feedback);
+    assert!(ws.memory_checked.is_empty());
+    run(&mut ws, Message::MemoryToggleChecked(2), 1, &services, &rt);
+    assert_eq!(ws.memory_checked.keys().copied().collect::<Vec<_>>(), [2]);
+    settle(
+        &mut ws,
+        Message::MemoryBatch(ReviewAction::Confirm),
+        &services,
+        &rt,
+    );
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|c| c.contains("review_memory(1,2,Confirm,")),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+#[test]
 fn next_memory_walks_the_folder_in_tree_order() {
     use dozer_model::ReviewState as S;
     let entry = |id, kind: &str, state, has_revision| dozer_model::MemoryInfo {
@@ -2518,6 +2874,155 @@ fn next_memory_walks_the_folder_in_tree_order() {
     assert_eq!(next_memory(&list, 2, false), Some(3), "末尾取上一条");
     assert_eq!(next_memory(&list, 4, false), None);
     assert_eq!(next_memory(&list, 1, true), Some(2));
+}
+
+#[test]
+fn memory_tabs_open_switch_and_close_independently() {
+    let rt = runtime();
+    let fake = FakeMemory::default();
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    ws.memories = vec![memory_info(1, "first"), memory_info(2, "second")];
+    let mut d1 = sample_memory_detail();
+    d1.id = 1;
+    d1.title = "first".into();
+    let mut d2 = sample_memory_detail();
+    d2.id = 2;
+    d2.title = "second".into();
+    // 打开两条记忆 -> 两个页签,当前在第二个。
+    run(&mut ws, Message::MemoryDetailOpen(1), 1, &services, &rt);
+    run(&mut ws, Message::MemoryDetailLoaded(d1), 1, &services, &rt);
+    run(&mut ws, Message::MemoryDetailOpen(2), 1, &services, &rt);
+    run(&mut ws, Message::MemoryDetailLoaded(d2), 1, &services, &rt);
+    assert_eq!(ws.memory_tabs.len(), 2);
+    assert!(ws.memory_front());
+    assert_eq!(ws.active_memory_id(), Some(2));
+    let first_tab = ws.memory_tabs[0].id;
+    // 再点第一条:切到已打开页签,不新增。
+    run(&mut ws, Message::MemoryDetailOpen(1), 1, &services, &rt);
+    assert_eq!(ws.memory_tabs.len(), 2);
+    assert_eq!(ws.active_memory_id(), Some(1));
+    assert_eq!(ws.memory_detail.as_ref().unwrap().id, 1);
+    // 切回第二条仍能看见详情(缓存恢复)。
+    run(
+        &mut ws,
+        Message::MemoryTabClose(first_tab),
+        1,
+        &services,
+        &rt,
+    );
+    assert_eq!(ws.memory_tabs.len(), 1);
+    assert_eq!(ws.active_memory_id(), Some(2));
+    assert_eq!(ws.memory_detail.as_ref().unwrap().id, 2);
+    // 关掉最后一个页签 -> 回到文件预览。
+    let last_tab = ws.memory_tabs[0].id;
+    run(
+        &mut ws,
+        Message::MemoryTabClose(last_tab),
+        1,
+        &services,
+        &rt,
+    );
+    assert!(ws.memory_tabs.is_empty());
+    assert!(!ws.memory_tab_active);
+    assert!(!ws.memory_front());
+}
+
+#[test]
+fn only_a_delete_result_closes_a_memory_tab() {
+    let rt = runtime();
+    let services = FakeMemory::default().into_services();
+    let mut ws = new_ws();
+    ws.memories = vec![memory_info(1, "first")];
+    run(&mut ws, Message::MemoryDetailOpen(1), 1, &services, &rt);
+    // 详情还在读取时别处的写操作回来了,页签不能关。
+    run(&mut ws, Message::MemoryMutated(Ok(())), 1, &services, &rt);
+    assert_eq!(ws.memory_tabs.len(), 1);
+    run(
+        &mut ws,
+        Message::MemoryDeleted(1, Err("boom".into())),
+        1,
+        &services,
+        &rt,
+    );
+    assert_eq!(ws.memory_tabs.len(), 1);
+    assert!(ws.memory_loading, "没删成要把正文读回来");
+    run(
+        &mut ws,
+        Message::MemoryDeleted(1, Ok(())),
+        1,
+        &services,
+        &rt,
+    );
+    assert!(ws.memory_tabs.is_empty());
+}
+
+#[test]
+fn closing_a_memory_tab_with_unsaved_edits_asks_first() {
+    let rt = runtime();
+    let services = FakeMemory::default().into_services();
+    let mut ws = new_ws();
+    ws.memories = vec![memory_info(1, "first")];
+    let mut detail = sample_memory_detail();
+    detail.id = 1;
+    detail.title = "first".into();
+    run(&mut ws, Message::MemoryDetailOpen(1), 1, &services, &rt);
+    run(
+        &mut ws,
+        Message::MemoryDetailLoaded(detail),
+        1,
+        &services,
+        &rt,
+    );
+    let tab_id = ws.memory_tabs[0].id;
+    run(&mut ws, Message::MemoryEditStart, 1, &services, &rt);
+    run(
+        &mut ws,
+        Message::MemoryEditDescriptionInput("changed".into()),
+        1,
+        &services,
+        &rt,
+    );
+    assert!(ws.memory_tab_has_unsaved_edit(tab_id));
+    run(&mut ws, Message::MemoryTabClose(tab_id), 1, &services, &rt);
+    assert_eq!(ws.memory_tabs.len(), 1, "有未保存编辑不能直接关");
+    assert_eq!(ws.memory_close_confirm, Some(tab_id));
+    run(&mut ws, Message::MemoryTabCloseCancel, 1, &services, &rt);
+    assert_eq!(ws.memory_tabs.len(), 1);
+    assert_eq!(ws.memory_close_confirm, None);
+    // 关闭确认:丢弃草稿并关闭。
+    run(&mut ws, Message::MemoryTabClose(tab_id), 1, &services, &rt);
+    run(&mut ws, Message::MemoryTabCloseConfirm, 1, &services, &rt);
+    assert!(ws.memory_tabs.is_empty());
+    assert!(ws.memory_edit_draft.is_none());
+}
+
+#[test]
+fn handling_a_memory_replaces_the_current_tab_instead_of_opening_a_new_one() {
+    let rt = runtime();
+    let services = FakeMemory::default().into_services();
+    let mut ws = new_ws();
+    ws.memories = vec![memory_info(1, "first"), memory_info(2, "second")];
+    let mut d1 = sample_memory_detail();
+    d1.id = 1;
+    d1.updated_ms = 5;
+    run(&mut ws, Message::MemoryDetailOpen(1), 1, &services, &rt);
+    run(&mut ws, Message::MemoryDetailLoaded(d1), 1, &services, &rt);
+    assert_eq!(ws.memory_tabs.len(), 1);
+    let tab_id = ws.memory_tabs[0].id;
+    ws.memory_advance = Some(2);
+    run(
+        &mut ws,
+        Message::MemoryReviewed(Ok(sample_memory_detail())),
+        1,
+        &services,
+        &rt,
+    );
+    assert_eq!(ws.memory_tabs.len(), 1, "自动跳下一条不新增页签");
+    assert_eq!(ws.memory_tabs[0].id, tab_id, "页签身份不变");
+    assert_eq!(ws.memory_tabs[0].memory_id, 2);
+    assert_eq!(ws.memory_tabs[0].title, "second");
+    assert!(ws.memory_loading);
 }
 
 #[test]

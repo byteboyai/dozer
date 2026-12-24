@@ -23,6 +23,10 @@ pub enum PreviewHover {
     FindReplaceToggle,
     FindReplaceCurrent,
     FindReplaceAll,
+    /// 窗口化大文件整文件搜索条的上一条 / 下一条 / 关闭。
+    LargeFileSearchPrev,
+    LargeFileSearchNext,
+    LargeFileSearchClose,
 }
 
 /// 面板底板的样式(Dozer:`theme::region::preview_pane()`)。

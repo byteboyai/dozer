@@ -11,16 +11,23 @@ impl App {
             msg @ (project::Message::GitRefreshed(project_id, ..)
             | project::Message::NameRenamed(project_id, ..)
             | project::Message::DiskUsageLoaded(project_id, ..)
+            | project::Message::RefreshFailed(project_id, ..)
             | project::Message::ScaffoldStepStarted(project_id, ..)
             | project::Message::ScaffoldStepFinished(project_id, ..)
             | project::Message::TranscriptBackfillStarted(project_id, ..)
             | project::Message::TranscriptBackfillFinished(project_id, ..)
+            | project::Message::ScaffoldPreviewed(project_id, ..)
+            | project::Message::SummaryBatchStarted(project_id, ..)
             | project::Message::SummaryBackfillProgress(project_id, ..)
-            | project::Message::SummaryBackfillFailed(project_id, ..)) => {
+            | project::Message::SummaryBackfillFailed(project_id, ..)
+            | project::Message::SummaryBackfillCancelDone(project_id, ..)) => {
                 let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id) else {
                     return;
                 };
-                if matches!(msg, project::Message::DiskUsageLoaded(..)) {
+                if matches!(
+                    msg,
+                    project::Message::DiskUsageLoaded(..) | project::Message::RefreshFailed(..)
+                ) {
                     ws.disk_refresh_inflight = false;
                 }
                 let Some(project) = ws.project.as_ref() else {
@@ -71,7 +78,8 @@ impl App {
             }
             project::Message::OpenLink(path) => {
                 // 项目链接打开的文件进 Project 面板右配对的预览(`ws.project_preview`),
-                // 不冲进 Files 预览——两条预览各自独立,互相不打扰。
+                // 不冲进 Files 预览——两条预览各自独立,互相不打扰。记忆页签保留,
+                // 只是前台切回文件。
                 if let Some(ws) = self
                     .active_project_id
                     .and_then(|id| loaded_workspace_mut(&mut self.projects, id))
@@ -90,6 +98,86 @@ impl App {
             }
             project::Message::LinkContextMenu { target, index } => {
                 self.project_link_context_menu(target, index);
+            }
+            project::Message::MemoryContextMenu { kind } => {
+                self.project_memory_context_menu(kind);
+            }
+            project::Message::MemoryTabBar(event) => {
+                use byteui::interaction::tab_bar::TabBarEvent;
+                match &event {
+                    TabBarEvent::DragStart => self.tab_bar_dragging = true,
+                    TabBarEvent::DragEnd => self.tab_bar_dragging = false,
+                    _ => {}
+                }
+                let Some(project_id) = self.active_project_id else {
+                    return;
+                };
+                let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id) else {
+                    return;
+                };
+                let Some(project) = ws.project.as_ref() else {
+                    return;
+                };
+                let current_name = project.name.clone();
+                let repo_path = std::path::PathBuf::from(&project.path);
+                let services = crate::host_adapters::services::services_for(&self.client);
+                let handle = self.handle.clone();
+                let proxy = self.proxy.clone();
+                let emit = move |m| {
+                    let _ = proxy.send_event(Message::Project(m));
+                };
+                project::update(
+                    &mut ws.project_panel,
+                    project::Message::MemoryTabBar(event),
+                    project_id,
+                    &current_name,
+                    &repo_path,
+                    &services,
+                    &handle,
+                    emit,
+                );
+            }
+            project::Message::RefreshProjectInfo => {
+                let Some(project_id) = self.active_project_id else {
+                    return;
+                };
+                let io = self.git_runtime.as_ref().map(|_| self.shell_io());
+                let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id) else {
+                    return;
+                };
+                if ws.project_panel.refresh_pending {
+                    return;
+                }
+                ws.disk_refresh_inflight = true;
+                ws.disk_refresh_at = Some(std::time::Instant::now());
+                let Some(project) = ws.project.as_ref() else {
+                    return;
+                };
+                let current_name = project.name.clone();
+                let repo_path = std::path::PathBuf::from(&project.path);
+                let services = crate::host_adapters::services::services_for(&self.client);
+                let handle = self.handle.clone();
+                let proxy = self.proxy.clone();
+                let emit = move |m| {
+                    let _ = proxy.send_event(Message::Project(m));
+                };
+                if let Some(io) = &io {
+                    if let Some(token) = ws.git_token.clone() {
+                        io.git_runtime.refresh_manual(&token);
+                    } else {
+                        ws.start_git_subscription(io);
+                    }
+                }
+                project::update(
+                    &mut ws.project_panel,
+                    project::Message::RefreshProjectInfo,
+                    project_id,
+                    &current_name,
+                    &repo_path,
+                    &services,
+                    &handle,
+                    emit,
+                );
             }
             project::Message::LinkRemove { target, index } => {
                 // 删除来自行内右键菜单:落 `LinkRemove` 时把菜单浮层一并收起,
@@ -145,8 +233,11 @@ impl App {
                     project::ProjectToolbarTarget::Remote => {
                         HoverId::named(PanelKind::Project, "remote_add")
                     }
-                    project::ProjectToolbarTarget::Memory => {
-                        HoverId::named(PanelKind::Project, "memory_add")
+                    project::ProjectToolbarTarget::MemoryImport => {
+                        HoverId::named(PanelKind::Project, "memory_import")
+                    }
+                    project::ProjectToolbarTarget::Refresh => {
+                        HoverId::named(PanelKind::Project, "refresh")
                     }
                 };
                 self.set_hover(id, hovered);

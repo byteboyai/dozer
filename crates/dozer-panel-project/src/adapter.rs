@@ -24,6 +24,14 @@ pub trait PanelDisplay<M> {
     fn locale(&self) -> &str {
         "en"
     }
+    /// 树行字号(与文件树同源,随产品密度变化)。
+    fn tree_row_font_size(&self) -> f32 {
+        byteui::theme::font::body() as f32
+    }
+    /// 树行行高倍数(相对字号)。
+    fn line_height_factor(&self) -> f32 {
+        1.2
+    }
 }
 
 /// 文本框的右键菜单目标:库只发出这个不透明目标,由产品转成自己的菜单请求。

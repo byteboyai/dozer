@@ -7,9 +7,12 @@ import { MAX_TEXT_CHARS } from '../limits.ts';
 import { t } from '../i18n.ts';
 import { ChevronDown } from './ChevronDown.tsx';
 import { cardPreview } from '../preview.ts';
+import { displayPlanDate } from '../calendar.ts';
 
 export interface CardProps {
   item: Card;
+  /** 当前年份:今年计划日期只显示月日,其他年份显示完整日期。 */
+  todayYear: number;
   selected: boolean;
   draggable: boolean;
   /** 看板里列就是状态,卡片上不再显示状态按钮 */
@@ -34,7 +37,9 @@ const rectOf = (e: Event) => (e.currentTarget as HTMLElement).getBoundingClientR
 export function TodoCard(p: CardProps) {
   const { item } = p;
   const done = item.state === 'done';
-  const dateLabel = done ? item.completed_label ?? '-' : item.plan_date ?? '-';
+  // 看板里没有状态按钮,受阻要在卡片上另外标出来。
+  const blockedMark = p.hideStatus === true && item.state === 'blocked';
+  const dateLabel = done ? item.completed_label ?? '-' : displayPlanDate(item.plan_date, p.todayYear);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -47,7 +52,7 @@ export function TodoCard(p: CardProps) {
 
   return (
     <div
-      class={`todo-card${done ? ' is-done' : ''}${p.selected ? ' is-selected' : ''}${p.dragging ? ' is-dragging' : ''}${p.draggable ? ' is-draggable' : ''}${p.fresh ? ' is-fresh' : ''}`}
+      class={`todo-card${done ? ' is-done' : ''}${p.selected ? ' is-selected' : ''}${p.dragging ? ' is-dragging' : ''}${p.draggable ? ' is-draggable' : ''}${p.fresh ? ' is-fresh' : ''}${blockedMark ? ' is-blocked' : ''}`}
       data-id={item.id}
       onPointerDown={(e) => {
         p.onSelect();
@@ -56,6 +61,7 @@ export function TodoCard(p: CardProps) {
     >
       <div class="card-top">
         <span class="card-number">{formatNumber(p.item.id)}</span>
+        {blockedMark ? <span class="blocked-badge">{statusLabel('blocked')}</span> : null}
         <span class="spacer" />
         <button type="button" class="date-badge" onClick={(e) => p.onOpenCalendar(rectOf(e))}>
           <span aria-hidden="true">▦</span>

@@ -68,7 +68,7 @@ export function CommitDetailView({
         const file = detail.files.find((f) => f.path === path);
         if (
           !file ||
-          file.body.kind !== 'deferred' ||
+          (file.body.kind !== 'deferred' && file.body.kind !== 'too_large') ||
           !file.expandable ||
           file.expand_error !== null
         ) {

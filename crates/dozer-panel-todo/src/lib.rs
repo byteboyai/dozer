@@ -103,12 +103,23 @@ mod tests {
     }
 
     #[test]
-    fn calendar_parse_month_day_accepts_mm_dd_and_rejects_bad_input() {
-        assert_eq!(parse_month_day("08-10"), Some((8, 10)));
-        assert_eq!(parse_month_day("8-3"), Some((8, 3)));
-        assert_eq!(parse_month_day("13-01"), None);
-        assert_eq!(parse_month_day("08"), None);
-        assert_eq!(parse_month_day("abc"), None);
+    fn calendar_parse_plan_date_accepts_ymd_and_rejects_bad_input() {
+        assert_eq!(parse_plan_date("2026-08-10"), Some((2026, 8, 10)));
+        assert_eq!(parse_plan_date("2026-8-3"), Some((2026, 8, 3)));
+        assert_eq!(parse_plan_date("2026-02-29"), None);
+        assert_eq!(parse_plan_date("2024-02-29"), Some((2024, 2, 29)));
+        assert_eq!(parse_plan_date("2026-13-01"), None);
+        assert_eq!(parse_plan_date("08-10"), None);
+        assert_eq!(parse_plan_date("2026-08"), None);
+        assert_eq!(parse_plan_date("abc"), None);
+    }
+
+    #[test]
+    fn display_plan_date_shows_month_day_only_for_the_current_year() {
+        assert_eq!(display_plan_date(Some("2026-10-05"), 2026), "10-05");
+        assert_eq!(display_plan_date(Some("2027-01-05"), 2026), "2027-01-05");
+        assert_eq!(display_plan_date(Some("2025-12-31"), 2026), "2025-12-31");
+        assert_eq!(display_plan_date(None, 2026), "-");
     }
 
     #[test]
@@ -250,14 +261,15 @@ mod tests {
     fn filter_todos_by_category_all_returns_everything() {
         let todos = vec![todo_with_category(1, Some(10)), todo_with_category(2, None)];
         let categories = vec![cat(10, None, "分类")];
-        let ids = filter_todos_by_category(&todos, &categories, CategoryFilter::All);
+        let ids = filter_todos_by_category(&todos, &categories, &std::collections::BTreeSet::new());
         assert_eq!(ids, std::collections::HashSet::from([1, 2]));
     }
 
     #[test]
     fn filter_todos_by_category_uncategorized_only() {
         let todos = vec![todo_with_category(1, Some(10)), todo_with_category(2, None)];
-        let ids = filter_todos_by_category(&todos, &[], CategoryFilter::Uncategorized);
+        let selected = std::collections::BTreeSet::from([CategoryFilter::Uncategorized]);
+        let ids = filter_todos_by_category(&todos, &[], &selected);
         assert_eq!(ids, std::collections::HashSet::from([2]));
     }
 
@@ -271,11 +283,35 @@ mod tests {
             todo_with_category(3, None),
         ];
         let categories = vec![cat(10, None, "前端"), cat(11, Some(10), "UI")];
-        let ids = filter_todos_by_category(&todos, &categories, CategoryFilter::Node(10));
+        let ids = filter_todos_by_category(
+            &todos,
+            &categories,
+            &std::collections::BTreeSet::from([CategoryFilter::Node(10)]),
+        );
         assert_eq!(ids, std::collections::HashSet::from([1, 2]));
         // 选中叶子节点"UI"只看到任务 2。
-        let ids = filter_todos_by_category(&todos, &categories, CategoryFilter::Node(11));
+        let ids = filter_todos_by_category(
+            &todos,
+            &categories,
+            &std::collections::BTreeSet::from([CategoryFilter::Node(11)]),
+        );
         assert_eq!(ids, std::collections::HashSet::from([2]));
+    }
+
+    #[test]
+    fn filter_todos_by_category_multi_select_is_a_union() {
+        let todos = vec![
+            todo_with_category(1, Some(10)),
+            todo_with_category(2, Some(20)),
+            todo_with_category(3, None),
+        ];
+        let categories = vec![cat(10, None, "前端"), cat(20, None, "后端")];
+        let selected = std::collections::BTreeSet::from([
+            CategoryFilter::Node(10),
+            CategoryFilter::Uncategorized,
+        ]);
+        let ids = filter_todos_by_category(&todos, &categories, &selected);
+        assert_eq!(ids, std::collections::HashSet::from([1, 3]));
     }
 
     fn todo_by(id: i64, created_by: Option<&str>) -> TodoInfo {
@@ -318,19 +354,75 @@ mod tests {
             todo_by(2, Some("claude")),
             todo_by(3, None),
         ];
-        let ids = |f: SourceFilter| filter_todos_by_source(&todos, &f);
+        let ids = |f: std::collections::BTreeSet<SourceFilter>| filter_todos_by_source(&todos, &f);
         assert_eq!(
-            ids(SourceFilter::All),
+            ids(std::collections::BTreeSet::new()),
             std::collections::HashSet::from([1, 2, 3])
         );
         assert_eq!(
-            ids(SourceFilter::Creator("claude".into())),
+            ids(std::collections::BTreeSet::from([SourceFilter::Creator(
+                "claude".into()
+            )])),
             std::collections::HashSet::from([2])
         );
         assert_eq!(
-            ids(SourceFilter::Unknown),
+            ids(std::collections::BTreeSet::from([SourceFilter::Unknown])),
             std::collections::HashSet::from([3])
         );
+        assert_eq!(
+            ids(std::collections::BTreeSet::from([
+                SourceFilter::Creator("user".into()),
+                SourceFilter::Unknown,
+            ])),
+            std::collections::HashSet::from([1, 3]),
+            "多选取并集"
+        );
+    }
+
+    #[test]
+    fn filter_todos_by_status_matches_any_selected_or_all() {
+        let todos = vec![
+            todo_with_category(1, None),
+            todo_with_category(2, None),
+            todo_with_category(3, None),
+        ];
+        let states = [
+            TodoState::Pending,
+            TodoState::InProgress,
+            TodoState::Blocked,
+        ];
+        assert_eq!(
+            filter_todos_by_status(&todos, &states, &std::collections::BTreeSet::new()),
+            std::collections::HashSet::from([1, 2, 3])
+        );
+        let selected = std::collections::BTreeSet::from([TodoState::Pending, TodoState::Blocked]);
+        assert_eq!(
+            filter_todos_by_status(&todos, &states, &selected),
+            std::collections::HashSet::from([1, 3])
+        );
+    }
+
+    #[test]
+    fn filter_toggles_add_and_remove_each_option_independently() {
+        let mut ws = WorkspaceState::default();
+        ws.toggle_category_filter(CategoryFilter::Node(1));
+        ws.toggle_category_filter(CategoryFilter::Node(2));
+        assert!(ws.category_selected().contains(&CategoryFilter::Node(1)));
+        assert!(ws.category_selected().contains(&CategoryFilter::Node(2)));
+        ws.toggle_category_filter(CategoryFilter::Node(1));
+        assert!(!ws.category_selected().contains(&CategoryFilter::Node(1)));
+        assert_eq!(ws.category_selected().len(), 1);
+
+        ws.toggle_source_filter(SourceFilter::Creator("user".into()));
+        ws.toggle_source_filter(SourceFilter::Unknown);
+        ws.toggle_source_filter(SourceFilter::Unknown);
+        assert_eq!(ws.source_selected().len(), 1);
+
+        ws.toggle_status_filter(TodoState::Pending);
+        ws.toggle_status_filter(TodoState::Blocked);
+        assert_eq!(ws.status_selected().len(), 2);
+        ws.toggle_status_filter(TodoState::Pending);
+        assert!(!ws.status_selected().contains(&TodoState::Pending));
     }
 
     fn todo_with_category(id: i64, category_id: Option<i64>) -> TodoInfo {
@@ -352,6 +444,30 @@ mod tests {
             updated_by: None,
             work_state: None,
         }
+    }
+
+    #[test]
+    fn filters_whose_row_disappeared_are_dropped() {
+        let mut mine = todo_info(1, "我的", false);
+        mine.created_by = Some("user".into());
+        let mut ws = WorkspaceState {
+            items: vec![mine],
+            ..WorkspaceState::default()
+        };
+        ws.toggle_category_filter(CategoryFilter::Node(7));
+        ws.toggle_category_filter(CategoryFilter::Uncategorized);
+        ws.toggle_source_filter(SourceFilter::Creator("claude".into()));
+        ws.toggle_source_filter(SourceFilter::Creator("user".into()));
+        ws.prune_category_filters();
+        ws.prune_source_filters();
+        assert_eq!(
+            ws.category_selected().iter().collect::<Vec<_>>(),
+            [&CategoryFilter::Uncategorized]
+        );
+        assert_eq!(
+            ws.source_selected().iter().collect::<Vec<_>>(),
+            [&SourceFilter::Creator("user".into())]
+        );
     }
 
     #[test]

@@ -662,12 +662,43 @@ pub fn large_file_search_bar<'p: 'a, 'b: 'a, 'a, M: Clone + 'static>(
         false,
         move |s: String| host.wrap(panel, Message::LargeFileSearchSubmit { tab_id, query: s }),
     );
+    let action_button =
+        |kind: icons::IconKind, hover: PreviewHover, msg: M, tooltip: String| -> Element<'a, M> {
+            icons::icon_button_entry(
+                kind,
+                byteui::theme::icon_size::row(),
+                false,
+                false,
+                host.hover_progress(panel, hover),
+                false,
+                byteui::theme::geometry::tab_button_size(),
+                true,
+                msg,
+                hover_fn(host, panel, hover),
+                tooltip,
+            )
+        };
     let row_el = row![
         input,
         status_row,
-        button(text("↑")).on_press(host.wrap(panel, Message::LargeFileSearchGo(false))),
-        button(text("↓")).on_press(host.wrap(panel, Message::LargeFileSearchGo(true))),
-        button(text("×")).on_press(host.wrap(panel, Message::LargeFileSearchClose)),
+        action_button(
+            icons::IconKind::ArrowUp,
+            PreviewHover::LargeFileSearchPrev,
+            host.wrap(panel, Message::LargeFileSearchGo(false)),
+            t("find.prev", "Previous", locale),
+        ),
+        action_button(
+            icons::IconKind::ArrowDown,
+            PreviewHover::LargeFileSearchNext,
+            host.wrap(panel, Message::LargeFileSearchGo(true)),
+            t("find.next", "Next", locale),
+        ),
+        action_button(
+            icons::IconKind::X,
+            PreviewHover::LargeFileSearchClose,
+            host.wrap(panel, Message::LargeFileSearchClose),
+            t("find.close", "Close", locale),
+        ),
     ]
     .spacing(6)
     .align_y(iced_widget::core::alignment::Alignment::Center);

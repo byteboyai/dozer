@@ -21,8 +21,20 @@ fn note<'a>(label: String) -> El<'a> {
     text(label).color(color::current().body).into()
 }
 
+fn action_tinted<'a>(label: String, color: iced_widget::core::Color, msg: RuleMessage) -> El<'a> {
+    crate::view::dialog_action(label, color, Message::Rule(msg))
+}
+
 fn action<'a>(label: String, msg: RuleMessage) -> El<'a> {
-    button(text(label)).on_press(Message::Rule(msg)).into()
+    action_tinted(label, color::current().dim, msg)
+}
+
+fn primary<'a>(label: String, msg: RuleMessage) -> El<'a> {
+    action_tinted(label, color::current().gold, msg)
+}
+
+fn danger<'a>(label: String, msg: RuleMessage) -> El<'a> {
+    action_tinted(label, color::current().red, msg)
 }
 
 /// "规则"页签的文字,引用缺失或有不一致时带上标记。
@@ -147,7 +159,7 @@ fn reference_warning<'a>(ws: &'a WorkspaceState, locale: &str) -> El<'a> {
     .width(Length::Fill);
     if !ws.references_open {
         return col
-            .push(action(
+            .push(primary(
                 t("memory.rule.restore_refs", "Restore references…", locale),
                 RuleMessage::ReferencesShow,
             ))
@@ -185,7 +197,7 @@ fn reference_warning<'a>(ws: &'a WorkspaceState, locale: &str) -> El<'a> {
         row![note(t("memory.rule.writing", "Writing…", locale))]
     } else {
         row![
-            action(
+            primary(
                 t("memory.rule.write_refs", "Write references", locale),
                 RuleMessage::ReferencesWrite,
             ),
@@ -245,7 +257,7 @@ fn rule_row<'a>(rule: &'a ProjectRule, locale: &str) -> El<'a> {
                     .size(font::caption_sm())
                     .color(color::current().dim),
                 )
-                .push(action(
+                .push(primary(
                     t("memory.rule.claim", "Claim rule", locale),
                     RuleMessage::Claim {
                         uuid: rule.uuid.clone(),
@@ -277,7 +289,7 @@ pub(crate) fn detail_buttons<'a>(
 ) -> Vec<El<'a>> {
     let mut buttons = Vec::new();
     if actions.promote {
-        buttons.push(action(
+        buttons.push(primary(
             t("memory.rule.promote", "Promote to project rule", locale),
             RuleMessage::PromoteStart,
         ));
@@ -289,7 +301,7 @@ pub(crate) fn detail_buttons<'a>(
 }
 
 fn demote_button<'a>(locale: &str) -> El<'a> {
-    action(
+    danger(
         t("memory.rule.demote", "Remove from project rules", locale),
         RuleMessage::Resolve(RuleResolution::Demote),
     )
@@ -351,13 +363,13 @@ pub(crate) fn drift_section<'a>(
     };
     let mut buttons = row![].spacing(8);
     if actions.use_file {
-        buttons = buttons.push(action(
+        buttons = buttons.push(primary(
             t("memory.rule.use_file", "Use the file version", locale),
             RuleMessage::Resolve(RuleResolution::UseFile),
         ));
     }
     if actions.use_entry {
-        buttons = buttons.push(action(
+        buttons = buttons.push(primary(
             t(
                 "memory.rule.use_entry",
                 "Overwrite the file with the entry",
@@ -425,7 +437,7 @@ pub(crate) fn promote_form<'a>(
         // 原因已显示在表单上方。
         let retry = t("memory.rule.retry", "Try again", locale);
         return col
-            .push(row![action(retry, RuleMessage::Reload), cancel].spacing(8))
+            .push(row![primary(retry, RuleMessage::Reload), cancel].spacing(8))
             .into();
     }
     if !ws.detail_actions().is_some_and(|a| a.promote) {
@@ -446,7 +458,7 @@ pub(crate) fn promote_form<'a>(
             locale,
         )));
         let rebase = t("memory.rule.rebase", "Continue with my draft", locale);
-        col = col.push(row![action(rebase, RuleMessage::Rebase), cancel].spacing(8));
+        col = col.push(row![primary(rebase, RuleMessage::Rebase), cancel].spacing(8));
         return push_versions(col, locale, detail, now_ms).into();
     }
     if draft.is_blank() {
@@ -460,12 +472,12 @@ pub(crate) fn promote_form<'a>(
             .into();
     }
     let next = if draft.preview.is_some() {
-        action(
+        primary(
             t("memory.rule.confirm", "Write to project rules", locale),
             RuleMessage::Confirm,
         )
     } else {
-        action(
+        primary(
             t("memory.rule.preview", "Preview file changes", locale),
             RuleMessage::PreviewRequest,
         )

@@ -42,7 +42,7 @@ pub struct ListTodosParams {
     /// 最多返回几条,默认 50,上限 200。返回里的 `total` 是符合条件的总数。
     #[serde(default)]
     pub limit: Option<u32>,
-    /// 只要计划日期为这一天的任务,格式 `MM-DD`。
+    /// 只要计划日期为这一天的任务,支持 `YYYY-MM-DD` 或 `MM-DD`(后者指今年)。
     #[serde(default)]
     pub plan_date: Option<String>,
     /// 只要这些 id 的任务。
@@ -168,7 +168,7 @@ fn set_status_schema() -> serde_json::Value {
 /// 列出当前项目的任务列表。
 pub const LIST_TODOS: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("list_todos", CapabilityPolicy::ReadOnly),
-    description: "列出当前项目的任务(id/文字/状态 state/计划日期/是否完成/是否建议/所在分类 id 与名称/创建者),顺序同面板列表。默认只返回未完成的前 50 条,不含已完成;可用 status(open/pending/suggested/in_progress/blocked/review/done/all)、plan_date(MM-DD)、ids、created_by、query(关键词)、limit 筛选;brief 为真时只返回 id、首行标题、状态(查重用)。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
+    description: "列出当前项目的任务(id/文字/状态 state/计划日期(YYYY-MM-DD)/是否完成/是否建议/所在分类 id 与名称/创建者),顺序同面板列表。默认只返回未完成的前 50 条,不含已完成;可用 status(open/pending/suggested/in_progress/blocked/review/done/all)、plan_date(YYYY-MM-DD 或 MM-DD,后者指今年)、ids、created_by、query(关键词)、limit 筛选;brief 为真时只返回 id、首行标题、状态(查重用)。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
     params_schema: list_schema,
 };
 

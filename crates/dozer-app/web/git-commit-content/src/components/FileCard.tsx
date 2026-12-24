@@ -48,17 +48,20 @@ export function FileCard({
           <span class="additions">+{file.additions}</span>
           <span class="deletions">-{file.deletions}</span>
         </span>
-        <button
-          type="button"
-          class="btn small"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelect();
-            onOpenFile();
-          }}
-        >
-          {t('detail.view_file', 'View file @{short}', { short: shortId })}
-        </button>
+        {/* 删掉的文件在这个提交里没有内容可看。 */}
+        {file.status === 'deleted' ? null : (
+          <button
+            type="button"
+            class="btn small"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect();
+              onOpenFile();
+            }}
+          >
+            {t('detail.view_file', 'View file @{short}', { short: shortId })}
+          </button>
+        )}
       </header>
       <DiffView
         body={file.body}

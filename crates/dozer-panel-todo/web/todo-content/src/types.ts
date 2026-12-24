@@ -1,13 +1,12 @@
 export type TodoState = 'pending' | 'in_progress' | 'suspended' | 'blocked' | 'review' | 'done';
 export type SegmentKey = 'active' | 'paused' | 'done';
-export type StatusFilter = 'all' | TodoState;
 
 export interface TodoCard {
   id: number;
   text: string;
   state: TodoState;
   segment: SegmentKey;
-  /** "MM-DD" 或 null */
+  /** "YYYY-MM-DD" 或 null */
   plan_date: string | null;
   /** 已完成时的完成日期("MM-DD"),否则 null */
   completed_label: string | null;

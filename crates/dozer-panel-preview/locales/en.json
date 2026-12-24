@@ -8,6 +8,7 @@
   "date.weekday_tue": "Tue",
   "date.weekday_wed": "Wed",
   "editor.degraded_notice": "Opened read-only in windowed mode because the file is too large or has extremely long lines; saving is disabled",
+  "find.close": "Close",
   "find.collapse_replace": "Hide replace",
   "find.expand_replace": "Show replace",
   "find.next": "Next",

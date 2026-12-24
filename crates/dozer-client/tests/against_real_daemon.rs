@@ -389,10 +389,10 @@ async fn edit_reorder_plan_date_and_assign_agent_roundtrip() {
     assert_eq!(listed[1].id, t1.id);
 
     let with_date = client
-        .set_todo_plan_date(t1.id, Some("08-10"))
+        .set_todo_plan_date(t1.id, Some("2026-08-10"))
         .await
         .unwrap();
-    assert_eq!(with_date.plan_date, Some("08-10".to_string()));
+    assert_eq!(with_date.plan_date, Some("2026-08-10".to_string()));
     let cleared = client.set_todo_plan_date(t1.id, None).await.unwrap();
     assert_eq!(cleared.plan_date, None);
 

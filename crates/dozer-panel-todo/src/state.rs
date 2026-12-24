@@ -27,7 +27,7 @@ pub enum DetailMenu {
     Calendar,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TodoState {
     Pending,
     InProgress,
@@ -47,7 +47,7 @@ pub enum TodoState {
 pub struct NewTask {
     pub text: String,
     pub category_id: Option<i64>,
-    /// `MM-DD`
+    /// `YYYY-MM-DD`
     pub plan_date: Option<String>,
 }
 
@@ -91,23 +91,19 @@ pub fn is_active_todo(item: &TodoInfo) -> bool {
     !item.done && !item.paused
 }
 
-/// 分类树的当前过滤选中态。`All`/`Uncategorized` 是钉在树顶的两个伪
-/// 节点(不对应真实 `CategoryInfo` 行),`Node(id)` 才是用户自建的真实
-/// 分类节点。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// 左侧分类筛选的一个可选项。`Uncategorized` 是钉在树顶的「未分类」伪节点,
+/// `Node(id)` 是用户自建的真实分类节点。多选集合为空表示不过滤(全部)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CategoryFilter {
-    #[default]
-    All,
     Uncategorized,
     Node(i64),
 }
 
-/// 左侧「来源」筛选的选中态,与分类筛选并列、取交集。来源是任务的创建者
+/// 左侧「来源」筛选的一个可选项,与分类筛选并列。来源是任务的创建者
 /// (`TodoInfo.created_by`):`"user"`、`AgentKind::label()` 或 `"external"`。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// 多选集合为空表示不过滤(全部来源)。
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SourceFilter {
-    #[default]
-    All,
     /// 创建者恰为该取值(`"user"`/agent 标签/`"external"`)。
     Creator(String),
     /// 创建者未声明(旧数据/旧客户端)。
@@ -200,10 +196,12 @@ pub struct WorkspaceState {
     /// 展开的分类节点 id,纯 UI 态,不落盘(对齐 `FileTree::expanded`
     /// 同样"只在内存里"的处理)。
     pub category_expanded: std::collections::HashSet<i64>,
-    /// 当前选中的分类过滤节点,默认"全部"。
-    pub category_selected: CategoryFilter,
-    /// 当前选中的来源筛选,默认"全部来源";与分类取交集。
-    pub source_selected: SourceFilter,
+    /// 当前选中的分类过滤项集合,空集 = 不过滤(全部);同组多选取并集。
+    pub category_selected: std::collections::BTreeSet<CategoryFilter>,
+    /// 当前选中的来源筛选集合,空集 = 不过滤;与分类/状态取交集。
+    pub source_selected: std::collections::BTreeSet<SourceFilter>,
+    /// 当前选中的状态筛选集合,空集 = 不过滤;列表视图生效,看板视图忽略。
+    pub status_selected: std::collections::BTreeSet<TodoState>,
     /// 分类树行内改名态(分类 id, 草稿字符串),镜像
     /// `files::TreeEdit`——单行文本,不用 `text_editor::Content`。
     pub category_renaming: Option<(i64, String)>,
@@ -356,14 +354,60 @@ impl WorkspaceState {
         &self.category_expanded
     }
 
-    /// 当前选中的分类过滤节点。
-    pub fn category_selected(&self) -> CategoryFilter {
-        self.category_selected
+    /// 当前选中的分类过滤项集合。
+    pub fn category_selected(&self) -> &std::collections::BTreeSet<CategoryFilter> {
+        &self.category_selected
     }
 
-    /// 当前选中的来源筛选。
-    pub fn source_selected(&self) -> &SourceFilter {
+    /// 当前选中的来源筛选集合。
+    pub fn source_selected(&self) -> &std::collections::BTreeSet<SourceFilter> {
         &self.source_selected
+    }
+
+    /// 当前选中的状态筛选集合。
+    pub fn status_selected(&self) -> &std::collections::BTreeSet<TodoState> {
+        &self.status_selected
+    }
+
+    /// 点一项:没选中则加入,已选中则移除。
+    pub fn toggle_category_filter(&mut self, filter: CategoryFilter) {
+        if !self.category_selected.remove(&filter) {
+            self.category_selected.insert(filter);
+        }
+    }
+
+    /// 点一项:没选中则加入,已选中则移除。
+    pub fn toggle_source_filter(&mut self, filter: SourceFilter) {
+        if !self.source_selected.remove(&filter) {
+            self.source_selected.insert(filter);
+        }
+    }
+
+    /// 点一项:没选中则加入,已选中则移除。
+    pub fn toggle_status_filter(&mut self, state: TodoState) {
+        if !self.status_selected.remove(&state) {
+            self.status_selected.insert(state);
+        }
+    }
+
+    /// 丢掉左栏里已经没有对应行的分类/来源选中项。筛选区没有「全部」行,
+    /// 留着这种选中项会让列表一直为空且无处可取消。
+    pub fn prune_category_filters(&mut self) {
+        let categories = &self.categories;
+        self.category_selected.retain(|f| match f {
+            CategoryFilter::Uncategorized => true,
+            CategoryFilter::Node(id) => categories.iter().any(|c| c.id == *id),
+        });
+    }
+
+    /// 同上,来源行随当前任务动态生成。
+    pub fn prune_source_filters(&mut self) {
+        if self.source_selected.is_empty() {
+            return;
+        }
+        let rows = crate::filter::source_rows(&self.items);
+        self.source_selected
+            .retain(|f| rows.iter().any(|(row, _)| row == f));
     }
 
     /// 右区当前视图模式(列表/看板),内容渲染与 tab 高亮共用。
@@ -718,7 +762,7 @@ pub enum Message {
     DetailMenuClose,
     /// 日历翻月(±1)。
     DetailCalShift(i32),
-    /// 从详情弹窗里改状态 / 分类 / 计划日期(`MM-DD`):收起菜单并转成卡片上同样的写入。
+    /// 从详情弹窗里改状态 / 分类 / 计划日期(`YYYY-MM-DD`):收起菜单并转成卡片上同样的写入。
     DetailSetStatus(TodoState),
     DetailSetCategory(Option<i64>),
     DetailSetDate(String),
@@ -732,8 +776,8 @@ pub enum Message {
     /// 状态(`pending`/`suspended`/`done`,见 `SetStatusTarget`)。由
     /// `route_event` 从卡片 id 反查下标后产生。
     StatusPick(usize, TodoState),
-    /// webview 里选定的计划日期,`day` 是 "MM-DD" 文本(与 `plan_date` 存储
-    /// 格式一致)。由 `route_event` 从卡片 id 反查下标后产生。
+    /// webview 里选定的计划日期,`day` 是 "YYYY-MM-DD" 文本(与 `plan_date`
+    /// 存储格式一致)。由 `route_event` 从卡片 id 反查下标后产生。
     CalendarPick(usize, String),
     /// 悬停某张任务卡(由 `todo_card` 外层的 `MouseArea::on_enter/on_exit`
     /// 构造),转交内核的悬停动画表(`app.rs::set_hover`),与全应用其它卡片
@@ -767,10 +811,12 @@ pub enum Message {
     CategoryMutated(Result<(), String>),
     /// 点左侧树箭头,展开/收起该节点。
     CategoryToggleExpand(i64),
-    /// 点左侧树某一行(或"全部"/"未分类"伪节点),切换当前过滤。
+    /// 点左侧树某一行(含"未分类"伪节点):切换该项在分类多选集合里的选中态。
     CategorySelect(CategoryFilter),
-    /// 点左侧「来源」区某一行,切换来源筛选(与分类筛选取交集)。
+    /// 点左侧「来源」区某一行:切换该项在来源多选集合里的选中态。
     SourceSelect(SourceFilter),
+    /// 点左侧「状态」区某一行:切换该项在状态多选集合里的选中态。
+    StatusSelect(TodoState),
     /// 切换右区视图模式(列表视图/看板视图)。看板暂占位(CategoryFilter 里
     /// 两个伪节点的空壳),仅记录选中态,列表内容仍正常渲染。
     SelectView(TodoView),

@@ -13,10 +13,10 @@ pub use dozer_model::{
     PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
     PreviewTabularContext, ProjectInfo, ProjectRule, ReviewAction, ReviewState, RuleDrift,
     RuleFileChange, RuleResolution, RuntimeCapabilities, SessionInfo, SessionSummaryPayload,
-    StreamMode, SummaryBatchInfo, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus,
-    SummaryProviderInfo, SummaryStatus, SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus,
-    TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, TodoWorkState, ToolCallInfo,
-    TurnRecord, UsagePayload,
+    StreamMode, SummaryBatchInfo, SummaryBatchPreview, SummaryErrorKind, SummaryJobInfo,
+    SummaryJobStatus, SummaryProviderInfo, SummaryStatus, SummaryTrigger, TaskExecutionInfo,
+    TaskExecutionStatus, TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, TodoWorkState,
+    ToolCallInfo, TurnRecord, UsagePayload,
 };
 
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
@@ -340,6 +340,10 @@ pub enum Request {
         #[serde(default)]
         model: Option<String>,
     },
+    /// 只读预览将要生成的补总结批次数量与已有进行中批次。
+    PreviewSummaryBatch {
+        cwd: String,
+    },
     /// 查询单条任务状态。
     GetSummaryJob {
         job_id: i64,
@@ -378,7 +382,7 @@ pub enum Request {
         /// 写入方声明的归属(`"user"` / agent 标签 / `"external"`),缺省即未知。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
-        /// 新任务直接归入的分类 / 计划日期(`MM-DD`),随任务一次写入。
+        /// 新任务直接归入的分类 / 计划日期(`YYYY-MM-DD`),随任务一次写入。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         category_id: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -914,6 +918,10 @@ pub enum Reply {
     SummaryBatchSubmitted {
         batch_id: i64,
         total: u32,
+    },
+    /// V2:`PreviewSummaryBatch` 应答。
+    SummaryBatchPreview {
+        preview: SummaryBatchPreview,
     },
     /// V2:`GetSummaryJob` 应答。`None` 表示 job 不存在。
     SummaryJob {
@@ -2513,7 +2521,7 @@ mod tests {
             rank: 0,
             created_ms: 1_700_000_000_000,
             completed_at_ms: None,
-            plan_date: Some("08-10".into()),
+            plan_date: Some("2026-08-10".into()),
             dispatch_session_id: None,
             dispatch_at_ms: None,
             category_id: None,

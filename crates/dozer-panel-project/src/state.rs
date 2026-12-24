@@ -30,12 +30,13 @@ pub enum ScaffoldStepState {
 pub struct BackfillProgress {
     pub completed: u32,
     pub total: u32,
-    /// 成功 / 失败 / 跳过计数(spec 2026-09-26 第 8 节:修复项目显示
+    /// 成功 / 失败 / 跳过 / 取消计数(spec 2026-09-26 第 8 节:修复项目显示
     /// "成功 X / 失败 Y / 跳过 Z")。旧 `completed/total` 仍作为"处理完
     /// N/M"的总进度保留。
     pub succeeded: u32,
     pub failed: u32,
     pub skipped: u32,
+    pub cancelled: u32,
 }
 
 /// "补总结"聚合进度行的状态。`Done` 现在区分成功/失败/跳过——不再像旧版
@@ -49,14 +50,31 @@ pub enum BackfillStepState {
     Failed(LocalizedText),
 }
 
+/// 打开"修复项目"弹窗时只读拉取的补总结预览状态。
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScaffoldPreviewState {
+    Loading,
+    Loaded(dozer_model::SummaryBatchPreview),
+    Failed(LocalizedText),
+}
+
 /// 一次"修复项目"弹窗跑的完整状态:4 个同步步骤 + 转录历史补录 + 补总结
 /// 聚合进度。`steps` 里固定 5 项,顺序 = `scaffold::scaffold_steps()`
 /// 的 4 项 + 追加的"agent 历史"转录补录(与既有 `spawn_scaffold_run` 的
-/// 拼接顺序一致)。
+/// 拼接顺序一致)。打开弹窗只创建状态并做只读预览;用户点"开始修复"后才
+/// `started = true` 并真正执行写操作。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScaffoldRunState {
     pub steps: Vec<(&'static str, ScaffoldStepState)>,
     pub backfill: BackfillStepState,
+    /// 用户点过"开始修复"。
+    pub started: bool,
+    /// 提交前显示的补总结预览。
+    pub preview: ScaffoldPreviewState,
+    /// 当前跟踪/提交的补总结批次 id。
+    pub batch_id: Option<i64>,
+    /// 取消请求在途。
+    pub cancel_pending: bool,
 }
 
 impl ScaffoldRunState {
@@ -73,6 +91,10 @@ impl ScaffoldRunState {
         Self {
             steps,
             backfill: BackfillStepState::Pending,
+            started: false,
+            preview: ScaffoldPreviewState::Loading,
+            batch_id: None,
+            cancel_pending: false,
         }
     }
 
@@ -84,6 +106,17 @@ impl ScaffoldRunState {
                 self.backfill,
                 BackfillStepState::Done(_) | BackfillStepState::Failed(_)
             )
+    }
+
+    /// 补总结批次是否仍在后台排队/运行(弹窗关着时面板上显示进度条)。
+    pub fn background_running(&self) -> bool {
+        self.started
+            && (matches!(self.backfill, BackfillStepState::Running(_))
+                || self.batch_id.is_some()
+                    && !matches!(
+                        self.backfill,
+                        BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+                    ))
     }
 }
 
@@ -111,6 +144,27 @@ impl MemoryDraft {
             body: self.body.text(),
             actor: "user".into(),
             expected_ms: self.expected_ms,
+        }
+    }
+}
+
+/// 共享记忆列表的分类筛选(按 `kind`)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MemoryCategoryFilter {
+    #[default]
+    All,
+    Project,
+    Feedback,
+    Reference,
+}
+
+impl MemoryCategoryFilter {
+    pub(crate) fn matches(self, kind: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Project => kind == "project",
+            Self::Feedback => kind == "feedback",
+            Self::Reference => kind == "reference",
         }
     }
 }
@@ -170,6 +224,25 @@ pub(crate) fn kind_order(kind: &str) -> (u8, &str) {
         _ => 3,
     };
     (rank, kind)
+}
+
+/// 一个打开的记忆页签(稳定 id + 当前对应的记忆 id/标题)。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryTabInfo {
+    pub id: u64,
+    pub memory_id: i64,
+    pub title: String,
+    pub loading: bool,
+}
+
+/// 非当前页签缓存的详情/编辑态;切回页签时恢复,保证草稿不丢。
+pub(crate) struct MemoryTabView {
+    pub detail: Option<dozer_model::MemoryDetail>,
+    pub markdown: MemoryMarkdown,
+    pub loading: bool,
+    pub edit_draft: Option<MemoryDraft>,
+    pub delete_pending: Option<i64>,
+    pub rule_draft: Option<RuleDraft>,
 }
 
 /// 解析好的正文;视图借用它,所以存在状态里。
@@ -233,6 +306,16 @@ pub(crate) fn memory_shown(
         && folder_open(toggled, &MemoryFolder::Kind(state, m.kind.clone()))
 }
 
+/// 记忆树里的「规则」文件夹是否显示:有规则,或有需要人处理的提示
+/// (引用缺失 / 规则文件读不出来)时才显示,空文件夹按记忆树约定隐藏。
+pub(crate) fn rules_folder_visible(ws: &WorkspaceState) -> bool {
+    ws.supports_rules
+        && (!ws.rules.is_empty()
+            || !ws.reference_changes.is_empty()
+            || ws.rules_error.is_some()
+            || ws.references_error.is_some())
+}
+
 /// 删掉后下次同步还会建出来。
 pub(crate) fn comes_back_on_sync(detail: &dozer_model::MemoryDetail) -> bool {
     // 旧版 dozerd 不带 `has_source_file`,只能看来源。
@@ -263,6 +346,8 @@ pub struct WorkspaceState {
     pub remote_url: Vec<String>,
     /// 磁盘占用字节数(排除构建产物)。None=尚未算出来。
     pub disk_usage_bytes: Option<u64>,
+    /// "文件存储"标题行刷新按钮在途:刷新期间禁用避免重复触发。
+    pub refresh_pending: bool,
     /// 项目描述(`.dozer/description.md` 内容)。None=尚未写入。
     pub description: Option<String>,
     /// 项目名称行内编辑态(None=未在编辑)。
@@ -292,8 +377,20 @@ pub struct WorkspaceState {
     pub(crate) supports_import: bool,
     /// 记忆树里展开状态与默认相反的文件夹(只在本次运行内保留)。
     pub memory_toggled: std::collections::HashSet<MemoryFolder>,
+    /// 共享记忆树当前分类筛选。
+    pub memory_category: MemoryCategoryFilter,
     /// 右侧“记忆”页签是否在前台(只在打开了记忆时有意义)。
     pub memory_tab_active: bool,
+    /// 右侧打开的记忆页签(与文件预览各自独立)。
+    pub memory_tabs: Vec<MemoryTabInfo>,
+    /// 当前激活记忆页签的稳定 id。
+    pub(crate) active_memory_tab: Option<u64>,
+    /// 下一个记忆页签 id。
+    pub(crate) next_memory_tab_id: u64,
+    /// 非当前页签缓存的详情/编辑态。
+    pub(crate) memory_tab_views: std::collections::HashMap<u64, MemoryTabView>,
+    /// 关闭有未保存编辑的记忆页签前的确认目标。
+    pub memory_close_confirm: Option<u64>,
     /// 详情正在读取:记忆页签保持打开,免得切条目时闪回文件预览。
     pub(crate) memory_loading: bool,
     /// 当前记忆正文与待审修订解析后的 Markdown。
@@ -333,6 +430,9 @@ pub struct WorkspaceState {
     pub(crate) rule_pending: Option<i64>,
     pub error: Option<LocalizedText>,
     pub scaffold_run: Option<ScaffoldRunState>,
+    /// "修复项目"弹窗是否打开(后台运行时可为 false,运行状态保留在
+    /// `scaffold_run` 里供面板进度条显示)。
+    pub scaffold_popup_open: bool,
     pub delete_pending: Option<delete::DeleteScope>,
 }
 
@@ -349,8 +449,8 @@ impl WorkspaceState {
         }
     }
 
-    /// 离开当前详情(关闭、换一条、删除):连同没提交的表单一起丢掉。
-    pub(crate) fn leave_detail(&mut self) {
+    /// 清掉当前页签的实时详情/编辑态(不动页签列表)。
+    pub(crate) fn clear_active_memory_fields(&mut self) {
         self.requests.invalidate("detail");
         self.requests.invalidate(rules::PREVIEW_LANE);
         self.memory_detail = None;
@@ -361,9 +461,119 @@ impl WorkspaceState {
         self.rule_draft = None;
     }
 
+    /// 离开当前详情(关闭、换一条、删除):连同没提交的表单一起丢掉。
+    pub(crate) fn leave_detail(&mut self) {
+        self.clear_active_memory_fields();
+    }
+
+    /// 把当前激活页签的详情/编辑态存进缓存。切页签前调用。
+    pub(crate) fn stash_active_memory_tab(&mut self) {
+        let Some(id) = self.active_memory_tab else {
+            return;
+        };
+        let view = MemoryTabView {
+            detail: self.memory_detail.take(),
+            markdown: std::mem::take(&mut self.memory_markdown),
+            loading: false,
+            edit_draft: self.memory_edit_draft.take(),
+            delete_pending: self.memory_delete_pending.take(),
+            rule_draft: self.rule_draft.take(),
+        };
+        self.memory_loading = false;
+        if let Some(tab) = self.memory_tabs.iter_mut().find(|t| t.id == id) {
+            tab.loading = false;
+        }
+        self.memory_tab_views.insert(id, view);
+    }
+
+    /// 把指定页签缓存恢复为当前激活页签。
+    pub(crate) fn load_memory_tab(&mut self, id: u64) {
+        if let Some(view) = self.memory_tab_views.remove(&id) {
+            self.memory_detail = view.detail;
+            self.memory_markdown = view.markdown;
+            self.memory_loading = view.loading;
+            self.memory_edit_draft = view.edit_draft;
+            self.memory_delete_pending = view.delete_pending;
+            self.rule_draft = view.rule_draft;
+        } else {
+            self.clear_active_memory_fields();
+        }
+        self.active_memory_tab = Some(id);
+        self.memory_tab_active = true;
+    }
+
+    /// 当前激活页签对应的记忆 id。
+    pub(crate) fn active_memory_id(&self) -> Option<i64> {
+        let id = self.active_memory_tab?;
+        self.memory_tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.memory_id)
+    }
+
+    /// 当前激活页签的元信息随详情同步(标题/记忆 id/loading)。
+    pub(crate) fn sync_active_memory_tab_meta(&mut self) {
+        let Some(tab_id) = self.active_memory_tab else {
+            return;
+        };
+        let Some(tab) = self.memory_tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return;
+        };
+        tab.loading = self.memory_loading;
+        if let Some(detail) = &self.memory_detail {
+            tab.memory_id = detail.id;
+            tab.title = detail.title.clone();
+        }
+    }
+
+    /// 当前激活记忆页签的稳定 id。
+    pub fn active_memory_tab_id(&self) -> Option<u64> {
+        self.active_memory_tab
+    }
+
+    /// 某记忆页签是否有未保存编辑(内存编辑或提升规则草稿)。
+    pub fn memory_tab_has_unsaved_edit(&self, tab_id: u64) -> bool {
+        let differs = |draft: &MemoryDraft, detail: &dozer_model::MemoryDetail| {
+            draft.title != detail.title
+                || draft.kind != detail.kind
+                || draft.description != detail.description
+                || draft.body.text() != detail.body
+        };
+        let rule_differs = |draft: &RuleDraft, detail: &dozer_model::MemoryDetail| {
+            draft.title != detail.title || draft.body.text() != detail.body
+        };
+        if self.active_memory_tab == Some(tab_id) {
+            if let (Some(draft), Some(detail)) = (&self.memory_edit_draft, &self.memory_detail) {
+                return differs(draft, detail);
+            }
+            if let (Some(draft), Some(detail)) = (&self.rule_draft, &self.memory_detail) {
+                return rule_differs(draft, detail);
+            }
+            return false;
+        }
+        let Some(view) = self.memory_tab_views.get(&tab_id) else {
+            return false;
+        };
+        let Some(detail) = &view.detail else {
+            return false;
+        };
+        if let Some(draft) = &view.edit_draft {
+            return differs(draft, detail);
+        }
+        if let Some(draft) = &view.rule_draft {
+            return rule_differs(draft, detail);
+        }
+        false
+    }
+
     /// 记忆页签是否打开(含正在读取)。
     pub fn memory_open(&self) -> bool {
-        self.memory_detail.is_some() || self.memory_loading
+        !self.memory_tabs.is_empty() || self.memory_detail.is_some() || self.memory_loading
+    }
+
+    /// 记忆预览此刻是否在前台(点左侧记忆之后;点文件后为 false)。
+    pub fn memory_front(&self) -> bool {
+        self.memory_tab_active && self.memory_open()
     }
 
     pub fn take_outbox(&mut self) -> Vec<Notice> {
@@ -575,8 +785,10 @@ impl Operation<()> for CaptureDescriptionEditFocus {
 pub enum ProjectToolbarTarget {
     Docs,
     Remote,
-    /// 「共享记忆」标题行"＋"按钮(新建记忆)。
-    Memory,
+    /// 「共享记忆」标题行的导入按钮。
+    MemoryImport,
+    /// 「文件存储」标题行的刷新按钮。
+    Refresh,
 }
 
 /// 组合快照里与 Project 面板有关的部分。
@@ -604,6 +816,10 @@ pub enum Message {
     SnapshotApplied(i64, GitSnapshot),
     /// 磁盘占用统计结果(排除构建产物后的字节数)。
     DiskUsageLoaded(i64, u64),
+    /// 「文件存储」刷新按钮:重读占用空间、项目根与 Git 信息。
+    RefreshProjectInfo,
+    /// 刷新失败(带项目 id 与原因)。
+    RefreshFailed(i64, String),
     /// daemon 改名结果。带 `project_id`,走"按项目路由"。
     NameRenamed(i64, Result<dozer_model::ProjectInfo, Option<String>>),
     /// 点项目名进入编辑态(`name_edit_focus_pending` 置位)。
@@ -680,13 +896,24 @@ pub enum Message {
     TranscriptBackfillStarted(i64),
     /// 同上,携带终态。
     TranscriptBackfillFinished(i64, scaffold::ScaffoldStepResult),
-    /// 补总结轮询到新的进度:携带 completed/total/succeeded/failed/skipped
-    /// (新版 V2 批次计数;completed 是 succeeded+failed+skipped+cancelled 的
-    /// 终态数)。completed 追平 total 时 update() 把 backfill 置为 Done。
+    /// 打开弹窗时只读预览补总结批次的异步结果。
+    ScaffoldPreviewed(i64, Result<dozer_model::SummaryBatchPreview, String>),
+    /// 预览失败后的重试。
+    ScaffoldPreviewRetry,
+    /// 用户点"开始修复"(弹窗已展示步骤与将生成条数)。
+    ScaffoldStart,
+    /// 补总结批次已提交/已认领。
+    SummaryBatchStarted(i64, i64, u32),
+    /// 补总结轮询到新的进度:携带 completed/total/succeeded/failed/skipped/
+    /// cancelled(新版 V2 批次计数;completed 是终态数)。completed 追平
+    /// total 时 update() 把 backfill 置为 Done。
     #[allow(clippy::type_complexity)]
-    SummaryBackfillProgress(i64, u32, u32, u32, u32, u32),
+    SummaryBackfillProgress(i64, u32, u32, u32, u32, u32, u32),
     SummaryBackfillFailed(i64, LocalizedText),
-    /// 弹窗"关闭"按钮(全部完成才可点)。
+    /// 取消批次里未完成的任务。
+    SummaryBackfillCancel,
+    SummaryBackfillCancelDone(i64, Result<(), String>),
+    /// 关闭"修复项目"弹窗:未开始则丢弃状态;已开始则弹窗关闭但后台继续。
     ScaffoldPopupClose,
     /// 共享记忆列表拉取结果。
     MemoriesLoaded(Vec<dozer_model::MemoryInfo>),
@@ -695,6 +922,12 @@ pub enum Message {
     MemoriesLoadFailed(dozer_services::ServiceErrorKind, String),
     /// 打开"新建记忆"表单。
     MemoryCreateStart,
+    /// 打开"新建记忆"表单并预填分类(记忆树右键新建时用)。
+    MemoryCreateStartWithKind(String),
+    /// 记忆树区域的右键菜单(由产品内核拦截处理,不进 `update`)。
+    MemoryContextMenu {
+        kind: Option<String>,
+    },
     /// 新建表单四个字段的输入变化。
     MemoryCreateTitleInput(String),
     MemoryCreateKindInput(String),
@@ -739,10 +972,22 @@ pub enum Message {
     MemoryDeleteRequest(i64),
     MemoryDeleteCancel,
     MemoryDeleteConfirm,
+    /// 删除结果(带记忆 id):只有它能关掉该条的页签或跳到下一条。
+    MemoryDeleted(i64, Result<(), String>),
     /// 切换记忆列表页签。
     MemoryFolderToggle(MemoryFolder),
-    /// 右侧切换条:`true` 看记忆,`false` 看文件。
+    /// 切换记忆列表分类筛选。
+    MemoryCategoryFilterSelect(MemoryCategoryFilter),
+    /// 右侧切换条:`true` 看记忆,`false` 看文件(保留兼容,现由页签交互驱动)。
     MemoryTabSelect(bool),
+    /// 记忆页签栏(byteui TabBar)事件。
+    MemoryTabBar(byteui::interaction::tab_bar::TabBarEvent<u64>),
+    /// 请求关闭某个记忆页签(有未保存编辑时先询问)。
+    MemoryTabClose(u64),
+    /// 确认丢弃未保存编辑并关闭记忆页签。
+    MemoryTabCloseConfirm,
+    /// 取消关闭记忆页签。
+    MemoryTabCloseCancel,
     /// 正文里的链接:记忆是 agent 写的,一律不打开。
     MemoryLinkIgnored,
     /// 勾选/取消勾选列表里的一条记忆(批量裁示)。

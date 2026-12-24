@@ -1,10 +1,7 @@
-//! Project「修复项目」进度弹窗的独立原生窗口宿主。设计见
+//! Project「修复项目」弹窗的独立原生窗口宿主。设计见
 //! `docs/superpowers/specs/2026-09-23-standard-dialog-overlay-design.md`。
-//! `scrim_blocking` 语义原样保留:进行中不可通过 Esc/失焦/原生窗口关闭
-//! 按钮关闭,只有全部步骤完成(`run.all_done()`)后内容里的"关闭"按钮
-//! 才能真正关闭——`handle_input` 不判断 Esc,`window_event` 分流分支
-//! 不处理 `WindowEvent::Focused`/`CloseRequested`,与 `ConfirmOverlay`/
-//! 其余定制宿主的默认行为都不同,不要在整理代码时"顺手"补上。
+//! 弹窗可随时关闭(Esc / 关闭按钮):未开始时关闭不产生任何改动,已开始后
+//! 关闭只收起弹窗,修复与补总结在后台继续,进度由面板底部进度条显示。
 
 use std::sync::Arc;
 
@@ -128,9 +125,19 @@ impl ProjectScaffoldOverlay {
         );
     }
 
-    /// 不判断 Esc——这是本宿主与其余全部定制宿主的关键差异,进行中唯一
-    /// 能产生关闭消息的方式是点内容里的"关闭"按钮(`done` 时才可点)。
+    /// Esc 关闭弹窗(未开始时不产生改动;已开始时后台继续)。
     pub(crate) fn handle_input(&mut self, app: &mut App, event: &WindowEvent) -> Vec<Message> {
+        if let WindowEvent::KeyboardInput {
+            event: key_event,
+            is_synthetic: false,
+            ..
+        } = event
+            && key_event.state == winit::event::ElementState::Pressed
+            && key_event.logical_key
+                == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
+        {
+            return vec![Message::Project(project::Message::ScaffoldPopupClose)];
+        }
         let Some(iced_event) =
             self.gpu
                 .track_and_convert(&mut self.cursor, &mut self.modifiers, event)

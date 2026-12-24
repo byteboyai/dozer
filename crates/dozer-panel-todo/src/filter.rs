@@ -82,31 +82,42 @@ pub fn category_descendants(
     out
 }
 
-/// 按当前分类过滤选中态,返回符合条件的任务 id 集合(不是下标——调用方
+/// 按当前分类多选集合,返回符合条件的任务 id 集合(不是下标——调用方
 /// 若需要按下标跟既有 `filter_todos` 的结果取交集,自己按 `todos[i].id`
-/// 是否在这个集合里判断)。`Node(id)` 汇总该节点及其全部子孙下的任务。
+/// 是否在这个集合里判断)。空集表示不过滤(全部);同组多选取并集;
+/// `Node(id)` 汇总该节点及其全部子孙下的任务。
 pub fn filter_todos_by_category(
     todos: &[TodoInfo],
     categories: &[CategoryInfo],
-    filter: CategoryFilter,
+    selected: &std::collections::BTreeSet<CategoryFilter>,
 ) -> std::collections::HashSet<i64> {
-    match filter {
-        CategoryFilter::All => todos.iter().map(|t| t.id).collect(),
-        CategoryFilter::Uncategorized => todos
-            .iter()
-            .filter(|t| t.category_id.is_none())
-            .map(|t| t.id)
-            .collect(),
-        CategoryFilter::Node(root) => {
-            let mut allowed = category_descendants(categories, root);
-            allowed.insert(root);
-            todos
-                .iter()
-                .filter(|t| t.category_id.is_some_and(|cid| allowed.contains(&cid)))
-                .map(|t| t.id)
-                .collect()
+    if selected.is_empty() {
+        return todos.iter().map(|t| t.id).collect();
+    }
+    let mut out = std::collections::HashSet::new();
+    for filter in selected {
+        match filter {
+            CategoryFilter::Uncategorized => {
+                out.extend(
+                    todos
+                        .iter()
+                        .filter(|t| t.category_id.is_none())
+                        .map(|t| t.id),
+                );
+            }
+            CategoryFilter::Node(root) => {
+                let mut allowed = category_descendants(categories, *root);
+                allowed.insert(*root);
+                out.extend(
+                    todos
+                        .iter()
+                        .filter(|t| t.category_id.is_some_and(|cid| allowed.contains(&cid)))
+                        .map(|t| t.id),
+                );
+            }
         }
     }
+    out
 }
 
 /// 当前列表里出现过的来源及各自的任务数,供左侧「来源」区渲染。顺序固定:
@@ -138,20 +149,41 @@ pub fn source_rows(todos: &[TodoInfo]) -> Vec<(SourceFilter, usize)> {
     rows
 }
 
-/// 按来源筛选,返回符合条件的任务 id 集合(与 `filter_todos_by_category` 同形,
-/// 调用方取交集)。
+/// 按来源多选集合筛选,返回符合条件的任务 id 集合(与 `filter_todos_by_category`
+/// 同形,调用方取交集)。空集表示不过滤(全部来源);同组多选取并集。
 pub fn filter_todos_by_source(
     todos: &[TodoInfo],
-    filter: &SourceFilter,
+    selected: &std::collections::BTreeSet<SourceFilter>,
+) -> std::collections::HashSet<i64> {
+    if selected.is_empty() {
+        return todos.iter().map(|t| t.id).collect();
+    }
+    todos
+        .iter()
+        .filter(|t| {
+            selected.iter().any(|filter| match filter {
+                SourceFilter::Creator(who) => t.created_by.as_deref() == Some(who.as_str()),
+                SourceFilter::Unknown => t.created_by.is_none(),
+            })
+        })
+        .map(|t| t.id)
+        .collect()
+}
+
+/// 按状态多选集合筛选,返回符合条件的任务 id 集合(与 `states` 等长、按下标
+/// 对齐 `todos`)。空集表示不过滤(全部状态);同组多选取并集。
+pub fn filter_todos_by_status(
+    todos: &[TodoInfo],
+    states: &[TodoState],
+    selected: &std::collections::BTreeSet<TodoState>,
 ) -> std::collections::HashSet<i64> {
     todos
         .iter()
-        .filter(|t| match filter {
-            SourceFilter::All => true,
-            SourceFilter::Creator(who) => t.created_by.as_deref() == Some(who.as_str()),
-            SourceFilter::Unknown => t.created_by.is_none(),
+        .enumerate()
+        .filter(|(i, _)| {
+            selected.is_empty() || states.get(*i).is_some_and(|s| selected.contains(s))
         })
-        .map(|t| t.id)
+        .map(|(_, t)| t.id)
         .collect()
 }
 

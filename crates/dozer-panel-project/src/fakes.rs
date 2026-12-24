@@ -9,7 +9,7 @@
 use dozer_model::{
     AgentKind, MemoryDetail, MemoryImportSummary, MemoryInfo, MemoryWrite, ProjectInfo,
     ProjectRule, ReviewAction, ReviewState, RuleFileChange, RuleResolution, SessionEvent,
-    SessionInfo, SummaryBatchInfo,
+    SessionInfo, SummaryBatchInfo, SummaryBatchPreview,
 };
 use dozer_services::{
     BoxFuture, MemoryService, ProjectService, ServiceError, ServiceErrorKind, Services,
@@ -401,6 +401,8 @@ struct ProjectState {
     submit: Result<(i64, u32), ServiceError>,
     batches: Vec<Result<Option<SummaryBatchInfo>, ServiceError>>,
     batch_calls: usize,
+    preview: Result<SummaryBatchPreview, ServiceError>,
+    cancel: Result<(), ServiceError>,
     open: Result<Option<ProjectInfo>, ServiceError>,
     projects: Result<Vec<ProjectInfo>, ServiceError>,
     calls: Vec<String>,
@@ -424,6 +426,13 @@ impl Default for FakeProject {
                 submit: Ok((1, 1)),
                 batches: vec![],
                 batch_calls: 0,
+                preview: Ok(SummaryBatchPreview {
+                    total: 0,
+                    to_generate: 0,
+                    skipped: 0,
+                    active_batch: None,
+                }),
+                cancel: Ok(()),
                 open: Ok(None),
                 projects: Ok(vec![]),
                 calls: vec![],
@@ -451,6 +460,14 @@ impl FakeProject {
         r: Vec<Result<Option<SummaryBatchInfo>, ServiceError>>,
     ) -> Self {
         self.state.lock().unwrap().batches = r;
+        self
+    }
+    pub(crate) fn with_preview(self, r: Result<SummaryBatchPreview, ServiceError>) -> Self {
+        self.state.lock().unwrap().preview = r;
+        self
+    }
+    pub(crate) fn with_cancel(self, r: Result<(), ServiceError>) -> Self {
+        self.state.lock().unwrap().cancel = r;
         self
     }
     pub(crate) fn calls(&self) -> Vec<String> {
@@ -539,6 +556,21 @@ impl TranscriptService for FakeProject {
             s.batches[i].clone()
         };
         s.batch_calls += 1;
+        Box::pin(async move { r })
+    }
+    fn preview_summary_batch(
+        &self,
+        cwd: String,
+    ) -> BoxFuture<'_, Result<SummaryBatchPreview, ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls.push(format!("preview_summary_batch({cwd})"));
+        let r = s.preview.clone();
+        Box::pin(async move { r })
+    }
+    fn cancel_summary_batch(&self, batch_id: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+        let mut s = self.state.lock().unwrap();
+        s.calls.push(format!("cancel_summary_batch({batch_id})"));
+        let r = s.cancel.clone();
         Box::pin(async move { r })
     }
 }

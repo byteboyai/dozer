@@ -128,6 +128,80 @@ fn todo_state(todo: &dozer_core::protocol::TodoInfo) -> &'static str {
 const LIST_TODOS_DEFAULT_LIMIT: usize = 50;
 const LIST_TODOS_MAX_LIMIT: usize = 200;
 
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = (m as i64 + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
+}
+
+fn days_in_month(y: i64, m: u32) -> u32 {
+    let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+    (days_from_civil(ny, nm, 1) - days_from_civil(y, m, 1)) as u32
+}
+
+fn parse_plan_date_parts(s: &str) -> Option<(i64, u32, u32)> {
+    let mut parts = s.trim().split('-');
+    let yy = parts.next()?;
+    let mm = parts.next()?;
+    let dd = parts.next()?;
+    if parts.next().is_some() || yy.len() != 4 {
+        return None;
+    }
+    let y: i64 = yy.parse().ok()?;
+    let m: u32 = mm.parse().ok()?;
+    let d: u32 = dd.parse().ok()?;
+    if !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+fn current_year_utc() -> i64 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    civil_from_days((secs / 86_400) as i64).0
+}
+
+/// 接受完整 `YYYY-MM-DD` 或 `MM-DD`(后者指今年),规范化为存储格式。
+fn normalize_plan_date_filter(raw: &str) -> Option<String> {
+    let s = raw.trim();
+    if let Some((y, m, d)) = parse_plan_date_parts(s) {
+        return Some(format!("{y:04}-{m:02}-{d:02}"));
+    }
+    let mut parts = s.split('-');
+    let mm = parts.next()?;
+    let dd = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let m: u32 = mm.parse().ok()?;
+    let d: u32 = dd.parse().ok()?;
+    let y = current_year_utc();
+    if !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m) {
+        return None;
+    }
+    Some(format!("{y:04}-{m:02}-{d:02}"))
+}
+
 /// 按参数筛选任务,返回 (本次返回的任务, 符合条件的总数)。纯函数,便于单测。
 /// 顺序沿用 dozerd 的展示顺序(未完成在前、按 rank);只有 `done` 筛选改成
 /// 最近完成的在前,因为这时关心的是"最近做完了什么"。
@@ -168,11 +242,10 @@ fn select_todos<'a>(
                 .as_deref()
                 .is_none_or(|q| t.text.to_lowercase().contains(&q.to_lowercase()))
         })
-        .filter(|t| {
-            params
-                .plan_date
-                .as_deref()
-                .is_none_or(|day| t.plan_date.as_deref() == Some(day))
+        .filter(|t| match params.plan_date.as_deref() {
+            None => true,
+            Some(day) => normalize_plan_date_filter(day)
+                .is_some_and(|want| t.plan_date.as_deref() == Some(want.as_str())),
         })
         .filter(|t| params.ids.as_ref().is_none_or(|ids| ids.contains(&t.id)))
         .collect();
@@ -3271,7 +3344,7 @@ mod tests {
         ];
         todos[1].work_state = Some(TodoWorkState::InProgress);
         todos[2].work_state = Some(TodoWorkState::Review);
-        todos[2].plan_date = Some("12-23".into());
+        todos[2].plan_date = Some("2026-12-23".into());
         let with = |status| ListTodosParams {
             status: Some(status),
             ..ListTodosParams::default()
@@ -3280,10 +3353,24 @@ mod tests {
         assert_eq!(ids(&with(TodoStatusFilter::InProgress), &todos).0, [2]);
         assert_eq!(ids(&with(TodoStatusFilter::Review), &todos).0, [3]);
         let by_day = ListTodosParams {
-            plan_date: Some("12-23".into()),
+            plan_date: Some("2026-12-23".into()),
             ..ListTodosParams::default()
         };
         assert_eq!(ids(&by_day, &todos).0, [3]);
+        let current_year = current_year_utc();
+        todos[2].plan_date = Some(format!("{current_year:04}-12-23"));
+        let by_month_day = ListTodosParams {
+            plan_date: Some("12-23".into()),
+            ..ListTodosParams::default()
+        };
+        assert_eq!(ids(&by_month_day, &todos).0, [3]);
+        let other_year = ListTodosParams {
+            plan_date: Some(format!("{}-12-23", current_year + 1)),
+            ..ListTodosParams::default()
+        };
+        assert!(ids(&other_year, &todos).0.is_empty());
+        let json = todo_json(&todos[2]);
+        assert_eq!(json["plan_date"], format!("{current_year:04}-12-23"));
         let by_ids = ListTodosParams {
             ids: Some(vec![4, 2]),
             ..ListTodosParams::default()

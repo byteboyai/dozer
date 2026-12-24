@@ -93,6 +93,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::GetSessionSummaryBackfillStatus { .. }
             | Request::SubmitSummaryJob { .. }
             | Request::SubmitSummaryBatch { .. }
+            | Request::PreviewSummaryBatch { .. }
             | Request::GetSummaryJob { .. }
             | Request::GetSummaryBatch { .. }
             | Request::RetrySummaryJob { .. }
@@ -1049,6 +1050,12 @@ pub(crate) fn handle(
             Ok((batch_id, total)) => Reply::SummaryBatchSubmitted { batch_id, total },
             Err(e) => Reply::Error {
                 message: format!("提交批次失败: {e}"),
+            },
+        },
+        Request::PreviewSummaryBatch { cwd } => match summary_service.preview_batch(&cwd) {
+            Ok(preview) => Reply::SummaryBatchPreview { preview },
+            Err(e) => Reply::Error {
+                message: format!("预览总结批次失败: {e}"),
             },
         },
         Request::GetSummaryJob { job_id } => match summary_service.jobs.get_job(job_id) {

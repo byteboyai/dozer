@@ -4,8 +4,9 @@
 //! 形态仿 `extensions/codehealth/protocol.rs`(声明式比较 + 固定单槽)。
 
 use super::{
-    CategoryFilter, HOST_OWNER, Message, TodoState, WorkspaceState, filter_todos_by_category,
-    format_todo_month_day, is_active_todo, is_optimistic_id, parse_month_day, todo_display_state,
+    CategoryFilter, HOST_OWNER, Message, SourceFilter, TodoState, TodoView, WorkspaceState,
+    filter_todos_by_category, filter_todos_by_source, filter_todos_by_status, format_plan_date,
+    format_todo_month_day, is_active_todo, is_optimistic_id, parse_plan_date, todo_display_state,
     visible_category_rows,
 };
 use dozer_model::{AgentKind, LocaleStamp, LocalizedText, Stamped, TodoInfo};
@@ -63,7 +64,7 @@ pub struct TodoCardVm {
     pub text: String,
     pub state: StateKey,
     pub segment: SegmentKey,
-    /// "MM-DD"
+    /// "YYYY-MM-DD"
     pub plan_date: Option<String>,
     /// 已完成时的完成日期("MM-DD"或 "-"),否则 `None`。
     pub completed_label: Option<String>,
@@ -155,6 +156,55 @@ pub fn current_view_payload(
     build_payload(todo, &derive_states(todo, session_alive), project_id, today)
 }
 
+/// 过滤状态的稳定字符串键:前端按它变化决定重置搜索词。空分类保持 `all`，
+/// 单选保持原有 `node:10|source:claude` 形状，多选项用 `+` 连接。
+fn filter_key(todo: &WorkspaceState) -> String {
+    let mut key = if todo.category_selected.is_empty() {
+        "all".to_string()
+    } else {
+        todo.category_selected
+            .iter()
+            .map(|f| match f {
+                CategoryFilter::Uncategorized => "uncategorized".to_string(),
+                CategoryFilter::Node(id) => format!("node:{id}"),
+            })
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    if !todo.source_selected.is_empty() {
+        key.push_str("|source:");
+        key.push_str(
+            &todo
+                .source_selected
+                .iter()
+                .map(|f| match f {
+                    SourceFilter::Creator(who) => who.clone(),
+                    SourceFilter::Unknown => "?".to_string(),
+                })
+                .collect::<Vec<_>>()
+                .join("+"),
+        );
+    }
+    if !todo.status_selected.is_empty() {
+        key.push_str("|status:");
+        key.push_str(
+            &todo
+                .status_selected
+                .iter()
+                .map(|s| {
+                    let key: StateKey = (*s).into();
+                    serde_json::to_value(key)
+                        .ok()
+                        .and_then(|v| v.as_str().map(str::to_string))
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join("+"),
+        );
+    }
+    key
+}
+
 /// 纯函数,便于不构造 `Workspace` 地测试。`states` 与 `todo.items` 等长。
 pub fn build_payload(
     todo: &WorkspaceState,
@@ -162,12 +212,20 @@ pub fn build_payload(
     project_id: i64,
     today: (i32, u32, u32),
 ) -> TodoViewPayload {
-    let by_source = crate::filter_todos_by_source(&todo.items, &todo.source_selected);
-    let allowed: std::collections::HashSet<i64> =
-        filter_todos_by_category(&todo.items, &todo.categories, todo.category_selected)
-            .intersection(&by_source)
-            .copied()
-            .collect();
+    let by_source = filter_todos_by_source(&todo.items, &todo.source_selected);
+    let by_category =
+        filter_todos_by_category(&todo.items, &todo.categories, &todo.category_selected);
+    // 看板按状态分列,始终展示全部状态;状态筛选只作用于列表视图(与前端旧行为一致)。
+    let by_status = if todo.view == TodoView::List {
+        filter_todos_by_status(&todo.items, states, &todo.status_selected)
+    } else {
+        todo.items.iter().map(|t| t.id).collect()
+    };
+    let allowed: std::collections::HashSet<i64> = by_category
+        .intersection(&by_source)
+        .filter(|id| by_status.contains(id))
+        .copied()
+        .collect();
     let category_name = |id: Option<i64>| {
         id.and_then(|cid| todo.categories.iter().find(|c| c.id == cid))
             .map(|c| c.name.clone())
@@ -225,20 +283,9 @@ pub fn build_payload(
 
     TodoViewPayload {
         project_id,
-        // 前端靠这个 key 变化重置搜索词;来源筛选变化同样算"换了一批任务",
-        // 所以非默认来源拼在后面。
-        category_key: {
-            let category = match todo.category_selected {
-                CategoryFilter::All => "all".to_string(),
-                CategoryFilter::Uncategorized => "uncategorized".to_string(),
-                CategoryFilter::Node(id) => format!("node:{id}"),
-            };
-            match &todo.source_selected {
-                crate::SourceFilter::All => category,
-                crate::SourceFilter::Creator(who) => format!("{category}|source:{who}"),
-                crate::SourceFilter::Unknown => format!("{category}|source:?"),
-            }
-        },
+        // 前端靠这个 key 变化重置搜索词;来源/状态筛选变化同样算"换了一批任务",
+        // 所以非默认筛选拼在后面。
+        category_key: filter_key(todo),
         items,
         categories,
         add_height_px: todo.add_input_height(),
@@ -449,8 +496,8 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
             text: clean_text(&text)?,
             category_id,
             plan_date: plan_date.and_then(|d| {
-                let (m, d) = parse_month_day(&d)?;
-                (1..=31).contains(&d).then(|| format!("{m:02}-{d:02}"))
+                let (y, m, day) = parse_plan_date(&d)?;
+                Some(format_plan_date(y, m, day))
             }),
         }))),
         Ev::Toggle { id } => Some(Routed::Message(Message::Toggle(index_of(items, id)?))),
@@ -479,13 +526,10 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
         }
         Ev::SetPlanDate { id, date } => {
             let idx = index_of(items, id)?;
-            let (m, d) = parse_month_day(&date)?;
-            if !(1..=31).contains(&d) {
-                return None;
-            }
+            let (y, m, d) = parse_plan_date(&date)?;
             Some(Routed::Message(Message::CalendarPick(
                 idx,
-                format!("{m:02}-{d:02}"),
+                format_plan_date(y, m, d),
             )))
         }
         Ev::SendToAgent { id } => {
@@ -655,8 +699,9 @@ mod tests {
         c.category_id = Some(10);
         let mut ws = state_with(vec![a, b, c]);
         ws.categories = vec![category(10, None, "前端")];
-        ws.category_selected = CategoryFilter::Node(10);
-        ws.source_selected = crate::SourceFilter::Creator("claude".into());
+        ws.category_selected.insert(CategoryFilter::Node(10));
+        ws.source_selected
+            .insert(crate::SourceFilter::Creator("claude".into()));
         let p = build_payload(&ws, &[TodoState::Pending; 3], 1, (2026, 10, 2));
         let ids: Vec<i64> = p.items.iter().map(|i| i.id).collect();
         assert_eq!(ids, vec![1], "分类与来源取交集");
@@ -672,7 +717,7 @@ mod tests {
         c.category_id = Some(11); // 10 的子分类
         let mut ws = state_with(vec![a, b, c]);
         ws.categories = vec![category(10, None, "后端"), category(11, Some(10), "接口")];
-        ws.category_selected = CategoryFilter::Node(10);
+        ws.category_selected.insert(CategoryFilter::Node(10));
         let states = vec![TodoState::Pending; 3];
         let p = build_payload(&ws, &states, 7, (2026, 10, 2));
         assert_eq!(p.project_id, 7);
@@ -703,12 +748,57 @@ mod tests {
     fn payload_category_key_covers_all_filters() {
         let mut ws = state_with(vec![]);
         let key = |ws: &WorkspaceState| build_payload(ws, &[], 1, (2026, 10, 2)).category_key;
-        ws.category_selected = CategoryFilter::All;
         assert_eq!(key(&ws), "all");
-        ws.category_selected = CategoryFilter::Uncategorized;
+        ws.category_selected.insert(CategoryFilter::Uncategorized);
         assert_eq!(key(&ws), "uncategorized");
-        ws.category_selected = CategoryFilter::Node(42);
+        ws.category_selected.clear();
+        ws.category_selected.insert(CategoryFilter::Node(42));
         assert_eq!(key(&ws), "node:42");
+        ws.category_selected.insert(CategoryFilter::Node(7));
+        assert_eq!(key(&ws), "node:7+node:42");
+        ws.source_selected
+            .insert(crate::SourceFilter::Creator("claude".into()));
+        ws.source_selected.insert(crate::SourceFilter::Unknown);
+        ws.status_selected.insert(TodoState::Pending);
+        ws.status_selected.insert(TodoState::Blocked);
+        assert_eq!(
+            key(&ws),
+            "node:7+node:42|source:claude+?|status:pending+blocked"
+        );
+    }
+
+    #[test]
+    fn payload_intersects_multi_select_filters_and_board_ignores_status() {
+        let mut a = todo(1, "A");
+        a.category_id = Some(10);
+        a.created_by = Some("claude".into());
+        let mut b = todo(2, "B");
+        b.category_id = Some(10);
+        b.created_by = Some("user".into());
+        let mut c = todo(3, "C");
+        c.category_id = Some(20);
+        c.created_by = Some("claude".into());
+        let mut ws = state_with(vec![a, b, c]);
+        ws.categories = vec![category(10, None, "前端"), category(20, None, "后端")];
+        ws.category_selected.insert(CategoryFilter::Node(10));
+        ws.source_selected
+            .insert(crate::SourceFilter::Creator("claude".into()));
+        ws.status_selected.insert(TodoState::Pending);
+        let states = vec![
+            TodoState::InProgress,
+            TodoState::Pending,
+            TodoState::Pending,
+        ];
+        let p = build_payload(&ws, &states, 1, (2026, 10, 2));
+        assert!(p.items.is_empty(), "分类∩来源∩状态");
+        ws.source_selected
+            .insert(crate::SourceFilter::Creator("user".into()));
+        let p = build_payload(&ws, &states, 1, (2026, 10, 2));
+        assert_eq!(p.items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![2]);
+        // 看板忽略状态筛选,四张列都显示
+        ws.view = TodoView::Kanban;
+        let p = build_payload(&ws, &states, 1, (2026, 10, 2));
+        assert_eq!(p.items.iter().map(|i| i.id).collect::<Vec<_>>(), vec![1, 2]);
     }
 
     #[test]
@@ -741,7 +831,7 @@ mod tests {
     #[test]
     fn payload_serializes_stable_shape() {
         let mut item = todo(1, "写文档");
-        item.plan_date = Some("10-05".into());
+        item.plan_date = Some("2026-10-05".into());
         let ws = state_with(vec![item]);
         let p = build_payload(&ws, &[TodoState::Pending], 3, (2026, 10, 2));
         let v = serde_json::to_value(&p).unwrap();
@@ -752,7 +842,7 @@ mod tests {
             v["items"][0],
             json!({
                 "id": 1, "text": "写文档", "state": "pending", "segment": "active",
-                "plan_date": "10-05", "completed_label": null, "category_id": null,
+                "plan_date": "2026-10-05", "completed_label": null, "category_id": null,
                 "category_name": null, "assigned_agent": null, "has_dispatch": false,
                 "created_by": null, "updated_by": null
             })
@@ -824,10 +914,10 @@ mod tests {
                 },
             ),
             (
-                r#"{"kind":"set_plan_date","id":3,"date":"10-05"}"#,
+                r#"{"kind":"set_plan_date","id":3,"date":"2026-10-05"}"#,
                 TodoWebviewEvent::SetPlanDate {
                     id: 3,
-                    date: "10-05".into(),
+                    date: "2026-10-05".into(),
                 },
             ),
             (
@@ -894,7 +984,7 @@ mod tests {
             },
             TodoWebviewEvent::SetPlanDate {
                 id: 999,
-                date: "10-05".into(),
+                date: "2026-10-05".into(),
             },
             TodoWebviewEvent::SendToAgent { id: 999 },
             TodoWebviewEvent::SetCategory {
@@ -978,20 +1068,29 @@ mod tests {
     }
 
     #[test]
-    fn route_set_plan_date_validates_month_day() {
+    fn route_set_plan_date_validates_plan_date() {
         let items = items3();
         let ok = route_event(
             &items,
             TodoWebviewEvent::SetPlanDate {
                 id: 1,
-                date: "9-5".into(),
+                date: "2026-9-5".into(),
             },
         );
-        // 规范化成 MM-DD
+        // 规范化成 YYYY-MM-DD
         assert!(
-            matches!(ok, Some(Routed::Message(Message::CalendarPick(0, ref d))) if d == "09-05")
+            matches!(ok, Some(Routed::Message(Message::CalendarPick(0, ref d))) if d == "2026-09-05")
         );
-        for bad in ["13-01", "00-10", "10-32", "abc", "10-00", ""] {
+        for bad in [
+            "2026-13-01",
+            "2026-00-10",
+            "2026-10-32",
+            "2026-02-29",
+            "abc",
+            "10-05",
+            "2026-10-00",
+            "",
+        ] {
             assert!(
                 route_event(
                     &items,
@@ -1127,7 +1226,7 @@ mod tests {
                 },
                 TodoWebviewEvent::SetPlanDate {
                     id: temp,
-                    date: "10-05".into(),
+                    date: "2026-10-05".into(),
                 },
                 TodoWebviewEvent::SendToAgent { id: temp },
                 TodoWebviewEvent::SetCategory {

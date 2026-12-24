@@ -25,7 +25,7 @@ const base = (items: TodoCard[]): ViewPayload => ({
 export const emptyFixture = base([]);
 
 export const threeSegmentsFixture = base([
-  card(1, '修复登录页闪烁', { plan_date: '10-05', category_id: 10, category_name: '后端' }),
+  card(1, '修复登录页闪烁', { plan_date: '2026-10-05', category_id: 10, category_name: '后端' }),
   card(2, '给 claude 指派生成报告', { state: 'in_progress', has_dispatch: true, assigned_agent: 'claude' }),
   card(3, '等设计稿确认', { state: 'suspended', segment: 'paused' }),
   card(4, '补 README 安装说明', { state: 'done', segment: 'done', completed_label: '09-30' }),

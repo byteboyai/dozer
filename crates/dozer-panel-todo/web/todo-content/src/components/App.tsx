@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { ViewPayload, StatusFilter, SetStatusTarget, TodoState, TodoCard as CardData } from '../types.ts';
+import type { ViewPayload, SetStatusTarget, TodoState, TodoCard as CardData } from '../types.ts';
 import { send } from '../ipc.ts';
 import { UiStore } from '../uiStore.ts';
-import { visibleItems } from '../filter.ts';
+import { EMPTY_DATE_RANGE, visibleItems } from '../filter.ts';
 import { splitSegments, limitDone, DONE_PAGE } from '../segments.ts';
 import { boardColumns } from '../board.ts';
 import { afterIdForSlot, isNoopMove, moveToSlot, reconcilePendingOrder, slotFromY } from '../reorder.ts';
@@ -175,8 +175,13 @@ export function App({ payload }: { payload: ViewPayload }) {
   });
 
   const visible = useMemo(
-    () => visibleItems(payload.items, ui.search, payload.view === 'board' ? 'all' : ui.status),
-    [payload.items, ui.search, ui.status, payload.view],
+    () =>
+      visibleItems(
+        payload.items,
+        ui.search,
+        payload.view === 'board' ? EMPTY_DATE_RANGE : { from: ui.dateFrom, to: ui.dateTo },
+      ),
+    [payload.items, ui.search, ui.dateFrom, ui.dateTo, payload.view],
   );
   const { shown, doneTotal } = limitDone(visible, ui.doneLimit);
   const segs = splitSegments(shown);
@@ -373,6 +378,7 @@ export function App({ payload }: { payload: ViewPayload }) {
     <TodoCard
       key={it.id}
       item={it}
+      todayYear={payload.today.year}
       selected={ui.selectedId === it.id}
       draggable={draggable}
       hideStatus={payload.view === 'board'}
@@ -415,21 +421,23 @@ export function App({ payload }: { payload: ViewPayload }) {
       <Toolbar
         searchDraft={ui.searchDraft}
         highlight={ui.searchDraft !== '' || ui.search !== ''}
-        status={ui.status}
-        showStatusFilter={payload.view !== 'board'}
+        searching={searching}
+        showDateRange={payload.view !== 'board'}
+        dateFrom={ui.dateFrom}
+        dateTo={ui.dateTo}
+        todayYear={payload.today.year}
+        onOpenDateRange={(a) => openPopover({ kind: 'dateRange', anchor: rect(a) })}
+        onClearDateRange={() => {
+          ui.dateFrom = null;
+          ui.dateTo = null;
+          rerender();
+        }}
         onDraft={(v) => {
           ui.searchDraft = v;
           rerender();
         }}
-        searching={searching}
         onSubmit={submitSearch}
-        onOpenStatusFilter={(a) => openPopover({ kind: 'statusFilter', anchor: rect(a) })}
       />
-      {ui.search.trim() !== '' && !searching ? (
-        <div class="search-count" role="status">
-          {t('search.found', 'Found {count}', { count: String(visible.length) })}
-        </div>
-      ) : null}
       {payload.view === 'board' ? (
         <div class="todo-board-wrap">
           <Board
@@ -480,6 +488,7 @@ export function App({ payload }: { payload: ViewPayload }) {
         }}
         categoryName={payload.categories.find((c) => c.id === ui.addCategory)?.name ?? t('category.uncategorized', 'Uncategorized')}
         date={ui.addDate}
+        todayYear={payload.today.year}
         onOpenCategory={(a) => openPopover({ kind: 'addCategory', anchor: rect(a), currentId: ui.addCategory })}
         onOpenDate={(a) => openPopover({ kind: 'addCalendar', anchor: rect(a), planDate: ui.addDate })}
         onClearDate={() => {
@@ -497,17 +506,25 @@ export function App({ payload }: { payload: ViewPayload }) {
           state={popover}
           categories={payload.categories}
           today={payload.today}
-          statusFilter={ui.status as StatusFilter}
+          dateFrom={ui.dateFrom}
+          dateTo={ui.dateTo}
           onClose={() => setPopover(null)}
           onPickStatus={pickStatus}
           onPickDate={(id, date) => {
             send({ kind: 'set_plan_date', id, date });
             setPopover(null);
           }}
-          onPickStatusFilter={(f) => {
-            ui.status = f;
-            ui.doneLimit = DONE_PAGE;
-            setPopover(null);
+          onPickDateFrom={(date) => {
+            ui.dateFrom = date;
+            rerender();
+          }}
+          onPickDateTo={(date) => {
+            ui.dateTo = date;
+            rerender();
+          }}
+          onClearDateRange={() => {
+            ui.dateFrom = null;
+            ui.dateTo = null;
             rerender();
           }}
           onPickAddDate={(date) => {

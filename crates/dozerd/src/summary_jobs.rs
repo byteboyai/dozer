@@ -752,6 +752,32 @@ impl SummaryJobStore {
         Ok(row)
     }
 
+    /// 同 `cwd` 最近的、仍有 queued/running 任务的批次。
+    pub fn active_batch_for_cwd(&self, cwd: &str) -> Result<Option<SummaryBatchInfo>> {
+        let batch_id: Option<i64> = {
+            let conn = self.conn.lock_recover("summary_jobs.db");
+            conn.query_row(
+                "SELECT b.batch_id FROM summary_batches b
+                 WHERE b.cwd = ?1
+                   AND EXISTS (
+                     SELECT 1 FROM summary_batch_jobs bj
+                     JOIN summary_jobs j ON j.job_id = bj.job_id
+                     WHERE bj.batch_id = b.batch_id
+                       AND bj.cancelled = 0
+                       AND j.status IN ('queued','running')
+                   )
+                 ORDER BY b.batch_id DESC LIMIT 1",
+                [cwd],
+                |r| r.get(0),
+            )
+            .optional()?
+        };
+        match batch_id {
+            Some(id) => self.get_batch(id),
+            None => Ok(None),
+        }
+    }
+
     pub fn cancel_batch(&self, batch_id: i64) -> Result<()> {
         let mut conn = self.conn.lock_recover("summary_jobs.db");
         let tx = conn.transaction()?;
@@ -1046,6 +1072,37 @@ mod tests {
             .unwrap();
         assert_eq!(store.get_batch(b).unwrap().unwrap().succeeded, 1);
         assert_eq!(store.get_batch(a).unwrap().unwrap().cancelled, 1);
+    }
+
+    #[test]
+    fn active_batch_for_cwd_is_scoped_by_project_and_ignores_cancelled_batches() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SummaryJobStore::open(&dir.path().join("t.db")).unwrap();
+        let job = store
+            .create_job(&NewSummaryJob {
+                conversation_id: "c",
+                source_session_id: None,
+                trigger: SummaryTrigger::Backfill,
+                provider: AgentKind::Claude,
+                requested_model: None,
+                source_revision: "rev",
+                pipeline_version: "v2",
+                generation: 1,
+                status: SummaryJobStatus::Queued,
+            })
+            .unwrap();
+        let batch = store.create_batch("/p", "missing_or_stale").unwrap();
+        store.add_batch_job(batch, job).unwrap();
+        assert_eq!(
+            store
+                .active_batch_for_cwd("/p")
+                .unwrap()
+                .map(|b| b.batch_id),
+            Some(batch)
+        );
+        assert!(store.active_batch_for_cwd("/other").unwrap().is_none());
+        store.cancel_batch(batch).unwrap();
+        assert!(store.active_batch_for_cwd("/p").unwrap().is_none());
     }
 
     #[test]

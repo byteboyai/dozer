@@ -281,12 +281,8 @@ impl SummaryService {
         self.submit_batch_with_provider(cwd, None, None)
     }
 
-    pub fn submit_batch_with_provider(
-        &self,
-        cwd: &str,
-        provider: Option<AgentKind>,
-        model: Option<String>,
-    ) -> anyhow::Result<(i64, u32)> {
+    /// 按当前 transcript/summary 状态算出会生成总结的会话,不写任何东西。
+    fn plan_batch(&self, cwd: &str) -> anyhow::Result<(usize, Vec<String>)> {
         let conversations = self
             .transcripts
             .list_conversations(cwd, None, u32::MAX, 0)
@@ -316,9 +312,39 @@ impl SummaryService {
                 selected.push(conv.conversation_id.clone());
             }
         }
+        Ok((conversations.len(), selected))
+    }
 
+    /// 只读预览批次规模与已有进行中的批次。
+    pub fn preview_batch(
+        &self,
+        cwd: &str,
+    ) -> anyhow::Result<dozer_core::protocol::SummaryBatchPreview> {
+        let (total, selected) = self.plan_batch(cwd)?;
+        let active_batch = self.jobs.active_batch_for_cwd(cwd)?;
+        let to_generate = selected.len() as u32;
+        let total = total as u32;
+        Ok(dozer_core::protocol::SummaryBatchPreview {
+            total,
+            to_generate,
+            skipped: total.saturating_sub(to_generate),
+            active_batch,
+        })
+    }
+
+    pub fn submit_batch_with_provider(
+        &self,
+        cwd: &str,
+        provider: Option<AgentKind>,
+        model: Option<String>,
+    ) -> anyhow::Result<(i64, u32)> {
+        // 同一项目已有进行中的批次时不再重复提交,直接返回现有批次。
+        if let Some(active) = self.jobs.active_batch_for_cwd(cwd)? {
+            return Ok((active.batch_id, active.total));
+        }
+        let (conversation_count, selected) = self.plan_batch(cwd)?;
         let batch_id = self.jobs.create_batch(cwd, "missing_or_stale")?;
-        let skipped = conversations.len().saturating_sub(selected.len()) as u32;
+        let skipped = conversation_count.saturating_sub(selected.len()) as u32;
         if selected.is_empty() {
             self.jobs.update_batch_counts(
                 batch_id,
@@ -328,7 +354,7 @@ impl SummaryService {
                     ..Default::default()
                 },
             )?;
-            return Ok((batch_id, skipped));
+            return Ok((batch_id, conversation_count as u32));
         }
         let config = match crate::summary_config::resolve_provider(provider, model) {
             SummaryProviderResolution::Configured(cfg, _) => cfg,
@@ -353,13 +379,13 @@ impl SummaryService {
         self.jobs.update_batch_counts(
             batch_id,
             BatchCounts {
-                total: conversations.len() as u32,
+                total: conversation_count as u32,
                 queued,
                 skipped,
                 ..Default::default()
             },
         )?;
-        Ok((batch_id, conversations.len() as u32))
+        Ok((batch_id, conversation_count as u32))
     }
 
     fn jobs_has_recent_failure(&self, conversation_id: &str) -> anyhow::Result<bool> {

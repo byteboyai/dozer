@@ -1,35 +1,56 @@
-import type { StatusFilter } from '../types.ts';
-import { statusFilterLabel, STATUS_META } from '../statusMeta.ts';
 import { isInlineCommit } from '../compose.ts';
 import { t } from '../i18n.ts';
-import { ChevronDown } from './ChevronDown.tsx';
+import { displayPlanDate } from '../calendar.ts';
 
 interface Props {
   searchDraft: string;
   highlight: boolean;
-  status: StatusFilter;
-  /** 看板下状态由列表达,隐藏状态筛选 */
-  showStatusFilter: boolean;
   searching: boolean;
+  /* 日期范围选择器只在列表视图显示(看板按状态分列)。 */
+  showDateRange: boolean;
+  dateFrom: string | null;
+  dateTo: string | null;
+  todayYear: number;
+  onOpenDateRange(anchor: DOMRect): void;
+  onClearDateRange(): void;
   onDraft(v: string): void;
   onSubmit(explicit: boolean): void;
-  onOpenStatusFilter(anchor: DOMRect): void;
 }
 
 export function Toolbar(p: Props) {
-  const color = p.status === 'all' ? 'var(--cream)' : STATUS_META[p.status].color;
+  const hasRange = p.dateFrom !== null || p.dateTo !== null;
+  const rangeLabel =
+    p.dateFrom === null && p.dateTo === null
+      ? t('date_range.placeholder', 'Plan date')
+      : `${p.dateFrom ? displayPlanDate(p.dateFrom, p.todayYear) : '…'} – ${p.dateTo ? displayPlanDate(p.dateTo, p.todayYear) : '…'}`;
   return (
     <div class={`toolbar${p.highlight ? ' is-highlight' : ''}`}>
-      {p.showStatusFilter ? (
-      <button
-        type="button"
-        class="status-segment"
-        style={{ color }}
-        onClick={(e) => p.onOpenStatusFilter((e.currentTarget as HTMLElement).getBoundingClientRect())}
-      >
-        <span>{statusFilterLabel(p.status)}</span>
-        <ChevronDown />
-      </button>
+      {p.showDateRange ? (
+        <>
+          <button
+            type="button"
+            class={`date-range-btn${hasRange ? ' is-active' : ''}`}
+            title={t('date_range.placeholder', 'Plan date')}
+            aria-label={t('date_range.placeholder', 'Plan date')}
+            onClick={(e) =>
+              p.onOpenDateRange((e.currentTarget as HTMLElement).getBoundingClientRect())
+            }
+          >
+            <span aria-hidden="true">▦</span>
+            <span class="date-range-label">{rangeLabel}</span>
+          </button>
+          {hasRange ? (
+            <button
+              type="button"
+              class="icon-btn date-range-clear"
+              aria-label={t('date_range.clear', 'Clear date range')}
+              title={t('date_range.clear', 'Clear date range')}
+              onClick={() => p.onClearDateRange()}
+            >
+              ×
+            </button>
+          ) : null}
+        </>
       ) : null}
       <input
         class="search-input"

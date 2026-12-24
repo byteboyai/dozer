@@ -578,6 +578,20 @@ impl Client {
         }
     }
 
+    /// V2:只读预览补总结批次(不创建批次/任务)。
+    pub async fn preview_summary_batch(
+        &self,
+        cwd: &str,
+    ) -> Result<dozer_core::protocol::SummaryBatchPreview> {
+        match self
+            .roundtrip(&Request::PreviewSummaryBatch { cwd: cwd.into() })
+            .await?
+        {
+            Reply::SummaryBatchPreview { preview } => Ok(preview),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     /// V2:查询单条任务状态。
     pub async fn get_summary_job(
         &self,

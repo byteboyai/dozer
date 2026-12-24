@@ -280,6 +280,8 @@ pub enum Message {
     ProjectLinkPick(project::links::LinkTarget),
     /// Project 面板链接行右键菜单关闭(点遮罩 / 按 Esc)。
     ProjectLinkContextMenuClose,
+    /// Project 面板共享记忆树右键菜单关闭(点遮罩 / 按 Esc)。
+    ProjectMemoryContextMenuClose,
     /// Todo 分类树节点右键菜单关闭(点遮罩 / 按 Esc)。
     CategoryContextMenuClose,
     /// 数据库面板数据源树 header 行右键菜单关闭(点遮罩 / 按 Esc)。
@@ -523,6 +525,14 @@ pub(crate) struct ProjectLinkMenu {
     pub(crate) y: f32,
     pub(crate) target: project::links::LinkTarget,
     pub(crate) index: usize,
+}
+
+/// Project 面板共享记忆树右键菜单浮层状态(非 mac iced fallback)。
+pub(crate) struct ProjectMemoryMenu {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    /// 右键所在类型文件夹预填的分类;`None` = 不预填。
+    pub(crate) kind: Option<String>,
 }
 
 /// 预览内选区右键"发送给 Agent"浮层状态,镜像 `ProjectLinkMenu`/

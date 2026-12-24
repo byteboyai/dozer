@@ -99,13 +99,40 @@ pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
 }
 
-/// 解析 "MM-DD"(允许 `8-3` 这种缺前导零写法,兼容用户手敲的计划日期),
-/// 返回 (月, 日);解析失败返回 `None`。
-pub fn parse_month_day(s: &str) -> Option<(u32, u32)> {
-    let (mm, dd) = s.split_once('-')?;
+/// 规范化并解析计划日期 `YYYY-MM-DD`(月/日允许缺前导零写法,输出时统一
+/// 补零),返回 (年, 月, 日);解析失败返回 `None`。
+pub fn parse_plan_date(s: &str) -> Option<(i32, u32, u32)> {
+    let mut parts = s.split('-');
+    let yy = parts.next()?;
+    let mm = parts.next()?;
+    let dd = parts.next()?;
+    if parts.next().is_some() || yy.len() != 4 {
+        return None;
+    }
+    let y: i32 = yy.parse().ok()?;
     let m: u32 = mm.trim().parse().ok()?;
     let d: u32 = dd.trim().parse().ok()?;
-    (1..=12).contains(&m).then_some((m, d))
+    if !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m) {
+        return None;
+    }
+    Some((y, m, d))
+}
+
+/// 计划日期的存储格式 `YYYY-MM-DD`。
+pub fn format_plan_date(y: i32, m: u32, d: u32) -> String {
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+/// 界面上显示的日期:今年只显示 `MM-DD`,其他年份显示完整 `YYYY-MM-DD`。
+pub fn display_plan_date(plan_date: Option<&str>, current_year: i32) -> String {
+    match plan_date {
+        None => "-".to_string(),
+        Some(raw) => match parse_plan_date(raw) {
+            Some((y, m, d)) if y == current_year => format!("{m:02}-{d:02}"),
+            Some((y, m, d)) => format_plan_date(y, m, d),
+            None => raw.to_string(),
+        },
+    }
 }
 
 /// 插入一条乐观新增项(置顶)并起闪光,返回它的临时 id。纯状态操作,便于单测。
@@ -193,11 +220,10 @@ fn report_action_failed(ws_state: &mut WorkspaceState, error: &str) {
 /// 日期/派发)一律走异步 `Client`,结果经 `Message::Loaded`/`Mutated`
 /// 落回 `ws_state.items`。
 /// 切换选中分类(`CategorySelect` 与拖拽松手当点击时的 `ReleaseAction::Select`
-/// 共用)。切显示分类时,前端按 `category_key` 变化重置搜索关键词(哪怕切回
-/// 原来那个用关键词搜过的分类也要重置,不做"记住每个分类各自搜索词"那套)
-/// ——搜索草稿/生效词现由 webview 侧持有,这里只改选中分类。
+/// 共用):点一项加入/移除,空集即全部。过滤集合变化时前端按 `category_key`
+/// 变化重置搜索关键词——搜索草稿/生效词由 webview 侧持有,这里只改选中态。
 fn select_category(ws_state: &mut WorkspaceState, filter: CategoryFilter) {
-    ws_state.category_selected = filter;
+    ws_state.toggle_category_filter(filter);
 }
 
 pub fn update(
@@ -291,6 +317,7 @@ pub fn update(
                 .and_then(|i| ws_state.items.get(i))
                 .map(|item| item.id);
             ws_state.items = todos;
+            ws_state.prune_source_filters();
             if let Some(id) = open_id {
                 match ws_state.items.iter().position(|i| i.id == id) {
                     Some(pos) => ws_state.detail_open = Some(pos),
@@ -305,7 +332,10 @@ pub fn update(
             }
             request_todos_refresh(&ws_state.requests, project_id, service, handle, emit);
         }
-        Message::CategoriesLoaded(categories) => ws_state.categories = categories,
+        Message::CategoriesLoaded(categories) => {
+            ws_state.categories = categories;
+            ws_state.prune_category_filters();
+        }
         Message::LoadFailed(kind, message) => {
             if kind == ServiceErrorKind::Unavailable {
                 ws_state
@@ -362,7 +392,8 @@ pub fn update(
         Message::CategoryToggleExpand(id) => ws_state.toggle_category_expanded(id),
         Message::SelectView(view) => ws_state.view = view,
         Message::CategorySelect(filter) => select_category(ws_state, filter),
-        Message::SourceSelect(filter) => ws_state.source_selected = filter,
+        Message::SourceSelect(filter) => ws_state.toggle_source_filter(filter),
+        Message::StatusSelect(state) => ws_state.toggle_status_filter(state),
         Message::CategoryContextMenuOpen(_) => {}
         // 分类行被按下(武装拖拽)由内核拦截以取 `last_cursor`,不进这里。
         Message::CategoryRowPress(_) => {}
@@ -518,14 +549,15 @@ pub fn update(
             } else {
                 if menu == DetailMenu::Calendar {
                     let (this_year, this_month, _) = today_ymd();
-                    let month = ws_state
+                    let planned = ws_state
                         .detail_open
                         .and_then(|i| ws_state.items.get(i))
                         .and_then(|item| item.plan_date.as_deref())
-                        .and_then(parse_month_day)
-                        .map(|(m, _)| m)
-                        .unwrap_or(this_month);
-                    ws_state.detail_cal = (this_year, month);
+                        .and_then(parse_plan_date);
+                    ws_state.detail_cal = match planned {
+                        Some((y, m, _)) => (y, m),
+                        None => (this_year, this_month),
+                    };
                 }
                 ws_state.detail_menu = Some(menu);
             }

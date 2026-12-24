@@ -10,12 +10,46 @@
 use byteui::theme::color::{ColorScheme, current, current_scheme};
 use iced_widget::core::Color;
 
-use crate::{MAX_TEXT_CHARS, WorkspaceState};
+use crate::{DetailMenu, MAX_TEXT_CHARS, WorkspaceState};
 
 /// 卡片内边距。
 pub const CARD_PAD: f32 = 16.0;
 /// 卡片内各块之间的间距。
 pub const CARD_GAP: f32 = 12.0;
+
+/// 详情弹窗下拉菜单的内容宽度(不含面板 padding)与距卡片右/上下的留白。
+/// `view::detail_menu_overlay` 渲染菜单、这里计算 webview 避让区域共用同一份值。
+pub const MENU_STATUS_W: f32 = 150.0;
+pub const MENU_CATEGORY_W: f32 = 200.0;
+pub const MENU_CALENDAR_W: f32 = 260.0;
+pub const MENU_PANEL_PAD: f32 = 6.0;
+pub const MENU_STATUS_RIGHT: f32 = 48.0;
+pub const MENU_CATEGORY_RIGHT: f32 = 110.0;
+pub const MENU_CALENDAR_RIGHT: f32 = 40.0;
+/// webview 与菜单面板之间留的缝。
+pub const MENU_GAP: f32 = 12.0;
+
+pub fn menu_content_width(menu: DetailMenu) -> f32 {
+    match menu {
+        DetailMenu::Status => MENU_STATUS_W,
+        DetailMenu::Category => MENU_CATEGORY_W,
+        DetailMenu::Calendar => MENU_CALENDAR_W,
+    }
+}
+
+pub fn menu_right_pad(menu: DetailMenu) -> f32 {
+    match menu {
+        DetailMenu::Status => MENU_STATUS_RIGHT,
+        DetailMenu::Category => MENU_CATEGORY_RIGHT,
+        DetailMenu::Calendar => MENU_CALENDAR_RIGHT,
+    }
+}
+
+/// 菜单面板在卡片逻辑坐标系里的左缘 x(面板右缘 = card_w - right_pad,
+/// 宽度 = 内容宽度 + 左右 padding)。
+pub fn menu_panel_left(card_w: f32, menu: DetailMenu) -> f32 {
+    card_w - menu_right_pad(menu) - (menu_content_width(menu) + 2.0 * MENU_PANEL_PAD)
+}
 
 /// 顶部行 / 底部行的固定高度:图标按钮(图标 + 上下各 4 的 padding)。
 pub fn chrome_row_h() -> f32 {
@@ -39,6 +73,24 @@ pub fn web_rect(card_w: f32, card_h: f32, has_conversation: bool) -> (f32, f32, 
     let y = CARD_PAD + row + CARD_GAP;
     let w = (card_w - 2.0 * CARD_PAD).max(0.0);
     let h = (card_h - 2.0 * CARD_PAD - 2.0 * row - gaps * CARD_GAP - extra).max(0.0);
+    (x, y, w, h)
+}
+
+/// 同上,但下拉菜单展开时把 webview 缩到菜单面板左侧(避开菜单区域)。
+/// wry 子视图恒在原生 iced 内容之上,如果不避让就会把菜单盖住;缩窄后正文
+/// 仍然保持显示,菜单叠在右侧空白区之上。
+pub fn web_rect_with_menu(
+    card_w: f32,
+    card_h: f32,
+    has_conversation: bool,
+    menu: Option<DetailMenu>,
+) -> (f32, f32, f32, f32) {
+    let (x, y, w, h) = web_rect(card_w, card_h, has_conversation);
+    let Some(menu) = menu else {
+        return (x, y, w, h);
+    };
+    let menu_left = menu_panel_left(card_w, menu);
+    let w = (menu_left - MENU_GAP - x).min(w).max(0.0);
     (x, y, w, h)
 }
 
@@ -128,5 +180,24 @@ mod tests {
     #[test]
     fn hex_rounds_each_channel() {
         assert_eq!(hex(Color::from_rgb8(0xFF, 0xE5, 0xB4)), "#ffe5b4");
+    }
+
+    #[test]
+    fn open_menu_narrows_the_webview_instead_of_hiding_it() {
+        for menu in [
+            DetailMenu::Status,
+            DetailMenu::Category,
+            DetailMenu::Calendar,
+        ] {
+            let (x, _, w, _) = web_rect_with_menu(576.0, 480.0, false, Some(menu));
+            assert!(w > 0.0, "{menu:?} 打开时正文仍应可见");
+            let right = x + w;
+            assert!(
+                right <= menu_panel_left(576.0, menu) - MENU_GAP + 0.01,
+                "{menu:?} webview 右缘不能盖住菜单"
+            );
+        }
+        let plain = web_rect_with_menu(576.0, 480.0, false, None);
+        assert_eq!(plain, web_rect(576.0, 480.0, false));
     }
 }

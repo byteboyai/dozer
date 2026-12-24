@@ -25,6 +25,7 @@ impl App {
                     // 与其它右键菜单互斥——关掉别的,只留本菜单(同时避免互相顶)。
                     self.files.close_context_menu();
                     self.project_link_menu = None;
+                    self.project_memory_menu = None;
                     let (x, y) = self.files.last_right_click();
                     self.text_input_menu = Some(TextInputMenu {
                         x,

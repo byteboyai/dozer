@@ -21,6 +21,9 @@ impl App {
             Message::ProjectLinkContextMenuClose => {
                 self.project_link_menu = None;
             }
+            Message::ProjectMemoryContextMenuClose => {
+                self.project_memory_menu = None;
+            }
             Message::CategoryContextMenuClose => {
                 self.category_context_menu = None;
             }

@@ -8,6 +8,7 @@
   "date.weekday_tue": "星期二",
   "date.weekday_wed": "星期三",
   "editor.degraded_notice": "文件过大或包含超长行,已以只读窗口方式打开(分段显示),不能保存。",
+  "find.close": "关闭",
   "find.collapse_replace": "收起替换",
   "find.expand_replace": "展开替换",
   "find.next": "下一个",

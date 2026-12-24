@@ -368,70 +368,40 @@ pub(crate) fn project_preview_pane<'a>(
     width: Length,
     outer: Border,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    if !ws.project_panel.memory_open() {
+    if !ws.project_panel.memory_front() {
         return project_file_preview(app, ws, width, outer);
     }
     let locale = app.locale.active_locale();
-    let active = ws.project_panel.memory_tab_active;
-    let tab = |label: String, on: bool, memory: bool| {
-        iced_widget::button(
-            iced_widget::text(label)
-                .size(byteui::theme::font::caption())
-                .wrapping(iced_widget::core::text::Wrapping::None),
-        )
-        .padding([2, 8])
-        .on_press(Message::Project(
-            dozer_panel_project::Message::MemoryTabSelect(memory),
-        ))
-        .style(move |theme: &iced_widget::Theme, status| {
-            use iced_widget::button::Status;
-            let hover = match status {
-                Status::Hovered | Status::Pressed => 1.0,
-                _ => 0.0,
+    let tabs: Vec<byteui::interaction::tab_bar::Tab<'a, u64, Message>> = ws
+        .project_panel
+        .memory_tabs
+        .iter()
+        .map(|tab| {
+            let title = if ws.project_panel.memory_tab_has_unsaved_edit(tab.id) {
+                format!("{} *", tab.title)
+            } else {
+                tab.title.clone()
             };
-            let style = byteui::interaction::panel_tabs::tab_container_style(on, hover)(theme);
-            iced_widget::button::Style {
-                background: style.background,
-                border: style.border,
-                text_color: byteui::interaction::panel_tabs::title_color(on, hover),
-                ..iced_widget::button::Style::default()
+            byteui::interaction::tab_bar::Tab {
+                id: tab.id,
+                title,
+                prefix: None,
+                suffix: None,
+                closable: true,
             }
         })
-    };
-    let memory_label = crate::i18n::host_text("memory_tab.memory", "Memory", locale);
-    let memory_label = match &ws.project_panel.memory_detail {
-        Some(detail) => {
-            let title: String = detail.title.chars().take(24).collect();
-            format!("{memory_label}: {title}")
-        }
-        None => memory_label,
-    };
-    let switcher = iced_widget::container(
-        iced_widget::row![
-            tab(
-                crate::i18n::host_text("memory_tab.files", "Files", locale),
-                !active,
-                false,
-            ),
-            tab(memory_label, active, true),
-            iced_widget::button(iced_widget::text("×"))
-                .padding([0, 6])
-                .on_press(Message::Project(
-                    dozer_panel_project::Message::MemoryDetailClose,
-                ))
-                .style(|_t, _s| iced_widget::button::Style {
-                    text_color: byteui::theme::color::current().dim,
-                    ..iced_widget::button::Style::default()
-                }),
-        ]
-        .spacing(4)
-        .align_y(iced_widget::core::Alignment::Center),
-    )
-    .padding([0, 8])
-    .width(Length::Fill)
-    .height(Length::Fixed(MEMORY_SWITCH_HEIGHT))
-    .align_y(iced_widget::core::Alignment::Center);
-    let body: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = if active {
+        .collect();
+    let active = ws.project_panel.active_memory_tab_id();
+    let tab_strip = byteui::interaction::tab_bar::TabBar::new(tabs, active, |event| {
+        Message::Project(dozer_panel_project::Message::MemoryTabBar(event))
+    })
+    .drag_epoch(app.tab_drag_epoch);
+    let tab_bar = iced_widget::container(tab_strip)
+        .padding([0, 8])
+        .width(Length::Fill)
+        .height(Length::Fixed(MEMORY_TAB_BAR_HEIGHT))
+        .align_y(iced_widget::core::Alignment::Center);
+    let body: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
         iced_widget::container(dozer_panel_project::view::memory_pane(
             app,
             &ws.project_panel,
@@ -444,17 +414,15 @@ pub(crate) fn project_preview_pane<'a>(
                 .background
                 .map(Into::into),
             border: outer,
+            text_color: Some(byteui::theme::color::current().body),
             ..iced_widget::container::Style::default()
         })
-        .into()
-    } else {
-        project_file_preview(app, ws, Length::Fill, outer)
-    };
-    iced_widget::column![switcher, body].width(width).into()
+        .into();
+    iced_widget::column![tab_bar, body].width(width).into()
 }
 
-/// 记忆页签出现时,预览区上方切换条的高度(webview 矩形要让开这么多)。
-pub(crate) const MEMORY_SWITCH_HEIGHT: f32 = 32.0;
+/// 记忆页签栏的高度(webview 矩形要让开这么多)。
+pub(crate) const MEMORY_TAB_BAR_HEIGHT: f32 = 32.0;
 
 fn project_file_preview<'a>(
     app: &'a App,

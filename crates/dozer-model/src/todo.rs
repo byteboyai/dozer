@@ -70,7 +70,7 @@ pub struct TodoInfo {
     pub rank: i64,
     pub created_ms: u64,
     pub completed_at_ms: Option<u64>,
-    /// "MM-DD" 格式,GUI 日历选择器写入。
+    /// "YYYY-MM-DD" 格式,GUI 日历选择器写入。
     pub plan_date: Option<String>,
     pub dispatch_session_id: Option<String>,
     pub dispatch_at_ms: Option<u64>,

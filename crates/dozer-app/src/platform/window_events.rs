@@ -343,7 +343,7 @@ pub(crate) enum Runner {
         files_move_overlay: Option<files_move_overlay::FilesMoveOverlay>,
         /// Project「修复项目」进度弹窗的独立窗口宿主,生命周期由
         /// `sync_project_scaffold_overlay` 按当前工作区
-        /// `project_panel.scaffold_run.is_some()` 单向驱动。`scrim_blocking`
+        /// `project_panel.scaffold_popup_open() && scaffold_run.is_some()` 单向驱动。
         /// 语义:不接失焦/Esc/关窗关闭(见模块文档)。
         project_scaffold_overlay: Option<project_scaffold_overlay::ProjectScaffoldOverlay>,
         /// Project「删除项目」三选一确认的独立窗口宿主,生命周期由
@@ -887,6 +887,8 @@ impl Runner {
             // 右键菜单互斥——关掉当前开着的那个。
             if app.project_link_context_menu_open() {
                 app.update(Message::ProjectLinkContextMenuClose);
+            } else if app.project_memory_context_menu_open() {
+                app.update(Message::ProjectMemoryContextMenuClose);
             } else if app.category_context_menu_open() {
                 app.update(Message::CategoryContextMenuClose);
             } else if app.text_input_menu_open() {
@@ -1548,16 +1550,12 @@ impl Runner {
             {
                 cancels.push(overlay.cancel_message());
             }
-            // `project_scaffold_overlay` 设计上不可取消("scrim_blocking",
-            // 只有全部步骤完成后的"关闭"按钮能关,见设计文档「架构」第 2
-            // 节表格)——它没有、也不应该有一条"取消"消息,这里保留摘窗口
-            // 不发消息的原样行为。已知这本身跟"进行中不许中途打断"这条语义
-            // 目前只做到了"这扇窗口自己不接受 Esc/点击/失焦关闭",还没有
-            // 做到"运行期间阻止其它弹窗抢占"——是否要让它在运行期间拒绝被
-            // `close_other_overlays` 摘掉,是一个需要单独决策的产品问题,
-            // 未在这次改动里处理。
-            if keep != OverlayKind::ProjectScaffold {
-                *project_scaffold_overlay = None;
+            // 修复弹窗可以被别的弹窗抢占:摘窗同时关闭弹窗状态(已开始的
+            // 修复/补总结仍在后台继续,只是收起弹窗)。
+            if keep != OverlayKind::ProjectScaffold && project_scaffold_overlay.take().is_some() {
+                cancels.push(Message::Project(
+                    crate::extensions::project::Message::ScaffoldPopupClose,
+                ));
             }
             if keep != OverlayKind::ProjectDelete
                 && let Some(overlay) = project_delete_overlay.take()
@@ -2379,9 +2377,9 @@ impl Runner {
             else {
                 return;
             };
-            let open = app
-                .active_workspace()
-                .is_some_and(|ws| ws.project_panel.scaffold_run.is_some());
+            let open = app.active_workspace().is_some_and(|ws| {
+                ws.project_panel.scaffold_popup_open && ws.project_panel.scaffold_run.is_some()
+            });
             project_scaffold_overlay::sync_action(open, project_scaffold_overlay.is_some())
         };
         match action {

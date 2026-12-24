@@ -190,6 +190,17 @@ impl App {
                 .width(Length::Fill)
                 .height(Length::Fill)
                 .into()
+        } else if self.project_memory_menu.is_some() {
+            let dismiss = MouseArea::new(
+                container(column![])
+                    .width(Length::Fill)
+                    .height(Length::Fill),
+            )
+            .on_press(Message::ProjectMemoryContextMenuClose);
+            stack![base, dismiss, self.project_memory_context_menu_popup()]
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into()
         } else if self.category_context_menu.is_some() {
             let dismiss = MouseArea::new(
                 container(column![])
