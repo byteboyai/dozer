@@ -20,6 +20,7 @@ use crate::platform::overlay_host::{FocusClosable, OverlayHost, OverlayParts};
 use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, popup_card_size};
 use bytehost_desktop::FocusTracker;
 use byteui::feedback::dialog;
+use byteui::interaction::icons::{self, IconKind};
 use iced_widget::core::Length;
 use iced_widget::{button, column, container, row, text};
 
@@ -154,7 +155,9 @@ impl ConfirmOverlay {
 type Element =
     iced_widget::core::Element<'static, Message, iced_widget::Theme, iced_renderer::Renderer>;
 
-/// 两按钮的用通用骨架;带第三个按钮时按同样的样式自己排。
+/// 两按钮的用通用骨架;带第三个按钮(未保存确认框)时按同样的样式自己排:
+/// 底部只有「不保存」和「保存」,关闭走标题行右上角的 ×(样式同
+/// `byteui::feedback::dialog::confirm` 的 `close_msg`,消息同 `cancel_msg`)。
 fn view(spec: dialog::ConfirmDialog<Message>, extra: Option<crate::app::ExtraButton>) -> Element {
     let Some((extra_label, extra_msg)) = extra else {
         return dialog::confirm(spec);
@@ -166,17 +169,63 @@ fn view(spec: dialog::ConfirmDialog<Message>, extra: Option<crate::app::ExtraBut
             .padding([6, 12])
             .style(dialog::action_button_style(color))
     };
-    container(
-        column![
+    let title_content: Element = match spec.icon {
+        Some(icon) => row![
+            icons::view(icon, byteui::theme::icon_size::row(), colors.cream),
             text(spec.title)
                 .size(byteui::theme::font::subtitle())
                 .color(colors.cream),
+        ]
+        .spacing(6)
+        .align_y(iced_widget::core::Alignment::Center)
+        .into(),
+        None => text(spec.title)
+            .size(byteui::theme::font::subtitle())
+            .color(colors.cream)
+            .into(),
+    };
+    let header: Element = match spec.close_msg.clone() {
+        Some(close_msg) => {
+            let close_btn = button(icons::view(
+                IconKind::X,
+                byteui::theme::icon_size::row(),
+                colors.dim,
+            ))
+            .on_press(close_msg)
+            .padding(4)
+            .style(
+                move |_t: &iced_widget::Theme, s: button::Status| button::Style {
+                    background: match s {
+                        button::Status::Hovered | button::Status::Pressed => Some(
+                            iced_widget::core::Color {
+                                a: 0.15,
+                                ..colors.gold
+                            }
+                            .into(),
+                        ),
+                        _ => None,
+                    },
+                    border: iced_widget::core::Border {
+                        width: 0.0,
+                        ..iced_widget::core::Border::default()
+                    },
+                    ..button::Style::default()
+                },
+            );
+            row![title_content, iced_widget::space::horizontal(), close_btn]
+                .align_y(iced_widget::core::Alignment::Center)
+                .into()
+        }
+        None => title_content,
+    };
+    container(
+        column![
+            header,
             text(spec.description)
                 .size(byteui::theme::font::label())
                 .color(colors.dim),
             dialog::actions(
                 row![
-                    choice(spec.cancel_label, spec.cancel_msg, colors.dim),
                     choice(extra_label, extra_msg, colors.red),
                     choice(spec.confirm_label, spec.confirm_msg, spec.confirm_color),
                 ]

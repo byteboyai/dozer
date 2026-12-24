@@ -234,10 +234,11 @@ impl App {
                 title: host_text("unsaved.title", "Save changes?", &locale),
                 description,
                 cancel_label: host_text("unsaved.cancel", "Cancel", &locale),
-                cancel_msg: cancel,
+                cancel_msg: cancel.clone(),
                 confirm_label: host_text("unsaved.save", "Save", &locale),
                 confirm_msg: save,
-                close_msg: None,
+                // 这个框不显示底部「取消」按钮,关闭/取消统一走右上角 ×。
+                close_msg: Some(cancel),
                 confirm_color: colors.gold,
                 content_spacing: 12.0,
             },
