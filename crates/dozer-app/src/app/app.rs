@@ -4623,6 +4623,29 @@ impl App {
                 bounds.1 += h;
                 bounds.3 = (bounds.3 - h).max(0.0);
             }
+            // 对话面板的总结区现在由 iced 原生画在标题栏下方、webview 上方:
+            // 原生子视图不听 iced 绘制顺序,必须按同一份高度估算把 webview 下推。
+            if kind == PanelKind::Conversations {
+                let h = dozer_panel_conversations::summary_view::summary_area_height(
+                    &ws.conversations,
+                    dozer_panel_conversations::adapter::ConversationsCapabilities::all(),
+                    locale,
+                    bounds.2,
+                    bounds.3,
+                );
+                let summary_shift = if h > 0.0 {
+                    h + crate::theme::region::review_content_pane().gap
+                } else {
+                    0.0
+                };
+                let old_y = bounds.1;
+                let body_top = crate::host_adapters::conversations_panel::review_body_top_offset();
+                let new_y = old_y - byteui::theme::geometry::preview_chrome_top_px()
+                    + body_top
+                    + summary_shift;
+                bounds.1 = new_y;
+                bounds.3 = (bounds.3 + old_y - new_y).max(0.0);
+            }
             out.extend(specs.into_iter().map(|mut s| {
                 s.id += id_offset;
                 // 搜索弹窗/tab 溢出下拉/面板内浮层开着时,原生浮层盖住了

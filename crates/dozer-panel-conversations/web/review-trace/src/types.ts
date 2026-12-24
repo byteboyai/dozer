@@ -37,9 +37,6 @@ export type TraceEntry =
   | { ToolResult: ToolResult };
 
 export interface TraceData {
-  summary_title?: string;
-  summary_time?: string;
-  summary_text?: string;
   agent_label?: AgentLabel;
   entries: TraceEntry[];
 }

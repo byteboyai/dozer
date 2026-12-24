@@ -28,6 +28,8 @@ pub mod state;
 #[cfg(feature = "ui")]
 pub mod summary;
 #[cfg(feature = "ui")]
+pub mod summary_view;
+#[cfg(feature = "ui")]
 pub mod update;
 #[cfg(feature = "ui")]
 pub mod view;

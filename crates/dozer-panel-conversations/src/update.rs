@@ -54,6 +54,8 @@ pub enum Message {
     AgentFilterClose,
     Hover(ConvHover, bool),
     TextInputMenuOpen(TextInputTarget),
+    /// 原生总结区里 Markdown 链接的点击(不打开外部链接,仅消费消息)。
+    SummaryLinkIgnored,
 }
 
 pub fn update(
@@ -92,6 +94,7 @@ pub fn update(
                 {
                     *ws_state.review_snapshot.lock().expect("review snapshot 锁") = Some(json);
                 }
+                ws_state.sync_summary_markdown();
             }
             Err(e) => {
                 // 首次加载失败:置空列表(不停在 None,界面不会一直"加载中");已有列表则保留。
@@ -153,6 +156,7 @@ pub fn update(
                 summary_time: Some((ctx.relative_time)(row.last_ts, ctx.now_ms, ctx.locale)),
                 loaded_nonce: None,
             });
+            ws_state.sync_summary_markdown();
             spawn_detail(ws_state, ctx, cid, -1, false, emit);
         }
         Message::DetailLoadMore(cid, after) => {
@@ -218,7 +222,7 @@ pub fn update(
         Message::SummaryGenerateFinished(_, cid, result) => {
             ws_state.finish_summary_generation(cid, result)
         }
-        Message::Hover(..) | Message::TextInputMenuOpen(..) => {}
+        Message::Hover(..) | Message::TextInputMenuOpen(..) | Message::SummaryLinkIgnored => {}
     }
 }
 

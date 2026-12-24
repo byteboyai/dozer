@@ -23,6 +23,8 @@ pub struct WorkspaceState {
     pub(crate) agent_picker_open: bool,
     pub(crate) summary_generating: HashSet<String>,
     pub(crate) summary_errors: HashMap<String, dozer_model::LocalizedText>,
+    /// 当前会话总结解析后的原生 Markdown 块(总结区由 iced 原生渲染)。
+    pub(crate) summary_markdown: Vec<iced_widget::markdown::Item>,
     /// 待发提示;`App::drain_outboxes` 排空成 Toast。
     pub(crate) outbox: dozer_panel_host::NoticeOutbox,
 }
@@ -38,6 +40,20 @@ impl WorkspaceState {
 
     pub fn summary_error(&self, conversation_id: &str) -> Option<&dozer_model::LocalizedText> {
         self.summary_errors.get(conversation_id)
+    }
+
+    /// 重新解析当前详情的总结 Markdown(总结文本变化后调用)。
+    pub(crate) fn sync_summary_markdown(&mut self) {
+        let text = self
+            .review
+            .as_ref()
+            .and_then(|rv| rv.summary_text.as_deref())
+            .unwrap_or("");
+        self.summary_markdown = if text.trim().is_empty() {
+            Vec::new()
+        } else {
+            iced_widget::markdown::parse(text).collect()
+        };
     }
 
     pub fn start_summary_generation(&mut self, conversation_id: String) -> bool {

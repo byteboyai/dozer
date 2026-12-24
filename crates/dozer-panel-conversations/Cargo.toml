@@ -29,7 +29,7 @@ dozer-capability = { path = "../dozer-capability", features = ["schema"], option
 byteui = { workspace = true, optional = true }
 bytehost-core = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
-iced_widget = { version = "0.14", features = ["canvas", "svg"], optional = true }
+iced_widget = { version = "0.14", features = ["canvas", "svg", "markdown"], optional = true }
 iced_renderer = { version = "0.14", optional = true }
 tracing = { version = "0.1", optional = true }
 serde.workspace = true
@@ -39,4 +39,4 @@ schemars = { version = "1", optional = true }
 [dev-dependencies]
 sha2 = "0.10"
 
-iced_widget = { version = "0.14", features = ["wgpu", "canvas", "svg"] }
+iced_widget = { version = "0.14", features = ["wgpu", "canvas", "svg", "markdown"] }

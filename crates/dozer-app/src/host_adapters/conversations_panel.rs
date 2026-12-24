@@ -1,5 +1,5 @@
 //! Dozer presentation and native menu adapter for the neutral conversations panel.
-use crate::app::{App, HoverId, Message as AppMessage, PanelKind};
+use crate::app::{App, HoverId, Message as AppMessage, PanelKind, Side};
 use crate::workspace::{agent_dot_color, agent_icon, relative_time_text};
 use byteui::interaction::icons::{self, IconKind};
 use dozer_model::AgentKind;
@@ -73,6 +73,22 @@ impl PanelDisplay<AppMessage> for App {
     fn cursor_position(&self) -> (f32, f32) {
         self.last_cursor
     }
+    fn conversation_content_size(&self) -> Option<(f32, f32)> {
+        let side = if self.left_view == PanelKind::Conversations {
+            Side::Left
+        } else if self.right_view == PanelKind::Conversations {
+            Side::Right
+        } else {
+            return None;
+        };
+        let (_, _, w, h) = crate::webview_geometry::content_pane_bounds_for(
+            side,
+            self.window_size.0,
+            self.window_size.1,
+            &self.shell_state(),
+        );
+        (w > 0.0 && h > 0.0).then_some((w, h))
+    }
     fn menu_item<'a>(
         &self,
         leading: Option<Element<'a, AppMessage, iced_widget::Theme, iced_renderer::Renderer>>,
@@ -89,6 +105,24 @@ impl PanelDisplay<AppMessage> for App {
         crate::chrome::menu::shell_frosted(items, Length::Fill)
     }
 }
+/// 对话审阅面板里，面板顶边到内容 body（标题栏 + 间距之后）的逻辑偏移。
+/// 与 `view::review_pane` 的 `container(content.padding(region.padding))`、
+/// 头部 `padding(region.header_padding)`、`PanelHeading`（行高 + 4 + 1px 分隔线）
+/// 和 `column.spacing(region.gap)` 逐项对应；`content_pane_bounds_for` 原先用的
+/// `preview_chrome_top_px` 没算头部容器的上下 padding，这里按实际布局校正，
+/// 原生总结区才能从标题栏下方开始、不被 webview 盖住。
+pub(crate) fn review_body_top_offset() -> f32 {
+    let outer = crate::theme::region::review_content_pane();
+    let header_pad = crate::theme::region::project_pane().padding;
+    outer.padding.top
+        + header_pad.top
+        + byteui::theme::geometry::tab_button_size()
+        + 4.0
+        + 1.0
+        + header_pad.bottom
+        + outer.gap
+}
+
 pub(crate) fn hover_id(hover: ConvHover) -> HoverId {
     match hover {
         ConvHover::SearchSubmit => HoverId::search_submit(PanelKind::Conversations),

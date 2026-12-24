@@ -1,7 +1,6 @@
 import { Component, render, type ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { TraceData } from './types.ts';
-import { SummaryHeader } from './components/SummaryHeader.tsx';
 import { Entry } from './components/Entry.tsx';
 import { setLocale, t } from './i18n.ts';
 import './styles.css';
@@ -74,7 +73,6 @@ function App() {
 
   return (
     <RenderErrorBoundary>
-      <SummaryHeader data={data} />
       {data.entries.map((entry, i) => (
         <Entry entry={entry} agentLabel={data.agent_label} key={i} />
       ))}

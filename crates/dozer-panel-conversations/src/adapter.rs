@@ -88,4 +88,9 @@ pub trait PanelDisplay<M> {
     fn cursor_position(&self) -> (f32, f32) {
         (0.0, 0.0)
     }
+    /// 审阅内容区的可用像素尺寸(宽, 高)。原生总结区高度与 webview 让位都用它,
+    /// 保证两边算出的偏移一致;测试默认给一个常见尺寸。
+    fn conversation_content_size(&self) -> Option<(f32, f32)> {
+        Some((800.0, 600.0))
+    }
 }
