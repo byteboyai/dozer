@@ -252,6 +252,8 @@ NON_UI_STRINGS = {
     ("crates/dozer-panel-project/src/update.rs", "提交总结批次失败"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "批次不存在,停止轮询"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-project/src/update.rs", "查询总结批次失败,停止轮询"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
+    ("crates/dozer-panel-project/src/update.rs", "后台批次不存在,停止轮询"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
+    ("crates/dozer-panel-project/src/update.rs", "查询后台总结批次失败,停止轮询"): "库内诊断日志(`crate::log::*` → tracing);不面向用户(日志保持原文)",
     ("crates/dozer-panel-todo/src/update.rs", "新分类"): "新建分类的默认名,是**用户数据的初始值**(落库后立即进入改名态);按计划「保留用户分类名」,不本地化",
     ("crates/dozer-panel-todo/src/update.rs", "任务/分类读取失败(dozerd 不可用): {message}"): "只进 `WorkspaceState.diagnostics`,由宿主 `drain_outboxes` 写 debug 日志;不面向用户(原先是 `log_debug!` 参数,抽库后库不依赖 `dozer-core`,改走诊断通道)",
     ("crates/dozer-app/src/capability_gui.rs", "预览命令参数无法解析: {error}"): "能力请求的协议诊断(失败 message / NotFound detail),回传给外部 MCP 调用方,非 GUI 文案",
