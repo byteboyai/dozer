@@ -766,15 +766,58 @@ fn active_batch_in_preview_blocks_start_and_cancel_targets_it() {
         &services,
         &rt,
     );
-    run(&mut ws, Message::ScaffoldStart, 1, &services, &rt);
-    assert!(!ws.scaffold_run.as_ref().unwrap().started);
-    assert!(fake.calls().iter().all(|c| !c.starts_with("submit_")));
     let rx = run(&mut ws, Message::SummaryBackfillCancel, 1, &services, &rt);
     let reply = recv_n(&rx, 1).remove(0);
     run(&mut ws, reply, 1, &services, &rt);
     assert!(
         fake.calls().iter().any(|c| c == "cancel_summary_batch(7)"),
         "{:?}",
+        fake.calls()
+    );
+}
+
+#[test]
+fn active_batch_allows_start_but_skips_summarizing() {
+    use dozer_model::SummaryBatchPreview;
+    let rt = runtime();
+    let active = batch(5, 3, 1, 1, 0, 0);
+    let fake = FakeProject::default().with_preview(Ok(SummaryBatchPreview {
+        total: 5,
+        to_generate: 2,
+        skipped: 3,
+        active_batch: Some(active),
+    }));
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    let mut run_state = ScaffoldRunState::pending(true);
+    run_state.preview = ScaffoldPreviewState::Loaded(SummaryBatchPreview {
+        total: 5,
+        to_generate: 2,
+        skipped: 3,
+        active_batch: Some(batch(5, 3, 1, 1, 0, 0)),
+    });
+    ws.scaffold_run = Some(run_state);
+    ws.scaffold_popup_open = true;
+
+    let rx = run(&mut ws, Message::ScaffoldStart, 1, &services, &rt);
+    assert!(ws.scaffold_run.as_ref().unwrap().started);
+    assert!(ws.scaffold_run.as_ref().unwrap().skip_summary);
+    let mut skipped = false;
+    while !skipped {
+        let msg = rx.recv_timeout(TIMEOUT).expect("修复流程应在超时内结束");
+        if matches!(msg, Message::SummaryBackfillSkipped(1)) {
+            skipped = true;
+        }
+        run(&mut ws, msg, 1, &services, &rt);
+    }
+    assert_eq!(
+        ws.scaffold_run.as_ref().unwrap().backfill,
+        BackfillStepState::Skipped
+    );
+    assert!(ws.scaffold_run.as_ref().unwrap().all_done());
+    assert!(
+        fake.calls().iter().all(|c| !c.starts_with("submit_")),
+        "有进行中批次时不应重复提交: {:?}",
         fake.calls()
     );
 }
@@ -1486,6 +1529,7 @@ fn run_repair(project: FakeProject) -> Vec<Message> {
         dir.path().to_path_buf(),
         1,
         Some(project.into_services().transcript),
+        false,
         rt.handle(),
         emit,
     );
@@ -1792,7 +1836,7 @@ fn scaffold_and_repair_without_transcript_service_skip_backfill_and_still_finish
 
     let step_count = scaffold::scaffold_steps().len();
     let (tx, rx) = mpsc::channel::<Message>();
-    spawn_repair_run(test_repo_path(), 1, None, rt.handle(), move |m| {
+    spawn_repair_run(test_repo_path(), 1, None, false, rt.handle(), move |m| {
         let _ = tx.send(m);
     });
     let seen: Vec<Message> = std::iter::from_fn(|| rx.recv_timeout(TIMEOUT).ok()).collect();

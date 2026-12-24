@@ -469,6 +469,15 @@ fn background_repair_row<'a>(
             ),
         ),
         BackfillStepState::Failed(error) => ("!", colors.red, crate::i18n::t_from(error, locale)),
+        BackfillStepState::Skipped => (
+            "—",
+            colors.dim,
+            t(
+                "scaffold.backfill_skipped",
+                "Skipped (a summary batch is already running)",
+                locale,
+            ),
+        ),
         BackfillStepState::Done(p) if p.cancelled > 0 && p.failed == 0 => (
             "!",
             colors.gold,
@@ -520,7 +529,9 @@ fn background_repair_row<'a>(
     .align_y(iced_widget::core::Alignment::Center);
     let running = !matches!(
         backfill,
-        BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+        BackfillStepState::Done(_)
+            | BackfillStepState::Skipped
+            | BackfillStepState::Failed(_)
     );
     if running && batch_id.is_some() {
         row_content = row_content.push(scaffold_action_maybe(
@@ -683,6 +694,15 @@ fn scaffold_backfill_row<'a>(
             byteui::theme::color::current().red,
             crate::i18n::t_from(error, locale),
         ),
+        BackfillStepState::Skipped => (
+            "—".to_string(),
+            byteui::theme::color::current().dim,
+            t(
+                "scaffold.backfill_skipped",
+                "Skipped (a summary batch is already running)",
+                locale,
+            ),
+        ),
         BackfillStepState::Done(p) if p.total == 0 => (
             "✓".to_string(),
             byteui::theme::color::current().green,
@@ -779,7 +799,7 @@ fn scaffold_preview_note<'a>(
                 col = col.push(
                     text(t_args(
                         "scaffold.preview.active",
-                        "A summary batch is already running ({completed}/{total}). Cancel it before starting.",
+                        "A summary batch is already running ({completed}/{total}). Starting repair will skip summarizing.",
                         locale,
                         &[
                             ("completed", &completed.to_string()),
@@ -869,16 +889,15 @@ pub fn project_scaffold_card<'a>(
         ScaffoldPreviewState::Loaded(preview) => preview.active_batch.is_some(),
         _ => false,
     };
-    let can_start = !run.started
-        && matches!(
-            &run.preview,
-            ScaffoldPreviewState::Loaded(preview) if preview.active_batch.is_none()
-        );
+    let can_start =
+        !run.started && matches!(&run.preview, ScaffoldPreviewState::Loaded(_));
     let can_cancel = !run.cancel_pending
         && (run.batch_id.is_some() || active_batch)
         && !matches!(
             run.backfill,
-            BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+            BackfillStepState::Done(_)
+                | BackfillStepState::Skipped
+                | BackfillStepState::Failed(_)
         );
     let close_btn = scaffold_action_maybe(
         t("scaffold.close", "Close", locale),

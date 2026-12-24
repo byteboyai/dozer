@@ -20,6 +20,7 @@ impl App {
             | project::Message::SummaryBatchStarted(project_id, ..)
             | project::Message::SummaryBackfillProgress(project_id, ..)
             | project::Message::SummaryBackfillFailed(project_id, ..)
+            | project::Message::SummaryBackfillSkipped(project_id)
             | project::Message::SummaryBackfillCancelDone(project_id, ..)
             | project::Message::BackgroundBatchFound(project_id, ..)
             | project::Message::BackgroundBatchProgress(project_id, ..)

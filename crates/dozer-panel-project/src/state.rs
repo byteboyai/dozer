@@ -47,6 +47,8 @@ pub enum BackfillStepState {
     Pending,
     Running(BackfillProgress),
     Done(BackfillProgress),
+    /// 已有补总结批次在后台运行时开始修复:其他步骤照常执行,本次不再新建批次。
+    Skipped,
     Failed(LocalizedText),
 }
 
@@ -69,6 +71,8 @@ pub struct ScaffoldRunState {
     pub backfill: BackfillStepState,
     /// 用户点过"开始修复"。
     pub started: bool,
+    /// 开始修复时跳过补总结(已有进行中的补总结批次)。
+    pub skip_summary: bool,
     /// 提交前显示的补总结预览。
     pub preview: ScaffoldPreviewState,
     /// 当前跟踪/提交的补总结批次 id。
@@ -92,6 +96,7 @@ impl ScaffoldRunState {
             steps,
             backfill: BackfillStepState::Pending,
             started: false,
+            skip_summary: false,
             preview: ScaffoldPreviewState::Loading,
             batch_id: None,
             cancel_pending: false,
@@ -104,7 +109,9 @@ impl ScaffoldRunState {
             .all(|(_, s)| matches!(s, ScaffoldStepState::Done(_)))
             && matches!(
                 self.backfill,
-                BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+                BackfillStepState::Done(_)
+                    | BackfillStepState::Skipped
+                    | BackfillStepState::Failed(_)
             )
     }
 
@@ -115,7 +122,9 @@ impl ScaffoldRunState {
                 || self.batch_id.is_some()
                     && !matches!(
                         self.backfill,
-                        BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+                        BackfillStepState::Done(_)
+                            | BackfillStepState::Skipped
+                            | BackfillStepState::Failed(_)
                     ))
     }
 }
@@ -922,6 +931,8 @@ pub enum Message {
     #[allow(clippy::type_complexity)]
     SummaryBackfillProgress(i64, u32, u32, u32, u32, u32, u32),
     SummaryBackfillFailed(i64, LocalizedText),
+    /// 已有进行中的补总结批次:本次修复跳过补总结。
+    SummaryBackfillSkipped(i64),
     /// 取消批次里未完成的任务。
     SummaryBackfillCancel,
     SummaryBackfillCancelDone(i64, Result<(), String>),

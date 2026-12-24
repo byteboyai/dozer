@@ -298,20 +298,24 @@ pub fn update(
             if run.started {
                 return;
             }
-            let can_start = matches!(
-                &run.preview,
-                ScaffoldPreviewState::Loaded(preview) if preview.active_batch.is_none()
-            );
-            if !can_start {
+            let Some(preview) = (match &run.preview {
+                ScaffoldPreviewState::Loaded(preview) => Some(preview),
+                _ => None,
+            }) else {
                 return;
-            }
+            };
+            // 已有进行中的补总结批次时,其他修复步骤照常执行,只跳过补总结
+            // (避免重复提交批次;进行中的批次继续由后台进度条跟踪/取消)。
+            let skip_summary = preview.active_batch.is_some();
             if let Some(run) = ws_state.scaffold_run.as_mut() {
                 run.started = true;
+                run.skip_summary = skip_summary;
             }
             spawn_repair_run(
                 repo_path.to_path_buf(),
                 project_id,
                 Some(services.transcript.clone()),
+                skip_summary,
                 handle,
                 emit,
             );
@@ -364,7 +368,9 @@ pub fn update(
                 run.batch_id = Some(batch_id);
                 if !matches!(
                     run.backfill,
-                    BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+                    BackfillStepState::Done(_)
+                        | BackfillStepState::Skipped
+                        | BackfillStepState::Failed(_)
                 ) {
                     run.backfill = BackfillStepState::Running(BackfillProgress {
                         total,
@@ -376,6 +382,12 @@ pub fn update(
         Message::SummaryBackfillFailed(_, error) => {
             if let Some(run) = &mut ws_state.scaffold_run {
                 run.backfill = BackfillStepState::Failed(error);
+                run.cancel_pending = false;
+            }
+        }
+        Message::SummaryBackfillSkipped(_) => {
+            if let Some(run) = &mut ws_state.scaffold_run {
+                run.backfill = BackfillStepState::Skipped;
                 run.cancel_pending = false;
             }
         }
@@ -554,7 +566,9 @@ pub fn update(
             if ws_state.background_batch.as_ref().is_some_and(|bg| {
                 matches!(
                     bg.backfill,
-                    BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+                    BackfillStepState::Done(_)
+                        | BackfillStepState::Skipped
+                        | BackfillStepState::Failed(_)
                 )
             }) {
                 ws_state.background_batch = None;
@@ -1616,6 +1630,7 @@ pub fn spawn_repair_run(
     repo_path: std::path::PathBuf,
     project_id: i64,
     transcript: Option<Arc<dyn TranscriptService>>,
+    skip_summary: bool,
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + 'static,
 ) {
@@ -1655,6 +1670,11 @@ pub fn spawn_repair_run(
             project_id,
             backfill_result,
         ));
+
+        if skip_summary {
+            emit(Message::SummaryBackfillSkipped(project_id));
+            return;
+        }
 
         // 总结步骤改用 V2 批次协议:提交批次 → 轮询批次状态,展示成功/失败/
         // 跳过计数,不再用旧 0/0 进度掩盖失败(spec 2026-09-26 A7)。
