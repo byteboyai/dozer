@@ -224,6 +224,62 @@ test('full file view renders numbered text and explains binary/oversized', () =>
   assert.match(big, /12345/);
 });
 
+test('long lines wrap line text in scrollable inner spans with a per-file scrollbar', () => {
+  const long = 'x'.repeat(400);
+  const d = detail({
+    files: [
+      {
+        path: 'a.txt',
+        old_path: null,
+        status: 'modified',
+        additions: 1,
+        deletions: 1,
+        expandable: false,
+        expand_error: null,
+        body: {
+          kind: 'hunks',
+          hunks: [
+            {
+              header: '@@ -1 +1 @@',
+              lines: [
+                { kind: 'removed', old_no: 1, new_no: null, text: long, truncated: false },
+                { kind: 'added', old_no: null, new_no: 1, text: long, truncated: false },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  for (const mode of ['split', 'inline'] as const) {
+    const html = render(
+      <CommitDetailView
+        detail={d}
+        mode={mode}
+        selectedFile={null}
+        revision={1}
+        nowSeconds={NOW}
+        onOpenFile={() => {}}
+      />,
+    );
+    assert.match(html, /class="line-text"/);
+    assert.match(html, /class="line-text-inner"/);
+    assert.match(html, /class="hunk-header-inner"/);
+    assert.match(html, /class="hscroll-bar"/);
+    assert.match(html, /class="hscroll-inner"/);
+  }
+  const fileHtml = render(
+    <FileView
+      view={{ kind: 'text', path: 'a.txt', text: `${long}\n`, truncated: false, shown_lines: 1, total_lines: 1 }}
+      path="a.txt"
+      shortId="0123456"
+      onBack={() => {}}
+    />,
+  );
+  assert.match(fileHtml, /class="line-text-inner"/);
+  assert.match(fileHtml, /class="hscroll-bar"/);
+});
+
 test('empty/loading/error placeholder states', () => {
   assert.match(
     render(<App payload={payload({ view: { kind: 'empty' } })} />),

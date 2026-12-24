@@ -185,7 +185,8 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 .file-cards { display: flex; flex-direction: column; gap: 12px; }
 .file-card {
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-  overflow: hidden; box-shadow: var(--shadow);
+  /* 用 clip 而不是 hidden:不要成为滚动容器,否则 sticky 横向滚动条不跟着视口走。 */
+  overflow: clip; box-shadow: var(--shadow);
   transition: border-color .15s, box-shadow .15s;
   content-visibility: auto;
   contain-intrinsic-size: auto 180px;
@@ -217,13 +218,18 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 .deletions { color: var(--red); }
 
 /* diff */
-.diff-body { background: var(--code-bg); overflow-x: auto; }
+.diff-body { background: var(--code-bg); position: relative; }
 .hunk + .hunk { border-top: 1px solid var(--border); }
 .hunk-header {
   padding: 4px 12px; font-size: 12px; color: var(--cyan);
   background: var(--hunk-bg); border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre; user-select: text; cursor: text;
+  overflow: hidden;
+}
+.hunk-header-inner, .line-text-inner {
+  display: inline-block; white-space: pre;
+  transform: translateX(calc(var(--hl-x, 0px) * -1));
 }
 .diff-lines { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; }
 .diff-line.inline, .split-row, .split-no-newline, .file-line {
@@ -239,6 +245,7 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 .line-text {
   padding: 0 10px 0 4px; white-space: pre; color: var(--body);
   user-select: text; cursor: text;
+  overflow: hidden; min-width: 0;
 }
 .is-added .line-text, .is-added .sign { color: var(--green); }
 .is-removed .line-text, .is-removed .sign { color: var(--red); }
@@ -255,7 +262,6 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 }
 .split-half.right { border-right: none; }
 .split-half.is-empty { background: color-mix(in srgb, var(--panel) 45%, transparent); }
-.split-half .line-text { overflow: hidden; }
 .split-no-newline {
   grid-template-columns: 1fr; padding: 0 10px; color: var(--dim); font-style: italic;
   background: color-mix(in srgb, var(--panel) 45%, transparent);
@@ -278,10 +284,20 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 .fileview { display: flex; flex-direction: column; gap: 10px; }
 .fileview-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .fileview-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--cream); user-select: text; cursor: text; overflow-wrap: anywhere; }
-.fileview-body { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--code-bg); }
-.file-lines { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; overflow-x: auto; }
+.fileview-body { border: 1px solid var(--border); border-radius: 10px; overflow: clip; background: var(--code-bg); }
+.file-lines { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; }
 .file-line { grid-template-columns: 52px 1fr; }
 .file-line .line-text { padding: 0 10px 0 6px; }
+
+/* 每个文件一份的横向滚动条:只在有超长行时出现(sticky 在视口底部);
+   滚动量经 --hl-x 只平移行文本,行号和 +/- 标记不动。 */
+.hscroll-bar {
+  position: sticky; bottom: 0; z-index: 3;
+  display: none; overflow-x: auto; overflow-y: hidden;
+  background: transparent;
+}
+.hscroll-bar.is-active { display: block; }
+.hscroll-inner { height: 1px; }
 
 /* 全应用统一滚动条:细暗色轨道 + 强调色滑块。不要加标准属性 `scrollbar-width`/`scrollbar-color`,
    加了 WebKit 会忽略下面的 `::-webkit-scrollbar`。 */

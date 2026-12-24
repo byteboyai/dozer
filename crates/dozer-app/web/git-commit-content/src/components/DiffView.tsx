@@ -1,6 +1,36 @@
 import type { DiffBody, DiffLine, DiffMode } from '../types.ts';
 import { t } from '../i18n.ts';
 import { pairHunkLines } from '../diff.ts';
+import { useHScroll } from '../hscroll.ts';
+
+/** 单栏:两列行号(48+48) + 标记(20) + line-text 左右内边距(14)。 */
+const INLINE_FIXED = 48 + 48 + 20 + 14;
+/** 并排:每栏行号(46) + 标记(18) + line-text 左右内边距(14)。 */
+const SPLIT_FIXED = 46 + 18 + 14;
+const HUNK_HEADER_PADDING = 24;
+
+/** 当前模式下最长一行需要横向滚动的像素数;行文本用真实的 `.line-text-inner` 宽度量。 */
+function diffOverflow(root: HTMLElement, mode: DiffMode): number {
+  const width = root.clientWidth;
+  let maxLine = 0;
+  root.querySelectorAll<HTMLElement>('.line-text-inner').forEach((el) => {
+    maxLine = Math.max(maxLine, el.scrollWidth, el.offsetWidth);
+  });
+  let maxHeader = 0;
+  root.querySelectorAll<HTMLElement>('.hunk-header-inner').forEach((el) => {
+    maxHeader = Math.max(maxHeader, el.scrollWidth, el.offsetWidth);
+  });
+  let overflow = 0;
+  if (maxLine > 0) {
+    const needed = maxLine + (mode === 'inline' ? INLINE_FIXED : SPLIT_FIXED);
+    const viewport = mode === 'inline' ? width : Math.floor(width / 2);
+    overflow = Math.max(overflow, needed - viewport);
+  }
+  if (maxHeader > 0) {
+    overflow = Math.max(overflow, maxHeader + HUNK_HEADER_PADDING - width);
+  }
+  return overflow;
+}
 
 function signOf(line: DiffLine): string {
   if (line.kind === 'added') return '+';
@@ -16,8 +46,10 @@ function InlineLine({ line }: { line: DiffLine }) {
       <span class="lineno new">{line.new_no ?? ''}</span>
       <span class="sign">{signOf(line)}</span>
       <span class="line-text">
-        {line.text}
-        {line.truncated ? <span class="truncated-mark">…</span> : null}
+        <span class="line-text-inner">
+          {line.text}
+          {line.truncated ? <span class="truncated-mark">…</span> : null}
+        </span>
       </span>
     </div>
   );
@@ -40,8 +72,10 @@ function SplitHalf({
       <span class="lineno">{number ?? ''}</span>
       <span class="sign">{signOf(line)}</span>
       <span class="line-text">
-        {line.text}
-        {line.truncated ? <span class="truncated-mark">…</span> : null}
+        <span class="line-text-inner">
+          {line.text}
+          {line.truncated ? <span class="truncated-mark">…</span> : null}
+        </span>
       </span>
     </div>
   );
@@ -62,6 +96,7 @@ export function DiffView({
   expandError: string | null;
   onExpand: () => void;
 }) {
+  const hs = useHScroll((root) => diffOverflow(root, mode), [body, mode]);
   if (body.kind === 'binary') {
     return <div class="diff-note">{t('file.binary', 'Binary file — diff not shown')}</div>;
   }
@@ -119,10 +154,12 @@ export function DiffView({
     return <div class="diff-note">{t('file.no_content', 'No content changes')}</div>;
   }
   return (
-    <div class={`diff-body is-${mode}`}>
+    <div class={`diff-body is-${mode}`} ref={hs.rootRef} onWheel={hs.onWheel}>
       {body.hunks.map((hunk, hunkIndex) => (
         <div class="hunk" key={hunkIndex}>
-          <div class="hunk-header">{hunk.header}</div>
+          <div class="hunk-header">
+            <span class="hunk-header-inner">{hunk.header}</span>
+          </div>
           {mode === 'inline' ? (
             <div class="diff-lines inline">
               {hunk.lines.map((line, lineIndex) => (
@@ -147,6 +184,9 @@ export function DiffView({
           )}
         </div>
       ))}
+      <div class="hscroll-bar" ref={hs.barRef} onScroll={hs.onScroll} aria-hidden="true">
+        <div class="hscroll-inner" ref={hs.innerRef} />
+      </div>
     </div>
   );
 }

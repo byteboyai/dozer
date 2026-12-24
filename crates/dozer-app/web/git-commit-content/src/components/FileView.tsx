@@ -1,6 +1,19 @@
 import type { FileView as FileViewData } from '../types.ts';
 import { t } from '../i18n.ts';
 import { splitFileLines } from '../diff.ts';
+import { useHScroll } from '../hscroll.ts';
+
+/** 行号列 52 + line-text 左右内边距 14。 */
+const FILE_LINE_FIXED = 52 + 14;
+
+function fileOverflow(root: HTMLElement): number {
+  let maxLine = 0;
+  root.querySelectorAll<HTMLElement>('.line-text-inner').forEach((el) => {
+    maxLine = Math.max(maxLine, el.scrollWidth, el.offsetWidth);
+  });
+  if (maxLine === 0) return 0;
+  return maxLine + FILE_LINE_FIXED - root.clientWidth;
+}
 
 export function FileView({
   view,
@@ -14,6 +27,7 @@ export function FileView({
   onBack: () => void;
 }) {
   const current = view && view.path === path ? view : null;
+  const hs = useHScroll(fileOverflow, [current, path]);
   return (
     <div class="fileview">
       <header class="fileview-head">
@@ -58,7 +72,7 @@ export function FileView({
         <div class="diff-note diff-error">{current.message}</div>
       ) : null}
       {current?.kind === 'text' ? (
-        <div class="fileview-body">
+        <div class="fileview-body" ref={hs.rootRef} onWheel={hs.onWheel}>
           {current.truncated ? (
             <div class="diff-note banner">
               {t('fileview.truncated', 'Showing the first {shown} of {total} lines', {
@@ -74,9 +88,14 @@ export function FileView({
               {splitFileLines(current.text).map((line, index) => (
                 <div class="file-line" key={index}>
                   <span class="lineno">{index + 1}</span>
-                  <span class="line-text">{line}</span>
+                  <span class="line-text">
+                    <span class="line-text-inner">{line}</span>
+                  </span>
                 </div>
               ))}
+              <div class="hscroll-bar" ref={hs.barRef} onScroll={hs.onScroll} aria-hidden="true">
+                <div class="hscroll-inner" ref={hs.innerRef} />
+              </div>
             </div>
           )}
         </div>
