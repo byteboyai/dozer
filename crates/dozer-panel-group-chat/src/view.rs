@@ -46,9 +46,13 @@ pub fn list_pane<'a>(
                 .color(byteui::theme::color::current().dim),
         );
     } else {
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
         let mut cards = column![].spacing(style.gap);
         for group in state.groups() {
-            cards = cards.push(group_row(group, state, project_id, locale));
+            cards = cards.push(group_row(group, state, project_id, host, now_ms));
         }
         content = content.push(cards);
     }
@@ -63,41 +67,107 @@ pub fn list_pane<'a>(
         .into()
 }
 
+fn lh<'a>(
+    factor: f32,
+    t: iced_widget::text::Text<'a, iced_widget::Theme, iced_renderer::Renderer>,
+) -> iced_widget::text::Text<'a, iced_widget::Theme, iced_renderer::Renderer> {
+    t.line_height(iced_widget::core::text::LineHeight::Relative(factor))
+}
+
 fn group_row<'a>(
     group: &'a dozer_model::GroupInfo,
     state: &'a WorkspaceState,
     project_id: i64,
-    locale: &'a str,
+    host: &'a impl PanelDisplay<Message>,
+    now_ms: u64,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let locale = host.locale();
     let c = byteui::theme::color::current();
     let current = state.selected() == Some(group.id);
-    let member_count = group.members.len();
-    let sub = if member_count == 0 {
-        i18n::t("members.none", "No members yet", locale)
-    } else {
-        i18n::t_args(
-            "members.count",
-            "{n} members",
-            locale,
-            &[("n", &member_count.to_string())],
-        )
-    };
-    let sub_color = if current { c.green } else { c.dim };
-    let title_color = if current { c.green } else { c.cream };
+    let line_height = host.line_height();
+
+    // 第一行:每个成员一组 [agent 图标] @群内名称,放不下自动换行。
+    let members: Vec<(dozer_model::AgentKind, String)> = group
+        .members
+        .iter()
+        .map(|m| (m.agent, format!("@{}", m.handle)))
+        .collect();
+    let members_line: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        if members.is_empty() {
+            text(i18n::t("members.none", "No members yet", locale))
+                .size(byteui::theme::font::caption_sm())
+                .color(c.dim)
+                .into()
+        } else {
+            iced_widget::responsive(move |size| {
+                let avail = size.width.max(1.0);
+                let icon = byteui::theme::icon_size::row();
+                let font = byteui::theme::font::caption_sm() as f32;
+                let mut rows = column![].spacing(4).width(Length::Fill);
+                let mut line = iced_widget::row![]
+                    .spacing(8)
+                    .align_y(iced_widget::core::Alignment::Center);
+                let mut used = 0.0;
+                for (agent, label) in &members {
+                    let text_w: f32 = label
+                        .chars()
+                        .map(|ch| {
+                            if ch.is_ascii() {
+                                if ch.is_whitespace() { 0.33 } else { 0.55 }
+                            } else {
+                                1.0
+                            }
+                        })
+                        .sum::<f32>()
+                        * font;
+                    let chip_w = icon + 4.0 + text_w;
+                    if used > 0.0 && used + chip_w > avail {
+                        rows = rows.push(line);
+                        line = iced_widget::row![]
+                            .spacing(8)
+                            .align_y(iced_widget::core::Alignment::Center);
+                        used = 0.0;
+                    }
+                    line = line.push(
+                        iced_widget::row![
+                            host.agent_icon(*agent, host.agent_icon_color(*agent)),
+                            text(label.clone())
+                                .size(byteui::theme::font::caption_sm())
+                                .color(c.dim),
+                        ]
+                        .spacing(4)
+                        .align_y(iced_widget::core::Alignment::Center),
+                    );
+                    used += chip_w + 8.0;
+                }
+                if used > 0.0 {
+                    rows = rows.push(line);
+                }
+                rows.into()
+            })
+            .into()
+        };
+
+    let ts = group.last_message_ms.unwrap_or(group.created_ms);
+    let time = host.relative_time(ts, now_ms);
     button(
         column![
-            container(
+            members_line,
+            lh(
+                line_height,
                 text(group.topic.clone())
                     .size(byteui::theme::font::body())
-                    .color(title_color)
-            )
-            .width(Length::Fill)
-            .clip(true),
-            text(sub)
-                .size(byteui::theme::font::caption_sm())
-                .color(sub_color),
+                    .color(c.cream)
+            ),
+            lh(
+                line_height,
+                text(time)
+                    .size(byteui::theme::font::caption_sm())
+                    .color(c.dim)
+            ),
         ]
-        .spacing(4),
+        .spacing(4)
+        .width(Length::Fill),
     )
     .on_press(Message::SelectRequested(project_id, group.id))
     .width(Length::Fill)
@@ -188,6 +258,9 @@ mod tests {
         fn agent_icon_color(&self, _a: AgentKind) -> Color {
             Color::BLACK
         }
+        fn relative_time(&self, last: u64, now: u64) -> String {
+            format!("{last}@{now}")
+        }
         fn render_localized(&self, text: &LocalizedText) -> String {
             text.fallback.clone()
         }
@@ -201,6 +274,7 @@ mod tests {
                 project_id: 7,
                 topic: format!("g{id}"),
                 created_ms: 0,
+                last_message_ms: None,
                 members: vec![],
             })
             .collect();

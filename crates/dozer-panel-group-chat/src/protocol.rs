@@ -626,6 +626,7 @@ mod tests {
             project_id: 7,
             topic: "评审登录方案".into(),
             created_ms: 0,
+            last_message_ms: Some(123),
             members: vec![
                 member(10, AgentKind::Claude, "架构师"),
                 member(11, AgentKind::Codex, "审阅者"),
@@ -1299,6 +1300,7 @@ mod s8a_golden_tests {
                 project_id: 7,
                 topic: "评审登录方案".into(),
                 created_ms: 0,
+                last_message_ms: Some(123),
                 members: vec![
                     member(10, AgentKind::Claude, "架构师"),
                     member(11, AgentKind::Codex, "审阅者"),
@@ -1312,6 +1314,7 @@ mod s8a_golden_tests {
                 project_id: 7,
                 topic: "second".into(),
                 created_ms: 1,
+                last_message_ms: None,
                 members: vec![],
             },
         ];

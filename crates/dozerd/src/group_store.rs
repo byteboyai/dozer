@@ -121,11 +121,14 @@ fn load_members(conn: &Connection, group_id: i64) -> Result<Vec<GroupMemberInfo>
 }
 
 fn load_group(conn: &Connection, group_id: i64) -> Result<GroupInfo> {
-    let (id, project_id, topic, created_ms): (i64, i64, String, i64) = conn
-        .query_row(
-            "SELECT id, project_id, topic, created_ms FROM chat_groups WHERE id = ?1",
+    let (id, project_id, topic, created_ms, last_message_ms): (i64, i64, String, i64, i64) =
+        conn.query_row(
+            "SELECT g.id, g.project_id, g.topic, g.created_ms,
+                    COALESCE((SELECT MAX(m.created_ms) FROM chat_group_messages m
+                              WHERE m.group_id = g.id), g.created_ms)
+             FROM chat_groups g WHERE g.id = ?1",
             [group_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
         .optional()?
         .ok_or_else(|| anyhow::anyhow!("群聊不存在: id={group_id}"))?;
@@ -134,6 +137,7 @@ fn load_group(conn: &Connection, group_id: i64) -> Result<GroupInfo> {
         project_id,
         topic,
         created_ms: created_ms as u64,
+        last_message_ms: Some(last_message_ms.max(created_ms) as u64),
         members: load_members(conn, id)?,
     })
 }
@@ -716,6 +720,31 @@ mod tests {
         assert_eq!(s.list_groups(1).unwrap().len(), 1);
         assert!(s.list_groups(2).unwrap().is_empty(), "项目隔离");
         assert_eq!(s.get_member(m1).unwrap().unwrap().handle, "claude");
+    }
+
+    #[test]
+    fn group_list_carries_last_message_time() {
+        let (_d, s) = store();
+        let (gid, _m1, _m2) = group_with_two(&s);
+        let created = s.get_group(gid).unwrap();
+        let created_ms = created.created_ms;
+        assert_eq!(
+            created.last_message_ms,
+            Some(created_ms),
+            "还没有消息时回落到创建时间"
+        );
+        let (human, _) = s.post_human_message(gid, "第一条", &[]).unwrap();
+        let listed = s
+            .list_groups(1)
+            .unwrap()
+            .into_iter()
+            .find(|g| g.id == gid)
+            .unwrap();
+        assert_eq!(
+            listed.last_message_ms,
+            Some(human.created_ms.max(created_ms)),
+            "列表带上最后一条消息时间"
+        );
     }
 
     #[test]

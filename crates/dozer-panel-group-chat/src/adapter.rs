@@ -34,6 +34,12 @@ pub trait PanelDisplay<M> {
         color: Color,
     ) -> Element<'static, M, iced_widget::Theme, iced_renderer::Renderer>;
     fn agent_icon_color(&self, agent: AgentKind) -> Color;
+    /// 相对时间文案(如 "26 分钟前"),与会话列表一致。
+    fn relative_time(&self, last_ts_ms: u64, now_ms: u64) -> String;
+    /// 行高倍数(与会话列表卡片一致;宿主按当前终端行高注入)。
+    fn line_height(&self) -> f32 {
+        1.2
+    }
     /// Resolve a host-owned `LocalizedText` (e.g. the webview timeout message).
     fn render_localized(&self, text: &LocalizedText) -> String;
 }

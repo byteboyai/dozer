@@ -235,6 +235,16 @@ impl WorkspaceState {
         self.messages.iter().any(|m| is_active(&m.status))
     }
 
+    /// 新消息/轮询到达时刷新该群列表卡片的最后会话时间。
+    fn touch_group_last_message(&mut self, group_id: i64, ts_ms: u64) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.id == group_id) {
+            let current = group.last_message_ms.unwrap_or(group.created_ms);
+            if ts_ms > current {
+                group.last_message_ms = Some(ts_ms);
+            }
+        }
+    }
+
     pub fn take_outbox(&mut self) -> Vec<Notice> {
         self.outbox.take()
     }
@@ -398,8 +408,13 @@ pub fn update(state: &mut WorkspaceState, msg: Message) -> Vec<Effect> {
             match result {
                 Ok((messages, latest)) => {
                     state.backoff_until = None;
+                    let mut newest = 0u64;
                     for m in messages {
+                        newest = newest.max(m.created_ms);
                         upsert(&mut state.messages, m);
+                    }
+                    if newest > 0 {
+                        state.touch_group_last_message(group_id, newest);
                     }
                     state.latest_rev = state.latest_rev.max(latest);
                 }
@@ -446,15 +461,21 @@ pub fn update(state: &mut WorkspaceState, msg: Message) -> Vec<Effect> {
             } else {
                 None
             };
+            let mut newest = human.created_ms;
             upsert(&mut state.messages, human);
             for p in placeholders {
+                newest = newest.max(p.created_ms);
                 upsert(&mut state.messages, p);
             }
+            state.touch_group_last_message(group_id, newest);
             Vec::new()
         }
         Message::MessageUpdated(_, message) => {
             if state.selected == Some(message.group_id) {
+                let group_id = message.group_id;
+                let created = message.created_ms;
                 upsert(&mut state.messages, message);
+                state.touch_group_last_message(group_id, created);
             }
             Vec::new()
         }
@@ -806,6 +827,7 @@ mod review_focus_tests {
             project_id: 7,
             topic: format!("g{id}"),
             created_ms: 0,
+            last_message_ms: None,
             members: vec![],
         }
     }
@@ -824,6 +846,24 @@ mod review_focus_tests {
             created_ms: 0,
             todo_id: None,
         }
+    }
+
+    #[test]
+    fn polled_messages_advance_the_group_last_message_time() {
+        let mut state = WorkspaceState::default();
+        update(&mut state, Message::GroupsLoaded(7, Ok(vec![group(1)])));
+        state.select(1);
+        let mut m = msg(1, 1, 1, None);
+        m.created_ms = 500;
+        update(
+            &mut state,
+            Message::Polled {
+                project_id: 7,
+                group_id: 1,
+                result: Ok((vec![m], 1)),
+            },
+        );
+        assert_eq!(state.groups()[0].last_message_ms, Some(500));
     }
 
     #[test]

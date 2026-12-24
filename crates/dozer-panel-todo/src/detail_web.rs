@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn open_menu_shortens_the_webview_but_keeps_full_width() {
-        let (px, py, pw, ph) = web_rect(576.0, 480.0, false);
+        let (px, _py, pw, ph) = web_rect(576.0, 480.0, false);
         for menu in [
             DetailMenu::Status,
             DetailMenu::Category,

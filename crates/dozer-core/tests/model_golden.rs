@@ -604,9 +604,10 @@ fn group_chat_group() {
             project_id: 1,
             topic: "t".into(),
             created_ms: 5,
+            last_message_ms: Some(9),
             members: vec![m],
         },
-        json!({"id":2,"project_id":1,"topic":"t","created_ms":5,
+        json!({"id":2,"project_id":1,"topic":"t","created_ms":5,"last_message_ms":9,
                "members":[{"id":1,"group_id":2,"agent":"claude","handle":"cc","role_prompt":"p"}]}),
     );
     golden(

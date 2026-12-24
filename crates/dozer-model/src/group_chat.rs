@@ -20,6 +20,10 @@ pub struct GroupInfo {
     pub project_id: i64,
     pub topic: String,
     pub created_ms: u64,
+    /// 群内最后一条消息的时间(ms);只追加字段,旧 dozerd 缺失时为 `None`,
+    /// 前端回落到 `created_ms`。
+    #[serde(default)]
+    pub last_message_ms: Option<u64>,
     pub members: Vec<GroupMemberInfo>,
 }
 

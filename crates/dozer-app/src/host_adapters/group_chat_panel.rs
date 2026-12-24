@@ -62,6 +62,14 @@ impl dozer_panel_group_chat::adapter::PanelDisplay<Message> for App {
         agent_dot_color(agent)
     }
 
+    fn relative_time(&self, last_ts_ms: u64, now_ms: u64) -> String {
+        crate::workspace::relative_time_text(last_ts_ms, now_ms, self.locale.active_locale())
+    }
+
+    fn line_height(&self) -> f32 {
+        crate::theme::terminal_font::line_height_factor()
+    }
+
     fn render_localized(&self, text: &LocalizedText) -> String {
         crate::i18n::host_render(text, self.locale.active_locale())
     }

@@ -20,6 +20,7 @@ fn group(id: i64, topic: &str) -> GroupInfo {
         project_id: 1,
         topic: topic.into(),
         created_ms: 0,
+        last_message_ms: None,
         members: vec![member(id * 10, "claude")],
     }
 }

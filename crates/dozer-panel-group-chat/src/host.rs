@@ -122,6 +122,7 @@ mod tests {
                     project_id: 7,
                     topic: "t".into(),
                     created_ms: 0,
+                    last_message_ms: None,
                     members: vec![],
                 }]),
             ),
