@@ -20,9 +20,16 @@ export function renderInlineMarkdown(s: string): string {
     return '\uE000' + (codeSpans.length - 1) + '\uE000';
   });
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  // 下划线强调要求位于单词边界:标识符里的 `_`(如 total_chars)按原文显示。
+  out = out.replace(
+    /(^|[^\p{L}\p{N}_])__([^_\n]+?)__(?![_\p{L}\p{N}])/gu,
+    '$1<strong>$2</strong>',
+  );
   out = out.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
-  out = out.replace(/_([^_\n]+)_/g, '<em>$1</em>');
+  out = out.replace(
+    /(^|[^\p{L}\p{N}_])_([^_\n]+?)_(?![_\p{L}\p{N}])/gu,
+    '$1<em>$2</em>',
+  );
   out = out.replace(/\uE000(\d+)\uE000/g, (_match, i: string) => '<code>' + codeSpans[Number(i)] + '</code>');
   return out;
 }

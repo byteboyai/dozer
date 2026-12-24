@@ -25,6 +25,21 @@ test('renderInlineMarkdown supports bold, italic and inline code without cross-i
   );
 });
 
+test('underscores inside identifiers stay literal, not italic or bold', () => {
+  assert.equal(renderInlineMarkdown('total_chars 和 max_text_chars'), 'total_chars 和 max_text_chars');
+  assert.equal(renderInlineMarkdown('foo_bar_baz'), 'foo_bar_baz');
+  assert.equal(renderInlineMarkdown('snake__case__name'), 'snake__case__name');
+  assert.equal(
+    renderInlineMarkdown('总计 `total_chars` 和 max_text_chars'),
+    '总计 <code>total_chars</code> 和 max_text_chars',
+  );
+});
+
+test('underscore emphasis still works at word boundaries', () => {
+  assert.equal(renderInlineMarkdown('_italic_ and __bold__'), '<em>italic</em> and <strong>bold</strong>');
+  assert.equal(renderInlineMarkdown('中文 _斜体_ 文字'), '中文 <em>斜体</em> 文字');
+});
+
 test('renderInlineMarkdown does not let inline-code content be re-processed as markdown', () => {
   assert.equal(renderInlineMarkdown('`**not bold**`'), '<code>**not bold**</code>');
 });
