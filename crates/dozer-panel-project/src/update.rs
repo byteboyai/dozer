@@ -274,13 +274,12 @@ pub fn update(
         Message::MemoriesLoaded(memories) => {
             // 只保留仍在当前页签 / 分类里、且内容没变过的勾选:看不见或变过的
             // 条目不能被批量操作波及。
-            let (filter, category) = (ws_state.memory_filter, ws_state.memory_category);
+            let toggled = &ws_state.memory_toggled;
             ws_state.memory_checked.retain(|id, seen_ms| {
                 memories.iter().any(|m| {
                     m.id == *id
                         && m.updated_ms == *seen_ms
-                        && filter.matches(m)
-                        && category.matches(&m.kind)
+                        && memory_shown(toggled, m)
                         && m.review_state != ReviewState::Rule
                 })
             });
@@ -344,9 +343,18 @@ pub fn update(
         }
         Message::MemoryCreated(detail) => {
             ws_state.error = None;
-            ws_state.memory_filter = ws_state
-                .memory_filter
-                .showing(detail.review_state, detail.revision.is_some());
+            // 刚建的条目要看得见:展开它所在的两层文件夹。
+            let state = MemoryStateFolder::of(detail.review_state);
+            for folder in [
+                MemoryFolder::State(state),
+                MemoryFolder::Kind(state, detail.kind.clone()),
+            ] {
+                if !folder_open(&ws_state.memory_toggled, &folder)
+                    && !ws_state.memory_toggled.remove(&folder)
+                {
+                    ws_state.memory_toggled.insert(folder);
+                }
+            }
             reload_memories(ws_state, project_id, services, handle, emit);
         }
         Message::MemoryEditFailed(draft, e) => {
@@ -362,6 +370,13 @@ pub fn update(
             reload_memories(ws_state, project_id, services, handle, emit);
         }
         Message::MemoryMutated(res) => {
+            let emit = shared(emit);
+            if let Some(next) = ws_state.memory_advance.take()
+                && res.is_ok()
+                && ws_state.memory_detail.is_none()
+            {
+                advance_to(ws_state, next, project_id, services, handle, emit.clone());
+            }
             if let Err(e) = res {
                 ws_state.error = Some(save_failed(&e));
             } else {
@@ -385,33 +400,18 @@ pub fn update(
                 );
             }
         }
+        Message::MemoryTabSelect(active) => ws_state.memory_tab_active = active,
+        Message::MemoryLinkIgnored => {}
         Message::MemoryDetailOpen(id) => {
-            ws_state.leave_detail();
-            let emit = ws_state
-                .requests
-                .scope(Some(project_id))
-                .wrap(emit, Message::AsyncResult);
-            request_memory_detail(
-                &ws_state.requests,
-                project_id,
-                id,
-                &services.memory,
-                handle,
-                emit.clone(),
-            );
-            // 规则文件随时可能被别处改动,打开时重读才看得到现在的不一致。
-            request_rules_refresh(
-                &ws_state.requests,
-                project_id,
-                &services.memory,
-                handle,
-                emit,
-            );
+            open_memory(ws_state, id, project_id, services, handle, emit);
         }
         Message::MemoryDetailLoaded(detail) => {
+            ws_state.memory_markdown = MemoryMarkdown::of(&detail);
             ws_state.memory_detail = Some(detail);
+            ws_state.memory_loading = false;
         }
         Message::MemoryDetailLoadFailed(e) => {
+            ws_state.memory_loading = false;
             ws_state.error = Some(i18n::keyed_args(
                 "error.memory_read_failed",
                 "Failed to read memory: {error}",
@@ -510,10 +510,20 @@ pub fn update(
         Message::MemoryDeleteCancel => {
             ws_state.memory_delete_pending = None;
         }
-        Message::MemoryFilterSelect(filter) => {
-            ws_state.memory_filter = filter;
-            ws_state.memory_checked.clear();
-            if filter == MemoryFilter::Rules {
+        Message::MemoryFolderToggle(folder) => {
+            let rules = folder == MemoryFolder::State(MemoryStateFolder::Rules);
+            if !ws_state.memory_toggled.remove(&folder) {
+                ws_state.memory_toggled.insert(folder.clone());
+            }
+            // 收起后看不见的条目不能被批量操作波及。
+            let toggled = &ws_state.memory_toggled;
+            let memories = &ws_state.memories;
+            ws_state.memory_checked.retain(|id, _| {
+                memories
+                    .iter()
+                    .any(|m| m.id == *id && memory_shown(toggled, m))
+            });
+            if rules && folder_open(&ws_state.memory_toggled, &folder) {
                 request_rules_refresh(
                     &ws_state.requests,
                     project_id,
@@ -522,10 +532,6 @@ pub fn update(
                     emit,
                 );
             }
-        }
-        Message::MemoryCategoryFilterSelect(category) => {
-            ws_state.memory_category = category;
-            ws_state.memory_checked.clear();
         }
         Message::MemoryToggleChecked(id) => {
             if ws_state.memory_checked.remove(&id).is_none()
@@ -608,6 +614,14 @@ pub fn update(
                 // 顺带丢掉修订,修订也得是眼前这一份。
                 ReviewAction::Reject | ReviewAction::MarkObsolete => detail.version_ms(),
             };
+            ws_state.memory_advance = next_memory(
+                &ws_state.memories,
+                id,
+                matches!(
+                    action,
+                    ReviewAction::AcceptRevision | ReviewAction::DiscardRevision
+                ),
+            );
             let emit = ws_state
                 .requests
                 .scope(Some(project_id))
@@ -622,6 +636,14 @@ pub fn update(
             });
         }
         Message::MemoryReviewed(res) => {
+            let emit = shared(emit);
+            // 处理期间关掉了记忆页签的,不再打开下一条。
+            if let Some(next) = ws_state.memory_advance.take()
+                && res.is_ok()
+                && ws_state.memory_detail.is_some()
+            {
+                advance_to(ws_state, next, project_id, services, handle, emit.clone());
+            }
             // 任何错误类别都提示:这是人主动点的动作,不能静默。
             if let Err(e) = res {
                 ws_state.outbox.push(
@@ -690,6 +712,7 @@ pub fn update(
             }
             let (id, expected_ms) = (detail.id, detail.version_ms());
             ws_state.leave_detail();
+            ws_state.memory_advance = next_memory(&ws_state.memories, id, false);
             let memory = services.memory.clone();
             handle.spawn(async move {
                 let res = memory
@@ -699,6 +722,67 @@ pub fn update(
                 emit(Message::MemoryMutated(res));
             });
         }
+    }
+}
+
+/// 打开一条记忆:右侧页签切到前台,拉取详情与规则。
+fn open_memory(
+    ws_state: &mut WorkspaceState,
+    id: i64,
+    project_id: i64,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    ws_state.leave_detail();
+    ws_state.memory_loading = true;
+    ws_state.memory_tab_active = true;
+    ws_state.memory_advance = None;
+    let emit = ws_state
+        .requests
+        .scope(Some(project_id))
+        .wrap(emit, Message::AsyncResult);
+    let emit = shared(emit);
+    let detail_emit = emit.clone();
+    request_memory_detail(
+        &ws_state.requests,
+        project_id,
+        id,
+        &services.memory,
+        handle,
+        detail_emit,
+    );
+    // 规则文件随时可能被别处改动,打开时重读才看得到现在的不一致。
+    request_rules_refresh(
+        &ws_state.requests,
+        project_id,
+        &services.memory,
+        handle,
+        emit,
+    );
+}
+
+/// 处理完一条后接着打开下一条;已经切去看文件的不抢回来。
+fn advance_to(
+    ws_state: &mut WorkspaceState,
+    next: i64,
+    project_id: i64,
+    services: &Services,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    let tab = ws_state.memory_tab_active;
+    open_memory(ws_state, next, project_id, services, handle, emit);
+    ws_state.memory_tab_active = tab;
+}
+
+/// 让只要求 `Send` 的回调可以分给多个任务。
+fn shared(emit: impl Fn(Message) + Send + 'static) -> impl Fn(Message) + Clone + Send + 'static {
+    let emit = Arc::new(std::sync::Mutex::new(emit));
+    move |m| {
+        (emit
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))(m)
     }
 }
 

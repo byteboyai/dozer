@@ -412,6 +412,7 @@ mod tests {
                             protocol: PROTOCOL_VERSION,
                             product: "dozer".into(),
                             release: None,
+                            fingerprint: None,
                         }),
                         (Request::SessionBriefing { .. }, Daemon::Briefs(text)) => {
                             Some(Reply::SessionBriefing { text: text.into() })

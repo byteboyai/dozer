@@ -20,6 +20,8 @@ pub enum TodoStatusFilter {
     InProgress,
     /// 只要待验收。
     Review,
+    /// 只要受阻。
+    Blocked,
     /// 只要建议(agent 或外部渠道记下、用户还没接受的任务)。
     Suggested,
     /// 只要已完成,最近完成的在前。
@@ -46,6 +48,12 @@ pub struct ListTodosParams {
     /// 只要这些 id 的任务。
     #[serde(default)]
     pub ids: Option<Vec<i64>>,
+    /// 只要正文含这个关键词的任务(不分大小写)。
+    #[serde(default)]
+    pub query: Option<String>,
+    /// 简略模式:每条只返回 id、首行标题、状态,查重用。
+    #[serde(default)]
+    pub brief: bool,
 }
 
 /// `set_todo_status` 能设的状态(完成由用户勾选,不在其中)。
@@ -56,6 +64,8 @@ pub enum AgentTodoStatus {
     InProgress,
     /// 待验收:做完后设,等用户验收。
     Review,
+    /// 受阻:做不下去时设,用 note 写明卡在哪里。
+    Blocked,
 }
 
 /// `set_todo_status` 的参数。
@@ -63,12 +73,21 @@ pub enum AgentTodoStatus {
 pub struct SetTodoStatusParams {
     pub id: i64,
     pub status: AgentTodoStatus,
+    /// 在正文末尾追加的一段话(结果或卡点),原文不动。
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// `add_todo` 的参数。
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct AddTodoParams {
     pub text: String,
+    /// 直接归入的分类 id(用 list_todo_categories 查)。
+    #[serde(default)]
+    pub category_id: Option<i64>,
+    /// 仅当用户明确让你记这条任务时设为 true,它会直接进待办;你自己发现的事项不要设。
+    #[serde(default)]
+    pub user_requested: bool,
 }
 
 /// `toggle_todo` 的参数。
@@ -149,14 +168,14 @@ fn set_status_schema() -> serde_json::Value {
 /// 列出当前项目的任务列表。
 pub const LIST_TODOS: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("list_todos", CapabilityPolicy::ReadOnly),
-    description: "列出当前项目的任务(id/文字/状态 state/计划日期/是否完成/是否建议/所在分类/创建者),顺序同面板列表。默认只返回未完成的前 50 条,不含已完成;可用 status(open/pending/suggested/in_progress/review/done/all)、plan_date(MM-DD)、ids、created_by、limit 筛选。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
+    description: "列出当前项目的任务(id/文字/状态 state/计划日期/是否完成/是否建议/所在分类 id 与名称/创建者),顺序同面板列表。默认只返回未完成的前 50 条,不含已完成;可用 status(open/pending/suggested/in_progress/blocked/review/done/all)、plan_date(MM-DD)、ids、created_by、query(关键词)、limit 筛选;brief 为真时只返回 id、首行标题、状态(查重用)。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
     params_schema: list_schema,
 };
 
 /// 新增一条任务。
 pub const ADD_TODO: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("add_todo", CapabilityPolicy::Write),
-    description: "新增一条任务,置顶到列表最前。发现需要后续跟进、但不在当前任务范围内的事项时调用(而不是顺手去改);用户一次提出多件事时先拆成多条。新增前先 list_todos 查重,一条只写一件事。正文用 Markdown 语法(标题、加粗、反引号、列表按需使用),代码与文件路径放进反引号,项目内文件写相对项目根的路径。",
+    description: "新增一条任务,置顶到列表最前。发现需要后续跟进、但不在当前任务范围内的事项时调用(而不是顺手去改);用户一次提出多件事时先拆成多条。新增前先 list_todos 查重,一条只写一件事。正文用 Markdown 语法(标题、加粗、反引号、列表按需使用),代码与文件路径放进反引号,项目内文件写相对项目根的路径。可用 category_id 一次归类;用户明确让你记的设 user_requested,直接进待办,否则进建议。",
     params_schema: add_schema,
 };
 
@@ -170,7 +189,7 @@ pub const TOGGLE_TODO: CapabilityToolSpec = CapabilityToolSpec {
 /// 修改任务文字。
 pub const EDIT_TODO_TEXT: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("edit_todo_text", CapabilityPolicy::Write),
-    description: "修改一条任务的文字内容。新正文沿用 Markdown 语法(标题、加粗、反引号、列表按需使用),代码与文件路径放进反引号。",
+    description: "修改一条任务的文字内容。新正文沿用 Markdown 语法(标题、加粗、反引号、列表按需使用),代码与文件路径放进反引号。只返回 id 和状态;只想追加结果时用 set_todo_status 的 note。",
     params_schema: edit_schema,
 };
 
@@ -198,7 +217,7 @@ pub const SET_TODO_CATEGORY: CapabilityToolSpec = CapabilityToolSpec {
 /// 设为进行中 / 待验收。
 pub const SET_TODO_STATUS: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("set_todo_status", CapabilityPolicy::Write),
-    description: "把一条任务设为进行中(in_progress,开始做之前)或待验收(review,做完后)。状态会一直保留到用户改动;完成只能由用户勾选,已完成的任务不能改。",
+    description: "把一条任务设为进行中(in_progress,开始做之前)、待验收(review,做完后)或受阻(blocked,做不下去时)。状态会一直保留到用户改动;完成只能由用户勾选,已完成的任务不能改。note 会追加到正文末尾(写结果或卡点),原文不动。只返回 id 和状态。",
     params_schema: set_status_schema,
 };
 

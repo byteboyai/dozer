@@ -48,6 +48,14 @@ function fresh(): ProjectUi {
   };
 }
 
+function restore(state: string): ProjectUi {
+  try {
+    return { ...fresh(), ...(JSON.parse(state) as Partial<ProjectUi>) };
+  } catch {
+    return fresh();
+  }
+}
+
 export class UiStore {
   private m = new Map<number, ProjectUi>();
   private lastProject: number | null = null;
@@ -63,10 +71,13 @@ export class UiStore {
 
   /** 应用一条推送带来的、需要前端状态响应的变化。返回是否应滚回顶部。 */
   onPayload(p: ViewPayload): { scrollToTop: boolean } {
+    // 网页重建后第一次见到这个项目:用宿主保存的状态恢复。
+    if (!this.m.has(p.project_id) && p.ui_state) this.m.set(p.project_id, restore(p.ui_state));
     const ui = this.get(p.project_id);
     if (this.lastProject !== p.project_id) {
+      // 只有真正换项目才收起“已完成”;网页重建不算。
+      if (this.lastProject !== null) ui.doneLimit = DONE_PAGE;
       this.lastProject = p.project_id;
-      ui.doneLimit = DONE_PAGE;
     }
     // 分类切换:清搜索(草稿与生效词),沿用原生 `clear_search` 语义;不动新增草稿。
     if (ui.categoryKey !== null && ui.categoryKey !== p.category_key) {

@@ -93,8 +93,8 @@ test('board renders one column per status with counts', () => {
   const out = render(
     <Board items={threeSegmentsFixture.items} dragId={null} overState={null} renderCard={(it) => <i>{it.id}</i>} />,
   );
-  assert.equal((out.match(/data-state="/g) ?? []).length, 5);
-  for (const s of ['pending', 'in_progress', 'suspended', 'review', 'done']) assert.match(out, new RegExp(`data-state="${s}"`));
+  assert.equal((out.match(/data-state="/g) ?? []).length, 6);
+  for (const s of ['pending', 'in_progress', 'suspended', 'blocked', 'review', 'done']) assert.match(out, new RegExp(`data-state="${s}"`));
 });
 
 test('board highlights the hovered column while dragging', () => {

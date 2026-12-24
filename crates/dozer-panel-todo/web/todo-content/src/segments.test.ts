@@ -10,10 +10,9 @@ const c = (id: number, segment: TodoCard['segment']): TodoCard => ({
   assigned_agent: null, has_dispatch: false, created_by: null, updated_by: null,
 });
 
-test('splitSegments groups by segment and keeps relative order', () => {
+test('splitSegments keeps open tasks mixed in order and done last', () => {
   const s = splitSegments([c(1, 'done'), c(2, 'active'), c(3, 'paused'), c(4, 'active'), c(5, 'done')]);
-  assert.deepEqual(s.active.map((i) => i.id), [2, 4]);
-  assert.deepEqual(s.paused.map((i) => i.id), [3]);
+  assert.deepEqual(s.active.map((i) => i.id), [2, 3, 4]);
   assert.deepEqual(s.done.map((i) => i.id), [1, 5]);
 });
 

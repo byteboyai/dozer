@@ -1,14 +1,14 @@
 import type { TodoCard } from './types.ts';
 
 export interface Segments {
+  /** 未完成(含建议),保持推送顺序 */
   active: TodoCard[];
-  paused: TodoCard[];
   done: TodoCard[];
 }
 
 export function splitSegments(items: TodoCard[]): Segments {
-  const s: Segments = { active: [], paused: [], done: [] };
-  for (const it of items) s[it.segment].push(it);
+  const s: Segments = { active: [], done: [] };
+  for (const it of items) s[it.segment === 'done' ? 'done' : 'active'].push(it);
   return s;
 }
 

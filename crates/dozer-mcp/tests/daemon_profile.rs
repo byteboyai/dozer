@@ -349,6 +349,8 @@ async fn daemon_resolves_the_project_of_the_cwd_without_a_session() {
     let added = server
         .add_todo(Parameters(AddTodoParams {
             text: "外部 agent 的待办".into(),
+            category_id: None,
+            user_requested: false,
         }))
         .await
         .expect("daemon 应按工作目录落到项目");
@@ -549,6 +551,8 @@ async fn stale_env_session_in_daemon_profile_follows_the_cwd_like_full() {
     server
         .add_todo(Parameters(AddTodoParams {
             text: "属于 B".into(),
+            category_id: None,
+            user_requested: false,
         }))
         .await
         .expect("daemon 应按工作目录落到 B");

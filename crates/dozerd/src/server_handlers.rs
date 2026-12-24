@@ -5,6 +5,7 @@ use crate::server::{
     Stores, conversation_id_for_session, enqueue_session_summary, locate_error_to_empty_with_log,
     schedule_post_edit_reveal,
 };
+use crate::todo::NewTodoOptions;
 use dozer_core::protocol::{CapabilityResult, MemoryDetail, MemoryWrite, Reply, Request};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -291,12 +292,16 @@ pub(crate) fn handle(
             actor,
             category_id,
             plan_date,
+            user_requested,
         } => match todos.add_with(
             project_id,
             &text,
-            actor.as_deref(),
-            category_id,
-            plan_date.as_deref(),
+            NewTodoOptions {
+                actor: actor.as_deref(),
+                category_id,
+                plan_date: plan_date.as_deref(),
+                user_requested,
+            },
         ) {
             Ok(todo) => Reply::Todo { todo },
             Err(e) => Reply::Error {
@@ -370,14 +375,17 @@ pub(crate) fn handle(
                 message: format!("获取任务详情失败: {e}"),
             },
         },
-        Request::SetTodoStatus { id, status, actor } => {
-            match todos.set_status(id, status, actor.as_deref()) {
-                Ok(todo) => Reply::Todo { todo },
-                Err(e) => Reply::Error {
-                    message: format!("设置任务状态失败: {e}"),
-                },
-            }
-        }
+        Request::SetTodoStatus {
+            id,
+            status,
+            actor,
+            note,
+        } => match todos.set_status_with_note(id, status, actor.as_deref(), note.as_deref()) {
+            Ok(todo) => Reply::Todo { todo },
+            Err(e) => Reply::Error {
+                message: format!("设置任务状态失败: {e}"),
+            },
+        },
         Request::SessionBriefing { session_id } => {
             let project_id = registry.get(&session_id).and_then(|s| s.info().project_id);
             let text = project_id.map_or_else(String::new, |project_id| {

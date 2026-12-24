@@ -1,4 +1,4 @@
-export type TodoState = 'pending' | 'in_progress' | 'suspended' | 'review' | 'done';
+export type TodoState = 'pending' | 'in_progress' | 'suspended' | 'blocked' | 'review' | 'done';
 export type SegmentKey = 'active' | 'paused' | 'done';
 export type StatusFilter = 'all' | TodoState;
 
@@ -44,6 +44,8 @@ export interface ViewPayload {
   items: TodoCard[];
   categories: CategoryRow[];
   add_height_px: number;
+  /** 上次网页回存的视图状态(JSON 字符串) */
+  ui_state?: string;
   /** 最近一次添加失败的内容;seq 变化时填回添加框 */
   add_failed?: { seq: number; text: string; category_id: number | null; plan_date: string | null };
   today: TodayInfo;
@@ -69,4 +71,5 @@ export type OutEvent =
   | { kind: 'send_to_agent'; id: number }
   | { kind: 'set_category'; id: number; category_id: number | null }
   | { kind: 'open_detail'; id: number; group?: number[] }
-  | { kind: 'add_height'; px: number };
+  | { kind: 'add_height'; px: number }
+  | { kind: 'ui_state'; project_id: number; state: string };

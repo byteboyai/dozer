@@ -370,6 +370,10 @@ pub struct App {
     pub(crate) tab_drag: Option<TabDrag>,
     /// 预览页签栏(控件自管拖拽)报告的"正在拖"。
     pub(crate) tab_bar_dragging: bool,
+    /// 有未保存修改时挂起的关项目 / 退出,见 `app::update::unsaved`。
+    pub(crate) unsaved_exit: Option<crate::app::UnsavedExit>,
+    /// 未保存修改处理完毕,事件循环该退出了。
+    pub(crate) quit_ready: bool,
     /// 在别处收到松手时递增,预览页签栏据此结束拖拽。
     pub(crate) tab_drag_epoch: u64,
     /// 正在进行的图标栏面板拖拽(同栏重排/跨栏移动);`None` 表示未在拖拽。
@@ -966,6 +970,8 @@ impl App {
             dragging_row: None,
             tab_drag: None,
             tab_bar_dragging: false,
+            unsaved_exit: None,
+            quit_ready: false,
             tab_drag_epoch: 0,
             rail_drag: None,
             files: files::AppState::default(),
@@ -4609,12 +4615,20 @@ impl App {
                 bounds.1 += h;
                 bounds.3 = (bounds.3 - h).max(0.0);
             }
+            // 项目面板的记忆页签:切换条占一行;记忆在前台时预览 webview 整个藏起。
+            let memory_open = kind == PanelKind::Project && ws.project_panel.memory_open();
+            let memory_in_front = memory_open && ws.project_panel.memory_tab_active;
+            if memory_open {
+                let h = crate::workspace::MEMORY_SWITCH_HEIGHT;
+                bounds.1 += h;
+                bounds.3 = (bounds.3 - h).max(0.0);
+            }
             out.extend(specs.into_iter().map(|mut s| {
                 s.id += id_offset;
                 // 搜索弹窗/tab 溢出下拉/面板内浮层开着时,原生浮层盖住了
                 // 预览区,原生 wry 子视图不听 iced 绘制顺序摆布,必须显式
                 // visible=false 才能真正藏起来。
-                if app_modal_open || tab_overflow_open || panel_popup_open {
+                if app_modal_open || tab_overflow_open || panel_popup_open || memory_in_front {
                     s.visible = false;
                 }
                 (s, bounds)

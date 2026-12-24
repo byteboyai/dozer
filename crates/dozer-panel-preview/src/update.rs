@@ -53,6 +53,9 @@ pub fn update(state: &mut PreviewPanelState, msg: Message, ctx: &UpdateCtx<'_>) 
         }
         Message::SelectTab(idx) => select_tab(state, ctx, idx, &mut fx),
         Message::CloseTab(idx) => close_tab(state, ctx, idx, &mut fx),
+        Message::CloseSave(tab_id) => close_save(state, ctx, tab_id, &mut fx),
+        Message::CloseDiscard(tab_id) => close_discard(state, ctx, tab_id, &mut fx),
+        Message::CloseCancel => state.pane.close_confirm = None,
         Message::TabBar(event) => tab_bar_event(state, ctx, event, &mut fx),
         Message::ToggleRenderMode(idx) => toggle_render_mode(state, ctx, idx, &mut fx),
         Message::TabOverflowToggle { cursor } => {
@@ -409,10 +412,45 @@ fn select_tab(
 }
 
 fn close_tab(state: &mut PreviewPanelState, ctx: &UpdateCtx<'_>, idx: usize, fx: &mut Vec<Effect>) {
-    // 关闭前静默保存:CodeMirror tab 的正文活在 webview 里,Rust 不持有,改为下发
-    // `SaveDocument`,等 host 回 `save_requested` 落盘后再关。此路径下这里**不**立刻 close。
-    if state.pane.request_save_before_close_if_dirty(idx) {
+    // 有未保存修改时先问用户,不替用户写盘。
+    if state.pane.ask_before_close(idx) {
         return;
+    }
+    state.pane.close(idx);
+    persist_and_context(state, ctx, fx, true);
+}
+
+fn close_save(
+    state: &mut PreviewPanelState,
+    ctx: &UpdateCtx<'_>,
+    tab_id: usize,
+    fx: &mut Vec<Effect>,
+) {
+    state.pane.close_confirm = None;
+    let Some(idx) = state.pane.tabs().iter().position(|t| t.id == tab_id) else {
+        return;
+    };
+    // 正文在页面里:下发保存,成功回来后才关(失败或冲突时页签保留)。
+    if !state.pane.request_save_before_close_if_dirty(idx) {
+        state.pane.close(idx);
+        persist_and_context(state, ctx, fx, true);
+    }
+}
+
+fn close_discard(
+    state: &mut PreviewPanelState,
+    ctx: &UpdateCtx<'_>,
+    tab_id: usize,
+    fx: &mut Vec<Effect>,
+) {
+    state.pane.close_confirm = None;
+    let Some(idx) = state.pane.tabs().iter().position(|t| t.id == tab_id) else {
+        return;
+    };
+    if let (TabKind::File(path), Some(project_id)) = (&state.pane.tabs()[idx].kind, ctx.project_id)
+    {
+        let path = path.clone();
+        fx.push(Effect::ClearRecovery { project_id, path });
     }
     state.pane.close(idx);
     persist_and_context(state, ctx, fx, true);

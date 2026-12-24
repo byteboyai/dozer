@@ -654,6 +654,11 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
+    /// 下面两个用例要等 shell 写出进程号才能断言,预算还包含排队等并发名额的时间:
+    /// 给得太紧,机器忙时文件还没写出来就超时了。
+    #[cfg(unix)]
+    const PID_FILE_BUDGET: Duration = Duration::from_secs(3);
+
     #[cfg(unix)]
     #[tokio::test]
     async fn timeout_kills_leader_and_group_descendants() {
@@ -665,9 +670,7 @@ mod tests {
             leader_file.display(),
             child_file.display()
         );
-        let error = run(shell(&script, Duration::from_millis(150)))
-            .await
-            .unwrap_err();
+        let error = run(shell(&script, PID_FILE_BUDGET)).await.unwrap_err();
         assert_eq!(error, ExecutionFailure::Timeout);
         let leader: i32 = std::fs::read_to_string(&leader_file)
             .unwrap()
@@ -692,9 +695,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let child_file = dir.path().join("child.pid");
         let script = format!("sleep 30 & echo $! > '{}'; exit 0", child_file.display());
-        let error = run(shell(&script, Duration::from_millis(200)))
-            .await
-            .unwrap_err();
+        let error = run(shell(&script, PID_FILE_BUDGET)).await.unwrap_err();
         assert_eq!(error, ExecutionFailure::Timeout);
         let child: i32 = std::fs::read_to_string(&child_file)
             .unwrap()

@@ -727,6 +727,11 @@ fn close_pending_tab(
     if !pane.take_pending_close(tab_id) {
         return;
     }
+    // 走到这里说明这次保存没有真的写盘(冲突 / 版本对不上 / 只读):
+    // 还有未保存修改就保留页签,不能当作保存过了关掉。
+    if pane.tabs().iter().any(|t| t.id == tab_id && t.dirty) {
+        return;
+    }
     let idx = pane.tabs().iter().position(|t| t.id == tab_id).unwrap_or(0);
     pane.close(idx);
     if ctx.behavior.persist_tabs

@@ -1036,18 +1036,17 @@ fn batch_review_reviews_each_checked_memory_with_its_own_version() {
         "{calls:?}"
     );
     assert!(ws.memory_checked.is_empty());
-    // 分类筛选只影响列表显示状态,状态字段可切换。
+    // 收起分类子文件夹只影响显示状态。
+    let folder = MemoryFolder::Kind(MemoryStateFolder::Pending, "feedback".into());
+    assert!(folder_open(&ws.memory_toggled, &folder), "子文件夹默认展开");
     run(
         &mut ws,
-        Message::MemoryCategoryFilterSelect(MemoryCategoryFilter::Feedback),
+        Message::MemoryFolderToggle(folder.clone()),
         1,
         &services,
         &rt,
     );
-    assert_eq!(ws.memory_category, MemoryCategoryFilter::Feedback);
-    assert!(MemoryCategoryFilter::Feedback.matches("feedback"));
-    assert!(!MemoryCategoryFilter::Feedback.matches("project"));
-    assert!(MemoryCategoryFilter::All.matches("anything"));
+    assert!(!folder_open(&ws.memory_toggled, &folder));
 }
 
 #[test]
@@ -1495,30 +1494,31 @@ fn pending_filter_includes_entries_with_revisions() {
         has_revision,
         ..memory_info(1, "a")
     };
-    assert_eq!(MemoryFilter::default(), MemoryFilter::Pending);
-    for (state, has_revision, pending, confirmed) in [
-        (S::Pending, false, true, false),
-        (S::Confirmed, false, false, true),
-        (S::Confirmed, true, true, true),
-        (S::Rule, false, false, true),
-        (S::Rejected, false, false, false),
-        (S::Obsolete, false, false, false),
+    for (state, folder, shown) in [
+        (S::Pending, MemoryStateFolder::Pending, true),
+        (S::Confirmed, MemoryStateFolder::Confirmed, false),
+        (S::Rule, MemoryStateFolder::Confirmed, false),
+        (S::Rejected, MemoryStateFolder::Rejected, false),
+        (S::Obsolete, MemoryStateFolder::Obsolete, false),
     ] {
-        let m = entry(state, has_revision);
-        assert_eq!(MemoryFilter::Pending.matches(&m), pending, "{state:?}");
-        assert_eq!(MemoryFilter::Confirmed.matches(&m), confirmed, "{state:?}");
-        assert!(MemoryFilter::All.matches(&m));
+        assert_eq!(MemoryStateFolder::of(state), folder, "{state:?}");
+        // 默认只有“待审”展开。
+        let m = entry(state, false);
+        assert_eq!(memory_shown(&Default::default(), &m), shown, "{state:?}");
     }
     let mut ws = new_ws();
     let rt = runtime();
+    ws.memories = vec![entry(S::Pending, false)];
+    ws.memory_checked.insert(ws.memories[0].id, 0);
+    // 收起后看不见的条目取消勾选。
     run(
         &mut ws,
-        Message::MemoryFilterSelect(MemoryFilter::All),
+        Message::MemoryFolderToggle(MemoryFolder::State(MemoryStateFolder::Pending)),
         1,
         &test_services(),
         &rt,
     );
-    assert_eq!(ws.memory_filter, MemoryFilter::All);
+    assert!(ws.memory_checked.is_empty());
 }
 
 #[test]
@@ -1794,34 +1794,23 @@ fn a_failed_edit_does_not_bring_its_draft_back_on_another_entry() {
 }
 
 #[test]
-fn creating_a_memory_switches_to_a_tab_that_shows_it() {
+fn creating_a_memory_opens_the_folder_that_holds_it() {
     use dozer_model::ReviewState as S;
-    for (filter, written, expected) in [
-        (MemoryFilter::Pending, S::Confirmed, MemoryFilter::Confirmed),
-        (MemoryFilter::Confirmed, S::Rule, MemoryFilter::Confirmed),
-        (MemoryFilter::All, S::Confirmed, MemoryFilter::All),
-        // 旧版 dozerd 撞上已有条目时不改状态。
-        (MemoryFilter::Pending, S::Rejected, MemoryFilter::All),
-        (MemoryFilter::Confirmed, S::Pending, MemoryFilter::Pending),
-    ] {
+    for written in [S::Pending, S::Confirmed, S::Rejected] {
         let rt = runtime();
         let fake = FakeMemory::writing_as(written);
         let services = fake.clone().into_services();
         let mut ws = new_ws();
-        ws.memory_filter = filter;
         run(&mut ws, Message::MemoryCreateStart, 1, &services, &rt);
         settle(&mut ws, Message::MemoryCreateSubmit, &services, &rt);
-        assert_eq!(ws.memory_filter, expected, "{filter:?} {written:?}");
+        let state = MemoryStateFolder::of(written);
+        assert!(
+            folder_open(&ws.memory_toggled, &MemoryFolder::State(state)),
+            "{written:?}"
+        );
         assert!(ws.memory_create_draft.is_none());
         assert_eq!(fake.calls(), ["write_memory(1,,None)", "list_memories(1)"]);
     }
-    // 失败时不动页签。
-    let rt = runtime();
-    let services = FakeMemory::failing_writes(ServiceErrorKind::Rejected, "boom").into_services();
-    let mut ws = new_ws();
-    run(&mut ws, Message::MemoryCreateStart, 1, &services, &rt);
-    settle(&mut ws, Message::MemoryCreateSubmit, &services, &rt);
-    assert_eq!(ws.memory_filter, MemoryFilter::Pending);
 }
 
 #[test]
@@ -1889,6 +1878,15 @@ impl RulePanel {
     }
 
     /// 发一条消息,处理完由它引出的全部回包。
+    /// 展开“规则”文件夹(展开时拉取规则);已经展开的先收起。
+    fn open_rules(&mut self) {
+        let folder = MemoryFolder::State(MemoryStateFolder::Rules);
+        if folder_open(&self.ws.memory_toggled, &folder) {
+            self.send(Message::MemoryFolderToggle(folder.clone()));
+        }
+        self.send(Message::MemoryFolderToggle(folder));
+    }
+
     fn send(&mut self, msg: Message) {
         settle(&mut self.ws, msg, &self.services, &self.rt);
     }
@@ -2313,7 +2311,7 @@ fn an_unreadable_rules_file_is_shown_until_it_reads_again() {
     assert!(p.actions().demote);
     let broken = ServiceError::new(ServiceErrorKind::Rejected, "标记不成对");
     p.fake.set_rules(Err(broken));
-    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    p.open_rules();
     assert_eq!(p.ws.rules_error.as_deref(), Some("标记不成对"));
     // 服务端此时拒绝一切会碰规则文件的操作。
     assert_eq!(p.actions(), DetailActions::default());
@@ -2330,7 +2328,7 @@ fn an_unreadable_rules_file_is_shown_until_it_reads_again() {
     assert_eq!(a.review, [ReviewAction::MarkObsolete]);
     p.ws.memory_detail = Some(entry(ReviewState::Rule));
     p.fake.set_rules(Ok(vec![project_rule(RuleDrift::None)]));
-    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    p.open_rules();
     assert!(p.ws.rules_error.is_none() && p.actions().demote);
 }
 
@@ -2437,7 +2435,7 @@ fn unlinked_panel() -> RulePanel {
     };
     fake.set_references(Ok(vec![change]));
     let mut p = RulePanel::with(fake, entry(ReviewState::Rule));
-    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    p.open_rules();
     p
 }
 
@@ -2486,15 +2484,65 @@ fn a_failed_reference_check_is_shown_not_swallowed() {
     let mut p = unlinked_panel();
     let broken = ServiceError::new(ServiceErrorKind::Rejected, "标记不成对");
     p.fake.set_references(Err(broken));
-    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    p.open_rules();
     assert!(p.ws.reference_changes.is_empty() && !p.ws.references_open);
     assert_eq!(p.ws.references_error.as_deref(), Some("标记不成对"));
     // dozerd 暂时连不上不算检查失败。
     let down = ServiceError::new(ServiceErrorKind::Unavailable, "down");
     p.fake.set_references(Err(down));
-    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    p.open_rules();
     assert!(p.ws.references_error.is_some());
     p.fake.set_references(Ok(vec![]));
-    p.send(Message::MemoryFilterSelect(MemoryFilter::Rules));
+    p.open_rules();
     assert!(p.ws.references_error.is_none());
+}
+
+#[test]
+fn next_memory_walks_the_folder_in_tree_order() {
+    use dozer_model::ReviewState as S;
+    let entry = |id, kind: &str, state, has_revision| dozer_model::MemoryInfo {
+        kind: kind.to_string(),
+        review_state: state,
+        has_revision,
+        ..memory_info(id, "t")
+    };
+    // 树里的顺序:project(1, 3) → feedback(2);4 在另一个文件夹。
+    let list = [
+        entry(1, "project", S::Pending, false),
+        entry(2, "feedback", S::Pending, true),
+        entry(3, "project", S::Pending, false),
+        entry(4, "project", S::Obsolete, false),
+    ];
+    assert_eq!(next_memory(&list, 1, false), Some(3));
+    assert_eq!(next_memory(&list, 3, false), Some(2));
+    assert_eq!(next_memory(&list, 2, false), Some(3), "末尾取上一条");
+    assert_eq!(next_memory(&list, 4, false), None);
+    assert_eq!(next_memory(&list, 1, true), Some(2));
+}
+
+#[test]
+fn reviewing_opens_the_next_memory_and_a_failure_stays() {
+    let rt = runtime();
+    for ok in [true, false] {
+        let mut ws = new_ws();
+        ws.memory_detail = Some(crate::fakes::memory_detail(1, "t"));
+        ws.memory_advance = Some(2);
+        ws.memory_tab_active = false;
+        let res = if ok {
+            Ok(crate::fakes::memory_detail(1, "t"))
+        } else {
+            Err("boom".to_string())
+        };
+        run(
+            &mut ws,
+            Message::MemoryReviewed(res),
+            1,
+            &test_services(),
+            &rt,
+        );
+        // 打开下一条时先清空当前详情,等新的回来。
+        assert_eq!(ws.memory_detail.is_none(), ok);
+        assert!(ws.memory_open(), "读取下一条期间页签不关");
+        assert!(!ws.memory_tab_active, "切去看文件的不抢回来");
+    }
 }

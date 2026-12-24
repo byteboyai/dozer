@@ -840,6 +840,8 @@ pub struct PreviewPane {
     /// 里对应的那条 `SaveDocument` 已在关 tab 那一刻排队,本列表只记"这条
     /// tab 的保存回来后要把 tab 关掉"。
     pub pending_close: Vec<usize>,
+    /// 正在等用户决定要不要保存的页签(关闭有未保存修改的文件时)。
+    pub close_confirm: Option<usize>,
     /// 空白页信息卡:激活 tab 为 `TabKind::Blank` 时,`apply_pending_blank_info`
     /// 异步跑出来的项目根目录简介。`None` 表示还没拉;view 层用 `—` 占位。
     /// `clear_all`/`PreviewTabSwitch` 路径会同步置回 `None`(项目切换后
@@ -878,6 +880,7 @@ impl Default for PreviewPane {
             pending_plantuml_reloads: Vec::new(),
             plantuml_dep_index: std::collections::HashMap::new(),
             pending_close: Vec::new(),
+            close_confirm: None,
             blank_info: None,
             blank_info_in_flight: false,
         }

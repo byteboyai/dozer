@@ -58,3 +58,15 @@ test('scroll_nonce change requests scroll-to-top exactly once', () => {
   assert.equal(s.onPayload(p({ scroll_nonce: 1 })).scrollToTop, true);
   assert.equal(s.onPayload(p({ scroll_nonce: 1 })).scrollToTop, false);
 });
+
+test('a recreated page restores the state the host kept', () => {
+  const first = new UiStore();
+  first.onPayload(p({}));
+  const ui = first.get(1);
+  ui.search = ui.searchDraft = 'abc';
+  ui.addDraft = 'half';
+  ui.doneLimit = 100;
+  const again = new UiStore();
+  again.onPayload(p({ ui_state: JSON.stringify(ui) }));
+  assert.deepEqual(again.get(1), ui);
+});

@@ -37,6 +37,9 @@ mod browser_events;
 mod codehealth_ui;
 mod database_ui;
 mod files_ui;
+mod unsaved;
+pub use unsaved::UnsavedChoice;
+pub(crate) use unsaved::{ExtraButton, UnsavedExit};
 mod git_log_ui;
 mod home_keys;
 mod preview_selection_menu;
@@ -82,6 +85,7 @@ impl App {
         // 放在 `match` 里会漏排空。
         self.drain_outboxes();
         self.drain_host_requests();
+        self.advance_unsaved_exit();
         self.sync_gui_command_project();
     }
 
@@ -299,6 +303,7 @@ impl App {
                     self.approval_resolved(resolved);
                 }
             }
+            Message::UnsavedExit(choice) => self.unsaved_choice(choice),
             Message::Toast(msg) => {
                 // 单变体枚举,模式不可反驳;先写日志再入队(与 `emit_toast` 同一个
                 // `log_toast`)。
@@ -694,6 +699,9 @@ impl App {
     }
 
     pub(crate) fn project_tab_close(&mut self, id: i64) {
+        if self.hold_project_close(id) {
+            return;
+        }
         // 关掉当前页签前先把它的面板布局原样存下(焦点还在它身上,
         // `stash` 会记进 `id` 那份),以后重开还能恢复。
         self.stash_active_panel_layout();

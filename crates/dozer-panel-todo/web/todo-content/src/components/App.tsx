@@ -22,6 +22,10 @@ import { t } from '../i18n.ts';
 const DRAG_THRESHOLD = 4;
 /** 新增任务卡片动效时长(与 styles.css 的 `todo-card-fresh` 动画一致)。 */
 const FRESH_MS = 1600;
+/** 搜索时 loading 至少显示多久。 */
+const SEARCH_MS = 300;
+/** 视图状态回存给宿主的防抖间隔。 */
+const SNAPSHOT_MS = 150;
 
 interface DragState {
   id: number;
@@ -153,7 +157,22 @@ export function App({ payload }: { payload: ViewPayload }) {
     setDrag(null);
     setBdrag(null);
     setPendingOrder(null);
+    stopSearching();
+    // 网页重建或切回项目时回到原来的滚动位置。
+    if (scrollRef.current) scrollRef.current.scrollTop = ui.scrollTop;
   }, [payload.project_id]);
+
+  // 面板切走时网页会被销毁:视图状态回存给宿主,重建时随推送带回。
+  const snapshotRef = useRef<string | null>(null);
+  useEffect(() => {
+    const state = JSON.stringify(ui);
+    if (state === (snapshotRef.current ?? payload.ui_state)) return;
+    const timer = setTimeout(() => {
+      snapshotRef.current = state;
+      send({ kind: 'ui_state', project_id: payload.project_id, state });
+    }, SNAPSHOT_MS);
+    return () => clearTimeout(timer);
+  });
 
   const visible = useMemo(
     () => visibleItems(payload.items, ui.search, payload.view === 'board' ? 'all' : ui.status),
@@ -192,7 +211,7 @@ export function App({ payload }: { payload: ViewPayload }) {
       const cols = boardColumns(shown);
       return (cols[it.state] ?? []).map((c) => c.id);
     }
-    return [...segs.active, ...segs.paused, ...segs.done].map((c) => c.id);
+    return [...segs.active, ...segs.done].map((c) => c.id);
   };
 
   // 服务端顺序追上预览(或条目集合变了)后清掉待定预览。
@@ -206,9 +225,28 @@ export function App({ payload }: { payload: ViewPayload }) {
     return () => clearTimeout(t);
   }, [pendingOrder]);
 
-  const submitSearch = () => {
-    ui.search = ui.searchDraft;
-    rerender();
+  const [searching, setSearching] = useState(false);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopSearching = () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = null;
+    setSearching(false);
+  };
+  // 过滤是页面内即时完成的,快到看不出来:先转圈一小会儿,结果和动画对得上。
+  // `explicit` = 按钮/回车;失焦提交时搜索词没变就什么都不做。
+  const submitSearch = (explicit: boolean) => {
+    if (!explicit && ui.searchDraft === ui.search) return;
+    stopSearching();
+    const apply = () => {
+      ui.search = ui.searchDraft;
+      rerender();
+    };
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return apply();
+    setSearching(true);
+    searchTimerRef.current = setTimeout(() => {
+      stopSearching();
+      apply();
+    }, SEARCH_MS);
   };
 
   const submitAdd = () => {
@@ -369,7 +407,7 @@ export function App({ payload }: { payload: ViewPayload }) {
     setPopover(null);
   };
 
-  const hasAny = segs.active.length + segs.paused.length + segs.done.length > 0;
+  const hasAny = segs.active.length + segs.done.length > 0;
   const addHeight = ui.addHeight ?? payload.add_height_px;
 
   return (
@@ -383,9 +421,15 @@ export function App({ payload }: { payload: ViewPayload }) {
           ui.searchDraft = v;
           rerender();
         }}
+        searching={searching}
         onSubmit={submitSearch}
         onOpenStatusFilter={(a) => openPopover({ kind: 'statusFilter', anchor: rect(a) })}
       />
+      {ui.search.trim() !== '' && !searching ? (
+        <div class="search-count" role="status">
+          {t('search.found', 'Found {count}', { count: String(visible.length) })}
+        </div>
+      ) : null}
       {payload.view === 'board' ? (
         <div class="todo-board-wrap">
           <Board
@@ -404,12 +448,6 @@ export function App({ payload }: { payload: ViewPayload }) {
         ) : (
           <>
             <div class="segment segment-active">{activeOrdered.map((it) => renderCard(it, true))}</div>
-            {segs.paused.length > 0 ? (
-              <div class="segment segment-paused">
-                <SegmentDivider label={t('status.suspended', 'Suggested')} />
-                {segs.paused.map((it) => renderCard(it, false))}
-              </div>
-            ) : null}
             {segs.done.length > 0 ? (
               <div class="segment segment-done">
                 <SegmentDivider label={t('status.done', 'Done')} />

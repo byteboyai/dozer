@@ -19,6 +19,7 @@ fn hook_forward_is_silent_on_mismatch() {
             protocol: PROTOCOL_VERSION + 1,
             product: "dozer".into(),
             release: None,
+            fingerprint: None,
         };
         daemon_side
             .write_all(encode_line(&reply).as_bytes())
@@ -57,6 +58,7 @@ fn hook_forward_proceeds_when_versions_match() {
             protocol: PROTOCOL_VERSION,
             product: "dozer".into(),
             release: None,
+            fingerprint: None,
         };
         daemon_side
             .write_all(encode_line(&reply).as_bytes())
@@ -127,6 +129,7 @@ fn briefing_daemon(
             protocol: PROTOCOL_VERSION,
             product: "dozer".into(),
             release: None,
+            fingerprint: None,
         };
         daemon_side
             .write_all(encode_line(&hello).as_bytes())

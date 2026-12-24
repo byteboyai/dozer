@@ -30,6 +30,10 @@ pub enum Message {
     },
     SelectTab(usize),
     CloseTab(usize),
+    /// 未保存确认框的三个选项(按 tab id)。
+    CloseSave(usize),
+    CloseDiscard(usize),
+    CloseCancel,
     /// 页签栏控件的事件(按 [`TabKey`] 认页签,过期的 key 直接忽略)。
     TabBar(TabBarEvent<TabKey>),
     ToggleRenderMode(usize),

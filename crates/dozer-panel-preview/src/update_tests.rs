@@ -1302,6 +1302,7 @@ fn save_finished_then_close_reports_the_real_index_and_resets_tab_first() {
     );
     let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
     let _ = update(&mut st, Message::CloseTab(idx), &c);
+    let _ = update(&mut st, Message::CloseSave(id), &c);
     assert!(st.pane.has_pending_close(id));
     let fx = update(
         &mut st,
@@ -1488,6 +1489,7 @@ fn stale_save_receipt_does_not_close_a_tab_with_newer_edits() {
     // 用户点了关闭:脏 CodeMirror 页签应进 `pending_close`,不立刻消失。
     let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
     let _ = update(&mut st, Message::CloseTab(idx), &c);
+    let _ = update(&mut st, Message::CloseSave(id), &c);
     assert!(st.pane.has_pending_close(id), "脏页签关闭应等保存");
 
     // 保存在途时又编辑了一次(envelope 与 payload 的 revision 必须一致,
@@ -1607,7 +1609,7 @@ fn editor_snapshot_writes_recovery_only_with_a_recovery_dir() {
 }
 
 #[test]
-fn save_and_close_closes_even_when_the_tab_is_read_only() {
+fn save_and_close_keeps_the_tab_when_the_tab_is_read_only() {
     let dir = tempfile::tempdir().unwrap();
     let rs = file(dir.path(), "a.rs", "fn main() {}\n");
     let caps = PreviewCapabilities::all();
@@ -1653,6 +1655,7 @@ fn save_and_close_closes_even_when_the_tab_is_read_only() {
     }));
     let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
     let _ = update(&mut st, Message::CloseTab(idx), &c);
+    let _ = update(&mut st, Message::CloseSave(id), &c);
     assert!(st.pane.has_pending_close(id), "脏页签应进入保存后关闭");
     let fx = update(
         &mut st,
@@ -1674,15 +1677,14 @@ fn save_and_close_closes_even_when_the_tab_is_read_only() {
         "只读不允许写盘"
     );
     assert!(
-        st.pane.tabs().iter().all(|t| t.id != id),
-        "只读页签也必须关掉"
+        st.pane.tabs().iter().any(|t| t.id == id && t.dirty),
+        "没写盘就不能关,修改要留着"
     );
     assert!(!st.pane.has_pending_close(id));
-    assert!(fx.iter().any(|e| matches!(e, Effect::PersistTabs { .. })));
 }
 
 #[test]
-fn save_and_close_closes_even_when_there_is_a_conflict() {
+fn save_and_close_keeps_the_tab_when_there_is_a_conflict() {
     let dir = tempfile::tempdir().unwrap();
     let rs = file(dir.path(), "a.rs", "fn main() {}\n");
     let caps = PreviewCapabilities::all();
@@ -1723,6 +1725,7 @@ fn save_and_close_closes_even_when_there_is_a_conflict() {
     );
     let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
     let _ = update(&mut st, Message::CloseTab(idx), &c);
+    let _ = update(&mut st, Message::CloseSave(id), &c);
     assert!(st.pane.has_pending_close(id));
     let tab = st.pane.tabs_mut().iter_mut().find(|t| t.id == id).unwrap();
     tab.conflict = Some(std::time::UNIX_EPOCH);
@@ -1743,14 +1746,14 @@ fn save_and_close_closes_even_when_there_is_a_conflict() {
     );
     assert!(!fx.iter().any(|e| matches!(e, Effect::SaveFile { .. })));
     assert!(
-        st.pane.tabs().iter().all(|t| t.id != id),
-        "冲突页签也必须关掉"
+        st.pane.tabs().iter().any(|t| t.id == id && t.dirty),
+        "没写盘就不能关,修改要留着"
     );
     assert!(!st.pane.has_pending_close(id));
 }
 
 #[test]
-fn save_and_close_closes_even_when_the_revision_is_stale() {
+fn save_and_close_keeps_the_tab_when_the_revision_is_stale() {
     let dir = tempfile::tempdir().unwrap();
     let rs = file(dir.path(), "a.rs", "fn main() {}\n");
     let caps = PreviewCapabilities::all();
@@ -1791,6 +1794,7 @@ fn save_and_close_closes_even_when_the_revision_is_stale() {
     );
     let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
     let _ = update(&mut st, Message::CloseTab(idx), &c);
+    let _ = update(&mut st, Message::CloseSave(id), &c);
     assert!(st.pane.has_pending_close(id));
     let log = update(
         &mut st,
@@ -1812,8 +1816,8 @@ fn save_and_close_closes_even_when_the_revision_is_stale() {
         "revision 不符不写盘"
     );
     assert!(
-        st.pane.tabs().iter().all(|t| t.id != id),
-        "revision 不符也必须关掉"
+        st.pane.tabs().iter().any(|t| t.id == id && t.dirty),
+        "没写盘就不能关,修改要留着"
     );
     assert!(!st.pane.has_pending_close(id));
 }

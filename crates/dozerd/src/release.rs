@@ -21,6 +21,7 @@ pub fn hello_reply(release: Option<String>) -> Reply {
         protocol: dozer_core::protocol::PROTOCOL_VERSION,
         product: dozer_core::paths::product().name.to_string(),
         release,
+        fingerprint: Some(dozer_fingerprint::DOZERD.to_string()),
     }
 }
 
@@ -34,6 +35,7 @@ mod tests {
             protocol,
             product,
             release,
+            fingerprint,
         } = hello_reply(Some("0.5.394".into()))
         else {
             panic!("expected hello");
@@ -41,6 +43,7 @@ mod tests {
         assert_eq!(protocol, dozer_core::protocol::PROTOCOL_VERSION);
         assert_eq!(product, dozer_core::paths::product().name);
         assert_eq!(release.as_deref(), Some("0.5.394"));
+        assert_eq!(fingerprint.as_deref(), Some(dozer_fingerprint::DOZERD));
     }
 
     #[test]

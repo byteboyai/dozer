@@ -723,6 +723,7 @@ fn request_and_reply_lines_are_byte_stable() {
         id: 5,
         status: TodoStoredStatus::Suspended,
         actor: None,
+        note: None,
     };
     assert_eq!(
         serde_json::from_str::<Value>(encode_line(&req).trim()).unwrap(),

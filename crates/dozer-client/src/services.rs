@@ -304,6 +304,7 @@ mod app_subscribe_tests {
             protocol: dozer_core::protocol::PROTOCOL_VERSION,
             product: dozer_core::paths::product().name.to_string(),
             release: None,
+            fingerprint: None,
         };
         w.write_all(encode_line(&hello).as_bytes()).await.unwrap();
 
@@ -369,6 +370,7 @@ mod app_subscribe_tests {
                     protocol: dozer_core::protocol::PROTOCOL_VERSION,
                     product: dozer_core::paths::product().name.to_string(),
                     release: None,
+                    fingerprint: None,
                 };
                 w.write_all(encode_line(&hello).as_bytes()).await.unwrap();
             }
@@ -414,6 +416,7 @@ mod app_subscribe_tests {
                     protocol: dozer_core::protocol::PROTOCOL_VERSION,
                     product: dozer_core::paths::product().name.to_string(),
                     release: None,
+                    fingerprint: None,
                 };
                 w.write_all(encode_line(&hello).as_bytes()).await.unwrap();
             }
@@ -1410,6 +1413,7 @@ mod todo_service_tests {
                                 protocol: dozer_core::protocol::PROTOCOL_VERSION,
                                 product: dozer_core::paths::product().name.to_string(),
                                 release: None,
+                                fingerprint: None,
                             }
                         } else {
                             match reply.clone() {
@@ -1603,6 +1607,7 @@ mod project_service_tests {
                                 protocol: dozer_core::protocol::PROTOCOL_VERSION,
                                 product: dozer_core::paths::product().name.to_string(),
                                 release: None,
+                                fingerprint: None,
                             }
                         } else {
                             tx.send(frame).unwrap();
@@ -2190,6 +2195,7 @@ mod edit_history_service_tests {
                     protocol: dozer_core::protocol::PROTOCOL_VERSION,
                     product: dozer_core::paths::product().name.to_string(),
                     release: None,
+                    fingerprint: None,
                 };
                 let _ = w.write_all(encode_line(&hello).as_bytes()).await;
             }
@@ -2592,6 +2598,7 @@ mod session_service_tests {
                                         protocol: dozer_core::protocol::PROTOCOL_VERSION,
                                         product: dozer_core::paths::product().name.to_string(),
                                         release: None,
+                                        fingerprint: None,
                                     })
                                     .as_bytes(),
                                 )
@@ -2808,6 +2815,7 @@ mod conversation_detail_service_tests {
                         protocol: dozer_core::protocol::PROTOCOL_VERSION,
                         product: dozer_core::paths::product().name.to_string(),
                         release: None,
+                        fingerprint: None,
                     }
                 } else {
                     tx.send(request).unwrap();

@@ -28,4 +28,6 @@ pub(crate) use layout::*;
 pub(crate) use locale::*;
 pub(crate) use message::*;
 pub(crate) use state::*;
+pub use update::UnsavedChoice;
+pub(crate) use update::{ExtraButton, UnsavedExit};
 pub(crate) use view::*;

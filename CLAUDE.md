@@ -20,6 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `crates/dozer-services` | 面板服务 trait 接缝(仅依赖 dozer-model);面板经 `PanelIo.services()` 取数,不再直接依赖 `dozer_client`(`R-CLIENT` 门禁,Usage、Todo、Project、GroupChat、Conversations、CodeHealth、AgentContext、EditHistory、Browser、ProjectCreate、Settings 已迁,全部面板已迁);生产实现在 `dozer-client`,daemon 生命周期适配器在 `dozer-app` |
 | `crates/dozerd` | session daemon：PTY 池、会话存活（bin: `dozerd`） |
 | `crates/dozer-app` | iced 0.14 GUI（bin: `dozer`） |
+| `crates/dozer-fingerprint` | `dozerd` 源码指纹:构建脚本沿 `dozerd` 的正式依赖算出,界面与守护进程都依赖它;握手里指纹不一致才提示"重启 dozerd"(旧守护进程没有指纹时退回版本号比较)。`dozerd` 依赖范围内的代码不要 `include_str!` 自己 crate 之外的文件(有测试) |
 | `crates/dozer-hook` | 被 agent hooks 调用的零依赖小二进制（bin: `dozer-hook`） |
 | `crates/dozer-client` | dozer-app/dozer-mcp 共用的 UDS 客户端库（`Client`） |
 | `crates/dozer-mcp` | 面向外部 CLI agent 的只读 MCP stdio server（bin: `dozer-mcp`） |

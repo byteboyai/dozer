@@ -1,0 +1,15 @@
+[package]
+name = "dozer-fingerprint"
+version = "0.1.0"
+edition.workspace = true
+
+# `dozerd` 的源码指纹:界面与守护进程依赖同一个 crate,两边的值天然一致。
+[dependencies]
+
+[dev-dependencies]
+sha2 = "0.10"
+toml = "0.9"
+
+[build-dependencies]
+sha2 = "0.10"
+toml = "0.9"

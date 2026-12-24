@@ -27,5 +27,5 @@ test('dropTarget', () => {
 
 test('board column order puts suspended left of pending', async () => {
   const { BOARD_STATES } = await import('./board.ts');
-  assert.deepEqual(BOARD_STATES, ['suspended', 'pending', 'in_progress', 'review', 'done']);
+  assert.deepEqual(BOARD_STATES, ['suspended', 'pending', 'in_progress', 'blocked', 'review', 'done']);
 });

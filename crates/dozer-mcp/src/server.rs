@@ -85,6 +85,35 @@ fn todo_json(todo: &dozer_core::protocol::TodoInfo) -> serde_json::Value {
     })
 }
 
+/// 写操作的简短应答:不回显整段正文。
+fn todo_ack(todo: &dozer_core::protocol::TodoInfo) -> serde_json::Value {
+    json!({ "id": todo.id, "state": todo_state(todo) })
+}
+
+/// 列表条目:简略模式只给首行标题;完整模式带分类名。
+fn todo_entry(
+    todo: &dozer_core::protocol::TodoInfo,
+    categories: &[dozer_core::protocol::CategoryInfo],
+    brief: bool,
+) -> serde_json::Value {
+    if brief {
+        let title = todo
+            .text
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("");
+        return json!({ "id": todo.id, "title": title, "state": todo_state(todo) });
+    }
+    let mut value = todo_json(todo);
+    value["category_name"] = json!(
+        categories
+            .iter()
+            .find(|c| Some(c.id) == todo.category_id)
+            .map(|c| c.name.as_str())
+    );
+    value
+}
+
 /// 给 agent 看的状态名。派发会话是否存活只有界面知道,这里只看保存下来的值。
 fn todo_state(todo: &dozer_core::protocol::TodoInfo) -> &'static str {
     match todo.work_state {
@@ -122,6 +151,7 @@ fn select_todos<'a>(
                 !t.done && !t.paused && t.work_state == Some(TodoWorkState::InProgress)
             }
             F::Review => !t.done && !t.paused && t.work_state == Some(TodoWorkState::Review),
+            F::Blocked => !t.done && !t.paused && t.work_state == Some(TodoWorkState::Blocked),
             F::Suggested => !t.done && t.paused,
             F::Done => t.done,
             F::All => true,
@@ -131,6 +161,12 @@ fn select_todos<'a>(
                 .created_by
                 .as_deref()
                 .is_none_or(|who| t.created_by.as_deref() == Some(who))
+        })
+        .filter(|t| {
+            params
+                .query
+                .as_deref()
+                .is_none_or(|q| t.text.to_lowercase().contains(&q.to_lowercase()))
         })
         .filter(|t| {
             params
@@ -2102,7 +2138,20 @@ impl DozerMcpServer {
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         let (selected, total) = select_todos(&todos, &params);
         let returned = selected.len();
-        let value = json!(selected.into_iter().map(todo_json).collect::<Vec<_>>());
+        let categories = if params.brief {
+            Vec::new()
+        } else {
+            self.client
+                .list_categories(project_id)
+                .await
+                .map_err(|e| McpError::internal_error(format!("{e}"), None))?
+        };
+        let value = json!(
+            selected
+                .into_iter()
+                .map(|t| todo_entry(t, &categories, params.brief))
+                .collect::<Vec<_>>()
+        );
         Ok(CallToolResult::structured(json!({
             "todos": value,
             "total": total,
@@ -2112,16 +2161,36 @@ impl DozerMcpServer {
 
     pub async fn add_todo(
         &self,
-        Parameters(AddTodoParams { text }): Parameters<AddTodoParams>,
+        Parameters(AddTodoParams {
+            text,
+            category_id,
+            user_requested,
+        }): Parameters<AddTodoParams>,
     ) -> Result<CallToolResult, McpError> {
         require_text(&text)?;
         let (project_id, actor) = self
             .resolve_project_and_actor()
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        // daemon 不校验分类归属,在这里挡掉。
+        if let Some(category) = category_id {
+            let own = self
+                .client
+                .list_categories(project_id)
+                .await
+                .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+            if !own.iter().any(|c| c.id == category) {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "分类 {category} 不属于当前项目(或不存在);先用 list_todo_categories 查看"
+                    ),
+                    None,
+                ));
+            }
+        }
         let todo = self
             .client
-            .add_todo_as(project_id, &text, &actor)
+            .add_todo_from_agent(project_id, &text, &actor, category_id, user_requested)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
         Ok(CallToolResult::structured(todo_json(&todo)))
@@ -2199,7 +2268,7 @@ impl DozerMcpServer {
 
     pub async fn set_todo_status(
         &self,
-        Parameters(SetTodoStatusParams { id, status }): Parameters<SetTodoStatusParams>,
+        Parameters(SetTodoStatusParams { id, status, note }): Parameters<SetTodoStatusParams>,
     ) -> Result<CallToolResult, McpError> {
         self.require_own_todo(id).await?;
         let (_, actor) = self
@@ -2209,13 +2278,26 @@ impl DozerMcpServer {
         let status = match status {
             AgentTodoStatus::InProgress => TodoStoredStatus::InProgress,
             AgentTodoStatus::Review => TodoStoredStatus::Review,
+            AgentTodoStatus::Blocked => TodoStoredStatus::Blocked,
         };
-        let todo = self
-            .client
-            .set_todo_status_as(id, status, &actor)
-            .await
-            .map_err(|e| McpError::invalid_params(format!("{e}"), None))?;
-        Ok(CallToolResult::structured(todo_json(&todo)))
+        let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        let todo = match note {
+            Some(note) => {
+                self.client
+                    .set_todo_status_noted(id, status, &actor, note)
+                    .await
+            }
+            None => self.client.set_todo_status_as(id, status, &actor).await,
+        }
+        .map_err(|e| McpError::invalid_params(format!("{e}"), None))?;
+        // 旧 dozerd 会忽略 note:说清楚,免得结果悄悄丢掉。
+        if note.is_some_and(|n| !todo.text.ends_with(n)) {
+            return Err(McpError::internal_error(
+                "状态已改,但 note 没有写入:dozerd 版本较旧,请让用户重启 dozerd".to_string(),
+                None,
+            ));
+        }
+        Ok(CallToolResult::structured(todo_ack(&todo)))
     }
 
     pub async fn toggle_todo(
@@ -2250,7 +2332,7 @@ impl DozerMcpServer {
             .edit_todo_text_as(id, &text, &actor)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        Ok(CallToolResult::structured(todo_json(&todo)))
+        Ok(CallToolResult::structured(todo_ack(&todo)))
     }
 
     pub async fn write_memory(
@@ -3139,6 +3221,42 @@ mod tests {
         assert_eq!(
             ids(&with(TodoStatusFilter::All), &todos).0,
             vec![1, 2, 3, 4]
+        );
+    }
+
+    #[test]
+    fn list_todos_filters_by_keyword_and_brief_keeps_only_the_title() {
+        let todo = |id: i64, text: &str| dozer_core::protocol::TodoInfo {
+            id,
+            project_id: 1,
+            text: text.into(),
+            done: false,
+            paused: false,
+            rank: id,
+            created_ms: 0,
+            completed_at_ms: None,
+            plan_date: None,
+            dispatch_session_id: None,
+            dispatch_at_ms: None,
+            category_id: Some(3),
+            assigned_agent: None,
+            created_by: None,
+            updated_by: None,
+            work_state: None,
+        };
+        let todos = vec![todo(1, "搜索 Loading\n正文"), todo(2, "别的")];
+        let params: dozer_panel_todo::capabilities::ListTodosParams =
+            serde_json::from_value(serde_json::json!({ "query": "loading", "brief": true }))
+                .unwrap();
+        let (found, total) = select_todos(&todos, &params);
+        assert_eq!(total, 1);
+        assert_eq!(
+            todo_entry(found[0], &[], true),
+            serde_json::json!({ "id": 1, "title": "搜索 Loading", "state": "pending" })
+        );
+        assert_eq!(
+            todo_entry(found[0], &[], false)["category_name"],
+            serde_json::Value::Null
         );
     }
 

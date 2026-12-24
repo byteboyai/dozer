@@ -2242,6 +2242,7 @@ dependencies = [
  "dozer-codehealth",
  "dozer-core",
  "dozer-file-io",
+ "dozer-fingerprint",
  "dozer-git-log",
  "dozer-git-runtime",
  "dozer-hook",
@@ -2391,6 +2392,14 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "tempfile",
+]
+
+[[package]]
+name = "dozer-fingerprint"
+version = "0.1.0"
+dependencies = [
+ "sha2 0.10.9",
+ "toml 0.9.12+spec-1.1.0",
 ]
 
 [[package]]
@@ -2741,6 +2750,7 @@ dependencies = [
  "dozer-core",
  "dozer-file-edit",
  "dozer-file-io",
+ "dozer-fingerprint",
  "dozer-i18n",
  "dozer-services",
  "dozer-store-project",

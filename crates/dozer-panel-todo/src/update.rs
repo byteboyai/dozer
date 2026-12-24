@@ -561,6 +561,7 @@ pub fn update(
                 TodoState::Suspended => dozer_model::TodoStoredStatus::Suspended,
                 TodoState::InProgress => dozer_model::TodoStoredStatus::InProgress,
                 TodoState::Review => dozer_model::TodoStoredStatus::Review,
+                TodoState::Blocked => dozer_model::TodoStoredStatus::Blocked,
             };
             let service = service.clone();
             let id = item.id;
@@ -658,6 +659,9 @@ pub fn update(
             });
         }
         Message::AddHeight(px) => ws_state.set_add_input_height(px),
+        Message::UiState { project_id, state } => {
+            ws_state.ui_state.insert(project_id, state);
+        }
         Message::ContentRetry => {}
     }
 }

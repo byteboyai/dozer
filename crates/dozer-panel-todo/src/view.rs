@@ -764,6 +764,7 @@ pub fn todo_detail_card<'a>(
         TodoState::InProgress => ("status.in_progress", "In progress"),
         TodoState::Suspended => ("status.suspended", "Suggested"),
         TodoState::Review => ("status.review", "In review"),
+        TodoState::Blocked => ("status.blocked", "Blocked"),
         TodoState::Done => ("status.done", "Done"),
     };
     let category_name = item
@@ -1152,6 +1153,7 @@ fn detail_menu_overlay<'a>(
                 (TodoState::Pending, "status.pending", "Pending"),
                 (TodoState::Suspended, "status.suspended", "Suggested"),
                 (TodoState::InProgress, "status.in_progress", "In progress"),
+                (TodoState::Blocked, "status.blocked", "Blocked"),
                 (TodoState::Review, "status.review", "In review"),
                 (TodoState::Done, "status.done", "Done"),
             ] {

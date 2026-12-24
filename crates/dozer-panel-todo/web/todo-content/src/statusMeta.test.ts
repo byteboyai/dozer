@@ -21,8 +21,8 @@ test('labels and colors match the native implementation', () => {
   assert.deepEqual(STATUS_META.done, { labelKey: 'status.done', color: 'var(--dim)' });
 });
 
-test('status filter offers all plus the five states in order', () => {
-  assert.deepEqual(STATUS_FILTER_OPTIONS, ['all', 'pending', 'in_progress', 'suspended', 'review', 'done']);
+test('status filter offers all plus the six states in order', () => {
+  assert.deepEqual(STATUS_FILTER_OPTIONS, ['all', 'pending', 'in_progress', 'suspended', 'blocked', 'review', 'done']);
 });
 
 test('status labels follow the active locale', () => {

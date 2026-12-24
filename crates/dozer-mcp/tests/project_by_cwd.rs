@@ -122,6 +122,8 @@ async fn a_cwd_in_another_project_wins_over_a_stale_session_env() {
         .with_cwd(Some(dir_b.path().join("sub")));
     in_b.add_todo(Parameters(AddTodoParams {
         text: "属于 B".into(),
+        category_id: None,
+        user_requested: false,
     }))
     .await
     .unwrap();

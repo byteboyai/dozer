@@ -32,6 +32,7 @@ pub enum StateKey {
     InProgress,
     Suspended,
     Review,
+    Blocked,
     Done,
 }
 
@@ -42,6 +43,7 @@ impl From<TodoState> for StateKey {
             TodoState::InProgress => StateKey::InProgress,
             TodoState::Suspended => StateKey::Suspended,
             TodoState::Review => StateKey::Review,
+            TodoState::Blocked => StateKey::Blocked,
             TodoState::Done => StateKey::Done,
         }
     }
@@ -109,6 +111,9 @@ pub struct TodoViewPayload {
     /// 全展开拍平,供分类选择器按 `depth` 缩进。
     pub categories: Vec<CategoryRowVm>,
     pub add_height_px: f32,
+    /// 网页回存的视图状态(搜索、草稿等),网页重建时据此恢复。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ui_state: Option<String>,
     /// 最近一次添加失败的内容;`seq` 变化时网页把它填回添加框。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub add_failed: Option<AddFailedVm>,
@@ -237,6 +242,7 @@ pub fn build_payload(
         items,
         categories,
         add_height_px: todo.add_input_height(),
+        ui_state: todo.ui_state.get(&project_id).cloned(),
         add_failed: todo.add_failed.as_ref().map(|(seq, task)| AddFailedVm {
             seq: *seq,
             text: task.text.clone(),
@@ -293,6 +299,7 @@ pub enum SetStatusTarget {
     Suspended,
     InProgress,
     Review,
+    Blocked,
     Done,
 }
 
@@ -303,6 +310,7 @@ impl From<SetStatusTarget> for TodoState {
             SetStatusTarget::Suspended => TodoState::Suspended,
             SetStatusTarget::InProgress => TodoState::InProgress,
             SetStatusTarget::Review => TodoState::Review,
+            SetStatusTarget::Blocked => TodoState::Blocked,
             SetStatusTarget::Done => TodoState::Done,
         }
     }
@@ -374,7 +382,15 @@ pub enum TodoWebviewEvent {
     AddHeight {
         px: f32,
     },
+    /// 回存视图状态;`state` 是网页自己的 JSON,宿主只保管不解读。
+    UiState {
+        project_id: i64,
+        state: String,
+    },
 }
+
+/// 视图状态的大小上限,超过的丢弃。
+const MAX_UI_STATE_BYTES: usize = 256 * 1024;
 
 pub fn parse_todo_event(body: &str) -> Result<TodoWebviewEvent, String> {
     serde_json::from_str(body).map_err(|e| e.to_string())
@@ -495,6 +511,8 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
         Ev::AddHeight { px } => px
             .is_finite()
             .then_some(Routed::Message(Message::AddHeight(px))),
+        Ev::UiState { project_id, state } => (state.len() <= MAX_UI_STATE_BYTES)
+            .then_some(Routed::Message(Message::UiState { project_id, state })),
     }
 }
 

@@ -5,6 +5,7 @@ export const STATUS_META: Record<TodoState, { labelKey: string; color: string }>
   pending: { labelKey: 'status.pending', color: 'var(--cyan)' },
   in_progress: { labelKey: 'status.in_progress', color: 'var(--gold)' },
   suspended: { labelKey: 'status.suspended', color: 'var(--cream)' },
+  blocked: { labelKey: 'status.blocked', color: 'var(--red)' },
   review: { labelKey: 'status.review', color: 'var(--green)' },
   done: { labelKey: 'status.done', color: 'var(--dim)' },
 };
@@ -13,6 +14,7 @@ const STATUS_FALLBACK: Record<TodoState, string> = {
   pending: 'To do',
   in_progress: 'In progress',
   suspended: 'Suggested',
+  blocked: 'Blocked',
   review: 'In review',
   done: 'Done',
 };
@@ -22,6 +24,7 @@ export const STATUS_FILTER_OPTIONS: StatusFilter[] = [
   'pending',
   'in_progress',
   'suspended',
+  'blocked',
   'review',
   'done',
 ];

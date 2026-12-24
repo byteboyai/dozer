@@ -20,6 +20,8 @@ use crate::platform::overlay_host::{FocusClosable, OverlayHost, OverlayParts};
 use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, popup_card_size};
 use bytehost_desktop::FocusTracker;
 use byteui::feedback::dialog;
+use iced_widget::core::Length;
+use iced_widget::{button, column, container, row, text};
 
 /// 五个 confirm 形态弹窗的判别标签——只用来在 `sync_confirm_overlay` 里
 /// 判断"这次 desired 和已开的窗口是不是同一个弹窗",不需要 `Message`/
@@ -31,6 +33,7 @@ pub(crate) enum ConfirmTrigger {
     SshDelete,
     AgentTabClose,
     TodoClear,
+    UnsavedClose,
 }
 
 /// 卡片宽度:随主窗口走 `POPUP_WIDTH_FRACTION`(整窗 40%,见 `overlay_window`)。
@@ -51,6 +54,8 @@ pub(crate) struct ConfirmOverlay {
     /// `redraw`/`handle_input` 只能传 `mouse::Cursor::Unavailable`,iced
     /// 就永远算不出鼠标落在哪个按钮上,`Confirm`/`Cancel` 按钮点了没反应。
     cursor: mouse::Cursor,
+    /// 第三个按钮(未保存确认框的"不保存");其余弹窗为 `None`。
+    extra: Option<crate::app::ExtraButton>,
     /// 同其余 7 个定制宿主——自己跟踪这扇窗口收到的
     /// `WindowEvent::ModifiersChanged`,不依赖调用方传入的主窗口全局
     /// modifiers 状态(这扇窗口拿到焦点时才是 Esc/快捷键该参照的那份)。
@@ -112,12 +117,17 @@ impl ConfirmOverlay {
             spec,
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
+            extra: None,
         }
+    }
+
+    pub(crate) fn set_extra(&mut self, extra: Option<crate::app::ExtraButton>) {
+        self.extra = extra;
     }
 
     pub(crate) fn redraw(&mut self) {
         let card = backdrop_card_shrink(
-            dialog::confirm(self.spec.clone()),
+            view(self.spec.clone(), self.extra.clone()),
             card_logical_width(&self.window),
         );
         self.gpu.redraw(&self.window, self.cursor, card);
@@ -133,11 +143,52 @@ impl ConfirmOverlay {
         // 需要的东西摘出来(取消消息与 spec 本来在派发时也要克隆)。
         let escape = self.spec.cancel_msg.clone();
         let spec = self.spec.clone();
+        let extra = self.extra.clone();
         let width = card_logical_width(&self.window);
         self.overlay_input(event, Some(escape), move || {
-            Some(backdrop_card_shrink(dialog::confirm(spec), width))
+            Some(backdrop_card_shrink(view(spec, extra), width))
         })
     }
+}
+
+type Element =
+    iced_widget::core::Element<'static, Message, iced_widget::Theme, iced_renderer::Renderer>;
+
+/// 两按钮的用通用骨架;带第三个按钮时按同样的样式自己排。
+fn view(spec: dialog::ConfirmDialog<Message>, extra: Option<crate::app::ExtraButton>) -> Element {
+    let Some((extra_label, extra_msg)) = extra else {
+        return dialog::confirm(spec);
+    };
+    let colors = byteui::theme::color::current();
+    let choice = |label: String, msg: Message, color| {
+        button(text(label).size(byteui::theme::font::label()).color(color))
+            .on_press(msg)
+            .padding([6, 12])
+            .style(dialog::action_button_style(color))
+    };
+    container(
+        column![
+            text(spec.title)
+                .size(byteui::theme::font::subtitle())
+                .color(colors.cream),
+            text(spec.description)
+                .size(byteui::theme::font::label())
+                .color(colors.dim),
+            dialog::actions(
+                row![
+                    choice(spec.cancel_label, spec.cancel_msg, colors.dim),
+                    choice(extra_label, extra_msg, colors.red),
+                    choice(spec.confirm_label, spec.confirm_msg, spec.confirm_color),
+                ]
+                .spacing(8)
+            ),
+        ]
+        .spacing(spec.content_spacing),
+    )
+    .width(Length::Fill)
+    .padding(16)
+    .style(dialog::card_style)
+    .into()
 }
 
 /// 按 `if/else if` 优先级链算出"此刻该显示哪个 confirm 弹窗"(至多一个)。

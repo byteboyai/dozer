@@ -1598,6 +1598,42 @@ impl PreviewPane {
         true
     }
 
+    /// 关闭前要不要先问用户:目标是脏的编辑器页签时记下它并返回 `true`
+    /// (调用方不要关),由确认框的三个选项收尾。
+    pub fn ask_before_close(&mut self, idx: usize) -> bool {
+        match self.tabs.get(idx) {
+            Some(tab) if tab.dirty && tab.uses_codemirror() => {
+                self.close_confirm = Some(tab.id);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 等待确认关闭的页签:(tab id, 标题)。
+    pub fn close_confirm_tab(&self) -> Option<(usize, String)> {
+        let id = self.close_confirm?;
+        self.tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| (id, t.title.clone()))
+    }
+
+    /// 有未保存修改的页签:(tab id, 能不能保存)。磁盘冲突与只读的不能直接保存。
+    pub fn dirty_editor_tabs(&self) -> Vec<(usize, bool)> {
+        self.tabs
+            .iter()
+            .filter(|t| t.dirty && t.uses_codemirror())
+            .map(|t| (t.id, t.conflict.is_none() && t.can_save()))
+            .collect()
+    }
+
+    /// 只保存不关闭(关项目 / 退出前用:页签要留在下次恢复的会话里)。
+    pub fn queue_save(&mut self, tab_id: usize) {
+        self.pending_editor_commands
+            .push((tab_id, EditorCommand::SaveDocument));
+    }
+
     /// 某 tab 是否在"保存后关闭"等待列表里(不消费)。
     pub fn has_pending_close(&self, tab_id: usize) -> bool {
         self.pending_close.contains(&tab_id)
@@ -5263,6 +5299,27 @@ mod tests {
         p.close(99);
         assert_eq!(p.tabs().len(), tabs_before);
         assert_eq!(p.active_idx(), active_before);
+    }
+
+    /// 关闭有未保存修改的编辑器页签要先问用户;干净的直接放行。
+    #[test]
+    fn closing_a_dirty_editor_tab_asks_first() {
+        let path = std::env::temp_dir().join(format!("cm_ask_{}.rs", std::process::id()));
+        std::fs::write(&path, "fn main() {}\n").unwrap();
+        let mut p = PreviewPane::default();
+        let id = p.open_path(path.clone());
+        let idx = p.tabs().iter().position(|t| t.id == id).unwrap();
+        assert!(!p.ask_before_close(idx));
+        assert!(p.dirty_editor_tabs().is_empty());
+        p.tabs_mut()[idx].dirty = true;
+        assert!(p.ask_before_close(idx));
+        assert_eq!(p.close_confirm_tab().map(|(tab, _)| tab), Some(id));
+        assert_eq!(p.dirty_editor_tabs().len(), 1);
+        // 只问,不保存也不关。
+        assert!(p.take_pending_editor_commands().is_empty());
+        assert!(!p.has_pending_close(id));
+        assert!(p.tabs().iter().any(|t| t.id == id));
+        let _ = std::fs::remove_file(path);
     }
 
     /// 关闭脏 CodeMirror tab:Rust 不持有全文,必须走"下发 SaveDocument →

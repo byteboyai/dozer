@@ -127,21 +127,34 @@ body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -
 /* 底部不再留白:宿主为避开面板圆角,已把网页区域比面板底边缩进 8px(左栏原生的
    「清空列表」按钮距底边 7px)。这里再加留白,间隙就成了两倍。 */
 .add-box { padding: 4px var(--content-inset) 0; border-top: 1px solid var(--border); }
-.add-resize-handle { height: 6px; margin: 0 auto 4px; width: 48px; border-radius: 3px; background: var(--border); cursor: ns-resize; }
-.add-row { position: relative; }
+.add-head { position: relative; display: flex; justify-content: center; align-items: center; min-height: 16px; margin-bottom: 2px; }
+.add-resize-handle { height: 6px; width: 48px; border-radius: 3px; background: var(--border); cursor: ns-resize; }
+.add-collapse { position: absolute; left: calc(50% + 32px); }
+/* 输入框与操作行同在一个边框内;操作行在文本域下方,文字不会被盖住。 */
+.add-field { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.add-field:hover, .add-field:focus-within { border-color: var(--gold); }
 .done-more { display: block; margin: 4px auto 8px; padding: 2px 16px; }
-.add-options { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.add-options { display: flex; align-items: center; gap: 6px; padding: 2px 6px 6px; min-width: 0; }
+.add-options > * { flex: none; }
+.add-options > .add-category { flex: 0 1 auto; min-width: 0; }
+.add-category-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-options > .spacer { flex: 1; }
 .add-bar { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px var(--content-inset); font: inherit;
   color: var(--dim); background: transparent; border: 0; border-top: 1px solid var(--border); text-align: left; flex: none; }
 .add-bar:hover { color: var(--gold); }
 .add-bar-draft { font-size: 11px; color: var(--gold); }
 /* `display: block`:textarea 默认按行内元素排版,下面会多出几像素基线留白,输入框到面板底部
    的间隙就比左栏「清空列表」按钮的大。 */
-.add-input { display: block; overflow-x: hidden; width: 100%; resize: none; padding: 8px 40px 8px 10px; font: inherit; color: var(--cream); background: var(--bg);
-  border: 1px solid var(--border); border-radius: 8px; outline: 0; }
-.add-input:hover, .add-input:focus { border-color: var(--gold); }
-.add-submit { position: absolute; right: 8px; bottom: 8px; width: 24px; height: 24px; border-radius: 12px; color: var(--dim); font-size: 14px; }
+.add-input { display: block; overflow-x: hidden; width: 100%; resize: none; padding: 8px 10px 4px; font: inherit; color: var(--cream); background: transparent;
+  border: 0; outline: 0; }
+.add-submit { width: 24px; height: 24px; border-radius: 12px; color: var(--dim); font-size: 14px; }
 .add-submit:hover { color: var(--gold); }
+
+/* 搜索反馈 */
+.search-spinner { width: 14px; height: 14px; margin: 2px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--gold);
+  animation: todo-spin 0.6s linear infinite; }
+@keyframes todo-spin { to { transform: rotate(360deg); } }
+.search-count { padding: 4px var(--content-inset) 0; color: var(--dim); font-size: 12px; }
 
 /* 弹层 */
 .popover-layer { position: fixed; inset: 0; z-index: 10; }

@@ -12,6 +12,16 @@ use rusqlite::{Connection, params};
 use std::path::Path;
 use std::sync::Mutex;
 
+/// 新增任务时的可选项。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NewTodoOptions<'a> {
+    pub actor: Option<&'a str>,
+    pub category_id: Option<i64>,
+    pub plan_date: Option<&'a str>,
+    /// agent 写入、但由用户明确要求记录。
+    pub user_requested: bool,
+}
+
 pub struct TodoStore {
     conn: Mutex<Connection>,
 }
@@ -147,14 +157,12 @@ impl TodoStore {
         })
     }
 
-    /// 某项目全部任务:进行中/待办(`done=0,paused=0`)按 rank 升序在最前,
-    /// 搁置(`paused=1`)按 rank 升序其次,已完成(`done=1`)按 rank 升序沉底。
-    /// (服务端不区分"进行中/待办",那是派生状态;同在此块内按 rank 排。)
+    /// 某项目全部任务:未完成的(含建议)按 rank 升序混排,新任务在最前;已完成沉底。
     pub fn list(&self, project_id: i64) -> Result<Vec<TodoInfo>> {
         let conn = self.conn.lock_recover("todo.db");
         let sql = format!(
             "SELECT {TODO_COLUMNS} FROM todos WHERE project_id = ?1
-             ORDER BY done ASC, paused ASC, rank ASC"
+             ORDER BY done ASC, rank ASC"
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map([project_id], row_to_todo)?;
@@ -187,17 +195,28 @@ impl TodoStore {
     /// 在面板里接受(改成待办)或删除;`"user"` 与未声明写入方(`None`,旧客户端)
     /// 照旧直接是待办。
     pub fn add(&self, project_id: i64, text: &str, actor: Option<&str>) -> Result<TodoInfo> {
-        self.add_with(project_id, text, actor, None, None)
+        self.add_with(
+            project_id,
+            text,
+            NewTodoOptions {
+                actor,
+                ..Default::default()
+            },
+        )
     }
 
     pub fn add_with(
         &self,
         project_id: i64,
         text: &str,
-        actor: Option<&str>,
-        category_id: Option<i64>,
-        plan_date: Option<&str>,
+        options: NewTodoOptions<'_>,
     ) -> Result<TodoInfo> {
+        let NewTodoOptions {
+            actor,
+            category_id,
+            plan_date,
+            user_requested,
+        } = options;
         let conn = self.conn.lock_recover("todo.db");
         let min_rank: Option<i64> = conn.query_row(
             "SELECT MIN(rank) FROM todos WHERE project_id = ?1 AND done = 0",
@@ -211,7 +230,7 @@ impl TodoStore {
                                 category_id, plan_date)
              VALUES (?1, ?2, 0, ?6, ?3, ?4, ?5, ?5, ?7, ?8) RETURNING {TODO_COLUMNS}"
         );
-        let suggested = matches!(actor, Some(who) if who != "user");
+        let suggested = !user_requested && matches!(actor, Some(who) if who != "user");
         conn.query_row(
             &sql,
             params![
@@ -257,7 +276,7 @@ impl TodoStore {
     /// 的脏状态)。语义:
     /// - `Todo`:撤销完成与搁置、清进行状态、摘派发(拿回即脱离会话)。
     /// - `Suspended`:撤销完成、置搁置、清进行状态、摘派发。
-    /// - `InProgress` / `Review`:撤销完成与搁置、写进行状态,派发记录保留。
+    /// - `InProgress` / `Review` / `Blocked`:撤销完成与搁置、写进行状态,派发记录保留。
     ///   只有用户能把**已完成**的任务改回这两种状态。
     /// - `Done`:置完成、撤销搁置、清进行状态、写 `completed_at_ms`。
     pub fn set_status(
@@ -265,6 +284,17 @@ impl TodoStore {
         id: i64,
         status: TodoStoredStatus,
         actor: Option<&str>,
+    ) -> Result<TodoInfo> {
+        self.set_status_with_note(id, status, actor, None)
+    }
+
+    /// 改状态,并可在同一次写入里往正文末尾追加一段话(原文不动)。
+    pub fn set_status_with_note(
+        &self,
+        id: i64,
+        status: TodoStoredStatus,
+        actor: Option<&str>,
+        note: Option<&str>,
     ) -> Result<TodoInfo> {
         let conn = self.conn.lock_recover("todo.db");
         let now = now_ms() as i64;
@@ -274,6 +304,7 @@ impl TodoStore {
             TodoStoredStatus::Todo => (0, 0, true, None, None),
             TodoStoredStatus::InProgress => (0, 0, false, None, Some(TodoWorkState::InProgress)),
             TodoStoredStatus::Review => (0, 0, false, None, Some(TodoWorkState::Review)),
+            TodoStoredStatus::Blocked => (0, 0, false, None, Some(TodoWorkState::Blocked)),
         };
         let keep_done = work.is_some() && actor != Some("user");
         let sql = format!(
@@ -282,7 +313,8 @@ impl TodoStore {
                 dispatch_at_ms = CASE WHEN ?3 THEN NULL ELSE dispatch_at_ms END,
                 completed_at_ms = ?4,
                 updated_by = ?6,
-                work_state = ?7
+                work_state = ?7,
+                text = CASE WHEN ?9 IS NULL THEN text ELSE text || char(10) || char(10) || ?9 END
              WHERE id = ?5 AND (?8 = 0 OR done = 0) RETURNING {TODO_COLUMNS}"
         );
         conn.query_row(
@@ -295,7 +327,8 @@ impl TodoStore {
                 id,
                 actor,
                 work.map(TodoWorkState::as_str),
-                keep_done
+                keep_done,
+                note
             ],
             row_to_todo,
         )
@@ -615,10 +648,66 @@ mod tests {
     fn add_with_writes_category_and_plan_date_together() {
         let (_dir, store) = store();
         let t = store
-            .add_with(1, "带选项", None, Some(7), Some("12-23"))
+            .add_with(
+                1,
+                "带选项",
+                NewTodoOptions {
+                    category_id: Some(7),
+                    plan_date: Some("12-23"),
+                    ..Default::default()
+                },
+            )
             .unwrap();
         assert_eq!(t.category_id, Some(7));
         assert_eq!(t.plan_date.as_deref(), Some("12-23"));
+    }
+
+    #[test]
+    fn user_requested_tasks_skip_the_suggestion_box_and_notes_append() {
+        let (_dir, store) = store();
+        let asked = store
+            .add_with(
+                1,
+                "用户让记的",
+                NewTodoOptions {
+                    actor: Some("claude"),
+                    user_requested: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(!asked.paused);
+        assert_eq!(asked.created_by.as_deref(), Some("claude"));
+        let found = store.add(1, "agent 自己发现的", Some("claude")).unwrap();
+        assert!(found.paused);
+        // 建议与待办按新增倒序混排,不再分组。
+        let ids: Vec<i64> = store.list(1).unwrap().iter().map(|t| t.id).collect();
+        assert_eq!(ids, [found.id, asked.id]);
+        let noted = store
+            .set_status_with_note(
+                asked.id,
+                TodoStoredStatus::Review,
+                Some("claude"),
+                Some("结果"),
+            )
+            .unwrap();
+        assert_eq!(noted.text, "用户让记的\n\n结果");
+    }
+
+    #[test]
+    fn a_blocked_task_keeps_that_state_and_its_reason() {
+        let (_dir, store) = store();
+        let t = store.add(1, "任务", None).unwrap();
+        let t = store
+            .set_status_with_note(
+                t.id,
+                TodoStoredStatus::Blocked,
+                Some("claude"),
+                Some("缺权限"),
+            )
+            .unwrap();
+        assert_eq!(t.work_state, Some(TodoWorkState::Blocked));
+        assert!(!t.done && !t.paused && t.text.ends_with("缺权限"));
     }
 
     #[test]

@@ -107,11 +107,17 @@ impl App {
                     return;
                 };
                 if let Some(idx) = ws.preview.find_existing_file_tab(&path) {
-                    ws.preview.close(idx);
+                    // 有未保存修改时先问用户(同页签 × )。
+                    if !ws.preview.ask_before_close(idx) {
+                        ws.preview.close(idx);
+                    }
                     return;
                 }
                 if let Some(idx) = ws.project_preview.find_existing_file_tab(&path) {
-                    ws.project_preview.close(idx);
+                    // 有未保存修改时先问用户(同页签 × )。
+                    if !ws.project_preview.ask_before_close(idx) {
+                        ws.project_preview.close(idx);
+                    }
                 }
             }
 

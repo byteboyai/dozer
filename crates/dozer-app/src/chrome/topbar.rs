@@ -192,6 +192,26 @@ fn app_release() -> Option<&'static str> {
         .as_deref()
 }
 
+/// 要不要提示重启:守护进程报了指纹就只看指纹(只改界面的发版不提示),版本号只用于显示;
+/// 旧守护进程没有指纹,沿用版本号比较的结果。
+pub(crate) fn daemon_skew(
+    own: &str,
+    daemon: Option<&str>,
+    by_release: Option<ReleaseSkew>,
+) -> Option<ReleaseSkew> {
+    match daemon {
+        Some(daemon) if daemon == own => None,
+        Some(_) => by_release.or_else(|| {
+            // 版本号相同或读不到(开发构建)但内容不同。
+            Some(ReleaseSkew {
+                daemon: None,
+                app: app_release().unwrap_or("dev").to_string(),
+            })
+        }),
+        None => by_release,
+    }
+}
+
 /// 顶栏 daemon 状态徽标的内容:`App.daemon_unavailable` 有值(dozerd 不可用这个**持久
 /// 状态**)才显示,返回 `(标签, 悬停详情)`。另有一种"在跑但过旧"(`outdated`,来自
 /// `Client::daemon_is_outdated`):旧 dozerd 下 `dozer-hook` 放弃上报,agent 状态/模型
@@ -259,7 +279,11 @@ pub(crate) fn daemon_badge(
 fn daemon_badge_view(
     app: &App,
 ) -> Option<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>> {
-    let skew = release_skew(app_release(), app.client.daemon_release().as_deref());
+    let skew = daemon_skew(
+        dozer_fingerprint::DOZERD,
+        app.client.daemon_fingerprint().as_deref(),
+        release_skew(app_release(), app.client.daemon_release().as_deref()),
+    );
     let (label, detail) = daemon_badge(
         app.daemon_unavailable.as_ref(),
         app.client.daemon_is_outdated(),
@@ -999,6 +1023,22 @@ mod tests {
                 "dozerd is stopped; some features are unavailable".to_string()
             ))
         );
+    }
+
+    #[test]
+    fn a_matching_fingerprint_silences_a_release_mismatch() {
+        let skew = || {
+            Some(ReleaseSkew {
+                daemon: Some("0.5.1".into()),
+                app: "0.5.2".into(),
+            })
+        };
+        assert!(daemon_skew("abc", Some("abc"), skew()).is_none());
+        assert!(daemon_skew("abc", Some("old"), skew()).is_some());
+        assert!(daemon_skew("abc", Some("old"), None).is_some());
+        // 旧守护进程没有指纹:按版本号。
+        assert!(daemon_skew("abc", None, skew()).is_some());
+        assert!(daemon_skew("abc", None, None).is_none());
     }
 
     #[test]

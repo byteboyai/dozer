@@ -115,61 +115,122 @@ impl MemoryDraft {
     }
 }
 
-/// 共享记忆列表的分类筛选(按 `kind`),与状态页签叠加取交集。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MemoryCategoryFilter {
-    #[default]
-    All,
-    Project,
-    Feedback,
-    Reference,
-}
-
-impl MemoryCategoryFilter {
-    pub(crate) fn matches(self, kind: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::Project => kind == "project",
-            Self::Feedback => kind == "feedback",
-            Self::Reference => kind == "reference",
-        }
-    }
-}
-
-/// 共享记忆列表的页签。默认停在待审,因为那是需要人处理的部分。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MemoryFilter {
-    #[default]
+/// 记忆树的第一层:审阅状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MemoryStateFolder {
     Pending,
-    /// 含 `Rule`。
+    /// 含已提升为规则的条目。
     Confirmed,
-    All,
-    /// 列的是规则文件里的规则,不是记忆条目;服务支持规则时才有这个页签。
+    Rejected,
+    Obsolete,
+    /// 列的是规则文件里的规则,不是记忆条目;服务支持规则时才有。
     Rules,
 }
 
-impl MemoryFilter {
-    pub(crate) fn matches(self, m: &dozer_model::MemoryInfo) -> bool {
-        self.shows(m.review_state, m.has_revision)
-    }
+impl MemoryStateFolder {
+    /// 放记忆条目的文件夹,按显示顺序。
+    pub(crate) const ENTRIES: [Self; 4] = [
+        Self::Pending,
+        Self::Confirmed,
+        Self::Rejected,
+        Self::Obsolete,
+    ];
 
-    pub(crate) fn shows(self, state: ReviewState, has_revision: bool) -> bool {
-        match self {
-            // 已确认条目上的待审修订同样等人处理。
-            Self::Pending => state == ReviewState::Pending || has_revision,
-            Self::Confirmed => matches!(state, ReviewState::Confirmed | ReviewState::Rule),
-            Self::All => true,
-            Self::Rules => false,
+    pub(crate) fn of(state: ReviewState) -> Self {
+        match state {
+            ReviewState::Pending => Self::Pending,
+            ReviewState::Confirmed | ReviewState::Rule => Self::Confirmed,
+            ReviewState::Rejected => Self::Rejected,
+            ReviewState::Obsolete => Self::Obsolete,
         }
     }
+}
 
-    /// 看得到该条目的页签:当前页签看得到就不换。
-    pub(crate) fn showing(self, state: ReviewState, has_revision: bool) -> Self {
-        [self, Self::Confirmed, Self::Pending]
-            .into_iter()
-            .find(|f| f.shows(state, has_revision))
-            .unwrap_or(Self::All)
+/// 记忆树里可展开的一个文件夹。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum MemoryFolder {
+    State(MemoryStateFolder),
+    /// 状态下按 `kind` 分的子文件夹。
+    Kind(MemoryStateFolder, String),
+}
+
+impl MemoryFolder {
+    /// 默认只展开“待审”(那是需要人处理的部分);子文件夹默认展开。
+    fn open_by_default(&self) -> bool {
+        !matches!(self, Self::State(s) if *s != MemoryStateFolder::Pending)
     }
+}
+
+/// 子文件夹顺序:固定三类在前,其余按名称。
+pub(crate) fn kind_order(kind: &str) -> (u8, &str) {
+    let rank = match kind {
+        "project" => 0,
+        "feedback" => 1,
+        "reference" => 2,
+        _ => 3,
+    };
+    (rank, kind)
+}
+
+/// 解析好的正文;视图借用它,所以存在状态里。
+#[derive(Default)]
+pub(crate) struct MemoryMarkdown {
+    pub body: Vec<iced_widget::markdown::Item>,
+    pub revision: Vec<iced_widget::markdown::Item>,
+}
+
+impl MemoryMarkdown {
+    pub(crate) fn of(detail: &dozer_model::MemoryDetail) -> Self {
+        let parse = |s: &str| iced_widget::markdown::parse(s).collect();
+        Self {
+            body: parse(&detail.body),
+            revision: detail
+                .revision
+                .as_ref()
+                .map(|r| parse(&r.body))
+                .unwrap_or_default(),
+        }
+    }
+}
+
+/// 处理掉 `current` 之后接着看哪一条:同一状态文件夹里按树的顺序取下一条,
+/// 没有就取上一条。`revisions_only` 时只在带待审修订的条目里找。
+pub(crate) fn next_memory(
+    memories: &[dozer_model::MemoryInfo],
+    current: i64,
+    revisions_only: bool,
+) -> Option<i64> {
+    let state = MemoryStateFolder::of(memories.iter().find(|m| m.id == current)?.review_state);
+    let mut folder: Vec<&dozer_model::MemoryInfo> = memories
+        .iter()
+        .filter(|m| MemoryStateFolder::of(m.review_state) == state)
+        .collect();
+    folder.sort_by(|a, b| kind_order(&a.kind).cmp(&kind_order(&b.kind)));
+    let at = folder.iter().position(|m| m.id == current)?;
+    let wanted = |m: &&&dozer_model::MemoryInfo| !revisions_only || m.has_revision;
+    folder[at + 1..]
+        .iter()
+        .find(wanted)
+        .or_else(|| folder[..at].iter().rev().find(wanted))
+        .map(|m| m.id)
+}
+
+/// `toggled` 记的是与默认相反的文件夹。
+pub(crate) fn folder_open(
+    toggled: &std::collections::HashSet<MemoryFolder>,
+    folder: &MemoryFolder,
+) -> bool {
+    folder.open_by_default() != toggled.contains(folder)
+}
+
+/// 这条记忆此刻在树里看得见(两层文件夹都展开着)。
+pub(crate) fn memory_shown(
+    toggled: &std::collections::HashSet<MemoryFolder>,
+    m: &dozer_model::MemoryInfo,
+) -> bool {
+    let state = MemoryStateFolder::of(m.review_state);
+    folder_open(toggled, &MemoryFolder::State(state))
+        && folder_open(toggled, &MemoryFolder::Kind(state, m.kind.clone()))
 }
 
 /// 删掉后下次同步还会建出来。
@@ -229,10 +290,16 @@ pub struct WorkspaceState {
     pub memories: Vec<dozer_model::MemoryInfo>,
     /// 当前服务能否导入 agent 记忆文件;收到消息时从服务束取。
     pub(crate) supports_import: bool,
-    /// 共享记忆列表当前页签。
-    pub memory_filter: MemoryFilter,
-    /// 共享记忆列表的分类筛选。
-    pub memory_category: MemoryCategoryFilter,
+    /// 记忆树里展开状态与默认相反的文件夹(只在本次运行内保留)。
+    pub memory_toggled: std::collections::HashSet<MemoryFolder>,
+    /// 右侧“记忆”页签是否在前台(只在打开了记忆时有意义)。
+    pub memory_tab_active: bool,
+    /// 详情正在读取:记忆页签保持打开,免得切条目时闪回文件预览。
+    pub(crate) memory_loading: bool,
+    /// 当前记忆正文与待审修订解析后的 Markdown。
+    pub(crate) memory_markdown: MemoryMarkdown,
+    /// 处理完当前这条后要接着打开的记忆。
+    pub(crate) memory_advance: Option<i64>,
     /// 批量裁示勾选的记忆 id。
     /// 值是勾选时列表里那一版的 `updated_ms`:批量裁示只认人看过的版本。
     pub memory_checked: std::collections::HashMap<i64, u64>,
@@ -287,9 +354,16 @@ impl WorkspaceState {
         self.requests.invalidate("detail");
         self.requests.invalidate(rules::PREVIEW_LANE);
         self.memory_detail = None;
+        self.memory_loading = false;
+        self.memory_markdown = Default::default();
         self.memory_edit_draft = None;
         self.memory_delete_pending = None;
         self.rule_draft = None;
+    }
+
+    /// 记忆页签是否打开(含正在读取)。
+    pub fn memory_open(&self) -> bool {
+        self.memory_detail.is_some() || self.memory_loading
     }
 
     pub fn take_outbox(&mut self) -> Vec<Notice> {
@@ -666,9 +740,11 @@ pub enum Message {
     MemoryDeleteCancel,
     MemoryDeleteConfirm,
     /// 切换记忆列表页签。
-    MemoryFilterSelect(MemoryFilter),
-    /// 切换记忆列表分类筛选。
-    MemoryCategoryFilterSelect(MemoryCategoryFilter),
+    MemoryFolderToggle(MemoryFolder),
+    /// 右侧切换条:`true` 看记忆,`false` 看文件。
+    MemoryTabSelect(bool),
+    /// 正文里的链接:记忆是 agent 写的,一律不打开。
+    MemoryLinkIgnored,
     /// 勾选/取消勾选列表里的一条记忆(批量裁示)。
     MemoryToggleChecked(i64),
     /// 对勾选的多条记忆批量执行同一种裁示(确认/驳回/标为过时)。

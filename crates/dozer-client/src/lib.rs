@@ -84,6 +84,7 @@ pub struct Client {
     version_checked: std::sync::Arc<std::sync::atomic::AtomicU8>,
     /// 最近一次握手里守护进程报的发布版本(见 `Reply::Hello::release`);未握手或它没报为 `None`。
     daemon_release: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    daemon_fingerprint: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
 const VERSION_UNCHECKED: u8 = 0;
@@ -217,6 +218,7 @@ impl Client {
                 VERSION_UNCHECKED,
             )),
             daemon_release: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            daemon_fingerprint: std::sync::Arc::new(std::sync::Mutex::new(None)),
         }
     }
 
@@ -270,9 +272,18 @@ impl Client {
         self.daemon_release.lock().expect("daemon_release").clone()
     }
 
+    /// 最近一次握手里守护进程报的源码指纹;旧守护进程为 `None`。
+    pub fn daemon_fingerprint(&self) -> Option<String> {
+        self.daemon_fingerprint
+            .lock()
+            .expect("daemon_fingerprint")
+            .clone()
+    }
+
     /// 守护进程被重新拉起后调用:丢掉握手缓存,下个业务请求重新握手。
     pub fn forget_version_check(&self) {
         *self.daemon_release.lock().expect("daemon_release") = None;
+        *self.daemon_fingerprint.lock().expect("daemon_fingerprint") = None;
         *self.runtime_capabilities.lock().expect("capabilities") = None;
         self.version_checked
             .store(VERSION_UNCHECKED, std::sync::atomic::Ordering::Relaxed);
@@ -299,8 +310,15 @@ impl Client {
             })?;
         match classify_hello_reply(&reply) {
             Ok(HelloCheck::Compatible) => {
-                if let Reply::Hello { release, .. } = &reply {
+                if let Reply::Hello {
+                    release,
+                    fingerprint,
+                    ..
+                } = &reply
+                {
                     *self.daemon_release.lock().expect("daemon_release") = release.clone();
+                    *self.daemon_fingerprint.lock().expect("daemon_fingerprint") =
+                        fingerprint.clone();
                 }
                 Ok(false)
             }
@@ -820,6 +838,27 @@ impl Client {
             actor: Some("user".into()),
             category_id,
             plan_date,
+            user_requested: false,
+        })
+        .await
+    }
+
+    /// agent 新增(MCP 用):可指定分类,并标明是否由用户要求记录。
+    pub async fn add_todo_from_agent(
+        &self,
+        project_id: i64,
+        text: &str,
+        actor: &str,
+        category_id: Option<i64>,
+        user_requested: bool,
+    ) -> Result<TodoInfo> {
+        self.send_add_todo(Request::AddTodo {
+            project_id,
+            text: text.into(),
+            actor: Some(actor.to_owned()),
+            category_id,
+            plan_date: None,
+            user_requested,
         })
         .await
     }
@@ -836,6 +875,7 @@ impl Client {
             actor: actor.map(str::to_owned),
             category_id: None,
             plan_date: None,
+            user_requested: false,
         })
         .await
     }
@@ -1655,20 +1695,40 @@ impl Client {
             .await
     }
 
+    /// 改状态并在同一次写入里往正文末尾追加 `note`。
+    pub async fn set_todo_status_noted(
+        &self,
+        id: i64,
+        status: dozer_core::protocol::TodoStoredStatus,
+        actor: &str,
+        note: &str,
+    ) -> Result<TodoInfo> {
+        self.send_set_todo_status(Request::SetTodoStatus {
+            id,
+            status,
+            actor: Some(actor.to_owned()),
+            note: Some(note.to_owned()),
+        })
+        .await
+    }
+
     async fn set_todo_status_with_actor(
         &self,
         id: i64,
         status: dozer_core::protocol::TodoStoredStatus,
         actor: Option<&str>,
     ) -> Result<TodoInfo> {
-        match self
-            .roundtrip(&Request::SetTodoStatus {
-                id,
-                status,
-                actor: actor.map(str::to_owned),
-            })
-            .await?
-        {
+        self.send_set_todo_status(Request::SetTodoStatus {
+            id,
+            status,
+            actor: actor.map(str::to_owned),
+            note: None,
+        })
+        .await
+    }
+
+    async fn send_set_todo_status(&self, request: Request) -> Result<TodoInfo> {
+        match self.roundtrip(&request).await? {
             Reply::Todo { todo } => Ok(todo),
             Reply::Error { message } => Err(anyhow::anyhow!(message)),
             other => bail!("意外应答: {other:?}"),

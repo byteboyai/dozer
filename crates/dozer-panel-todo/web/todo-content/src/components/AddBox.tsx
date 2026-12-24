@@ -74,32 +74,18 @@ export function AddBox(p: Props) {
 
   return (
     <div class="add-box">
-      <div
-        class="add-resize-handle"
-        onPointerDown={onHandleDown}
-        onPointerMove={onHandleMove}
-        onPointerUp={onHandleUp}
-      />
-      <div class="add-options">
-        <button type="button" class="chip" onClick={(e) => p.onOpenCategory(rectOf(e))}>
-          <span>{p.categoryName}</span>
-          <ChevronDown />
-        </button>
-        <button type="button" class="date-badge" title={t('add.plan_date', 'Plan date')} onClick={(e) => p.onOpenDate(rectOf(e))}>
-          <span aria-hidden="true">▦</span>
-          <span>{p.date ?? '-'}</span>
-        </button>
-        {p.date ? (
-          <button type="button" class="icon-btn" aria-label={t('add.clear_date', 'Clear date')} onClick={() => p.onClearDate()}>
-            ×
-          </button>
-        ) : null}
-        <span class="spacer" />
-        <button type="button" class="icon-btn" aria-label={t('add.collapse', 'Collapse')} title={t('add.collapse', 'Collapse')} onClick={() => p.onCollapsed(true)}>
+      <div class="add-head">
+        <div
+          class="add-resize-handle"
+          onPointerDown={onHandleDown}
+          onPointerMove={onHandleMove}
+          onPointerUp={onHandleUp}
+        />
+        <button type="button" class="icon-btn add-collapse" aria-label={t('add.collapse', 'Collapse')} title={t('add.collapse', 'Collapse')} onClick={() => p.onCollapsed(true)}>
           <ChevronDown />
         </button>
       </div>
-      <div class="add-row">
+      <div class="add-field">
         <textarea
           ref={inputRef}
           class="add-input"
@@ -115,9 +101,25 @@ export function AddBox(p: Props) {
             }
           }}
         />
-        <button type="button" class="add-submit" aria-label={t('add.submit', 'Add')} onClick={() => p.onSubmit()}>
-          ↑
-        </button>
+        <div class="add-options">
+          <button type="button" class="chip add-category" onClick={(e) => p.onOpenCategory(rectOf(e))}>
+            <span class="add-category-name">{p.categoryName}</span>
+            <ChevronDown />
+          </button>
+          <button type="button" class="date-badge" title={t('add.plan_date', 'Plan date')} onClick={(e) => p.onOpenDate(rectOf(e))}>
+            <span aria-hidden="true">▦</span>
+            <span>{p.date ?? '-'}</span>
+          </button>
+          {p.date ? (
+            <button type="button" class="icon-btn" aria-label={t('add.clear_date', 'Clear date')} onClick={() => p.onClearDate()}>
+              ×
+            </button>
+          ) : null}
+          <span class="spacer" />
+          <button type="button" class="add-submit" aria-label={t('add.submit', 'Add')} onClick={() => p.onSubmit()}>
+            ↑
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -73,7 +73,7 @@ function renderBody(p: Props) {
   const s = p.state;
   switch (s.kind) {
     case 'status':
-      return (['pending', 'suspended', 'in_progress', 'review', 'done'] as const).map((st) => (
+      return (['pending', 'suspended', 'in_progress', 'blocked', 'review', 'done'] as const).map((st) => (
         <button
           type="button"
           class="menu-item"

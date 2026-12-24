@@ -383,6 +383,9 @@ pub enum Request {
         category_id: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plan_date: Option<String>,
+        /// agent 写入、但由用户明确要求记录:直接进待办,不算建议。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        user_requested: bool,
     },
     /// 勾选/取消勾选;`done` 从假变真时服务端顺带写 `completed_at_ms`,
     /// 真变假时清空。`id` 不存在 → `Reply::Error`。
@@ -626,6 +629,9 @@ pub enum Request {
         status: TodoStoredStatus,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         actor: Option<String>,
+        /// 改状态的同时在正文末尾追加的一段话。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
     },
     /// 列出某项目全部分类节点,扁平返回(不分页,数据量小)。
     ListCategories {
@@ -760,6 +766,10 @@ pub enum Reply {
         /// 或旧守护进程没有这个字段时为 `None`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         release: Option<String>,
+        /// 守护进程的源码指纹(`dozer-fingerprint`)。GUI 优先用它判断要不要提示重启;
+        /// 旧守护进程没有这个字段,退回比较 `release`。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fingerprint: Option<String>,
     },
     /// 应用宿主请求的应答。失败走通用的 `Error`。
     App {
@@ -1128,6 +1138,7 @@ mod tests {
             protocol: PROTOCOL_VERSION,
             product: "dozer".into(),
             release: None,
+            fingerprint: None,
         };
         let line = encode_line(&reply);
         assert!(line.contains("\"type\":\"hello\""), "{line}");
@@ -1148,6 +1159,7 @@ mod tests {
             protocol: PROTOCOL_VERSION,
             product: "dozer".into(),
             release: None,
+            fingerprint: None,
         };
         assert!(!encode_line(&without).contains("release"));
 
@@ -1155,6 +1167,7 @@ mod tests {
             protocol: PROTOCOL_VERSION,
             product: "dozer".into(),
             release: Some("0.5.394".into()),
+            fingerprint: None,
         };
         let line = encode_line(&with);
         assert!(line.contains("\"release\":\"0.5.394\""), "{line}");
@@ -2468,6 +2481,7 @@ mod tests {
             actor: None,
             category_id: None,
             plan_date: None,
+            user_requested: false,
         };
         let line = encode_line(&add_req);
         let back: Request = decode_line(&line).unwrap();
@@ -2485,6 +2499,7 @@ mod tests {
             id: 5,
             status: TodoStoredStatus::Suspended,
             actor: None,
+            note: None,
         };
         let line = encode_line(&status_req);
         assert_eq!(decode_line::<Request>(&line).unwrap(), status_req);

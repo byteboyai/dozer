@@ -63,6 +63,7 @@ fn hello_reply(protocol: u32, product: &str) -> Reply {
         protocol,
         product: product.to_string(),
         release: None,
+        fingerprint: None,
     }
 }
 
@@ -100,6 +101,7 @@ async fn the_release_the_daemon_reports_is_remembered_until_it_is_forgotten() {
             protocol: dozer_core::protocol::PROTOCOL_VERSION,
             product: "dozer".into(),
             release: Some("0.5.394".into()),
+            fingerprint: None,
         },
         Reply::Error {
             message: "unexpected".into(),

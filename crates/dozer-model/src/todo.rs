@@ -19,6 +19,8 @@ pub enum TodoStoredStatus {
     /// 待验收:做完了,等人看过后勾选完成。
     Review,
     Done,
+    /// 受阻:做不下去,等人决定或处理。
+    Blocked,
 }
 
 /// `todos.work_state`:进行到哪了。只对未完成、未搁置的任务有意义。
@@ -27,6 +29,7 @@ pub enum TodoStoredStatus {
 pub enum TodoWorkState {
     InProgress,
     Review,
+    Blocked,
 }
 
 impl TodoWorkState {
@@ -34,6 +37,7 @@ impl TodoWorkState {
         match self {
             Self::InProgress => "in_progress",
             Self::Review => "review",
+            Self::Blocked => "blocked",
         }
     }
 
@@ -41,6 +45,7 @@ impl TodoWorkState {
         match value {
             "in_progress" => Some(Self::InProgress),
             "review" => Some(Self::Review),
+            "blocked" => Some(Self::Blocked),
             _ => None,
         }
     }

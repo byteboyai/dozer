@@ -1976,11 +1976,23 @@ impl Runner {
     /// 会变(如已经显示的删除确认不会因为用户操作别的东西而改文案),不需要
     /// 每帧重建 spec 做深比较。
     fn sync_confirm_overlay(&mut self, el: &winit::event_loop::ActiveEventLoop) {
-        let desired = {
+        let (desired, extra) = {
             let Self::Ready { app, .. } = self else {
                 return;
             };
-            confirm_overlay::desired_confirm(app.active_workspace(), app.locale.active_locale())
+            match app.unsaved_confirm() {
+                Some((spec, extra)) => (
+                    Some((confirm_overlay::ConfirmTrigger::UnsavedClose, spec)),
+                    Some(extra),
+                ),
+                None => (
+                    confirm_overlay::desired_confirm(
+                        app.active_workspace(),
+                        app.locale.active_locale(),
+                    ),
+                    None,
+                ),
+            }
         };
         let current_trigger = match self {
             Self::Ready {
@@ -2006,9 +2018,11 @@ impl Runner {
                 else {
                     return;
                 };
-                *slot = Some(confirm_overlay::ConfirmOverlay::open(
+                let mut overlay = confirm_overlay::ConfirmOverlay::open(
                     window, adapter, device, queue, instance, trigger, spec, el,
-                ));
+                );
+                overlay.set_extra(extra);
+                *slot = Some(overlay);
             }
             (None, _) => {
                 let Self::Ready {
@@ -3570,6 +3584,18 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         // ⌘Q 等退出请求在这里落地,见 `install_terminate_guard`。
         #[cfg(target_os = "macos")]
         if crate::platform::window::take_quit_requested() {
+            let may_exit = match self {
+                Self::Ready { app, .. } => app.request_quit(),
+                _ => true,
+            };
+            if may_exit {
+                event_loop.exit();
+                return;
+            }
+        }
+        if let Self::Ready { app, .. } = self
+            && app.take_quit_ready()
+        {
             event_loop.exit();
             return;
         }
@@ -4284,6 +4310,9 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     // i18n Task 04:主窗口获焦立即刷新语言快照(跨 GUI 进程
                     // 同步的即时点,spec §4.3),绕过 2s 节拍。
                     app.refresh_locale_now();
+                }
+                WindowEvent::CloseRequested if !app.request_quit() => {
+                    // 有未保存修改:确认框处理完再退出(`take_quit_ready`)。
                 }
                 WindowEvent::CloseRequested => {
                     // 图干净,不是正确性要求——Drop 本身就会释放。

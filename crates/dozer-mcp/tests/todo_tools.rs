@@ -118,6 +118,8 @@ async fn add_list_toggle_and_edit_todo_via_mcp_tools() {
     let added = server
         .add_todo(Parameters(AddTodoParams {
             text: "写完 spec".into(),
+            category_id: None,
+            user_requested: false,
         }))
         .await
         .unwrap();
@@ -149,10 +151,20 @@ async fn add_list_toggle_and_edit_todo_via_mcp_tools() {
         }))
         .await
         .unwrap();
-    assert_eq!(
-        edited.structured_content.expect("结构化内容")["text"],
-        "改过的文字"
-    );
+    // 写操作只回 id 和状态,正文另查。
+    let ack = edited.structured_content.expect("结构化内容");
+    assert_eq!(ack["id"].as_i64(), Some(id));
+    assert!(ack.get("text").is_none());
+    let after = server
+        .list_todos(Parameters(ListTodosParams {
+            ids: Some(vec![id]),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .structured_content
+        .expect("结构化内容");
+    assert_eq!(after["todos"][0]["text"], "改过的文字");
 }
 
 #[tokio::test]
@@ -185,7 +197,11 @@ async fn blank_text_is_rejected_when_adding_and_creates_no_task() {
     let server = DozerMcpServer::new(Client::new(sock), session_id);
     for text in ["", "   ", " \n\t "] {
         let err = server
-            .add_todo(Parameters(AddTodoParams { text: text.into() }))
+            .add_todo(Parameters(AddTodoParams {
+                text: text.into(),
+                category_id: None,
+                user_requested: false,
+            }))
             .await
             .unwrap_err();
         assert!(
@@ -205,6 +221,8 @@ async fn blank_text_is_rejected_when_editing_and_keeps_the_old_text() {
     let added = server
         .add_todo(Parameters(AddTodoParams {
             text: "原文".into(),
+            category_id: None,
+            user_requested: false,
         }))
         .await
         .unwrap();
@@ -235,6 +253,8 @@ async fn text_with_surrounding_whitespace_is_still_accepted_as_given() {
     let added = server
         .add_todo(Parameters(AddTodoParams {
             text: "  两侧有空格  ".into(),
+            category_id: None,
+            user_requested: false,
         }))
         .await
         .unwrap();
@@ -299,6 +319,8 @@ async fn todo_tools_record_the_calling_agent_and_the_person() {
     let added = server
         .add_todo(Parameters(AddTodoParams {
             text: "agent 建的".into(),
+            category_id: None,
+            user_requested: false,
         }))
         .await
         .unwrap();
@@ -322,10 +344,11 @@ async fn todo_tools_record_the_calling_agent_and_the_person() {
         }))
         .await
         .unwrap();
-    let edited_value = edited.structured_content.expect("结构化内容");
+    assert_eq!(edited.structured_content.expect("结构化内容")["id"], id + 1);
+    let all = self::listed(&server).await;
+    let edited_value = all.iter().find(|t| t["id"] == id + 1).expect("改过的任务");
     assert_eq!(edited_value["created_by"], "user");
     assert_eq!(edited_value["updated_by"], "claude");
-    assert_eq!(edited_value["id"], id + 1);
 }
 
 fn category(name: &str, parent_id: Option<i64>) -> Parameters<AddTodoCategoryParams> {

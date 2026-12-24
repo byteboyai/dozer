@@ -33,6 +33,8 @@ pub enum TodoState {
     InProgress,
     /// 待验收:agent 做完了,等用户看过后勾选完成。
     Review,
+    /// 受阻:做不下去,原因写在正文末尾。
+    Blocked,
     Done,
     /// 搁置(用户主动"拿回/暂停",服务端存储位 `paused`)。优先级在
     /// `Done` 之下、`InProgress` 之上:一个既完成又(残留)搁置的按完成算;
@@ -76,6 +78,7 @@ pub fn todo_display_state(item: &TodoInfo, target_alive: bool) -> TodoState {
     match item.work_state {
         // 保存下来的状态不看会话死活。
         Some(dozer_model::TodoWorkState::Review) => TodoState::Review,
+        Some(dozer_model::TodoWorkState::Blocked) => TodoState::Blocked,
         Some(dozer_model::TodoWorkState::InProgress) => TodoState::InProgress,
         None if item.dispatch_session_id.is_some() && target_alive => TodoState::InProgress,
         None => TodoState::Pending,
@@ -175,6 +178,8 @@ pub struct WorkspaceState {
     /// 新增任务框高度(逻辑像素)。前端拖拽手柄调高后经 `AddHeight` 事件写回,
     /// 0 表示"未拖过、用默认高",视图侧一律 `max(ADD_INPUT_MIN_HEIGHT)` 兜底。
     pub add_input_height: f32,
+    /// 网页回存的视图状态,按项目,只在本次运行内保留。
+    pub ui_state: std::collections::HashMap<i64, String>,
     pub selected_row: Option<usize>,
     /// 新增任务后"置顶 + 选中保持 2 秒"的计时态。`Some(Flash)` 表示刚新增
     /// 了一条任务,其卡片的 `selected_row` 高亮要在 `flash.until` 时刻自动
@@ -814,6 +819,11 @@ pub enum Message {
     SetCategory(i64, Option<i64>),
     /// webview `AddHeight`:新增框高度(px),由 `set_add_input_height` 钳制。
     AddHeight(f32),
+    /// webview `UiState`:保存网页的视图状态。
+    UiState {
+        project_id: i64,
+        state: String,
+    },
     /// webview 加载失败后原生占位页的「重试」。
     ContentRetry,
 }

@@ -10,8 +10,9 @@ interface Props {
   status: StatusFilter;
   /** 看板下状态由列表达,隐藏状态筛选 */
   showStatusFilter: boolean;
+  searching: boolean;
   onDraft(v: string): void;
-  onSubmit(): void;
+  onSubmit(explicit: boolean): void;
   onOpenStatusFilter(anchor: DOMRect): void;
 }
 
@@ -39,12 +40,13 @@ export function Toolbar(p: Props) {
         onKeyDown={(e) => {
           if (isInlineCommit(e)) {
             e.preventDefault();
-            p.onSubmit();
+            p.onSubmit(true);
           }
         }}
-        onBlur={() => p.onSubmit()}
+        onBlur={() => p.onSubmit(false)}
       />
-      <button type="button" class="icon-btn" aria-label={t('toolbar.search', 'Search')} onClick={() => p.onSubmit()}>
+      <button type="button" class="icon-btn" aria-label={t('toolbar.search', 'Search')} aria-busy={p.searching} onClick={() => p.onSubmit(true)}>
+        {p.searching ? <span class="search-spinner" aria-hidden="true" /> : (
         <svg
           aria-hidden="true"
           width="18"
@@ -59,6 +61,7 @@ export function Toolbar(p: Props) {
           <circle cx="11" cy="11" r="8" />
           <path d="m21 21-4.3-4.3" />
         </svg>
+        )}
       </button>
     </div>
   );

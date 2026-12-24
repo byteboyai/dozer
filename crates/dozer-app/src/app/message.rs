@@ -332,6 +332,8 @@ pub enum Message {
     ProjectTabSwitch(i64),
     /// 项目页签:点页签的 × → 关闭该页签,并结束该项目下所有会话。
     ProjectTabClose(i64),
+    /// 未保存确认框(关项目 / 退出)的选择。
+    UnsavedExit(crate::app::UnsavedChoice),
     /// 项目页签:`App::ensure_loaded` 的异步促成完成——素材已取回,由
     /// `update` 在 UI 线程上装配成 `Workspace`,替换掉那份"加载中"占位
     /// (载荷是一次性信封,见 [`RestorePayload`])。

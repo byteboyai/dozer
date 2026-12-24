@@ -72,6 +72,12 @@ impl App {
             project::Message::OpenLink(path) => {
                 // 项目链接打开的文件进 Project 面板右配对的预览(`ws.project_preview`),
                 // 不冲进 Files 预览——两条预览各自独立,互相不打扰。
+                if let Some(ws) = self
+                    .active_project_id
+                    .and_then(|id| loaded_workspace_mut(&mut self.projects, id))
+                {
+                    ws.project_panel.memory_tab_active = false;
+                }
                 self.project_preview_open_path(path);
             }
             project::Message::Pick(target) => {
