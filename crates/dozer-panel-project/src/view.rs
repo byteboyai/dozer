@@ -353,11 +353,20 @@ pub fn view<'a, M: 'a>(
         ))
         .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
     let mut body = column![head, scroll].spacing(0);
-    if let Some(run) = &ws_state.scaffold_run
-        && run.started
-        && !ws_state.scaffold_popup_open
-    {
-        body = body.push(background_repair_row(run, locale).map(|m| display.wrap(m)));
+    if !ws_state.scaffold_popup_open {
+        if let Some(run) = &ws_state.scaffold_run
+            && run.started
+        {
+            body = body.push(
+                background_repair_row(&run.backfill, run.batch_id, run.cancel_pending, locale)
+                    .map(|m| display.wrap(m)),
+            );
+        } else if let Some(bg) = &ws_state.background_batch {
+            body = body.push(
+                background_repair_row(&bg.backfill, Some(bg.batch_id), bg.cancel_pending, locale)
+                    .map(|m| display.wrap(m)),
+            );
+        }
     }
     let body = body.push(project_footer_bar(locale).map(|m| display.wrap(m)));
 
@@ -432,12 +441,15 @@ pub fn footer_min_width() -> f32 {
 }
 
 /// 弹窗关掉后仍留在面板上的修复进度条:补总结在后台继续,并允许取消排队任务。
+/// 重启后从 dozerd 认领的后台批次也用这一行显示。
 fn background_repair_row<'a>(
-    run: &'a ScaffoldRunState,
+    backfill: &'a BackfillStepState,
+    batch_id: Option<i64>,
+    cancel_pending: bool,
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let colors = byteui::theme::color::current();
-    let (glyph, glyph_color, detail) = match &run.backfill {
+    let (glyph, glyph_color, detail) = match backfill {
         BackfillStepState::Pending => (
             "…",
             colors.gold,
@@ -507,14 +519,14 @@ fn background_repair_row<'a>(
     .spacing(6)
     .align_y(iced_widget::core::Alignment::Center);
     let running = !matches!(
-        run.backfill,
+        backfill,
         BackfillStepState::Done(_) | BackfillStepState::Failed(_)
     );
-    if running && run.batch_id.is_some() {
+    if running && batch_id.is_some() {
         row_content = row_content.push(scaffold_action_maybe(
             t("scaffold.cancel_summary", "Cancel queued", locale),
             colors.red,
-            (!run.cancel_pending).then_some(Message::SummaryBackfillCancel),
+            (!cancel_pending).then_some(Message::SummaryBackfillCancel),
         ));
     }
     if !running {

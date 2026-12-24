@@ -406,24 +406,35 @@ pub fn update(
             }
         }
         Message::SummaryBackfillCancel => {
-            let Some(run) = &ws_state.scaffold_run else {
-                return;
-            };
-            if run.cancel_pending {
-                return;
-            }
-            let batch_id = run.batch_id.or_else(|| match &run.preview {
-                ScaffoldPreviewState::Loaded(preview) => {
-                    preview.active_batch.as_ref().map(|b| b.batch_id)
+            let batch_id = if let Some(run) = &ws_state.scaffold_run {
+                if run.cancel_pending {
+                    return;
                 }
-                _ => None,
-            });
-            let Some(batch_id) = batch_id else {
+                let id = run.batch_id.or_else(|| match &run.preview {
+                    ScaffoldPreviewState::Loaded(preview) => {
+                        preview.active_batch.as_ref().map(|b| b.batch_id)
+                    }
+                    _ => None,
+                });
+                let Some(id) = id else {
+                    return;
+                };
+                if let Some(run) = ws_state.scaffold_run.as_mut() {
+                    run.cancel_pending = true;
+                }
+                id
+            } else if let Some(bg) = &ws_state.background_batch {
+                if bg.cancel_pending {
+                    return;
+                }
+                let id = bg.batch_id;
+                if let Some(bg) = ws_state.background_batch.as_mut() {
+                    bg.cancel_pending = true;
+                }
+                id
+            } else {
                 return;
             };
-            if let Some(run) = ws_state.scaffold_run.as_mut() {
-                run.cancel_pending = true;
-            }
             let emit = ws_state
                 .requests
                 .scope(Some(project_id))
@@ -437,6 +448,62 @@ pub fn update(
                 emit(Message::SummaryBackfillCancelDone(project_id, res));
             });
         }
+        Message::BackgroundBatchFound(_, batch) => {
+            // 批次已结束、或本会话正在跟踪同一批次时忽略(避免重复轮询)。
+            if batch.queued == 0 && batch.running == 0 {
+                return;
+            }
+            if ws_state
+                .scaffold_run
+                .as_ref()
+                .is_some_and(|run| run.batch_id == Some(batch.batch_id) && run.background_running())
+            {
+                return;
+            }
+            if ws_state
+                .background_batch
+                .as_ref()
+                .is_some_and(|bg| bg.batch_id == batch.batch_id)
+            {
+                return;
+            }
+            let progress = backfill_progress(&batch);
+            let batch_id = batch.batch_id;
+            ws_state.background_batch = Some(BackgroundSummaryBatch {
+                batch_id,
+                backfill: BackfillStepState::Running(progress),
+                cancel_pending: false,
+            });
+            let emit = shared(emit);
+            spawn_background_batch_poll(
+                project_id,
+                batch_id,
+                services.transcript.clone(),
+                handle,
+                emit,
+            );
+        }
+        Message::BackgroundBatchProgress(_, batch) => {
+            let Some(bg) = ws_state.background_batch.as_mut() else {
+                return;
+            };
+            if bg.batch_id != batch.batch_id {
+                return;
+            }
+            let progress = backfill_progress(&batch);
+            bg.backfill = if batch.queued == 0 && batch.running == 0 {
+                bg.cancel_pending = false;
+                BackfillStepState::Done(progress)
+            } else {
+                BackfillStepState::Running(progress)
+            };
+        }
+        Message::BackgroundBatchFailed(_, error) => {
+            if let Some(bg) = ws_state.background_batch.as_mut() {
+                bg.backfill = BackfillStepState::Failed(error);
+                bg.cancel_pending = false;
+            }
+        }
         Message::SummaryBackfillCancelDone(_, result) => {
             let external_batch = ws_state
                 .scaffold_run
@@ -444,6 +511,9 @@ pub fn update(
                 .is_some_and(|run| run.batch_id.is_none() && !run.started);
             if let Some(run) = ws_state.scaffold_run.as_mut() {
                 run.cancel_pending = false;
+            }
+            if let Some(bg) = ws_state.background_batch.as_mut() {
+                bg.cancel_pending = false;
             }
             match result {
                 Ok(()) => {
@@ -480,6 +550,14 @@ pub fn update(
                 .is_some_and(|run| !run.started || run.all_done());
             if clear {
                 ws_state.scaffold_run = None;
+            }
+            if ws_state.background_batch.as_ref().is_some_and(|bg| {
+                matches!(
+                    bg.backfill,
+                    BackfillStepState::Done(_) | BackfillStepState::Failed(_)
+                )
+            }) {
+                ws_state.background_batch = None;
             }
         }
         Message::MemoriesLoaded(memories) => {
@@ -1405,6 +1483,7 @@ pub fn request_memories_refresh(
 }
 
 /// 面板切入:刷新共享记忆与项目规则列表(README 的展开/定位是 host 的预览动作,不在这里)。
+/// 同时探测 dozerd 里是否还有本项目进行中的补总结批次(重启后可重新显示进度并取消)。
 pub fn on_activate(state: &WorkspaceState, ctx: &ActivationCtx<Message>) {
     request_memories_refresh(
         &state.requests,
@@ -1420,6 +1499,102 @@ pub fn on_activate(state: &WorkspaceState, ctx: &ActivationCtx<Message>) {
         ctx.io.handle(),
         ctx.io.emitter(),
     );
+    if state.background_batch.is_none()
+        && !state
+            .scaffold_run
+            .as_ref()
+            .is_some_and(|run| run.background_running())
+        && let Some(path) = ctx.project_path.clone()
+    {
+        spawn_background_batch_probe(
+            ctx.project_id,
+            path,
+            ctx.io.services().transcript.clone(),
+            ctx.io.handle(),
+            ctx.io.emitter(),
+        );
+    }
+}
+
+fn backfill_progress(batch: &dozer_model::SummaryBatchInfo) -> BackfillProgress {
+    BackfillProgress {
+        completed: batch
+            .total
+            .saturating_sub(batch.queued)
+            .saturating_sub(batch.running),
+        total: batch.total,
+        succeeded: batch.succeeded,
+        failed: batch.failed,
+        skipped: batch.skipped,
+        cancelled: batch.cancelled,
+    }
+}
+
+/// 打开项目面板时只读探测:有进行中的补总结批次才发 `BackgroundBatchFound`。
+/// 没批次/不支持转录的产品静默忽略(不打扰用户)。
+fn spawn_background_batch_probe(
+    project_id: i64,
+    repo_path: std::path::PathBuf,
+    transcript: Arc<dyn TranscriptService>,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    let cwd = repo_path.to_string_lossy().into_owned();
+    handle.spawn(async move {
+        if let Ok(preview) = transcript.preview_summary_batch(cwd).await
+            && let Some(batch) = preview.active_batch
+            && (batch.queued > 0 || batch.running > 0)
+        {
+            emit(Message::BackgroundBatchFound(project_id, batch));
+        }
+    });
+}
+
+/// 认领的后台补总结批次轮询进度,直到没有排队/运行中的任务。
+fn spawn_background_batch_poll(
+    project_id: i64,
+    batch_id: i64,
+    transcript: Arc<dyn TranscriptService>,
+    handle: &tokio::runtime::Handle,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    handle.spawn(async move {
+        loop {
+            tokio::time::sleep(SUMMARY_BACKFILL_POLL_INTERVAL).await;
+            match transcript.get_summary_batch(batch_id).await {
+                Ok(Some(batch)) => {
+                    let terminal = batch.queued == 0 && batch.running == 0;
+                    emit(Message::BackgroundBatchProgress(project_id, batch));
+                    if terminal {
+                        break;
+                    }
+                }
+                Ok(None) => {
+                    crate::log::warn("后台批次不存在,停止轮询", &batch_id.to_string());
+                    emit(Message::BackgroundBatchFailed(
+                        project_id,
+                        i18n::keyed(
+                            "error.summary_batch_missing",
+                            "Summary batch not found, please retry",
+                        ),
+                    ));
+                    break;
+                }
+                Err(e) => {
+                    crate::log::warn("查询后台总结批次失败,停止轮询", &e.to_string());
+                    emit(Message::BackgroundBatchFailed(
+                        project_id,
+                        i18n::keyed_args(
+                            "error.summary_failed",
+                            "Failed to summarize: {error}",
+                            &[("error", &e.message)],
+                        ),
+                    ));
+                    break;
+                }
+            }
+        }
+    });
 }
 
 const SUMMARY_BACKFILL_POLL_INTERVAL: std::time::Duration = if cfg!(test) {

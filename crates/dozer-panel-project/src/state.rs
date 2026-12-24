@@ -120,6 +120,16 @@ impl ScaffoldRunState {
     }
 }
 
+/// 重启后从 `dozerd` 认领的、仍在后台运行的补总结批次。独立于
+/// `scaffold_run`(那次修复流程的状态早已随进程结束),只用于在面板底部
+/// 显示进度与取消按钮,直到批次结束。
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackgroundSummaryBatch {
+    pub batch_id: i64,
+    pub backfill: BackfillStepState,
+    pub cancel_pending: bool,
+}
+
 /// 新建共享记忆的表单草稿。四个字段分别对应 `write_memory` 的入参,
 /// 用具名结构体而不是四个散落的 `String` 局部变量,避免以后传参时顺序
 /// 传错(`title`/`kind`/`description` 三个 `String` 相邻,属于 CLAUDE.md
@@ -430,6 +440,8 @@ pub struct WorkspaceState {
     pub(crate) rule_pending: Option<i64>,
     pub error: Option<LocalizedText>,
     pub scaffold_run: Option<ScaffoldRunState>,
+    /// 重启后仍在本项目后台运行的补总结批次(打开面板时探测到)。
+    pub background_batch: Option<BackgroundSummaryBatch>,
     /// "修复项目"弹窗是否打开(后台运行时可为 false,运行状态保留在
     /// `scaffold_run` 里供面板进度条显示)。
     pub scaffold_popup_open: bool,
@@ -913,6 +925,12 @@ pub enum Message {
     /// 取消批次里未完成的任务。
     SummaryBackfillCancel,
     SummaryBackfillCancelDone(i64, Result<(), String>),
+    /// 打开项目面板时探测到 dozerd 里仍有进行中的补总结批次(重启后认领)。
+    BackgroundBatchFound(i64, dozer_model::SummaryBatchInfo),
+    /// 认领的后台批次轮询到最新状态。
+    BackgroundBatchProgress(i64, dozer_model::SummaryBatchInfo),
+    /// 认领的后台批次轮询失败/批次消失。
+    BackgroundBatchFailed(i64, LocalizedText),
     /// 关闭"修复项目"弹窗:未开始则丢弃状态;已开始则弹窗关闭但后台继续。
     ScaffoldPopupClose,
     /// 共享记忆列表拉取结果。

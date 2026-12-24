@@ -20,7 +20,10 @@ impl App {
             | project::Message::SummaryBatchStarted(project_id, ..)
             | project::Message::SummaryBackfillProgress(project_id, ..)
             | project::Message::SummaryBackfillFailed(project_id, ..)
-            | project::Message::SummaryBackfillCancelDone(project_id, ..)) => {
+            | project::Message::SummaryBackfillCancelDone(project_id, ..)
+            | project::Message::BackgroundBatchFound(project_id, ..)
+            | project::Message::BackgroundBatchProgress(project_id, ..)
+            | project::Message::BackgroundBatchFailed(project_id, ..)) => {
                 let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id) else {
                     return;
                 };
@@ -45,15 +48,15 @@ impl App {
                 // (`spawn_conversations_refresh` 唯一写入点)不会自动感知
                 // `session_summaries` 表的新增行——不重新拉一次,对话列表会一直
                 // 显示"未总结"直到用户重开项目 tab 或触发别的回合结束刷新。
-                let refresh_conversations = matches!(
-                    &msg,
-                    project::Message::SummaryBackfillProgress(
-                        _,
-                        completed,
-                        total,
-                        ..
-                    ) if completed >= total
-                );
+                let refresh_conversations = match &msg {
+                    project::Message::SummaryBackfillProgress(_, completed, total, ..) => {
+                        completed >= total
+                    }
+                    project::Message::BackgroundBatchProgress(_, batch) => {
+                        batch.queued == 0 && batch.running == 0
+                    }
+                    _ => false,
+                };
                 let services = crate::host_adapters::services::services_for(&self.client);
                 let handle = self.handle.clone();
                 let proxy = self.proxy.clone();

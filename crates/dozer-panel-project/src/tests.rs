@@ -1125,6 +1125,123 @@ fn on_activate_requests_the_shared_memories() {
     ));
 }
 
+#[test]
+fn on_activate_discovers_a_running_background_summary_batch() {
+    use dozer_model::SummaryBatchPreview;
+    let rt = runtime();
+    let active = batch(5, 3, 1, 1, 0, 0);
+    let fake = FakeProject::default().with_preview(Ok(SummaryBatchPreview {
+        total: 5,
+        to_generate: 4,
+        skipped: 1,
+        active_batch: Some(active.clone()),
+    }));
+    let (ctx, rx) = offline_ctx::<Message>(&rt, 7, Some(PathBuf::from("/tmp/demo")));
+    let ctx = dozer_panel_host::ActivationCtx {
+        io: ctx.io.with_services(fake.clone().into_services()),
+        ..ctx
+    };
+    on_activate(&WorkspaceState::default(), &ctx);
+    let mut found = None;
+    for _ in 0..4 {
+        let Ok(msg) = rx.recv_timeout(TIMEOUT) else {
+            break;
+        };
+        if let Message::BackgroundBatchFound(project_id, batch) = msg {
+            found = Some((project_id, batch));
+            break;
+        }
+    }
+    let (project_id, batch) = found.expect("应探测到进行中的后台批次");
+    assert_eq!(project_id, 7);
+    assert_eq!(batch.batch_id, active.batch_id);
+    assert!(
+        fake.calls()
+            .iter()
+            .any(|c| c == "preview_summary_batch(/tmp/demo)")
+    );
+}
+
+#[test]
+fn background_batch_found_tracks_progress_and_finishes() {
+    let rt = runtime();
+    let fake = FakeProject::default().with_batches(vec![Ok(Some(batch(5, 0, 0, 5, 0, 0)))]);
+    let services = fake.into_services();
+    let mut ws = new_ws();
+    let rx = run(
+        &mut ws,
+        Message::BackgroundBatchFound(1, batch(5, 3, 1, 1, 0, 0)),
+        1,
+        &services,
+        &rt,
+    );
+    let bg = ws.background_batch.as_ref().expect("应记录后台批次");
+    assert_eq!(bg.batch_id, 7);
+    assert_eq!(
+        bg.backfill,
+        BackfillStepState::Running(BackfillProgress {
+            completed: 1,
+            total: 5,
+            succeeded: 1,
+            failed: 0,
+            skipped: 0,
+            cancelled: 0,
+        })
+    );
+    let msg = rx.recv_timeout(TIMEOUT).expect("应轮询到批次进度");
+    assert!(matches!(&msg, Message::BackgroundBatchProgress(1, b) if b.queued == 0 && b.running == 0));
+    run(&mut ws, msg, 1, &services, &rt);
+    assert!(matches!(
+        &ws.background_batch.as_ref().unwrap().backfill,
+        BackfillStepState::Done(p) if p.completed == 5 && p.succeeded == 5
+    ));
+    // 已结束的后台批次行可以用 Close 清掉。
+    run(&mut ws, Message::ScaffoldPopupClose, 1, &services, &rt);
+    assert!(ws.background_batch.is_none());
+}
+
+#[test]
+fn background_batch_cancel_targets_the_discovered_batch_id() {
+    let rt = runtime();
+    let fake = FakeProject::default().with_cancel(Ok(()));
+    let services = fake.clone().into_services();
+    let mut ws = new_ws();
+    ws.background_batch = Some(BackgroundSummaryBatch {
+        batch_id: 7,
+        backfill: BackfillStepState::Running(BackfillProgress {
+            completed: 1,
+            total: 5,
+            ..Default::default()
+        }),
+        cancel_pending: false,
+    });
+    let rx = run(&mut ws, Message::SummaryBackfillCancel, 1, &services, &rt);
+    assert!(ws.background_batch.as_ref().unwrap().cancel_pending);
+    let reply = recv_n(&rx, 1).remove(0);
+    run(&mut ws, reply, 1, &services, &rt);
+    assert!(!ws.background_batch.as_ref().unwrap().cancel_pending);
+    assert_eq!(fake.calls(), ["cancel_summary_batch(7)"]);
+}
+
+#[test]
+fn background_batch_found_ignores_already_finished_batches() {
+    let rt = runtime();
+    let services = test_services();
+    let mut ws = new_ws();
+    let rx = run(
+        &mut ws,
+        Message::BackgroundBatchFound(1, batch(5, 0, 0, 5, 0, 0)),
+        1,
+        &services,
+        &rt,
+    );
+    assert!(ws.background_batch.is_none());
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(20))
+            .is_err()
+    );
+}
+
 fn collect() -> (
     impl Fn(Message) + Send + Sync + 'static,
     mpsc::Receiver<Message>,
