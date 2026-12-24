@@ -575,7 +575,11 @@ async fn stale_env_session_in_daemon_profile_follows_the_cwd_like_full() {
 fn helper_and_daemon_do_not_ship_the_browser_playbook() {
     use rmcp::ServerHandler;
     let dir = tempfile::tempdir().unwrap();
-    for profile in [McpProfile::Helper, McpProfile::Daemon] {
+    for profile in [
+        McpProfile::Helper,
+        McpProfile::Daemon,
+        McpProfile::GroupChat,
+    ] {
         let server = DozerMcpServer::with_profile(
             offline_client(),
             None,
@@ -591,7 +595,7 @@ fn helper_and_daemon_do_not_ship_the_browser_playbook() {
         );
         assert_eq!(
             instructions.contains("add_todo"),
-            profile == McpProfile::Daemon,
+            matches!(profile, McpProfile::Daemon | McpProfile::GroupChat),
             "only the profile that registers the todo tools ships the todo playbook"
         );
     }

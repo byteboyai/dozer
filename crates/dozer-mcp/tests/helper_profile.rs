@@ -278,10 +278,23 @@ fn profile_parse_accepts_known_and_rejects_unknown() {
     assert_eq!(McpProfile::parse("helper"), Ok(McpProfile::Helper));
     assert_eq!(McpProfile::parse("daemon"), Ok(McpProfile::Daemon));
     assert_eq!(McpProfile::parse("full"), Ok(McpProfile::Full));
+    assert_eq!(McpProfile::parse("group-chat"), Ok(McpProfile::GroupChat));
     for bad in ["", "HELPER", "daemons"] {
         let err = McpProfile::parse(bad).unwrap_err();
-        assert!(err.contains("helper|daemon|full"), "{err}");
+        assert!(err.contains("helper|daemon|full|group-chat"), "{err}");
     }
+}
+
+#[test]
+fn group_chat_profile_only_allows_add_and_list_todos() {
+    let allowed: Vec<&str> = McpFeatures::all_tool_names()
+        .into_iter()
+        .filter(|name| McpProfile::GroupChat.allows(name))
+        .collect();
+    assert_eq!(allowed, vec!["list_todos", "add_todo"]);
+    assert!(!McpProfile::GroupChat.allows("toggle_todo"));
+    assert!(!McpProfile::GroupChat.allows("write_memory"));
+    assert!(!McpProfile::GroupChat.allows("browser_observe"));
 }
 
 #[test]

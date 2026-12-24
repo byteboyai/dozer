@@ -162,7 +162,7 @@ fn unknown_profile_exits_2_with_usage() {
     assert!(
         stderr
             .lines()
-            .any(|line| line.contains("serve [--profile helper|daemon|full]")),
+            .any(|line| line.contains("serve [--profile helper|daemon|full|group-chat]")),
         "用法行应列出全部合法取值: {stderr}"
     );
 }

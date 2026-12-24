@@ -3,9 +3,12 @@
 //! - 不用分隔符 JSON 协议,直接取最终文本作为回复;
 //! - 子进程 `kill_on_drop(true)`,超时/取消时真正杀掉,不留孤儿;
 //! - 检查退出码,stderr 尾部进入失败原因;
-//! - **只读**:Codex `--sandbox read-only`,Claude 工具白/黑名单,Qodercn、Codebuddy
-//!   限定内置工具集为读/搜。Opencode 没有经实测验证的只读模式,保持不支持。**严禁**加
-//!   `--dangerously-skip-permissions`/`-y`(Todo 任务处理里有,群聊不能抄)。
+//! - **只读文件/命令 + 可联网 + 可建任务**:Codex `--sandbox read-only`,
+//!   Claude/Codebuddy/Qodercn 限定内置工具集为读/搜/联网,禁止写与执行;
+//!   每家只接入本产品 `dozer-mcp --profile group-chat`(仅 `add_todo` /
+//!   `list_todos`,按项目工作目录归属)。Opencode 没有经实测验证的只读模式,
+//!   保持不支持。**严禁**加 `--dangerously-skip-permissions`/`-y`(Todo 任务处理
+//!   里有,群聊不能抄)。
 
 use crate::headless_agent::{bare_program_name, resolve_binary_path};
 use crate::process_runner::{ExecutionFailure, ExecutionSpec};
@@ -32,39 +35,39 @@ const CLAUDE_STDIN_POINTER: &str = "请严格按 stdin 中给出的群聊记录�
 /// 这类元评论会混进群聊发言。
 const QODERCN_POINTER: &str = "请严格按上文给出的群聊记录与规则发言,只输出你的发言内容。";
 
-/// Claude 只读:允许读/搜,禁止写、执行、联网。**以 Task 0 findings 为准**。
-const CLAUDE_READONLY_ARGS: [&str; 4] = [
-    "--allowedTools",
-    "Read,Grep,Glob",
-    "--disallowedTools",
-    "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
-];
+/// 群聊 MCP 配置里使用的服务器名;Claude/Codebuddy/Qodercn 里的 MCP 工具名
+/// 因此是 `mcp__dozer__add_todo` / `mcp__dozer__list_todos`。
+const GROUP_MCP_SERVER: &str = "dozer";
+const GROUP_MCP_TOOLS: &str = "mcp__dozer__add_todo,mcp__dozer__list_todos";
 
-/// Codebuddy 只读(2.170.0,收尾计划 R4 金丝雀实测):`--tools` 把内置工具集限定为
-/// 读/搜(模型自述工具集只有 `Read`/`Glob`/`Grep`),写文件、跑 shell、联网都没有对应
-/// 工具;`--disallowedTools` 是第二道防线。`--no-session-persistence` 后
-/// `~/.codebuddy/projects/` 下不新增项目目录(它另在 `traces/`、`logs/` 写运行记录,
-/// 不是可恢复会话)。不加 `-y`/`--permission-mode`。
-const CODEBUDDY_READONLY_ARGS: [&str; 4] = [
-    "--tools",
-    "Read,Grep,Glob",
-    "--disallowedTools",
-    "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
-];
+/// 只读文件/命令、允许联网(WebSearch/WebFetch)、可调用任务 MCP。
+/// Claude 工具白/黑名单。
+const CLAUDE_ALLOWED_TOOLS: &str =
+    "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos";
+const CLAUDE_DISALLOWED_TOOLS: &str = "Bash,Edit,Write,NotebookEdit";
 
-/// Qodercn 只读:`--tools` 把**内置工具集**限定为读/搜(不是放开再黑名单),
-/// 黑名单是第二道防线。以收尾计划 T3c 的金丝雀实测为准:写文件、跑 shell、联网
-/// 三步都没有对应工具,读取成功。参数顺序与实测一致(`--tools` 是变长参数,后面
-/// 紧跟另一个 `--` 开头的选项来收尾)。
-const QODERCN_TOOLS: &str = "Read,Grep,Glob";
-const QODERCN_DENIED_TOOLS: [&str; 6] = [
-    "Bash",
-    "Edit",
-    "Write",
-    "NotebookEdit",
-    "WebFetch",
+/// Codebuddy:不能用 `--tools` 白名单(那会把 MCP 工具从模型请求里滤掉),
+/// 改为 `--allowedTools` 逐项放行读/搜/联网/任务 MCP(含它包一层 MCP 调用的
+/// `DeferExecuteTool`),`--disallowedTools` 拒绝写文件与执行;非白名单工具
+/// 在非交互模式下也拿不到审批。MCP 只加载群聊最小面并忽略用户配置。
+const CODEBUDDY_ALLOWED_TOOLS: [&str; 8] = [
+    "Read",
+    "Grep",
+    "Glob",
     "WebSearch",
+    "WebFetch",
+    "DeferExecuteTool",
+    "mcp__dozer__add_todo",
+    "mcp__dozer__list_todos",
 ];
+const CODEBUDDY_DISALLOWED_TOOLS: &str = "Bash,Edit,Write,NotebookEdit,PowerShell";
+
+/// Qodercn:`--tools` 限定内置工具集(读/搜/联网),黑名单第二道防线;
+/// `--allowed-tools` 放行联网与任务 MCP,`--allowed-mcp-server-names` 只留群聊。
+const QODERCN_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch";
+const QODERCN_DENIED_TOOLS: [&str; 4] = ["Bash", "Edit", "Write", "NotebookEdit"];
+const QODERCN_ALLOWED_TOOLS: &str =
+    "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos";
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -118,6 +121,44 @@ pub trait GroupAgentRunner: Send + Sync {
     ) -> BoxFuture<'a, Result<String, TurnError>>;
 }
 
+/// 群聊 MCP 进程的可执行文件:优先当前可执行文件同目录的 `dozer-mcp`(打包后
+/// `Contents/MacOS/dozer-mcp` / 开发态 `target/debug/dozer-mcp`),测试二进制在
+/// `deps/` 下时向上找一层;都没有则退回裸命令名由 PATH 解析。
+fn group_mcp_exe() -> String {
+    let name = dozer_core::paths::ProductId::dozer().mcp_bin();
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.file_name().is_some_and(|n| n == "deps") {
+                if let Some(parent) = dir.parent() {
+                    candidates.push(parent.join(&name));
+                }
+            }
+            candidates.push(dir.join(&name));
+        }
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or(name)
+}
+
+/// Claude/Codebuddy/Qodercn 共用的 MCP 配置(严格模式,只挂群聊最小面)。
+fn group_mcp_config_json(exe: &str) -> String {
+    serde_json::json!({
+        "mcpServers": {
+            (GROUP_MCP_SERVER): {
+                "type": "stdio",
+                "command": exe,
+                "args": ["serve", "--profile", "group-chat"],
+                "env": {}
+            }
+        }
+    })
+    .to_string()
+}
+
 pub(crate) fn build_turn_command(
     agent: AgentKind,
     program: &str,
@@ -125,6 +166,8 @@ pub(crate) fn build_turn_command(
     prompt: &str,
     last_message_file: Option<&Path>,
 ) -> Option<(tokio::process::Command, Option<Vec<u8>>)> {
+    let mcp_exe = group_mcp_exe();
+    let mcp_config = group_mcp_config_json(&mcp_exe);
     match agent {
         AgentKind::Claude => {
             let mut cmd = tokio::process::Command::new(program);
@@ -133,7 +176,13 @@ pub(crate) fn build_turn_command(
                 .arg("-p")
                 .arg(CLAUDE_STDIN_POINTER)
                 .arg("--no-session-persistence")
-                .args(CLAUDE_READONLY_ARGS);
+                .arg("--allowedTools")
+                .arg(CLAUDE_ALLOWED_TOOLS)
+                .arg("--disallowedTools")
+                .arg(CLAUDE_DISALLOWED_TOOLS)
+                .arg("--mcp-config")
+                .arg(&mcp_config)
+                .arg("--strict-mcp-config");
             Some((cmd, Some(prompt.as_bytes().to_vec())))
         }
         AgentKind::Qodercn => {
@@ -148,6 +197,13 @@ pub(crate) fn build_turn_command(
             for tool in QODERCN_DENIED_TOOLS {
                 cmd.arg("--disallowed-tools").arg(tool);
             }
+            cmd.arg("--mcp-config")
+                .arg(&mcp_config)
+                .arg("--strict-mcp-config")
+                .arg("--allowed-mcp-server-names")
+                .arg(GROUP_MCP_SERVER)
+                .arg("--allowed-tools")
+                .arg(QODERCN_ALLOWED_TOOLS);
             Some((cmd, Some(prompt.as_bytes().to_vec())))
         }
         AgentKind::Codebuddy => {
@@ -157,18 +213,38 @@ pub(crate) fn build_turn_command(
                 .arg("-p")
                 .arg(CLAUDE_STDIN_POINTER)
                 .arg("--no-session-persistence")
-                .args(CODEBUDDY_READONLY_ARGS);
+                .arg("--disallowedTools")
+                .arg(CODEBUDDY_DISALLOWED_TOOLS)
+                .arg("--allowedTools");
+            for tool in CODEBUDDY_ALLOWED_TOOLS {
+                cmd.arg(tool);
+            }
+            cmd.arg("--mcp-config")
+                .arg(&mcp_config)
+                .arg("--strict-mcp-config");
             Some((cmd, Some(prompt.as_bytes().to_vec())))
         }
         AgentKind::Codex => {
             let mut cmd = tokio::process::Command::new(program);
             cmd.current_dir(project_dir)
                 .env_remove(dozer_core::paths::session_env())
+                // 允许联网搜索(Codex 的原生 web_search);文件/命令仍由只读沙箱限制。
+                .arg("--search")
                 .arg("exec")
                 .arg("--ephemeral")
                 .arg("--sandbox")
                 .arg("read-only")
-                .arg("--skip-git-repo-check");
+                .arg("--skip-git-repo-check")
+                // 忽略用户配置:只带群聊这一条 MCP(不加载用户其它 MCP/hooks/插件),
+                // 并对该 MCP 的工具默认放行(非交互模式下审批不可用)。用户其它配置
+                // 里的模型/provider 也不生效,使用 Codex 默认模型;文件与命令仍受只读
+                // 沙箱和默认审批约束。
+                .arg("--ignore-user-config")
+                .arg("-c")
+                .arg(format!(
+                    "mcp_servers={{ {GROUP_MCP_SERVER} = {{ command = {exe}, args = [\"serve\", \"--profile\", \"group-chat\"], default_tools_approval_mode = \"approve\" }} }}",
+                    exe = serde_json::to_string(&mcp_exe).unwrap_or_else(|_| "\"dozer-mcp\"".into()),
+                ));
             if let Some(path) = last_message_file {
                 cmd.arg("--output-last-message").arg(path);
             }
@@ -333,20 +409,37 @@ mod tests {
     }
 
     #[test]
-    fn claude_disallows_write_and_exec_tools() {
+    fn claude_allows_web_and_todo_mcp_but_not_writes_or_shell() {
         let (cmd, _) =
             build_turn_command(AgentKind::Claude, "claude", Path::new("/p"), "x", None).unwrap();
         let args = args_of(&cmd);
         let i = args.iter().position(|a| a == "--disallowedTools").unwrap();
-        for t in ["Bash", "Edit", "Write"] {
+        for t in ["Bash", "Edit", "Write", "NotebookEdit"] {
             assert!(args[i + 1].contains(t), "黑名单缺 {t}: {}", args[i + 1]);
         }
         let j = args.iter().position(|a| a == "--allowedTools").unwrap();
-        assert!(args[j + 1].contains("Read"));
+        for t in [
+            "Read,Grep,Glob",
+            "WebSearch",
+            "WebFetch",
+            "mcp__dozer__add_todo",
+            "mcp__dozer__list_todos",
+        ] {
+            assert!(args[j + 1].contains(t), "白名单缺 {t}: {}", args[j + 1]);
+        }
+        assert!(!args[i + 1].contains("WebSearch"));
+        assert!(!args[i + 1].contains("WebFetch"));
+        let k = args.iter().position(|a| a == "--mcp-config").unwrap();
+        let config: serde_json::Value = serde_json::from_str(&args[k + 1]).unwrap();
+        let server = &config["mcpServers"]["dozer"];
+        assert_eq!(server["args"][0], "serve");
+        assert_eq!(server["args"][1], "--profile");
+        assert_eq!(server["args"][2], "group-chat");
+        assert!(args.contains(&"--strict-mcp-config".to_string()));
     }
 
     #[test]
-    fn codex_command_is_read_only_sandbox_with_last_message_file() {
+    fn codex_command_is_read_only_sandbox_with_search_and_group_mcp() {
         let (cmd, stdin) = build_turn_command(
             AgentKind::Codex,
             "codex",
@@ -356,11 +449,21 @@ mod tests {
         )
         .unwrap();
         let args = args_of(&cmd);
+        assert_eq!(args[0], "--search");
         assert_eq!(
-            &args[..4],
+            &args[1..5],
             ["exec", "--ephemeral", "--sandbox", "read-only"]
         );
         assert!(args.contains(&"--skip-git-repo-check".to_string()));
+        assert!(args.contains(&"--ignore-user-config".to_string()));
+        let c = args.iter().position(|a| a == "-c").unwrap();
+        assert!(args[c + 1].contains("mcp_servers"), "{}", args[c + 1]);
+        assert!(args[c + 1].contains("group-chat"), "{}", args[c + 1]);
+        assert!(
+            args[c + 1].contains("default_tools_approval_mode"),
+            "{}",
+            args[c + 1]
+        );
         let i = args
             .iter()
             .position(|a| a == "--output-last-message")
@@ -368,11 +471,16 @@ mod tests {
         assert_eq!(args[i + 1], "/tmp/last.txt");
         assert_eq!(args.last().unwrap(), "提示词");
         assert_eq!(stdin, None);
-        assert!(!args.iter().any(|a| a.contains("dangerously")));
+        assert!(
+            !args
+                .iter()
+                .any(|a| a.contains("dangerously") || a.contains("bypass")),
+            "群聊不得跳过权限: {args:?}"
+        );
     }
 
     #[test]
-    fn qodercn_command_is_readonly_and_prompt_goes_through_stdin() {
+    fn qodercn_command_is_readonly_with_web_and_group_mcp() {
         let (cmd, stdin) = build_turn_command(
             AgentKind::Qodercn,
             "qodercn",
@@ -384,32 +492,39 @@ mod tests {
         let args = args_of(&cmd);
         assert_eq!(args[0], "-p");
         assert!(args.contains(&"--no-session-persistence".to_string()));
-        // 内置工具集被限定为只读三件套;不是「放开再黑名单」。
+        // 内置工具集:读/搜/联网;不含写与执行。
         let i = args.iter().position(|a| a == "--tools").unwrap();
-        assert_eq!(args[i + 1], "Read,Grep,Glob");
-        // 黑名单是第二道防线:写、执行、联网都列出。
+        assert_eq!(args[i + 1], "Read,Grep,Glob,WebSearch,WebFetch");
+        // 黑名单是第二道防线:写、执行列出;联网不再被禁。
         let denied: Vec<&str> = args
             .iter()
             .enumerate()
             .filter(|(_, a)| a.as_str() == "--disallowed-tools")
             .map(|(i, _)| args[i + 1].as_str())
             .collect();
-        for t in [
-            "Bash",
-            "Edit",
-            "Write",
-            "NotebookEdit",
-            "WebFetch",
-            "WebSearch",
-        ] {
+        for t in ["Bash", "Edit", "Write", "NotebookEdit"] {
             assert!(denied.contains(&t), "黑名单缺 {t}: {denied:?}");
+        }
+        assert!(!denied.contains(&"WebFetch"));
+        assert!(!denied.contains(&"WebSearch"));
+        let k = args.iter().position(|a| a == "--mcp-config").unwrap();
+        let config: serde_json::Value = serde_json::from_str(&args[k + 1]).unwrap();
+        assert_eq!(config["mcpServers"]["dozer"]["args"][2], "group-chat");
+        assert!(args.contains(&"--strict-mcp-config".to_string()));
+        let a = args.iter().position(|a| a == "--allowed-tools").unwrap();
+        for t in [
+            "WebSearch",
+            "WebFetch",
+            "mcp__dozer__add_todo",
+            "mcp__dozer__list_todos",
+        ] {
+            assert!(args[a + 1].contains(t), "允许工具缺 {t}: {}", args[a + 1]);
         }
         assert!(
             !args.iter().any(|a| a.contains("dangerously")
                 || a.contains("bypass")
                 || a == "-y"
-                || a == "--permission-mode"
-                || a == "--allowed-tools"),
+                || a == "--permission-mode"),
             "群聊不得放宽权限: {args:?}"
         );
         assert_eq!(stdin.as_deref(), Some("提示词".as_bytes()));
@@ -422,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn codebuddy_command_is_readonly_and_prompt_goes_through_stdin() {
+    fn codebuddy_command_is_readonly_with_web_and_group_mcp() {
         let (cmd, stdin) = build_turn_command(
             AgentKind::Codebuddy,
             "codebuddy",
@@ -434,28 +549,40 @@ mod tests {
         let args = args_of(&cmd);
         assert_eq!(args[0], "-p");
         assert!(args.contains(&"--no-session-persistence".to_string()));
-        // 内置工具集被限定为只读三件套;不是「放开再黑名单」。
-        let i = args.iter().position(|a| a == "--tools").unwrap();
-        assert_eq!(args[i + 1], "Read,Grep,Glob");
-        // 黑名单是第二道防线:写、执行、联网都列出。
+        // 不再用 `--tools`:它会把 MCP 工具从模型请求里滤掉。
+        assert!(!args.iter().any(|a| a == "--tools"));
         let i = args.iter().position(|a| a == "--disallowedTools").unwrap();
         let denied: Vec<&str> = args[i + 1].split(',').collect();
-        for t in [
-            "Bash",
-            "Edit",
-            "Write",
-            "NotebookEdit",
-            "WebFetch",
-            "WebSearch",
-        ] {
+        for t in ["Bash", "Edit", "Write", "NotebookEdit", "PowerShell"] {
             assert!(denied.contains(&t), "黑名单缺 {t}: {denied:?}");
         }
+        assert!(!denied.contains(&"WebFetch"));
+        assert!(!denied.contains(&"WebSearch"));
+        let k = args.iter().position(|a| a == "--mcp-config").unwrap();
+        let config: serde_json::Value = serde_json::from_str(&args[k + 1]).unwrap();
+        assert_eq!(config["mcpServers"]["dozer"]["args"][2], "group-chat");
+        assert!(args.contains(&"--strict-mcp-config".to_string()));
+        let a = args.iter().position(|a| a == "--allowedTools").unwrap();
+        let allowed: Vec<&str> = args[a + 1..k].iter().map(String::as_str).collect();
+        for t in [
+            "Read",
+            "Grep",
+            "Glob",
+            "WebSearch",
+            "WebFetch",
+            "DeferExecuteTool",
+            "mcp__dozer__add_todo",
+            "mcp__dozer__list_todos",
+        ] {
+            assert!(allowed.contains(&t), "允许工具缺 {t}: {allowed:?}");
+        }
+        assert!(!allowed.contains(&"Bash"));
+        assert!(!allowed.contains(&"Write"));
         assert!(
             !args.iter().any(|a| a.contains("dangerously")
                 || a.contains("bypass")
                 || a == "-y"
-                || a == "--permission-mode"
-                || a == "--allowedTools"),
+                || a == "--permission-mode"),
             "群聊不得放宽权限: {args:?}"
         );
         assert_eq!(stdin.as_deref(), Some("提示词".as_bytes()));

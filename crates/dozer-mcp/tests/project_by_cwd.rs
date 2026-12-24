@@ -1,4 +1,6 @@
 use dozer_client::{Client, NewSession};
+use dozer_mcp::McpFeatures;
+use dozer_mcp::profile::McpProfile;
 use dozer_mcp::server::{AddTodoParams, DozerMcpServer};
 use dozer_panel_todo::capabilities::ListTodosParams;
 use rmcp::handler::server::wrapper::Parameters;
@@ -146,4 +148,66 @@ async fn a_cwd_in_another_project_wins_over_a_stale_session_env() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn group_chat_profile_lists_only_add_and_list_todos_and_creates_in_cwd_project() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let project = client
+        .open_project(dir.path().to_str().unwrap())
+        .await
+        .unwrap()
+        .expect("project");
+    let server = DozerMcpServer::with_profile(
+        client.clone(),
+        None,
+        McpFeatures::all(),
+        "rmcp".into(),
+        McpProfile::GroupChat,
+    )
+    .with_cwd(Some(dir.path().to_path_buf()));
+    let mut names: Vec<String> = server
+        .registered_tools()
+        .iter()
+        .map(|t| t.name.to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, vec!["add_todo", "list_todos"]);
+
+    let asked = server
+        .add_todo(Parameters(AddTodoParams {
+            text: "用户明确要求记下的任务".into(),
+            category_id: None,
+            user_requested: true,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(asked.structured_content.unwrap()["suggested"], false);
+    let proposed = server
+        .add_todo(Parameters(AddTodoParams {
+            text: "agent 自己提的建议".into(),
+            category_id: None,
+            user_requested: false,
+        }))
+        .await
+        .unwrap();
+    assert_eq!(proposed.structured_content.unwrap()["suggested"], true);
+
+    let listed = server
+        .list_todos(Parameters(ListTodosParams::default()))
+        .await
+        .unwrap();
+    let listed = listed.structured_content.unwrap();
+    assert_eq!(listed["total"], 2, "默认列表列出未完成待办与建议项");
+    let suggested: Vec<bool> = listed["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["suggested"].as_bool().unwrap())
+        .collect();
+    assert!(suggested.contains(&true) && suggested.contains(&false));
+    let todos = client.list_todos(project.id).await.unwrap();
+    assert_eq!(todos.len(), 2, "两条都应落进群聊所在项目");
 }

@@ -540,8 +540,10 @@ impl DozerMcpServer {
         server_name: String,
         profile: crate::profile::McpProfile,
     ) -> Self {
-        let hide_session_tools =
-            profile == crate::profile::McpProfile::Daemon && session_id.is_none();
+        let hide_session_tools = matches!(
+            profile,
+            crate::profile::McpProfile::Daemon | crate::profile::McpProfile::GroupChat
+        ) && session_id.is_none();
         let enabled: std::collections::HashSet<&str> = features
             .tool_names()
             .into_iter()
@@ -2756,7 +2758,10 @@ impl DozerMcpServer {
     /// `daemon` 且没有会话时按工作目录解析项目;别的 profile 缺会话仍是旧报错。
     async fn resolve_scope(&self) -> anyhow::Result<crate::scope::Scope> {
         let Some(session_id) = self.session_id.as_deref() else {
-            if self.profile == crate::profile::McpProfile::Daemon {
+            if matches!(
+                self.profile,
+                crate::profile::McpProfile::Daemon | crate::profile::McpProfile::GroupChat
+            ) {
                 let projects = self
                     .client
                     .list_projects()
@@ -3066,7 +3071,7 @@ pub async fn run_for_profile(
         crate::profile::McpProfile::Helper => (None, features),
         // daemon 是给外部 agent 的:自己的会话变量有就带上,没有也不报错,
         // 也不判断"别家产品会话在"(外部 agent 本来就不在 Dozer 里)。
-        crate::profile::McpProfile::Daemon => {
+        crate::profile::McpProfile::Daemon | crate::profile::McpProfile::GroupChat => {
             let own = std::env::var(product.session_env)
                 .ok()
                 .filter(|v| !v.is_empty());
@@ -3158,7 +3163,7 @@ fn serve_profile_from_args(
     bin: &str,
     args: impl Iterator<Item = String>,
 ) -> Result<crate::profile::McpProfile, String> {
-    let usage = format!("用法: {bin} serve [--profile helper|daemon|full]");
+    let usage = format!("用法: {bin} serve [--profile helper|daemon|full|group-chat]");
     let args: Vec<String> = args.collect();
     let mut profile = crate::profile::McpProfile::Full;
     let mut index = 0;
@@ -3215,7 +3220,7 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
         }
         _ => {
             eprintln!(
-                "用法: {} <serve|install|uninstall> [agent] [--profile helper|daemon|full]",
+                "用法: {} <serve|install|uninstall> [agent] [--profile helper|daemon|full|group-chat]",
                 product.mcp_bin()
             );
             std::process::exit(2);
