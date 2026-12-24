@@ -2,6 +2,7 @@ import type { Group, Message, ViewPayload } from './types.ts';
 
 export const unloadedFixture: ViewPayload = {
   project_id: 1, loaded: false, groups: [], selected_group_id: null, messages: [], hint: null, running: false,
+  composer_height_px: 72,
 };
 export const noGroupsFixture: ViewPayload = { ...unloadedFixture, loaded: true };
 
@@ -32,6 +33,7 @@ const agent = (
 
 export const conversationFixture: ViewPayload = {
   project_id: 1, loaded: true, groups: [group], selected_group_id: 1, hint: null, running: false,
+  composer_height_px: 72,
   messages: [
     human(1, 1, '@architect @reviewer Should login require a captcha?'),
     agent(2, 2, 0, 'Recommend yes. **Reasons**:\n- Blocks credential stuffing\n- Low cost', 'done'),

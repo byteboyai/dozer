@@ -133,7 +133,12 @@ pub struct GroupChatViewPayload {
     pub hint: Option<String>,
     /// 本群有 `Queued`/`Running` 的发言(输入框旁显示"停止本轮")。
     pub running: bool,
+    /// 输入框高度(px),与 Todo 新增任务框共用同一个可拖动高度值。
+    pub composer_height_px: f32,
 }
+
+/// 没有宿主传入高度时的兜底(与 Todo 新增任务框默认高一致)。
+pub const DEFAULT_COMPOSER_HEIGHT_PX: f32 = 72.0;
 
 fn color_slot_of(group: &GroupInfo, member_id: i64) -> Option<u8> {
     group
@@ -157,6 +162,15 @@ pub fn current_view_payload(
     state: &WorkspaceState,
     project_id: i64,
     locale: &str,
+) -> GroupChatViewPayload {
+    current_view_payload_with_composer_height(state, project_id, locale, DEFAULT_COMPOSER_HEIGHT_PX)
+}
+
+pub fn current_view_payload_with_composer_height(
+    state: &WorkspaceState,
+    project_id: i64,
+    locale: &str,
+    composer_height_px: f32,
 ) -> GroupChatViewPayload {
     let groups: Vec<GroupVm> = state
         .groups()
@@ -253,6 +267,7 @@ pub fn current_view_payload(
         messages,
         hint: state.hint().map(|t| i18n::render(t, locale)),
         running: state.has_active_turn(),
+        composer_height_px,
     }
 }
 

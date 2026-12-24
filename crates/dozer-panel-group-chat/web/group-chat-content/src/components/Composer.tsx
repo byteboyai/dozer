@@ -9,12 +9,14 @@ import {
 import { MemberBar } from './MemberBar.tsx';
 
 export function Composer({
-  groupId, members, running, hint, draftOf, onDraft, onAddMember, onEditMember,
+  groupId, members, running, hint, height, draftOf, onDraft, onAddMember, onEditMember,
 }: {
   groupId: number;
   members: Member[];
   running: boolean;
   hint: string | null;
+  /** 输入框高度(px),与 Todo 新增任务框共用同一个值 */
+  height: number;
   draftOf: (groupId: number) => string;
   onDraft: (groupId: number, text: string) => void;
   onAddMember: () => void;
@@ -114,6 +116,7 @@ export function Composer({
           ref={area}
           class="gc-input"
           rows={2}
+          style={{ height: `${height}px` }}
           value={text}
           placeholder={t(
             'composer.placeholder',
@@ -140,7 +143,13 @@ export function Composer({
                 {t('composer.stop_round', 'Stop this round')}
               </button>
             )}
-            <button class="gc-send" disabled={text.trim() === ''} onClick={submit}>{t('composer.send', 'Send')}</button>
+            <button
+              class="gc-send"
+              disabled={text.trim() === ''}
+              onClick={submit}
+              aria-label={t('composer.send', 'Send')}
+              title={t('composer.send', 'Send')}
+            >↑</button>
           </div>
         </div>
       </div>

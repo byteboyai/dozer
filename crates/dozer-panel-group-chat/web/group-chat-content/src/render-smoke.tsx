@@ -85,3 +85,11 @@ test('composer placeholder explains @ and keys', () => {
   const out = render(<App payload={conversationFixture} />);
   assert.match(out, /use @ to call on members/);
 });
+
+test('composer uses the shared height and an arrow send button', () => {
+  const out = render(<App payload={conversationFixture} />);
+  assert.match(out, /class="gc-input"[^>]*style="height:72px;?"/);
+  assert.match(out, /class="gc-send"/);
+  assert.match(out, /aria-label="Send"/);
+  assert.match(out, />↑<\/button>/);
+});

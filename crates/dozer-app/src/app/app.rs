@@ -1500,6 +1500,7 @@ impl App {
             now,
             stamp,
             locale,
+            ws.todo.add_input_height(),
         );
         self.group_chat_webview = push;
         scripts.into_iter().map(|s| (webview_id, s)).collect()

@@ -45,6 +45,7 @@ export function App({ payload }: { payload: ViewPayload }) {
             members={group.members}
             running={payload.running}
             hint={payload.hint}
+            height={payload.composer_height_px}
             draftOf={(id) => drafts.current[id] ?? ''}
             onDraft={(id, text) => { drafts.current[id] = text; }}
             onAddMember={() => setDialog({ kind: 'member', groupId: group.id, editing: null })}

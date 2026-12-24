@@ -3,8 +3,8 @@
 //! id, lifecycle and `dispatch_script` wrapper.
 use crate::Command;
 use crate::protocol::{
-    GroupChatWebviewEvent, WebviewPushState, current_view_payload, encode_group_chat_push,
-    route_event,
+    GroupChatWebviewEvent, WebviewPushState, current_view_payload_with_composer_height,
+    encode_group_chat_push, route_event,
 };
 use crate::state::WorkspaceState;
 use crate::update::{Message, select_group, spawn_command};
@@ -71,6 +71,7 @@ pub fn take_content_script(
     now: Instant,
     stamp: LocaleStamp,
     locale: &str,
+    composer_height_px: f32,
 ) -> Vec<String> {
     push.observe_availability(webview_available, now);
     if !webview_available || push.failed().is_some() {
@@ -78,7 +79,10 @@ pub fn take_content_script(
     }
     let mut scripts = Vec::new();
     let drafts_json = state.composer_drafts_restore_json();
-    let desired = Stamped::new(stamp, current_view_payload(state, project_id, locale));
+    let desired = Stamped::new(
+        stamp,
+        current_view_payload_with_composer_height(state, project_id, locale, composer_height_px),
+    );
     if push.take_needs_draft_restore() {
         scripts.push(format!(
             "window.__gcDrafts={drafts_json};window.__gcApplyDrafts&&window.__gcApplyDrafts()"
@@ -156,13 +160,24 @@ mod tests {
                 false,
                 Instant::now(),
                 stamp.clone(),
-                "en"
+                "en",
+                72.0
             )
             .is_empty()
         );
         push.set_failed(LocalizedText::literal(crate::i18n::HOST_OWNER, "boom"));
         assert!(
-            take_content_script(&state, &mut push, 7, true, Instant::now(), stamp, "en").is_empty()
+            take_content_script(
+                &state,
+                &mut push,
+                7,
+                true,
+                Instant::now(),
+                stamp,
+                "en",
+                72.0
+            )
+            .is_empty()
         );
     }
 
@@ -192,9 +207,25 @@ mod tests {
             Instant::now(),
             stamp.clone(),
             "en",
+            96.0,
         );
         assert_eq!(first.len(), 2, "draft + payload");
-        let second = take_content_script(&state, &mut push, 7, true, Instant::now(), stamp, "en");
+        assert!(
+            first
+                .iter()
+                .any(|s| s.contains(r#"composer_height_px\":96"#)),
+            "payload carries the shared composer height: {first:?}"
+        );
+        let second = take_content_script(
+            &state,
+            &mut push,
+            7,
+            true,
+            Instant::now(),
+            stamp,
+            "en",
+            96.0,
+        );
         assert!(second.is_empty(), "same state is not re-pushed");
         let _ = Duration::ZERO;
     }

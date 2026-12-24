@@ -64,6 +64,8 @@ export interface ViewPayload {
   messages: Message[];
   hint: string | null;
   running: boolean;
+  /** 输入框高度(px),与 Todo 新增任务框共用同一个值 */
+  composer_height_px: number;
 }
 
 export type CancelScope = 'turn' | 'round';
