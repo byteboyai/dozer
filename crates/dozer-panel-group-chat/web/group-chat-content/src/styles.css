@@ -66,13 +66,17 @@ button { appearance: none; font: inherit; cursor: pointer; color: inherit; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
 .gc-new { flex: none; }
 
-/* 成员条 */
-.gc-memberbar { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
-.gc-chip { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--border);
-  border-radius: 999px; padding: 2px 10px; }
+/* 成员条(在输入框底部左侧) */
+.gc-memberbar { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; flex: 1 1 0; }
+.gc-chip { display: inline-flex; align-items: center; background: var(--card); border: 1px solid var(--border);
+  border-radius: 999px; padding: 0; overflow: hidden; }
 .gc-chip:hover { background: var(--card-hover); }
+.gc-chip-main { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 0; padding: 2px 6px 2px 10px; }
+.gc-chip-edit { display: inline-flex; align-items: center; background: transparent; border: 0;
+  border-left: 1px solid var(--accent, var(--border)); padding: 3px 6px 3px 5px; color: var(--accent, var(--dim)); opacity: .75; }
+.gc-chip-edit:hover { opacity: 1; background: var(--card-hover); }
 .gc-chip-agent { color: var(--dim); font-size: 11px; }
-.gc-chip-add { color: var(--dim); border-style: dashed; }
+.gc-chip-add { color: var(--dim); border-style: dashed; padding: 2px 10px; }
 .gc-c0 { --accent: var(--cyan); }
 .gc-c1 { --accent: var(--green); }
 .gc-c2 { --accent: var(--purple); }
@@ -114,11 +118,12 @@ button { appearance: none; font: inherit; cursor: pointer; color: inherit; }
 /* 输入框 */
 .gc-composer { position: relative; border-top: 1px solid var(--border); padding: 8px 12px 12px; }
 .gc-hint { color: var(--orange); font-size: 12px; margin-bottom: 4px; }
-.gc-composer-row { display: flex; gap: 8px; align-items: flex-end; }
-.gc-input { flex: 1; resize: none; background: var(--bg); color: var(--cream); border: 1px solid var(--border);
-  border-radius: 8px; padding: 6px 8px; font: inherit; outline: 0; }
-.gc-input:focus { border-color: var(--gold); }
-.gc-composer-actions { display: flex; flex-direction: column; gap: 6px; }
+.gc-field { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.gc-field:hover, .gc-field:focus-within { border-color: var(--gold); }
+.gc-input { display: block; width: 100%; resize: none; background: transparent; color: var(--cream); border: 0;
+  padding: 8px 10px 4px; font: inherit; outline: 0; overflow-x: hidden; }
+.gc-options { display: flex; align-items: flex-end; gap: 8px; padding: 2px 6px 6px; min-width: 0; }
+.gc-composer-actions { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
 .gc-send { background: var(--gold); color: var(--panel); border: 0; border-radius: 6px; padding: 5px 14px; font-weight: 600; }
 .gc-send:disabled { opacity: .45; cursor: default; }
 .gc-stop { background: transparent; color: var(--red); border: 1px solid var(--red); border-radius: 6px; padding: 4px 10px; }

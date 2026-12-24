@@ -6,9 +6,10 @@ import { cancelEvent } from '../events.ts';
 import {
   applyMention, filterMembers, mentionContext, mentionMenuOpen, nextDismissed,
 } from '../handle.ts';
+import { MemberBar } from './MemberBar.tsx';
 
 export function Composer({
-  groupId, members, running, hint, draftOf, onDraft,
+  groupId, members, running, hint, draftOf, onDraft, onAddMember, onEditMember,
 }: {
   groupId: number;
   members: Member[];
@@ -16,6 +17,8 @@ export function Composer({
   hint: string | null;
   draftOf: (groupId: number) => string;
   onDraft: (groupId: number, text: string) => void;
+  onAddMember: () => void;
+  onEditMember: (m: Member) => void;
 }) {
   const [text, setText] = useState(draftOf(groupId));
   const [caret, setCaret] = useState(0);
@@ -48,6 +51,27 @@ export function Composer({
     const r = applyMention(text, ctx, caret, handle);
     update(r.text, r.caret);
     queueMicrotask(() => area.current?.setSelectionRange(r.caret, r.caret));
+  };
+
+  // 点成员按钮:在光标处插入 `@成员名`,前后补空格,焦点回到文本框。
+  const insertMember = (m: Member) => {
+    const el = area.current;
+    const start = el?.selectionStart ?? text.length;
+    const end = el?.selectionEnd ?? start;
+    const before = text.slice(0, start);
+    const after = text.slice(end);
+    const padBefore = before !== '' && !/\s$/.test(before) ? ' ' : '';
+    const padAfter = after !== '' && !/^\s/.test(after) ? ' ' : ' ';
+    const inserted = `${padBefore}@${m.handle}${padAfter}`;
+    const next = before + inserted + after;
+    const c = before.length + inserted.length;
+    update(next, c);
+    queueMicrotask(() => {
+      const node = area.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(c, c);
+    });
   };
 
   const submit = () => {
@@ -85,7 +109,7 @@ export function Composer({
           ))}
         </div>
       )}
-      <div class="gc-composer-row">
+      <div class="gc-field">
         <textarea
           ref={area}
           class="gc-input"
@@ -103,13 +127,21 @@ export function Composer({
           onKeyUp={(e) => setCaret(e.currentTarget.selectionStart ?? 0)}
           onKeyDown={onKeyDown}
         />
-        <div class="gc-composer-actions">
-          {running && (
-            <button class="gc-stop" onClick={() => send(cancelEvent(groupId, 'round'))}>
-              {t('composer.stop_round', 'Stop this round')}
-            </button>
-          )}
-          <button class="gc-send" disabled={text.trim() === ''} onClick={submit}>{t('composer.send', 'Send')}</button>
+        <div class="gc-options">
+          <MemberBar
+            members={members}
+            onAdd={onAddMember}
+            onEdit={onEditMember}
+            onInsert={insertMember}
+          />
+          <div class="gc-composer-actions">
+            {running && (
+              <button class="gc-stop" onClick={() => send(cancelEvent(groupId, 'round'))}>
+                {t('composer.stop_round', 'Stop this round')}
+              </button>
+            )}
+            <button class="gc-send" disabled={text.trim() === ''} onClick={submit}>{t('composer.send', 'Send')}</button>
+          </div>
         </div>
       </div>
     </div>

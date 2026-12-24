@@ -1,26 +1,59 @@
 import type { Member } from '../types.ts';
 import { t } from '../i18n.ts';
 
+function PencilIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+      <path d="m15 5 4 4" />
+    </svg>
+  );
+}
+
 export function MemberBar({
-  members, onAdd, onEdit,
+  members, onAdd, onEdit, onInsert,
 }: {
   members: Member[];
   onAdd: () => void;
   onEdit: (m: Member) => void;
+  onInsert: (m: Member) => void;
 }) {
   return (
     <div class="gc-memberbar">
       {members.map((m) => (
-        <button
-          class={`gc-chip gc-c${m.color_slot}`}
-          key={m.id}
-          title={m.role_prompt || t('member_bar.no_role', 'No role set')}
-          onClick={() => onEdit(m)}
-        >
-          @{m.handle}<span class="gc-chip-agent">{m.agent_label}</span>
-        </button>
+        <span class={`gc-chip gc-c${m.color_slot}`} key={m.id}>
+          <button
+            type="button"
+            class="gc-chip-main"
+            title={m.role_prompt || t('member_bar.no_role', 'No role set')}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onInsert(m)}
+          >
+            @{m.handle}<span class="gc-chip-agent">{m.agent_label}</span>
+          </button>
+          <button
+            type="button"
+            class="gc-chip-edit"
+            aria-label={t('member_bar.edit', 'Edit member')}
+            title={t('member_bar.edit', 'Edit member')}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onEdit(m)}
+          >
+            <PencilIcon />
+          </button>
+        </span>
       ))}
-      <button class="gc-chip gc-chip-add" onClick={onAdd}>
+      <button type="button" class="gc-chip gc-chip-add" onClick={onAdd}>
         {t('member_bar.add', '＋ Add member')}
       </button>
     </div>

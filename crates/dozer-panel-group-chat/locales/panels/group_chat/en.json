@@ -28,6 +28,7 @@
   "messages.empty_no_members": "This group has no members yet; click \"Add member\" above first.",
   "member_bar.no_role": "No role set",
   "member_bar.add": "＋ Add member",
+  "member_bar.edit": "Edit member",
   "composer.placeholder": "Type a message; use @ to call on members; Enter to send, Shift+Enter for a new line",
   "composer.stop_round": "Stop this round",
   "composer.send": "Send",

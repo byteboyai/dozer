@@ -28,6 +28,7 @@
   "messages.empty_no_members": "这个群还没有成员,先点上方「添加成员」。",
   "member_bar.no_role": "没有角色设定",
   "member_bar.add": "＋ 添加成员",
+  "member_bar.edit": "编辑成员",
   "composer.placeholder": "输入消息,@ 点名成员发言;Enter 发送,Shift+Enter 换行",
   "composer.stop_round": "停止本轮",
   "composer.send": "发送",

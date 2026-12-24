@@ -1,7 +1,6 @@
 import { useRef, useState } from 'preact/hooks';
 import type { ViewPayload } from '../types.ts';
 import { t } from '../i18n.ts';
-import { MemberBar } from './MemberBar.tsx';
 import { MessageList } from './MessageList.tsx';
 import { Composer } from './Composer.tsx';
 import { Dialogs, type DialogState } from './Dialogs.tsx';
@@ -35,11 +34,6 @@ export function App({ payload }: { payload: ViewPayload }) {
         </div>
       ) : (
         <>
-          <MemberBar
-            members={group.members}
-            onAdd={() => setDialog({ kind: 'member', groupId: group.id, editing: null })}
-            onEdit={(m) => setDialog({ kind: 'member', groupId: group.id, editing: m })}
-          />
           <MessageList
             messages={payload.messages}
             groupId={group.id}
@@ -53,6 +47,8 @@ export function App({ payload }: { payload: ViewPayload }) {
             hint={payload.hint}
             draftOf={(id) => drafts.current[id] ?? ''}
             onDraft={(id, text) => { drafts.current[id] = text; }}
+            onAddMember={() => setDialog({ kind: 'member', groupId: group.id, editing: null })}
+            onEditMember={(m) => setDialog({ kind: 'member', groupId: group.id, editing: m })}
           />
         </>
       )}
