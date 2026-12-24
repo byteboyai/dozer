@@ -25,22 +25,6 @@ impl App {
                 self.dragging = None;
                 self.on_shell_layout_changed();
             }
-            Message::RowDragStart(divider) => {
-                self.dragging_row = Some(divider);
-            }
-            Message::RowDrag {
-                window_height,
-                logical_y,
-            } => {
-                if let Some(divider) = self.dragging_row {
-                    let state = self.shell_state();
-                    self.dims = apply_row_drag(state, divider, window_height, logical_y);
-                }
-            }
-            Message::RowDragEnd => {
-                self.dragging_row = None;
-                self.on_shell_layout_changed();
-            }
             Message::TabDragMove { group, index } => {
                 self.tab_drag_move(group, index);
             }

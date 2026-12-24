@@ -113,6 +113,7 @@ OWNER_RULES = [
     ("crates/dozer-app/web/flyfish/", "dozer.preview"),
     ("crates/dozer-app/web/plantuml-viewer/", "dozer.preview"),
     ("crates/dozer-app/web/codehealth-content/", "dozer.codehealth"),
+    ("crates/dozer-app/web/git-commit-content/", "dozer.git_log"),
     ("crates/dozer-panel-group-chat/web/group-chat-content/", "dozer.group_chat"),
     ("crates/dozer-panel-conversations/web/review-trace/", "dozer.agent"),
     ("crates/dozer-app/src/preview/", "dozer.preview"),

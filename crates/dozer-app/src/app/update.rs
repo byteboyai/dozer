@@ -250,12 +250,12 @@ impl App {
 
     fn update_inner(&mut self, message: Message) {
         match message {
-            m @ (Message::GitLogDiffWebviewEvent(..)
-            | Message::FileHistoryDiffWebviewEvent(..)
+            m @ (Message::FileHistoryDiffWebviewEvent(..)
             | Message::EditHistory(..)
             | Message::EditHistoryDiffWebviewEvent(..)
             | Message::UsageContentWebviewEvent(..)
             | Message::CodeHealthContentWebviewEvent(..)
+            | Message::GitCommitContentWebviewEvent(..)
             | Message::TodoContentWebviewEvent(..)
             | Message::ReviewTraceWebviewEvent(..)
             | Message::Host(..)
@@ -386,9 +386,6 @@ impl App {
             m @ (Message::ColumnDragStart(..)
             | Message::ColumnDrag { .. }
             | Message::ColumnDragEnd
-            | Message::RowDragStart(..)
-            | Message::RowDrag { .. }
-            | Message::RowDragEnd
             | Message::TabDragMove { .. }
             | Message::TabDragEnd
             | Message::RailDragMove { .. }
@@ -2404,9 +2401,7 @@ impl App {
             super::HostEventRoute::Project { project_id, .. } => project_id,
         };
         match event {
-            HostEvent::GitLogDiff { binding, envelope } => {
-                self.update(Message::GitLogDiffWebviewEvent(binding, envelope));
-            }
+            HostEvent::GitLogDiff { .. } => {}
             HostEvent::ReviewTrace(_) => {}
             HostEvent::Editor { binding, envelope } => self.preview_ui_for(
                 Some(project_id),

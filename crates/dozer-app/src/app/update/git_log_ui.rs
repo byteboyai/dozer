@@ -13,9 +13,6 @@ impl App {
                 // 拖拽消息,由内核代发。
                 self.update(Message::ColumnDragStart(Divider::GitLogSplit));
             }
-            git_log::Message::RowDragStart => {
-                self.update(Message::RowDragStart(RowDivider::GitLogFileDiffSplit));
-            }
             git_log::Message::BranchPickerOpen => {
                 #[cfg(target_os = "macos")]
                 {
@@ -157,6 +154,40 @@ impl App {
                     );
                 }
             }
+        }
+    }
+
+    pub(super) fn git_commit_content_event(
+        &mut self,
+        event: git_log::GitCommitWebviewEvent,
+        surface: Option<bytehost_core::SurfaceId>,
+    ) {
+        if !self.git_commit_surface.accepts(surface) {
+            dozer_core::log_warn!(git_log::LOG, "拒绝非当前代数的 git-commit-content IPC");
+            return;
+        }
+        if matches!(event, git_log::GitCommitWebviewEvent::Ready) {
+            self.git_commit_surface.apply_ready();
+            return;
+        }
+        let handle = self.handle.clone();
+        let proxy = self.proxy.clone();
+        let emit = move |m| {
+            let _ = proxy.send_event(Message::GitLog(m));
+        };
+        match git_log::route_content_event(&mut self.git_log, event, &handle, emit) {
+            Some(git_log::ContentAction::OpenCommit(oid)) => {
+                self.update(Message::GitLog(git_log::Message::SelectCommit(oid)));
+            }
+            Some(git_log::ContentAction::SetMode(mode)) => self.apply_git_diff_mode(mode),
+            None => {}
+        }
+    }
+
+    fn apply_git_diff_mode(&mut self, mode: GitDiffMode) {
+        if self.shell_layout.git_diff_mode != mode {
+            self.shell_layout.git_diff_mode = mode;
+            self.spawn_shell_layout_save();
         }
     }
 }

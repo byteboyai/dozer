@@ -67,6 +67,7 @@ impl WebviewTrust {
 fn is_builtin_panel_slot(id: usize) -> bool {
     id == crate::app::TODO_CONTENT_ID_OFFSET
         || id == crate::app::GROUP_CHAT_CONTENT_ID_OFFSET
+        || id == crate::app::GIT_COMMIT_CONTENT_ID_OFFSET
         // 迁移完成后这两条会被 `surface.is_some()` 取代;保留以覆盖过渡态
         // (spec 构造到 Surface 接线之间的瞬间)与直接构造 spec 的测试。
         || id == crate::app::USAGE_CONTENT_ID_OFFSET
@@ -136,5 +137,12 @@ mod tests {
     fn plain_host_derives_preview() {
         let s = spec(7);
         assert_eq!(WebviewTrust::of(&s), WebviewTrust::Preview);
+    }
+
+    #[test]
+    fn git_commit_content_slot_derives_builtin_panel() {
+        let s = spec(crate::app::GIT_COMMIT_CONTENT_ID_OFFSET);
+        assert_eq!(WebviewTrust::of(&s), WebviewTrust::BuiltinPanel);
+        assert!(WebviewTrust::of(&s).allows_custom_protocol());
     }
 }

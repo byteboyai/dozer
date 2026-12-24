@@ -363,8 +363,6 @@ pub struct App {
     pub(crate) last_cursor: (f32, f32),
     /// 正在拖拽的分隔线;`None` 表示未在拖拽。
     pub(crate) dragging: Option<Divider>,
-    /// 正在拖拽的纵向(上下)分隔线;`None` 表示未在拖拽。
-    pub(crate) dragging_row: Option<RowDivider>,
     /// 正在拖拽的页签(换位);`None` 表示未在拖拽页签。与 `dragging` 分隔线
     /// 互斥(一次左键拖拽只能是一件事)。
     pub(crate) tab_drag: Option<TabDrag>,
@@ -485,6 +483,8 @@ pub struct App {
     /// 代码健康度内容侧 webview 的面板级降级状态(加载超时 → 回落原生占位)。
     /// webview 生命周期/ready/推送去重已收进 `codehealth_surface`。
     pub(crate) codehealth_webview: crate::extensions::codehealth::WebviewPushState,
+    /// Git 提交详情网页的固定单槽 Surface。
+    pub(crate) git_commit_surface: git_log::GitCommitSurface,
     /// Todo 内容区 webview 推送状态(App 级,固定单槽)。
     pub(crate) todo_webview: crate::extensions::todo::WebviewPushState,
     /// 群聊内容区 webview 推送状态(App 级,固定单槽)。
@@ -730,9 +730,8 @@ pub(crate) const PROJECT_PREVIEW_ID_OFFSET: usize = 1_000_000;
 /// PREVIEW_ID_OFFSET` 起)互不相撞。
 pub(crate) const CONVERSATION_REVIEW_ID_OFFSET: usize = 2_000_000;
 
-/// Git Log 面板 diff webview 的固定单槽位 id(不是池的偏移起点——这个面板
-/// 没有 tab 概念,任意时刻最多一个 diff webview,直接用这个常量本身当 id)。
-pub(crate) const GIT_LOG_DIFF_ID_OFFSET: usize = 3_000_000;
+/// Git 提交详情网页的固定单槽位 id(接在既有偏移序列之后)。
+pub(crate) const GIT_COMMIT_CONTENT_ID_OFFSET: usize = 9_000_000;
 /// 用量面板内容侧 Preact webview 的固定槽 id(继承既有 1_000_000 递增序列,
 /// 固定单槽、不按项目分)。
 pub(crate) const USAGE_CONTENT_ID_OFFSET: usize = 4_000_000;
@@ -967,7 +966,6 @@ impl App {
             menu_window: None,
             last_cursor: (0.0, 0.0),
             dragging: None,
-            dragging_row: None,
             tab_drag: None,
             tab_bar_dragging: false,
             unsaved_exit: None,
@@ -1016,6 +1014,7 @@ impl App {
             ),
             codehealth_surface: crate::extensions::codehealth::CodeHealthSurface::new(),
             codehealth_webview: crate::extensions::codehealth::WebviewPushState::default(),
+            git_commit_surface: git_log::GitCommitSurface::new(),
             todo_webview: crate::extensions::todo::WebviewPushState::default(),
             group_chat_webview: crate::extensions::group_chat::WebviewPushState::default(),
             app_views: crate::app_webview::AppViews::default(),
@@ -1302,56 +1301,32 @@ impl App {
             .take_host_scripts(available_webview_ids, project_id, kind.into())
     }
 
-    /// Git Log diff webview 的待注入脚本(0 或 1 条)。与
-    /// `take_preview_editor_scripts` 分开:diff 面板不是 tab 模型,内容经    /// `EditorCommand::SetDiffDocument` 推送,绑定是固定的
-    /// `EditorHostBinding::diff_url`(project_id/tab_id 恒 0)。
-    ///
-    /// 只有内容**已加载**、**当前 webview 已 Ready**、**且尚未送达**
-    /// (`diff_sent_for` 与当前 `(commit, path)` 不一致)时才产出,送达后
-    /// 写回 `diff_sent_for`。webview 还没进池(
-    /// `available_webview_ids` 不含其 id)就什么都不做、不写标记,下一帧
-    /// 重试,内容不会丢。
-    pub fn take_git_log_diff_script(
+    /// Git 提交详情网页的待下发推送。Surface 逐帧驱动生命周期与去重;
+    /// 面板状态(选中提交/详情/展开/全文视图)与"内嵌/并排"偏好都并入载荷。
+    pub fn take_git_commit_content_script(
         &mut self,
         available_webview_ids: &std::collections::HashSet<usize>,
+        replaced_webview_ids: &std::collections::HashSet<usize>,
     ) -> Vec<(usize, String)> {
-        // 内容/Ready/去重三道判定都在 `State::pending_diff_push`(纯状态,
-        // 可单测);不可渲染(二进制/超限)在这里回落 `None`,UI 由 iced
-        // 占位文案承载,webview 压根不该挂载。
-        let Some((commit, path_str, old_text, new_text)) = self.git_log.pending_diff_push() else {
-            return Vec::new();
-        };
-        let path = std::path::PathBuf::from(&path_str);
-        let binding = crate::preview::EditorHostBinding::new(
-            0,
-            crate::preview::ViewerPanel::GitLog,
-            0,
-            path.clone(),
+        let webview_id = GIT_COMMIT_CONTENT_ID_OFFSET;
+        self.git_commit_surface.observe_instance(
+            available_webview_ids.contains(&webview_id),
+            replaced_webview_ids.contains(&webview_id),
         );
-        let webview_id = binding.webview_id();
-        // webview 还没进池(挂载帧与推送帧可能错开):什么都不做、不写
-        // 送达标记,下一帧重试——内容不会丢。
         if !available_webview_ids.contains(&webview_id) {
             return Vec::new();
         }
-        let command = crate::preview::EditorCommand::SetDiffDocument {
-            old_text,
-            new_text,
-            language: crate::preview::extension_to_syntax(&path),
-            revision: 0,
-            read_only: true,
+        let payload = {
+            let locale = self.locale.active_locale();
+            git_log::view_payload(&self.git_log, self.shell_layout.git_diff_mode, locale)
         };
-        let envelope = crate::preview::encode_command(
-            0,
-            crate::preview::ViewerPanel::GitLog,
-            0,
-            &binding.document_id(),
-            0,
-            None,
-            command,
-        );
-        self.git_log.set_diff_sent_for((commit, path_str));
-        vec![(webview_id, crate::preview::dispatch_script(&envelope))]
+        let stamp = self.locale_stamp();
+        self.git_commit_surface
+            .set_desired(dozer_model::Stamped::new(stamp, payload));
+        match self.git_commit_surface.take_pending_script() {
+            Some(pair) => vec![pair],
+            None => Vec::new(),
+        }
     }
 
     /// 用量面板内容侧待下发推送:每帧轮询"当前该显示什么"(`current_view_
@@ -3649,12 +3624,6 @@ impl App {
         self.dragging
     }
 
-    /// 当前正在拖拽的纵向分隔线(main.rs 拖拽追踪用,调用方同
-    /// `dragging_divider`)。
-    pub fn dragging_row(&self) -> Option<RowDivider> {
-        self.dragging_row
-    }
-
     /// 预览页签栏是否正在拖(main.rs 松手兜底用)。
     pub fn tab_bar_dragging(&self) -> bool {
         self.tab_bar_dragging
@@ -4245,46 +4214,28 @@ impl App {
                 Side::Left => self.left_view,
                 Side::Right => self.right_view,
             };
-            // Git Log 右下 diff pane 的原生 CodeMirror webview:固定单槽
-            // (`GIT_LOG_DIFF_ID_OFFSET`)、不经 tab 模型,内容由
-            // `SetDiffDocument` 命令推送。只有"已加载可渲染文本"才挂
-            // (`diff_webview_desired`);二进制/超限/未选中走 iced 占位。
+            // Git Log 右侧整列是提交详情网页(`dozer://git-commit-content/`):
+            // 固定单槽、读只网页,数据由 Surface 推送给页面。
             if kind == PanelKind::GitLog {
-                if let Some(path) = self.git_log.diff_webview_desired() {
-                    let bounds = webview_geometry::git_log_diff_pane_bounds_for(
+                if self.git_log.content_webview_desired() {
+                    let bounds = webview_geometry::git_commit_content_pane_bounds_for(
                         side,
                         window_width,
                         window_height,
                         &self.shell_state(),
                     );
-                    // 面板不可见(该侧收起 / 被另一侧放大覆盖)时几何函数返回
-                    // 零尺寸矩形——此时不产出 spec,免得给不可见的 pane 也创建
-                    // 一个常驻 webview(spec §"数据流"第 4 步要求"side 可见"
-                    // 才产出;`sync_webview_pool` 只看 spec 是否在列表内,不会
-                    // 因为零矩形而跳过创建)。
                     if bounds.2 > 0.0 && bounds.3 > 0.0 {
-                        let binding = crate::preview::EditorHostBinding::new(
-                            0,
-                            crate::preview::ViewerPanel::GitLog,
-                            0,
-                            std::path::PathBuf::from(path),
-                        );
                         let spec = WebviewSpec {
-                            id: crate::app::GIT_LOG_DIFF_ID_OFFSET,
-                            url: binding.diff_url(
-                                crate::preview::scheme_query_value(),
-                                locale,
-                                crate::preview::editor_font(),
+                            id: GIT_COMMIT_CONTENT_ID_OFFSET,
+                            url: format!(
+                                "dozer://git-commit-content/host.html?theme={}",
+                                crate::preview::scheme_query_value()
                             ),
                             visible: !app_modal_open,
-                            editor_binding: Some(binding),
+                            editor_binding: None,
                             reserve: None,
-                            // Git Log diff 是固定单槽 webview、不走 tab 的
-                            // `Reserving`/`CreatingHost` 加载阶段,故无世代。
                             loading_generation: None,
-                            surface: None,
-                            // 可见性只由 `app_modal_open` 决定(浮层遮挡时真隐藏),
-                            // 无「隐藏预创建」语义,不需要离屏停放。
+                            surface: Some(self.git_commit_surface.id()),
                             park_offscreen: false,
                             display_i18n: None,
                         };
@@ -6033,54 +5984,6 @@ mod tests {
             sanitized.browser_bookmarks_split,
             PanelDims::default().files_split
         );
-    }
-
-    #[test]
-    fn apply_row_drag_clamps_ratio_within_valid_range() {
-        let state = test_state();
-        let window_height = 1000.0;
-
-        // 光标在窗口中间——应该落在合法比例区间内。
-        let mid = apply_row_drag(
-            state.clone(),
-            RowDivider::GitLogFileDiffSplit,
-            window_height,
-            500.0,
-        );
-        assert!(mid.git_log_file_diff_split >= byteui::theme::geometry::min_split_ratio());
-        assert!(mid.git_log_file_diff_split <= byteui::theme::geometry::max_split_ratio());
-
-        // 光标远超窗口顶部/底部——应该被 clamp,不产生非法比例。
-        let top = apply_row_drag(
-            state.clone(),
-            RowDivider::GitLogFileDiffSplit,
-            window_height,
-            -500.0,
-        );
-        assert_eq!(
-            top.git_log_file_diff_split,
-            byteui::theme::geometry::min_split_ratio()
-        );
-        let bottom = apply_row_drag(
-            state,
-            RowDivider::GitLogFileDiffSplit,
-            window_height,
-            5000.0,
-        );
-        assert_eq!(
-            bottom.git_log_file_diff_split,
-            byteui::theme::geometry::max_split_ratio()
-        );
-    }
-
-    #[test]
-    fn sanitize_panel_dims_clamps_git_log_file_diff_split() {
-        let dims = PanelDims {
-            git_log_file_diff_split: -1.0,
-            ..PanelDims::default()
-        };
-        let sanitized = sanitize_panel_dims(dims);
-        assert!(sanitized.git_log_file_diff_split >= byteui::theme::geometry::min_split_ratio());
     }
 
     /// `window_width`/`window_height` 的夹取单独测:老 `layout.json` 缺这两

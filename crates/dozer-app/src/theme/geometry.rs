@@ -58,30 +58,6 @@ pub fn tree_chrome_bottom_px() -> f32 {
     region.padding.bottom + region.gap + footer_bar_h
 }
 
-/// Git Log 面板右下 diff pane 之上那段固定头部（分类筛选 tab 栏 + 1px
-/// 分割线）的高度（逻辑像素），已含全局 scale。`git_log.rs::view` 的
-/// `right` 列是 `column![header, 文件列表(上 portion), 横向分割线, diff(下
-/// portion)]`，`FillPortion` 在扣掉这个固定头部与横向分割线之后才按权重分
-/// 剩余高度——外部算 diff pane 矩形时必须先把这段固定高度减掉，否则端口
-/// 会比实际渲染的 diff 内容区高出/低了一整个头部。
-///
-/// 头部是 `container(column![tab 栏, 1px].spacing(6)).padding([4,8])`，tab
-/// 栏高度见 `git_log_filter_tab_h_px`。这里**复刻** `git_log.rs` 那段堆栈，
-/// 不另起字面量。
-pub fn git_log_diff_header_h_px() -> f32 {
-    git_log_filter_tab_h_px() + 6.0 + 1.0 + 4.0 + 4.0
-}
-
-/// 文件列表上方「分类筛选 tab」一行的高度（逻辑像素），已含全局 scale。
-///
-/// tab 复用文件预览等面板页签的 `tab_label` + `tab_container_style`，并显式
-/// 钉 `tab_button_size()` 高（`panel_tab` 里这个高度由行内的 × 关闭按钮自然
-/// 撑出，筛选 chip 没有关闭按钮，靠 `.height(Fixed)` 补齐——两侧逐像素同高，
-/// 文字均垂直居中）。
-pub fn git_log_filter_tab_h_px() -> f32 {
-    byteui::theme::geometry::tab_button_size()
-}
-
 /// 用量面板内容侧 webview 之上、面板头(图标+"用量"标题+收起按钮,继续
 /// 原生 iced 渲染)占用的固定高度(逻辑像素),已含全局 scale。
 /// `usage_content_pane_bounds_for` 用它算 webview 矩形的纵向起点——
@@ -145,22 +121,6 @@ mod tests {
         ));
         // tree_chrome_bottom = pad8 + gap2 + footer(1+4+(14+12)+12) = 8+2+43
         assert!(near(tree_chrome_bottom_px(), 8.0 + 2.0 + 43.0));
-    }
-
-    /// Git Log diff 头部高度随 caption 字号 + 固定 chrome 同步折算
-    /// （基准 scale=1:tab 行 = tab_button_size() 32，加间距 6 + 分割线 1 +
-    /// 内边距 8）。
-    #[test]
-    fn git_log_diff_header_matches_composition() {
-        let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-        assert!(near(
-            git_log_filter_tab_h_px(),
-            byteui::theme::geometry::tab_button_size()
-        ));
-        assert!(near(
-            git_log_diff_header_h_px(),
-            byteui::theme::geometry::tab_button_size() + 6.0 + 1.0 + 4.0 + 4.0
-        ));
     }
 
     #[test]

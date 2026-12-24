@@ -332,6 +332,25 @@ pub(crate) struct AppliedState {
     pub(crate) visible: bool,
 }
 
+/// 给可信页面的常驻脚本配上光标处理:网页按命中元素报 CSS 光标,宿主据此
+/// set_cursor(见 `host_cursor_update`);主窗口会盖掉网页自己设的光标,所以
+/// 不上报的页面只能看到箭头。
+///
+/// - Todo 页面自带上报器(认 move / grab / resize),再追加通用脚本会互相
+///   覆盖,光标闪烁。
+/// - Todo 与 Git 提交详情的光标全由自己的 CSS 决定,不能带"全页 I 形"样式。
+fn with_cursor_handling(id: usize, mut script: String) -> String {
+    let own_css =
+        id == crate::app::TODO_CONTENT_ID_OFFSET || id == crate::app::GIT_COMMIT_CONTENT_ID_OFFSET;
+    if own_css {
+        script = dozer_panel_preview::host_script::without_text_cursor(&script);
+    }
+    if id != crate::app::TODO_CONTENT_ID_OFFSET {
+        script.push_str(dozer_panel_preview::host_script::cursor_report_script());
+    }
+    script
+}
+
 /// 要不要把 `next` 下发给平台。`prev == None` 恒为真(新建 / 导航后 / 缩放
 /// 变化后都靠 `None` 强制下发一次)。
 pub(crate) fn bounds_or_visibility_changed(
@@ -619,17 +638,7 @@ pub(crate) fn sync_webview_pool(
                             == dozer_panel_preview::host_ipc::WebviewKind::Flyfish,
                     },
                 );
-                // 光标上报(编辑器/JSON/表格/Markdown 等所有可信预览页):
-                // 网页按命中元素报 CSS 光标,宿主据此 set_cursor(见
-                // `host_cursor_update`)。
-                // Todo 页面自带上报器(认 move / grab / resize);再追加通用脚本会
-                // 互相覆盖,光标闪烁。
-                // 它的光标全由自己的 CSS 决定,也不能带"全页 I 形"样式。
-                if spec.id == crate::app::TODO_CONTENT_ID_OFFSET {
-                    script = dozer_panel_preview::host_script::without_text_cursor(&script);
-                } else {
-                    script.push_str(dozer_panel_preview::host_script::cursor_report_script());
-                }
+                script = with_cursor_handling(spec.id, script);
                 let builder = wry::WebViewBuilder::new()
                     .with_url(&spec.url)
                     .with_bounds(logical_rect(&geometry))
@@ -724,6 +733,14 @@ pub(crate) fn sync_webview_pool(
                                             return;
                                         }
                                     }
+                                } else if webview_id == crate::app::GIT_COMMIT_CONTENT_ID_OFFSET {
+                                    match crate::extensions::git_log::parse_git_commit_event(body) {
+                                        Ok(event) => Message::GitCommitContentWebviewEvent(event, surface),
+                                        Err(error) => {
+                                            dozer_core::log_warn!(LOG, %error, "无法解析 git-commit-content IPC");
+                                            return;
+                                        }
+                                    }
                                 } else if webview_id == crate::app::TODO_CONTENT_ID_OFFSET {
                                     match crate::extensions::todo::parse_todo_event(body) {
                                         Ok(event) => Message::TodoContentWebviewEvent(event),
@@ -798,6 +815,26 @@ pub(crate) fn sync_webview_pool(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cursor_is_reported_by_every_trusted_page_without_its_own_reporter() {
+        let report = dozer_panel_preview::host_script::cursor_report_script();
+        let base = || {
+            dozer_panel_preview::host_script::preview_host_script(
+                dozer_panel_preview::host_script::HostScriptOptions {
+                    text_editing: true,
+                    flyfish: false,
+                },
+            )
+        };
+        let commit = super::with_cursor_handling(crate::app::GIT_COMMIT_CONTENT_ID_OFFSET, base());
+        assert!(commit.contains(report), "提交详情页要上报光标");
+        assert!(!commit.contains("cursor:text!important"));
+        let todo = super::with_cursor_handling(crate::app::TODO_CONTENT_ID_OFFSET, base());
+        assert!(!todo.contains(report), "Todo 页自带上报器");
+        let other = super::with_cursor_handling(1, base());
+        assert!(other.contains(report) && other.contains("cursor:text!important"));
+    }
+
     use super::{AppliedState, bounds_or_visibility_changed};
 
     fn state(x: f64, y: f64, w: f64, h: f64, visible: bool) -> AppliedState {

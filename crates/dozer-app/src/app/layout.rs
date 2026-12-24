@@ -41,6 +41,9 @@ pub struct ShellLayout {
     /// 才真正读写;这个 Stage 只定义 + 持久化,值永远是 `default()`)。
     #[serde(default)]
     pub rail_layout: rail::RailLayout,
+    /// Git 提交详情网页的"内嵌 / 并排"选择(默认并排)。
+    #[serde(default)]
+    pub git_diff_mode: GitDiffMode,
 }
 
 impl Default for ShellLayout {
@@ -49,8 +52,20 @@ impl Default for ShellLayout {
             window_width: byteui::theme::geometry::initial_window_size().0,
             window_height: byteui::theme::geometry::initial_window_size().1,
             rail_layout: rail::RailLayout::default(),
+            git_diff_mode: GitDiffMode::default(),
         }
     }
+}
+
+/// Git 提交详情网页的差异展示方式("内嵌 / 并排"),随外壳布局持久化。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitDiffMode {
+    /// 左右并排对比(默认)。
+    #[default]
+    Split,
+    /// 内嵌统一视图(旧行/新行上下排列)。
+    Inline,
 }
 
 /// 左右面板区各维度尺寸(每项目一份)。原来是 `ShellLayout` 的字段(全局共享),
@@ -92,11 +107,9 @@ pub struct PanelDims {
     /// Todo 面板配对:分类导航占左面板区宽度的比例，列表/MARKDOWN 内容
     /// (右配对)拿剩下的。
     pub todo_split: f32,
-    /// Git Log 面板配对:commit 列表占左面板区宽度的比例,右侧(文件列表+diff)
-    /// 拿剩下的。
+    /// Git Log 面板配对:commit 列表占左面板区宽度的比例,右侧提交详情
+    /// 网页拿剩下的。
     pub git_log_split: f32,
-    /// Git Log 面板右侧配对:文件列表占右侧区域高度的比例,diff 内容拿剩下的。
-    pub git_log_file_diff_split: f32,
     /// Agent配对:Agent列表占右面板区宽度的比例，终端拿剩下的。
     pub agent_split: f32,
     /// 对话配对:对话列表占右面板区宽度的比例，对话审阅拿剩下的。
@@ -151,7 +164,6 @@ pub(crate) fn default_panel_dims() -> PanelDims {
         ssh_split: byteui::theme::geometry::default_split_ratio(),
         todo_split: byteui::theme::geometry::default_split_ratio(),
         git_log_split: byteui::theme::geometry::default_split_ratio(),
-        git_log_file_diff_split: byteui::theme::geometry::default_split_ratio(),
         agent_split: byteui::theme::geometry::default_split_ratio(),
         conversations_split: byteui::theme::geometry::default_split_ratio(),
         browser_bookmarks_split: byteui::theme::geometry::default_split_ratio(),
@@ -325,6 +337,7 @@ pub fn sanitize_shell_layout(l: ShellLayout) -> ShellLayout {
             byteui::theme::geometry::initial_window_size().1
         },
         rail_layout: rail::sanitize_rail_layout(l.rail_layout),
+        git_diff_mode: l.git_diff_mode,
     }
 }
 
@@ -364,7 +377,6 @@ pub fn sanitize_panel_dims(d: PanelDims) -> PanelDims {
         ssh_split: clamp_split(d.ssh_split),
         todo_split: clamp_split(d.todo_split),
         git_log_split: clamp_split(d.git_log_split),
-        git_log_file_diff_split: clamp_split(d.git_log_file_diff_split),
         agent_split: clamp_split(d.agent_split),
         conversations_split: clamp_split(d.conversations_split),
         browser_bookmarks_split: clamp_split(d.browser_bookmarks_split),
@@ -416,15 +428,6 @@ pub enum Divider {
     /// Agent/Conversations 的互斥右栏轮换,所以单独开一个 divider。
     GroupChatSplit,
     RightPairSplit,
-}
-
-/// 纵向(上下)可拖拽分割线——目前只有 Git Log 面板右侧"文件列表 | diff
-/// 内容"这一条,单独开一个枚举而不是塞进 `Divider`(横向语义不同,`Divider`
-/// 现有变体全部是左右分割,`apply_column_drag`/`Message::ColumnDrag` 的
-/// 几何计算全部基于 `logical_x`,混进去会让那个函数的语义变得模糊)。
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum RowDivider {
-    GitLogFileDiffSplit,
 }
 
 /// 由应用协调拖拽换位的 tab 组：顶栏项目页签、终端会话页签、浏览器页签
@@ -814,33 +817,6 @@ pub(crate) fn apply_column_drag(
                  Usage 之一时出现——Stage 1 遗留的兜底,这里维持"
             ),
         },
-    }
-}
-
-/// `apply_column_drag` 的纵向镜像:按 `logical_y`/`window_height` 算比例。
-/// "可用高度"用近似估算(粗略减去顶栏/footbar 这类固定装饰高度)——Git Log
-/// 面板内部标题/worktree 条的精确高度不在这里计算,内核不关心面板内部布局
-/// 细节,只提供窗口级的粗略换算;像素级对齐精度不足时人工验收阶段允许
-/// 后续单独调整这个估算值。
-pub(crate) fn apply_row_drag(
-    state: ShellState,
-    divider: RowDivider,
-    window_height: f32,
-    logical_y: f32,
-) -> PanelDims {
-    match divider {
-        RowDivider::GitLogFileDiffSplit => {
-            let usable_height =
-                (window_height - byteui::theme::geometry::status_bar_height() * 2.0).max(1.0);
-            let ratio = (logical_y / usable_height).clamp(
-                byteui::theme::geometry::min_split_ratio(),
-                byteui::theme::geometry::max_split_ratio(),
-            );
-            PanelDims {
-                git_log_file_diff_split: ratio,
-                ..state.dims
-            }
-        }
     }
 }
 

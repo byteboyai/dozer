@@ -176,7 +176,7 @@ fn apply_mouse_cursor(
         let next = host_cursor_update(
             icon,
             cursor_over_webview,
-            app.dragging.is_some() || app.dragging_row.is_some(),
+            app.dragging.is_some(),
             WEB_CURSOR_CODE.load(Ordering::Relaxed),
             &HOST_CURSOR_CUSTOM,
             &WEB_CURSOR_APPLIED,
@@ -558,16 +558,6 @@ impl Runner {
                         logical_x,
                     });
                 }
-                // 纵向(上下)拖拽同理:按窗口逻辑高换算 cursor y。
-                if app.dragging_row().is_some() {
-                    let scale = window.scale_factor();
-                    let logical_y = (cursor_phys.y / scale) as f32;
-                    let window_height = (window.inner_size().height as f64 / scale) as f32;
-                    app.update(Message::RowDrag {
-                        window_height,
-                        logical_y,
-                    });
-                }
                 // 悬停(未拖拽)也要请求重绘:分隔线的 resize 光标走
                 // MouseArea::interaction → mouse_interaction() → RedrawRequested
                 // 里的 window.set_cursor(icon) 这条既有管线(main.rs:808-816
@@ -668,15 +658,6 @@ impl Runner {
                 ..
             } if app.dragging_divider().is_some() => {
                 app.update(Message::ColumnDragEnd);
-                window.request_redraw();
-            }
-            // 纵向拖拽松开左键同理。
-            WindowEvent::MouseInput {
-                state: ElementState::Released,
-                button: winit::event::MouseButton::Left,
-                ..
-            } if app.dragging_row().is_some() => {
-                app.update(Message::RowDragEnd);
                 window.request_redraw();
             }
             // 页签拖拽换位同理:左键松开即结束(不需要位置续传,CursorMoved
@@ -3355,13 +3336,6 @@ impl Runner {
                 }
             }
         }
-        // Git Log diff webview(单固定槽,不在 PreviewPane tab 模型里):
-        // 内容经 `SetDiffDocument` 推送,与上面的预览命令同一注入节奏。
-        for (webview_id, js) in app.take_git_log_diff_script(&available_webview_ids) {
-            if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
-                let _ = view.evaluate_script(&js);
-            }
-        }
         // 用量面板内容侧 webview(单固定槽,不在 PreviewPane tab 模型里):
         // 内容经声明式比较(`WebviewPushState::pending_push`)推送,与上面的
         // Git Log diff 命令同一注入节奏。
@@ -3378,6 +3352,14 @@ impl Runner {
             pool_dropped_ids,
             std::time::Instant::now(),
         ) {
+            if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
+                let _ = view.evaluate_script(&js);
+            }
+        }
+        // Git 提交详情网页(单固定槽):Surface 驱动生命周期与去重。
+        for (webview_id, js) in
+            app.take_git_commit_content_script(&available_webview_ids, pool_dropped_ids)
+        {
             if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
                 let _ = view.evaluate_script(&js);
             }

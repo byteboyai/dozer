@@ -623,7 +623,6 @@ pub(crate) fn panel_body<'a>(
             app,
             &app.git_log,
             app.dims.git_log_split,
-            app.dims.git_log_file_diff_split,
             app.panel_mirrored(PanelKind::GitLog),
         )
         .map(Message::GitLog),
@@ -1767,47 +1766,6 @@ pub(crate) fn divider_bar<'a, M: Clone + 'a>(
     };
     MouseArea::new(body)
         .interaction(mouse::Interaction::ResizingColumn)
-        .on_press(on_drag)
-        .into()
-}
-
-/// `divider_bar` 的纵向(上下)镜像:一条水平分割线,`row!`→`column!`、
-/// `width`↔`height` 互换,鼠标样式 `ResizingRow`(对应横向的
-/// `ResizingColumn`)。目前只有 Git Log 面板右侧"文件列表 | diff 内容"这条
-/// 纵向拖拽线用它。粗细复用 `byteui::theme::geometry::divider_width()`,与横向一致。
-pub(crate) fn horizontal_divider_bar<'a, M: Clone + 'a>(
-    top_bg: Color,
-    bottom_bg: Color,
-    on_drag: M,
-) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
-    let line_h = 2.0_f32;
-    let side_h = (byteui::theme::geometry::divider_width() - line_h) / 2.0;
-    let top_side = container(iced_widget::Space::new())
-        .height(Length::Fixed(side_h))
-        .width(Length::Fill)
-        .style(move |_t: &iced_widget::Theme| container::Style {
-            background: Some(top_bg.into()),
-            ..container::Style::default()
-        });
-    let bottom_side = container(iced_widget::Space::new())
-        .height(Length::Fixed(side_h))
-        .width(Length::Fill)
-        .style(move |_t: &iced_widget::Theme| container::Style {
-            background: Some(bottom_bg.into()),
-            ..container::Style::default()
-        });
-    let line = container(iced_widget::Space::new())
-        .height(Length::Fixed(line_h))
-        .width(Length::Fill)
-        .style(|_t: &iced_widget::Theme| container::Style {
-            background: Some(byteui::theme::color::current().border.into()),
-            ..container::Style::default()
-        });
-    let col = column![top_side, line, bottom_side]
-        .height(Length::Fixed(byteui::theme::geometry::divider_width()))
-        .width(Length::Fill);
-    MouseArea::new(col)
-        .interaction(mouse::Interaction::ResizingRow)
         .on_press(on_drag)
         .into()
 }

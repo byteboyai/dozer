@@ -69,6 +69,7 @@ FILE_TASK = [
     ("crates/dozer-panel-term/", "09"),
     ("crates/dozer-app/src/extensions/codehealth/", "09"),
     ("crates/dozer-app/web/codehealth-content/", "09"),
+    ("crates/dozer-app/web/git-commit-content/", "10"),
     # Remaining official panels + aux
     ("crates/dozer-app/src/extensions/files/", "10"),
     ("crates/dozer-panel-project/", "10"),
@@ -125,6 +126,7 @@ EXCLUDED_FILES = [
     "crates/dozer-panel-todo/web/todo-content/src/render-smoke.tsx",
     "crates/dozer-app/web/codehealth-content/src/fixtures.ts",
     "crates/dozer-app/web/codehealth-content/src/render-smoke.tsx",
+    "crates/dozer-app/web/git-commit-content/src/render-smoke.tsx",
     # P6:面板库里的能力声明是给 agent 的文字(工具说明 / 参数描述),不是界面文案。
     "crates/dozer-panel-todo/src/capabilities.rs",
     "crates/dozer-panel-project/src/capabilities.rs",

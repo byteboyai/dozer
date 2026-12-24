@@ -232,6 +232,7 @@ impl HoverId {
         Self::Panel(panel, HoverSlot::Row(key))
     }
     /// 一组互斥选项/筛选里的一项。
+    #[cfg(test)]
     pub(crate) fn choice(panel: PanelKind, key: u64) -> Self {
         Self::Panel(panel, HoverSlot::Choice(key))
     }

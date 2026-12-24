@@ -141,7 +141,7 @@ for bin in dozer dozerd dozer-hook dozer-mcp; do
   if [[ -x "$MACOS/$bin" ]]; then ok "MacOS/$bin"; else fail "MacOS/$bin present and executable"; fi
 done
 for dir in flyfish editor json-editor review-trace usage-content image-annotate codehealth-content \
-           todo-content group-chat-content tabular-host plantuml-viewer; do
+           git-commit-content todo-content group-chat-content tabular-host plantuml-viewer; do
   if [[ -d "$RES/$dir" && -n "$(ls -A "$RES/$dir" 2>/dev/null)" ]]; then ok "Resources/$dir"; else fail "Resources/$dir present and non-empty"; fi
 done
 [[ -f "$RES/AppIcon.icns" ]] && ok "Resources/AppIcon.icns" || fail "Resources/AppIcon.icns"

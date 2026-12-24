@@ -143,4 +143,23 @@ mod tests {
         let loaded = load_from(&path);
         assert_eq!(loaded.rail_layout, RailLayout::default());
     }
+
+    #[test]
+    fn git_diff_mode_defaults_to_split_and_persists_inline() {
+        let missing: ShellLayout =
+            serde_json::from_str(r#"{"window_width":1200.0,"window_height":800.0}"#).unwrap();
+        assert_eq!(missing.git_diff_mode, crate::app::GitDiffMode::Split);
+        let layout = ShellLayout {
+            git_diff_mode: crate::app::GitDiffMode::Inline,
+            ..ShellLayout::default()
+        };
+        let saved = serde_json::to_string(&layout).unwrap();
+        assert!(saved.contains("\"git_diff_mode\":\"inline\""), "{saved}");
+        let back: ShellLayout = serde_json::from_str(&saved).unwrap();
+        assert_eq!(back.git_diff_mode, crate::app::GitDiffMode::Inline);
+        assert_eq!(
+            sanitize_shell_layout(back).git_diff_mode,
+            crate::app::GitDiffMode::Inline
+        );
+    }
 }

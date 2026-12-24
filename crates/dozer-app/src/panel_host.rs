@@ -235,8 +235,6 @@ mod tests {
     }
     // ---- H2:HoverId 的面板作用域键 ----
 
-    use crate::extensions::git_log::FileFilter;
-
     #[test]
     fn same_slot_in_different_panels_is_a_different_key() {
         assert_ne!(
@@ -280,27 +278,11 @@ mod tests {
             HoverId::tab_item(p, 1),
             HoverId::tab_close(p, 0),
             HoverId::row(p, 0),
-            HoverId::choice(p, 0),
             HoverId::named(p, "a"),
             HoverId::named(p, "b"),
         ];
         let set: std::collections::HashSet<_> = all.iter().copied().collect();
         assert_eq!(set.len(), all.len());
-    }
-
-    #[test]
-    fn git_file_filters_map_to_distinct_choice_keys() {
-        let keys: std::collections::HashSet<_> = [
-            FileFilter::All,
-            FileFilter::Modified,
-            FileFilter::Added,
-            FileFilter::Deleted,
-            FileFilter::Renamed,
-        ]
-        .into_iter()
-        .map(|f| HoverId::choice(PanelKind::GitLog, f as u64))
-        .collect();
-        assert_eq!(keys.len(), 5);
     }
 
     // ---- H4:PanelIo ----

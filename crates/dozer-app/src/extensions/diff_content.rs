@@ -5,16 +5,13 @@
 //! 内容读取与"能不能当文本"的判定在 `bytegit`,这里只负责把它的分类结果折成 UI 要的
 //! 二选一(可渲染 / 不可渲染)与占位文案。
 
-use bytegit::{BlobId, CommitId, Content, ContentLimits, ContentPair, Repo};
+use bytegit::{CommitId, Content, ContentLimits, ContentPair, Repo};
 use std::path::Path;
 
 /// 单侧内容的字节上限(old/new 各自判定),超过就判定"不可渲染"。
 pub const MAX_DIFF_BLOB_BYTES: usize = 512 * 1024;
 
 const LIMITS: ContentLimits = ContentLimits::new(MAX_DIFF_BLOB_BYTES);
-
-/// 提交 vs 提交的不可渲染占位文案(owner/key,渲染端按 locale 解析)。
-const REASON_BLOB_KEY: (&str, &str) = ("dozer.git_log", "empty.diff_unrenderable_blob");
 
 /// 提交 vs 磁盘的不可渲染占位文案(多一种"磁盘文件不存在"的原因)。
 const REASON_WORKDIR_KEY: (&str, &str) = ("dozer.host", "file_history.unrenderable_workdir");
@@ -74,29 +71,6 @@ pub(crate) fn open_project_repo(project: &Path) -> Result<ProjectRepo, String> {
         })?
         .to_path_buf();
     Ok(ProjectRepo { repo, prefix })
-}
-
-/// 两个 blob 之间的双侧文本。`None` 侧按新增/删除文件语义当空字符串;
-/// 非 `None` 侧任一超过 [`MAX_DIFF_BLOB_BYTES`]、含二进制内容或不是合法 UTF-8 都判定
-/// "不可渲染"——不做部分截断渲染。
-pub fn blob_pair_content(
-    repo: &Repo,
-    old_blob: Option<BlobId>,
-    new_blob: Option<BlobId>,
-) -> Result<DiffBlobContent, String> {
-    let side = |blob: Option<BlobId>| -> Result<Option<String>, String> {
-        match blob {
-            None => Ok(Some(String::new())),
-            Some(id) => repo
-                .blob_text(id, LIMITS)
-                .map(Content::into_text)
-                .map_err(|e| e.message().to_string()),
-        }
-    };
-    match (side(old_blob)?, side(new_blob)?) {
-        (Some(old_text), Some(new_text)) => Ok(DiffBlobContent::Text { old_text, new_text }),
-        _ => Ok(not_renderable(REASON_BLOB_KEY)),
-    }
 }
 
 /// `commit` 里 `path` 的历史内容 vs 磁盘上的实时内容。旧侧在该提交里不存在时按空字符串

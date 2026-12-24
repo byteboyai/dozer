@@ -13,7 +13,7 @@ use crate::extensions::{
 use crate::term::terminal;
 use crate::workspace::{PickerLaunch, RestorePayload};
 
-use super::layout::{Divider, ProjectId, RowDivider, TabGroup};
+use super::layout::{Divider, ProjectId, TabGroup};
 use super::state::{HoverId, PanelKind, Side, TextInputTarget};
 
 #[derive(Debug, Clone)]
@@ -122,16 +122,6 @@ pub enum Message {
     /// 松开左键,结束拖拽并触发写盘。构造方为 main.rs 的
     /// `MouseInput{Released}` 分支。
     ColumnDragEnd,
-    /// 按下某条纵向(上下)分隔线,记录"正在拖哪条"。构造方为
-    /// `horizontal_divider_bar` 的 `on_press`。
-    RowDragStart(RowDivider),
-    /// 纵向拖拽中:当前窗口逻辑高 + 光标逻辑 y(main.rs 换算好传入)。
-    RowDrag {
-        window_height: f32,
-        logical_y: f32,
-    },
-    /// 松开左键,结束纵向拖拽并触发写盘。
-    RowDragEnd,
     /// 拖拽中,光标进入了 `group` 组的第 `index` 个 tab 上空——拖起的源项
     /// 应移动到这个目标位(换位)。构造方为该组每个 tab 顶层的
     /// `MouseArea::on_move`(仅在 `tab_drag` 命中本组时挂载)。按住页签＝
@@ -419,17 +409,6 @@ pub enum Message {
     /// webview 池 key。副作用全在 `window_events::dispatch`,`App::update`
     /// 不处理(同 `WebViewFindFocus`)。
     WebViewPasteRequest(usize),
-    /// Git Log diff webview 发回的已校验协议事件。走独立分支而不是
-    /// `HostEvent::Editor`,因为那条路径假设 `ws.preview`/
-    /// `ws.project_preview` 的 tab 模型(`PreviewTab`/`TabKind::File`)——
-    /// git log 面板没有 tab,直接命中会要么找不到 tab 静默丢弃事件,要么
-    /// (更糟)撞上 Files 预览恰好也是 tab_id=0 的 tab。绑定用轻量
-    /// `HostBinding`(不需要 `EditorHostBinding.path`,git log 状态通过
-    /// `App::git_log` 直接访问,不经路径查找)。
-    GitLogDiffWebviewEvent(
-        crate::preview::HostBinding,
-        crate::preview::WebviewEnvelope<crate::preview::EditorEvent>,
-    ),
     /// 文件历史弹窗 diff webview 发回的已校验协议事件。这扇窗口的 webview
     /// 不进主窗口的 `webviews`/`browser_webviews` 池,绑定同样用轻量
     /// `HostBinding`,不走 `HostEvent::Editor` 的 tab 查找路径(这个弹窗
@@ -462,6 +441,12 @@ pub enum Message {
     /// 同 `UsageContentWebviewEvent`。
     CodeHealthContentWebviewEvent(
         crate::extensions::codehealth::CodeHealthWebviewEvent,
+        Option<bytehost_core::SurfaceId>,
+    ),
+    /// Git 提交详情网页发回的已解析事件。第二字段是 webview 创建时登记的
+    /// Surface 身份(instance/slot/generation),经共享宿主路由层校验归属。
+    GitCommitContentWebviewEvent(
+        crate::extensions::git_log::GitCommitWebviewEvent,
         Option<bytehost_core::SurfaceId>,
     ),
     /// Todo 内容区 webview 发回的事件(固定单槽,按固定 webview id 识别)。

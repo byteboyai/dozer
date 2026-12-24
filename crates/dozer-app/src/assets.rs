@@ -66,6 +66,21 @@ fn codehealth_content_root_for(flyfish_root: &Path) -> PathBuf {
     flyfish_root.with_file_name("codehealth-content")
 }
 
+/// git-commit-content host(Git 提交详情网页)静态资源根。打包时拷进
+/// `Contents/Resources/git-commit-content`(flyfish 根的兄弟目录),dev 态回退
+/// 到 `crates/dozer-app/assets/git-commit-content`(构建产物提交在仓库里)。
+fn git_commit_content_root_for(flyfish_root: &Path) -> PathBuf {
+    let bundled = flyfish_root.with_file_name("git-commit-content");
+    if bundled.is_dir() {
+        bundled
+    } else {
+        PathBuf::from(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/git-commit-content"
+        ))
+    }
+}
+
 /// todo-content host(Todo 面板内容区)静态资源根。产物唯一来源在 `dozer-panel-todo` crate(S3a 起);
 /// 打包分发时 `build-macos-app.sh` 把它拷进 `Contents/Resources/todo-content`,此时 `flyfish_root` 的兄弟
 /// 目录 `todo-content` 存在,优先用它;dev 态(兄弟目录不存在)回退到 crate 自带资源根。同 `usage_content_root_for`。
@@ -88,6 +103,7 @@ fn is_app_namespace(uri: &str) -> bool {
         "review-trace/",
         "usage-content/",
         "codehealth-content/",
+        "git-commit-content/",
         "todo-content/",
         "group-chat-content/",
     ]
@@ -135,6 +151,12 @@ pub fn handle_protocol(
     // 特判,数据全靠 evaluate_script 推送。
     if let Some(path) = rest.strip_prefix("codehealth-content/") {
         return serve_vendored(&codehealth_content_root_for(assets_root), path);
+    }
+
+    // git-commit-content host(Git 提交详情网页):同 codehealth-content,
+    // 没有 data.json 特判,数据全靠 evaluate_script 推送。
+    if let Some(path) = rest.strip_prefix("git-commit-content/") {
+        return serve_vendored(&git_commit_content_root_for(assets_root), path);
     }
 
     // todo-content host(Todo 面板内容区):同 codehealth-content,没有 data.json
@@ -451,6 +473,91 @@ mod tests {
         assert!(!html.contains("connect-src"));
         assert!(!html.contains("http://") && !html.contains("https://"));
         assert!(html.contains("todo-content.js") && html.contains("todo-content.css"));
+    }
+
+    #[test]
+    fn git_commit_content_serves_vendored_files() {
+        let root = scratch();
+        std::fs::create_dir_all(root.with_file_name("git-commit-content")).unwrap();
+        std::fs::write(
+            root.with_file_name("git-commit-content").join("host.html"),
+            b"<html>g</html>",
+        )
+        .unwrap();
+        let r = handle_protocol(
+            &root,
+            &dozer_panel_preview::assets::AllowedFiles::new(),
+            None,
+            "dozer://git-commit-content/host.html",
+        );
+        assert_eq!((r.status, r.mime), (200, "text/html"));
+        assert_eq!(r.body, b"<html>g</html>");
+    }
+
+    #[test]
+    fn git_commit_content_unknown_subpath_404() {
+        let root = scratch();
+        std::fs::create_dir_all(root.with_file_name("git-commit-content")).unwrap();
+        let r = handle_protocol(
+            &root,
+            &dozer_panel_preview::assets::AllowedFiles::new(),
+            None,
+            "dozer://git-commit-content/nope",
+        );
+        assert_eq!(r.status, 404);
+    }
+
+    #[test]
+    fn git_commit_content_rejects_path_traversal() {
+        let root = scratch();
+        std::fs::create_dir_all(root.with_file_name("git-commit-content")).unwrap();
+        let r = handle_protocol(
+            &root,
+            &dozer_panel_preview::assets::AllowedFiles::new(),
+            None,
+            "dozer://git-commit-content/../codehealth-content/host.html",
+        );
+        assert_eq!(r.status, 404);
+    }
+
+    /// 提交的 git-commit-content 产物必须齐全(防止忘记 `npm run build` 就提交)。
+    #[test]
+    fn git_commit_content_bundle_assets_are_present() {
+        let root = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/git-commit-content"
+        ));
+        for f in [
+            "host.html",
+            "git-commit-content.js",
+            "git-commit-content.css",
+        ] {
+            let p = root.join(f);
+            assert!(
+                p.is_file(),
+                "缺少 git-commit-content 产物 {f}: {}",
+                p.display()
+            );
+            assert!(
+                std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0) > 0,
+                "git-commit-content 产物为空: {f}"
+            );
+        }
+    }
+
+    /// 严格 CSP、无 connect-src、无网络引用。
+    #[test]
+    fn git_commit_content_host_has_strict_csp_and_no_external_refs() {
+        let root = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/assets/git-commit-content"
+        ));
+        let html = std::fs::read_to_string(root.join("host.html")).expect("读 host.html");
+        assert!(html.contains("default-src 'none'"));
+        assert!(html.contains("script-src 'self'"));
+        assert!(!html.contains("connect-src"));
+        assert!(!html.contains("http://") && !html.contains("https://"));
+        assert!(html.contains("git-commit-content.js") && html.contains("git-commit-content.css"));
     }
 }
 

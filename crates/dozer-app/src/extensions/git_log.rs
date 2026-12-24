@@ -7,22 +7,26 @@
 //! 画一根直线,commit 是线上的一个圆点,父子关系用直线连接(不是贝塞尔)。
 //! 验证通过、决定转正时,再补动画/交互/性能优化。
 use crate::app::{HoverId, PanelKind};
-use crate::chrome::tab_widget::{
-    NO_TAB_W_LIMIT, PANEL_TAB_PAD_LEFT, PANEL_TAB_PAD_X, PANEL_TAB_PAD_Y, tab_container_style,
-    tab_label,
-};
-use crate::extensions::diff_content::{DiffBlobContent, blob_pair_content, open_repo};
 use crate::panel_host::PanelHost;
 use crate::theme;
-use bytegit::{BlobId, ChangeKind, CommitId, Repo, StatusOptions};
+use bytegit::{CommitId, Repo, StatusOptions};
+use dozer_model::LocalizedText;
 use iced_widget::core::alignment;
 use iced_widget::core::widget::operation::Focusable;
 use iced_widget::core::widget::{Id, Operation};
-use iced_widget::core::{Border, Element, Font, Length, Padding, Rectangle, mouse};
-use iced_widget::{MouseArea, column, container, row, scrollable, text};
+use iced_widget::core::{Border, Element, Font, Length, Rectangle};
+use iced_widget::{column, container, row, scrollable, text};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
+
+dozer_core::scope!(pub(crate) LOG, panel, "git_log");
+
+mod detail;
+mod surface;
+pub use detail::*;
+pub(crate) use surface::GitCommitSurface;
 
 /// 面板 owner id(spec §5,资源在 `locales/panels/git_log/`)。
 pub(crate) const GIT_LOG_OWNER: &str = "dozer.git_log";
@@ -245,59 +249,6 @@ pub fn build(repo_path: &Path, max_count: usize) -> Result<GitLogSnapshot, Strin
     })
 }
 
-/// 单个改动文件:哪个文件、什么类型的改动,以及两侧 blob(CodeMirror diff 的内容来源)。
-/// 派生 `Clone`(`Message::GitLogDetailLoaded` 要装 `Result<CommitDetail, _>`,
-/// `Message` 本身 `derive(Debug, Clone)`)。
-#[derive(Debug, Clone)]
-pub struct DiffFileEntry {
-    pub path: String,
-    pub status: ChangeKind,
-    /// 旧版本 blob(新增文件为 `None`)。
-    pub old_blob: Option<BlobId>,
-    /// 新版本 blob(删除文件为 `None`)。
-    pub new_blob: Option<BlobId>,
-}
-
-#[derive(Debug, Clone)]
-pub struct CommitDetail {
-    pub files: Vec<DiffFileEntry>,
-}
-
-/// 文件列表上方的分类筛选维度。`All` = 不筛选(默认,也是切到不含当前分类
-/// 的提交时的回落值,见 `Message::DetailLoaded`)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum FileFilter {
-    #[default]
-    All,
-    /// 就地改动(`Modified`,以及 `Typechange` 这类没有专属 tab 的 delta)。
-    Modified,
-    Added,
-    Deleted,
-    /// 重命名 / 复制(`Renamed`/`Copied`)。
-    Renamed,
-}
-
-impl FileFilter {
-    /// 这个筛选是否接纳某个 git delta。
-    ///
-    /// 分桶与 `status_glyph` 的字符一一对应(`+`→Added、`-`→Deleted、
-    /// `M`→Modified、`R`/`C`→Renamed);`status_glyph` 落到 `?` 的其它 delta
-    /// (如 `Typechange`)归入「修改」——它们本质上也是就地改动,不给它们单开
-    /// 一个几乎不会出现的 tab。
-    fn matches(self, status: ChangeKind) -> bool {
-        match self {
-            FileFilter::All => true,
-            FileFilter::Added => status == ChangeKind::Added,
-            FileFilter::Deleted => status == ChangeKind::Deleted,
-            FileFilter::Renamed => matches!(status, ChangeKind::Renamed | ChangeKind::Copied),
-            FileFilter::Modified => !matches!(
-                status,
-                ChangeKind::Added | ChangeKind::Deleted | ChangeKind::Renamed | ChangeKind::Copied
-            ),
-        }
-    }
-}
-
 /// Git Log 模块自己的消息类型——内核(`workspace.rs`)只认一个包装变体
 /// `Message::GitLog(extensions::git_log::Message)`,这个模块本身不 import
 /// 顶层 `Message`,不知道自己被包在哪个外层类型里。
@@ -326,17 +277,19 @@ pub enum Message {
         u64,
         Result<GitLogSnapshot, dozer_model::LocalizedText>,
     ),
-    /// 点文件列表某一行,选中它(右下面板据此展示该文件的 diff)。
-    SelectFile(String),
-    /// 点文件列表上方的分类 tab,切换文件列表的筛选维度。
-    SetFileFilter(FileFilter),
-    /// 选中文件的 blob 内容异步加载完成。`CommitId`/`String` 是加载发起时
-    /// 的 commit/路径快照,落地前核对仍匹配当前选择,不匹配则丢弃(用户
-    /// 手快切换选择后的迟到结果)。
-    DiffContentLoaded(
+    /// 网页请求"展开"某个超限文件后,大上限差异异步加载完成。
+    FileExpanded(
+        PathBuf,
         CommitId,
         String,
-        Result<DiffBlobContent, dozer_model::LocalizedText>,
+        Result<ExpandedDiff, dozer_model::LocalizedText>,
+    ),
+    /// 网页请求"查看文件 @短号"后,该提交时的文件内容异步加载完成。
+    FileLoaded(
+        PathBuf,
+        CommitId,
+        String,
+        Result<FileViewDto, dozer_model::LocalizedText>,
     ),
     /// 展开左侧面板底部的分支切换下拉(首次展开时内核顺带异步查一次
     /// `bytegit::Repo::local_branches`)。
@@ -353,24 +306,10 @@ pub enum Message {
     /// `ColumnDragStart(GitLogSplit)`(分割线拖拽是 app 级 PanelDims 状态,
     /// 扩展自己发不了 app::Message,靠这条例外消息让内核代发)。
     ColumnDragStart,
-    /// 三栏布局里右侧上下分割线开始拖拽——内核截获,转成 app 级
-    /// `RowDragStart(GitLogFileDiffSplit)`。
-    RowDragStart,
     /// 卡片(commit 行 / diff 文件行)的鼠标悬停进/出:内核 `App::update`
     /// 里拦截,转成 `Message::Hover(HoverId, bool)` 驱动统一的卡片
     /// 悬停动画,不会转发到 `update`。
     Hover(HoverId, bool),
-}
-
-/// 当前已加载、给 CodeMirror diff webview 用的内容——`commit`/`path` 是
-/// 加载时的选择快照,`SelectFile`/`SelectCommit` 落地新结果前先核对这两个
-/// 字段还对不对得上"现在真正选中的",不对就丢弃(stale-guard,同
-/// `DetailLoaded` 的 `repo_path`/`oid` 核对手法)。
-#[derive(Debug, Clone)]
-pub struct LoadedDiff {
-    pub commit: CommitId,
-    pub path: String,
-    pub content: DiffBlobContent,
 }
 
 /// Git Log 面板的全部状态。现在挂在 `App`(不按项目分,见设计文档"非
@@ -389,33 +328,17 @@ pub struct State {
     error: Option<dozer_model::LocalizedText>,
     selected: Option<CommitId>,
     detail: Option<Result<CommitDetail, dozer_model::LocalizedText>>,
-    /// 右上文件列表当前选中的文件路径(`CommitDetail.files[].path`)。切
-    /// commit 时先清空,新 `detail` 落地后预选第一个改动文件。
+    /// 最近一次点击的文件卡片或清单项路径(`CommitDetail.files[].path`)。
+    /// 换提交时清空;没点过时为空。
     selected_file: Option<String>,
-    /// 文件列表上方的分类筛选(默认 `All` = 不筛选)。用户点 tab 切换;
-    /// 新 `detail` 落地时若该分类一个文件都没有,`Message::DetailLoaded`
-    /// 会把它回落成 `All`(否则会停在一个空列表上)。
-    file_filter: FileFilter,
-    /// 当前选中文件已加载的 diff 内容(CodeMirror webview 用)。切
-    /// commit/切选中文件时先清空,新结果落地(`DiffContentLoaded`)且仍
-    /// 匹配当前选择才重新填入。
-    loaded_diff: Option<LoadedDiff>,
-    /// 当前选中文件的 diff **加载失败**原因(`DiffContentLoaded` 携带
-    /// `Err` 时落地,如并发操作导致仓库状态变化)。与 `loaded_diff` 互斥:
-    /// 失败时 `loaded_diff` 为 `None`、这里为 `Some`,UI 展示错误占位而不
-    /// 是无限"加载中";切 commit/文件时清空。
-    diff_load_error: Option<dozer_model::LocalizedText>,
-    /// 当前挂载的 diff webview 是否已经真正 `ready`(JS 端 `__dozer.dispatch`
-    /// 已注册)。只由 `Message::GitLogDiffWebviewEvent` 的 `Ready` 分支置
-    /// true;`loaded_diff` 被清空(见 `SelectCommit`/`SelectFile`)时连带置回
-    /// false——webview 会被 `desired_webviews()` 判定为不再需要而销毁,
-    /// 下次重新挂载是全新实例,必须等它自己的 `Ready` 才能再发命令。
-    diff_webview_ready: bool,
-    /// 最近一次**已下发**(`take_git_log_diff_script` 在确认该 webview 确
-    /// 实在本帧池里、可 `evaluate_script` 之后才更新)的内容对应的
-    /// `(commit, path)`。跟 `loaded_diff` 的 `(commit, path)` 不一致就还
-    /// 需要再推一次;webview 那一帧还没进池就不写,下一帧重试,内容不丢。
-    diff_sent_for: Option<(CommitId, String)>,
+    /// 首次最多 300 张文件卡片,"继续加载"每次追加 300。
+    file_limit: usize,
+    /// 用户点过"展开"的文件 → 放宽上限后的差异结果。
+    expanded_files: BTreeMap<String, ExpandedDiff>,
+    /// 展开失败的文件路径 → 原因(下次重试清除)。
+    expand_errors: BTreeMap<String, LocalizedText>,
+    /// 网页里"查看文件 @短号"的只读全文视图状态。
+    file_view: Option<FileViewSlot>,
     /// 最近一次派发的 `build` 请求——落地时核对 generation 还对不对得上
     /// "现在真正需要的",不对就丢弃。相同 path/max_count 的重复请求也各有
     /// 唯一 generation,旧结果不能清掉最新 pending。
@@ -519,63 +442,14 @@ impl State {
         }
     }
 
-    /// 是否该向 CodeMirror diff webview 推送内容,以及推什么。
-    ///
-    /// 返回 `Some((commit, path, old_text, new_text))` 的条件(全部满足):
-    /// - 已加载出**可渲染文本**(二进制/超限/失败 → `None`,UI 走 iced 占位);
-    /// - webview 已确认 `Ready`(`__dozer.dispatch` 已注册);
-    /// - 当前 `(commit, path)` 尚未送达过(`diff_sent_for` 不同)。
-    ///
-    /// 纯状态判定,不碰 webview 池——调用方(`App::take_git_log_diff_script`)
-    /// 拿去组 envelope 后,只有真正 `evaluate_script` 成功才写
-    /// `set_diff_sent_for`,保证"webview 还没进池"时下一帧重试不丢内容。
-    pub fn pending_diff_push(&self) -> Option<(CommitId, String, String, String)> {
-        if !self.diff_webview_ready {
-            return None;
-        }
-        let loaded = self.loaded_diff.as_ref()?;
-        if self.diff_sent_for.as_ref() == Some(&(loaded.commit, loaded.path.clone())) {
-            return None;
-        }
-        let DiffBlobContent::Text { old_text, new_text } = &loaded.content else {
-            return None;
-        };
-        Some((
-            loaded.commit,
-            loaded.path.clone(),
-            old_text.clone(),
-            new_text.clone(),
-        ))
+    /// 右侧提交详情网页是否该挂载:只有已加载出非空提交列表时才显示右列。
+    pub fn content_webview_desired(&self) -> bool {
+        self.cache.as_ref().is_some_and(|s| !s.rows.is_empty())
     }
 
-    /// 当前是否应该挂载 diff 的 CodeMirror webview,以及它绑定的文件路径。
-    ///
-    /// 只有"已加载出可渲染文本"(`DiffBlobContent::Text`)才挂——二进制/
-    /// 超限/加载失败/未选中文件都返回 `None`,由 `diff_pane_view` 走 iced
-    /// 占位(`NotRenderable` 原因文案),绝不让 webview 抢占占位区。
-    /// `path` 供调用方组 `EditorHostBinding`(URL 里的 `doc`/`lang` 用),
-    /// 与 `pending_diff_push` 的推送内容同源同快照。
-    pub fn diff_webview_desired(&self) -> Option<&str> {
-        let loaded = self.loaded_diff.as_ref()?;
-        match &loaded.content {
-            DiffBlobContent::Text { .. } => Some(loaded.path.as_str()),
-            DiffBlobContent::NotRenderable { .. } => None,
-        }
-    }
-
-    /// `take_git_log_diff_script` 确认内容已下发后写回(见字段文档)。
-    pub(crate) fn set_diff_sent_for(&mut self, key: (CommitId, String)) {
-        self.diff_sent_for = Some(key);
-    }
-
-    /// `GitLogDiffWebviewEvent` 的 `Ready` 分支置位(见字段文档)。
-    pub(crate) fn set_diff_webview_ready(&mut self, ready: bool) {
-        self.diff_webview_ready = ready;
-    }
-
-    /// `Ready` 分支另需清空送达标记,强制下一帧重发一次当前内容。
-    pub(crate) fn clear_diff_sent_for(&mut self) {
-        self.diff_sent_for = None;
+    /// 当前实际下发的文件卡片上限(至少首屏 300)。
+    fn visible_file_limit(&self) -> usize {
+        self.file_limit.max(INITIAL_FILE_CARDS)
     }
 
     /// 搜索框是否持有 iced 真实焦点(`App::git_log_search_focused` 转发)。
@@ -631,10 +505,10 @@ pub fn update(
             state.selected = Some(oid);
             state.detail = None;
             state.selected_file = None;
-            state.loaded_diff = None;
-            state.diff_load_error = None;
-            state.diff_webview_ready = false;
-            state.diff_sent_for = None;
+            state.file_limit = INITIAL_FILE_CARDS;
+            state.expanded_files.clear();
+            state.expand_errors.clear();
+            state.file_view = None;
             let repo_path = state.cache.as_ref().map(|c| c.repo_path().to_path_buf())?;
             handle.spawn(async move {
                 let repo_path2 = repo_path.clone();
@@ -661,74 +535,12 @@ pub fn update(
             });
             None
         }
-        Message::SelectFile(path) => {
-            state.selected_file = Some(path.clone());
-            state.loaded_diff = None;
-            state.diff_load_error = None;
-            state.diff_webview_ready = false;
-            state.diff_sent_for = None;
-            let commit = state.selected?;
-            let Ok(detail) = state.detail.as_ref()? else {
-                return None;
-            };
-            let entry = detail.files.iter().find(|f| f.path == path)?;
-            let (old_blob, new_blob) = (entry.old_blob, entry.new_blob);
-            let repo_path = state.cache.as_ref().map(|c| c.repo_path().to_path_buf())?;
-            handle.spawn(async move {
-                let result = match tokio::task::spawn_blocking(move || {
-                    let repo = open_repo(&repo_path)?;
-                    blob_pair_content(&repo, old_blob, new_blob)
-                })
-                .await
-                {
-                    Ok(Ok(content)) => Ok(content),
-                    Ok(Err(raw)) => Err(crate::i18n::panel_keyed_args(
-                        GIT_LOG_OWNER,
-                        "error.diff_load_failed",
-                        "Failed to load diff content",
-                        &[("err", &raw)],
-                    )),
-                    Err(e) => Err(crate::i18n::panel_keyed_args(
-                        GIT_LOG_OWNER,
-                        "error.diff_task_failed",
-                        "Diff content load task failed: {e}",
-                        &[("e", &e.to_string())],
-                    )),
-                };
-                emit(Message::DiffContentLoaded(commit, path, result));
-            });
+        Message::FileExpanded(repo_path, oid, path, result) => {
+            update_expanded_file(state, repo_path, oid, path, result);
             None
         }
-        Message::SetFileFilter(filter) => {
-            state.file_filter = filter;
-            None
-        }
-        Message::DiffContentLoaded(commit, path, result) => {
-            if state.selected != Some(commit)
-                || state.selected_file.as_deref() != Some(path.as_str())
-            {
-                return None; // stale:用户已经切换了选择
-            }
-            match result {
-                Ok(content) => {
-                    state.loaded_diff = Some(LoadedDiff {
-                        commit,
-                        path,
-                        content,
-                    });
-                    state.diff_load_error = None;
-                }
-                Err(err) => {
-                    state.loaded_diff = None;
-                    state.diff_load_error = Some(err);
-                    // 同 `SelectCommit`/`SelectFile`:内容不可用意味着 webview
-                    // 即将被 `desired_webviews()` 判定为不需要而销毁,旧的
-                    // "已 ready"/"已送达" 状态不能带到下一次成功加载后重新
-                    // 挂载的新实例上。
-                    state.diff_webview_ready = false;
-                    state.diff_sent_for = None;
-                }
-            }
+        Message::FileLoaded(repo_path, oid, path, result) => {
+            update_loaded_file(state, repo_path, oid, path, result);
             None
         }
         Message::DetailLoaded(repo_path, oid, result) => {
@@ -736,26 +548,7 @@ pub fn update(
                 == Some(repo_path.as_path())
                 && state.selected == Some(oid);
             if still_current {
-                // 新提交的文件构成可能不含当前筛选的分类(比如上个提交筛了
-                // "新增",这个提交一个新增文件都没有)——那种情况下该分类
-                // tab 已从 tab 栏消失,继续保留筛选只会得到一个空列表,故
-                // 回落到"全部"。`All` 恒匹配,不会被这里重置。
-                if let Ok(detail) = &result
-                    && !detail
-                        .files
-                        .iter()
-                        .any(|f| state.file_filter.matches(f.status))
-                {
-                    state.file_filter = FileFilter::All;
-                }
-                state.selected_file = match &result {
-                    Ok(detail) => detail.files.first().map(|f| f.path.clone()),
-                    Err(_) => None,
-                };
                 state.detail = Some(result);
-                // 预选也必须走 SelectFile 的异步内容加载流程，否则只有
-                // selected_file 而没有读取任务，diff 会永久停在加载占位。
-                return state.selected_file.clone().map(Message::SelectFile);
             }
             // 否则:项目已切换,或用户点了别的提交——这份结果过期了,丢弃。
             None
@@ -825,9 +618,9 @@ pub fn update(
             }
             None
         }
-        Message::ColumnDragStart | Message::RowDragStart => {
+        Message::ColumnDragStart => {
             unreachable!(
-                "ColumnDragStart/RowDragStart 由内核在 Message::GitLog 分支里直接处理(转成 app 级拖拽消息),不会转发到这里"
+                "ColumnDragStart 由内核在 Message::GitLog 分支里直接处理(转成 app 级拖拽消息),不会转发到这里"
             )
         }
     }
@@ -845,6 +638,11 @@ pub fn request_refresh(
 ) {
     state.selected = None;
     state.detail = None;
+    state.selected_file = None;
+    state.file_limit = INITIAL_FILE_CARDS;
+    state.expanded_files.clear();
+    state.expand_errors.clear();
+    state.file_view = None;
     state.next_generation = state.next_generation.wrapping_add(1);
     let generation = state.next_generation;
     state.pending = Some(PendingSnapshot {
@@ -890,39 +688,9 @@ pub(crate) fn request_project_refresh(
     emit: impl Fn(Message) + Send + 'static,
 ) {
     // 旧项目的一切痕迹都不带走:快照(`cache`)清掉让面板进"加载中…",
-    // diff 侧的选中文件/已加载内容/送达标记清掉让 CodeMirror webview 判定
-    // 不再需要而销毁(`request_refresh` 只清 `selected`/`detail`,那是给
-    // 同项目重建留的余地)。
+    // `request_refresh` 顺带清掉选中提交/详情/展开/全文视图等状态。
     state.cache = None;
-    state.selected_file = None;
-    state.loaded_diff = None;
-    state.diff_load_error = None;
-    state.diff_webview_ready = false;
-    state.diff_sent_for = None;
     request_refresh(state, repo_path, max_count, handle, emit);
-}
-
-/// 取某个提交改动了哪些文件、每个文件的前后 blob。合并提交(≥2 parent)
-/// 相对**第一父**算(与 `git show` 默认行为一致,不做三方 diff——spec D5)。
-/// 根提交(无 parent)相对空树算,等价于"全部文件都是新增"。
-///
-/// 底层走 `bytegit::Repo::commit_files`,不再自己 `find_blob`/`diff_tree_to_tree`;
-/// 内容的文本判定与双侧读取交给 [`blob_pair_content`]。
-pub fn commit_detail(repo_path: &Path, oid: CommitId) -> Result<CommitDetail, String> {
-    let repo = open_repo(repo_path)?;
-    let files = repo
-        .commit_files(oid)
-        .map_err(|e| e.message().to_string())?
-        .into_iter()
-        .map(|change| DiffFileEntry {
-            path: change.path.to_string_lossy().into_owned(),
-            status: change.kind,
-            old_blob: change.old_blob,
-            new_blob: change.new_blob,
-        })
-        .collect();
-
-    Ok(CommitDetail { files })
 }
 
 /// 分支选择器要的数据:`(本地分支名升序, 工作区是否有改动)`。
@@ -1144,181 +912,14 @@ fn commit_list_view<'a>(
         .into()
 }
 
-/// 文件列表上方的分类筛选 tab 栏。固定顺序「全部 / 修改 / 新增 / 删除 /
-/// 重命名」,只渲染当前提交里实际存在的分类(计数 > 0);「全部」恒在,即使
-/// 没有改动文件也保留,当兜底 tab。
-///
-/// 计数取自当前选中提交的文件数,点击发 `Message::SetFileFilter`。每个 tab
-/// 直接复用文件预览等面板页签同一套外观内核——`tab_label`(标题
-/// DIM→GOLD 按 hover 插值、body 字号)+ `tab_container_style`(选中 = CARD
-/// 实底 + 1px 边框,hover = TAB_HOVER 胶囊,静止透明)——这样分类筛选 tab 与
-/// 预览页签视觉一致;hover 动画也走统一的 `HoverId::choice(PanelKind::GitLog, ..)`。
-fn file_filter_tabs<'a>(
-    app: &impl PanelHost,
-    detail: &CommitDetail,
-    current: FileFilter,
-) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    // 顺序与用户给的示例一致:「全部」放最前当默认项。
-    let candidates = [
-        (FileFilter::All, t("filter.all", "All", app.locale())),
-        (
-            FileFilter::Modified,
-            t("filter.modified", "Modified", app.locale()),
-        ),
-        (FileFilter::Added, t("filter.added", "Added", app.locale())),
-        (
-            FileFilter::Deleted,
-            t("filter.deleted", "Deleted", app.locale()),
-        ),
-        (
-            FileFilter::Renamed,
-            t("filter.renamed", "Renamed", app.locale()),
-        ),
-    ];
-    let mut bar = row![].spacing(6);
-    for (filter, label) in candidates {
-        let count = detail
-            .files
-            .iter()
-            .filter(|f| filter.matches(f.status))
-            .count();
-        // 空分类不出 tab——点进去必然是空列表,没有意义。
-        if count == 0 && filter != FileFilter::All {
-            continue;
-        }
-        let active = filter == current;
-        let title = format!("{label}({count})");
-        // hover 进度走统一动画表(`Message::Hover` 由内核 `set_hover` 接管),
-        // 与预览/终端页签的标题 hover 表现同一套插值。
-        let hover_t = app.hover_progress(HoverId::choice(PanelKind::GitLog, filter as u64));
-        let label_el = tab_label(None, title, active, hover_t, NO_TAB_W_LIMIT);
-        // 高度对齐 `panel_tab`:预览页签的行里有 `tab_button_size()` 的 ×
-        // 关闭按钮把整个页签撑高、文字垂直居中;筛选 chip 没有关闭按钮,
-        // 高度会塌缩到文字行高,观感上就是"内边距比预览页签小一圈"——这里
-        // 显式钉同一高度 + 垂直居中,与文件预览页签逐像素同高。
-        let chip = container(label_el)
-            .padding(Padding {
-                top: PANEL_TAB_PAD_Y,
-                right: PANEL_TAB_PAD_X,
-                bottom: PANEL_TAB_PAD_Y,
-                left: PANEL_TAB_PAD_LEFT,
-            })
-            .width(Length::Shrink)
-            .height(Length::Fixed(byteui::theme::geometry::tab_button_size()))
-            .align_y(alignment::Vertical::Center)
-            .style(tab_container_style(active, hover_t));
-        let area = MouseArea::new(chip)
-            .on_press(Message::SetFileFilter(filter))
-            .on_enter(Message::Hover(
-                HoverId::choice(PanelKind::GitLog, filter as u64),
-                true,
-            ))
-            .on_exit(Message::Hover(
-                HoverId::choice(PanelKind::GitLog, filter as u64),
-                false,
-            ))
-            .interaction(mouse::Interaction::Pointer);
-        bar = bar.push(area);
-    }
-    bar.into()
-}
-
-/// 右上文件列表:选中 commit 改动的每个文件一行(状态字符 + 路径),点击
-/// 发 `Message::SelectFile`,选中态同 `commit_list_view` 的金边(统一卡片样式:
-/// 选中=金边、hover=金边+填充、一般态=描边)。`filter` 是上方分类 tab 选中的
-/// 维度,只渲染匹配的行。
-fn file_list_view<'a>(
-    app: &impl PanelHost,
-    detail: &'a Result<CommitDetail, dozer_model::LocalizedText>,
-    selected_file: Option<&'a str>,
-    filter: FileFilter,
-) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    match detail {
-        Err(err) => container(
-            text(crate::i18n::render_localized(err, app.locale()))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().red),
-        )
-        .padding(8)
-        .into(),
-        Ok(detail) if detail.files.is_empty() => container(
-            text(t("empty.no_files", "No file changes", app.locale()))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().dim),
-        )
-        .padding(8)
-        .into(),
-        Ok(detail) => {
-            let mut list = column![].spacing(2);
-            // 用 `enumerate()` 的原始下标当 `HoverId::row(PanelKind::GitLog, ..)` 的 key(而不是
-            // 过滤后的显示序号):key 与 `detail.files` 的下标绑定,切筛选时
-            // 同一个文件始终是同一个 key,悬停高亮不会串到别的文件上。
-            for (i, f) in detail.files.iter().enumerate() {
-                if !filter.matches(f.status) {
-                    continue;
-                }
-                let is_selected = selected_file == Some(f.path.as_str());
-                let color = match f.status {
-                    ChangeKind::Added => byteui::theme::color::current().green,
-                    ChangeKind::Deleted => byteui::theme::color::current().red,
-                    _ => byteui::theme::color::current().cyan,
-                };
-                let line = row![
-                    text(status_glyph(f.status))
-                        .size(byteui::theme::font::body())
-                        .color(color)
-                        .width(18),
-                    text(f.path.clone())
-                        .size(byteui::theme::font::body())
-                        .color(byteui::theme::color::current().cream),
-                ]
-                .spacing(4);
-                // 统一卡片样式:选中/一般/hover 三态(选中=金边、hover=金边+填充、
-                // 一般态=描边),不再用左侧 3px 金竖条表示选中。
-                let hovered = app.hover_progress(HoverId::row(PanelKind::GitLog, i as u64)) > 0.0;
-                let inner = container(line).padding([2, 8]).width(Length::Fill).style(
-                    move |_t: &iced_widget::Theme| {
-                        byteui::interaction::cards::container_card(
-                            is_selected,
-                            hovered,
-                            byteui::theme::color::current().card,
-                        )
-                    },
-                );
-                let area = MouseArea::new(inner)
-                    .interaction(iced_widget::core::mouse::Interaction::Pointer)
-                    .on_enter(Message::Hover(
-                        HoverId::row(PanelKind::GitLog, i as u64),
-                        true,
-                    ))
-                    .on_exit(Message::Hover(
-                        HoverId::row(PanelKind::GitLog, i as u64),
-                        false,
-                    ))
-                    .on_press(Message::SelectFile(f.path.clone()));
-                list = list.push(area);
-            }
-            scrollable(list)
-                .direction(scrollable::Direction::Vertical(
-                    byteui::interaction::scrollbar::scrollbar(),
-                ))
-                .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
-        }
-    }
-}
-
-/// 渲染整块 Git Log 面板(三栏:左 commit 列表 | 右上文件列表 / 右下 diff
-/// 内容,两条分割线都可拖拽)。纯函数——不碰 `App`/`Workspace` 内部状态,
-/// 两条 split 比例由内核(`app.rs`)持有并传进来(与 Todo/Project 面板"内核
-/// 传 split 值进来"的既有模式一致)。
+/// 渲染 Git Log 面板:左 commit 列表 | 左右可拖拽分隔线 | 右提交详情网页。
+/// 纯函数——不碰 `App`/`Workspace` 内部状态,左右 split 比例由内核(`app.rs`)
+/// 持有并传进来(与 Todo/Project 面板"内核传 split 值进来"的既有模式一致);
+/// 右侧网页是原生 wry 子视图,这里只留几何占位。
 pub fn view<'a>(
     app: &impl PanelHost,
     state: &'a State,
     git_log_split: f32,
-    git_log_file_diff_split: f32,
     mirror: bool,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let locale = app.locale().to_string();
@@ -1326,10 +927,9 @@ pub fn view<'a>(
         .error
         .as_ref()
         .map(|e| crate::i18n::render_localized(e, &locale));
-    // 内容列(右侧文件列表/diff)内边距对齐文件树面板(`project_pane`,8):
-    // header/body/footer 的分隔线与内容容器统一按同一水平 inset 排布,避免
-    // Git 面板自己另起一套 → 0 的 padding 与文件树/项目面板错位。列表列另走
-    // 对话列表面板的 `conversation_list_pane`(12),见下方注释。
+    // 内容列(右侧提交详情网页)内边距对齐文件树面板(`project_pane`,8):
+    // 与文件树/项目面板错位会破坏 webview 几何对齐。列表列另走对话列表面板
+    // 的 `conversation_list_pane`(12),见下方注释。
     let pad = theme::region::project_pane().padding;
     // 列表列(commit 列表)水平内边距对齐对话列表面板
     // (`conversation_list_pane`,12);垂直仍用 `project_pane`。空/加载态是单列
@@ -1426,74 +1026,13 @@ pub fn view<'a>(
     ];
 
     let (list_portion, content_portion) = crate::workspace::split_portions(git_log_split);
+    // 右侧整列由提交详情网页(`dozer://git-commit-content/`)占用:原生
+    // wry 子视图恒在 iced 之上,这里只留几何占位,不重复绘制。
     let right: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> =
-        if let Some(detail) = state.detail.as_ref() {
-            // 文件列表上方头部:分类筛选 tab 栏 + 一条 1px 分割线。tab 栏的
-            // 计数要从当前提交的文件列表算,所以只在 `detail` 落地成功时给出;
-            // 加载失败时退回一句中性计数(此时 `file_list_view` 会另显示错误
-            // 文案)。头部高度与 `theme::geometry::git_log_diff_header_h_px`
-            // 严格同源——外部据此算 diff webview 的落点。
-            let filter_bar: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> =
-                match detail {
-                    Ok(d) => file_filter_tabs(app, d, state.file_filter),
-                    Err(_) => text(t("empty.files_count_unknown", "0 changed files", &locale))
-                        .size(byteui::theme::font::caption())
-                        .color(byteui::theme::color::current().dim)
-                        .into(),
-                };
-            let header = container(
-                column![
-                    filter_bar,
-                    container(iced_widget::Space::new())
-                        .width(Length::Fill)
-                        .height(Length::Fixed(1.0))
-                        .style(|_t: &iced_widget::Theme| container::Style {
-                            background: Some(byteui::theme::color::current().border.into()),
-                            ..container::Style::default()
-                        }),
-                ]
-                .spacing(6),
-            )
-            .padding([4, 8]);
-            let (top_portion, bottom_portion) =
-                crate::workspace::split_portions(git_log_file_diff_split);
-            column![
-                header,
-                container(file_list_view(
-                    app,
-                    detail,
-                    state.selected_file.as_deref(),
-                    state.file_filter
-                ))
-                .height(Length::FillPortion(top_portion)),
-                crate::app::horizontal_divider_bar(
-                    byteui::theme::color::current().bg,
-                    byteui::theme::color::current().bg,
-                    Message::RowDragStart,
-                ),
-                container(diff_pane_view(
-                    state,
-                    detail,
-                    state.selected_file.as_deref(),
-                    &locale,
-                ))
-                .height(Length::FillPortion(bottom_portion)),
-            ]
+        container(iced_widget::Space::new())
+            .width(Length::Fill)
             .height(Length::Fill)
-            .into()
-        } else {
-            container(
-                text(t(
-                    "empty.select_commit",
-                    "Select a commit to view changes",
-                    &locale,
-                ))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().dim),
-            )
-            .padding(12)
-            .into()
-        };
+            .into();
 
     // 水平内边距下放到两列各自承担:列表列对齐对话列表面板
     // (`conversation_list_pane`,水平 12),内容列对齐文件树/预览
@@ -1538,107 +1077,6 @@ pub fn view<'a>(
             left: 0.0,
         })
         .into()
-}
-
-/// 右下 diff 内容面板。渲染分三种情形(见设计文档"diff pane 路由"):
-///
-/// 1. **CodeMirror diff webview 已挂载**(`state.diff_webview_desired()` 为
-///    `Some`,即已加载出可渲染双侧文本):这里只返回一个**空容器**占位——
-///    真正内容由原生 wry 子视图绘制,webview 恒在 iced 之上,iced 再画一遍
-///    只会造成重复/闪烁,所以什么都不画,只保留几何占位。
-/// 2. **不可渲染**(二进制/超限):`loaded_diff` 是
-///    `DiffBlobContent::NotRenderable` 时,展示只读占位文案 + `reason`,
-///    webview 此时不会挂载。
-///
-/// 加载失败(`diff_load_error` 为 `Some`)时展示错误占位,webview 同样不
-/// 会挂载。文件已选中但结果未落地(异步读 blob 的过渡帧)时给中性加载态;
-/// 未选中文件则沿用既有"未选中文件"占位。
-///
-/// `selected_file` 对应文件的 patch 在旧实现里逐行染色(`colored_diff_lines`),
-/// CodeMirror 接管后 iced 不再绘制正文;不可渲染/失败时不退回旧染色(语义
-/// 不同,会给用户"能看"的错觉),而是明确给只读原因。
-fn diff_pane_view<'a>(
-    state: &'a State,
-    detail: &'a Result<CommitDetail, dozer_model::LocalizedText>,
-    selected_file: Option<&'a str>,
-    locale: &str,
-) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    // 情形 1:webview 会挂载 → iced 侧留空,不重复绘制。
-    if state.diff_webview_desired().is_some() {
-        return container(iced_widget::Space::new()).into();
-    }
-    // 情形 2:已加载出明确"不可渲染"结果(与当前 selection 对齐,stale
-    // 结果不会落进 `loaded_diff`),给只读占位 + 原因。
-    if let Some(loaded) = state.loaded_diff.as_ref()
-        && let DiffBlobContent::NotRenderable { reason } = &loaded.content
-    {
-        return container(
-            column![
-                text(t(
-                    "empty.diff_unrenderable",
-                    "This file cannot be rendered in the diff view",
-                    locale,
-                ))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().dim),
-                text(crate::i18n::render_localized(reason, locale))
-                    .size(byteui::theme::font::caption_sm())
-                    .color(byteui::theme::color::current().dim),
-            ]
-            .spacing(4),
-        )
-        .padding(8)
-        .into();
-    }
-    // 情形 2b:blob 读取失败(与当前 selection 对齐才会落地),展示原因。
-    if let Some(err) = state.diff_load_error.as_ref() {
-        return container(
-            column![
-                text(t("empty.diff_load_failed", "Failed to load diff", locale))
-                    .size(byteui::theme::font::caption())
-                    .color(byteui::theme::color::current().dim),
-                text(crate::i18n::render_localized(err, locale))
-                    .size(byteui::theme::font::caption_sm())
-                    .color(byteui::theme::color::current().dim),
-            ]
-            .spacing(4),
-        )
-        .padding(8)
-        .into();
-    }
-    let Ok(detail) = detail else {
-        // 错误态已经在 file_list_view 里展示过一次,这里不重复展示错误
-        // 文案,给个中性占位即可。
-        return container(iced_widget::Space::new()).into();
-    };
-    let Some(path) = selected_file else {
-        return container(
-            text(t("empty.no_file_selected", "No file selected", locale))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().dim),
-        )
-        .padding(8)
-        .into();
-    };
-    let Some(_entry) = detail.files.iter().find(|f| f.path == path) else {
-        return container(
-            text(t("empty.no_file_selected", "No file selected", locale))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().dim),
-        )
-        .padding(8)
-        .into();
-    };
-    // 情形 3:文件已选中、但 `loaded_diff` 还没落地(异步读 blob 的过渡帧)。
-    // CodeMirror webview 是唯一渲染路径,这一帧不退回旧的 iced 染色(既与
-    // "CodeMirror 接管"矛盾,又会在内容到达后闪一下),给中性加载态即可。
-    container(
-        text(t("empty.loading_diff", "Loading diff…", locale))
-            .size(byteui::theme::font::caption())
-            .color(byteui::theme::color::current().dim),
-    )
-    .padding(8)
-    .into()
 }
 
 /// 左侧面板底部 footbar:完全照抄文件树面板的 `git_footer_bar` 结构——顶部
@@ -1797,17 +1235,6 @@ fn branch_picker_view<'a>(
         .into()
 }
 
-fn status_glyph(status: ChangeKind) -> &'static str {
-    match status {
-        ChangeKind::Added => "+",
-        ChangeKind::Deleted => "-",
-        ChangeKind::Modified => "M",
-        ChangeKind::Renamed => "R",
-        ChangeKind::Copied => "C",
-        ChangeKind::TypeChange => "?",
-    }
-}
-
 /// commit 时间戳格式化,`YYYY-MM-DD HH:MM:SS`。不引入 `chrono`——用标准库
 /// 手工做民用历换算(Howard Hinnant 的 `civil_from_days`,与 `todo.rs` 里
 /// 那份同源)。展示的是 UTC(不依赖本地时区,也不引入时区库——commit 列表
@@ -1845,587 +1272,8 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
 
-    use crate::extensions::diff_content::MAX_DIFF_BLOB_BYTES;
-
-    /// 第 `n` 个固定的假 blob id(`n` 重复 20 次的 40 位十六进制)。
-    fn test_blob(n: u8) -> BlobId {
-        format!("{n:02x}").repeat(20).parse().unwrap()
-    }
-
-    /// 第 `n` 个固定的假提交 id(同 [`test_blob`])。
     fn test_oid(n: u8) -> CommitId {
         format!("{n:02x}").repeat(20).parse().unwrap()
-    }
-
-    /// `gleisbau` 能否对有分叉/合并历史的仓库跑出合理的 commit 列表 + is_merge
-    /// 标记。用临时仓库(不依赖 dozer 自己的历史形状);跑
-    /// `cargo test -p dozer-app git_log::tests -- --nocapture` 可看打印的行。
-    #[test]
-    fn build_against_merge_repo() {
-        let (_dir, repo_root) = mkrepo_with_merge();
-        let snapshot = build(&repo_root, DEFAULT_MAX_COMMITS).expect("gleisbau 应能解析临时仓库");
-
-        assert!(!snapshot.rows.is_empty(), "仓库应至少有一个 commit");
-
-        for (row_idx, row) in snapshot.rows.iter().enumerate() {
-            println!(
-                "row={row_idx} sha={} merge={} summary={:?}",
-                row.short_sha, row.is_merge, row.summary
-            );
-        }
-
-        let merge = snapshot
-            .rows
-            .iter()
-            .find(|r| r.is_merge)
-            .expect("应能看到 merge 提交");
-        assert_eq!(merge.summary, "merge side");
-    }
-
-    /// tempdir 里造一个带真实 merge 提交的仓库(`--no-ff` 合并侧分支),
-    /// 不依赖 dozer 自己的历史形状。返回 (tempdir, 仓库路径)。
-    fn mkrepo_with_merge() -> (tempfile::TempDir, std::path::PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        let git = |args: &[&str]| {
-            let st = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
-                .output()
-                .unwrap();
-            assert!(st.status.success(), "git {args:?}: {st:?}");
-        };
-        git(&["init", "-q", "-b", "main"]);
-        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "root"]);
-        git(&["checkout", "-qb", "side"]);
-        std::fs::write(repo.join("b.txt"), "side\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "side work"]);
-        git(&["checkout", "-q", "main"]);
-        std::fs::write(repo.join("c.txt"), "main\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "main work"]);
-        git(&["merge", "-q", "--no-ff", "-m", "merge side", "side"]);
-        (dir, repo)
-    }
-
-    #[test]
-    fn build_populates_time_and_is_merge() {
-        let (_dir, repo_root) = mkrepo_with_merge();
-        let snapshot = build(&repo_root, DEFAULT_MAX_COMMITS).expect("应能解析临时仓库");
-        assert_eq!(snapshot.rows.len(), 4, "root + side + main + merge");
-
-        // 每一行的 time 都应该是合理的正数(Unix 秒,仓库不可能早于 2020 年)。
-        let epoch_2020 = 1_577_836_800_i64;
-        for row in &snapshot.rows {
-            assert!(
-                row.time > epoch_2020,
-                "commit time 应晚于 2020-01-01: {}",
-                row.time
-            );
-        }
-
-        // is_merge 应该跟真实的 git parent 数一致(不能拿 `parents.len()` 比——
-        // 那是按 `max_count` 窗口过滤后的 Vec,见 `CommitRow::is_merge` 字段注释)。
-        assert_eq!(
-            snapshot.rows.iter().filter(|r| r.is_merge).count(),
-            1,
-            "恰好一个 merge 提交"
-        );
-        let repo = Repo::discover(&repo_root).expect("应能打开临时仓库");
-        let parents: std::collections::HashMap<CommitId, usize> = repo
-            .log(bytegit::LogOptions::new(DEFAULT_MAX_COMMITS))
-            .expect("应能读出临时仓库的提交历史")
-            .into_iter()
-            .map(|c| (c.id, c.parents.len()))
-            .collect();
-        for row in &snapshot.rows {
-            let parent_count = parents
-                .get(&row.oid)
-                .expect("snapshot 里的 oid 应在同一窗口的提交历史里");
-            assert_eq!(
-                row.is_merge,
-                *parent_count >= 2,
-                "is_merge 应与真实 git parent 数一致: {}",
-                row.short_sha
-            );
-        }
-    }
-
-    #[test]
-    fn build_marks_head_branch_and_labels() {
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .expect("crates/dozer-app 应有两层上级目录到仓库根");
-        let snapshot = build(repo_root, 50).expect("gleisbau 应能解析 dozer 自己的仓库");
-
-        // 当前 HEAD 分支(dogfooding 仓库跑测试时几乎总在 main,但不强行假设
-        // 分支名——只断言"存在且第 0 行的 refs 里能找到它")。
-        let head = snapshot.head_branch.clone().expect("应能取到当前分支名");
-        // 不能假设第 0 行就是 HEAD:历史按提交时间从新到旧排,跨所有分支;当 HEAD 落后于仓库里别的分支
-        // 的最新提交时(例如在落后于 `main` 的 worktree 里跑测试)第 0 行是别的提交。所以找"带当前分支标签
-        // 的那一行"。窗口 50 行,HEAD 总在最新提交附近。
-        let has_head_label = snapshot.rows.iter().any(|row| {
-            row.refs
-                .iter()
-                .any(|r| r.name == head && r.kind == RefKind::LocalBranch)
-        });
-        assert!(
-            has_head_label,
-            "前 {} 行里没找到带当前分支 {head:?} 标签的提交;第 0 行 refs: {:?}",
-            snapshot.rows.len(),
-            snapshot.rows[0].refs
-        );
-    }
-
-    #[test]
-    fn build_respects_max_count() {
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .unwrap();
-        let small = build(repo_root, 5).unwrap();
-        let bigger = build(repo_root, 50).unwrap();
-        assert!(small.rows.len() <= 5);
-        assert!(bigger.rows.len() > small.rows.len());
-        assert_eq!(small.max_count(), 5);
-        assert_eq!(bigger.max_count(), 50);
-        // 重算稳定性:更大窗口的前 N 行应与小窗口结果一致(同一份历史,只是
-        // 走得更远,不应该导致已经算出来的部分变形)。
-        for (a, b) in small.rows.iter().zip(bigger.rows.iter()) {
-            assert_eq!(a.short_sha, b.short_sha);
-            assert_eq!(a.is_merge, b.is_merge);
-        }
-    }
-
-    #[test]
-    fn commit_detail_uses_first_parent_diff() {
-        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .expect("crates/dozer-app 应有两层上级目录到仓库根");
-        // 取最新提交(当前 HEAD 也就是第 0 行),真实仓库上它总有一个 parent,
-        // diff 应该有 ≥1 个文件(至少动过 `git_log.rs` 或本测试自身)。
-        // 不用 `max_count=1`:gleisbau 的 `with_max_count(1)` 会解析成 0 行,
-        // 得给足额度(用面板默认值),只取第 0 行即 HEAD。
-        let snapshot = build(repo_root, DEFAULT_MAX_COMMITS).expect("应能解析 dozer 自己的仓库");
-        let head_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(repo_root, head_oid).expect("HEAD 提交的 diff 应能算出");
-        assert!(!detail.files.is_empty(), "HEAD 对 parent 至少改动一个文件");
-        for f in &detail.files {
-            assert!(!f.path.is_empty());
-        }
-    }
-
-    /// tempdir 里造一个只有一次提交(根提交)的真 git 仓库(用真 `git` CLI)。
-    fn mkrepo_with_one_commit() -> (tempfile::TempDir, std::path::PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        let git = |args: &[&str]| {
-            let st = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
-                .output()
-                .unwrap();
-            assert!(st.status.success(), "git {args:?}: {st:?}");
-        };
-        git(&["init", "-q"]);
-        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
-        std::fs::write(repo.join("b.txt"), "two\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "root"]);
-        (dir, repo)
-    }
-
-    #[test]
-    fn commit_detail_handles_root_commit_as_all_added() {
-        let (_dir, repo) = mkrepo_with_one_commit();
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).expect("应能解析临时仓库");
-        assert_eq!(snapshot.rows.len(), 1, "临时仓库只有一个根提交");
-        let root_oid = snapshot.rows[0].oid;
-
-        let detail = commit_detail(&repo, root_oid).expect("根提交相对空树应该也能算出 diff");
-        assert_eq!(detail.files.len(), 2, "根提交里的两个文件都应该出现");
-        assert!(
-            detail.files.iter().all(|f| f.status == ChangeKind::Added),
-            "根提交相对空树,所有文件都该是 Added: {:?}",
-            detail.files.iter().map(|f| f.status).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn commit_detail_populates_blob_oids_for_added_files() {
-        let (_dir, repo) = mkrepo_with_one_commit();
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).expect("应能解析临时仓库");
-        let root_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(&repo, root_oid).expect("根提交相对空树应该也能算出 diff");
-        for f in &detail.files {
-            assert_eq!(f.old_blob, None, "根提交没有旧版本,old_blob 必须是 None");
-            assert!(f.new_blob.is_some(), "新增文件必须有 new_blob");
-        }
-    }
-
-    /// 在 `mkrepo_with_one_commit()` 基础上追加一个"修改 a.txt、删除 b.txt"
-    /// 的第二个提交,供改动/删除文件的 blob 提取测试用。
-    fn mkrepo_with_modify_and_delete_commit() -> (tempfile::TempDir, std::path::PathBuf) {
-        let (dir, repo) = mkrepo_with_one_commit();
-        let git = |args: &[&str]| {
-            let st = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
-                .output()
-                .unwrap();
-            assert!(st.status.success(), "git {args:?}: {st:?}");
-        };
-        std::fs::write(repo.join("a.txt"), "one\nmodified\n").unwrap();
-        git(&["rm", "-q", "b.txt"]);
-        git(&["add", "a.txt"]);
-        git(&["commit", "-qm", "modify and delete"]);
-        (dir, repo)
-    }
-
-    #[test]
-    fn commit_detail_populates_blob_oids_for_modified_and_deleted_files() {
-        let (_dir, repo) = mkrepo_with_modify_and_delete_commit();
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).expect("应能解析临时仓库");
-        let head_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(&repo, head_oid).expect("应能算出第二个提交的 diff");
-
-        let modified = detail
-            .files
-            .iter()
-            .find(|f| f.path == "a.txt")
-            .expect("a.txt 应该在改动文件里");
-        assert_eq!(modified.status, ChangeKind::Modified);
-        assert!(modified.old_blob.is_some());
-        assert!(modified.new_blob.is_some());
-        assert_ne!(modified.old_blob, modified.new_blob);
-
-        let deleted = detail
-            .files
-            .iter()
-            .find(|f| f.path == "b.txt")
-            .expect("b.txt 应该在改动文件里");
-        assert_eq!(deleted.status, ChangeKind::Deleted);
-        assert!(deleted.old_blob.is_some());
-        assert_eq!(deleted.new_blob, None, "删除文件必须是 new_blob = None");
-    }
-
-    /// 在 `repo` 里跑一条 git 命令(固定作者/提交者,不依赖用户配置)。
-    fn git_cmd(repo: &Path, args: &[&str]) {
-        let st = std::process::Command::new("git")
-            .args(args)
-            .current_dir(repo)
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@t")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@t")
-            .output()
-            .unwrap();
-        assert!(st.status.success(), "git {args:?}: {st:?}");
-    }
-
-    fn commit_text(repo: &Path, rel: &str, content: &str, msg: &str) {
-        let full = repo.join(rel);
-        if let Some(parent) = full.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(full, content).unwrap();
-        git_cmd(repo, &["add", "."]);
-        git_cmd(repo, &["commit", "-qm", msg]);
-    }
-
-    /// 合并提交相对**第一父**算(与 `git show` 默认一致,不做三方 diff)。
-    #[test]
-    fn commit_detail_of_a_merge_commit_is_relative_to_the_first_parent() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        git_cmd(&repo, &["init", "-q"]);
-        commit_text(&repo, "a.txt", "a\n", "base");
-        git_cmd(&repo, &["checkout", "-q", "-b", "other"]);
-        commit_text(&repo, "b.txt", "b\n", "other adds b");
-        git_cmd(&repo, &["checkout", "-q", "-"]);
-        commit_text(&repo, "c.txt", "c\n", "main adds c");
-        git_cmd(
-            &repo,
-            &["merge", "-q", "--no-ff", "other", "-m", "merge other"],
-        );
-
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).unwrap();
-        let merge_row = &snapshot.rows[0];
-        assert!(merge_row.is_merge, "最新一行应是合并提交");
-        let detail = commit_detail(&repo, merge_row.oid).unwrap();
-        assert_eq!(detail.files.len(), 1, "{:?}", detail.files);
-        assert_eq!(detail.files[0].path, "b.txt");
-        assert_eq!(detail.files[0].status, ChangeKind::Added);
-    }
-
-    /// `commit_detail` 不做重命名检测:改名表现为"旧路径删除 + 新路径新增"。
-    #[test]
-    fn commit_detail_does_not_detect_renames() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        git_cmd(&repo, &["init", "-q"]);
-        commit_text(&repo, "old.txt", "same content\nline 2\nline 3\n", "add");
-        git_cmd(&repo, &["mv", "old.txt", "new.txt"]);
-        git_cmd(&repo, &["commit", "-qm", "rename"]);
-
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).unwrap();
-        let detail = commit_detail(&repo, snapshot.rows[0].oid).unwrap();
-        assert_eq!(detail.files.len(), 2, "{:?}", detail.files);
-        let status_of = |name: &str| {
-            detail
-                .files
-                .iter()
-                .find(|f| f.path == name)
-                .map(|f| f.status)
-        };
-        assert_eq!(status_of("new.txt"), Some(ChangeKind::Added));
-        assert_eq!(status_of("old.txt"), Some(ChangeKind::Deleted));
-    }
-
-    #[test]
-    fn commit_detail_keeps_non_ascii_paths_verbatim() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        git_cmd(&repo, &["init", "-q"]);
-        commit_text(&repo, "文档/说明.md", "x\n", "cn");
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).unwrap();
-        let detail = commit_detail(&repo, snapshot.rows[0].oid).unwrap();
-        assert_eq!(detail.files.len(), 1);
-        assert_eq!(detail.files[0].path, "文档/说明.md");
-    }
-
-    /// 取不出文本的内容(二进制/非 UTF-8)不能当文本渲染:非 UTF-8 但不含 NUL 的 blob 也判不可渲染。
-    #[test]
-    fn diff_blob_content_rejects_non_utf8_without_nul() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        git_cmd(&repo, &["init", "-q"]);
-        std::fs::write(repo.join("latin.txt"), [0xe9u8, b'a']).unwrap();
-        git_cmd(&repo, &["add", "."]);
-        git_cmd(&repo, &["commit", "-qm", "latin1"]);
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).unwrap();
-        let detail = commit_detail(&repo, snapshot.rows[0].oid).unwrap();
-        let entry = &detail.files[0];
-        let git_repo = Repo::discover(&repo).unwrap();
-        let content = blob_pair_content(&git_repo, entry.old_blob, entry.new_blob).unwrap();
-        assert!(matches!(content, DiffBlobContent::NotRenderable { .. }));
-    }
-
-    /// D14:项目目录在仓库子目录时,提交列表与提交详情都向上查找整个仓库(路径本来就是相对仓库根的)。
-    #[test]
-    fn log_and_commit_detail_in_a_repo_subdirectory_look_upward() {
-        let (_dir, repo) = mkrepo_with_one_commit();
-        let sub = repo.join("sub");
-        std::fs::create_dir(&sub).unwrap();
-        let snapshot =
-            build(&sub, DEFAULT_MAX_COMMITS).expect("子目录里也应能画出整个仓库的提交图");
-        assert!(!snapshot.rows.is_empty());
-        let detail = commit_detail(&sub, snapshot.rows[0].oid).unwrap();
-        assert!(detail.files.iter().any(|f| f.path == "a.txt"));
-    }
-
-    #[test]
-    fn diff_blob_content_reads_modified_file_both_sides() {
-        let (_dir, repo) = mkrepo_with_modify_and_delete_commit();
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).expect("应能解析临时仓库");
-        let head_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(&repo, head_oid).unwrap();
-        let modified = detail.files.iter().find(|f| f.path == "a.txt").unwrap();
-
-        let git_repo = Repo::discover(&repo).unwrap();
-        let content = blob_pair_content(&git_repo, modified.old_blob, modified.new_blob)
-            .expect("修改文件的 blob 内容应能读出");
-        let DiffBlobContent::Text { old_text, new_text } = content else {
-            panic!("修改文件应该判定为可渲染文本");
-        };
-        assert_eq!(old_text, "one\n");
-        assert_eq!(new_text, "one\nmodified\n");
-    }
-
-    #[test]
-    fn diff_blob_content_added_file_has_empty_old_side() {
-        let (_dir, repo) = mkrepo_with_one_commit();
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).expect("应能解析临时仓库");
-        let root_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(&repo, root_oid).unwrap();
-        let added = detail.files.iter().find(|f| f.path == "a.txt").unwrap();
-
-        let git_repo = Repo::discover(&repo).unwrap();
-        let content = blob_pair_content(&git_repo, added.old_blob, added.new_blob).unwrap();
-        let DiffBlobContent::Text { old_text, new_text } = content else {
-            panic!("新增文件应该判定为可渲染文本");
-        };
-        assert_eq!(old_text, "");
-        assert_eq!(new_text, "one\n");
-    }
-
-    #[test]
-    fn diff_blob_content_deleted_file_has_empty_new_side() {
-        let (_dir, repo) = mkrepo_with_modify_and_delete_commit();
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).expect("应能解析临时仓库");
-        let head_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(&repo, head_oid).unwrap();
-        let deleted = detail.files.iter().find(|f| f.path == "b.txt").unwrap();
-
-        let git_repo = Repo::discover(&repo).unwrap();
-        let content = blob_pair_content(&git_repo, deleted.old_blob, deleted.new_blob).unwrap();
-        let DiffBlobContent::Text { old_text, new_text } = content else {
-            panic!("删除文件应该判定为可渲染文本");
-        };
-        assert_eq!(old_text, "two\n");
-        assert_eq!(new_text, "");
-    }
-
-    /// tempdir 里造一个含二进制文件(NUL 字节)的一次提交仓库。
-    fn mkrepo_with_binary_commit() -> (tempfile::TempDir, std::path::PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        let git = |args: &[&str]| {
-            let st = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
-                .output()
-                .unwrap();
-            assert!(st.status.success(), "git {args:?}: {st:?}");
-        };
-        git(&["init", "-q"]);
-        std::fs::write(repo.join("blob.bin"), [0x00u8, 0x01, 0x02, 0xff]).unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "binary"]);
-        (dir, repo)
-    }
-
-    #[test]
-    fn diff_blob_content_rejects_binary_content() {
-        let (_dir, repo) = mkrepo_with_binary_commit();
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).expect("应能解析临时仓库");
-        let root_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(&repo, root_oid).unwrap();
-        let bin = detail.files.iter().find(|f| f.path == "blob.bin").unwrap();
-
-        let git_repo = Repo::discover(&repo).unwrap();
-        let content = blob_pair_content(&git_repo, bin.old_blob, bin.new_blob).unwrap();
-        assert!(matches!(content, DiffBlobContent::NotRenderable { .. }));
-    }
-
-    #[test]
-    fn diff_blob_content_rejects_oversized_blob() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        let git = |args: &[&str]| {
-            let st = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
-                .output()
-                .unwrap();
-            assert!(st.status.success(), "git {args:?}: {st:?}");
-        };
-        git(&["init", "-q"]);
-        // 512KB 上限之上一字节:MAX_DIFF_BLOB_BYTES = 512 * 1024。
-        let big = "a".repeat(MAX_DIFF_BLOB_BYTES + 1);
-        std::fs::write(repo.join("big.txt"), &big).unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "big"]);
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).unwrap();
-        let root_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(&repo, root_oid).unwrap();
-        let entry = detail.files.iter().find(|f| f.path == "big.txt").unwrap();
-
-        let git_repo = Repo::discover(&repo).unwrap();
-        let content = blob_pair_content(&git_repo, entry.old_blob, entry.new_blob).unwrap();
-        assert!(matches!(content, DiffBlobContent::NotRenderable { .. }));
-    }
-
-    #[test]
-    fn diff_blob_content_accepts_blob_exactly_at_cap() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        let git = |args: &[&str]| {
-            let st = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&repo)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@t")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@t")
-                .output()
-                .unwrap();
-            assert!(st.status.success(), "git {args:?}: {st:?}");
-        };
-        git(&["init", "-q"]);
-        let exact = "a".repeat(MAX_DIFF_BLOB_BYTES);
-        std::fs::write(repo.join("exact.txt"), &exact).unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-qm", "exact"]);
-        let snapshot = build(&repo, DEFAULT_MAX_COMMITS).unwrap();
-        let root_oid = snapshot.rows[0].oid;
-        let detail = commit_detail(&repo, root_oid).unwrap();
-        let entry = detail.files.iter().find(|f| f.path == "exact.txt").unwrap();
-
-        let git_repo = Repo::discover(&repo).unwrap();
-        let content = blob_pair_content(&git_repo, entry.old_blob, entry.new_blob).unwrap();
-        assert!(
-            matches!(content, DiffBlobContent::Text { .. }),
-            "恰好等于上限应当可渲染"
-        );
-    }
-
-    #[test]
-    fn ref_labels_text_head_marker_and_join() {
-        let refs = vec![
-            RefLabel {
-                name: "main".into(),
-                kind: RefKind::LocalBranch,
-            },
-            RefLabel {
-                name: "origin/main".into(),
-                kind: RefKind::RemoteBranch,
-            },
-        ];
-        // HEAD 在 main,只给 main 加箭头;远端分支不加。
-        assert_eq!(ref_labels_text(&refs, Some("main")), "[→main][origin/main]");
-        // 没有匹配的 HEAD 分支,全都不加箭头。
-        assert_eq!(
-            ref_labels_text(&refs, Some("feature")),
-            "[main][origin/main]"
-        );
-        // 空 refs(一般提交)返回空串。
-        assert_eq!(ref_labels_text(&[], Some("main")), "");
-    }
-
-    #[test]
-    fn format_commit_time_matches_expected_layout() {
-        // 2026-08-17 09:22:31 UTC(固定输入 → 固定输出;实现是 UTC,无时区歧义)。
-        assert_eq!(format_commit_time(1_786_958_551), "2026-08-17 09:22:31");
-        // epoch 0 边界。
-        assert_eq!(format_commit_time(0), "1970-01-01 00:00:00");
-        // 负数夹到 epoch。
-        assert_eq!(format_commit_time(-5), "1970-01-01 00:00:00");
     }
 
     fn snapshot_at(repo_path: &Path, max_count: usize) -> GitLogSnapshot {
@@ -2437,901 +1285,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn select_commit_sets_selected_and_clears_detail() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            detail: Some(Ok(CommitDetail { files: Vec::new() })),
-            ..State::default()
-        };
-        let oid = test_oid(1);
-        let handle = tokio::runtime::Handle::current();
-        let result = update(&mut state, Message::SelectCommit(oid), &handle, |_| {});
-        assert_eq!(state.selected, Some(oid));
-        assert!(state.detail.is_none());
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
-    async fn select_commit_without_cache_sets_selected_but_spawns_nothing() {
-        let mut state = State::default();
-        let oid = test_oid(2);
-        let handle = tokio::runtime::Handle::current();
-        let result = update(&mut state, Message::SelectCommit(oid), &handle, |_| {
-            panic!("无缓存时不该 emit 任何消息");
-        });
-        assert_eq!(state.selected, Some(oid));
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
-    async fn detail_loaded_writes_when_repo_path_and_selected_match() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let oid = test_oid(3);
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            selected: Some(oid),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        let result = update(
-            &mut state,
-            Message::DetailLoaded(repo_path, oid, Ok(CommitDetail { files: Vec::new() })),
-            &handle,
-            |_| {},
-        );
-        match &state.detail {
-            Some(Ok(detail)) => assert!(detail.files.is_empty()),
-            other => panic!("期望 Some(Ok(空 CommitDetail)),实际 {other:?}"),
-        }
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
-    async fn detail_loaded_discarded_when_repo_path_mismatches() {
-        let mut state = State {
-            cache: Some(snapshot_at(Path::new("/tmp/a"), 10)),
-            selected: Some(test_oid(4)),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DetailLoaded(
-                PathBuf::from("/tmp/b"),
-                test_oid(4),
-                Ok(CommitDetail { files: Vec::new() }),
-            ),
-            &handle,
-            |_| {},
-        );
-        assert!(state.detail.is_none(), "仓库路径对不上,结果应被丢弃");
-    }
-
-    #[tokio::test]
-    async fn detail_loaded_discarded_when_selected_mismatches() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            selected: Some(test_oid(5)),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DetailLoaded(
-                repo_path,
-                test_oid(6),
-                Ok(CommitDetail { files: Vec::new() }),
-            ),
-            &handle,
-            |_| {},
-        );
-        assert!(state.detail.is_none(), "选中的提交对不上,结果应被丢弃");
-    }
-
-    #[tokio::test]
-    async fn select_file_sets_selected_file() {
-        let mut state = State::default();
-        let handle = tokio::runtime::Handle::current();
-        let result = update(
-            &mut state,
-            Message::SelectFile("src/main.rs".to_string()),
-            &handle,
-            |_| {},
-        );
-        assert_eq!(state.selected_file.as_deref(), Some("src/main.rs"));
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
-    async fn detail_loaded_preselects_first_file() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let oid = test_oid(10);
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            selected: Some(oid),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        let detail = CommitDetail {
-            files: vec![
-                DiffFileEntry {
-                    path: "a.rs".to_string(),
-                    status: ChangeKind::Modified,
-                    old_blob: None,
-                    new_blob: None,
-                },
-                DiffFileEntry {
-                    path: "b.rs".to_string(),
-                    status: ChangeKind::Added,
-                    old_blob: None,
-                    new_blob: None,
-                },
-            ],
-        };
-        let next = update(
-            &mut state,
-            Message::DetailLoaded(repo_path, oid, Ok(detail)),
-            &handle,
-            |_| {},
-        );
-        assert_eq!(
-            state.selected_file.as_deref(),
-            Some("a.rs"),
-            "detail 落地后应预选第一个改动文件"
-        );
-        assert!(matches!(next, Some(Message::SelectFile(path)) if path == "a.rs"));
-    }
-
-    #[tokio::test]
-    async fn selecting_commit_loads_first_file_diff_without_an_extra_click() {
-        use bytegit::testutil::TempRepo;
-        let repo = TempRepo::new();
-        repo.commit_file("a.txt", "before\n", "initial");
-        let commit = repo.commit_file("a.txt", "after\n", "modify");
-        let mut state = State {
-            cache: Some(snapshot_at(repo.path(), 10)),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let emit = move |msg| {
-            tx.send(msg).unwrap();
-        };
-        update(
-            &mut state,
-            Message::SelectCommit(commit),
-            &handle,
-            emit.clone(),
-        );
-        let detail = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(&detail, Message::DetailLoaded(_, _, Ok(_))));
-        let next =
-            update(&mut state, detail, &handle, emit.clone()).expect("预选文件必须触发内容加载");
-        update(&mut state, next, &handle, emit.clone());
-        let content = tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(matches!(&content, Message::DiffContentLoaded(_, _, Ok(_))));
-        update(&mut state, content, &handle, emit);
-        let loaded = state.loaded_diff.as_ref().expect("diff 应加载完成");
-        assert_eq!(loaded.commit, commit);
-        assert_eq!(loaded.path, "a.txt");
-        assert_eq!(
-            loaded.content,
-            DiffBlobContent::Text {
-                old_text: "before\n".into(),
-                new_text: "after\n".into(),
-            }
-        );
-    }
-
-    /// 构造一个只关心 `path`/`status` 的 `DiffFileEntry`——分类筛选测试里
-    /// 其余字段与筛选无关。
-    fn file_entry(path: &str, status: ChangeKind) -> DiffFileEntry {
-        DiffFileEntry {
-            path: path.to_string(),
-            status,
-            old_blob: None,
-            new_blob: None,
-        }
-    }
-
-    /// 分桶与 `status_glyph` 的字符一一对应:`+`→Added、`-`→Deleted、
-    /// `M`→Modified、`R`/`C`→Renamed;其余 delta(如 `Typechange`)归「修改」。
-    #[test]
-    fn file_filter_matches_buckets() {
-        use ChangeKind as Delta;
-        assert!(FileFilter::All.matches(Delta::Added));
-        assert!(FileFilter::Added.matches(Delta::Added));
-        assert!(!FileFilter::Added.matches(Delta::Modified));
-        assert!(FileFilter::Deleted.matches(Delta::Deleted));
-        assert!(FileFilter::Renamed.matches(Delta::Renamed));
-        assert!(FileFilter::Renamed.matches(Delta::Copied));
-        assert!(FileFilter::Modified.matches(Delta::Modified));
-        assert!(FileFilter::Modified.matches(Delta::TypeChange));
-        for excluded in [Delta::Added, Delta::Deleted, Delta::Renamed, Delta::Copied] {
-            assert!(!FileFilter::Modified.matches(excluded), "{excluded:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn set_file_filter_switches_filter() {
-        let handle = tokio::runtime::Handle::current();
-        let mut state = State::default();
-        let result = update(
-            &mut state,
-            Message::SetFileFilter(FileFilter::Added),
-            &handle,
-            |_| {},
-        );
-        assert_eq!(state.file_filter, FileFilter::Added);
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
-    async fn detail_loaded_resets_filter_when_category_absent() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let oid = test_oid(12);
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            selected: Some(oid),
-            file_filter: FileFilter::Added,
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        let detail = CommitDetail {
-            files: vec![file_entry("a.rs", ChangeKind::Modified)],
-        };
-        update(
-            &mut state,
-            Message::DetailLoaded(repo_path, oid, Ok(detail)),
-            &handle,
-            |_| {},
-        );
-        assert_eq!(
-            state.file_filter,
-            FileFilter::All,
-            "新提交没有「新增」文件时应回落「全部」,否则会停在空列表上"
-        );
-    }
-
-    #[tokio::test]
-    async fn detail_loaded_keeps_filter_when_category_present() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let oid = test_oid(13);
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            selected: Some(oid),
-            file_filter: FileFilter::Added,
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        let detail = CommitDetail {
-            files: vec![
-                file_entry("a.rs", ChangeKind::Modified),
-                file_entry("b.rs", ChangeKind::Added),
-            ],
-        };
-        update(
-            &mut state,
-            Message::DetailLoaded(repo_path, oid, Ok(detail)),
-            &handle,
-            |_| {},
-        );
-        assert_eq!(
-            state.file_filter,
-            FileFilter::Added,
-            "新提交仍有「新增」文件时不该重置筛选"
-        );
-    }
-
-    #[tokio::test]
-    async fn select_file_clears_stale_diff_and_requests_fresh_load() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let commit_oid = test_oid(7);
-        let old_blob = test_blob(8);
-        let new_blob = test_blob(9);
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            selected: Some(commit_oid),
-            detail: Some(Ok(CommitDetail {
-                files: vec![DiffFileEntry {
-                    path: "a.txt".into(),
-                    status: ChangeKind::Modified,
-                    old_blob: Some(old_blob),
-                    new_blob: Some(new_blob),
-                }],
-            })),
-            loaded_diff: Some(LoadedDiff {
-                commit: commit_oid,
-                path: "old-selection.txt".into(),
-                content: DiffBlobContent::Text {
-                    old_text: "a".into(),
-                    new_text: "b".into(),
-                },
-            }),
-            ..State::default()
-        };
-
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::SelectFile("a.txt".to_string()),
-            &handle,
-            |_| {},
-        );
-
-        assert_eq!(state.selected_file.as_deref(), Some("a.txt"));
-        assert!(
-            state.loaded_diff.is_none(),
-            "换选中文件后必须先清空旧内容,不能让 stale 内容闪一下"
-        );
-    }
-
-    #[tokio::test]
-    async fn diff_content_loaded_ignored_when_selection_moved_on() {
-        let commit_a = test_oid(11);
-        let mut state = State {
-            selected: Some(commit_a),
-            selected_file: Some("b.txt".to_string()), // 用户已经切到 b.txt
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        // 一条迟到的 a.txt 结果(用户点过 a.txt 但已经切走了)。
-        update(
-            &mut state,
-            Message::DiffContentLoaded(
-                commit_a,
-                "a.txt".to_string(),
-                Ok(DiffBlobContent::Text {
-                    old_text: "x".into(),
-                    new_text: "y".into(),
-                }),
-            ),
-            &handle,
-            |_| {},
-        );
-        assert!(
-            state.loaded_diff.is_none(),
-            "stale 结果(commit/path 跟当前选中对不上)必须被丢弃"
-        );
-    }
-
-    #[tokio::test]
-    async fn diff_content_loaded_applied_when_selection_still_matches() {
-        let commit_a = test_oid(12);
-        let mut state = State {
-            selected: Some(commit_a),
-            selected_file: Some("a.txt".to_string()),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DiffContentLoaded(
-                commit_a,
-                "a.txt".to_string(),
-                Ok(DiffBlobContent::Text {
-                    old_text: "x".into(),
-                    new_text: "y".into(),
-                }),
-            ),
-            &handle,
-            |_| {},
-        );
-        let loaded = state
-            .loaded_diff
-            .as_ref()
-            .expect("匹配当前选择的结果应该落地");
-        assert_eq!(loaded.commit, commit_a);
-        assert_eq!(loaded.path, "a.txt");
-        assert!(matches!(loaded.content, DiffBlobContent::Text { .. }));
-    }
-
-    fn loaded_text_state(
-        commit: CommitId,
-        path: &str,
-        old_text: &str,
-        new_text: &str,
-        ready: bool,
-    ) -> State {
-        State {
-            loaded_diff: Some(LoadedDiff {
-                commit,
-                path: path.to_string(),
-                content: DiffBlobContent::Text {
-                    old_text: old_text.to_string(),
-                    new_text: new_text.to_string(),
-                },
-            }),
-            diff_webview_ready: ready,
-            ..State::default()
-        }
-    }
-
-    #[test]
-    fn pending_diff_push_requires_ready_webview() {
-        let commit = test_oid(7);
-        let state = loaded_text_state(commit, "a.txt", "old", "new", false);
-        assert!(
-            state.pending_diff_push().is_none(),
-            "webview 未 Ready(diff_webview_ready=false)时不推送"
-        );
-    }
-
-    #[test]
-    fn pending_diff_push_returns_text_once_ready() {
-        let commit = test_oid(7);
-        let state = loaded_text_state(commit, "a.txt", "old", "new", true);
-        let push = state.pending_diff_push().expect("Ready 且未送达应产出推送");
-        assert_eq!(push.0, commit);
-        assert_eq!(push.1, "a.txt");
-        assert_eq!(push.2, "old");
-        assert_eq!(push.3, "new");
-    }
-
-    #[test]
-    fn pending_diff_push_suppressed_after_sent() {
-        let commit = test_oid(7);
-        let mut state = loaded_text_state(commit, "a.txt", "old", "new", true);
-        assert!(state.pending_diff_push().is_some());
-        // 模拟 `take_git_log_diff_script` 下发后写回送达标记。
-        state.set_diff_sent_for((commit, "a.txt".to_string()));
-        assert!(
-            state.pending_diff_push().is_none(),
-            "同一 (commit, path) 已送达后不再重复推送"
-        );
-    }
-
-    #[test]
-    fn pending_diff_push_resends_when_selection_changes() {
-        let commit = test_oid(7);
-        let mut state = loaded_text_state(commit, "a.txt", "old", "new", true);
-        state.set_diff_sent_for((commit, "a.txt".to_string()));
-        // 换文件(同一 commit 内):新 path 对应新内容,应再次产出推送。
-        state.loaded_diff = Some(LoadedDiff {
-            commit,
-            path: "b.txt".to_string(),
-            content: DiffBlobContent::Text {
-                old_text: "x".into(),
-                new_text: "z".into(),
-            },
-        });
-        let push = state.pending_diff_push().expect("换文件后应再次推送新内容");
-        assert_eq!(push.1, "b.txt");
-        assert_eq!(push.3, "z");
-    }
-
-    #[test]
-    fn pending_diff_push_skips_not_renderable() {
-        let commit = test_oid(7);
-        let state = State {
-            loaded_diff: Some(LoadedDiff {
-                commit,
-                path: "bin.dat".to_string(),
-                content: DiffBlobContent::NotRenderable {
-                    reason: dozer_model::LocalizedText::literal(GIT_LOG_OWNER, "二进制"),
-                },
-            }),
-            diff_webview_ready: true,
-            ..State::default()
-        };
-        assert!(
-            state.pending_diff_push().is_none(),
-            "不可渲染内容不推 CodeMirror(UI 走 iced 占位)"
-        );
-    }
-
-    #[test]
-    fn pending_diff_push_none_without_loaded_diff() {
-        let state = State {
-            diff_webview_ready: true,
-            ..State::default()
-        };
-        assert!(state.pending_diff_push().is_none());
-    }
-
-    #[test]
-    fn diff_webview_desired_only_for_renderable_text() {
-        let commit = test_oid(7);
-        let text = loaded_text_state(commit, "a.txt", "old", "new", false);
-        assert_eq!(text.diff_webview_desired(), Some("a.txt"));
-
-        let bin = State {
-            loaded_diff: Some(LoadedDiff {
-                commit,
-                path: "bin.dat".to_string(),
-                content: DiffBlobContent::NotRenderable {
-                    reason: dozer_model::LocalizedText::literal(GIT_LOG_OWNER, "二进制"),
-                },
-            }),
-            ..State::default()
-        };
-        assert_eq!(
-            bin.diff_webview_desired(),
-            None,
-            "不可渲染内容不挂 CodeMirror webview"
-        );
-
-        assert_eq!(State::default().diff_webview_desired(), None);
-    }
-
-    #[tokio::test]
-    async fn diff_content_loaded_error_sets_load_error_and_clears_content() {
-        let commit = test_oid(13);
-        let mut state = State {
-            selected: Some(commit),
-            selected_file: Some("a.txt".to_string()),
-            loaded_diff: Some(LoadedDiff {
-                commit,
-                path: "a.txt".to_string(),
-                content: DiffBlobContent::Text {
-                    old_text: "stale".into(),
-                    new_text: "stale".into(),
-                },
-            }),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DiffContentLoaded(
-                commit,
-                "a.txt".to_string(),
-                Err(dozer_model::LocalizedText::literal(GIT_LOG_OWNER, "boom")),
-            ),
-            &handle,
-            |_| {},
-        );
-        assert!(state.loaded_diff.is_none(), "失败后旧内容必须清空");
-        assert_eq!(
-            state
-                .diff_load_error
-                .as_ref()
-                .map(|e| crate::i18n::render_localized(e, "zh-CN"))
-                .as_deref(),
-            Some("boom")
-        );
-    }
-
-    #[tokio::test]
-    async fn select_file_clears_previous_load_error() {
-        let commit = test_oid(14);
-        let mut state = State {
-            selected: Some(commit),
-            selected_file: Some("a.txt".to_string()),
-            detail: Some(Ok(CommitDetail {
-                files: vec![DiffFileEntry {
-                    path: "b.txt".into(),
-                    status: ChangeKind::Modified,
-                    old_blob: None,
-                    new_blob: None,
-                }],
-            })),
-            diff_load_error: Some(dozer_model::LocalizedText::literal(GIT_LOG_OWNER, "boom")),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::SelectFile("b.txt".to_string()),
-            &handle,
-            |_| {},
-        );
-        assert_eq!(
-            state.diff_load_error, None,
-            "换文件后必须先清空上一条错误,不能带着旧错误进新选择"
-        );
-    }
-
-    #[tokio::test]
-    async fn detail_loaded_with_no_files_clears_selected_file() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let oid = test_oid(11);
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            selected: Some(oid),
-            selected_file: Some("stale.rs".to_string()),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DetailLoaded(repo_path, oid, Ok(CommitDetail { files: Vec::new() })),
-            &handle,
-            |_| {},
-        );
-        assert_eq!(
-            state.selected_file, None,
-            "无改动文件时应清空 selected_file,不留旧值"
-        );
-    }
-
-    #[tokio::test]
-    async fn select_commit_clears_selected_file() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            selected_file: Some("old.rs".to_string()),
-            ..State::default()
-        };
-        let oid = test_oid(12);
-        let handle = tokio::runtime::Handle::current();
-        update(&mut state, Message::SelectCommit(oid), &handle, |_| {});
-        assert_eq!(
-            state.selected_file, None,
-            "切 commit 时应先清空旧的 selected_file(等新 detail 落地才重选)"
-        );
-    }
-
-    #[tokio::test]
-    async fn branch_picker_open_and_close_toggle_flag() {
-        let mut state = State::default();
-        let handle = tokio::runtime::Handle::current();
-        update(&mut state, Message::BranchPickerOpen, &handle, |_| {});
-        assert!(state.branch_picker_open);
-        update(&mut state, Message::BranchPickerClose, &handle, |_| {});
-        assert!(!state.branch_picker_open);
-    }
-
-    #[tokio::test]
-    async fn branches_loaded_lands_when_repo_path_matches_cache() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::BranchesLoaded(repo_path, vec!["main".to_string(), "dev".to_string()], true),
-            &handle,
-            |_| {},
-        );
-        assert_eq!(state.branches, vec!["main".to_string(), "dev".to_string()]);
-        assert!(state.dirty, "dirty 标记应随分支列表一起落地");
-    }
-
-    #[tokio::test]
-    async fn branches_loaded_discarded_when_repo_path_mismatches() {
-        let mut state = State {
-            cache: Some(snapshot_at(Path::new("/tmp/a"), 10)),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::BranchesLoaded(PathBuf::from("/tmp/b"), vec!["main".to_string()], true),
-            &handle,
-            |_| {},
-        );
-        assert!(state.branches.is_empty(), "仓库路径对不上,不该落地");
-        assert!(!state.dirty, "仓库路径对不上,dirty 也不该落地");
-    }
-
-    #[tokio::test]
-    async fn branch_switch_done_ok_clears_pending_and_closes_picker() {
-        let mut state = State {
-            branch_picker_open: true,
-            branch_switch_pending: true,
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::BranchSwitchDone(Ok(())),
-            &handle,
-            |_| {},
-        );
-        assert!(!state.branch_picker_open);
-        assert!(!state.branch_switch_pending);
-        assert!(state.error.is_none());
-    }
-
-    #[tokio::test]
-    async fn branch_switch_done_err_sets_error_and_clears_pending() {
-        let mut state = State {
-            branch_switch_pending: true,
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::BranchSwitchDone(Err(dozer_model::LocalizedText::literal(
-                GIT_LOG_OWNER,
-                "checkout 失败",
-            ))),
-            &handle,
-            |_| {},
-        );
-        assert!(!state.branch_switch_pending);
-        assert_eq!(
-            state
-                .error
-                .as_ref()
-                .map(|e| crate::i18n::render_localized(e, "zh-CN"))
-                .as_deref(),
-            Some("checkout 失败")
-        );
-    }
-
-    #[tokio::test]
-    async fn snapshot_loaded_lands_when_pending_matches() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State {
-            pending: Some(PendingSnapshot {
-                repo_path: repo_path.clone(),
-                max_count: 10,
-                generation: 7,
-            }),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        let result = update(
-            &mut state,
-            Message::SnapshotLoaded(repo_path.clone(), 10, 7, Ok(snapshot_at(&repo_path, 10))),
-            &handle,
-            |_| {},
-        );
-        assert!(state.cache.is_some());
-        assert!(state.error.is_none());
-        assert!(state.pending.is_none());
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
-    async fn snapshot_loaded_discarded_when_pending_mismatches() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State {
-            pending: Some(PendingSnapshot {
-                repo_path: repo_path.clone(),
-                max_count: 10,
-                generation: 7,
-            }),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::SnapshotLoaded(repo_path.clone(), 20, 8, Ok(snapshot_at(&repo_path, 20))),
-            &handle,
-            |_| {},
-        );
-        assert!(state.cache.is_none(), "max_count 对不上,不该落地");
-        assert_eq!(
-            state.pending,
-            Some(PendingSnapshot {
-                repo_path,
-                max_count: 10,
-                generation: 7,
-            }),
-            "pending 也不该被清掉"
-        );
-    }
-
-    #[tokio::test]
-    async fn older_result_cannot_clear_a_newer_request_with_the_same_path_and_count() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State::default();
-        let handle = tokio::runtime::Handle::current();
-        request_refresh(&mut state, repo_path.clone(), 50, &handle, |_| {});
-        let older = state.pending.as_ref().unwrap().generation;
-        request_refresh(&mut state, repo_path.clone(), 50, &handle, |_| {});
-        let newer = state.pending.as_ref().unwrap().generation;
-        assert!(newer > older);
-
-        update(
-            &mut state,
-            Message::SnapshotLoaded(
-                repo_path.clone(),
-                50,
-                older,
-                Ok(snapshot_at(&repo_path, 50)),
-            ),
-            &handle,
-            |_| {},
-        );
-        assert!(state.cache.is_none(), "旧结果不能落地");
-        assert_eq!(
-            state.pending.as_ref().map(|pending| pending.generation),
-            Some(newer),
-            "旧结果不能清掉最新 pending"
-        );
-
-        update(
-            &mut state,
-            Message::SnapshotLoaded(
-                repo_path.clone(),
-                50,
-                newer,
-                Ok(snapshot_at(&repo_path, 50)),
-            ),
-            &handle,
-            |_| {},
-        );
-        assert!(state.cache.is_some());
-        assert!(state.pending.is_none());
-    }
-
-    #[tokio::test]
-    async fn snapshot_loaded_error_clears_cache_and_sets_error() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            pending: Some(PendingSnapshot {
-                repo_path: repo_path.clone(),
-                max_count: 10,
-                generation: 7,
-            }),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::SnapshotLoaded(
-                repo_path,
-                10,
-                7,
-                Err(dozer_model::LocalizedText::literal(GIT_LOG_OWNER, "boom")),
-            ),
-            &handle,
-            |_| {},
-        );
-        assert!(state.cache.is_none());
-        assert_eq!(
-            state
-                .error
-                .as_ref()
-                .map(|e| crate::i18n::render_localized(e, "zh-CN"))
-                .as_deref(),
-            Some("boom")
-        );
-    }
-
-    #[test]
-    fn cache_max_count_reflects_current_cache() {
-        let with_cache = State {
-            cache: Some(snapshot_at(Path::new("/tmp/repo"), 37)),
-            ..State::default()
-        };
-        assert_eq!(with_cache.cache_max_count(), 37);
-        assert_eq!(State::default().cache_max_count(), DEFAULT_MAX_COMMITS);
-    }
-
-    #[test]
-    fn commit_visible_count_starts_at_one_page() {
-        assert_eq!(State::default().commit_visible_count(), COMMIT_PAGE_SIZE);
-    }
-
-    #[tokio::test]
-    async fn commit_list_more_advances_one_page_per_click() {
-        let mut state = State::default();
-        let handle = tokio::runtime::Handle::current();
-        assert!(update(&mut state, Message::CommitListMore, &handle, |_| {}).is_none());
-        assert_eq!(state.commit_visible_count(), 2 * COMMIT_PAGE_SIZE);
-        assert!(update(&mut state, Message::CommitListMore, &handle, |_| {}).is_none());
-        assert_eq!(state.commit_visible_count(), 3 * COMMIT_PAGE_SIZE);
-    }
-
-    #[test]
-    fn cache_repo_path_reflects_cache_presence() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let with_cache = State {
-            cache: Some(snapshot_at(&repo_path, 10)),
-            ..State::default()
-        };
-        assert_eq!(with_cache.cache_repo_path(), Some(repo_path.as_path()));
-        assert_eq!(State::default().cache_repo_path(), None);
-    }
-
-    /// P5:一行已知提交的快照,供 `selection` 的用例使用。
     fn snapshot_with_row(
         repo_path: &Path,
         oid: CommitId,
@@ -3356,8 +1309,148 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn select_commit_resets_scroll_detail_state_and_spawns_load() {
+        let repo = PathBuf::from("/tmp/repo");
+        let mut state = State {
+            cache: Some(snapshot_at(&repo, 10)),
+            selected_file: Some("a.txt".into()),
+            file_limit: 900,
+            expanded_files: BTreeMap::from([(
+                "a.txt".into(),
+                ExpandedDiff {
+                    body: bytegit::DiffBody::Binary,
+                    additions: 0,
+                    deletions: 0,
+                },
+            )]),
+            file_view: Some(FileViewSlot {
+                path: "a.txt".into(),
+                result: None,
+            }),
+            ..State::default()
+        };
+        let oid = test_oid(1);
+        let handle = tokio::runtime::Handle::current();
+        let result = update(&mut state, Message::SelectCommit(oid), &handle, |_| {});
+        assert!(result.is_none());
+        assert_eq!(state.selected, Some(oid));
+        assert!(state.detail.is_none());
+        assert!(state.selected_file.is_none());
+        assert_eq!(state.file_limit, INITIAL_FILE_CARDS);
+        assert!(state.expanded_files.is_empty());
+        assert!(state.file_view.is_none());
+    }
+
+    #[tokio::test]
+    async fn detail_loaded_writes_only_for_current_commit() {
+        let repo = PathBuf::from("/tmp/repo");
+        let oid = test_oid(3);
+        let mut state = State {
+            cache: Some(snapshot_at(&repo, 10)),
+            selected: Some(oid),
+            ..State::default()
+        };
+        let handle = tokio::runtime::Handle::current();
+        let detail = CommitDetail {
+            commit: oid,
+            title: "t".into(),
+            body: String::new(),
+            author_name: None,
+            author_email: None,
+            time_unix: 0,
+            parents: Vec::new(),
+            refs: Default::default(),
+            additions: 0,
+            deletions: 0,
+            files: Vec::new(),
+        };
+        update(
+            &mut state,
+            Message::DetailLoaded(repo.clone(), oid, Ok(detail)),
+            &handle,
+            |_| {},
+        );
+        assert!(matches!(state.detail, Some(Ok(_))));
+        // 迟到的别的提交结果被丢弃
+        let mut other_state = State {
+            cache: Some(snapshot_at(&repo, 10)),
+            selected: Some(oid),
+            detail: None,
+            ..State::default()
+        };
+        update(
+            &mut other_state,
+            Message::DetailLoaded(
+                repo,
+                test_oid(4),
+                Err(dozer_model::LocalizedText::literal(GIT_LOG_OWNER, "boom")),
+            ),
+            &handle,
+            |_| {},
+        );
+        assert!(other_state.detail.is_none());
+    }
+
+    #[tokio::test]
+    async fn request_refresh_clears_detail_and_pending() {
+        let repo = PathBuf::from("/tmp/repo");
+        let mut state = State {
+            selected: Some(test_oid(8)),
+            selected_file: Some("a.txt".into()),
+            detail: Some(Ok(CommitDetail {
+                commit: test_oid(8),
+                title: "t".into(),
+                body: String::new(),
+                author_name: None,
+                author_email: None,
+                time_unix: 0,
+                parents: Vec::new(),
+                refs: Default::default(),
+                additions: 0,
+                deletions: 0,
+                files: Vec::new(),
+            })),
+            ..State::default()
+        };
+        let handle = tokio::runtime::Handle::current();
+        request_refresh(&mut state, repo.clone(), 50, &handle, |_| {});
+        assert!(state.selected.is_none());
+        assert!(state.detail.is_none());
+        assert!(state.selected_file.is_none());
+        assert!(
+            state
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.repo_path == repo && p.max_count == 50)
+        );
+    }
+
     #[test]
-    fn selection_returns_the_selected_row_and_file() {
+    fn content_webview_desired_only_with_nonempty_commit_list() {
+        assert!(!State::default().content_webview_desired());
+        let repo = PathBuf::from("/tmp/repo");
+        let empty = State {
+            cache: Some(snapshot_at(&repo, 10)),
+            ..State::default()
+        };
+        assert!(!empty.content_webview_desired(), "空提交列表不显示右列");
+        let with_rows = State {
+            cache: Some(snapshot_with_row(
+                &repo,
+                test_oid(1),
+                "0101010",
+                "x",
+                None,
+                1,
+            )),
+            ..State::default()
+        };
+        assert!(with_rows.content_webview_desired());
+    }
+
+    #[test]
+    fn selection_returns_selected_row_and_clicked_file() {
         let repo = PathBuf::from("/tmp/repo");
         let oid = test_oid(3);
         let state = State {
@@ -3373,224 +1466,43 @@ mod tests {
             selected_file: Some("src/a.rs".into()),
             ..State::default()
         };
-
         let selection = state.selection(&repo, true);
         assert_eq!(selection.reason, None);
-        assert_eq!(
-            selection.selected,
-            Some(dozer_git_log::SelectedCommit {
-                id: oid.to_hex(),
-                short_id: "0303030".into(),
-                summary: "fix the thing".into(),
-                author: Some("Alice".into()),
-                time_unix: 1_700_000_000,
-            })
-        );
         assert_eq!(selection.selected_file.as_deref(), Some("src/a.rs"));
+        assert_eq!(selection.selected.unwrap().id, oid.to_hex());
+
+        let closed = state.selection(&repo, false);
+        assert_eq!(closed.selected, None);
+        assert_eq!(closed.selected_file, None);
+        assert_eq!(closed.reason.as_deref(), Some("Git Log 面板没有打开"));
     }
 
     #[test]
-    fn selection_caps_a_huge_summary() {
-        let repo = PathBuf::from("/tmp/repo");
-        let oid = test_oid(9);
-        let huge = "长".repeat(3_000);
-        let state = State {
-            cache: Some(snapshot_with_row(&repo, oid, "0909090", &huge, None, 1)),
-            selected: Some(oid),
-            ..State::default()
-        };
-
-        let selected = state.selection(&repo, true).selected.expect("selected");
-        assert_eq!(
-            selected.summary.chars().count(),
-            dozer_git_log::history::SUMMARY_MAX_CHARS
-        );
-    }
-
-    #[test]
-    fn selection_of_another_projects_cache_is_empty() {
-        let oid = test_oid(4);
-        let state = State {
-            cache: Some(snapshot_with_row(
-                Path::new("/tmp/other"),
-                oid,
-                "0404040",
-                "other project",
-                None,
-                1,
-            )),
-            selected: Some(oid),
-            selected_file: Some("src/a.rs".into()),
-            ..State::default()
-        };
-
-        let selection = state.selection(Path::new("/tmp/repo"), true);
-        assert_eq!(selection.selected, None);
-        assert_eq!(selection.selected_file, None);
-        assert_eq!(
-            selection.reason.as_deref(),
-            Some("Git Log 面板当前显示的不是这个项目")
-        );
-    }
-
-    #[test]
-    fn selection_is_empty_while_the_panel_is_closed() {
-        let repo = PathBuf::from("/tmp/repo");
-        let oid = test_oid(5);
-        let state = State {
-            cache: Some(snapshot_with_row(&repo, oid, "0505050", "x", None, 1)),
-            selected: Some(oid),
-            ..State::default()
-        };
-
-        let selection = state.selection(&repo, false);
-        assert_eq!(selection.selected, None);
-        assert_eq!(selection.reason.as_deref(), Some("Git Log 面板没有打开"));
-    }
-
-    #[test]
-    fn selection_is_empty_when_the_selected_commit_left_the_snapshot() {
-        let repo = PathBuf::from("/tmp/repo");
-        let state = State {
-            cache: Some(snapshot_with_row(
-                &repo,
-                test_oid(6),
-                "0606060",
-                "x",
-                None,
-                1,
-            )),
-            selected: Some(test_oid(7)),
-            ..State::default()
-        };
-
-        let selection = state.selection(&repo, true);
-        assert_eq!(selection.selected, None);
-        assert_eq!(
-            selection.reason.as_deref(),
-            Some("选中的提交不在当前的提交列表里")
-        );
-    }
-
-    #[test]
-    fn selection_without_a_selected_row_says_so() {
-        let repo = PathBuf::from("/tmp/repo");
-        let state = State {
-            cache: Some(snapshot_with_row(
-                &repo,
-                test_oid(8),
-                "0808080",
-                "x",
-                None,
-                1,
-            )),
-            selected: None,
-            ..State::default()
-        };
-
-        let selection = state.selection(&repo, true);
-        assert_eq!(selection.selected, None);
-        assert_eq!(selection.reason.as_deref(), Some("还没有选中任何提交"));
-    }
-
-    #[tokio::test]
-    async fn request_refresh_resets_selection_and_records_pending() {
-        let repo_path = PathBuf::from("/tmp/repo");
-        let mut state = State {
-            selected: Some(test_oid(8)),
-            detail: Some(Ok(CommitDetail { files: Vec::new() })),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        request_refresh(&mut state, repo_path.clone(), 50, &handle, |_| {});
-        assert!(state.selected.is_none());
-        assert!(state.detail.is_none());
-        assert!(
-            state.pending.as_ref().is_some_and(|pending| {
-                pending.repo_path == repo_path && pending.max_count == 50
-            })
-        );
-    }
-
-    /// 切项目的重建入口必须把旧项目的快照/diff 侧状态全清掉——否则新快照
-    /// 落地前面板继续渲染上一个项目的提交列表(用户把它当成当前项目的历史),
-    /// 旧 commit 的 diff webview 判定也拿不到干净的销毁条件。
-    #[tokio::test]
-    async fn request_project_refresh_clears_stale_project_state() {
-        let old_repo = PathBuf::from("/tmp/old-repo");
-        let new_repo = PathBuf::from("/tmp/new-repo");
-        let oid = test_oid(9);
-        let mut state = State {
-            cache: Some(snapshot_at(&old_repo, 10)),
-            selected: Some(oid),
-            detail: Some(Ok(CommitDetail { files: Vec::new() })),
-            selected_file: Some("a.rs".to_string()),
-            loaded_diff: Some(LoadedDiff {
-                commit: oid,
-                path: "a.rs".to_string(),
-                content: DiffBlobContent::Text {
-                    old_text: "x".into(),
-                    new_text: "y".into(),
-                },
-            }),
-            ..State::default()
-        };
-        let handle = tokio::runtime::Handle::current();
-        request_project_refresh(&mut state, new_repo.clone(), 50, &handle, |_| {});
-        assert!(
-            state.cache.is_none(),
-            "切项目时旧快照必须清掉,让面板显示加载态而不是旧项目的提交"
-        );
-        assert!(state.selected_file.is_none());
-        assert!(state.loaded_diff.is_none());
-        assert!(state.diff_load_error.is_none());
-        assert!(!state.diff_webview_ready);
-        assert!(state.diff_sent_for.is_none());
-        // request_refresh 的既有语义原样保留:选中/详情清空 + 记录 pending。
-        assert!(state.selected.is_none());
-        assert!(state.detail.is_none());
-        assert!(
-            state.pending.as_ref().is_some_and(|pending| {
-                pending.repo_path == new_repo && pending.max_count == 50
-            })
-        );
-    }
-
-    fn make_commit_row(summary: &str) -> CommitRow {
-        CommitRow {
-            short_sha: "abc1234".to_string(),
-            summary: summary.to_string(),
-            author: None,
-            refs: Vec::new(),
-            oid: test_oid(0),
-            time: 0,
-            is_merge: false,
-        }
-    }
-
-    #[test]
-    fn filter_commit_rows_empty_query_returns_all() {
+    fn filter_commit_rows_matches_summary_case_insensitively() {
         let rows = vec![
-            make_commit_row("fix login bug"),
-            make_commit_row("refactor parser"),
+            CommitRow {
+                short_sha: "abc1234".to_string(),
+                summary: "Fix Login Bug".to_string(),
+                author: None,
+                refs: Vec::new(),
+                oid: test_oid(0),
+                time: 0,
+                is_merge: false,
+            },
+            CommitRow {
+                short_sha: "def5678".to_string(),
+                summary: "refactor parser".to_string(),
+                author: None,
+                refs: Vec::new(),
+                oid: test_oid(1),
+                time: 0,
+                is_merge: false,
+            },
         ];
         assert_eq!(filter_commit_rows(&rows, "").len(), 2);
-    }
-
-    #[test]
-    fn filter_commit_rows_matches_summary_case_insensitive_substring() {
-        let rows = vec![
-            make_commit_row("Fix Login Bug"),
-            make_commit_row("refactor parser"),
-        ];
         let filtered = filter_commit_rows(&rows, "login");
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].summary, "Fix Login Bug");
-    }
-
-    #[test]
-    fn filter_commit_rows_no_match_yields_empty() {
-        let rows = vec![make_commit_row("fix login bug")];
         assert!(filter_commit_rows(&rows, "不存在").is_empty());
     }
 
@@ -3607,14 +1519,6 @@ mod tests {
         assert_eq!(state.pages, 0);
     }
 
-    // ---- bytegit P6:分支选择器数据迁移前后必须一致的口径 ----
-
-    #[test]
-    fn branch_picker_data_of_a_non_repo_is_empty_and_clean() {
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(load_branch_picker_data(dir.path()), (Vec::new(), false));
-    }
-
     #[test]
     fn branch_picker_data_lists_sorted_branches_and_flags_dirtiness() {
         use bytegit::testutil::TempRepo;
@@ -3625,12 +1529,471 @@ mod tests {
         assert_eq!(load_branch_picker_data(t.path()), (branches.clone(), false));
         t.write_untracked("new.txt", "y");
         assert_eq!(load_branch_picker_data(t.path()), (branches, true));
+        assert_eq!(
+            load_branch_picker_data(&t.path().join("nope")),
+            (Vec::new(), false)
+        );
     }
 
-    /// D14:子目录里分支列表与"是否有改动"都向上查找。
     #[test]
-    fn branch_picker_data_in_a_repo_subdirectory_looks_upward_for_dirtiness() {
+    fn build_snapshot_reports_commits_and_head_branch() {
         use bytegit::testutil::TempRepo;
+        let t = TempRepo::new();
+        t.commit_file("a.txt", "one\n", "root");
+        t.commit_file("a.txt", "two\n", "second");
+        let snapshot = build(t.path(), 10).unwrap();
+        assert_eq!(snapshot.rows.len(), 2);
+        assert_eq!(snapshot.head_branch(), Some("main"));
+        assert_eq!(snapshot.rows[0].summary, "second");
+        assert_eq!(snapshot.rows[1].summary, "root");
+    }
+
+    #[test]
+    fn build_against_merge_repo_and_populates_time_and_flags() {
+        use bytegit::testutil::TempRepo;
+        let t = TempRepo::new();
+        t.commit_file("a.txt", "one\n", "root");
+        t.branch("side");
+        t.checkout("side");
+        t.commit_file("b.txt", "side\n", "side work");
+        t.checkout("main");
+        t.commit_file("c.txt", "main\n", "main work");
+        t.merge_commit("side", "merge side");
+        let snapshot = build(t.path(), DEFAULT_MAX_COMMITS).expect("temp repo should build");
+        assert_eq!(snapshot.rows.len(), 4);
+        let merge = snapshot
+            .rows
+            .iter()
+            .find(|r| r.is_merge)
+            .expect("merge row");
+        assert_eq!(merge.summary, "merge side");
+        let repo = Repo::discover(t.path()).unwrap();
+        let parents: std::collections::HashMap<CommitId, usize> = repo
+            .log(bytegit::LogOptions::new(DEFAULT_MAX_COMMITS))
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.id, c.parents.len()))
+            .collect();
+        for row in &snapshot.rows {
+            assert_eq!(row.is_merge, parents[&row.oid] >= 2);
+            assert!(row.time > 1_577_836_800, "commit time should be recent");
+        }
+    }
+
+    #[test]
+    fn build_marks_head_branch_and_labels() {
+        use bytegit::testutil::TempRepo;
+        let t = TempRepo::new();
+        t.commit_file("a.txt", "one\n", "root");
+        t.branch("feature");
+        let snapshot = build(t.path(), 50).unwrap();
+        let head = snapshot.head_branch().expect("head branch").to_string();
+        assert_eq!(head, "main");
+        let has_head = snapshot.rows.iter().any(|row| {
+            row.refs
+                .iter()
+                .any(|r| r.name == head && r.kind == RefKind::LocalBranch)
+        });
+        assert!(has_head, "head branch label missing");
+        assert!(
+            snapshot
+                .rows
+                .iter()
+                .any(|row| row.refs.iter().any(|r| r.name == "feature"))
+        );
+    }
+
+    #[test]
+    fn build_respects_max_count() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .unwrap();
+        let small = build(repo_root, 5).unwrap();
+        let bigger = build(repo_root, 50).unwrap();
+        assert!(small.rows.len() <= 5);
+        assert!(bigger.rows.len() > small.rows.len());
+        assert_eq!(small.max_count(), 5);
+        for (a, b) in small.rows.iter().zip(bigger.rows.iter()) {
+            assert_eq!(a.short_sha, b.short_sha);
+            assert_eq!(a.is_merge, b.is_merge);
+        }
+    }
+
+    #[test]
+    fn ref_labels_text_and_format_commit_time() {
+        let refs = vec![
+            RefLabel {
+                name: "main".into(),
+                kind: RefKind::LocalBranch,
+            },
+            RefLabel {
+                name: "origin/main".into(),
+                kind: RefKind::RemoteBranch,
+            },
+        ];
+        assert_eq!(ref_labels_text(&refs, Some("main")), "[→main][origin/main]");
+        assert_eq!(
+            ref_labels_text(&refs, Some("feature")),
+            "[main][origin/main]"
+        );
+        assert_eq!(ref_labels_text(&[], Some("main")), "");
+        assert_eq!(format_commit_time(1_786_958_551), "2026-08-17 09:22:31");
+        assert_eq!(format_commit_time(0), "1970-01-01 00:00:00");
+        assert_eq!(format_commit_time(-5), "1970-01-01 00:00:00");
+    }
+
+    #[tokio::test]
+    async fn select_commit_without_cache_spawns_nothing() {
+        let mut state = State::default();
+        let oid = test_oid(2);
+        let handle = tokio::runtime::Handle::current();
+        assert!(
+            update(&mut state, Message::SelectCommit(oid), &handle, |_| {
+                panic!("no cache should not emit")
+            })
+            .is_none()
+        );
+        assert_eq!(state.selected, Some(oid));
+    }
+
+    #[tokio::test]
+    async fn detail_loaded_discarded_when_repo_path_or_selected_mismatches() {
+        let handle = tokio::runtime::Handle::current();
+        let repo = PathBuf::from("/tmp/repo");
+        let mut state = State {
+            cache: Some(snapshot_at(Path::new("/tmp/a"), 10)),
+            selected: Some(test_oid(4)),
+            ..State::default()
+        };
+        update(
+            &mut state,
+            Message::DetailLoaded(
+                PathBuf::from("/tmp/b"),
+                test_oid(4),
+                Ok(CommitDetail {
+                    commit: test_oid(4),
+                    title: "t".into(),
+                    body: String::new(),
+                    author_name: None,
+                    author_email: None,
+                    time_unix: 0,
+                    parents: Vec::new(),
+                    refs: Default::default(),
+                    additions: 0,
+                    deletions: 0,
+                    files: Vec::new(),
+                }),
+            ),
+            &handle,
+            |_| {},
+        );
+        assert!(state.detail.is_none(), "repo path mismatch drops result");
+
+        let mut state = State {
+            cache: Some(snapshot_at(&repo, 10)),
+            selected: Some(test_oid(5)),
+            ..State::default()
+        };
+        update(
+            &mut state,
+            Message::DetailLoaded(
+                repo,
+                test_oid(6),
+                Err(dozer_model::LocalizedText::literal(GIT_LOG_OWNER, "boom")),
+            ),
+            &handle,
+            |_| {},
+        );
+        assert!(state.detail.is_none(), "selected mismatch drops result");
+    }
+
+    #[tokio::test]
+    async fn branch_picker_and_branch_switch_state_transitions() {
+        let handle = tokio::runtime::Handle::current();
+        let mut state = State::default();
+        update(&mut state, Message::BranchPickerOpen, &handle, |_| {});
+        assert!(state.branch_picker_open);
+        update(&mut state, Message::BranchPickerClose, &handle, |_| {});
+        assert!(!state.branch_picker_open);
+
+        let repo = PathBuf::from("/tmp/repo");
+        let mut state = State {
+            cache: Some(snapshot_at(&repo, 10)),
+            ..State::default()
+        };
+        update(
+            &mut state,
+            Message::BranchesLoaded(repo.clone(), vec!["main".into(), "dev".into()], true),
+            &handle,
+            |_| {},
+        );
+        assert_eq!(state.branches, vec!["main".to_string(), "dev".to_string()]);
+        assert!(state.dirty);
+        update(
+            &mut state,
+            Message::BranchesLoaded(PathBuf::from("/tmp/b"), vec!["x".into()], true),
+            &handle,
+            |_| {},
+        );
+        assert_eq!(state.branches, vec!["main".to_string(), "dev".to_string()]);
+
+        state.branch_picker_open = true;
+        state.branch_switch_pending = true;
+        update(
+            &mut state,
+            Message::BranchSwitchDone(Ok(())),
+            &handle,
+            |_| {},
+        );
+        assert!(!state.branch_picker_open);
+        assert!(!state.branch_switch_pending);
+        assert!(state.error.is_none());
+
+        state.branch_switch_pending = true;
+        update(
+            &mut state,
+            Message::BranchSwitchDone(Err(dozer_model::LocalizedText::literal(
+                GIT_LOG_OWNER,
+                "checkout failed",
+            ))),
+            &handle,
+            |_| {},
+        );
+        assert!(!state.branch_switch_pending);
+        assert_eq!(
+            state
+                .error
+                .as_ref()
+                .map(|e| crate::i18n::render_localized(e, "zh-CN"))
+                .as_deref(),
+            Some("checkout failed")
+        );
+    }
+
+    #[tokio::test]
+    async fn snapshot_loaded_lands_and_drops_stale_or_errors() {
+        let repo = PathBuf::from("/tmp/repo");
+        let handle = tokio::runtime::Handle::current();
+        let mut state = State {
+            pending: Some(PendingSnapshot {
+                repo_path: repo.clone(),
+                max_count: 10,
+                generation: 7,
+            }),
+            ..State::default()
+        };
+        update(
+            &mut state,
+            Message::SnapshotLoaded(repo.clone(), 20, 8, Ok(snapshot_at(&repo, 20))),
+            &handle,
+            |_| {},
+        );
+        assert!(state.cache.is_none(), "stale generation dropped");
+        assert!(
+            state
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.repo_path == repo && p.max_count == 10 && p.generation == 7)
+        );
+        update(
+            &mut state,
+            Message::SnapshotLoaded(repo.clone(), 10, 7, Ok(snapshot_at(&repo, 10))),
+            &handle,
+            |_| {},
+        );
+        assert!(state.cache.is_some());
+        assert!(state.pending.is_none());
+
+        let mut state = State {
+            cache: Some(snapshot_at(&repo, 10)),
+            pending: Some(PendingSnapshot {
+                repo_path: repo.clone(),
+                max_count: 10,
+                generation: 7,
+            }),
+            ..State::default()
+        };
+        update(
+            &mut state,
+            Message::SnapshotLoaded(
+                repo,
+                10,
+                7,
+                Err(dozer_model::LocalizedText::literal(GIT_LOG_OWNER, "boom")),
+            ),
+            &handle,
+            |_| {},
+        );
+        assert!(state.cache.is_none());
+        assert!(state.error.is_some());
+    }
+
+    #[tokio::test]
+    async fn older_result_cannot_clear_newer_pending_request() {
+        let repo = PathBuf::from("/tmp/repo");
+        let handle = tokio::runtime::Handle::current();
+        let mut state = State::default();
+        request_refresh(&mut state, repo.clone(), 50, &handle, |_| {});
+        let older = state.pending.as_ref().unwrap().generation;
+        request_refresh(&mut state, repo.clone(), 50, &handle, |_| {});
+        let newer = state.pending.as_ref().unwrap().generation;
+        assert!(newer > older);
+        update(
+            &mut state,
+            Message::SnapshotLoaded(repo.clone(), 50, older, Ok(snapshot_at(&repo, 50))),
+            &handle,
+            |_| {},
+        );
+        assert!(state.cache.is_none());
+        assert_eq!(state.pending.as_ref().map(|p| p.generation), Some(newer));
+        update(
+            &mut state,
+            Message::SnapshotLoaded(repo.clone(), 50, newer, Ok(snapshot_at(&repo, 50))),
+            &handle,
+            |_| {},
+        );
+        assert!(state.cache.is_some());
+        assert!(state.pending.is_none());
+    }
+
+    #[test]
+    fn cache_and_paging_helpers() {
+        let repo = PathBuf::from("/tmp/repo");
+        let with_cache = State {
+            cache: Some(snapshot_at(&repo, 37)),
+            ..State::default()
+        };
+        assert_eq!(with_cache.cache_max_count(), 37);
+        assert_eq!(with_cache.cache_repo_path(), Some(repo.as_path()));
+        assert_eq!(State::default().cache_max_count(), DEFAULT_MAX_COMMITS);
+        assert_eq!(State::default().commit_visible_count(), COMMIT_PAGE_SIZE);
+    }
+
+    #[tokio::test]
+    async fn commit_list_more_advances_one_page_per_click() {
+        let mut state = State::default();
+        let handle = tokio::runtime::Handle::current();
+        assert!(update(&mut state, Message::CommitListMore, &handle, |_| {}).is_none());
+        assert_eq!(state.commit_visible_count(), 2 * COMMIT_PAGE_SIZE);
+        assert!(update(&mut state, Message::CommitListMore, &handle, |_| {}).is_none());
+        assert_eq!(state.commit_visible_count(), 3 * COMMIT_PAGE_SIZE);
+    }
+
+    #[test]
+    fn selection_edge_cases() {
+        let repo = PathBuf::from("/tmp/repo");
+        let oid = test_oid(3);
+        let huge = "长".repeat(3_000);
+        let state = State {
+            cache: Some(snapshot_with_row(&repo, oid, "0303030", &huge, None, 1)),
+            selected: Some(oid),
+            ..State::default()
+        };
+        let selected = state.selection(&repo, true).selected.expect("selected");
+        assert_eq!(
+            selected.summary.chars().count(),
+            dozer_git_log::history::SUMMARY_MAX_CHARS
+        );
+
+        let other_project = State {
+            cache: Some(snapshot_with_row(
+                Path::new("/tmp/other"),
+                oid,
+                "0303030",
+                "x",
+                None,
+                1,
+            )),
+            selected: Some(oid),
+            selected_file: Some("src/a.rs".into()),
+            ..State::default()
+        };
+        let selection = other_project.selection(&repo, true);
+        assert_eq!(selection.selected, None);
+        assert_eq!(selection.selected_file, None);
+        assert_eq!(
+            selection.reason.as_deref(),
+            Some("Git Log 面板当前显示的不是这个项目")
+        );
+
+        let no_selection = State {
+            cache: Some(snapshot_with_row(&repo, oid, "0303030", "x", None, 1)),
+            ..State::default()
+        };
+        assert_eq!(
+            no_selection.selection(&repo, true).reason.as_deref(),
+            Some("还没有选中任何提交")
+        );
+
+        let stale = State {
+            cache: Some(snapshot_with_row(&repo, oid, "0303030", "x", None, 1)),
+            selected: Some(test_oid(7)),
+            ..State::default()
+        };
+        assert_eq!(
+            stale.selection(&repo, true).reason.as_deref(),
+            Some("选中的提交不在当前的提交列表里")
+        );
+    }
+
+    #[tokio::test]
+    async fn request_project_refresh_clears_stale_project_state() {
+        let old_repo = PathBuf::from("/tmp/old-repo");
+        let new_repo = PathBuf::from("/tmp/new-repo");
+        let oid = test_oid(9);
+        let mut state = State {
+            cache: Some(snapshot_at(&old_repo, 10)),
+            selected: Some(oid),
+            detail: Some(Ok(CommitDetail {
+                commit: oid,
+                title: "t".into(),
+                body: String::new(),
+                author_name: None,
+                author_email: None,
+                time_unix: 0,
+                parents: Vec::new(),
+                refs: Default::default(),
+                additions: 0,
+                deletions: 0,
+                files: Vec::new(),
+            })),
+            selected_file: Some("a.rs".to_string()),
+            expanded_files: BTreeMap::from([(
+                "a.rs".into(),
+                ExpandedDiff {
+                    body: bytegit::DiffBody::Binary,
+                    additions: 0,
+                    deletions: 0,
+                },
+            )]),
+            file_view: Some(FileViewSlot {
+                path: "a.rs".into(),
+                result: None,
+            }),
+            ..State::default()
+        };
+        let handle = tokio::runtime::Handle::current();
+        request_project_refresh(&mut state, new_repo.clone(), 50, &handle, |_| {});
+        assert!(state.cache.is_none());
+        assert!(state.selected_file.is_none());
+        assert!(state.selected.is_none());
+        assert!(state.detail.is_none());
+        assert!(state.expanded_files.is_empty());
+        assert!(state.file_view.is_none());
+        assert!(
+            state
+                .pending
+                .as_ref()
+                .is_some_and(|p| p.repo_path == new_repo && p.max_count == 50)
+        );
+    }
+
+    #[test]
+    fn branch_picker_data_in_non_repo_and_subdirectory() {
+        use bytegit::testutil::TempRepo;
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(load_branch_picker_data(dir.path()), (Vec::new(), false));
         let t = TempRepo::new();
         t.commit_file("sub/a.txt", "x\n", "one");
         t.write_untracked("new.txt", "y");

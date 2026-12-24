@@ -152,6 +152,9 @@ cp -R "$ROOT_DIR/crates/dozer-panel-preview/assets/image-annotate" "$APP_DIR/Con
 # 面板整个 404(dev 态 `cargo run` 走源码树回退测不出来)。todo-content 的产物唯一来源是
 # `dozer-panel-todo` crate(S3a 起,不再从 dozer-app 下取)。
 cp -R "$ROOT_DIR/crates/dozer-app/assets/codehealth-content" "$APP_DIR/Contents/Resources/codehealth-content"
+# Git 提交详情网页。`dozer://git-commit-content/` 从 flyfish 根的兄弟目录
+# `Contents/Resources/git-commit-content` 读,漏拷会导致提交详情整个 404。
+cp -R "$ROOT_DIR/crates/dozer-app/assets/git-commit-content" "$APP_DIR/Contents/Resources/git-commit-content"
 cp -R "$ROOT_DIR/crates/dozer-panel-todo/assets/todo-content" "$APP_DIR/Contents/Resources/todo-content"
 # 群聊面板内容侧 host。`dozer://group-chat-content/` 从 flyfish 根的兄弟目录
 # `Contents/Resources/group-chat-content` 读(2026-10-02 起),漏拷会导致分发后

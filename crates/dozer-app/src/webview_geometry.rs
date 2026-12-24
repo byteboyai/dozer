@@ -390,27 +390,14 @@ pub fn left_list_pane_bounds_for(
     (x, y, w, h)
 }
 
-/// Git Log 面板右下 diff pane 在窗口坐标系里的矩形(上/左/宽/高,逻辑
-/// 像素),供 main.rs 摆放 diff 的 CodeMirror 原生 wry webview 用。
+/// Git 提交详情网页在窗口坐标系里的矩形(上/左/宽/高,逻辑像素),供
+/// main.rs 摆放固定单槽的 `dozer://git-commit-content/` webview 用。
 ///
-/// 与 `content_pane_bounds_for` 同谱系(zone/镜像/放大态处理一致),但
-/// 这个 pane 不是"配对里的 content 列"那么简单——它嵌在 Git Log 自己
-/// 两层配对里。第一层:面板 body 是 `row![左(提交列表) | 分隔线 | 右(文件
-/// 列表+diff)]`,按 `git_log_split` 分左右,`mirrored` 时交换渲染顺序。
-/// 第二层:右侧那一列再按 `git_log_file_diff_split` 上下分,固定头部
-/// (`git_log_diff_header_h_px`)与横向分割线(`divider_width`)不参与权重
-/// 分配,余下高度按 top:bottom portion 分。所以横向起点/宽度用
-/// `git_log_split`(内容列),纵向起点/高度用 `git_log_file_diff_split` 的下
-/// portion,二者不可混用。
-///
-/// 返回的矩形是交给原生 wry 子视图的**精确**落点,必须落在面板实际渲染的
-/// diff 盒子之内:横向要扣掉 zone 内边距(1)与内容列自己的 `project_pane`
-/// 左右内边距(各 8),纵向底要扣掉 zone 内边距;放大态则直接落在金色描边
-/// 盒之内。少扣任何一项,直角原生子视图(恒盖在 iced 之上)就会越界戳出
-/// 面板外框。
-///
-/// 不可摆放(该侧收起 / 不是 GitLog / 放大的是另一侧)时返回零尺寸矩形。
-pub fn git_log_diff_pane_bounds_for(
+/// 与 `content_pane_bounds_for` 同谱系(zone/镜像/放大态处理一致):右侧整列
+/// 按 `git_log_split` 分出的内容列,扣掉内容列自己的 `project_pane` 左右
+/// 内边距;纵向铺满面板 body(扣上下内边距)。不可摆放(该侧收起 / 不是
+/// GitLog / 放大的是另一侧)时返回零尺寸矩形。
+pub fn git_commit_content_pane_bounds_for(
     side: Side,
     window_width: f32,
     window_height: f32,
@@ -429,51 +416,17 @@ pub fn git_log_diff_pane_bounds_for(
         return zero();
     }
     let p = theme::region::project_pane();
-    let divider = byteui::theme::geometry::divider_width();
     let mirrored =
         state.layout.rail_layout.side_of(PanelKind::GitLog) != PanelKind::GitLog.default_side();
-
-    // 计算给定"面板 body 外框(区)矩形"下的 diff pane 矩形。放大态与非放大
-    // 态只差这个输入矩形,分块逻辑共用。横向口径与 `content_pane_bounds_for`
-    // 完全一致(用 `pair_content_width(区宽)` 作为可分配的配对宽后按 split 分),
-    // 纵向额外按 `git_log_file_diff_split` 再上下分一次、并扣掉固定头部与
-    // 横向分割线。
     let compute = |inx: f32, iny: f32, inw: f32, inh: f32| -> (f32, f32, f32, f32) {
-        // 横向:row![list | divider | content] 按 git_log_split 分。`pair_w`
-        // 传"扣过中间固定分隔线之后的可分配内容宽"(`FillPortion` 在扣掉分隔
-        // 线后才按权重分),同 `content_pane_bounds_for` 用 `pair_x0_and_width`
-        // (内部 `pair_content_width`)的口径;x 再补 project_pane 左 padding。
-        //
-        // 内容列(`right_box`)左右各有 `project_pane` 的 8px 内边距,diff
-        // pane 是它们**之内**的盒子。之前只给 x 补了左内边距、宽度却仍取整条
-        // `content_w`,于是直角原生 webview 比实际渲染的 pane 宽出左右内边距
-        // 之和(16px),右缘越过 pane 边界盖住区外框/相邻栏(2026-09-30
-        // "git log diff 窗口溢出")。宽度必须同样扣掉左右内边距。
         let pair_w = pair_content_width(inw);
         let cols = pair_columns(pair_w, state.dims.git_log_split, mirrored);
-        let x = inx + p.padding.left + cols.content_x;
+        let x = inx + cols.content_x + p.padding.left;
         let w = (cols.content_w - p.padding.left - p.padding.right).max(0.0);
-
-        // 纵向:body 顶起 padding.top,content 列 = 固定头部 + 上 portion +
-        // 横向分割线 + 下 portion。整列高 = body 高 - 上下 padding。
-        let ph = (inh - p.padding.top - p.padding.bottom).max(0.0);
-        let header_h = theme::geometry::git_log_diff_header_h_px();
-        let remaining = (ph - header_h - divider).max(0.0);
-        let (top_portion, bottom_portion) =
-            crate::workspace::split_portions(state.dims.git_log_file_diff_split);
-        let total = (top_portion + bottom_portion) as f32;
-        let bottom_h = if total > 0.0 {
-            remaining * bottom_portion as f32 / total
-        } else {
-            0.0
-        };
-        let top_h = (remaining - bottom_h).max(0.0);
-        let y = iny + p.padding.top + header_h + top_h + divider;
-        let h = bottom_h.max(0.0);
-
+        let y = iny + p.padding.top;
+        let h = (inh - p.padding.top - p.padding.bottom).max(0.0);
         (x, y, w, h)
     };
-
     if let Some(maximized) = state.maximized {
         let showing_side = match maximized {
             MaximizedPane::Left => Side::Left,
@@ -482,38 +435,20 @@ pub fn git_log_diff_pane_bounds_for(
         if side != showing_side {
             return zero();
         }
-        // 放大态:`left_panel_area`/`right_panel_area` 的 `maximized` 分支跳过
-        // zone 的 margin/padding(`maximize_overlay` 的金色描边盒已经把内容
-        // 整体框住),面板 body 直接铺满 `maximized_box_x_range` 给出的金框
-        // 盒子。所以这里直接用盒子的整宽整高,**不掺 zone margin**——旧实现
-        // 掺了它,右缘恰好顶到金框(还叠加了上面那 16px 宽度溢出),直角
-        // webview 会戳出半径 10 的圆角;纵向又重复扣了一遍
-        // `maximize_overlay_padding`/`status_bar_height`,diff pane 比实际
-        // 渲染的短一截。内容列自带的 8px 内边距已经能在金框内侧留出安全
-        // 间隙(半径 10 的圆角在 8px 内缩处已收回)。
         let (x0, avail_w) = maximized_box_x_range(window_width);
-        let inx = x0;
-        let inw = avail_w.max(0.0);
         let iny = byteui::theme::geometry::top_bar_height()
             + byteui::theme::geometry::maximize_overlay_padding();
         let inh = maximized_box_height(window_height).max(0.0);
-        return compute(inx, iny, inw, inh);
+        return compute(x0, iny, avail_w.max(0.0), inh);
     }
-
     let m = match side {
         Side::Left => theme::region::left_zone().margin,
         Side::Right => theme::region::right_zone().margin,
     };
-    // zone 外框自己还有 1px 内边距(`left_zone`/`right_zone` 的 padding),
-    // 面板 body 在它**之内**;直角 webview 必须跟着内缩,否则会盖住这圈
-    // 内边距、戳出外框(同 `usage_content_pane_bounds_for` 的处理)。
     let zone_pad = match side {
         Side::Left => theme::region::left_zone().padding.left,
         Side::Right => theme::region::right_zone().padding.left,
     };
-    // GitLog body 是**区内的一个整体**(`row![list | divider | content]` 直接
-    // 就是面板内容),区宽即 body 外框——横向起点从面板区左沿量起(左栏 =
-    // 图标栏宽;右栏 = 窗口宽 - 图标栏 - 右区),同 `pair_x0_and_width` 第一值。
     let zone_x0 = match side {
         Side::Left => byteui::theme::geometry::icon_rail_width(),
         Side::Right => {
@@ -529,8 +464,6 @@ pub fn git_log_diff_pane_bounds_for(
     let inx = zone_x0 + m.left + zone_pad;
     let iny = byteui::theme::geometry::top_bar_height() + m.top + zone_pad;
     let inw = (zone_raw_w - m.left - m.right - zone_pad * 2.0).max(0.0);
-    // 纵向底:body 底 = zone 内框底(区底再内缩 zone_pad);`compute` 里已扣
-    // 过 body 自己的 `padding.bottom`,这里只把 zone_pad 一并算进去。
     let inh = (window_height
         - byteui::theme::geometry::top_bar_height()
         - byteui::theme::geometry::footbar_height()
@@ -1753,12 +1686,10 @@ mod tests {
         }
     }
 
-    /// diff pane 的横向起点应落在"内容列"(git_log 右侧那一列)内:起点大于
-    /// 面板区内扣掉左列 + 分隔线之后的位置,宽度为正且小于面板区宽。
     #[test]
-    fn git_log_diff_pane_is_in_right_column() {
+    fn git_commit_content_is_in_right_column_and_clears_edges() {
         let state = git_log_test_state();
-        let (x, y, w, h) = git_log_diff_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
+        let (x, y, w, h) = git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
         let p = theme::region::project_pane();
         let zone = theme::region::left_zone();
         let m = zone.margin;
@@ -1767,57 +1698,59 @@ mod tests {
         let zone_inner_w = left_w - m.left - m.right - pad * 2.0;
         let pair_w = pair_content_width(zone_inner_w);
         let cols = pair_columns(pair_w, state.dims.git_log_split, false);
-        // x = 图标栏 + margin.left + 区 padding + 内容列 padding.left + content_x
         let expected_x = byteui::theme::geometry::icon_rail_width()
             + m.left
             + pad
             + p.padding.left
             + cols.content_x;
         assert!((x - expected_x).abs() < 0.5, "x={x} expected≈{expected_x}");
-        // 宽度 = 内容列净宽(扣掉左右内边距)——否则 webview 右缘越界。
         assert!(
             (w - (cols.content_w - p.padding.left - p.padding.right)).abs() < 0.5,
-            "w={w} expected≈{}",
-            cols.content_w - p.padding.left - p.padding.right
+            "w={w}"
         );
         assert!(w > 100.0 && w < zone_inner_w, "w={w}");
         assert!(h > 0.0 && y + h < 900.0, "y={y} h={h}");
+        let zone_right = byteui::theme::geometry::icon_rail_width() + left_w;
+        assert!((x + w - (zone_right - m.right - pad - p.padding.right)).abs() < 0.5);
     }
 
-    /// 纵向:diff pane 的顶应当在文件列表(上 portion)与横向分割线之下——即
-    /// 至少低于 body 顶 + 头部高度。且下 portion 越小,起点越高。
     #[test]
-    fn git_log_diff_pane_starts_below_header_and_tracks_split() {
+    fn git_commit_content_tracks_split_and_mirror() {
         let state = git_log_test_state();
-        let (_, y_default, _, h_default) =
-            git_log_diff_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
-        let top = byteui::theme::geometry::top_bar_height()
-            + theme::region::left_zone().margin.top
-            + theme::region::project_pane().padding.top;
-        assert!(
-            y_default > top + theme::geometry::git_log_diff_header_h_px(),
-            "diff 顶应在头部之下: y={y_default}"
-        );
-        let more_diff = ShellState {
+        let (x0, _, w0, _) = git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
+        let wider = ShellState {
             dims: PanelDims {
-                git_log_file_diff_split: 0.2,
+                git_log_split: (state.dims.git_log_split + 0.2).min(0.9),
                 ..PanelDims::default()
             },
             ..git_log_test_state()
         };
-        let (_, y_more, _, h_more) =
-            git_log_diff_pane_bounds_for(Side::Left, 1440.0, 900.0, &more_diff);
-        assert!(
-            y_more <= y_default && h_more >= h_default,
-            "下 portion 给得更大时 diff 应更高: y={y_more} h={h_more} vs y={y_default} h={h_default}"
-        );
+        let (x1, _, w1, _) = git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &wider);
+        assert!(x1 > x0 && w1 < w0, "列表变宽,内容右移且变窄");
+        let right = ShellState {
+            right_view: PanelKind::GitLog,
+            left_view: PanelKind::Files,
+            ..test_state()
+        };
+        let (x, _y, w, _h) = git_commit_content_pane_bounds_for(Side::Right, 1440.0, 900.0, &right);
+        let m = theme::region::right_zone().margin;
+        let pad = theme::region::right_zone().padding.left;
+        let right_raw = right_zone_width(1440.0, &right);
+        let (zone_x0, _) = pair_x0_and_width(Side::Right, 1440.0, &right);
+        let p = theme::region::project_pane();
+        let pair_w = pair_content_width(right_raw - m.left - m.right - pad * 2.0);
+        let mirrored =
+            right.layout.rail_layout.side_of(PanelKind::GitLog) != PanelKind::GitLog.default_side();
+        let cols = pair_columns(pair_w, right.dims.git_log_split, mirrored);
+        let expected_x = zone_x0 + m.left + pad + p.padding.left + cols.content_x;
+        assert!((x - expected_x).abs() < 0.5, "x={x} expected≈{expected_x}");
+        assert!((x + w - (zone_x0 + right_raw - m.right - pad - p.padding.right)).abs() < 0.5);
     }
 
     #[test]
-    fn git_log_diff_pane_zero_when_not_git_log_or_collapsed() {
-        let files = test_state();
+    fn git_commit_content_zero_when_not_git_log_or_collapsed() {
         assert_eq!(
-            git_log_diff_pane_bounds_for(Side::Left, 1440.0, 900.0, &files),
+            git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &test_state()),
             (0.0, 0.0, 0.0, 0.0)
         );
         let collapsed = ShellState {
@@ -1825,95 +1758,34 @@ mod tests {
             ..git_log_test_state()
         };
         assert_eq!(
-            git_log_diff_pane_bounds_for(Side::Left, 1440.0, 900.0, &collapsed),
+            git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &collapsed),
+            (0.0, 0.0, 0.0, 0.0)
+        );
+        let maxed = ShellState {
+            maximized: Some(MaximizedPane::Right),
+            ..git_log_test_state()
+        };
+        assert_eq!(
+            git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &maxed),
             (0.0, 0.0, 0.0, 0.0)
         );
     }
 
-    /// GitLog 镜像(挪到右栏)时 diff pane 的横向起点应与左栏同款公式
-    /// (内容列在 pair 里的位置随镜像翻转),右缘同样停在区右边界内缩处。
     #[test]
-    fn git_log_diff_pane_mirrored_uses_content_column() {
-        let state = ShellState {
-            right_view: PanelKind::GitLog,
-            left_view: PanelKind::Files,
-            ..test_state()
-        };
-        let (x, _y, w, _h) = git_log_diff_pane_bounds_for(Side::Right, 1440.0, 900.0, &state);
-        let m = theme::region::right_zone().margin;
-        let pad = theme::region::right_zone().padding.left;
-        let right_raw = right_zone_width(1440.0, &state);
-        let (zone_x0, _) = pair_x0_and_width(Side::Right, 1440.0, &state);
-        let p = theme::region::project_pane();
-        let pair_w = pair_content_width(right_raw - m.left - m.right - pad * 2.0);
-        let mirrored =
-            state.layout.rail_layout.side_of(PanelKind::GitLog) != PanelKind::GitLog.default_side();
-        let cols = pair_columns(pair_w, state.dims.git_log_split, mirrored);
-        let expected_x = zone_x0 + m.left + pad + p.padding.left + cols.content_x;
-        assert!((x - expected_x).abs() < 0.5, "x={x} expected≈{expected_x}");
-        // 右缘 = 区右边界内缩「区 padding + 内容列右 padding」。
-        assert!(
-            (x + w - (zone_x0 + right_raw - m.right - pad - p.padding.right)).abs() < 0.5,
-            "镜像态 diff 右缘越界: x+w={} 期望={}",
-            x + w,
-            zone_x0 + right_raw - m.right - pad - p.padding.right
-        );
-        assert!(w > 100.0, "w={w}");
-    }
-
-    /// 回归护栏(2026-09-30「git log diff 窗口溢出」):直角原生 webview 恒
-    /// 盖在 iced 之上,必须落在面板实际渲染的 diff 盒子之内——分栏态右缘
-    /// 内缩「区 padding + 内容列右 padding」、底边不进区底内边距;放大态整
-    /// 块落在金色描边盒之内(右缘内缩内容列右 padding、底边内缩 body 下
-    /// padding),不顶到金框圆角。
-    #[test]
-    fn git_log_diff_pane_clears_zone_edges_and_frame() {
-        // 分栏态(左栏)。
-        let state = git_log_test_state();
-        let (x, y, w, h) = git_log_diff_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
-        let zone = theme::region::left_zone();
-        let m = zone.margin;
-        let pad = zone.padding.left;
-        let p = theme::region::project_pane();
-        let zone_x0 = byteui::theme::geometry::icon_rail_width();
-        let zone_right = zone_x0 + left_zone_width(1440.0, &state);
-        assert!(
-            (x + w - (zone_right - m.right - pad - p.padding.right)).abs() < 0.5,
-            "分栏态 diff 右缘应内缩于区右边界: x+w={} 期望={}",
-            x + w,
-            zone_right - m.right - pad - p.padding.right
-        );
-        let zone_bottom = 900.0 - byteui::theme::geometry::footbar_height() - m.bottom;
-        assert!(
-            y + h <= zone_bottom - pad + 0.01,
-            "分栏态 diff 底边应在区内边距之上: {} vs {}",
-            y + h,
-            zone_bottom - pad
-        );
-
-        // 放大态(左放大):整矩形落在金框内。
+    fn git_commit_content_maximized_stays_inside_box() {
         let maxed = ShellState {
             maximized: Some(MaximizedPane::Left),
             ..git_log_test_state()
         };
-        let (x, y, w, h) = git_log_diff_pane_bounds_for(Side::Left, 1440.0, 900.0, &maxed);
+        let (x, y, w, h) = git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &maxed);
         let (x0, avail_w) = maximized_box_x_range(1440.0);
+        let p = theme::region::project_pane();
         let box_bottom = byteui::theme::geometry::top_bar_height()
             + byteui::theme::geometry::maximize_overlay_padding()
             + maximized_box_height(900.0);
-        assert!(
-            (x + w - (x0 + avail_w - p.padding.right)).abs() < 0.5,
-            "放大态 diff 右缘应内缩于金框: x+w={} 期望={}",
-            x + w,
-            x0 + avail_w - p.padding.right
-        );
-        assert!(
-            y + h <= box_bottom - p.padding.bottom + 0.01,
-            "放大态 diff 底边应内缩于金框: {} vs {}",
-            y + h,
-            box_bottom - p.padding.bottom
-        );
-        assert!(w > 100.0 && h > 0.0, "放大态矩形不应为空: w={w} h={h}");
+        assert!((x + w - (x0 + avail_w - p.padding.right)).abs() < 0.5);
+        assert!(y + h <= box_bottom - p.padding.bottom + 0.01);
+        assert!(w > 100.0 && h > 0.0);
     }
 
     #[test]
