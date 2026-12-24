@@ -28,6 +28,9 @@ export interface ProjectUi {
   lastRustSelected: number | null;
   scrollNonce: number;
   scrollTop: number;
+  /** 看板的横向滚动与各列的纵向滚动(键为列状态) */
+  boardLeft: number;
+  boardTops: Record<string, number>;
 }
 
 function fresh(): ProjectUi {
@@ -48,6 +51,8 @@ function fresh(): ProjectUi {
     lastRustSelected: null,
     scrollNonce: 0,
     scrollTop: 0,
+    boardLeft: 0,
+    boardTops: {},
   };
 }
 

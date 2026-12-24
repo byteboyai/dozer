@@ -67,6 +67,7 @@ export function App({ payload }: { payload: ViewPayload }) {
   if (!trackerRef.current) trackerRef.current = new NewTaskTracker();
   const rootRef = useRef<HTMLDivElement>(null);
   const lastPayloadRef = useRef<ViewPayload | null>(null);
+  const freshViewRef = useRef<string | null>(null);
   const [freshIds, setFreshIds] = useState<ReadonlySet<number>>(() => new Set());
   const freshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingFreshRef = useRef<Array<{ projectId: number; ids: number[] }>>([]);
@@ -109,8 +110,13 @@ export function App({ payload }: { payload: ViewPayload }) {
   useEffect(() => {
     if (lastPayloadRef.current === payload) return;
     lastPayloadRef.current = payload;
+    const view = `${payload.project_id}|${payload.category_key}`;
+    const viewChanged = freshViewRef.current !== view;
+    freshViewRef.current = view;
     const ids = trackerRef.current!.onPayload(payload);
     if (!ids.length) {
+      // 同一视图的后续推送(状态回存、选中高亮等)不打断正在播的动效。
+      if (!viewChanged) return;
       pendingFreshRef.current = [];
       setFreshIds(new Set());
       if (freshTimerRef.current) {
@@ -173,6 +179,35 @@ export function App({ payload }: { payload: ViewPayload }) {
     }, SNAPSHOT_MS);
     return () => clearTimeout(timer);
   });
+
+  // 滚动不必每帧重渲染,停下来后渲染一次,让上面的回存带上滚动位置。
+  const scrollSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saveScrollSoon = () => {
+    if (scrollSaveRef.current) clearTimeout(scrollSaveRef.current);
+    scrollSaveRef.current = setTimeout(rerender, SNAPSHOT_MS);
+  };
+  const onListScroll = (e: Event) => {
+    ui.scrollTop = (e.currentTarget as HTMLElement).scrollTop;
+    saveScrollSoon();
+  };
+  // 看板有多个滚动容器(整排横向、各列纵向);scroll 不冒泡,在外层用捕获阶段统一收。
+  const boardRef = useRef<HTMLDivElement>(null);
+  const onBoardScroll = (e: Event) => {
+    const el = e.target as HTMLElement;
+    const state = el.closest<HTMLElement>('.board-col')?.dataset.state;
+    if (el === boardRef.current) ui.boardLeft = el.scrollLeft;
+    else if (state && el.classList.contains('board-col-body')) ui.boardTops[state] = el.scrollTop;
+    else return;
+    saveScrollSoon();
+  };
+  useEffect(() => {
+    const wrap = boardRef.current;
+    if (!wrap) return;
+    wrap.scrollLeft = ui.boardLeft;
+    for (const col of wrap.querySelectorAll<HTMLElement>('.board-col')) {
+      col.querySelector('.board-col-body')!.scrollTop = ui.boardTops[col.dataset.state!] ?? 0;
+    }
+  }, [payload.project_id, payload.view]);
 
   const visible = useMemo(
     () =>
@@ -439,7 +474,7 @@ export function App({ payload }: { payload: ViewPayload }) {
         onSubmit={submitSearch}
       />
       {payload.view === 'board' ? (
-        <div class="todo-board-wrap">
+        <div class="todo-board-wrap" ref={boardRef} onScrollCapture={onBoardScroll}>
           <Board
             items={shown}
             doneTotal={doneTotal}
@@ -450,7 +485,7 @@ export function App({ payload }: { payload: ViewPayload }) {
           />
         </div>
       ) : (
-      <div class="todo-scroll" ref={scrollRef} onScroll={(e) => (ui.scrollTop = (e.currentTarget as HTMLElement).scrollTop)}>
+      <div class="todo-scroll" ref={scrollRef} onScroll={onListScroll}>
         {!hasAny ? (
           <EmptyHint>{t('empty.no_match', 'No matching tasks')}</EmptyHint>
         ) : (
