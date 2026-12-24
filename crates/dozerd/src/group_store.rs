@@ -121,8 +121,8 @@ fn load_members(conn: &Connection, group_id: i64) -> Result<Vec<GroupMemberInfo>
 }
 
 fn load_group(conn: &Connection, group_id: i64) -> Result<GroupInfo> {
-    let (id, project_id, topic, created_ms, last_message_ms): (i64, i64, String, i64, i64) =
-        conn.query_row(
+    let (id, project_id, topic, created_ms, last_message_ms): (i64, i64, String, i64, i64) = conn
+        .query_row(
             "SELECT g.id, g.project_id, g.topic, g.created_ms,
                     COALESCE((SELECT MAX(m.created_ms) FROM chat_group_messages m
                               WHERE m.group_id = g.id), g.created_ms)

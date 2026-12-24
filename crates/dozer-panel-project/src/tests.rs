@@ -1232,7 +1232,9 @@ fn background_batch_found_tracks_progress_and_finishes() {
         })
     );
     let msg = rx.recv_timeout(TIMEOUT).expect("应轮询到批次进度");
-    assert!(matches!(&msg, Message::BackgroundBatchProgress(1, b) if b.queued == 0 && b.running == 0));
+    assert!(
+        matches!(&msg, Message::BackgroundBatchProgress(1, b) if b.queued == 0 && b.running == 0)
+    );
     run(&mut ws, msg, 1, &services, &rt);
     assert!(matches!(
         &ws.background_batch.as_ref().unwrap().backfill,

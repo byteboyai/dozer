@@ -72,16 +72,13 @@ fn codex_session_uuid(conversation_id: &str) -> Option<&str> {
     let looks_uuid = |s: &str| {
         let bytes = s.as_bytes();
         bytes.len() == 36
-            && bytes
-                .iter()
-                .enumerate()
-                .all(|(i, b)| {
-                    if matches!(i, 8 | 13 | 18 | 23) {
-                        *b == b'-'
-                    } else {
-                        b.is_ascii_hexdigit()
-                    }
-                })
+            && bytes.iter().enumerate().all(|(i, b)| {
+                if matches!(i, 8 | 13 | 18 | 23) {
+                    *b == b'-'
+                } else {
+                    b.is_ascii_hexdigit()
+                }
+            })
     };
     if looks_uuid(conversation_id) {
         return Some(conversation_id);
@@ -114,9 +111,7 @@ pub fn conversation_resume_command(agent: AgentKind, conversation_id: &str) -> O
     match agent {
         AgentKind::Claude => safe_session_arg(id).then(|| format!("claude --resume {id}")),
         AgentKind::Codebuddy => safe_session_arg(id).then(|| format!("codebuddy --resume {id}")),
-        AgentKind::Codex => {
-            codex_session_uuid(id).map(|uuid| format!("codex resume {uuid}"))
-        }
+        AgentKind::Codex => codex_session_uuid(id).map(|uuid| format!("codex resume {uuid}")),
         AgentKind::Unknown
         | AgentKind::Opencode
         | AgentKind::Goose
@@ -324,7 +319,10 @@ mod tests {
             conversation_resume_command(AgentKind::Goose, "dozer-session-id"),
             None
         );
-        assert_eq!(conversation_resume_command(AgentKind::Aider, "dozer-session"), None);
+        assert_eq!(
+            conversation_resume_command(AgentKind::Aider, "dozer-session"),
+            None
+        );
         assert_eq!(conversation_resume_command(AgentKind::Unknown, "x"), None);
         assert_eq!(conversation_resume_command(AgentKind::Claude, ""), None);
         assert_eq!(

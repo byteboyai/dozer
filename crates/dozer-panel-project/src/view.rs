@@ -529,9 +529,7 @@ fn background_repair_row<'a>(
     .align_y(iced_widget::core::Alignment::Center);
     let running = !matches!(
         backfill,
-        BackfillStepState::Done(_)
-            | BackfillStepState::Skipped
-            | BackfillStepState::Failed(_)
+        BackfillStepState::Done(_) | BackfillStepState::Skipped | BackfillStepState::Failed(_)
     );
     if running && batch_id.is_some() {
         row_content = row_content.push(scaffold_action_maybe(
@@ -889,15 +887,12 @@ pub fn project_scaffold_card<'a>(
         ScaffoldPreviewState::Loaded(preview) => preview.active_batch.is_some(),
         _ => false,
     };
-    let can_start =
-        !run.started && matches!(&run.preview, ScaffoldPreviewState::Loaded(_));
+    let can_start = !run.started && matches!(&run.preview, ScaffoldPreviewState::Loaded(_));
     let can_cancel = !run.cancel_pending
         && (run.batch_id.is_some() || active_batch)
         && !matches!(
             run.backfill,
-            BackfillStepState::Done(_)
-                | BackfillStepState::Skipped
-                | BackfillStepState::Failed(_)
+            BackfillStepState::Done(_) | BackfillStepState::Skipped | BackfillStepState::Failed(_)
         );
     let close_btn = scaffold_action_maybe(
         t("scaffold.close", "Close", locale),

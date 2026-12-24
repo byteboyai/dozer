@@ -4627,10 +4627,12 @@ impl App {
             // 原生子视图不听 iced 绘制顺序,必须按同一份高度估算把 webview 下推。
             if kind == PanelKind::Conversations {
                 let can_restore = ws.conversations.review.as_ref().is_some_and(|rv| {
-                    ws.conversations.current_conversation_id().is_some_and(|cid| {
-                        dozer_panel_agent::launch::conversation_resume_command(rv.agent, cid)
-                            .is_some()
-                    })
+                    ws.conversations
+                        .current_conversation_id()
+                        .is_some_and(|cid| {
+                            dozer_panel_agent::launch::conversation_resume_command(rv.agent, cid)
+                                .is_some()
+                        })
                 });
                 let h = dozer_panel_conversations::summary_view::summary_area_height(
                     &ws.conversations,

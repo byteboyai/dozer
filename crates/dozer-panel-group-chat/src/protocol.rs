@@ -92,7 +92,12 @@ fn agent_color_hex(agent: AgentKind) -> String {
         AgentColor::Dim => c.dim,
     };
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{:02X}{:02X}{:02X}", byte(color.r), byte(color.g), byte(color.b))
+    format!(
+        "#{:02X}{:02X}{:02X}",
+        byte(color.r),
+        byte(color.g),
+        byte(color.b)
+    )
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

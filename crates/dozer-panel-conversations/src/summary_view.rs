@@ -4,9 +4,7 @@
 //! `dozer-app` 的 webview 摆位共用同一个结果,保证原生子视图不会盖住总结区;
 //! 区内正文可滚动,内容少时随估算高度收缩,最大约为面板高度的三分之一。
 
-use crate::{
-    Message, adapter::*, i18n::t, snapshot::ReviewView, state::WorkspaceState,
-};
+use crate::{Message, adapter::*, i18n::t, snapshot::ReviewView, state::WorkspaceState};
 use iced_widget::core::{Border, Element, Length};
 use iced_widget::{Scrollable, button, column, container, row, scrollable, text};
 
@@ -83,11 +81,7 @@ fn markdown_height(s: &str, width: f32, size: f32) -> f32 {
             continue;
         }
         let lines = wrapped_lines(trimmed, width, size);
-        let scale = if trimmed.starts_with('#') {
-            1.25
-        } else {
-            1.0
-        };
+        let scale = if trimmed.starts_with('#') { 1.25 } else { 1.0 };
         total += lines as f32 * line_h * scale + line_h * 0.25;
     }
     total
@@ -283,11 +277,15 @@ fn action_button<'a, M: Clone + 'a>(
     } else {
         byteui::theme::color::current().dim
     };
-    button(text(label).size(byteui::theme::font::label()).color(label_color))
-        .on_press_maybe(msg)
-        .padding([5, 10])
-        .style(byteui::feedback::dialog::action_button_style(color))
-        .into()
+    button(
+        text(label)
+            .size(byteui::theme::font::label())
+            .color(label_color),
+    )
+    .on_press_maybe(msg)
+    .padding([5, 10])
+    .style(byteui::feedback::dialog::action_button_style(color))
+    .into()
 }
 
 /// 原生总结区。没有可显示内容(无会话详述,或不支持生成且没有总结)时返回 `None`。
@@ -301,14 +299,7 @@ pub fn summary_area<'a, M: Clone + 'a>(
     let can_restore = app.supports_conversation_restore(rv.agent, cid);
     let rv = visible(state, caps, can_restore)?;
     let (content_w, content_h) = app.conversation_content_size().unwrap_or((0.0, 0.0));
-    let height = summary_area_height(
-        state,
-        caps,
-        app.locale(),
-        content_w,
-        content_h,
-        can_restore,
-    );
+    let height = summary_area_height(state, caps, app.locale(), content_w, content_h, can_restore);
     if height <= 0.0 {
         return None;
     }
@@ -406,10 +397,7 @@ pub fn summary_area<'a, M: Clone + 'a>(
                 t("restore_conversation", "Restore session", locale),
                 colors.gold,
                 true,
-                Some(app.wrap(Message::RestoreConversation(
-                    cid.to_string(),
-                    rv.agent,
-                ))),
+                Some(app.wrap(Message::RestoreConversation(cid.to_string(), rv.agent))),
             ));
         }
         if caps.summaries {
@@ -422,17 +410,9 @@ pub fn summary_area<'a, M: Clone + 'a>(
             let msg = if generating {
                 None
             } else {
-                Some(app.wrap(Message::SummaryGenerate(
-                    cid.to_string(),
-                    rv.agent,
-                )))
+                Some(app.wrap(Message::SummaryGenerate(cid.to_string(), rv.agent)))
             };
-            actions = actions.push(action_button(
-                label,
-                colors.gold,
-                !generating,
-                msg,
-            ));
+            actions = actions.push(action_button(label, colors.gold, !generating, msg));
         }
         inner = inner.push(
             container(actions)
