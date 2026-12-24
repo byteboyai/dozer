@@ -475,11 +475,6 @@ pub trait GroupChatService: Send + Sync {
         &self,
         message_id: i64,
     ) -> BoxFuture<'_, Result<GroupMessageInfo, ServiceError>>;
-    fn push_group_message_to_todo(
-        &self,
-        message_id: i64,
-        text: String,
-    ) -> BoxFuture<'_, Result<TodoInfo, ServiceError>>;
 }
 
 /// `list_conversations_with_summaries` 的结果:每行一个会话及其可选的总结。
@@ -1145,13 +1140,6 @@ mod tests {
             &self,
             _m: i64,
         ) -> BoxFuture<'_, Result<GroupMessageInfo, ServiceError>> {
-            Box::pin(async { Err(proto("mem")) })
-        }
-        fn push_group_message_to_todo(
-            &self,
-            _m: i64,
-            _t: String,
-        ) -> BoxFuture<'_, Result<TodoInfo, ServiceError>> {
             Box::pin(async { Err(proto("mem")) })
         }
     }

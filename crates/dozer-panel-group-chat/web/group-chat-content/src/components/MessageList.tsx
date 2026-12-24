@@ -6,12 +6,11 @@ import { t } from '../i18n.ts';
 const NEAR_BOTTOM_PX = 80;
 
 export function MessageList({
-  messages, groupId, hasMembers, onPushTodo,
+  messages, groupId, hasMembers,
 }: {
   messages: Message[];
   groupId: number;
   hasMembers: boolean;
-  onPushTodo: (m: Message) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -42,7 +41,7 @@ export function MessageList({
         </div>
       ) : (
         messages.map((m) => (
-          <MessageItem key={m.id} m={m} groupId={groupId} onPushTodo={onPushTodo} />
+          <MessageItem key={m.id} m={m} groupId={groupId} />
         ))
       )}
     </div>

@@ -52,7 +52,6 @@ button { appearance: none; font: inherit; cursor: pointer; color: inherit; }
 .gc-danger { background: transparent; color: var(--red); border: 1px solid var(--red); border-radius: 6px; padding: 5px 12px; }
 .gc-link { background: transparent; border: 0; color: var(--dim); padding: 0 4px; font-size: 12px; }
 .gc-link:hover { color: var(--gold); }
-.gc-badge { color: var(--green); }
 .gc-icon { background: transparent; border: 0; color: var(--dim); padding: 2px 6px; border-radius: 4px; }
 .gc-icon:hover { color: var(--gold); background: var(--card); }
 

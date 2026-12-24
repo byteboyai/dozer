@@ -62,7 +62,10 @@ pub struct GroupMessageInfo {
     pub status: Option<GroupMessageStatus>,
     pub duration_ms: Option<u64>,
     pub created_ms: u64,
-    /// 已转成的待办 id(只在消息侧记录,Todo 表不加反向字段)。
+    /// 历史字段:旧版「转为待办」关联的待办 id(只在消息侧记录,Todo 表不加
+    /// 反向字段)。该功能已移除,只为兼容新旧 GUI/dozerd 与保留已有数据而
+    /// 保留字段,始终可省略/为 `None`。
+    #[serde(default)]
     pub todo_id: Option<i64>,
 }
 

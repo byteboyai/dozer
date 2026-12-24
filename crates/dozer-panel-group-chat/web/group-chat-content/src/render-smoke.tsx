@@ -39,10 +39,9 @@ test('messages render authors, markdown and durations', () => {
   assert.match(out, /2\.3 s/);
 });
 
-test('todo badge appears only on messages already pushed to a todo; push button on the others', () => {
+test('messages have no push-to-todo controls', () => {
   const out = render(<App payload={conversationFixture} />);
-  assert.match(out, /Added to to-do/);
-  assert.match(out, /To to-do/);
+  assert.doesNotMatch(out, /To to-do|Added to to-do/);
 });
 
 test('running and queued messages show status labels and a stop control', () => {

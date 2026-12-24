@@ -236,63 +236,40 @@ async fn errors_come_back_as_errors() {
     assert!(client.delete_group(424242).await.is_err());
 }
 
+/// 旧 GUI 仍可能发 `push_group_message_to_todo`:新 dozerd 必须能反序列化并
+/// 回一个可读错误,不创建待办、不改消息关联(协议兼容;功能已移除)。
 #[tokio::test]
-async fn push_message_to_todo_creates_todo_links_message_and_only_once() {
+async fn legacy_push_message_to_todo_is_rejected_without_creating_todo() {
+    use dozer_core::protocol::{Reply, Request, decode_line, encode_line};
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
     let daemon = start_daemon().await;
     let dir = tempfile::tempdir().unwrap();
     let project = daemon.projects.open(dir.path().to_str().unwrap()).unwrap();
     let client = Client::new(daemon.socket.clone());
     let group = client.create_group(project.id, "t").await.unwrap();
-    client
-        .add_group_member(group.id, AgentKind::Claude, "claude", "")
-        .await
-        .unwrap();
-    client
-        .post_group_message(group.id, "@claude 说说")
-        .await
-        .unwrap();
-    let msgs = poll_until_settled(&client, group.id).await;
-    let reply = &msgs[1];
+    let (human, _, _) = client.post_group_message(group.id, "记一下").await.unwrap();
 
-    let todo = client
-        .push_group_message_to_todo(reply.id, "把登录页加上验证码")
+    let stream = tokio::net::UnixStream::connect(&daemon.socket)
         .await
         .unwrap();
-    assert_eq!(todo.text, "把登录页加上验证码");
-    assert_eq!(todo.project_id, project.id, "待办落在群所属项目");
-    assert_eq!(todo.assigned_agent, None, "群聊不分配任务");
-    assert_eq!(
-        todo.created_by.as_deref(),
-        Some("user"),
-        "只有人能触发群聊转待办"
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+    let req = Request::PushGroupMessageToTodo {
+        message_id: human.id,
+        text: "把登录页加上验证码".into(),
+    };
+    write.write_all(encode_line(&req).as_bytes()).await.unwrap();
+    let line = lines.next_line().await.unwrap().expect("reply line");
+    match decode_line::<Reply>(&line).unwrap() {
+        Reply::Error { message } => assert!(message.contains("已移除"), "{message}"),
+        other => panic!("expected Error, got {other:?}"),
+    }
+    assert!(
+        client.list_todos(project.id).await.unwrap().is_empty(),
+        "不得再创建待办"
     );
-
     let (msgs, _) = client.list_group_messages(group.id, 0, 500).await.unwrap();
-    assert_eq!(msgs[1].todo_id, Some(todo.id));
-
-    // 同一条消息不能重复转
-    assert!(
-        client
-            .push_group_message_to_todo(reply.id, "再来一遍")
-            .await
-            .is_err()
-    );
-    assert_eq!(
-        client.list_todos(project.id).await.unwrap().len(),
-        1,
-        "没有产生第二条待办"
-    );
-    // 空文本拒绝,且不消耗"已转"名额
-    assert!(
-        client
-            .push_group_message_to_todo(msgs[0].id, "  ")
-            .await
-            .is_err()
-    );
-    assert!(
-        client
-            .push_group_message_to_todo(msgs[0].id, "人类这条也能转")
-            .await
-            .is_ok()
-    );
+    assert_eq!(msgs[0].todo_id, None);
+    assert_eq!(msgs[0].id, human.id);
 }

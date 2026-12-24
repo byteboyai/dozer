@@ -670,42 +670,11 @@ pub(crate) fn handle(
                 message: format!("重试失败: {e}"),
             },
         },
-        Request::PushGroupMessageToTodo { message_id, text } => {
-            let text = text.trim().to_string();
-            if text.is_empty() {
-                Reply::Error {
-                    message: "待办内容不能为空".into(),
-                }
-            } else {
-                match groups.store().get_message(message_id) {
-                    Err(e) => Reply::Error {
-                        message: format!("推送待办失败: {e}"),
-                    },
-                    Ok(msg) if msg.todo_id.is_some() => Reply::Error {
-                        message: "该消息已转为待办".into(),
-                    },
-                    Ok(msg) => match groups.store().get_group(msg.group_id) {
-                        Err(e) => Reply::Error {
-                            message: format!("推送待办失败: {e}"),
-                        },
-                        Ok(group) => match todos.add(group.project_id, &text, Some("user")) {
-                            Err(e) => Reply::Error {
-                                message: format!("新增任务失败: {e}"),
-                            },
-                            Ok(todo) => match groups.store().set_todo_link(message_id, todo.id) {
-                                Ok(()) => Reply::Todo { todo },
-                                Err(e) => {
-                                    dozer_core::log_warn!(LOG, message_id, todo_id = todo.id, error = %e, "待办已创建但记录关联失败");
-                                    Reply::Error {
-                                        message: format!("待办已创建,但记录来源失败: {e}"),
-                                    }
-                                }
-                            },
-                        },
-                    },
-                }
-            }
-        }
+        // 旧 GUI 仍可能发这个请求:变体保留在协议里以免反序列化失败,但功能已移除,
+        // 不再新建待办(原有已转出的任务保留)。
+        Request::PushGroupMessageToTodo { .. } => Reply::Error {
+            message: "群聊的「转为待办」已移除，请直接让 agent 在群聊里创建任务".into(),
+        },
         Request::ListCategories { project_id } => match categories.list(project_id) {
             Ok(categories) => Reply::Categories { categories },
             Err(e) => Reply::Error {

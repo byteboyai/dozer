@@ -38,7 +38,6 @@ export function App({ payload }: { payload: ViewPayload }) {
             messages={payload.messages}
             groupId={group.id}
             hasMembers={group.members.length > 0}
-            onPushTodo={(m) => setDialog({ kind: 'push_todo', message: m })}
           />
           <Composer
             groupId={group.id}

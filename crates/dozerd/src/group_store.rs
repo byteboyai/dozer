@@ -675,19 +675,6 @@ impl GroupStore {
         }
         Ok(n)
     }
-
-    /// 记录"这条消息已转为待办"。已有关联则报错(一条消息只转一次)。
-    pub fn set_todo_link(&self, message_id: i64, todo_id: i64) -> Result<()> {
-        let conn = self.conn.lock_recover("group_store.db");
-        let affected = conn.execute(
-            "UPDATE chat_group_messages SET todo_id = ?1 WHERE id = ?2 AND todo_id IS NULL",
-            params![todo_id, message_id],
-        )?;
-        if affected == 0 {
-            bail!("该消息不存在或已转为待办");
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -947,16 +934,6 @@ mod tests {
             }
         }
         assert_eq!(s.recover_interrupted().unwrap(), 0, "幂等");
-    }
-
-    #[test]
-    fn todo_link_set_once() {
-        let (_d, s) = store();
-        let (gid, _, _) = group_with_two(&s);
-        let (h, _) = s.post_human_message(gid, "做这个", &[]).unwrap();
-        s.set_todo_link(h.id, 7).unwrap();
-        assert_eq!(s.get_message(h.id).unwrap().todo_id, Some(7));
-        assert!(s.set_todo_link(h.id, 8).is_err(), "已转待办不能再转");
     }
 
     #[test]

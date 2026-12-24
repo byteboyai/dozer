@@ -574,29 +574,6 @@ fn hint_reports_unknown_handles_and_nobody_mentioned() {
 }
 
 #[test]
-fn todo_pushed_marks_the_message_locally() {
-    let mut s = loaded(vec![group(1, "A")]);
-    update(
-        &mut s,
-        Message::Polled {
-            project_id: 1,
-            group_id: 1,
-            result: Ok((vec![msg(7, 1, 1, Some(GroupMessageStatus::Done))], 1)),
-        },
-    );
-    update(
-        &mut s,
-        Message::TodoPushed {
-            project_id: 1,
-            group_id: 1,
-            message_id: 7,
-            todo_id: 42,
-        },
-    );
-    assert_eq!(s.messages()[0].todo_id, Some(42));
-}
-
-#[test]
 fn message_updated_upserts_retry_reply() {
     let mut s = loaded(vec![group(1, "A")]);
     update(
@@ -668,12 +645,6 @@ fn project_id_is_exposed_for_every_message_kind() {
             unknown: vec![],
         },
         Message::MessageUpdated(3, m),
-        Message::TodoPushed {
-            project_id: 3,
-            group_id: 1,
-            message_id: 1,
-            todo_id: 1,
-        },
         Message::SelectRequested(3, 1),
         Message::NewGroupTopicAction(
             3,
@@ -798,14 +769,6 @@ fn every_async_command_reports_failure_with_its_own_wording() {
             "Failed to stop",
         ),
         (Command::Retry { message_id: 9 }, "Failed to retry"),
-        (
-            Command::PushTodo {
-                group_id: 5,
-                message_id: 9,
-                text: "x".into(),
-            },
-            "Failed to add to to-do",
-        ),
     ];
     let rt = runtime();
     for (cmd, wording) in cases {
@@ -822,19 +785,13 @@ fn every_async_command_reports_failure_with_its_own_wording() {
 }
 
 #[test]
-fn select_and_open_todo_commands_do_not_spawn_anything() {
+fn select_group_command_does_not_spawn_anything() {
     let rt = runtime();
     let (io, rx) = offline_io(&rt);
     spawn_command(
         &Default::default(),
         7,
         Command::SelectGroup { group_id: 5 },
-        &io,
-    );
-    spawn_command(
-        &Default::default(),
-        7,
-        Command::OpenTodo { todo_id: 1 },
         &io,
     );
     assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
@@ -1049,25 +1006,6 @@ fn successful_commands_emit_their_messages() {
         Message::MessageUpdated(7, m) => assert_eq!(m.id, 9),
         other => panic!("unexpected: {other:?}"),
     }
-    spawn_command(
-        &Default::default(),
-        7,
-        Command::PushTodo {
-            group_id: 5,
-            message_id: 9,
-            text: "x".into(),
-        },
-        &io,
-    );
-    assert!(matches!(
-        rx.recv_timeout(TIMEOUT).unwrap().result_payload(),
-        Message::TodoPushed {
-            project_id: 7,
-            group_id: 5,
-            message_id: 9,
-            todo_id: 77
-        }
-    ));
 }
 
 #[test]
@@ -1138,14 +1076,6 @@ fn command_failure_text_is_prefix_plus_the_service_message_unchanged() {
             "Failed to stop",
         ),
         (Command::Retry { message_id: 9 }, "Failed to retry"),
-        (
-            Command::PushTodo {
-                group_id: 5,
-                message_id: 9,
-                text: "x".into(),
-            },
-            "Failed to add to to-do",
-        ),
     ];
     let rt = runtime();
     for (cmd, wording) in cases {

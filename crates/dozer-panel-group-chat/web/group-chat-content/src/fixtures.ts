@@ -13,14 +13,14 @@ const members = [
 const group: Group = { id: 1, topic: 'Review the login plan', members };
 
 const human = (id: number, seq: number, text: string): Message => ({
-  id, seq, text, status: null, reason: null, duration_ms: null, todo_id: null,
+  id, seq, text, status: null, reason: null, duration_ms: null,
   author: { kind: 'human', label: 'You', agent_label: null, agent: null, agent_color: null, color_slot: null },
 });
 const agent = (
   id: number, seq: number, memberIdx: number, text: string, status: Message['status'],
   extra: Partial<Message> = {},
 ): Message => ({
-  id, seq, text, status, reason: null, duration_ms: 2300, todo_id: null,
+  id, seq, text, status, reason: null, duration_ms: 2300,
   author: {
     kind: 'member', label: `@${members[memberIdx].handle}`,
     agent_label: members[memberIdx].agent_label,
@@ -37,7 +37,7 @@ export const conversationFixture: ViewPayload = {
   messages: [
     human(1, 1, '@architect @reviewer Should login require a captcha?'),
     agent(2, 2, 0, 'Recommend yes. **Reasons**:\n- Blocks credential stuffing\n- Low cost', 'done'),
-    agent(3, 3, 1, 'Agreed, but add `rate limiting` as a fallback.', 'done', { todo_id: 9 }),
+    agent(3, 3, 1, 'Agreed, but add `rate limiting` as a fallback.', 'done'),
   ],
 };
 

@@ -38,8 +38,6 @@
   "status.cancelled": "Cancelled",
   "message.stop": "Stop",
   "message.retry": "Retry",
-  "message.push_todo": "To to-do",
-  "message.pushed_todo": "Added to to-do ↗",
   "dialog.add_member.title": "Add member",
   "dialog.edit_member.title": "Edit @{handle}",
   "dialog.agent": "Agent",
@@ -49,9 +47,6 @@
   "dialog.remove_member": "Remove from group",
   "dialog.save": "Save",
   "dialog.add": "Add",
-  "dialog.push_todo.title": "To to-do",
-  "dialog.push_todo.description": "This creates a to-do in the Todo panel; assign who does it in Todo.",
-  "dialog.push_todo.confirm": "Create to-do",
   "handle.error.empty": "Name cannot be empty",
   "handle.error.too_long": "Name cannot exceed {max} characters",
   "handle.error.bad_char": "Name cannot contain {char}",
@@ -75,6 +70,5 @@
   "error.remove_member_failed": "Failed to remove member: {e}",
   "error.post_failed": "Failed to send: {e}",
   "error.cancel_failed": "Failed to stop: {e}",
-  "error.retry_failed": "Failed to retry: {e}",
-  "error.push_todo_failed": "Failed to add to to-do: {e}"
+  "error.retry_failed": "Failed to retry: {e}"
 }

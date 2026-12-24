@@ -1032,17 +1032,6 @@ impl GroupChatService for Client {
                 .map_err(into_service_error)
         })
     }
-    fn push_group_message_to_todo(
-        &self,
-        message_id: i64,
-        text: String,
-    ) -> BoxFuture<'_, Result<dozer_core::protocol::TodoInfo, ServiceError>> {
-        Box::pin(async move {
-            Client::push_group_message_to_todo(self, message_id, &text)
-                .await
-                .map_err(into_service_error)
-        })
-    }
 }
 
 impl ConversationService for Client {

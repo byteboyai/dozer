@@ -12,24 +12,18 @@ use dozer_model::{LocaleStamp, Stamped};
 use dozer_panel_host::PanelIo;
 use std::time::Instant;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HostAction {
-    None,
-    ShowTodoPanel,
-}
-
 pub fn handle_webview_event(
     state: &mut WorkspaceState,
     push: &mut WebviewPushState,
     project_id: i64,
     event: GroupChatWebviewEvent,
     io: &PanelIo<Message>,
-) -> HostAction {
+) {
     use GroupChatWebviewEvent as Ev;
     match &event {
         Ev::Ready => {
             push.set_ready(true);
-            return HostAction::None;
+            return;
         }
         Ev::Failed { reason } => {
             crate::log::warn("群聊内容页渲染失败", reason);
@@ -37,26 +31,23 @@ pub fn handle_webview_event(
                 crate::i18n::HOST_OWNER,
                 reason.clone(),
             ));
-            return HostAction::None;
+            return;
         }
         Ev::SetDraft { group_id, text } => {
             state.set_composer_draft(*group_id, text);
-            return HostAction::None;
+            return;
         }
         _ => {}
     }
     let Some(cmd) = route_event(state, event) else {
-        return HostAction::None;
+        return;
     };
     match cmd {
         Command::SelectGroup { group_id } => {
             select_group(state, project_id, group_id, io);
-            HostAction::None
         }
-        Command::OpenTodo { .. } => HostAction::ShowTodoPanel,
         other => {
             spawn_command(state.requests(), project_id, other, io);
-            HostAction::None
         }
     }
 }

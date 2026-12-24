@@ -15,10 +15,7 @@
 {"body":"{\"kind\":\"cancel\",\"group_id\":1,\"scope\":\"all\"}","parse":{"Err":"unknown variant `all`, expected `turn` or `round`"},"route":null}
 {"body":"{\"kind\":\"retry\",\"message_id\":7}","parse":{"Ok":"ok"},"route":"Retry { message_id: 7 }"}
 {"body":"{\"kind\":\"retry\",\"message_id\":1}","parse":{"Ok":"ok"},"route":null}
-{"body":"{\"kind\":\"push_todo\",\"message_id\":1,\"text\":\"买菜\"}","parse":{"Ok":"ok"},"route":"PushTodo { group_id: 1, message_id: 1, text: \"买菜\" }"}
-{"body":"{\"kind\":\"open_todo\",\"todo_id\":9}","parse":{"Ok":"ok"},"route":"OpenTodo { todo_id: 9 }"}
-{"body":"{\"kind\":\"open_todo\",\"todo_id\":0}","parse":{"Ok":"ok"},"route":null}
-{"body":"{\"kind\":\"nope\"}","parse":{"Err":"unknown variant `nope`, expected one of `ready`, `failed`, `set_draft`, `create_group`, `select_group`, `delete_group`, `add_member`, `update_member`, `remove_member`, `post`, `cancel`, `retry`, `push_todo`, `open_todo` at line 1 column 14"},"route":null}
+{"body":"{\"kind\":\"nope\"}","parse":{"Err":"unknown variant `nope`, expected one of `ready`, `failed`, `set_draft`, `create_group`, `select_group`, `delete_group`, `add_member`, `update_member`, `remove_member`, `post`, `cancel`, `retry` at line 1 column 14"},"route":null}
 {"body":"{\"kind\":\"post\",\"group_id\":1,\"text\":","parse":{"Err":"EOF while parsing a value at line 1 column 35"},"route":null}
-{"body":"{\"kind\":\"add_height\",\"px\":1}","parse":{"Err":"unknown variant `add_height`, expected one of `ready`, `failed`, `set_draft`, `create_group`, `select_group`, `delete_group`, `add_member`, `update_member`, `remove_member`, `post`, `cancel`, `retry`, `push_todo`, `open_todo` at line 1 column 20"},"route":null}
+{"body":"{\"kind\":\"add_height\",\"px\":1}","parse":{"Err":"unknown variant `add_height`, expected one of `ready`, `failed`, `set_draft`, `create_group`, `select_group`, `delete_group`, `add_member`, `update_member`, `remove_member`, `post`, `cancel`, `retry` at line 1 column 20"},"route":null}
 {"non_utf8":true}

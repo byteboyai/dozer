@@ -53,7 +53,6 @@ export interface Message {
   status: StatusKey | null;
   reason: string | null;
   duration_ms: number | null;
-  todo_id: number | null;
 }
 
 export interface ViewPayload {
@@ -78,6 +77,4 @@ export type OutEvent =
   | { kind: 'remove_member'; member_id: number }
   | { kind: 'post'; group_id: number; text: string }
   | { kind: 'cancel'; group_id: number; scope: CancelScope }
-  | { kind: 'retry'; message_id: number }
-  | { kind: 'push_todo'; message_id: number; text: string }
-  | { kind: 'open_todo'; todo_id: number };
+  | { kind: 'retry'; message_id: number };

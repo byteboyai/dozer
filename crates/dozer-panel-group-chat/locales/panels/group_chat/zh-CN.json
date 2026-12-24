@@ -38,8 +38,6 @@
   "status.cancelled": "已取消",
   "message.stop": "停止",
   "message.retry": "重试",
-  "message.push_todo": "转为待办",
-  "message.pushed_todo": "已转待办 ↗",
   "dialog.add_member.title": "添加成员",
   "dialog.edit_member.title": "编辑 @{handle}",
   "dialog.agent": "Agent",
@@ -49,9 +47,6 @@
   "dialog.remove_member": "移出群聊",
   "dialog.save": "保存",
   "dialog.add": "添加",
-  "dialog.push_todo.title": "转为待办",
-  "dialog.push_todo.description": "会在 Todo 面板新建一条待办;由哪个 agent 来做,在 Todo 里指派。",
-  "dialog.push_todo.confirm": "创建待办",
   "handle.error.empty": "名称不能为空",
   "handle.error.too_long": "名称不能超过 {max} 个字符",
   "handle.error.bad_char": "名称不能包含 {char}",
@@ -75,6 +70,5 @@
   "error.remove_member_failed": "移除成员失败: {e}",
   "error.post_failed": "发送失败: {e}",
   "error.cancel_failed": "停止失败: {e}",
-  "error.retry_failed": "重试失败: {e}",
-  "error.push_todo_failed": "转为待办失败: {e}"
+  "error.retry_failed": "重试失败: {e}"
 }

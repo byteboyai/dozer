@@ -1546,7 +1546,7 @@ impl App {
 
     /// 群聊 webview 事件入口。`Ready`/`Failed` 在这里直接处理;其余事件交给
     /// 纯函数 `group_chat::route_event` 校验并映射成命令,再派发:`SelectGroup`
-    /// 同步改状态、`OpenTodo` 显示 Todo 面板,其余异步命令走 `spawn_command`。
+    /// 同步改状态,其余异步命令走 `spawn_command`。
     pub(crate) fn on_group_chat_webview_event(
         &mut self,
         event: crate::extensions::group_chat::GroupChatWebviewEvent,
@@ -1560,7 +1560,7 @@ impl App {
             self.group_chat_webview = push;
             return;
         };
-        let action = crate::extensions::group_chat::host::handle_webview_event(
+        crate::extensions::group_chat::host::handle_webview_event(
             &mut ws.group_chat,
             &mut push,
             project_id,
@@ -1568,9 +1568,6 @@ impl App {
             &io,
         );
         self.group_chat_webview = push;
-        if action == crate::extensions::group_chat::host::HostAction::ShowTodoPanel {
-            self.show_panel(PanelKind::Todo);
-        }
     }
 
     pub(crate) fn browser_bookmarks_loaded(

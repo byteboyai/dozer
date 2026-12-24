@@ -73,12 +73,6 @@ pub enum Message {
     },
     /// 重试成功后后端返回的 `Queued` 消息。
     MessageUpdated(i64, GroupMessageInfo),
-    TodoPushed {
-        project_id: i64,
-        group_id: i64,
-        message_id: i64,
-        todo_id: i64,
-    },
     /// 原生群列表:点一行选中该群(项目 id, 群 id)。项目 id 用于消息路由,
     /// 群 id 才是 `select` 的目标——两者不可混用。
     SelectRequested(i64, i64),
@@ -131,8 +125,7 @@ impl Message {
             | Message::CreateFailed(p, _, _) => *p,
             Message::SelectRequested(p, _)
             | Message::Polled { project_id: p, .. }
-            | Message::Posted { project_id: p, .. }
-            | Message::TodoPushed { project_id: p, .. } => *p,
+            | Message::Posted { project_id: p, .. } => *p,
         }
     }
 }
@@ -479,19 +472,6 @@ pub fn update(state: &mut WorkspaceState, msg: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Message::TodoPushed {
-            group_id,
-            message_id,
-            todo_id,
-            ..
-        } => {
-            if state.selected == Some(group_id)
-                && let Some(m) = state.messages.iter_mut().find(|m| m.id == message_id)
-            {
-                m.todo_id = Some(todo_id);
-            }
-            Vec::new()
-        }
         Message::SelectRequested(_, group_id) => state.select(group_id),
         Message::NewGroupTopicAction(_, action) => {
             state.new_group_topic.perform(action.clone());
@@ -626,8 +606,8 @@ pub fn spawn_fetch_messages(
     });
 }
 
-/// 执行一条经 `route_event` 校验过的命令。`SelectGroup`/`OpenTodo` 不走这里
-/// (前者是同步状态变更,见 [`select_group`];后者是切面板,由 host 处理)。
+/// 执行一条经 `route_event` 校验过的命令。`SelectGroup` 不走这里
+/// (它是同步状态变更,见 [`select_group`])。
 pub fn spawn_command(
     requests: &dozer_panel_host::RequestTrackers,
     project_id: i64,
@@ -722,24 +702,7 @@ pub fn spawn_command(
                 Ok(message) => io.emit(Message::MessageUpdated(project_id, message)),
                 Err(e) => io.emit(fail("error.retry_failed", "Failed to retry: {e}", e)),
             },
-            Command::PushTodo {
-                group_id,
-                message_id,
-                text,
-            } => match chat.push_group_message_to_todo(message_id, text).await {
-                Ok(todo) => io.emit(Message::TodoPushed {
-                    project_id,
-                    group_id,
-                    message_id,
-                    todo_id: todo.id,
-                }),
-                Err(e) => io.emit(fail(
-                    "error.push_todo_failed",
-                    "Failed to add to to-do: {e}",
-                    e,
-                )),
-            },
-            Command::SelectGroup { .. } | Command::OpenTodo { .. } => {}
+            Command::SelectGroup { .. } => {}
         }
     });
 }
@@ -777,7 +740,7 @@ pub fn run_effect(
 }
 
 /// 选中某群(`Command::SelectGroup`:同步状态变更),再执行它产生的 Effect(清空后从头拉消息)。
-/// 其余命令走异步 [`spawn_command`];`OpenTodo`(切面板)是跨面板动作,由 host 处理。
+/// 其余命令走异步 [`spawn_command`]。
 pub fn select_group(
     state: &mut WorkspaceState,
     project_id: i64,

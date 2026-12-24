@@ -491,28 +491,6 @@ pub(crate) fn group_message(id: i64, group_id: i64, rev: i64) -> GroupMessageInf
     }
 }
 
-/// 固定 `TodoInfo`。
-pub(crate) fn todo_info(id: i64) -> TodoInfo {
-    TodoInfo {
-        id,
-        project_id: 1,
-        text: "t".into(),
-        done: false,
-        paused: false,
-        rank: 0,
-        created_ms: 0,
-        completed_at_ms: None,
-        plan_date: None,
-        dispatch_session_id: None,
-        dispatch_at_ms: None,
-        category_id: None,
-        assigned_agent: None,
-        created_by: None,
-        updated_by: None,
-        work_state: None,
-    }
-}
-
 // ---- FakeGroupChat ----
 
 struct GroupChatState {
@@ -680,16 +658,6 @@ impl GroupChatService for FakeGroupChat {
         self.write(format!("retry_group_message({message_id})"), move || {
             group_message(message_id, 1, 1)
         })
-    }
-    fn push_group_message_to_todo(
-        &self,
-        message_id: i64,
-        text: String,
-    ) -> BoxFuture<'_, Result<TodoInfo, ServiceError>> {
-        self.write(
-            format!("push_group_message_to_todo({message_id},{text})"),
-            || todo_info(77),
-        )
     }
 }
 

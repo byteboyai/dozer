@@ -44,13 +44,11 @@ function RunningIndicator({ id }: { id: number }) {
 }
 
 export function MessageItem({
-  m, groupId, onPushTodo,
-}: { m: Message; groupId: number; onPushTodo: (m: Message) => void }) {
+  m, groupId,
+}: { m: Message; groupId: number }) {
   const isHuman = m.author.kind === 'human';
   const isSystem = m.author.kind === 'system';
-  const pending = m.status === 'queued' || m.status === 'running';
   const canRetry = m.status === 'failed' || m.status === 'cancelled';
-  const canPush = !pending && m.todo_id === null && m.text.trim() !== '';
   const colorClass = isHuman
     ? 'is-human'
     : isSystem
@@ -100,14 +98,6 @@ export function MessageItem({
         )}
         {canRetry && (
           <button class="gc-link" onClick={() => send({ kind: 'retry', message_id: m.id })}>{t('message.retry', 'Retry')}</button>
-        )}
-        {canPush && (
-          <button class="gc-link" onClick={() => onPushTodo(m)}>{t('message.push_todo', 'To to-do')}</button>
-        )}
-        {m.todo_id !== null && (
-          <button class="gc-link gc-badge" onClick={() => send({ kind: 'open_todo', todo_id: m.todo_id! })}>
-            {t('message.pushed_todo', 'Added to to-do ↗')}
-          </button>
         )}
       </div>
     </div>

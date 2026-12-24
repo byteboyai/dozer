@@ -100,7 +100,7 @@ async fn start_daemon() -> (
 }
 
 #[tokio::test]
-async fn gui_contract_create_post_poll_cancel_push_todo() {
+async fn gui_contract_create_post_poll_cancel() {
     let (sock, _guard, projects) = start_daemon().await;
     let dir = tempfile::tempdir().unwrap();
     let project = projects.open(dir.path().to_str().unwrap()).unwrap();
@@ -137,15 +137,11 @@ async fn gui_contract_create_post_poll_cancel_push_todo() {
         tokio::time::sleep(Duration::from_millis(30)).await;
     }
     assert!(all.iter().any(|m| m.id == human.id));
-    let done = all
-        .iter()
-        .find(|m| m.status == Some(GroupMessageStatus::Done))
-        .expect("agent 回复完成");
-    let todo = client
-        .push_group_message_to_todo(done.id, "跟进")
-        .await
-        .unwrap();
-    assert_eq!(todo.text, "跟进");
+    assert!(
+        all.iter()
+            .any(|m| m.status == Some(GroupMessageStatus::Done)),
+        "agent 回复完成"
+    );
     client
         .cancel_group(group.id, GroupCancelScope::Round)
         .await

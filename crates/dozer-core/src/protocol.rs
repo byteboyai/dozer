@@ -720,8 +720,8 @@ pub enum Request {
     RetryGroupMessage {
         message_id: i64,
     },
-    /// 把一条消息推送到 Todo(新建一条待办)。**不做任何指派**——任务分配
-    /// 由 Todo 负责。`text` 是用户在对话框里编辑后的内容。
+    /// 历史请求:旧版 GUI 的「转为待办」。功能已移除,新 dozerd 只为协议兼容
+    /// 保留该变体(旧 GUI 发来仍能反序列化)并回 `Reply::Error`,不再创建待办。
     PushGroupMessageToTodo {
         message_id: i64,
         text: String,

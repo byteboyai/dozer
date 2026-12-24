@@ -750,13 +750,6 @@ impl dozer_services::GroupChatService for NoopGroupChat {
     ) -> BoxFuture<'_, Result<dozer_model::GroupMessageInfo, ServiceError>> {
         never()
     }
-    fn push_group_message_to_todo(
-        &self,
-        _message_id: i64,
-        _text: String,
-    ) -> BoxFuture<'_, Result<dozer_model::TodoInfo, ServiceError>> {
-        never()
-    }
 }
 
 struct NoopConversation;

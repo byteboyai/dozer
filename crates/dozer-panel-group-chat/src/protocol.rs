@@ -22,7 +22,6 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_TOPIC_CHARS: usize = 200;
 pub const MAX_ROLE_CHARS: usize = 2_000;
 pub const MAX_POST_CHARS: usize = 20_000;
-pub const MAX_TODO_CHARS: usize = 10_000;
 const MAX_HANDLE_CHARS: usize = 32;
 
 /// 成员颜色槽位数(前端映射到 4 个 CSS 变量)。
@@ -117,7 +116,6 @@ pub struct MessageVm {
     /// 失败原因(`status == Failed` 时)。
     pub reason: Option<String>,
     pub duration_ms: Option<u64>,
-    pub todo_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -254,7 +252,6 @@ pub fn current_view_payload_with_composer_height(
                     _ => None,
                 },
                 duration_ms: m.duration_ms,
-                todo_id: m.todo_id,
             }
         })
         .collect();
@@ -349,13 +346,6 @@ pub enum GroupChatWebviewEvent {
     Retry {
         message_id: i64,
     },
-    PushTodo {
-        message_id: i64,
-        text: String,
-    },
-    OpenTodo {
-        todo_id: i64,
-    },
 }
 
 pub fn parse_group_chat_event(body: &str) -> Result<GroupChatWebviewEvent, String> {
@@ -398,14 +388,6 @@ pub enum Command {
     },
     Retry {
         message_id: i64,
-    },
-    PushTodo {
-        group_id: i64,
-        message_id: i64,
-        text: String,
-    },
-    OpenTodo {
-        todo_id: i64,
     },
 }
 
@@ -495,25 +477,6 @@ pub fn route_event(state: &WorkspaceState, event: GroupChatWebviewEvent) -> Opti
             )
             .then_some(Command::Retry { message_id })
         }
-        Ev::PushTodo { message_id, text } => {
-            let m = state.messages().iter().find(|m| m.id == message_id)?;
-            // 一条消息只转一次;进行中/排队中的 agent 消息还没有正文。
-            if m.todo_id.is_some()
-                || matches!(
-                    m.status,
-                    Some(GroupMessageStatus::Queued) | Some(GroupMessageStatus::Running)
-                )
-            {
-                return None;
-            }
-            Some(Command::PushTodo {
-                // 消息列表只含当前选中群的消息,所以所属群就是当前选中群。
-                group_id: state.selected()?,
-                message_id,
-                text: clean(&text, MAX_TODO_CHARS)?,
-            })
-        }
-        Ev::OpenTodo { todo_id } => (todo_id > 0).then_some(Command::OpenTodo { todo_id }),
     }
 }
 
@@ -1076,93 +1039,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn push_todo_requires_message_in_view_without_existing_todo_and_valid_text() {
-        let mut linked = msg(
-            2,
-            2,
-            GroupAuthor::Member { member_id: 10 },
-            Some(GroupMessageStatus::Done),
-        );
-        linked.todo_id = Some(5);
-        let s = state_with_messages(vec![
-            msg(1, 1, GroupAuthor::Human, None),
-            linked,
-            msg(
-                3,
-                3,
-                GroupAuthor::Member { member_id: 10 },
-                Some(GroupMessageStatus::Running),
-            ),
-        ]);
-        assert_eq!(
-            route_event(
-                &s,
-                ev(json!({"kind":"push_todo","message_id":1,"text":" 加验证码 "}))
-            ),
-            Some(Command::PushTodo {
-                group_id: 1,
-                message_id: 1,
-                text: "加验证码".into()
-            })
-        );
-        assert_eq!(
-            route_event(
-                &s,
-                ev(json!({"kind":"push_todo","message_id":2,"text":"x"}))
-            ),
-            None,
-            "已转过"
-        );
-        assert_eq!(
-            route_event(
-                &s,
-                ev(json!({"kind":"push_todo","message_id":3,"text":"x"}))
-            ),
-            None,
-            "进行中的消息没有正文可转"
-        );
-        assert_eq!(
-            route_event(
-                &s,
-                ev(json!({"kind":"push_todo","message_id":1,"text":" "}))
-            ),
-            None
-        );
-        assert_eq!(
-            route_event(
-                &s,
-                ev(json!({"kind":"push_todo","message_id":99,"text":"x"}))
-            ),
-            None
-        );
-        let long = "字".repeat(MAX_TODO_CHARS + 1);
-        assert_eq!(
-            route_event(
-                &s,
-                ev(json!({"kind":"push_todo","message_id":1,"text":long}))
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn open_todo_needs_positive_id() {
-        let s = WorkspaceState::default();
-        assert_eq!(
-            route_event(&s, ev(json!({"kind":"open_todo","todo_id":5}))),
-            Some(Command::OpenTodo { todo_id: 5 })
-        );
-        assert_eq!(
-            route_event(&s, ev(json!({"kind":"open_todo","todo_id":0}))),
-            None
-        );
-        assert_eq!(
-            route_event(&s, ev(json!({"kind":"open_todo","todo_id":-3}))),
-            None
-        );
-    }
-
     // ---- 声明式推送状态 ----
 
     fn stamp() -> LocaleStamp {
@@ -1440,9 +1316,6 @@ mod s8a_golden_tests {
             r#"{"kind":"cancel","group_id":1,"scope":"all"}"#,
             r#"{"kind":"retry","message_id":7}"#,
             r#"{"kind":"retry","message_id":1}"#,
-            r#"{"kind":"push_todo","message_id":1,"text":"买菜"}"#,
-            r#"{"kind":"open_todo","todo_id":9}"#,
-            r#"{"kind":"open_todo","todo_id":0}"#,
             r#"{"kind":"nope"}"#,
             r#"{"kind":"post","group_id":1,"text":"#,
             r#"{"kind":"add_height","px":1}"#,

@@ -1,14 +1,13 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import type { AgentKey, Group, Member, Message } from '../types.ts';
+import type { AgentKey, Group, Member } from '../types.ts';
 import { send } from '../ipc.ts';
 import { handleKey, suggestHandle, validateHandle } from '../handle.ts';
 import { t } from '../i18n.ts';
 
 export type DialogState =
   | null
-  | { kind: 'member'; groupId: number; editing: Member | null }
-  | { kind: 'push_todo'; message: Message };
+  | { kind: 'member'; groupId: number; editing: Member | null };
 
 function Shell({
   title, onClose, children,
@@ -99,30 +98,11 @@ function MemberForm({
   );
 }
 
-function PushTodo({ message, onClose }: { message: Message; onClose: () => void }) {
-  const [text, setText] = useState(message.text.trim());
-  const ok = text.trim() !== '';
-  return (
-    <Shell title={t('dialog.push_todo.title', 'To to-do')} onClose={onClose}>
-      <p class="gc-dim">{t('dialog.push_todo.description', 'This creates a to-do in the Todo panel; assign who does it in Todo.')}</p>
-      <textarea class="gc-text" rows={6} value={text} onInput={(e) => setText(e.currentTarget.value)} />
-      <div class="gc-modal-actions">
-        <button onClick={onClose}>{t('cancel.button', 'Cancel')}</button>
-        <button class="gc-primary" disabled={!ok}
-          onClick={() => { send({ kind: 'push_todo', message_id: message.id, text: text.trim() }); onClose(); }}>
-          {t('dialog.push_todo.confirm', 'Create to-do')}
-        </button>
-      </div>
-    </Shell>
-  );
-}
-
 export function Dialogs({
   state, group, onClose,
 }: { state: DialogState; group: Group | null; onClose: () => void }) {
   if (!state) return null;
   switch (state.kind) {
     case 'member': return <MemberForm group={group} groupId={state.groupId} editing={state.editing} onClose={onClose} />;
-    case 'push_todo': return <PushTodo message={state.message} onClose={onClose} />;
   }
 }
