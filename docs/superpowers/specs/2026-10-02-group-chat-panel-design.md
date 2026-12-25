@@ -18,7 +18,7 @@
 | `@` 语义 | `@` 只表示"请发言"；建任务走 `add_todo` 工具（不用 `@` 兼任） |
 | 第一版 agent | 仅 Claude Code、Codex（其余 agent 多为"干活型"，不入群） |
 | 只读浏览项目 | 允许；写入与命令执行必须被执行层禁止 |
-| 联网与建任务 | 允许 `WebSearch`/`WebFetch`（按各家实测支持情况）与经 `dozer-mcp serve --profile group-chat` 调用 `add_todo`/`list_todos`；任务归群聊所在项目，用户明确让记的进待办、agent 自提的进建议 |
+| 联网与建任务 | 允许 `WebSearch`/`WebFetch`（按各家实测支持情况）与经 `dozer-mcp serve --profile group-chat` 调用 `add_todo`/`list_todos`/`read_group_messages`（`read_group_messages` 只读当前群，可见范围由 dozerd 经启动参数给定）；任务归群聊所在项目，用户明确让记的进待办、agent 自提的进建议 |
 | 面板 | 新 `PanelKind::GroupChat`，图标 lucide `square-sparkles`，默认右栏、排在 `Agent` 之后；群聊 UI 用 webview |
 | 驱动方案 | 方案 1：每次发言一次**无状态**无头调用，群聊记录是唯一真相源 |
 
@@ -82,11 +82,11 @@ human 发消息（含 `@claude @codex`）→ dozerd 落库该消息并为每个�
 
 复用 `headless_agent.rs` 的进程层（`resolve_binary_path`、超时、`env_remove(DOZER_SESSION_ID)` 防止 hook 误记会话）。与总结任务的区别：不用分隔符 JSON 协议，直接取最终文本作为回复；工作目录设为项目目录（允许只读浏览）。
 
-- **Claude**：`claude -p --no-session-persistence`，提示词走 stdin，`--allowedTools "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos"`、`--disallowedTools "Bash,Edit,Write,NotebookEdit"`、`--mcp-config <JSON> --strict-mcp-config`；不持久化群聊无头 session，避免污染 Conversations / Usage。
-- **Codex**：`codex --search exec --ephemeral --sandbox read-only --skip-git-repo-check --ignore-user-config -c 'mcp_servers={dozer={command=…,args=["serve","--profile","group-chat"],default_tools_approval_mode="approve"}}' --output-last-message <file>`（最终文本取文件，回退 stdout），提示词走位置参数；同样禁止持久化 session。`--ignore-user-config` 不加载用户其它 MCP/hooks/插件，用户配置里的模型与当前服务商设置另用 `-c` 带回（令牌与请求头走环境变量，不进命令行参数）；Codex 原生只提供 web search。
+- **Claude**：`claude -p --no-session-persistence`，提示词走 stdin，`--allowedTools "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos,mcp__dozer__read_group_messages"`、`--disallowedTools "Bash,Edit,Write,NotebookEdit"`、`--mcp-config <JSON> --strict-mcp-config`；不持久化群聊无头 session，避免污染 Conversations / Usage。
+- **Codex**：`codex --search exec --ephemeral --sandbox read-only --skip-git-repo-check --ignore-user-config -c 'mcp_servers={dozer={command=…,args=["serve","--profile","group-chat","--group","<群 id>","--before-seq","<可见范围上界>"],default_tools_approval_mode="approve"}}' --output-last-message <file>`（最终文本取文件，回退 stdout），提示词走位置参数；同样禁止持久化 session。`--ignore-user-config` 不加载用户其它 MCP/hooks/插件，用户配置里的模型与当前服务商设置另用 `-c` 带回（令牌与请求头走环境变量，不进命令行参数）；Codex 原生只提供 web search。
 - **Codebuddy / Qodercn**：`--no-session-persistence`、`--mcp-config <JSON> --strict-mcp-config`、`--allowedTools/--allowed-tools` 放行读/搜/联网与 MCP 工具、`--disallowedTools/--disallowed-tools` 拒绝 Bash/Edit/Write/NotebookEdit（Codebuddy 的 MCP 调用需放行 `DeferExecuteTool`；Qodercn 加 `--allowed-mcp-server-names dozer`）。
 
-**只读文件/命令约束必须靠执行层**（Codex sandbox、各家工具白名单/黑名单），不能只靠提示词：群历史含其他 agent 的输出，不应被当作可信指令。MCP 只允许经 `serve --profile group-chat`（只暴露 `add_todo`/`list_todos`，不要求会话环境变量，按进程工作目录归属项目）；**严禁**加 `--dangerously-skip-permissions`/`-y`；Claude 与 Codebuddy 显式带 `--permission-mode default`（Codebuddy 子代理同），盖掉用户配置里的默认权限模式，Codebuddy 另禁 `LibraryUpload`/`SendMessage`。已知风险：联网后文件或网页里夹带的指令可能诱导 agent 把项目内容发到外部。
+**只读文件/命令约束必须靠执行层**（Codex sandbox、各家工具白名单/黑名单），不能只靠提示词：群历史含其他 agent 的输出，不应被当作可信指令。MCP 只允许经 `serve --profile group-chat`（暴露 `add_todo`/`list_todos`/`read_group_messages`：前两个建/查待办，`read_group_messages` 只读当前群——群 id 与可见范围由 dozerd 经启动参数 `--group <id> --before-seq <seq>` 给定，工具参数里没有群 id；不要求会话环境变量，按进程工作目录归属项目）；**严禁**加 `--dangerously-skip-permissions`/`-y`；Claude 与 Codebuddy 显式带 `--permission-mode default`（Codebuddy 子代理同），盖掉用户配置里的默认权限模式，Codebuddy 另禁 `LibraryUpload`/`SendMessage`。已知风险：联网后文件或网页里夹带的指令可能诱导 agent 把项目内容发到外部。
 
 ### 前置核实项（实现计划第 0 步，冒烟验证，**已由 Task 0 实测**）
 
