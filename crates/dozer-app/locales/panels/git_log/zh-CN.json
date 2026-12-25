@@ -32,9 +32,6 @@
   "error.file_task_failed": "文件加载任务失败: {e}",
   "detail.empty": "选择一个提交查看改动",
   "detail.loading": "正在加载提交 {short}…",
-  "detail.no_author": "未知作者",
-  "detail.copy": "复制",
-  "detail.copied": "已复制",
   "detail.parents_none": "无父提交",
   "detail.parents_one": "1 个父提交：",
   "detail.parents_many": "{count} 个父提交：",
@@ -49,12 +46,6 @@
   "detail.file_list_heading": "改动的文件",
   "detail.no_files": "无文件改动",
   "detail.select_file": "选中文件 {path}",
-  "time.just_now": "刚刚",
-  "time.minutes_ago": "{count} 分钟前",
-  "time.hours_ago": "{count} 小时前",
-  "time.days_ago": "{count} 天前",
-  "time.months_ago": "{count} 个月前",
-  "time.years_ago": "{count} 年前",
   "file.status.added": "新增",
   "file.status.modified": "修改",
   "file.status.deleted": "删除",
@@ -80,5 +71,8 @@
   "fileview.not_file": "该路径在本次提交中不是普通文件",
   "fileview.missing": "本次提交中不存在该文件",
   "fileview.truncated": "仅显示前 {shown} 行，共 {total} 行",
-  "fileview.empty": "空文件"
+  "fileview.empty": "空文件",
+  "send.to_agent": "发送给 agent",
+  "send.reference": "以 git 提交 {id} 为上下文(通过 dozer mcp 的 git_log_files 获取)。",
+  "send.no_terminal": "没有可见的 agent 终端,无法发送提交"
 }

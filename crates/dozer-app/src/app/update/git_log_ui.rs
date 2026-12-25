@@ -8,6 +8,16 @@ use super::*;
 impl App {
     pub(super) fn update_git_log_ui(&mut self, msg: git_log::Message) {
         match msg {
+            git_log::Message::ToggleListCollapse => {
+                self.update(Message::TogglePanelListCollapse(PanelKind::GitLog));
+            }
+            git_log::Message::ListCollapseHover(hovered) => {
+                self.update(Message::Hover(
+                    HoverId::list_collapse(PanelKind::GitLog),
+                    hovered,
+                ));
+            }
+            git_log::Message::SendToAgent(commit) => self.git_commit_send_to_agent(commit),
             git_log::Message::ColumnDragStart => {
                 // Git Log 三栏布局里左右分割线开始拖拽——扩展发不了 app 级
                 // 拖拽消息,由内核代发。

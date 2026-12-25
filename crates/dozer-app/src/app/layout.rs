@@ -96,6 +96,8 @@ pub struct PanelDims {
     pub agent_list_collapsed: bool,
     /// Conversations 面板列表列是否被收起,语义同 `project_list_collapsed`。
     pub conversations_list_collapsed: bool,
+    /// Git Log 面板提交列表列是否被收起,语义同 `project_list_collapsed`。
+    pub git_log_list_collapsed: bool,
     /// 群聊面板列表列(右侧群列表)是否被收起,语义同 `project_list_collapsed`。
     pub group_chat_list_collapsed: bool,
     /// 用量面板 agent 筛选栏是否被收起,语义同 `project_list_collapsed`。
@@ -159,6 +161,7 @@ pub(crate) fn default_panel_dims() -> PanelDims {
         agent_list_collapsed: false,
         conversations_list_collapsed: false,
         group_chat_list_collapsed: false,
+        git_log_list_collapsed: false,
         usage_list_collapsed: false,
         project_split: byteui::theme::geometry::default_split_ratio(),
         ssh_split: byteui::theme::geometry::default_split_ratio(),
@@ -227,7 +230,8 @@ impl PanelDims {
             PanelKind::Conversations => Some(self.conversations_list_collapsed),
             PanelKind::GroupChat => Some(self.group_chat_list_collapsed),
             PanelKind::Usage => Some(self.usage_list_collapsed),
-            PanelKind::GitLog | PanelKind::Web | PanelKind::CodeHealth | PanelKind::App(_) => None,
+            PanelKind::GitLog => Some(self.git_log_list_collapsed),
+            PanelKind::Web | PanelKind::CodeHealth | PanelKind::App(_) => None,
         }
     }
 
@@ -242,7 +246,8 @@ impl PanelDims {
             PanelKind::Conversations => Some(&mut self.conversations_list_collapsed),
             PanelKind::GroupChat => Some(&mut self.group_chat_list_collapsed),
             PanelKind::Usage => Some(&mut self.usage_list_collapsed),
-            PanelKind::GitLog | PanelKind::Web | PanelKind::CodeHealth | PanelKind::App(_) => None,
+            PanelKind::GitLog => Some(&mut self.git_log_list_collapsed),
+            PanelKind::Web | PanelKind::CodeHealth | PanelKind::App(_) => None,
         }
     }
 
@@ -372,6 +377,7 @@ pub fn sanitize_panel_dims(d: PanelDims) -> PanelDims {
         agent_list_collapsed: d.agent_list_collapsed,
         conversations_list_collapsed: d.conversations_list_collapsed,
         group_chat_list_collapsed: d.group_chat_list_collapsed,
+        git_log_list_collapsed: d.git_log_list_collapsed,
         usage_list_collapsed: d.usage_list_collapsed,
         project_split: clamp_split(d.project_split),
         ssh_split: clamp_split(d.ssh_split),
@@ -1088,7 +1094,8 @@ mod drag_characterization_tests {
             PanelKind::Conversations => dims.conversations_list_collapsed = true,
             PanelKind::GroupChat => dims.group_chat_list_collapsed = true,
             PanelKind::Usage => dims.usage_list_collapsed = true,
-            PanelKind::GitLog | PanelKind::Web | PanelKind::CodeHealth | PanelKind::App(_) => {
+            PanelKind::GitLog => dims.git_log_list_collapsed = true,
+            PanelKind::Web | PanelKind::CodeHealth | PanelKind::App(_) => {
                 return false;
             }
         }
@@ -1293,11 +1300,21 @@ GitLogSplit/GitLog|mirrored=false|start_collapsed=false|x=300|git_log_split=0.40
 GitLogSplit/GitLog|mirrored=false|start_collapsed=false|x=700|git_log_split=0.8
 GitLogSplit/GitLog|mirrored=false|start_collapsed=false|x=1000|git_log_split=0.8
 GitLogSplit/GitLog|mirrored=false|start_collapsed=false|x=1500|git_log_split=0.8
+GitLogSplit/GitLog|mirrored=false|start_collapsed=true|x=0|git_log_list_collapsed=false;git_log_split=0.2
+GitLogSplit/GitLog|mirrored=false|start_collapsed=true|x=300|git_log_list_collapsed=false;git_log_split=0.4050633
+GitLogSplit/GitLog|mirrored=false|start_collapsed=true|x=700|git_log_list_collapsed=false;git_log_split=0.8
+GitLogSplit/GitLog|mirrored=false|start_collapsed=true|x=1000|git_log_list_collapsed=false;git_log_split=0.8
+GitLogSplit/GitLog|mirrored=false|start_collapsed=true|x=1500|git_log_list_collapsed=false;git_log_split=0.8
 GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=0|git_log_split=0.8
 GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=300|git_log_split=0.8
 GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=700|git_log_split=0.8
 GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=1000|git_log_split=0.6401869
 GitLogSplit/GitLog|mirrored=true|start_collapsed=false|x=1500|git_log_split=0.19999999
+GitLogSplit/GitLog|mirrored=true|start_collapsed=true|x=0|git_log_list_collapsed=false;git_log_split=0.8
+GitLogSplit/GitLog|mirrored=true|start_collapsed=true|x=300|git_log_list_collapsed=false;git_log_split=0.8
+GitLogSplit/GitLog|mirrored=true|start_collapsed=true|x=700|git_log_list_collapsed=false;git_log_split=0.8
+GitLogSplit/GitLog|mirrored=true|start_collapsed=true|x=1000|git_log_list_collapsed=false;git_log_split=0.6401869
+GitLogSplit/GitLog|mirrored=true|start_collapsed=true|x=1500|git_log_list_collapsed=false;git_log_split=0.19999999
 BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=0|browser_bookmarks_width=379.2
 BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=300|browser_bookmarks_width=376.0
 BrowserBookmarksSplit/Web|mirrored=false|start_collapsed=false|x=700|browser_bookmarks_width=160.0
@@ -1477,6 +1494,10 @@ mod panel_dims_accessor_tests {
         );
         assert_eq!(
             back.collapsed(PanelKind::GitLog),
+            dims.collapsed(PanelKind::GitLog)
+        );
+        assert_eq!(
+            back.collapsed(PanelKind::CodeHealth),
             None,
             "不可收起面板的收起位不能被容器置位"
         );
@@ -1508,13 +1529,13 @@ mod panel_dims_accessor_tests {
     }
 
     #[test]
-    fn exactly_nine_panels_can_collapse_and_three_cannot() {
+    fn exactly_ten_panels_can_collapse_and_two_cannot() {
         let can: Vec<_> = ALL
             .into_iter()
             .filter(|k| PanelDims::default().collapsed(*k).is_some())
             .collect();
-        assert_eq!(can.len(), 9);
-        for kind in [PanelKind::GitLog, PanelKind::Web, PanelKind::CodeHealth] {
+        assert_eq!(can.len(), 10);
+        for kind in [PanelKind::Web, PanelKind::CodeHealth] {
             assert_eq!(PanelDims::default().collapsed(kind), None, "{kind:?}");
             assert!(
                 PanelDims::default().collapsed_mut(kind).is_none(),

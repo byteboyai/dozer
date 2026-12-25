@@ -15,11 +15,9 @@ interface FileRequest {
 export function App({
   payload,
   revision = 0,
-  nowSeconds,
 }: {
   payload: Payload;
   revision?: number;
-  nowSeconds?: number;
 }) {
   const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -46,7 +44,6 @@ export function App({
     send({ kind: 'open_file', commit: detail.id, path });
   };
 
-  const now = nowSeconds ?? Math.floor(Date.now() / 1000);
   let content;
   if (fileRequest) {
     content = (
@@ -97,7 +94,6 @@ export function App({
         mode={payload.mode}
         selectedFile={payload.selected_file}
         revision={revision}
-        nowSeconds={now}
         onOpenFile={openFile}
       />
     );

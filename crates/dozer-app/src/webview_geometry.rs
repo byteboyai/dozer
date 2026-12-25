@@ -390,6 +390,16 @@ pub fn left_list_pane_bounds_for(
     (x, y, w, h)
 }
 
+/// 提交详情原生头部的高度:面板标题行 + 间距 + 提交信息行。与
+/// `extensions::git_log::view` 右栏的排布一一对应。
+pub(crate) fn git_commit_header_height() -> f32 {
+    byteui::theme::geometry::tab_button_size()
+        + 4.0
+        + 1.0
+        + crate::extensions::git_log::HEADER_GAP
+        + crate::extensions::git_log::COMMIT_ROW_HEIGHT
+}
+
 /// Git 提交详情网页在窗口坐标系里的矩形(上/左/宽/高,逻辑像素),供
 /// main.rs 摆放固定单槽的 `dozer://git-commit-content/` webview 用。
 ///
@@ -418,13 +428,19 @@ pub fn git_commit_content_pane_bounds_for(
     let p = theme::region::project_pane();
     let mirrored =
         state.layout.rail_layout.side_of(PanelKind::GitLog) != PanelKind::GitLog.default_side();
+    let header = git_commit_header_height();
     let compute = |inx: f32, iny: f32, inw: f32, inh: f32| -> (f32, f32, f32, f32) {
-        let pair_w = pair_content_width(inw);
-        let cols = pair_columns(pair_w, state.dims.git_log_split, mirrored);
-        let x = inx + cols.content_x + p.padding.left;
-        let w = (cols.content_w - p.padding.left - p.padding.right).max(0.0);
-        let y = iny + p.padding.top;
-        let h = (inh - p.padding.top - p.padding.bottom).max(0.0);
+        // 列表收起后没有分隔线,详情独占整条宽度。
+        let (content_x, content_w) = if state.dims.git_log_list_collapsed {
+            (0.0, inw)
+        } else {
+            let cols = pair_columns(pair_content_width(inw), state.dims.git_log_split, mirrored);
+            (cols.content_x, cols.content_w)
+        };
+        let x = inx + content_x + p.padding.left;
+        let w = (content_w - p.padding.left - p.padding.right).max(0.0);
+        let y = iny + p.padding.top + header;
+        let h = (inh - p.padding.top - p.padding.bottom - header).max(0.0);
         (x, y, w, h)
     };
     if let Some(maximized) = state.maximized {
@@ -1714,6 +1730,35 @@ mod tests {
             left_view: PanelKind::GitLog,
             ..test_state()
         }
+    }
+
+    /// 右栏顶部是原生头部(标题行 + 提交信息行),网页从它下面开始。
+    #[test]
+    fn git_commit_content_starts_below_the_native_header() {
+        let mut state = test_state();
+        state.left_view = PanelKind::GitLog;
+        let p = theme::region::project_pane();
+        let (_, y, _, _) = git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
+        let zone_top = byteui::theme::geometry::top_bar_height()
+            + theme::region::left_zone().margin.top
+            + theme::region::left_zone().padding.left;
+        assert_eq!(y, zone_top + p.padding.top + git_commit_header_height());
+    }
+
+    #[test]
+    fn git_commit_content_takes_the_whole_pair_when_the_list_is_collapsed() {
+        let mut state = test_state();
+        state.left_view = PanelKind::GitLog;
+        let (_, _, open_w, _) =
+            git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
+        state.dims.git_log_list_collapsed = true;
+        let (x, _, w, _) = git_commit_content_pane_bounds_for(Side::Left, 1440.0, 900.0, &state);
+        assert!(w > open_w);
+        let p = theme::region::project_pane().padding;
+        let zone_left = byteui::theme::geometry::icon_rail_width()
+            + theme::region::left_zone().margin.left
+            + theme::region::left_zone().padding.left;
+        assert_eq!(x, zone_left + p.left);
     }
 
     #[test]

@@ -63,9 +63,7 @@ const payload = (over: Partial<Payload> = {}): Payload => ({
 test.beforeEach(() => setLocale('zh-CN'));
 
 test('renders the GitLab-like commit detail layout', () => {
-  const html = render(<App payload={payload()} nowSeconds={NOW} />);
-  assert.match(html, /Alice Smith/);
-  assert.match(html, /3 小时前/);
+  const html = render(<App payload={payload()} />);
   assert.match(html, /Fix the login flow/);
   assert.match(html, /Details line one/);
   assert.match(html, /查看文件 @0123456/);
@@ -88,7 +86,7 @@ test('split mode pairs removed and added rows', () => {
       mode="split"
       selectedFile={null}
       revision={1}
-      nowSeconds={NOW}
+     
       onOpenFile={() => {}}
     />,
   );
@@ -104,7 +102,7 @@ test('inline mode shows old/new line number columns', () => {
       mode="inline"
       selectedFile="src/main.rs"
       revision={1}
-      nowSeconds={NOW}
+     
       onOpenFile={() => {}}
     />,
   );
@@ -139,7 +137,7 @@ test('renames show old path -> new path and deferred files have expand', () => {
       },
     ],
   });
-  const html = render(<App payload={payload({ view: { kind: 'ready', detail: d } })} nowSeconds={NOW} />);
+  const html = render(<App payload={payload({ view: { kind: 'ready', detail: d } })} />);
   assert.match(html, /old\.txt/);
   assert.match(html, /new\.txt/);
   assert.match(html, /内容无变化/);
@@ -175,7 +173,7 @@ test('untracked malicious content is rendered as escaped text', () => {
     ],
   });
   const html = render(
-    <App payload={payload({ view: { kind: 'ready', detail: d } })} nowSeconds={NOW} />,
+    <App payload={payload({ view: { kind: 'ready', detail: d } })} />,
   );
   assert.ok(html.includes('&lt;script'), html);
   assert.ok(html.includes('&lt;img'), html);
@@ -258,7 +256,7 @@ test('long lines wrap line text in scrollable inner spans with a per-file scroll
         mode={mode}
         selectedFile={null}
         revision={1}
-        nowSeconds={NOW}
+       
         onOpenFile={() => {}}
       />,
     );
@@ -304,7 +302,7 @@ test('file history view renders a single split diff with the shared diff styles'
           },
         },
       })}
-      nowSeconds={NOW}
+     
     />,
   );
   assert.match(html, /class="file-card file-diff-card"/);
@@ -330,4 +328,23 @@ test('empty/loading/error placeholder states', () => {
     render(<App payload={payload({ view: { kind: 'error', message: 'boom' } })} />),
     /boom/,
   );
+});
+
+test('the header the app draws natively is not repeated in the page', () => {
+  setLocale('zh-CN');
+  const html = render(
+    <CommitDetailView
+      detail={detail()}
+      mode="split"
+      selectedFile={null}
+      revision={1}
+      onOpenFile={() => {}}
+    />,
+  );
+  for (const gone of ['author-row', 'avatar', 'commit-meta-row', 'Alice Smith']) {
+    assert.ok(!html.includes(gone), gone);
+  }
+  assert.match(html, /class="commit-title"/);
+  // 父提交链接跟分支标签同一行。
+  assert.match(html, /class="refs-row"[\s\S]*ref-chip branch[\s\S]*class="parents"/);
 });

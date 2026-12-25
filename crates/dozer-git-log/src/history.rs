@@ -4,7 +4,7 @@
 //! 仓库子目录(`Repo::discover` 向上查找),对外路径一律相对仓库根。
 
 use crate::{FilesParams, ListParams};
-use bytegit::{ChangeKind, CommitId, GitError, GitErrorKind, LogOptions, Repo};
+use bytegit::{ChangeKind, CommitId, CommitSummary, GitError, GitErrorKind, LogOptions, Repo};
 use serde::Serialize;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -68,6 +68,8 @@ pub struct CommitEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FileList {
     pub commit: String,
+    /// 这个提交本身(说明、作者、时间、父提交),agent 只拿到 id 时靠它知道改的是什么。
+    pub info: CommitEntry,
     pub files: Vec<ChangedFile>,
     pub truncated: bool,
 }
@@ -101,34 +103,32 @@ pub fn list(cwd: &Path, params: &ListParams) -> Result<Listing, HistoryError> {
         Err(error) => return Err(backend(error)),
     };
     let has_more = commits.len() > max;
-    let commits = commits
-        .into_iter()
-        .take(max)
-        .map(|commit| {
-            let first_line = commit.message.lines().next().unwrap_or("").trim_end();
-            let (summary, summary_truncated) = truncate_chars(first_line, SUMMARY_MAX_CHARS);
-            let (body, body_truncated) = truncate_body(&commit.message);
-            CommitEntry {
-                id: commit.id.to_hex(),
-                short_id: commit.id.short(SHORT_ID_LEN),
-                parents: commit
-                    .parents
-                    .iter()
-                    .map(|parent| parent.to_hex())
-                    .collect(),
-                author: commit.author.name,
-                time_unix: unix_seconds(commit.time),
-                summary,
-                summary_truncated,
-                body,
-                body_truncated,
-            }
-        })
-        .collect();
+    let commits = commits.into_iter().take(max).map(commit_entry).collect();
     Ok(Listing { commits, has_more })
 }
 
-/// 一个提交改动了哪些文件。
+fn commit_entry(commit: CommitSummary) -> CommitEntry {
+    let first_line = commit.message.lines().next().unwrap_or("").trim_end();
+    let (summary, summary_truncated) = truncate_chars(first_line, SUMMARY_MAX_CHARS);
+    let (body, body_truncated) = truncate_body(&commit.message);
+    CommitEntry {
+        id: commit.id.to_hex(),
+        short_id: commit.id.short(SHORT_ID_LEN),
+        parents: commit
+            .parents
+            .iter()
+            .map(|parent| parent.to_hex())
+            .collect(),
+        author: commit.author.name,
+        time_unix: unix_seconds(commit.time),
+        summary,
+        summary_truncated,
+        body,
+        body_truncated,
+    }
+}
+
+/// 一个提交改动了哪些文件,以及这个提交的说明。
 pub fn files(cwd: &Path, params: &FilesParams) -> Result<FileList, HistoryError> {
     let commit = parse_commit(&params.commit)?;
     let repo = open(cwd)?;
@@ -142,6 +142,7 @@ pub fn files(cwd: &Path, params: &FilesParams) -> Result<FileList, HistoryError>
         }
         Err(error) => return Err(backend(error)),
     };
+    let info = commit_entry(repo.commit_summary(commit).map_err(backend)?);
     let truncated = changes.len() > MAX_FILES;
     let files = changes
         .into_iter()
@@ -153,6 +154,7 @@ pub fn files(cwd: &Path, params: &FilesParams) -> Result<FileList, HistoryError>
         .collect();
     Ok(FileList {
         commit: params.commit.clone(),
+        info,
         files,
         truncated,
     })
@@ -268,6 +270,23 @@ mod tests {
             Err(HistoryError::InvalidParams(message)) => message,
             other => panic!("expected InvalidParams, got {other:?}"),
         }
+    }
+
+    /// agent 拿到一个提交 id 就要能看到它是什么,不只是改了哪些文件。
+    #[test]
+    fn files_carries_the_commit_it_describes() {
+        let repo = TempRepo::new();
+        repo.commit_file("a.txt", "1", "first");
+        let second = repo.commit_file("a.txt", "2", "second\n\nwhy it changed");
+        repo.commit_file("a.txt", "3", "third");
+
+        let info = files(repo.path(), &files_params(&second)).unwrap().info;
+        assert_eq!(
+            (info.summary.as_str(), info.body.as_str()),
+            ("second", "why it changed")
+        );
+        assert_eq!(info.id, second.to_hex());
+        assert_eq!(info.author.as_deref(), Some("Test"));
     }
 
     #[test]

@@ -13,7 +13,6 @@ import zhCN from '../../../locales/panels/git_log/zh-CN.json' with {
   type: 'json',
 };
 import type { ChangeKind } from './types.ts';
-import { relativeTimeParts } from './time.ts';
 
 const OWNER = 'dozer.git_log';
 const DEFAULT_LOCALE = 'en';
@@ -64,24 +63,5 @@ export function statusLabel(status: ChangeKind): string {
       return t('file.status.copied', 'Copied');
     case 'type_change':
       return t('file.status.type_change', 'Type changed');
-  }
-}
-
-export function relativeTimeText(unixSeconds: number, nowSeconds: number): string {
-  const part = relativeTimeParts(unixSeconds, nowSeconds);
-  const count = String(part.count);
-  switch (part.unit) {
-    case 'just_now':
-      return t('time.just_now', 'just now');
-    case 'minutes':
-      return t('time.minutes_ago', '{count} minutes ago', { count });
-    case 'hours':
-      return t('time.hours_ago', '{count} hours ago', { count });
-    case 'days':
-      return t('time.days_ago', '{count} days ago', { count });
-    case 'months':
-      return t('time.months_ago', '{count} months ago', { count });
-    case 'years':
-      return t('time.years_ago', '{count} years ago', { count });
   }
 }

@@ -1487,6 +1487,24 @@ impl App {
         self.term_paste(terminal::TermTarget::Shared, text);
     }
 
+    /// 把提交引用粘进当前可见的 agent 终端(同 Todo 的"发送给 agent")。
+    pub(crate) fn git_commit_send_to_agent(&mut self, commit: bytegit::CommitId) {
+        let has_terminal = self.terminal_visible()
+            && self
+                .active_workspace()
+                .is_some_and(|ws| ws.tabs.get(ws.active).is_some());
+        if !has_terminal {
+            self.push_toast(
+                LOG,
+                crate::extensions::toast::Level::Warning,
+                git_log::no_terminal_notice(),
+            );
+            return;
+        }
+        let text = git_log::agent_reference_text(commit, self.locale.active_locale());
+        self.term_paste(terminal::TermTarget::Shared, text);
+    }
+
     pub(crate) fn todo_message(&mut self, msg: todo::Message) {
         let Some(project_id) = msg.result_project().or(self.active_project_id) else {
             return;

@@ -2246,7 +2246,7 @@
   },
   {
     "name": "git_log_files",
-    "description": "列出某个提交改动了哪些文件:path(相对仓库根)与 change(added/modified/deleted/renamed/copied/type_change)。commit 必须是 40 位完整提交 id(可从 git_log_list 或 git_log_selection 得到);合并提交相对第一父提交;不做重命名检测;超过 500 个文件会截断并标记 truncated。",
+    "description": "读一个提交:info(说明首行 summary、正文 body、author、time_unix、parents)与它改动的文件:path(相对仓库根)与 change(added/modified/deleted/renamed/copied/type_change)。commit 必须是 40 位完整提交 id(可从 git_log_list 或 git_log_selection 得到);合并提交相对第一父提交;不做重命名检测;超过 500 个文件会截断并标记 truncated。",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {

@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { CommitDetail, DiffMode } from '../types.ts';
-import { relativeTimeText, statusLabel, t } from '../i18n.ts';
-import { avatarFor } from '../avatar.ts';
-import { copyText } from '../clipboard.ts';
+import { statusLabel, t } from '../i18n.ts';
 import { send } from '../ipc.ts';
 import { FileCard } from './FileCard.tsx';
 
@@ -30,14 +28,12 @@ export function CommitDetailView({
   mode: modeProp,
   selectedFile,
   revision,
-  nowSeconds,
   onOpenFile,
 }: {
   detail: CommitDetail;
   mode: DiffMode;
   selectedFile: string | null;
   revision: number;
-  nowSeconds: number;
   onOpenFile: (path: string) => void;
 }) {
   const [selectedPath, setSelectedPath] = useState<string | null>(selectedFile);
@@ -45,7 +41,6 @@ export function CommitDetailView({
   const [fileListOpen, setFileListOpen] = useState(false);
   const [expanding, setExpanding] = useState<Set<string>>(new Set());
   const [loadMoreBusy, setLoadMoreBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     setSelectedPath(selectedFile);
@@ -118,15 +113,6 @@ export function CommitDetailView({
     }
   };
 
-  const onCopy = async () => {
-    const ok = await copyText(detail.id);
-    if (!ok) return;
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  const avatar = avatarFor(detail.author_name, detail.author_email);
-  const author = detail.author_name?.trim() || t('detail.no_author', 'Unknown author');
   const parentLabel =
     detail.parents.length === 0
       ? t('detail.parents_none', 'No parent commit')
@@ -138,29 +124,26 @@ export function CommitDetailView({
 
   return (
     <article class="commit-detail">
-      <div class="author-row">
-        <div
-          class="avatar"
-          style={{ background: avatar.background, color: avatar.foreground }}
-          aria-hidden="true"
-        >
-          {avatar.initials}
-        </div>
-        <span class="author-name">{author}</span>
-        <time
-          class="commit-time"
-          dateTime={new Date(detail.time_unix * 1000).toISOString()}
-          title={new Date(detail.time_unix * 1000).toLocaleString()}
-        >
-          {relativeTimeText(detail.time_unix, nowSeconds)}
-        </time>
-      </div>
-
-      <div class="commit-meta-row">
-        <span class="commit-id">{detail.id}</span>
-        <button type="button" class="btn small" onClick={onCopy}>
-          {copied ? t('detail.copied', 'Copied') : t('detail.copy', 'Copy')}
-        </button>
+      <h1 class="commit-title">{detail.title}</h1>
+      {detail.body.trim() !== '' ? (
+        <pre class="commit-message">{detail.body}</pre>
+      ) : null}
+      <div class="refs-row">
+        {detail.refs.branches.map((name) => (
+          <span class="ref-chip branch" key={`branch-${name}`}>
+            {name}
+          </span>
+        ))}
+        {detail.refs.tags.map((name) => (
+          <span class="ref-chip tag" key={`tag-${name}`}>
+            {name}
+          </span>
+        ))}
+        {detail.refs.truncated ? (
+          <span class="meta-note">
+            {t('detail.refs_truncated', 'Too many refs; some were not checked')}
+          </span>
+        ) : null}
         <span class="parents">
           <span class="meta-label">{parentLabel}</span>
           {detail.parents.map((parent, index) => (
@@ -180,28 +163,6 @@ export function CommitDetailView({
         </span>
       </div>
 
-      <div class="refs-row">
-        {detail.refs.branches.map((name) => (
-          <span class="ref-chip branch" key={`branch-${name}`}>
-            {name}
-          </span>
-        ))}
-        {detail.refs.tags.map((name) => (
-          <span class="ref-chip tag" key={`tag-${name}`}>
-            {name}
-          </span>
-        ))}
-        {detail.refs.truncated ? (
-          <span class="meta-note">
-            {t('detail.refs_truncated', 'Too many refs; some were not checked')}
-          </span>
-        ) : null}
-      </div>
-
-      <h1 class="commit-title">{detail.title}</h1>
-      {detail.body.trim() !== '' ? (
-        <pre class="commit-message">{detail.body}</pre>
-      ) : null}
       {detail.parents.length > 1 ? (
         <div class="merge-notice">
           {t(

@@ -14,7 +14,7 @@ use dozer_model::LocalizedText;
 use iced_widget::core::alignment;
 use iced_widget::core::widget::operation::Focusable;
 use iced_widget::core::widget::{Id, Operation};
-use iced_widget::core::{Border, Element, Font, Length, Rectangle};
+use iced_widget::core::{Alignment, Border, Element, Font, Length, Rectangle};
 use iced_widget::{column, container, row, scrollable, text};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -255,6 +255,11 @@ pub fn build(repo_path: &Path, max_count: usize) -> Result<GitLogSnapshot, Strin
 #[derive(Debug, Clone)]
 pub enum Message {
     SelectCommit(CommitId),
+    /// 详情标题行的收起/展开提交列表按钮,内核处理(收起态归 `App::dims`)。
+    ToggleListCollapse,
+    ListCollapseHover(bool),
+    /// "发送给 agent":内核把这个提交的引用粘进当前 agent 终端。
+    SendToAgent(CommitId),
     /// commit 列表客户端翻页"更多"图标按钮:只在已缓存的 `cache` 里往下
     /// 多展开一页(`COMMIT_PAGE_SIZE` 条),不问 git 要新数据。
     CommitListMore,
@@ -618,6 +623,9 @@ pub fn update(
             }
             None
         }
+        Message::ToggleListCollapse | Message::ListCollapseHover(_) | Message::SendToAgent(_) => {
+            unreachable!("由内核在 Message::GitLog 分支里直接处理")
+        }
         Message::ColumnDragStart => {
             unreachable!(
                 "ColumnDragStart 由内核在 Message::GitLog 分支里直接处理(转成 app 级拖拽消息),不会转发到这里"
@@ -912,6 +920,95 @@ fn commit_list_view<'a>(
         .into()
 }
 
+/// 详情头部两行之间的间距。
+pub(crate) const HEADER_GAP: f32 = 6.0;
+/// "时间 作者 …… 发送给 agent" 那一行的高度(同对话详情的信息行)。
+pub(crate) const COMMIT_ROW_HEIGHT: f32 = 32.0;
+/// 与网页正文左右内边距对齐(外层已有 `project_pane` 的内边距)。
+const ROW_PAD_X: f32 = 16.0;
+const SEND_ICON: &[u8] = include_bytes!("git_log/icons/send.svg");
+
+/// 粘进 agent 终端的引用:给完整 id,agent 用 `git_log_files` 取说明与改动。
+pub(crate) fn agent_reference_text(commit: CommitId, locale: &str) -> String {
+    crate::i18n::panel_text_args(
+        GIT_LOG_OWNER,
+        "send.reference",
+        "Use git commit {id} as context (fetch it with git_log_files via the dozer MCP).",
+        locale,
+        &[("id", &commit.to_hex())],
+    )
+}
+
+pub(crate) fn no_terminal_notice() -> dozer_model::LocalizedText {
+    dozer_model::LocalizedText::keyed(
+        GIT_LOG_OWNER,
+        "send.no_terminal",
+        "No visible agent terminal to send the commit to",
+    )
+}
+
+fn detail_title_row<'a>(
+    app: &impl PanelHost,
+    list_collapsed: bool,
+    locale: &str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let collapse = app.list_collapse_button(crate::panel_host::CollapseButton {
+        kind: PanelKind::GitLog,
+        collapsed: list_collapsed,
+        hover_id: crate::app::HoverId::list_collapse(PanelKind::GitLog),
+        tooltip_collapse: crate::i18n::host_text("panel.collapse_list", "Collapse list", locale)
+            .into(),
+        tooltip_expand: crate::i18n::host_text("panel.expand_list", "Expand list", locale).into(),
+        on_select: Message::ToggleListCollapse,
+        on_hover: Message::ListCollapseHover,
+    });
+    crate::chrome::homespace::home_panel_head_with_actions(
+        byteui::interaction::icons::IconKind::GitGraph,
+        "Git",
+        Some(collapse),
+    )
+}
+
+/// 提交信息行。没有载入中的提交时占住同样的高度,网页位置才不会跳。
+fn commit_row<'a>(
+    state: &'a State,
+    locale: &str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let mut line = row![].spacing(6).align_y(Alignment::Center);
+    if let Some(Ok(detail)) = &state.detail {
+        let caption = byteui::theme::font::caption_sm();
+        let dim = byteui::theme::color::current().dim;
+        let time_ms = u64::try_from(detail.time_unix).unwrap_or(0) * 1000;
+        let author = detail
+            .author_name
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or_default();
+        line = line
+            .push(
+                text(dozer_panel_todo::format_todo_datetime(time_ms))
+                    .size(caption)
+                    .color(dim),
+            )
+            .push(text(author.to_string()).size(caption).color(dim))
+            .push(iced_widget::space::horizontal())
+            .push(dozer_ui::action_button::action_button(
+                dozer_ui::action_button::ActionButton {
+                    icon: SEND_ICON,
+                    label: t("send.to_agent", "Send to agent", locale),
+                    busy: false,
+                    on_press: Some(Message::SendToAgent(detail.commit)),
+                },
+            ));
+    }
+    container(line)
+        .width(Length::Fill)
+        .height(Length::Fixed(COMMIT_ROW_HEIGHT))
+        .padding([0.0, ROW_PAD_X])
+        .align_y(iced_widget::core::alignment::Vertical::Center)
+        .into()
+}
+
 /// 渲染 Git Log 面板:左 commit 列表 | 左右可拖拽分隔线 | 右提交详情网页。
 /// 纯函数——不碰 `App`/`Workspace` 内部状态,左右 split 比例由内核(`app.rs`)
 /// 持有并传进来(与 Todo/Project 面板"内核传 split 值进来"的既有模式一致);
@@ -1028,11 +1125,18 @@ pub fn view<'a>(
     let (list_portion, content_portion) = crate::workspace::split_portions(git_log_split);
     // 右侧整列由提交详情网页(`dozer://git-commit-content/`)占用:原生
     // wry 子视图恒在 iced 之上,这里只留几何占位,不重复绘制。
-    let right: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> =
-        container(iced_widget::Space::new())
+    let list_collapsed = app.list_collapsed(PanelKind::GitLog);
+    let right: Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> = column![
+        detail_title_row(app, list_collapsed, &locale),
+        commit_row(state, &locale),
+        iced_widget::Space::new()
             .width(Length::Fill)
-            .height(Length::Fill)
-            .into();
+            .height(Length::Fill),
+    ]
+    .spacing(HEADER_GAP)
+    .width(Length::Fill)
+    .height(Length::Fill)
+    .into();
 
     // 水平内边距下放到两列各自承担:列表列对齐对话列表面板
     // (`conversation_list_pane`,水平 12),内容列对齐文件树/预览
@@ -1063,7 +1167,9 @@ pub fn view<'a>(
         byteui::theme::color::current().bg,
         Message::ColumnDragStart,
     );
-    let body = if mirror {
+    let body = if list_collapsed {
+        row![right_box]
+    } else if mirror {
         row![right_box, divider, left_box]
     } else {
         row![left_box, divider, right_box]
@@ -2001,5 +2107,16 @@ mod tests {
             load_branch_picker_data(&t.path().join("sub")),
             (vec!["main".to_string()], true)
         );
+    }
+
+    #[test]
+    fn agent_reference_names_the_full_commit_id() {
+        let id: CommitId = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        for locale in ["en", "zh-CN"] {
+            let text = agent_reference_text(id, locale);
+            assert!(text.contains(&id.to_hex()), "{text}");
+            assert!(text.contains("git_log_files"), "{text}");
+        }
+        assert!(agent_reference_text(id, "zh-CN").contains("提交"));
     }
 }

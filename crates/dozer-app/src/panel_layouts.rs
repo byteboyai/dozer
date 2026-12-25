@@ -44,6 +44,7 @@ fn legacy_global_dims(layout_path: &Path) -> PanelDims {
             // 群聊面板两栏/可收起/可拖拽是这版才加的能力,旧版全局
             // layout.json 里不存在这两个字段,恒退回默认值。
             group_chat_list_collapsed: false,
+            git_log_list_collapsed: false,
             // 用量面板可收起/可拖拽是这版才加的能力,旧版全局 layout.json
             // 里不存在这两个字段,恒退回默认值。
             usage_list_collapsed: false,

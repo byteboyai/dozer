@@ -32,9 +32,6 @@
   "error.file_task_failed": "File load task failed: {e}",
   "detail.empty": "Select a commit to view changes",
   "detail.loading": "Loading commit {short}…",
-  "detail.no_author": "Unknown author",
-  "detail.copy": "Copy",
-  "detail.copied": "Copied",
   "detail.parents_none": "No parent commit",
   "detail.parents_one": "1 parent:",
   "detail.parents_many": "{count} parents:",
@@ -49,12 +46,6 @@
   "detail.file_list_heading": "Changed files",
   "detail.no_files": "No changed files",
   "detail.select_file": "Select file {path}",
-  "time.just_now": "just now",
-  "time.minutes_ago": "{count} minutes ago",
-  "time.hours_ago": "{count} hours ago",
-  "time.days_ago": "{count} days ago",
-  "time.months_ago": "{count} months ago",
-  "time.years_ago": "{count} years ago",
   "file.status.added": "Added",
   "file.status.modified": "Modified",
   "file.status.deleted": "Deleted",
@@ -80,5 +71,8 @@
   "fileview.not_file": "This path is not a regular file in this commit",
   "fileview.missing": "This file does not exist in this commit",
   "fileview.truncated": "Showing the first {shown} of {total} lines",
-  "fileview.empty": "Empty file"
+  "fileview.empty": "Empty file",
+  "send.to_agent": "Send to agent",
+  "send.reference": "Use git commit {id} as context (fetch it with git_log_files via the dozer MCP).",
+  "send.no_terminal": "No visible agent terminal to send the commit to"
 }
