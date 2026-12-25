@@ -290,6 +290,7 @@ fn todo_group() {
             created_by: None,
             updated_by: None,
             work_state: None,
+            note: None,
         },
         json!({"id":1,"project_id":2,"text":"写","done":false,"paused":true,"rank":3,"created_ms":4,
                "completed_at_ms":null,"plan_date":"2026-10-09","dispatch_session_id":null,
@@ -315,6 +316,7 @@ fn todo_group() {
             created_by: None,
             updated_by: None,
             work_state: None,
+            note: None,
         },
     );
     golden(

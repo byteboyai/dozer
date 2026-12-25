@@ -3338,6 +3338,7 @@ mod tests {
             created_by: by.map(str::to_string),
             updated_by: None,
             work_state: None,
+            note: None,
         }
     }
 
@@ -3403,6 +3404,7 @@ mod tests {
             created_by: None,
             updated_by: None,
             work_state: None,
+            note: None,
         };
         let todos = vec![todo(1, "搜索 Loading\n正文"), todo(2, "别的")];
         let params: dozer_panel_todo::capabilities::ListTodosParams =

@@ -124,9 +124,12 @@ fn migrate_plan_date_value(value: &str, created_ms: u64) -> Option<String> {
 
 /// `RETURNING`/`SELECT` 都用这份列顺序,`query_row`/`query_map` 的行映射
 /// 闭包与之一一对应。
+/// `note` 的上限,与任务正文一致。
+const MAX_NOTE_CHARS: usize = 10_000;
+
 const TODO_COLUMNS: &str = "id, project_id, text, done, paused, rank, created_ms, \
     completed_at_ms, plan_date, dispatch_session_id, dispatch_at_ms, category_id, \
-    assigned_agent, created_by, updated_by, work_state";
+    assigned_agent, created_by, updated_by, work_state, note";
 
 /// 只覆盖有 headless 适配器的四种(与 `dozerd::headless_agent::bare_program_name`
 /// 覆盖面一致)——`assigned_agent` 列不会存其余三种。未识别字符串(理论上
@@ -166,6 +169,7 @@ fn row_to_todo(row: &rusqlite::Row) -> rusqlite::Result<TodoInfo> {
         work_state: row
             .get::<_, Option<String>>(15)?
             .and_then(|s| TodoWorkState::from_wire(&s)),
+        note: row.get(16)?,
     })
 }
 
@@ -192,7 +196,8 @@ impl TodoStore {
                 assigned_agent TEXT,
                 created_by TEXT,
                 updated_by TEXT,
-                work_state TEXT
+                work_state TEXT,
+                note TEXT
              );
              CREATE INDEX IF NOT EXISTS idx_todos_project_order
                 ON todos(project_id, done, paused, rank);
@@ -228,7 +233,7 @@ impl TodoStore {
             conn.execute("ALTER TABLE todos ADD COLUMN assigned_agent TEXT", [])
                 .context("迁移 assigned_agent 列")?;
         }
-        for column in ["created_by", "updated_by", "work_state"] {
+        for column in ["created_by", "updated_by", "work_state", "note"] {
             let exists: bool = conn
                 .prepare("SELECT 1 FROM pragma_table_info('todos') WHERE name = ?1")?
                 .exists([column])?;
@@ -385,6 +390,7 @@ impl TodoStore {
             "UPDATE todos SET done = ?1,
                 completed_at_ms = ?2,
                 work_state = NULL,
+                note = NULL,
                 paused = CASE WHEN ?1 = 1 THEN 0 ELSE paused END,
                 updated_by = ?4
              WHERE id = ?3 RETURNING {TODO_COLUMNS}"
@@ -413,7 +419,9 @@ impl TodoStore {
         self.set_status_with_note(id, status, actor, None)
     }
 
-    /// 改状态,并可在同一次写入里往正文末尾追加一段话(原文不动)。
+    /// 改状态,并记下 agent 的说明(`note` 字段,正文不动,只留最新一条):
+    /// agent 设受阻时必填;设待验收时给了就写、没给就清掉;设进行中、以及
+    /// 用户改任何状态都清掉。被拒绝时任务原样不变。
     pub fn set_status_with_note(
         &self,
         id: i64,
@@ -421,6 +429,18 @@ impl TodoStore {
         actor: Option<&str>,
         note: Option<&str>,
     ) -> Result<TodoInfo> {
+        let by_user = actor == Some("user");
+        let note = note.filter(|note| !note.trim().is_empty());
+        if note.is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS) {
+            anyhow::bail!("note 超过 {MAX_NOTE_CHARS} 字符,请精简: id={id}");
+        }
+        if status == TodoStoredStatus::Blocked && actor.is_some() && !by_user && note.is_none() {
+            anyhow::bail!("设为受阻必须用 note 写明卡在哪里: id={id}");
+        }
+        let note = match status {
+            TodoStoredStatus::Review | TodoStoredStatus::Blocked if !by_user => note,
+            _ => None,
+        };
         let conn = self.conn.lock_recover("todo.db");
         let now = now_ms() as i64;
         let (done, paused, unset_dispatch, completed, work) = match status {
@@ -439,7 +459,7 @@ impl TodoStore {
                 completed_at_ms = ?4,
                 updated_by = ?6,
                 work_state = ?7,
-                text = CASE WHEN ?9 IS NULL THEN text ELSE text || char(10) || char(10) || ?9 END
+                note = ?9
              WHERE id = ?5 AND (?8 = 0 OR (done = 0 AND paused = 0)) RETURNING {TODO_COLUMNS}"
         );
         conn.query_row(
@@ -576,7 +596,7 @@ impl TodoStore {
         let conn = self.conn.lock_recover("todo.db");
         let now = now_ms() as i64;
         let sql = format!(
-            "UPDATE todos SET dispatch_session_id = ?1, dispatch_at_ms = ?2, work_state = NULL
+            "UPDATE todos SET dispatch_session_id = ?1, dispatch_at_ms = ?2, work_state = NULL, note = NULL
              WHERE id = ?3 RETURNING {TODO_COLUMNS}"
         );
         conn.query_row(&sql, params![session_id, now, id], row_to_todo)
@@ -833,7 +853,8 @@ mod tests {
                 Some("结果"),
             )
             .unwrap();
-        assert_eq!(noted.text, "用户让记的\n\n结果");
+        assert_eq!(noted.text, "用户让记的");
+        assert_eq!(noted.note.as_deref(), Some("结果"));
     }
 
     #[test]
@@ -849,7 +870,116 @@ mod tests {
             )
             .unwrap();
         assert_eq!(t.work_state, Some(TodoWorkState::Blocked));
-        assert!(!t.done && !t.paused && t.text.ends_with("缺权限"));
+        assert!(!t.done && !t.paused);
+        assert_eq!(
+            (t.text.as_str(), t.note.as_deref()),
+            ("任务", Some("缺权限"))
+        );
+    }
+
+    fn blocked(store: &TodoStore, id: i64) -> TodoInfo {
+        store
+            .set_status_with_note(
+                id,
+                TodoStoredStatus::Blocked,
+                Some("claude"),
+                Some("缺权限"),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn blocked_without_note_is_rejected_and_nothing_changes() {
+        let (_dir, store) = store();
+        let t = store.add(1, "任务", None).unwrap();
+        for note in [None, Some("  \n")] {
+            let err = store
+                .set_status_with_note(t.id, TodoStoredStatus::Blocked, Some("claude"), note)
+                .unwrap_err();
+            assert!(err.to_string().contains("卡在哪里"), "{err}");
+        }
+        assert_eq!(store.list(1).unwrap()[0], t);
+    }
+
+    #[test]
+    fn review_without_note_clears_the_blocked_reason() {
+        let (_dir, store) = store();
+        let t = store.add(1, "任务", None).unwrap();
+        blocked(&store, t.id);
+        let t = store
+            .set_status(t.id, TodoStoredStatus::Review, Some("claude"))
+            .unwrap();
+        assert_eq!(t.note, None);
+    }
+
+    #[test]
+    fn in_progress_user_status_toggle_and_dispatch_clear_the_note() {
+        let (_dir, store) = store();
+        let id = store.add(1, "任务", None).unwrap().id;
+        blocked(&store, id);
+        let t = store
+            .set_status_with_note(id, TodoStoredStatus::InProgress, Some("claude"), Some("x"))
+            .unwrap();
+        assert_eq!(t.note, None);
+        blocked(&store, id);
+        let t = store
+            .set_status(id, TodoStoredStatus::Review, Some("user"))
+            .unwrap();
+        assert_eq!(t.note, None);
+        blocked(&store, id);
+        assert_eq!(store.toggle(id, true, Some("user")).unwrap().note, None);
+        let other = store.add(1, "另一条", None).unwrap().id;
+        blocked(&store, other);
+        assert_eq!(store.set_dispatch_session(other, "s").unwrap().note, None);
+    }
+
+    #[test]
+    fn editing_other_fields_keeps_the_note() {
+        let (_dir, store) = store();
+        let id = store.add(1, "任务", None).unwrap().id;
+        blocked(&store, id);
+        let t = store.edit_text(id, "新正文", Some("user")).unwrap();
+        assert_eq!(t.note.as_deref(), Some("缺权限"));
+    }
+
+    #[test]
+    fn rejected_status_change_keeps_the_old_note() {
+        let (_dir, store) = store();
+        let id = store.add(1, "任务", None).unwrap().id;
+        blocked(&store, id);
+        let too_long = "字".repeat(MAX_NOTE_CHARS + 1);
+        let err = store
+            .set_status_with_note(
+                id,
+                TodoStoredStatus::Review,
+                Some("claude"),
+                Some(&too_long),
+            )
+            .unwrap_err();
+        assert!(err.to_string().contains("10000"), "{err}");
+        let kept = &store.list(1).unwrap()[0];
+        assert_eq!(kept.note.as_deref(), Some("缺权限"));
+        assert_eq!(kept.work_state, Some(TodoWorkState::Blocked));
+    }
+
+    #[test]
+    fn old_database_gets_the_note_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("todos.db");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE todos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
+                    text TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+                    paused INTEGER NOT NULL DEFAULT 0, rank INTEGER NOT NULL, created_ms INTEGER NOT NULL,
+                    completed_at_ms INTEGER, plan_date TEXT, dispatch_session_id TEXT,
+                    dispatch_at_ms INTEGER);
+                 INSERT INTO todos (project_id, text, rank, created_ms) VALUES (1, '旧', 0, 0);",
+            )
+            .unwrap();
+        let store = TodoStore::new(&path).unwrap();
+        assert_eq!(store.list(1).unwrap()[0].note, None);
     }
 
     #[test]

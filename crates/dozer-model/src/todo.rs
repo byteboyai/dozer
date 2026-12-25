@@ -92,6 +92,9 @@ pub struct TodoInfo {
     /// 保存下来的进行状态;`None` = 没有。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_state: Option<TodoWorkState>,
+    /// agent 的受阻原因或待验收说明,只留最新一条;正文不动。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// 一次任务执行 attempt 的状态(独立于 `TodoInfo.done/paused`,后者是人工

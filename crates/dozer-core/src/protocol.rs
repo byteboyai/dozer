@@ -2546,6 +2546,7 @@ mod tests {
             created_by: None,
             updated_by: None,
             work_state: None,
+            note: None,
         };
         let reply = Reply::Todo { todo: todo.clone() };
         let line = encode_line(&reply);
@@ -2867,6 +2868,7 @@ mod tests {
             created_by: None,
             updated_by: None,
             work_state: None,
+            note: None,
         };
         let reply = Reply::TodoDetail {
             info: todo,

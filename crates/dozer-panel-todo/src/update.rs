@@ -161,6 +161,7 @@ pub fn insert_optimistic_todo(
             created_by: None,
             updated_by: None,
             work_state: None,
+            note: None,
         },
     );
     ws_state.start_flash(0);

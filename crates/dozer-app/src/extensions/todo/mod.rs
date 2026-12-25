@@ -39,6 +39,7 @@ mod tests {
             created_by: None,
             updated_by: None,
             work_state: None,
+            note: None,
         }
     }
 
