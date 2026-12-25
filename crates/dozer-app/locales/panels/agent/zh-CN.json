@@ -17,5 +17,9 @@
   "stream.failed": "终端连接已断开",
   "stream.degraded": "旧版守护进程：终端恢复能力受限",
   "stream.reset": "终端已恢复，较早的输出已无法补回",
-  "stream.retry": "重试"
+  "stream.retry": "重试",
+  "trace.summary_empty": "该对话还没有生成总结",
+  "trace.no_conversation": "暂无对话",
+  "trace.expand": "展开",
+  "trace.collapse": "收起"
 }

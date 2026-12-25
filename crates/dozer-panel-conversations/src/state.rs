@@ -23,10 +23,8 @@ pub struct WorkspaceState {
     pub(crate) agent_picker_open: bool,
     pub(crate) summary_generating: HashSet<String>,
     pub(crate) summary_errors: HashMap<String, dozer_model::LocalizedText>,
-    /// 当前会话总结解析后的原生 Markdown 块(总结区由 iced 原生渲染)。
-    pub(crate) summary_markdown: Vec<iced_widget::markdown::Item>,
-    /// 总结区当前是否展开(默认折叠;切换对话会重置为折叠)。
-    pub(crate) summary_expanded: bool,
+    /// 总结或错误提示变了,打开着的页面需要原地重取数据。
+    pub(crate) review_refresh_pending: bool,
     /// 待发提示;`App::drain_outboxes` 排空成 Toast。
     pub(crate) outbox: dozer_panel_host::NoticeOutbox,
 }
@@ -40,26 +38,13 @@ impl WorkspaceState {
         self.summary_generating.contains(conversation_id)
     }
 
-    pub fn summary_expanded(&self) -> bool {
-        self.summary_expanded
-    }
-
     pub fn summary_error(&self, conversation_id: &str) -> Option<&dozer_model::LocalizedText> {
         self.summary_errors.get(conversation_id)
     }
 
-    /// 重新解析当前详情的总结 Markdown(总结文本变化后调用)。
-    pub(crate) fn sync_summary_markdown(&mut self) {
-        let text = self
-            .review
-            .as_ref()
-            .and_then(|rv| rv.summary_text.as_deref())
-            .unwrap_or("");
-        self.summary_markdown = if text.trim().is_empty() {
-            Vec::new()
-        } else {
-            iced_widget::markdown::parse(text).collect()
-        };
+    /// 宿主取走"页面需要原地重取数据"标记。
+    pub fn take_review_refresh(&mut self) -> bool {
+        std::mem::take(&mut self.review_refresh_pending)
     }
 
     pub fn start_summary_generation(&mut self, conversation_id: String) -> bool {

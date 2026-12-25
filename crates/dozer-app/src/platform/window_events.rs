@@ -3308,6 +3308,13 @@ impl Runner {
         };
         let available_webview_ids: std::collections::HashSet<usize> =
             webviews.keys().copied().collect();
+        if app.take_review_refresh()
+            && let Some(crate::runtime::PoolEntry { view, .. }) =
+                webviews.get(&crate::app::CONVERSATION_REVIEW_ID_OFFSET)
+        {
+            let _ = view
+                .evaluate_script("window.__dozerReviewRefresh && window.__dozerReviewRefresh()");
+        }
         for kind in [PanelKind::Files, PanelKind::Project] {
             for (webview_id, js) in app.take_preview_editor_scripts(kind, &available_webview_ids) {
                 if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {

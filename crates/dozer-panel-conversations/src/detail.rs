@@ -1,10 +1,5 @@
 use crate::{
-    Message,
-    adapter::*,
-    i18n::t,
-    snapshot::ReviewSource,
-    state::WorkspaceState,
-    view::{lh, text},
+    Message, adapter::*, i18n::t, snapshot::ReviewSource, state::WorkspaceState, view::text,
 };
 use iced_widget::container;
 use iced_widget::core::Length;
@@ -40,7 +35,6 @@ pub fn review_fallback<'a, M: Clone + 'a>(
     state: &'a WorkspaceState,
     app: &'a impl PanelDisplay<M>,
 ) -> iced_widget::Column<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
-    let locale = app.locale();
     let Some(rv) = &state.review else {
         return content;
     };
@@ -50,14 +44,6 @@ pub fn review_fallback<'a, M: Clone + 'a>(
                 .size(byteui::theme::font::subtitle())
                 .color(byteui::theme::color::current().red),
         );
-    }
-    if rv.entries.is_empty() {
-        content = content.push(lh(
-            app.pane_style(ConversationsPane::Detail).line_height,
-            text(t("review.no_conversation", "No conversation", locale))
-                .size(byteui::theme::font::subtitle())
-                .color(byteui::theme::color::current().dim),
-        ));
     }
     // 有内容时:真正的渲染由 review_content_pane 区域叠加的 wry webview
     // 负责(dozer://review-trace/host.html,数据经 dozer://review-trace/

@@ -24,7 +24,8 @@ pub struct UpdateCtx<'a> {
     pub caps: ConversationsCapabilities,
     pub locale: &'a str,
     pub now_ms: u64,
-    pub relative_time: &'a dyn Fn(u64, u64, &str) -> String,
+    /// 毫秒时间戳 → 头部行显示的本地时间。
+    pub format_time: &'a dyn Fn(u64) -> String,
     /// 宿主解析后的 agent 主题色(如 `#47DEF0`),随数据传给网页面板。
     pub agent_color: &'a dyn Fn(AgentKind) -> String,
 }
@@ -58,10 +59,6 @@ pub enum Message {
     AgentFilterClose,
     Hover(ConvHover, bool),
     TextInputMenuOpen(TextInputTarget),
-    /// 原生总结区里 Markdown 链接的点击(不打开外部链接,仅消费消息)。
-    SummaryLinkIgnored,
-    /// 折叠/展开总结区。
-    SummaryToggleExpand,
 }
 
 pub fn update(
@@ -92,15 +89,10 @@ pub fn update(
                     })
                     .cloned();
                 if let Some(row) = row
-                    && let Some(json) = refresh_open_conversation_summary(
-                        &mut ws_state.review,
-                        &mut ws_state.review_nonce,
-                        &row,
-                    )
+                    && refresh_open_conversation_summary(&mut ws_state.review, &row)
                 {
-                    *ws_state.review_snapshot.lock().expect("review snapshot 锁") = Some(json);
+                    publish_review(ws_state, ctx);
                 }
-                ws_state.sync_summary_markdown();
             }
             Err(e) => {
                 // 首次加载失败:置空列表(不停在 None,界面不会一直"加载中");已有列表则保留。
@@ -151,8 +143,6 @@ pub fn update(
             else {
                 return;
             };
-            // 切换到别的对话时总结区回到默认的折叠状态。
-            ws_state.summary_expanded = false;
             ws_state.review = Some(ReviewView {
                 source: ReviewSource::Conversation(cid.clone()),
                 entries: vec![],
@@ -162,10 +152,9 @@ pub fn update(
                 nonce: 0,
                 summary_title: Some(row.display_title.clone()),
                 summary_text: row.summary.clone(),
-                summary_time: Some((ctx.relative_time)(row.last_ts, ctx.now_ms, ctx.locale)),
+                summary_time: Some((ctx.format_time)(row.last_ts)),
                 loaded_nonce: None,
             });
-            ws_state.sync_summary_markdown();
             spawn_detail(ws_state, ctx, cid, -1, false, emit);
         }
         Message::DetailLoadMore(cid, after) => {
@@ -187,16 +176,7 @@ pub fn update(
                     merge_review_entries(&mut rv.entries, entries, append);
                     rv.nonce = ws_state.review_nonce;
                     rv.error = None;
-                    let snapshot = ReviewSnapshot {
-                        entries: &rv.entries,
-                        agent_label: rv.agent.label(),
-                        agent_color: rv.agent_color.clone(),
-                        summary_title: rv.summary_title.clone(),
-                        summary_text: rv.summary_text.clone(),
-                        summary_time: rv.summary_time.clone(),
-                    };
-                    *ws_state.review_snapshot.lock().expect("review snapshot 锁") =
-                        Some(serde_json::to_string(&snapshot).unwrap_or_default());
+                    write_review_snapshot(ws_state, ctx);
                 }
                 Err(error) => rv.error = Some(error),
             }
@@ -206,6 +186,8 @@ pub fn update(
             if !ctx.caps.summaries || !ws_state.start_summary_generation(cid.clone()) {
                 return;
             }
+            // 开始生成会清掉上一次的错误提示。
+            publish_review(ws_state, ctx);
             let summary = ctx.summary.clone();
             let conversation = ctx.conversation.clone();
             let project_id = ctx.project_id;
@@ -230,7 +212,8 @@ pub fn update(
             ));
         }
         Message::SummaryGenerateFinished(_, cid, result) => {
-            ws_state.finish_summary_generation(cid, result)
+            ws_state.finish_summary_generation(cid, result);
+            publish_review(ws_state, ctx);
         }
         Message::RestoreConversation(conversation_id, agent) => {
             ws_state
@@ -240,11 +223,35 @@ pub fn update(
                     agent,
                 });
         }
-        Message::SummaryToggleExpand => {
-            ws_state.summary_expanded = !ws_state.summary_expanded;
-        }
-        Message::Hover(..) | Message::TextInputMenuOpen(..) | Message::SummaryLinkIgnored => {}
+        Message::Hover(..) | Message::TextInputMenuOpen(..) => {}
     }
+}
+
+/// 把打开着的详情写进网页取数的快照。
+fn write_review_snapshot(ws_state: &WorkspaceState, ctx: &UpdateCtx<'_>) {
+    let Some(rv) = ws_state.review.as_ref() else {
+        return;
+    };
+    let cid = ws_state.current_conversation_id().unwrap_or("");
+    let snapshot = ReviewSnapshot {
+        entries: &rv.entries,
+        agent_label: rv.agent.label(),
+        agent_color: rv.agent_color.clone(),
+        summary_title: rv.summary_title.clone(),
+        summary_text: rv.summary_text.clone(),
+        summary_error: ws_state
+            .summary_error(cid)
+            .map(|error| crate::i18n::render(error, ctx.locale)),
+        summaries_enabled: ctx.caps.summaries,
+    };
+    *ws_state.review_snapshot.lock().expect("review snapshot 锁") =
+        Some(serde_json::to_string(&snapshot).unwrap_or_default());
+}
+
+/// 写快照并让打开着的页面原地重取(不换 URL、不闪)。
+fn publish_review(ws_state: &mut WorkspaceState, ctx: &UpdateCtx<'_>) {
+    write_review_snapshot(ws_state, ctx);
+    ws_state.review_refresh_pending = true;
 }
 
 fn spawn_detail(

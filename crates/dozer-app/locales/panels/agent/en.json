@@ -17,5 +17,9 @@
   "stream.failed": "Terminal disconnected",
   "stream.degraded": "Legacy daemon: terminal recovery is limited",
   "stream.reset": "Terminal restored; older output is unavailable",
-  "stream.retry": "Retry"
+  "stream.retry": "Retry",
+  "trace.summary_empty": "No summary has been generated for this conversation yet",
+  "trace.no_conversation": "No conversation",
+  "trace.expand": "Expand",
+  "trace.collapse": "Collapse"
 }

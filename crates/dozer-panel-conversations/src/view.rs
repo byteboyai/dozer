@@ -418,8 +418,8 @@ pub fn review_pane<'a, M: Clone + 'a>(
         t("panel.collapse_list", "Collapse list", locale),
         t("panel.expand_list", "Expand list", locale),
     );
-    // 标题栏只保留收起/展开列表按钮;总结区(标题/时间/正文/生成按钮)改为下方
-    // 原生区域(crate::summary_view),与对话内容 webview 分开。
+    // 标题栏下是一行原生的会话信息与操作按钮(crate::summary_view);总结和对话
+    // 内容都在网页里。
     let header = container(
         row![app.panel_head(
             IconKind::BotMessageSquare,
@@ -431,8 +431,8 @@ pub fn review_pane<'a, M: Clone + 'a>(
     .padding(region.header_padding);
     let mut content = column![header].spacing(region.gap);
 
-    if let Some(summary) = crate::summary_view::summary_area(state, app, caps) {
-        content = content.push(summary);
+    if let Some(actions) = crate::summary_view::header_row(state, app, caps) {
+        content = content.push(actions);
     }
 
     match review_pane_state(state.review.as_ref()) {

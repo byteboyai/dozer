@@ -20,8 +20,8 @@ use std::{
     time::Duration,
 };
 const TIMEOUT: Duration = Duration::from_secs(3);
-fn relative_time(last: u64, now: u64, locale: &str) -> String {
-    format!("{locale}:{last}:{now}")
+fn format_time(last: u64) -> String {
+    format!("t{last}")
 }
 fn agent_color(_: AgentKind) -> String {
     "#47DEF0".into()
@@ -56,7 +56,7 @@ impl Fixture {
             caps: ConversationsCapabilities::all(),
             locale: "zh-CN",
             now_ms: 200,
-            relative_time: &relative_time,
+            format_time: &format_time,
             agent_color: &agent_color,
         }
     }
@@ -106,22 +106,41 @@ fn opening_a_row_loads_turns_and_publishes_a_snapshot_with_summary_fields() {
     let json: serde_json::Value = serde_json::from_str(&snapshot(&state).unwrap()).unwrap();
     assert_eq!(json["summary_title"], "标题");
     assert_eq!(json["summary_text"], "总结");
-    assert_eq!(json["summary_time"], "zh-CN:0:200");
+    assert_eq!(json["summaries_enabled"], true);
+    assert_eq!(
+        state.review.as_ref().unwrap().summary_time.as_deref(),
+        Some("t0")
+    );
     assert_eq!(json["agent_color"], "#47DEF0");
     assert_eq!(state.review.as_ref().unwrap().entries, entries("hello"));
     assert_eq!(fake.calls(), vec!["get_conversation_turns(a,-1,200)"]);
 }
 #[test]
-fn summary_toggle_expands_and_switching_conversation_resets_to_collapsed() {
-    let fake = FakeConversation::default();
-    let f = Fixture::new(fake, FakeSummary::default());
+fn summary_progress_refreshes_the_open_page_in_place() {
+    let f = Fixture::new(
+        FakeConversation::default().with_turns("a", vec![turn(0, "hello")]),
+        FakeSummary::default(),
+    );
     let mut state = state();
     open(&f, &mut state, "a");
-    assert!(!state.summary_expanded(), "默认折叠");
-    f.send(&mut state, Message::SummaryToggleExpand);
-    assert!(state.summary_expanded());
-    open(&f, &mut state, "b");
-    assert!(!state.summary_expanded(), "切换到别的对话回到折叠");
+    assert!(!state.take_review_refresh(), "首次打开靠导航取数据");
+    let nonce = state.review.as_ref().unwrap().nonce;
+    f.send(
+        &mut state,
+        Message::SummaryGenerateFinished(
+            7,
+            "a".into(),
+            Err(crate::i18n::keyed(
+                "summary_cancelled",
+                "Summary task cancelled",
+            )),
+        ),
+    );
+    assert!(state.take_review_refresh());
+    assert!(!state.take_review_refresh(), "标记只取一次");
+    assert_eq!(state.review.as_ref().unwrap().nonce, nonce);
+    let json: serde_json::Value = serde_json::from_str(&snapshot(&state).unwrap()).unwrap();
+    assert_eq!(json["summary_error"], "总结任务已取消");
 }
 
 #[test]
@@ -662,7 +681,7 @@ impl PanelDisplay<Message> for Display {
         Color::WHITE
     }
     fn relative_time(&self, last: u64, now: u64) -> String {
-        relative_time(last, now, "zh-CN")
+        format!("zh-CN:{last}:{now}")
     }
     fn menu_item<'a>(
         &self,

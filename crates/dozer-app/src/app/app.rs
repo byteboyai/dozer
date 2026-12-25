@@ -1291,6 +1291,12 @@ impl App {
         self.take_preview_host_scripts(kind, available_webview_ids)
     }
 
+    /// 会话详情页面是否需要原地重取数据(总结生成完等)。
+    pub(crate) fn take_review_refresh(&mut self) -> bool {
+        self.active_workspace_mut()
+            .is_some_and(|ws| ws.conversations.take_review_refresh())
+    }
+
     /// 构建本帧待注入 Tabular webview host 的脚本清单,同
     /// `take_preview_editor_scripts` 的节奏。
     pub fn take_preview_tabular_scripts(
@@ -4630,27 +4636,12 @@ impl App {
                 bounds.1 += h;
                 bounds.3 = (bounds.3 - h).max(0.0);
             }
-            // 对话面板的总结区现在由 iced 原生画在标题栏下方、webview 上方:
-            // 原生子视图不听 iced 绘制顺序,必须按同一份高度估算把 webview 下推。
+            // 对话面板标题栏下还有一行原生的会话信息与按钮:原生子视图不听 iced
+            // 绘制顺序,按同一个固定行高把 webview 下推。
             if kind == PanelKind::Conversations {
-                let can_restore = ws.conversations.review.as_ref().is_some_and(|rv| {
-                    ws.conversations
-                        .current_conversation_id()
-                        .is_some_and(|cid| {
-                            dozer_panel_agent::launch::conversation_resume_command(rv.agent, cid)
-                                .is_some()
-                        })
-                });
-                let h = dozer_panel_conversations::summary_view::summary_area_height(
-                    &ws.conversations,
-                    dozer_panel_conversations::adapter::ConversationsCapabilities::all(),
-                    locale,
-                    bounds.2,
-                    bounds.3,
-                    can_restore,
-                );
-                let summary_shift = if h > 0.0 {
-                    h + crate::theme::region::review_content_pane().gap
+                let summary_shift = if ws.conversations.review.is_some() {
+                    dozer_panel_conversations::summary_view::ACTIONS_ROW_HEIGHT
+                        + crate::theme::region::review_content_pane().gap
                 } else {
                     0.0
                 };

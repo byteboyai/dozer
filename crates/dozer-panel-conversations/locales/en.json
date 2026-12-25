@@ -13,7 +13,6 @@
   "common.loading": "Loading…",
   "panel.collapse_list": "Collapse list",
   "panel.expand_list": "Expand list",
-  "review.no_conversation": "No conversation",
   "summary_failed": "⚠ Failed to generate summary: {error}",
   "summary_failed_unknown": "⚠ Failed to generate summary",
   "summary_submit_failed": "⚠ Failed to submit summary task: {error}",
@@ -23,14 +22,10 @@
   "summary_refresh_failed": "Summary generated, but refreshing sessions failed: {error}",
   "load_more": "Load more…",
   "pane_title": "Conversations",
-  "generating": "Generating…",
-  "generate_summary": "Generate Summary",
-  "restore_conversation": "Restore session",
-  "summary.empty": "No summary has been generated for this conversation yet",
-  "summary.generating": "Generating summary…",
+  "detail.with": "with",
+  "generate_summary": "Summarize",
+  "restore_conversation": "Resume",
   "no_review_content": "No review content—click a conversation in the list on the left to start reviewing",
   "backfill.loading": "Importing history; results are incomplete",
-  "backfill.failed": "History import did not finish; results may be incomplete",
-  "summary.expand": "Expand",
-  "summary.collapse": "Collapse"
+  "backfill.failed": "History import did not finish; results may be incomplete"
 }

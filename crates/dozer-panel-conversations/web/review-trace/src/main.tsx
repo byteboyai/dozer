@@ -2,6 +2,7 @@ import { Component, render, type ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { TraceData } from './types.ts';
 import { Entry } from './components/Entry.tsx';
+import { Summary } from './components/Summary.tsx';
 import { setLocale, t } from './i18n.ts';
 import './styles.css';
 
@@ -11,6 +12,7 @@ setLocale(new URLSearchParams(location.search).get('locale') ?? 'en');
 declare global {
   interface Window {
     ipc?: { postMessage(body: string): void };
+    __dozerReviewRefresh?: () => void;
   }
 }
 
@@ -50,10 +52,14 @@ function App() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('dozer://review-trace/data.json')
-      .then((r) => r.json())
-      .then((d: TraceData) => setData(d))
-      .catch((err) => setError(String(err)));
+    const load = () =>
+      fetch('dozer://review-trace/data.json', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d: TraceData) => setData(d))
+        .catch((err) => setError(String(err)));
+    // 宿主在总结生成完/失败时调用:原地重取,不整页重新导航。
+    window.__dozerReviewRefresh = load;
+    load();
   }, []);
 
   // data/error 任一个从初始的 null 变为非 null,都代表这次导航已经走到
@@ -73,6 +79,10 @@ function App() {
 
   return (
     <RenderErrorBoundary>
+      <Summary data={data} />
+      {data.entries.length === 0 && (
+        <p class="summary-empty">{t('trace.no_conversation', 'No conversation')}</p>
+      )}
       {data.entries.map((entry, i) => (
         <Entry
           entry={entry}

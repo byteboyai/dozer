@@ -13,11 +13,14 @@ pub struct ReviewSnapshot<'a> {
     /// 宿主按主题解析后的 agent 颜色(如 `#47DEF0`);web 端不再写死颜色。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_color: Option<String>,
-    /// session 详情顶部总结区标题/全文/相对时间(2026-08-27 起标题/全文;
-    /// 2026-08-28 加时间;没有总结时为 `None`)。
+    /// 页面顶部的总结标题/全文(没有总结时为 `None`)。
     pub summary_title: Option<String>,
     pub summary_text: Option<String>,
-    pub summary_time: Option<String>,
+    /// 生成总结失败的提示(已按当前语言渲染)。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary_error: Option<String>,
+    /// 产品是否支持生成总结:决定没有总结时要不要显示"还没有总结"。
+    pub summaries_enabled: bool,
 }
 /// 审阅内容的来源:对话面板的
 /// conversation 详情,整段摊平加载。
@@ -46,9 +49,7 @@ pub struct ReviewView {
     /// 数据来自打开详情时已加载好的 `SessionRow`,不为此单独发请求。
     pub summary_title: Option<String>,
     pub summary_text: Option<String>,
-    /// 总结区展示的相对时间(如 "3 分钟前"),打开详情那一刻用
-    /// `SessionRow.last_ts` 算一次定格,不随详情页停留时长实时跳字
-    /// (2026-08-28 新增)。
+    /// 头部行展示的会话时间(本地时区 "YYYY-MM-DD HH:MM"),打开详情时定格。
     pub summary_time: Option<String>,
     /// 当前 `nonce` 对应的内容是否已经被 review-trace webview 报回
     /// `ReviewTraceEvent::DocumentLoaded`——`None`/不等于 `nonce` 都算"未
@@ -63,37 +64,28 @@ pub fn mark_review_loaded(review: &mut Option<ReviewView>) {
         rv.loaded_nonce = Some(rv.nonce);
     }
 }
-/// Refresh the open conversation summary and return a new serialized snapshot.
-/// Advance the nonce only when the matching row changes the displayed summary.
+/// 把列表里最新的总结同步到打开的详情;有变化返回 `true`。不动 `nonce`:页面
+/// 原地重取数据,不整页重新导航。
 pub fn refresh_open_conversation_summary(
     review: &mut Option<ReviewView>,
-    review_nonce: &mut u64,
     row: &dozer_model::SessionRow,
-) -> Option<String> {
-    let rv = review.as_mut()?;
+) -> bool {
+    let Some(rv) = review.as_mut() else {
+        return false;
+    };
     if !matches!(&rv.source, ReviewSource::Conversation(cid) if cid == &row.conversation_id) {
-        return None;
+        return false;
     }
     if rv.summary_title.as_deref() == Some(row.display_title.as_str())
         && rv.summary_text == row.summary
     {
-        return None;
+        return false;
     }
-
     rv.summary_title = Some(row.display_title.clone());
     rv.summary_text = row.summary.clone();
-    *review_nonce = review_nonce.wrapping_add(1);
-    rv.nonce = *review_nonce;
-    let snapshot = ReviewSnapshot {
-        entries: &rv.entries,
-        agent_label: rv.agent.label(),
-        agent_color: rv.agent_color.clone(),
-        summary_title: rv.summary_title.clone(),
-        summary_text: rv.summary_text.clone(),
-        summary_time: rv.summary_time.clone(),
-    };
-    serde_json::to_string(&snapshot).ok()
+    true
 }
+
 /// `review_content_pane` 该渲染哪一态(空/loading/内容三态)。抽成纯函数
 /// 供 headless 单测——视图函数本身只管把结果画出来。
 #[derive(Debug, PartialEq)]
@@ -107,11 +99,9 @@ pub fn review_pane_state(rv: Option<&ReviewView>) -> ReviewPaneState {
     let Some(rv) = rv else {
         return ReviewPaneState::Empty;
     };
-    // error / 空 entries 两种情况下 `review_webview_spec` 会销毁 webview
-    // (永远等不到 `document_loaded`),`loaded_nonce` 永远是 None——必须归入
-    // Ready 让 `review_content` 显示"⚠ 错误" / "暂无对话"文案,否则会永久
-    // 卡在"加载中…"占位。这跟"根本没有数据"、"正在加载"是两回事。
-    if rv.error.is_some() || rv.entries.is_empty() || rv.loaded_nonce == Some(rv.nonce) {
+    // 出错时 `review_webview_spec` 会销毁 webview(永远等不到
+    // `document_loaded`),必须归入 Ready 显示错误,否则永久卡在"加载中…"。
+    if rv.error.is_some() || rv.loaded_nonce == Some(rv.nonce) {
         ReviewPaneState::Ready
     } else {
         ReviewPaneState::Loading
@@ -129,7 +119,9 @@ pub fn review_webview_spec(
     scheme: &str,
 ) -> Option<ReviewWebviewSpec> {
     let rv = review?;
-    if rv.error.is_some() || rv.entries.is_empty() {
+    // 回合取回来之前(空且 `nonce == 0`)还没有可给页面的数据;回合为空时页面照样
+    // 显示总结与"暂无对话"。
+    if rv.error.is_some() || (rv.entries.is_empty() && rv.nonce == 0) {
         return None;
     }
     let loaded = rv.loaded_nonce == Some(rv.nonce);
@@ -194,9 +186,8 @@ mod review_trace_tests {
     }
 
     #[test]
-    fn refreshed_summary_rebuilds_snapshot_and_advances_nonce() {
+    fn refreshed_summary_updates_the_view_without_reloading_the_page() {
         let mut review = Some(review(5, Some(5)));
-        let mut nonce = 5;
         let row = dozer_model::SessionRow {
             conversation_id: "c1".into(),
             agent: AgentKind::Claude,
@@ -207,30 +198,20 @@ mod review_trace_tests {
             task_id: None,
         };
 
-        let json = refresh_open_conversation_summary(&mut review, &mut nonce, &row)
-            .expect("总结变化应重建快照");
+        assert!(refresh_open_conversation_summary(&mut review, &row));
 
         let rv = review.as_ref().unwrap();
         assert_eq!(rv.summary_title.as_deref(), Some("新标题"));
         assert_eq!(rv.summary_text.as_deref(), Some("新总结"));
-        assert_eq!(rv.nonce, 6);
-        assert_eq!(nonce, 6);
-        assert_eq!(
-            rv.loaded_nonce,
-            Some(5),
-            "旧加载水位应使新 WebView 进入加载态"
-        );
-        assert!(json.contains("新标题"));
-        assert!(json.contains("新总结"));
+        assert_eq!(rv.nonce, 5, "nonce 不变,页面不整页重载");
     }
 
     #[test]
-    fn unchanged_summary_does_not_reload_webview() {
+    fn unchanged_summary_reports_no_change() {
         let mut value = review(5, Some(5));
         value.summary_title = Some("已有标题".into());
         value.summary_text = Some("已有总结".into());
         let mut review = Some(value);
-        let mut nonce = 5;
         let row = dozer_model::SessionRow {
             conversation_id: "c1".into(),
             agent: AgentKind::Claude,
@@ -241,8 +222,7 @@ mod review_trace_tests {
             task_id: None,
         };
 
-        assert!(refresh_open_conversation_summary(&mut review, &mut nonce, &row).is_none());
-        assert_eq!(nonce, 5);
+        assert!(!refresh_open_conversation_summary(&mut review, &row));
         assert_eq!(review.as_ref().unwrap().nonce, 5);
     }
 }
@@ -302,12 +282,13 @@ mod review_pane_state_tests {
         assert_eq!(review_pane_state(Some(&r)), ReviewPaneState::Ready);
     }
 
-    /// 首次加载成功但会话为空:同样销毁 webview、无事件回传,必须走
-    /// Ready 显示"暂无对话",不能卡在"加载中…"。
+    /// 首次加载成功但会话为空:页面照样创建,等它报 loaded 后显示。
     #[test]
-    fn empty_entries_is_ready_even_without_loaded_nonce() {
+    fn empty_entries_waits_for_the_page_like_any_other_load() {
         let mut r = rv(3, None);
         r.entries = Vec::new();
+        assert_eq!(review_pane_state(Some(&r)), ReviewPaneState::Loading);
+        r.loaded_nonce = Some(3);
         assert_eq!(review_pane_state(Some(&r)), ReviewPaneState::Ready);
     }
 }
@@ -344,7 +325,7 @@ mod legacy_spec_tests {
         assert_eq!(review_webview_spec(None, "en"), Vec::new());
     }
     #[test]
-    fn review_webview_spec_empty_on_error_or_empty_entries() {
+    fn review_webview_spec_empty_on_error_or_before_turns_load() {
         let with_error = ReviewView {
             source: ReviewSource::Conversation("a".into()),
             entries: vec![ReviewEntry::Human { text: "hi".into() }],
@@ -365,7 +346,7 @@ mod legacy_spec_tests {
             error: None,
             agent: AgentKind::Claude,
             agent_color: None,
-            nonce: 3,
+            nonce: 0,
             summary_title: None,
             summary_text: None,
             summary_time: None,
@@ -434,11 +415,9 @@ mod legacy_spec_tests {
         let specs = review_webview_spec(Some(&rv), "en");
         assert!(specs[0].visible);
     }
-    /// 对应本计划 Review Focus"空清单分支与未 loaded 分支职责重叠":即便
-    /// `loaded_nonce == nonce`(理论上不该跟"无数据"同时成立,但要防呆),
-    /// `entries.is_empty()` 仍必须优先命中既有的"销毁 webview"分支。
+    /// 回合取回来但为空:页面仍要在,用来显示总结和"暂无对话"。
     #[test]
-    fn review_webview_spec_empty_entries_still_wins_over_loaded_nonce() {
+    fn review_webview_spec_keeps_the_page_for_empty_entries() {
         let rv = ReviewView {
             source: ReviewSource::Conversation("c1".into()),
             entries: Vec::new(),
@@ -451,7 +430,7 @@ mod legacy_spec_tests {
             summary_time: None,
             loaded_nonce: Some(3),
         };
-        assert_eq!(review_webview_spec(Some(&rv), "en"), Vec::new());
+        assert!(review_webview_spec(Some(&rv), "en")[0].visible);
     }
     #[test]
     fn review_source_conversation_id_uses_conversation_source_directly() {

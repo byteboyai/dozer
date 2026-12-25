@@ -40,5 +40,9 @@ export interface TraceData {
   agent_label?: AgentLabel;
   /** 宿主按当前主题解析后的 agent 颜色(如 #47DEF0)。 */
   agent_color?: string | null;
+  summary_title?: string | null;
+  summary_text?: string | null;
+  summary_error?: string | null;
+  summaries_enabled?: boolean;
   entries: TraceEntry[];
 }

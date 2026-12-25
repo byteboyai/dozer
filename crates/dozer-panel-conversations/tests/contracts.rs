@@ -32,7 +32,8 @@ fn review_snapshot_through_the_library_matches_the_golden() {
         agent_color: None,
         summary_title: Some("审阅 👋".into()),
         summary_text: Some("第一行\n第二行 �\u{200b}".into()),
-        summary_time: Some("3 分钟前".into()),
+        summary_error: None,
+        summaries_enabled: true,
     };
     assert_eq!(
         serde_json::to_string(&snapshot).unwrap(),
@@ -97,6 +98,9 @@ fn webview_spec_is_none_for_error_or_empty_entries_and_parked_until_loaded() {
     assert!(review_webview_spec(Some(&rv), "en", "dozer").is_none());
     rv.error = None;
     rv.entries.clear();
+    assert!(review_webview_spec(Some(&rv), "en", "dozer").is_some());
+    // 回合还没取回来:没有可给页面的数据。
+    rv.nonce = 0;
     assert!(review_webview_spec(Some(&rv), "en", "dozer").is_none());
 }
 #[test]

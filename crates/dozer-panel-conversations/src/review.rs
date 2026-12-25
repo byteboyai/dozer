@@ -550,7 +550,8 @@ mod review_golden_tests {
             agent_color: None,
             summary_title: Some("审阅 👋".into()),
             summary_text: Some("第一行\n第二行 �\u{200b}".into()),
-            summary_time: Some("3 分钟前".into()),
+            summary_error: None,
+            summaries_enabled: true,
         };
         let actual = serde_json::to_string(&snapshot).unwrap();
         assert_eq!(
