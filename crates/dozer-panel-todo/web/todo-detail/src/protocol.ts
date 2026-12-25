@@ -23,6 +23,9 @@ export interface DetailFilePayload {
 export interface DetailPayload {
   id: number;
   text: string;
+  /** agent 的受阻原因或待验收说明,显示在正文上方。 */
+  note: string | null;
+  noteBlocked: boolean;
   maxChars: number;
   scheme: 'dark' | 'light';
   labels: DetailLabels;

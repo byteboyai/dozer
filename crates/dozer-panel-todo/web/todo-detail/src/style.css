@@ -35,6 +35,11 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--body);
 /* 渲染视图:可选中、可复制;双击进入编辑。 */
 .md { height: 100%; overflow-y: auto; padding: 0 8px 8px 8px; user-select: text; -webkit-user-select: text; cursor: text; word-break: break-word; }
 .md > :first-child { margin-top: 0; }
+.md > .note { margin: 0 0 12px; padding: 8px 12px; border-radius: 6px; background: var(--card); }
+.md > .note.blocked { background: color-mix(in srgb, var(--red) 16%, transparent); }
+.note > :first-child { margin-top: 0; }
+.note > :last-child { margin-bottom: 0; }
+.note + * { margin-top: 0; }
 .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { color: var(--cream); line-height: 1.3; margin: 1.1em 0 .5em; font-weight: 600; }
 .md h1 { font-size: 1.6em; } .md h2 { font-size: 1.35em; } .md h3 { font-size: 1.15em; } .md h4 { font-size: 1.05em; }
 .md p { margin: .6em 0; }

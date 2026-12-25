@@ -74,12 +74,22 @@ function showView(): void {
   const view = document.createElement('div');
   view.className = 'md task';
   view.innerHTML = renderMarkdown(payload.text);
+  if (payload.note) view.prepend(noteBlock(payload.note, payload.noteBlocked));
   markPaths(view);
   view.addEventListener('dblclick', () => startEdit());
   view.addEventListener('click', onPathClick);
   app.appendChild(view);
   view.scrollTop = taskScrollTop;
   requestPathCheck(view);
+}
+
+/** 说明块:与正文同一套安全渲染;它不是正文,双击不进编辑。 */
+function noteBlock(note: string, blocked: boolean): HTMLElement {
+  const block = document.createElement('div');
+  block.className = blocked ? 'note blocked' : 'note';
+  block.innerHTML = renderMarkdown(note);
+  block.addEventListener('dblclick', (e) => e.stopPropagation());
+  return block;
 }
 
 /** 宿主确认存在的路径才显示为可点。 */

@@ -60,6 +60,8 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
         serde_json::json!({
             "id": item.id,
             "text": item.text,
+            "note": item.note,
+            "noteBlocked": item.work_state == Some(dozer_model::TodoWorkState::Blocked),
             "maxChars": MAX_TEXT_CHARS,
             "scheme": scheme,
             "labels": {
@@ -82,6 +84,7 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "border": hex(colors.border),
                 "card": hex(colors.card),
                 "tab-hover": hex(colors.tab_hover),
+                "red": hex(colors.red),
             },
             "paths": todo.detail_paths,
             "file": todo.detail_file.as_ref().map(|f| {
@@ -123,6 +126,44 @@ mod tests {
     fn tiny_cards_do_not_go_negative() {
         let (_, _, w, h) = web_rect(10.0, 10.0, true);
         assert_eq!((w, h), (0.0, 0.0));
+    }
+
+    fn open_detail(
+        note: Option<&str>,
+        state: Option<dozer_model::TodoWorkState>,
+    ) -> serde_json::Value {
+        let mut item: dozer_model::TodoInfo = serde_json::from_value(serde_json::json!({
+            "id": 1, "project_id": 1, "text": "任务", "done": false, "rank": 0,
+            "created_ms": 0, "completed_at_ms": null, "plan_date": null,
+            "dispatch_session_id": null, "dispatch_at_ms": null,
+        }))
+        .unwrap();
+        item.note = note.map(str::to_string);
+        item.work_state = state;
+        let ws = WorkspaceState {
+            items: vec![item],
+            detail_open: Some(0),
+            ..Default::default()
+        };
+        serde_json::from_str(&payload_json(&ws, "zh-CN").unwrap()).unwrap()
+    }
+
+    #[test]
+    fn payload_carries_note_and_blocked_flag() {
+        use dozer_model::TodoWorkState::{Blocked, Review};
+        let blocked = open_detail(Some("缺权限"), Some(Blocked));
+        assert_eq!(blocked["note"], "缺权限");
+        assert_eq!(blocked["noteBlocked"], true);
+        assert!(blocked["colors"]["red"].as_str().unwrap().starts_with('#'));
+        assert_eq!(
+            open_detail(Some("做完了"), Some(Review))["noteBlocked"],
+            false
+        );
+    }
+
+    #[test]
+    fn payload_note_is_null_when_absent() {
+        assert_eq!(open_detail(None, None)["note"], serde_json::Value::Null);
     }
 
     #[test]
