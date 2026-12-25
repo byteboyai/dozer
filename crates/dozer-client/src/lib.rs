@@ -10,7 +10,8 @@ use dozer_core::protocol::{
     CategoryMoveDirection, CodeHealthReportInfo, ConversationSummary, GroupCancelScope, GroupInfo,
     GroupMessageInfo, GroupSummaryState, LocalePreference, LocaleSnapshot, LocaleWriteOutcome,
     LocateReport, PreviewCommand, PreviewContext, ProjectInfo, Reply, Request, SessionInfo,
-    SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload, decode_line,
+    SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload, WorkInterval,
+    decode_line,
 };
 use dozer_services::{
     BookmarkService, BoxFuture, CodeHealthService, ContextService, ConversationRows,
@@ -1729,13 +1730,15 @@ impl Client {
         id: i64,
         status: dozer_core::protocol::TodoStoredStatus,
         actor: &str,
-        note: &str,
+        note: Option<&str>,
+        session_id: Option<&str>,
     ) -> Result<TodoInfo> {
         self.send_set_todo_status(Request::SetTodoStatus {
             id,
             status,
             actor: Some(actor.to_owned()),
-            note: Some(note.to_owned()),
+            note: note.map(str::to_owned),
+            session_id: session_id.map(str::to_owned),
         })
         .await
     }
@@ -1751,8 +1754,20 @@ impl Client {
             status,
             actor: actor.map(str::to_owned),
             note: None,
+            session_id: None,
         })
         .await
+    }
+
+    pub async fn list_todo_work_intervals(&self, todo_id: i64) -> Result<Vec<WorkInterval>> {
+        match self
+            .roundtrip(&Request::ListTodoWorkIntervals { todo_id })
+            .await?
+        {
+            Reply::TodoWorkIntervals { intervals } => Ok(intervals),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
     }
 
     async fn send_set_todo_status(&self, request: Request) -> Result<TodoInfo> {

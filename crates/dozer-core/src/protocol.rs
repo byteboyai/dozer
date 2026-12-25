@@ -16,7 +16,7 @@ pub use dozer_model::{
     StreamMode, SummaryBatchInfo, SummaryBatchPreview, SummaryErrorKind, SummaryJobInfo,
     SummaryJobStatus, SummaryProviderInfo, SummaryStatus, SummaryTrigger, TaskExecutionInfo,
     TaskExecutionStatus, TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, TodoWorkState,
-    ToolCallInfo, TurnRecord, UsagePayload,
+    ToolCallInfo, TurnRecord, UsagePayload, WorkInterval,
 };
 
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
@@ -636,6 +636,13 @@ pub enum Request {
         /// 改状态的同时在正文末尾追加的一段话。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
+        /// 发起方所在的会话,用来记任务的工作时段。外部渠道与界面操作没有。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    /// 某任务的工作时段。应答 `Reply::TodoWorkIntervals`。
+    ListTodoWorkIntervals {
+        todo_id: i64,
     },
     /// 列出某项目全部分类节点,扁平返回(不分页,数据量小)。
     ListCategories {
@@ -954,6 +961,9 @@ pub enum Reply {
     },
     Todos {
         todos: Vec<TodoInfo>,
+    },
+    TodoWorkIntervals {
+        intervals: Vec<WorkInterval>,
     },
     Todo {
         todo: TodoInfo,
@@ -2525,8 +2535,11 @@ mod tests {
             status: TodoStoredStatus::Suspended,
             actor: None,
             note: None,
+            session_id: None,
         };
         let line = encode_line(&status_req);
+        // 没有会话时不写这个字段:旧形状与新形状一样。
+        assert!(!line.contains("session_id"));
         assert_eq!(decode_line::<Request>(&line).unwrap(), status_req);
 
         let todo = TodoInfo {

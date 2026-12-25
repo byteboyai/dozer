@@ -2,9 +2,9 @@ use dozer_client::{Client, NewSession};
 use dozer_core::protocol::AgentKind;
 use dozer_mcp::server::{
     AddTodoCategoryParams, AddTodoParams, DozerMcpServer, EditTodoTextParams, NoParams,
-    SetTodoCategoryParams, ToggleTodoParams,
+    SetTodoCategoryParams, SetTodoStatusParams, ToggleTodoParams,
 };
-use dozer_panel_todo::capabilities::ListTodosParams;
+use dozer_panel_todo::capabilities::{AgentTodoStatus, ListTodosParams};
 use rmcp::handler::server::wrapper::Parameters;
 use std::sync::Arc;
 use std::time::Duration;
@@ -349,6 +349,52 @@ async fn todo_tools_record_the_calling_agent_and_the_person() {
     let edited_value = all.iter().find(|t| t["id"] == id + 1).expect("改过的任务");
     assert_eq!(edited_value["created_by"], "user");
     assert_eq!(edited_value["updated_by"], "claude");
+}
+
+/// agent 领任务到交付,留下一条带它会话、已结束的工作时段;人在界面上拖动不记。
+#[tokio::test]
+async fn working_on_a_task_records_an_interval_for_the_agent_session() {
+    let (sock, _guard) = start_daemon().await;
+    let session_id = session_with_agent(&sock, 1, AgentKind::Claude).await;
+    let server = DozerMcpServer::new(Client::new(sock.clone()), session_id.clone());
+    let client = Client::new(sock);
+    let todo = client.add_todo_as(1, "做点事", "user").await.unwrap();
+
+    let set = |status| {
+        server.set_todo_status(Parameters(SetTodoStatusParams {
+            id: todo.id,
+            status,
+            note: None,
+        }))
+    };
+    set(AgentTodoStatus::InProgress).await.unwrap();
+    set(AgentTodoStatus::Review).await.unwrap();
+
+    let intervals = client.list_todo_work_intervals(todo.id).await.unwrap();
+    assert_eq!(intervals.len(), 1);
+    assert_eq!(
+        intervals[0].session_id.as_deref(),
+        Some(session_id.as_str())
+    );
+    assert_eq!(intervals[0].agent.as_deref(), Some("claude"));
+    assert!(intervals[0].ended_ms.is_some());
+
+    let by_hand = client.add_todo_as(1, "人拖的", "user").await.unwrap();
+    client
+        .set_todo_status_as(
+            by_hand.id,
+            dozer_core::protocol::TodoStoredStatus::InProgress,
+            "user",
+        )
+        .await
+        .unwrap();
+    assert!(
+        client
+            .list_todo_work_intervals(by_hand.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 fn category(name: &str, parent_id: Option<i64>) -> Parameters<AddTodoCategoryParams> {

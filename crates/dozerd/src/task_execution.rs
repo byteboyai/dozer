@@ -349,6 +349,8 @@ impl TaskExecutionStore {
             row_to_attempt,
         )?;
         tx.commit()?;
+        // 面板派发开的那段工作时段到此结束。
+        crate::work_intervals::close_session(&conn, &context.conversation_id, now as u64);
         Ok(info)
     }
 
@@ -390,6 +392,8 @@ impl TaskExecutionStore {
             row_to_attempt,
         )?;
         tx.commit()?;
+        // 面板派发开的那段工作时段到此结束。
+        crate::work_intervals::close_session(&conn, &context.conversation_id, now as u64);
         Ok(info)
     }
 }

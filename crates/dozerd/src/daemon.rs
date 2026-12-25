@@ -120,6 +120,8 @@ pub async fn run(config: DaemonConfig) -> Result<()> {
     let summary_jobs = Arc::new(crate::summary_jobs::SummaryJobStore::open(&db)?);
     let backfill_registry = Arc::new(crate::session_summary_backfill::BackfillRegistry::new());
     let todos = Arc::new(crate::todo::TodoStore::new(&db)?);
+    // 上一次没来得及结束的工作时段:此刻还没有任何会话,一律按遗留处理。
+    crate::work_intervals::close_orphans(&todos, &transcripts);
     let executions = Arc::new(crate::task_execution::TaskExecutionStore::open(&db)?);
     if let Ok(recovered) = executions.recover_running()
         && recovered > 0

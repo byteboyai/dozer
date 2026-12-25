@@ -23,7 +23,7 @@ pub struct NewTodoOptions<'a> {
 }
 
 pub struct TodoStore {
-    conn: Mutex<Connection>,
+    pub(crate) conn: Mutex<Connection>,
 }
 
 fn now_ms() -> u64 {
@@ -206,6 +206,8 @@ impl TodoStore {
         )
         .context("建表")?;
         // 老库(建表时还没有 category_id/paused 列)迁移:CREATE TABLE IF NOT
+        conn.execute_batch(crate::work_intervals::SCHEMA)
+            .context("建工作时段表")?;
         // EXISTS 对已存在的表不生效,新列需要单独补。SQLite 的 ALTER TABLE
         // ADD COLUMN 没有 IF NOT EXISTS 语法,靠 PRAGMA table_info 先查有没有
         // 再决定要不要补(同 transcripts.rs 的 is_error 列前例)。
@@ -395,11 +397,14 @@ impl TodoStore {
                 updated_by = ?4
              WHERE id = ?3 RETURNING {TODO_COLUMNS}"
         );
-        conn.query_row(&sql, params![done, completed_at_ms, id, actor], row_to_todo)
+        let todo = conn
+            .query_row(&sql, params![done, completed_at_ms, id, actor], row_to_todo)
             .map_err(|e| match e {
                 rusqlite::Error::QueryReturnedNoRows => id_not_found(id),
-                e => e.into(),
-            })
+                e => anyhow::Error::from(e),
+            })?;
+        crate::work_intervals::close_open(&conn, id, now_ms());
+        Ok(todo)
     }
 
     /// 把任务设为某个已存储逻辑状态(`TodoStoredStatus`),一次 UPDATE 原子落定
@@ -462,40 +467,46 @@ impl TodoStore {
                 note = ?9
              WHERE id = ?5 AND (?8 = 0 OR (done = 0 AND paused = 0)) RETURNING {TODO_COLUMNS}"
         );
-        conn.query_row(
-            &sql,
-            params![
-                done,
-                paused,
-                unset_dispatch,
-                completed,
-                id,
-                actor,
-                work.map(TodoWorkState::as_str),
-                keep_done,
-                note
-            ],
-            row_to_todo,
-        )
-        .map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows if keep_done => {
-                // 区分「建议」与其它情况,让 agent 知道该停下而不是换个办法重试。
-                let suggested = conn
-                    .query_row(
-                        "SELECT paused = 1 AND done = 0 FROM todos WHERE id = ?1",
-                        [id],
-                        |row| row.get::<_, bool>(0),
-                    )
-                    .unwrap_or(false);
-                if suggested {
-                    anyhow::anyhow!("任务还是建议,需用户接受后才能开始做,请跳过: id={id}")
-                } else {
-                    anyhow::anyhow!("任务不存在或已经完成,不能改状态: id={id}")
+        let todo = conn
+            .query_row(
+                &sql,
+                params![
+                    done,
+                    paused,
+                    unset_dispatch,
+                    completed,
+                    id,
+                    actor,
+                    work.map(TodoWorkState::as_str),
+                    keep_done,
+                    note
+                ],
+                row_to_todo,
+            )
+            .map_err(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows if keep_done => {
+                    // 区分「建议」与其它情况,让 agent 知道该停下而不是换个办法重试。
+                    let suggested = conn
+                        .query_row(
+                            "SELECT paused = 1 AND done = 0 FROM todos WHERE id = ?1",
+                            [id],
+                            |row| row.get::<_, bool>(0),
+                        )
+                        .unwrap_or(false);
+                    if suggested {
+                        anyhow::anyhow!("任务还是建议,需用户接受后才能开始做,请跳过: id={id}")
+                    } else {
+                        anyhow::anyhow!("任务不存在或已经完成,不能改状态: id={id}")
+                    }
                 }
-            }
-            rusqlite::Error::QueryReturnedNoRows => id_not_found(id),
-            e => e.into(),
-        })
+                rusqlite::Error::QueryReturnedNoRows => id_not_found(id),
+                e => e.into(),
+            })?;
+        // 离开"进行中"就结束时段;拒绝时上面已经返回。
+        if status != TodoStoredStatus::InProgress {
+            crate::work_intervals::close_open(&conn, id, now_ms());
+        }
+        Ok(todo)
     }
 
     /// 重新交给 agent 处理时清掉进行状态(否则界面还停在"待验收")。
@@ -549,6 +560,7 @@ impl TodoStore {
                 id_not_found(id)
             });
         }
+        crate::work_intervals::delete_for(&conn, id);
         Ok(())
     }
 

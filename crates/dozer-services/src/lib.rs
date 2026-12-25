@@ -123,6 +123,13 @@ pub trait TodoService: Send + Sync {
         &self,
         project_id: i64,
     ) -> BoxFuture<'_, Result<Vec<CategoryInfo>, ServiceError>>;
+    /// 某任务的工作时段。不支持的宿主按"没有记录"处理。
+    fn list_work_intervals(
+        &self,
+        _todo_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<dozer_model::WorkInterval>, ServiceError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     fn add_todo(&self, project_id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>>;
     /// 带分类与计划日期新增。默认实现只给不支持这两项的宿主兜底。
     fn add_todo_with(

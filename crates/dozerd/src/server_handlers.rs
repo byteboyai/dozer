@@ -39,6 +39,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::GetTodoExecution { .. }
             | Request::GetTodoDetail { .. }
             | Request::SetTodoStatus { .. }
+            | Request::ListTodoWorkIntervals { .. }
             | Request::SessionBriefing { .. }
             | Request::ListMemories { .. }
             | Request::WriteMemory { .. }
@@ -384,12 +385,40 @@ pub(crate) fn handle(
             status,
             actor,
             note,
+            session_id,
         } => match todos.set_status_with_note(id, status, actor.as_deref(), note.as_deref()) {
-            Ok(todo) => Reply::Todo { todo },
+            Ok(todo) => {
+                // 用户在界面上拖进"进行中"不算有人在做,只记 agent 与外部渠道。
+                if status == dozer_core::protocol::TodoStoredStatus::InProgress
+                    && actor.as_deref() != Some("user")
+                {
+                    let conversation_id = session_id
+                        .as_deref()
+                        .and_then(|sid| registry.get(sid))
+                        .and_then(|s| conversation_id_for_session(&s, &transcripts));
+                    crate::work_intervals::record_start(
+                        &todos,
+                        id,
+                        session_id.as_deref(),
+                        actor.as_deref(),
+                        conversation_id.as_deref(),
+                    );
+                }
+                Reply::Todo { todo }
+            }
             Err(e) => Reply::Error {
                 message: format!("设置任务状态失败: {e}"),
             },
         },
+        Request::ListTodoWorkIntervals { todo_id } => {
+            crate::work_intervals::settle_exited(&todos, todo_id, &registry, &transcripts);
+            match todos.work_intervals(todo_id) {
+                Ok(intervals) => Reply::TodoWorkIntervals { intervals },
+                Err(e) => Reply::Error {
+                    message: format!("读取任务工作时段失败: {e}"),
+                },
+            }
+        }
         Request::SessionBriefing { session_id } => {
             let project_id = registry.get(&session_id).and_then(|s| s.info().project_id);
             let text = project_id.map_or_else(String::new, |project_id| {

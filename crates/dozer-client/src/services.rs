@@ -563,6 +563,16 @@ impl TodoService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn list_work_intervals(
+        &self,
+        todo_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<dozer_core::protocol::WorkInterval>, ServiceError>> {
+        Box::pin(async move {
+            Client::list_todo_work_intervals(self, todo_id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
     fn set_todo_status(
         &self,
         id: i64,

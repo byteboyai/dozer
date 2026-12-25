@@ -15,7 +15,7 @@ pub const TODO_PLAYBOOK: &str = "\
 6. 不要替用户勾选任务，也不要改用户自己写的任务文字，除非用户明确要求。
 7. 用户让你做 Todo 里的任务时：
    - 范围由用户指定（如“待办里的”“计划日期某天的”“id 为某几个的”），用 list_todos 的 status、plan_date、ids 取；只做范围内的，范围说不清就先问。“待办”不包含“建议”：取待办用 status=pending；建议任务要用户接受后才能做，set_todo_status 会拒绝。
-   - 按列表顺序一条一条做。开始前用 set_todo_status 设为 in_progress，做完设为 review（待验收），由用户验收后自己勾选完成；不要用 toggle_todo。
+   - 按列表顺序一条一条做。开始前用 set_todo_status 设为 in_progress，做完设为 review（待验收），由用户验收后自己勾选完成；不要用 toggle_todo。为某条任务提交时，提交说明里带 `todo #N`（N 是任务 id）。
    - 已经是 review 或已完成的不重复做；blocked 的只在卡点已解决时接着做。
    - 动手前先核对提交记录和代码是否已经实现；已实现的不要重做，说明依据后设为 review。
    - 做完时设为 review 并用 note 写简短结果（改了什么、验证情况、还需人工确认的部分）；note 显示在详情顶部，不要重复任务内容，也不要改写正文。

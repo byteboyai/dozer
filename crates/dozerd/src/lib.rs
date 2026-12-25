@@ -49,3 +49,4 @@ pub mod task_processor;
 pub mod todo;
 pub mod todo_category;
 pub mod transcripts;
+mod work_intervals;

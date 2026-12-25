@@ -2398,15 +2398,13 @@ impl DozerMcpServer {
         };
         let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
         require_note(status, note)?;
-        let todo = match note {
-            Some(note) => {
-                self.client
-                    .set_todo_status_noted(id, status, &actor, note)
-                    .await
-            }
-            None => self.client.set_todo_status_as(id, status, &actor).await,
-        }
-        .map_err(|e| McpError::invalid_params(format!("{e}"), None))?;
+        // 记不到会话只是少了工作时段里的会话信息,不挡状态修改。
+        let session_id = self.resolve_scope().await.ok().and_then(|s| s.session_id);
+        let todo = self
+            .client
+            .set_todo_status_noted(id, status, &actor, note, session_id.as_deref())
+            .await
+            .map_err(|e| McpError::invalid_params(format!("{e}"), None))?;
         // 旧 dozerd 会忽略 note 字段:说清楚,免得结果悄悄丢掉。
         if !note_was_saved(status, note, todo.note.as_deref()) {
             return Err(McpError::internal_error(

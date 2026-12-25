@@ -124,6 +124,14 @@ pub fn start_task(
             minted
         }
     };
+    // 面板派发也开一段;执行结束时在 `run_attempt` 里收掉。
+    crate::work_intervals::record_start(
+        todos,
+        todo.id,
+        Some(&session_id),
+        Some(agent.label()),
+        Some(&session_id),
+    );
     let context = AttemptContext {
         conversation_id: session_id,
         agent,
