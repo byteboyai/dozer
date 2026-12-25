@@ -73,7 +73,8 @@ pub enum AgentTodoStatus {
 pub struct SetTodoStatusParams {
     pub id: i64,
     pub status: AgentTodoStatus,
-    /// 在正文末尾追加的一段话(结果或卡点),原文不动。
+    /// 显示在任务详情顶部,只保留最新一条;受阻时必填(写卡在哪里),待验收时
+    /// 写做了什么。不要重复任务内容。
     #[serde(default)]
     pub note: Option<String>,
 }
@@ -189,7 +190,7 @@ pub const TOGGLE_TODO: CapabilityToolSpec = CapabilityToolSpec {
 /// 修改任务文字。
 pub const EDIT_TODO_TEXT: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("edit_todo_text", CapabilityPolicy::Write),
-    description: "修改一条任务的文字内容。新正文沿用 Markdown 语法(标题、加粗、反引号、列表按需使用),代码与文件路径放进反引号。只返回 id 和状态;只想追加结果时用 set_todo_status 的 note。",
+    description: "修改一条任务的文字内容。新正文沿用 Markdown 语法(标题、加粗、反引号、列表按需使用),代码与文件路径放进反引号。只返回 id 和状态;结果或卡点用 set_todo_status 的 note,不要写进正文。",
     params_schema: edit_schema,
 };
 
@@ -217,7 +218,7 @@ pub const SET_TODO_CATEGORY: CapabilityToolSpec = CapabilityToolSpec {
 /// 设为进行中 / 待验收。
 pub const SET_TODO_STATUS: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("set_todo_status", CapabilityPolicy::Write),
-    description: "把一条任务设为进行中(in_progress,开始做之前)、待验收(review,做完后)或受阻(blocked,做不下去时)。状态会一直保留到用户改动;完成只能由用户勾选,已完成的任务和用户还没接受的建议任务不能改。note 会追加到正文末尾(写结果或卡点),原文不动。只返回 id 和状态。",
+    description: "把一条任务设为进行中(in_progress,开始做之前)、待验收(review,做完后)或受阻(blocked,做不下去时)。状态会一直保留到用户改动;完成只能由用户勾选,已完成的任务和用户还没接受的建议任务不能改。note 显示在任务详情顶部,正文不动:受阻时必填(写卡在哪里),待验收时写做了什么。只返回 id 和状态。",
     params_schema: set_status_schema,
 };
 

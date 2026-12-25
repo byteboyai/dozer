@@ -84,7 +84,29 @@ fn todo_json(todo: &dozer_core::protocol::TodoInfo) -> serde_json::Value {
         "updated_by": todo.updated_by,
         "state": todo_state(todo),
         "plan_date": todo.plan_date,
+        "note": todo.note,
     })
+}
+
+/// 受阻必须说明卡在哪里。dozerd 也会拒绝;这里先拦,旧 dozerd 同样挡得住。
+fn require_note(status: TodoStoredStatus, note: Option<&str>) -> Result<(), McpError> {
+    if status == TodoStoredStatus::Blocked && note.is_none() {
+        return Err(McpError::invalid_params(
+            "设为受阻必须用 note 写明卡在哪里".to_string(),
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// 应答里的 `note` 是否就是传进去的那条(只有待验收和受阻会保存)。
+fn note_was_saved(status: TodoStoredStatus, sent: Option<&str>, returned: Option<&str>) -> bool {
+    match (status, sent) {
+        (TodoStoredStatus::Review | TodoStoredStatus::Blocked, Some(sent)) => {
+            returned == Some(sent)
+        }
+        _ => true,
+    }
 }
 
 /// 写操作的简短应答:不回显整段正文。
@@ -2375,6 +2397,7 @@ impl DozerMcpServer {
             AgentTodoStatus::Blocked => TodoStoredStatus::Blocked,
         };
         let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+        require_note(status, note)?;
         let todo = match note {
             Some(note) => {
                 self.client
@@ -2384,14 +2407,19 @@ impl DozerMcpServer {
             None => self.client.set_todo_status_as(id, status, &actor).await,
         }
         .map_err(|e| McpError::invalid_params(format!("{e}"), None))?;
-        // 旧 dozerd 会忽略 note:说清楚,免得结果悄悄丢掉。
-        if note.is_some_and(|n| !todo.text.ends_with(n)) {
+        // 旧 dozerd 会忽略 note 字段:说清楚,免得结果悄悄丢掉。
+        if !note_was_saved(status, note, todo.note.as_deref()) {
             return Err(McpError::internal_error(
                 "状态已改,但 note 没有写入:dozerd 版本较旧,请让用户重启 dozerd".to_string(),
                 None,
             ));
         }
-        Ok(CallToolResult::structured(todo_ack(&todo)))
+        let mut ack = todo_ack(&todo);
+        if status == TodoStoredStatus::InProgress && note.is_some() {
+            ack["note_saved"] = json!(false);
+            ack["message"] = json!("进行中不保存 note;受阻或待验收时再写");
+        }
+        Ok(CallToolResult::structured(ack))
     }
 
     pub async fn toggle_todo(
@@ -3420,6 +3448,34 @@ mod tests {
             todo_entry(found[0], &[], false)["category_name"],
             serde_json::Value::Null
         );
+    }
+
+    #[test]
+    fn list_todos_returns_the_note_except_in_brief_mode() {
+        let mut t = todo(1, false, false, None, None);
+        t.note = Some("缺权限".into());
+        assert_eq!(todo_entry(&t, &[], false)["note"], "缺权限");
+        assert!(todo_entry(&t, &[], true).get("note").is_none());
+    }
+
+    #[test]
+    fn blocked_needs_a_note_before_the_daemon_is_asked() {
+        let err = require_note(TodoStoredStatus::Blocked, None).unwrap_err();
+        assert!(err.message.contains("卡在哪里"), "{}", err.message);
+        require_note(TodoStoredStatus::Blocked, Some("缺权限")).unwrap();
+        require_note(TodoStoredStatus::Review, None).unwrap();
+    }
+
+    /// 旧 dozerd 把 note 追加到正文、不回 `note` 字段:要说清楚,不能当成写成功。
+    #[test]
+    fn a_stale_daemon_is_recognised_by_the_missing_note() {
+        use TodoStoredStatus::{Blocked, InProgress, Review};
+        assert!(note_was_saved(Review, Some("结果"), Some("结果")));
+        assert!(!note_was_saved(Review, Some("结果"), None));
+        assert!(!note_was_saved(Blocked, Some("卡住"), Some("别的")));
+        // 进行中本来就不保存 note;没传 note 也无从核对。
+        assert!(note_was_saved(InProgress, Some("x"), None));
+        assert!(note_was_saved(Review, None, None));
     }
 
     #[test]
