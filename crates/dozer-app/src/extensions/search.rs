@@ -455,20 +455,13 @@ pub(crate) fn search_card<'a>(
     ]
     .align_y(iced_widget::core::Alignment::Center);
 
-    let submit_btn = button(
-        text(if ws.running {
-            crate::i18n::host_text("search.searching", "Searching…", locale)
-        } else {
-            crate::i18n::host_text("search.search", "Search", locale)
-        })
-        .size(byteui::theme::font::body())
-        .color(byteui::theme::color::current().cream),
-    )
-    .on_press(Message::QuerySubmit)
-    .padding([6, 12])
-    .style(byteui::feedback::dialog::action_button_style(
-        byteui::theme::color::current().cream,
-    ));
+    let submit_btn =
+        dozer_ui::action_button::action_button(dozer_ui::action_button::ActionButton {
+            icon: include_bytes!("icons/search.svg"),
+            label: crate::i18n::host_text("search.search", "Search", locale),
+            busy: ws.running,
+            on_press: Some(Message::QuerySubmit),
+        });
 
     let query_row = row![query_box(ws, locale), submit_btn]
         .spacing(8)

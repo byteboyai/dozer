@@ -163,7 +163,6 @@
   "project_create.name_whitespace": "项目名称首尾不能有空白字符",
   "project_create.no_repos": "该账户名下没有仓库",
   "project_create.pick_root_dir": "选择项目根目录…",
-  "project_create.processing": "处理中…",
   "project_create.register_failed": "注册项目失败: {e}",
   "project_create.remote_repo_label": "远程仓库",
   "project_create.remote_repo_placeholder": "https://",

@@ -2070,10 +2070,13 @@ pub fn ssh_host_card<'a>(
 
     // 按钮分两组:"测试连接"靠左;保存/取消(以及编辑态才有的删除)靠右,
     // 中间用 `Fill` 空位把两组顶到卡片两端。
-    let left = row![text_btn(
-        t("form.test", "Test connection", locale),
-        byteui::theme::color::current().cream,
-        Message::TestDraftConnection
+    let left = row![dozer_ui::action_button::action_button(
+        dozer_ui::action_button::ActionButton {
+            icon: include_bytes!("icons/plug.svg"),
+            label: t("form.test", "Test connection", locale),
+            busy: matches!(status, TestStatus::Testing),
+            on_press: Some(Message::TestDraftConnection),
+        }
     )]
     .spacing(6);
     // 新建主机没有可删的对象,不渲染"删除"按钮。

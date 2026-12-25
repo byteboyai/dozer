@@ -163,7 +163,6 @@
   "project_create.name_whitespace": "Project name cannot start or end with whitespace",
   "project_create.no_repos": "This account has no repositories",
   "project_create.pick_root_dir": "Choose project root directory…",
-  "project_create.processing": "Processing…",
   "project_create.register_failed": "Failed to register project: {e}",
   "project_create.remote_repo_label": "Remote repository",
   "project_create.remote_repo_placeholder": "https://",

@@ -511,10 +511,13 @@ pub fn database_source_card<'a>(
     // "测试连接",此前只有保存/取消,靠 `dialog::actions` 整行右对齐;现在
     // 两组各自的对齐关系仍旧,`row!` 里混进一个 `Length::Fill` 子元素会让
     // 外层 `row!` 自动升级成 `Fill` 宽度,不需要再套一层 `dialog::actions`)。
-    let left = row![text_btn(
-        t("form.test_connection", "Test Connection", locale),
-        byteui::theme::color::current().cream,
-        Message::DraftTestConnection
+    let left = row![dozer_ui::action_button::action_button(
+        dozer_ui::action_button::ActionButton {
+            icon: include_bytes!("../icons/plug.svg"),
+            label: t("form.test_connection", "Test Connection", locale),
+            busy: matches!(test_status, TestStatus::Testing),
+            on_press: Some(Message::DraftTestConnection),
+        }
     )]
     .spacing(6);
     let right = row![

@@ -1105,22 +1105,19 @@ pub(crate) fn action_button_hover_style(
     }
 }
 
-fn primary_button(label: &str, msg: Message, busy: bool, locale: &str) -> Element<'static> {
-    let text_value = if busy {
-        crate::i18n::host_text("project_create.processing", "Processing…", locale)
-    } else {
-        label.to_string()
-    };
-    let btn = button(text(text_value).size(byteui::theme::font::label()))
-        .style(action_button_hover_style(
-            byteui::theme::color::current().cream,
-        ))
-        .padding([8, 20]);
-    if busy {
-        btn.into()
-    } else {
-        btn.on_press(msg).into()
-    }
+/// 新建/检出项目:耗时操作,统一用带忙碌动画的 `action_button`(文字不变)。
+fn primary_button(
+    icon: &'static [u8],
+    label: String,
+    msg: Message,
+    busy: bool,
+) -> Element<'static> {
+    dozer_ui::action_button::action_button(dozer_ui::action_button::ActionButton {
+        icon,
+        label,
+        busy,
+        on_press: Some(msg),
+    })
 }
 
 pub(crate) fn project_create_card<'a>(state: &'a State, locale: &str) -> Element<'a> {
@@ -1130,20 +1127,20 @@ pub(crate) fn project_create_card<'a>(state: &'a State, locale: &str) -> Element
     };
     let submit = match state.tab {
         Tab::Local => primary_button(
-            &crate::i18n::host_text("project_create.create_project", "Create project", locale),
+            include_bytes!("icons/folder-plus.svg"),
+            crate::i18n::host_text("project_create.create_project", "Create project", locale),
             Message::SubmitLocal,
             state.busy,
-            locale,
         ),
         Tab::Clone => primary_button(
-            &crate::i18n::host_text(
+            include_bytes!("icons/git-branch.svg"),
+            crate::i18n::host_text(
                 "project_create.checkout_project",
                 "Check out project",
                 locale,
             ),
             Message::SubmitClone,
             state.busy,
-            locale,
         ),
     };
     let error_row: Element<'_> = if let Some(err) = &state.error {
