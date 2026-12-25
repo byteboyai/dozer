@@ -212,6 +212,22 @@ pub async fn run(config: DaemonConfig) -> Result<()> {
     } else {
         None
     };
+    if features.summaries {
+        groups.set_summary_factory(Arc::new(|| {
+            use crate::summary_config::SummaryProviderResolution as Resolution;
+            match crate::summary_config::resolve_provider(None, None) {
+                Resolution::Required => Err("未配置总结器".into()),
+                Resolution::Configured(config, _) => Ok((
+                    config.clone(),
+                    Box::new(crate::summary_pipeline::ProviderSummarizer {
+                        agent: config.provider,
+                        config,
+                        cwd: paths::state_dir().join("summary-scratch"),
+                    }) as Box<dyn crate::summary_pipeline::Summarizer>,
+                )),
+            }
+        }));
+    }
     let (summary_service, summary_worker, summary_shutdown) = if features.summaries {
         let summary_service = Arc::new(crate::summary_service::SummaryService {
             jobs: summary_jobs.clone(),

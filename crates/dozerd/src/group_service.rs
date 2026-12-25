@@ -16,8 +16,13 @@ use dozer_core::protocol::{GroupCancelScope, GroupMessageInfo};
 use dozer_core::sync::LockRecover;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tokio::sync::{mpsc, watch};
+
+use crate::group_store::SummaryInput;
+use crate::summary_config::SummaryConfig;
+use crate::summary_pipeline::{Budget, PipelineError, PromptSet, Summarizer, run_pipeline_with};
+use dozer_core::protocol::{GroupSummaryState, TurnRecord};
 
 dozer_core::scope!(LOG, module, "group_chat");
 
@@ -28,6 +33,34 @@ pub struct PostOutcome {
     pub human: GroupMessageInfo,
     pub placeholders: Vec<GroupMessageInfo>,
     pub unknown_handles: Vec<String>,
+}
+
+/// 每次生成现造一个总结器(配置在调用时读,改配置不用重启)。
+pub type SummaryFactory =
+    Arc<dyn Fn() -> Result<(SummaryConfig, Box<dyn Summarizer>), String> + Send + Sync>;
+
+/// 总结的进行态,只在内存里:重启后回到"没在生成"。
+enum SummaryRun {
+    Generating,
+    Failed(String),
+}
+
+fn summary_error_text(error: PipelineError) -> String {
+    use crate::summary_provider::SummaryInvokeError as Invoke;
+    match error {
+        PipelineError::BudgetExceeded => "总结超出调用预算".into(),
+        PipelineError::InputUnavailable => "没有可总结的消息".into(),
+        PipelineError::Invoke(
+            Invoke::Authentication(m)
+            | Invoke::RateLimit(m)
+            | Invoke::UnsupportedCapability(m)
+            | Invoke::NonzeroExit(_, m),
+        ) => m,
+        PipelineError::Invoke(Invoke::Timeout) => "总结器超时".into(),
+        PipelineError::Invoke(Invoke::ConfigurationRequired) => "未配置总结器".into(),
+        PipelineError::Invoke(Invoke::Spawn(_)) => "无法启动总结器，请检查总结器配置".into(),
+        _ => "总结器输出无效".into(),
+    }
 }
 
 type ProjectDirFn = Arc<dyn Fn(i64) -> Option<PathBuf> + Send + Sync>;
@@ -48,6 +81,8 @@ pub struct GroupService {
     project_dir: ProjectDirFn,
     workers: Mutex<HashMap<i64, Worker>>,
     stopping: Mutex<bool>,
+    summary_factory: OnceLock<SummaryFactory>,
+    summaries: Mutex<HashMap<i64, SummaryRun>>,
 }
 
 impl GroupService {
@@ -62,6 +97,8 @@ impl GroupService {
             project_dir,
             workers: Mutex::new(HashMap::new()),
             stopping: Mutex::new(false),
+            summary_factory: OnceLock::new(),
+            summaries: Mutex::new(HashMap::new()),
         })
     }
 
@@ -159,6 +196,114 @@ impl GroupService {
         })
     }
 
+    pub fn set_summary_factory(&self, factory: SummaryFactory) {
+        let _ = self.summary_factory.set(factory);
+    }
+
+    pub fn summary_state(&self, group_id: i64) -> Result<GroupSummaryState> {
+        // 先读进行态再读库:反过来的话,刚好在两次读之间生成完会漏掉新总结,
+        // 又报"没在生成",GUI 就此停止轮询。
+        let (generating, error) = match self.summaries.lock_recover("summaries").get(&group_id) {
+            Some(SummaryRun::Generating) => (true, None),
+            Some(SummaryRun::Failed(error)) => (false, Some(error.clone())),
+            None => (false, None),
+        };
+        let stored = self.store.load_summary(group_id)?;
+        let covered = stored.as_ref().map_or(0, |s| s.covered_seq);
+        Ok(GroupSummaryState {
+            uncovered: self.store.summarizable_after(group_id, covered)?,
+            updated_ms: stored.as_ref().map(|s| s.updated_ms),
+            summary: stored.map(|s| s.summary),
+            generating,
+            error,
+        })
+    }
+
+    pub fn generate_summary(self: &Arc<Self>, group_id: i64) -> Result<GroupSummaryState> {
+        if *self.stopping.lock_recover("group admission") {
+            bail!("Unavailable: group runtime draining");
+        }
+        self.store.get_group(group_id)?;
+        let Some(factory) = self.summary_factory.get().cloned() else {
+            bail!("总结功能未启用");
+        };
+        let input = self.store.summary_input(group_id)?;
+        if input.lines.is_empty() {
+            bail!("没有可总结的消息");
+        }
+        {
+            let mut runs = self.summaries.lock_recover("summaries");
+            if matches!(runs.get(&group_id), Some(SummaryRun::Generating)) {
+                drop(runs);
+                return self.summary_state(group_id);
+            }
+            runs.insert(group_id, SummaryRun::Generating);
+        }
+        let svc = Arc::clone(self);
+        let runtime = tokio::runtime::Handle::current();
+        // 管线的 future 不要求 Send,同总结 worker 一样在阻塞线程里驱动。
+        tokio::task::spawn_blocking(move || {
+            let result = runtime.block_on(svc.summarize(group_id, factory, input));
+            let mut runs = svc.summaries.lock_recover("summaries");
+            // 条目已被删群清掉时不再写回。
+            if !runs.contains_key(&group_id) {
+                return;
+            }
+            match result {
+                Ok(()) => {
+                    runs.remove(&group_id);
+                }
+                Err(error) => {
+                    dozer_core::log_warn!(LOG, group_id, error = %error, "群聊总结失败");
+                    runs.insert(group_id, SummaryRun::Failed(error));
+                }
+            }
+        });
+        self.summary_state(group_id)
+    }
+
+    async fn summarize(
+        &self,
+        group_id: i64,
+        factory: SummaryFactory,
+        input: SummaryInput,
+    ) -> Result<(), String> {
+        let (config, mut summarizer) = factory()?;
+        let turns: Vec<TurnRecord> = input
+            .lines
+            .iter()
+            .map(|line| TurnRecord {
+                turn_index: line.seq,
+                role: if line.speaker == "用户" {
+                    "human"
+                } else {
+                    "ai"
+                }
+                .into(),
+                content: format!("[{}] {}", line.speaker, line.text),
+                ..Default::default()
+            })
+            .collect();
+        let summary = run_pipeline_with(
+            &turns,
+            &config,
+            summarizer.as_mut(),
+            &mut Budget::new(),
+            &PromptSet::group_chat(),
+        )
+        .await
+        .map_err(summary_error_text)?;
+        self.store
+            .save_summary(
+                group_id,
+                &summary.summary,
+                input.covered_seq,
+                config.provider.label(),
+            )
+            .map_err(|e| format!("保存总结失败: {e}"))?;
+        Ok(())
+    }
+
     pub fn cancel(&self, group_id: i64, scope: GroupCancelScope) {
         if scope == GroupCancelScope::Round {
             // 先清排队的,再停当前的:避免当前这位被停后 worker 立刻启动下一位。
@@ -188,6 +333,7 @@ impl GroupService {
     pub fn delete_group(&self, group_id: i64) -> Result<()> {
         self.cancel(group_id, GroupCancelScope::Round);
         self.store.delete_group(group_id)?;
+        self.summaries.lock_recover("summaries").remove(&group_id);
         self.workers.lock_recover("workers lock").remove(&group_id);
         Ok(())
     }
@@ -803,5 +949,139 @@ mod tests {
         })
         .await;
         assert!(runner.prompts().is_empty());
+    }
+
+    /// 假总结器:记下收到的数据;`gate` 打开前挂起;`fail` 时返回错误。
+    #[derive(Clone, Default)]
+    struct FakeSummary {
+        data: Arc<StdMutex<Vec<String>>>,
+        started: Arc<StdMutex<usize>>,
+        hold: Arc<std::sync::atomic::AtomicBool>,
+        fail: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl crate::summary_pipeline::Summarizer for FakeSummary {
+        fn call(
+            &mut self,
+            _instruction: &str,
+            data: &str,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Result<String, crate::summary_pipeline::PipelineError>,
+                    > + Send
+                    + 'static,
+            >,
+        > {
+            self.data.lock().unwrap().push(data.to_string());
+            let this = self.clone();
+            Box::pin(async move {
+                while this.hold.load(std::sync::atomic::Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                if this.fail.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(crate::summary_pipeline::PipelineError::BudgetExceeded);
+                }
+                Ok(r#"{"title":"t","summary":"结论","goals":[],"actions":[],"decisions":[],"results":[],"incomplete":[]}"#.to_string())
+            })
+        }
+    }
+
+    fn with_summary(f: &Fixture) -> FakeSummary {
+        let fake = FakeSummary::default();
+        let factory = fake.clone();
+        f.svc.set_summary_factory(Arc::new(move || {
+            *factory.started.lock().unwrap() += 1;
+            let config =
+                match crate::summary_config::resolve_provider(Some(AgentKind::Claude), None) {
+                    crate::summary_config::SummaryProviderResolution::Configured(c, _) => c,
+                    _ => unreachable!(),
+                };
+            Ok((config, Box::new(factory.clone()) as _))
+        }));
+        fake
+    }
+
+    async fn settled(f: &Fixture) -> dozer_core::protocol::GroupSummaryState {
+        for _ in 0..400 {
+            let state = f.svc.summary_state(f.gid).unwrap();
+            if !state.generating {
+                return state;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("总结一直没结束");
+    }
+
+    fn say(f: &Fixture, text: &str) {
+        f.svc.store().post_human_message(f.gid, text, &[]).unwrap();
+    }
+
+    #[tokio::test]
+    async fn generates_and_saves_with_speaker_labels() {
+        let f = fixture(FakeRunner::new(vec![]));
+        let fake = with_summary(&f);
+        say(&f, "要不要换方案");
+        assert!(f.svc.generate_summary(f.gid).unwrap().generating);
+        let state = settled(&f).await;
+        assert_eq!(state.summary.as_deref(), Some("结论"));
+        assert_eq!((state.uncovered, state.error), (0, None));
+        assert!(fake.data.lock().unwrap()[0].contains("[用户] 要不要换方案"));
+        say(&f, "再补一句");
+        assert_eq!(f.svc.summary_state(f.gid).unwrap().uncovered, 1);
+    }
+
+    #[tokio::test]
+    async fn second_request_while_running_does_not_start_again() {
+        let f = fixture(FakeRunner::new(vec![]));
+        let fake = with_summary(&f);
+        fake.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+        say(&f, "一");
+        assert!(f.svc.generate_summary(f.gid).unwrap().generating);
+        assert!(f.svc.generate_summary(f.gid).unwrap().generating);
+        fake.hold.store(false, std::sync::atomic::Ordering::SeqCst);
+        settled(&f).await;
+        assert_eq!(*fake.started.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn failure_keeps_previous_summary_and_reports_error() {
+        let f = fixture(FakeRunner::new(vec![]));
+        let fake = with_summary(&f);
+        say(&f, "一");
+        f.svc.generate_summary(f.gid).unwrap();
+        settled(&f).await;
+        fake.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+        say(&f, "二");
+        f.svc.generate_summary(f.gid).unwrap();
+        let state = settled(&f).await;
+        assert_eq!(state.summary.as_deref(), Some("结论"));
+        assert!(state.error.is_some());
+        assert_eq!(state.uncovered, 1);
+    }
+
+    #[tokio::test]
+    async fn empty_input_or_missing_factory_is_rejected() {
+        let f = fixture(FakeRunner::new(vec![]));
+        say(&f, "一");
+        let err = f.svc.generate_summary(f.gid).unwrap_err().to_string();
+        assert!(err.contains("总结功能未启用"), "{err}");
+        let f = fixture(FakeRunner::new(vec![]));
+        with_summary(&f);
+        let err = f.svc.generate_summary(f.gid).unwrap_err().to_string();
+        assert!(err.contains("没有可总结的消息"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn group_deleted_during_generation_is_not_saved() {
+        let f = fixture(FakeRunner::new(vec![]));
+        let fake = with_summary(&f);
+        fake.hold.store(true, std::sync::atomic::Ordering::SeqCst);
+        say(&f, "一");
+        f.svc.generate_summary(f.gid).unwrap();
+        f.svc.delete_group(f.gid).unwrap();
+        fake.hold.store(false, std::sync::atomic::Ordering::SeqCst);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(f.svc.store().load_summary(f.gid).unwrap().is_none());
     }
 }
