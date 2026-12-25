@@ -209,7 +209,7 @@ impl GroupService {
             None => (false, None),
         };
         let stored = self.store.load_summary(group_id)?;
-        let covered = stored.as_ref().map_or(0, |s| s.covered_seq);
+        let covered = stored.as_ref().map(|s| s.covered).unwrap_or_default();
         Ok(GroupSummaryState {
             uncovered: self.store.summarizable_after(group_id, covered)?,
             updated_ms: stored.as_ref().map(|s| s.updated_ms),
@@ -297,7 +297,7 @@ impl GroupService {
             .save_summary(
                 group_id,
                 &summary.summary,
-                input.covered_seq,
+                input.covered,
                 config.provider.label(),
             )
             .map_err(|e| format!("保存总结失败: {e}"))?;
@@ -1083,5 +1083,26 @@ mod tests {
         fake.hold.store(false, std::sync::atomic::Ordering::SeqCst);
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(f.svc.store().load_summary(f.gid).unwrap().is_none());
+    }
+
+    /// 重试的回复沿用原序号:总结之后才答上来,必须算作"未总结"。
+    #[tokio::test]
+    async fn a_retried_reply_after_summarizing_counts_as_uncovered() {
+        let f = fixture(FakeRunner::new(vec![]));
+        with_summary(&f);
+        let store = f.svc.store();
+        let (_, placeholders) = store
+            .post_human_message(f.gid, "问题", &[f.claude])
+            .unwrap();
+        let reply = placeholders[0].id;
+        store.try_start(reply).unwrap();
+        store.fail(reply, "超时", None).unwrap();
+        say(&f, "再说一句");
+        f.svc.generate_summary(f.gid).unwrap();
+        assert_eq!(settled(&f).await.uncovered, 0);
+        store.requeue(reply).unwrap();
+        store.try_start(reply).unwrap();
+        store.finish(reply, "补上的回答", 1).unwrap();
+        assert_eq!(f.svc.summary_state(f.gid).unwrap().uncovered, 1);
     }
 }

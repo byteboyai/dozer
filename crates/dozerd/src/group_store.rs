@@ -27,17 +27,26 @@ pub struct SummaryLine {
     pub text: String,
 }
 
+/// 一次总结覆盖到哪里。只看 `seq` 不够:重试沿用原序号,得靠 `rev`(每次
+/// 改动都递增)认出"总结之后才变的消息"。
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SummaryMark {
+    /// 覆盖到的序号;不越过最早一条还没答完的消息。
+    pub seq: i64,
+    /// 取输入那一刻本群最大的 `rev`。
+    pub rev: i64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SummaryInput {
     pub lines: Vec<SummaryLine>,
-    /// 这次总结覆盖到的序号;不越过最早一条还没答完的消息。
-    pub covered_seq: i64,
+    pub covered: SummaryMark,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredSummary {
     pub summary: String,
-    pub covered_seq: i64,
+    pub covered: SummaryMark,
     pub updated_ms: u64,
 }
 
@@ -260,6 +269,7 @@ impl GroupStore {
                 group_id INTEGER PRIMARY KEY,
                 summary TEXT NOT NULL,
                 covered_seq INTEGER NOT NULL,
+                covered_rev INTEGER NOT NULL,
                 provider TEXT NOT NULL,
                 updated_ms INTEGER NOT NULL
              );",
@@ -768,31 +778,38 @@ impl GroupStore {
             })
         })?;
         let lines = rows.collect::<rusqlite::Result<Vec<_>>>()?;
-        let covered_seq = lines.last().map_or(0, |l| l.seq);
-        Ok(SummaryInput { lines, covered_seq })
+        let covered = SummaryMark {
+            seq: lines.last().map_or(0, |l| l.seq),
+            rev: next_rev(&conn, group_id)? - 1,
+        };
+        Ok(SummaryInput { lines, covered })
     }
 
-    pub fn summarizable_after(&self, group_id: i64, seq: i64) -> Result<u32> {
+    /// 还没进总结的可总结消息数:序号在水位之后,或水位之后改动过。
+    pub fn summarizable_after(&self, group_id: i64, mark: SummaryMark) -> Result<u32> {
         let conn = self.conn.lock_recover("group_store.db");
         let sql = format!(
             "SELECT COUNT(*) FROM chat_group_messages m
-             WHERE m.group_id = ?1 AND m.seq > ?2 AND {SUMMARIZABLE}"
+             WHERE m.group_id = ?1 AND (m.seq > ?2 OR m.rev > ?3) AND {SUMMARIZABLE}"
         );
-        Ok(conn.query_row(&sql, params![group_id, seq], |r| r.get(0))?)
+        Ok(conn.query_row(&sql, params![group_id, mark.seq, mark.rev], |r| r.get(0))?)
     }
 
     pub fn load_summary(&self, group_id: i64) -> Result<Option<StoredSummary>> {
         let conn = self.conn.lock_recover("group_store.db");
         Ok(conn
             .query_row(
-                "SELECT summary, covered_seq, updated_ms FROM chat_group_summaries
+                "SELECT summary, covered_seq, covered_rev, updated_ms FROM chat_group_summaries
                  WHERE group_id = ?1",
                 [group_id],
                 |r| {
                     Ok(StoredSummary {
                         summary: r.get(0)?,
-                        covered_seq: r.get(1)?,
-                        updated_ms: r.get::<_, i64>(2)? as u64,
+                        covered: SummaryMark {
+                            seq: r.get(1)?,
+                            rev: r.get(2)?,
+                        },
+                        updated_ms: r.get::<_, i64>(3)? as u64,
                     })
                 },
             )
@@ -804,16 +821,23 @@ impl GroupStore {
         &self,
         group_id: i64,
         summary: &str,
-        covered_seq: i64,
+        covered: SummaryMark,
         provider: &str,
     ) -> Result<bool> {
         let conn = self.conn.lock_recover("group_store.db");
         let n = conn.execute(
             "INSERT OR REPLACE INTO chat_group_summaries
-               (group_id, summary, covered_seq, provider, updated_ms)
-             SELECT ?1, ?2, ?3, ?4, ?5
+               (group_id, summary, covered_seq, covered_rev, provider, updated_ms)
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6
              WHERE EXISTS (SELECT 1 FROM chat_groups WHERE id = ?1)",
-            params![group_id, summary, covered_seq, provider, now_ms() as i64],
+            params![
+                group_id,
+                summary,
+                covered.seq,
+                covered.rev,
+                provider,
+                now_ms() as i64
+            ],
         )?;
         Ok(n > 0)
     }
@@ -857,6 +881,10 @@ mod tests {
         (g.id, g.members[0].id, g.members[1].id)
     }
 
+    fn mark(seq: i64) -> SummaryMark {
+        SummaryMark { seq, rev: seq }
+    }
+
     fn mention(s: &GroupStore, gid: i64, members: &[i64]) -> Vec<GroupMessageInfo> {
         s.post_human_message(gid, "问题", members).unwrap().1
     }
@@ -877,7 +905,7 @@ mod tests {
             .map(|l| (l.speaker.as_str(), l.text.as_str()))
             .collect();
         assert_eq!(lines, [("用户", "问题"), ("@codex", "方案可行")]);
-        assert_eq!(input.covered_seq, p[1].seq);
+        assert_eq!(input.covered.seq, p[1].seq);
     }
 
     #[test]
@@ -889,10 +917,10 @@ mod tests {
         s.try_start(p[1].id).unwrap();
         s.finish(p[1].id, "先答完", 1).unwrap();
         let input = s.summary_input(gid).unwrap();
-        assert_eq!(input.covered_seq, p[0].seq - 1);
+        assert_eq!(input.covered.seq, p[0].seq - 1);
         assert_eq!(input.lines.len(), 1);
         s.finish(p[0].id, "晚到的回复", 1).unwrap();
-        assert_eq!(s.summarizable_after(gid, input.covered_seq).unwrap(), 2);
+        assert_eq!(s.summarizable_after(gid, input.covered).unwrap(), 2);
     }
 
     #[test]
@@ -900,10 +928,10 @@ mod tests {
         let (_d, s) = store();
         let (gid, _, _) = group_with_two(&s);
         assert!(s.load_summary(gid).unwrap().is_none());
-        assert!(s.save_summary(gid, "一", 1, "claude").unwrap());
-        assert!(s.save_summary(gid, "二", 3, "claude").unwrap());
+        assert!(s.save_summary(gid, "一", mark(1), "claude").unwrap());
+        assert!(s.save_summary(gid, "二", mark(3), "claude").unwrap());
         let got = s.load_summary(gid).unwrap().unwrap();
-        assert_eq!((got.summary.as_str(), got.covered_seq), ("二", 3));
+        assert_eq!((got.summary.as_str(), got.covered), ("二", mark(3)));
         assert!(got.updated_ms > 0);
     }
 
@@ -911,10 +939,10 @@ mod tests {
     fn delete_group_removes_summary_and_save_afterwards_is_refused() {
         let (_d, s) = store();
         let (gid, _, _) = group_with_two(&s);
-        s.save_summary(gid, "一", 1, "claude").unwrap();
+        s.save_summary(gid, "一", mark(1), "claude").unwrap();
         s.delete_group(gid).unwrap();
         assert!(s.load_summary(gid).unwrap().is_none());
-        assert!(!s.save_summary(gid, "复活", 2, "claude").unwrap());
+        assert!(!s.save_summary(gid, "复活", mark(2), "claude").unwrap());
         assert!(s.load_summary(gid).unwrap().is_none());
     }
 

@@ -163,6 +163,8 @@ pub enum Effect {
     FetchMessages { group_id: i64 },
     /// 新建群(主题由弹窗输入提供)。
     CreateGroup { topic: String },
+    /// 单独取一次总结状态(没有轮询可以顺带时)。
+    FetchSummary { group_id: i64 },
     /// 请求 dozerd 生成当前群的总结。
     GenerateSummary { group_id: i64 },
     /// 群创建成功后批量加入已勾选的 agent(handle 默认取品牌名,角色留空)。
@@ -506,6 +508,7 @@ pub fn update(state: &mut WorkspaceState, msg: Message) -> Vec<Effect> {
             } else {
                 None
             };
+            let nobody_replies = placeholders.is_empty();
             let mut newest = human.created_ms;
             upsert(&mut state.messages, human);
             for p in placeholders {
@@ -513,7 +516,12 @@ pub fn update(state: &mut WorkspaceState, msg: Message) -> Vec<Effect> {
                 upsert(&mut state.messages, p);
             }
             state.touch_group_last_message(group_id, newest);
-            Vec::new()
+            // 有人回复时轮询会顺带刷新总结;没人回复就得单独取一次。
+            if nobody_replies {
+                vec![Effect::FetchSummary { group_id }]
+            } else {
+                Vec::new()
+            }
         }
         Message::MessageUpdated(_, message) => {
             if state.selected == Some(message.group_id) {
@@ -842,6 +850,21 @@ pub fn run_effect(
         Effect::FetchMessages { group_id } => {
             spawn_fetch_messages(requests, project_id, group_id, 0, io)
         }
+        Effect::FetchSummary { group_id } => {
+            let io = io.with_request(requests.scope(Some(project_id)), Message::AsyncResult);
+            io.spawn(move |services, io| async move {
+                let result = services
+                    .group_chat
+                    .group_summary(group_id)
+                    .await
+                    .map_err(|e| e.message);
+                io.emit(Message::SummaryLoaded {
+                    project_id,
+                    group_id,
+                    result,
+                });
+            });
+        }
         Effect::GenerateSummary { group_id } => {
             // 不走请求令牌:切群后旧群的应答按 group_id 丢弃。
             let io = io.with_request(requests.scope(Some(project_id)), Message::AsyncResult);
@@ -1006,6 +1029,25 @@ mod review_focus_tests {
             },
         );
         state
+    }
+
+    /// 没点名任何人就不会有轮询,总结的"未总结条数"得靠这次单独刷新。
+    #[test]
+    fn posting_without_a_mention_refreshes_the_summary() {
+        let mut state = state_with_one_message();
+        let posted = |placeholders| Message::Posted {
+            project_id: 7,
+            group_id: 1,
+            human: msg(2, 2, 2, None),
+            placeholders,
+            unknown: vec![],
+        };
+        assert_eq!(
+            update(&mut state, posted(vec![])),
+            vec![Effect::FetchSummary { group_id: 1 }]
+        );
+        let queued = msg(3, 3, 3, Some(GroupMessageStatus::Queued));
+        assert!(update(&mut state, posted(vec![queued])).is_empty());
     }
 
     #[test]
