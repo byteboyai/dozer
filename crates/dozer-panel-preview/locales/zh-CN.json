@@ -43,5 +43,6 @@
   "preview.load_timeout_retry": "预览加载超时,请重试",
   "preview.open_external": "在系统应用中打开",
   "preview.reload_failed_notice": "无法重新读取 {name},当前显示的是旧内容",
-  "preview.retry": "重试"
+  "preview.retry": "重试",
+  "preview.save_before_mode_switch": "有未保存的修改,请先保存(⌘S)再切换视图"
 }

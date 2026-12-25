@@ -3338,3 +3338,39 @@ fn tab_bar_drag_events_become_effects() {
         );
     }
 }
+
+/// 有未保存修改时切换查看模式会撤掉编辑器网页、丢失正文:必须拒绝切换并提示
+/// (Markdown 源码、JSON 文本、CSV 原文三条切换路径)。
+#[test]
+fn switching_view_mode_with_unsaved_changes_is_refused_with_a_notice() {
+    let dir = tempfile::tempdir().unwrap();
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    type Toggle = fn(usize, usize) -> Message;
+    let cases: [(&str, &str, Toggle); 3] = [
+        ("a.md", "# hi\n", |_, idx| Message::ToggleRenderMode(idx)),
+        ("a.json", "{\"a\":1}\n", |id, _| Message::JsonModeToggle(id)),
+        ("a.csv", "a,b\n1,2\n", |id, _| {
+            Message::TabularTextModeToggle(id)
+        }),
+    ];
+    for (name, content, toggle) in cases {
+        let path = file(dir.path(), name, content);
+        let mut st = PreviewPanelState::default();
+        let id = st.pane.open_path(path.clone());
+        let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
+        // 进到 editor host 模式后弄脏。
+        let _ = update(&mut st, toggle(id, idx), &c);
+        let tab = st.pane.tabs_mut().iter_mut().find(|t| t.id == id).unwrap();
+        assert!(tab.uses_editor_host(), "{name}: 应进入 editor host 模式");
+        tab.dirty = true;
+        let _ = st.pane.take_outbox();
+
+        let _ = update(&mut st, toggle(id, idx), &c);
+
+        let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+        assert!(tab.uses_editor_host(), "{name}: 脏页签不得切走");
+        assert!(tab.dirty, "{name}: 脏标保留");
+        assert_eq!(st.pane.take_outbox().len(), 1, "{name}: 应提示先保存");
+    }
+}

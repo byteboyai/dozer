@@ -43,5 +43,6 @@
   "preview.load_timeout_retry": "Preview load timed out; please retry",
   "preview.open_external": "Open in system app",
   "preview.reload_failed_notice": "Could not re-read {name}; showing the previous content",
-  "preview.retry": "Retry"
+  "preview.retry": "Retry",
+  "preview.save_before_mode_switch": "Unsaved changes: save (⌘S) before switching the view"
 }

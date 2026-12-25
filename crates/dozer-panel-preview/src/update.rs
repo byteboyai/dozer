@@ -93,7 +93,9 @@ pub fn update(state: &mut PreviewPanelState, msg: Message, ctx: &UpdateCtx<'_>) 
         }
         Message::ConflictReload(tab_id) => conflict_reload(&mut state.pane, ctx, tab_id, &mut fx),
         Message::TabularTextModeToggle(tab_id) => {
-            if let Some(tab) = state.pane.tabs_mut().iter_mut().find(|t| t.id == tab_id)
+            if refuse_mode_switch_if_unsaved(&mut state.pane, tab_id) {
+                // 已提示,保持当前模式。
+            } else if let Some(tab) = state.pane.tabs_mut().iter_mut().find(|t| t.id == tab_id)
                 && let Some(PreviewBackend::Tabular(tabular)) = tab.backend.as_mut()
             {
                 tabular.mode = match tabular.mode {
@@ -103,7 +105,9 @@ pub fn update(state: &mut PreviewPanelState, msg: Message, ctx: &UpdateCtx<'_>) 
             }
         }
         Message::JsonModeToggle(tab_id) => {
-            if let Some((tab_id, generation)) = toggle_json_mode(&mut state.pane, tab_id) {
+            if refuse_mode_switch_if_unsaved(&mut state.pane, tab_id) {
+                // 已提示,保持当前模式。
+            } else if let Some((tab_id, generation)) = toggle_json_mode(&mut state.pane, tab_id) {
                 fx.push(Effect::ScheduleLoadTimeout {
                     tab_id,
                     generation,
@@ -512,6 +516,11 @@ fn toggle_render_mode(
     idx: usize,
     fx: &mut Vec<Effect>,
 ) {
+    if let Some(tab_id) = state.pane.tabs().get(idx).map(|t| t.id)
+        && refuse_mode_switch_if_unsaved(&mut state.pane, tab_id)
+    {
+        return;
+    }
     let in_code_mode = state
         .pane
         .tabs()
@@ -540,6 +549,29 @@ fn toggle_render_mode(
         });
     }
     drain_plantuml_reloads(&mut state.pane, ctx, fx);
+}
+
+/// 切换查看模式会撤掉编辑器网页,而正文只在网页里:有未保存修改时拒绝切换并
+/// 提示先保存,返回 `true`。
+fn refuse_mode_switch_if_unsaved(pane: &mut PreviewPane, tab_id: usize) -> bool {
+    let unsaved = pane
+        .tabs()
+        .iter()
+        .any(|t| t.id == tab_id && t.dirty && t.uses_editor_host());
+    if unsaved {
+        pane.notices.push_keyed_cooldown(
+            dozer_panel_host::NoticeLevel::Warning,
+            crate::i18n::panel_keyed_args(
+                PANEL_OWNER,
+                "preview.save_before_mode_switch",
+                "Unsaved changes: save (⌘S) before switching the view",
+                &[],
+            ),
+            format!("preview-unsaved-switch:{tab_id}"),
+            std::time::Instant::now(),
+        );
+    }
+    unsaved
 }
 
 fn toggle_json_mode(pane: &mut PreviewPane, tab_id: usize) -> Option<(usize, u64)> {
