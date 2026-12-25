@@ -1575,18 +1575,19 @@ impl PreviewPane {
         }
     }
 
-    /// 关闭前的保存分流:目标 tab 是**脏的 CodeMirror 编辑器**时,Rust 侧
+    /// 关闭前的保存分流:目标 tab 是**脏的 editor host 页签**(含 Markdown
+    /// 源码、JSON/CSV 原文、代码等所有 `uses_editor_host` 查看器)时,Rust 侧
     /// 不持有全文,不能像老 iced editor 那样就地写盘。改为向 host 下发
     /// `SaveDocument`(host 用当前 buffer 回 `save_requested`,见
     /// `EditorEvent::SaveRequested` 的落盘 + 完成关闭逻辑),把 tab id 记进
     /// `pending_close`,等保存回来再真正移除。返回是否走了这条异步路径
-    /// (`true` 时调用方**不要**再 `close`)。非 CodeMirror / 不脏的 tab 返回
+    /// (`true` 时调用方**不要**再 `close`)。非 editor host / 不脏的 tab 返回
     /// `false`,调用方维持原同步关闭路径。
     pub fn request_save_before_close_if_dirty(&mut self, idx: usize) -> bool {
         let Some(tab) = self.tabs.get(idx) else {
             return false;
         };
-        if !tab.dirty || !tab.uses_codemirror() {
+        if !tab.dirty || !tab.uses_editor_host() {
             return false;
         }
         let tab_id = tab.id;
@@ -1602,7 +1603,7 @@ impl PreviewPane {
     /// (调用方不要关),由确认框的三个选项收尾。
     pub fn ask_before_close(&mut self, idx: usize) -> bool {
         match self.tabs.get(idx) {
-            Some(tab) if tab.dirty && tab.uses_codemirror() => {
+            Some(tab) if tab.dirty && tab.uses_editor_host() => {
                 self.close_confirm = Some(tab.id);
                 true
             }
@@ -1623,7 +1624,7 @@ impl PreviewPane {
     pub fn dirty_editor_tabs(&self) -> Vec<(usize, bool)> {
         self.tabs
             .iter()
-            .filter(|t| t.dirty && t.uses_codemirror())
+            .filter(|t| t.dirty && t.uses_editor_host())
             .map(|t| (t.id, t.conflict.is_none() && t.can_save()))
             .collect()
     }
@@ -2756,8 +2757,8 @@ impl PreviewPane {
     }
 
     /// 排队一个待下发给 CodeMirror editor webview 的命令(`tab_id`, 命令)。
-    /// 只有 `uses_codemirror()` 的 tab 会被 `window_events` 真正注入,其余
-    /// (老 iced editor / webview)在派发时按 binding 过滤掉。
+    /// 只有 `uses_editor_host()` 的 tab 会被派发时真正注入,其余在按 binding
+    /// 过滤时丢弃。
     pub fn queue_editor_command(&mut self, tab_id: usize, command: EditorCommand) {
         self.pending_editor_commands.push((tab_id, command));
     }
@@ -5363,7 +5364,63 @@ mod tests {
         std::fs::remove_file(&path).ok();
     }
 
-    /// 不脏 / 非 CodeMirror 的 tab:走原同步关闭路径(返回 `false`)。
+    /// 所有 editor host 查看器(Markdown 源码、JSON 文本、CSV 原文)的脏
+    /// 关闭都必须先问,并走"下发 SaveDocument 等保存回执再关"的异步路径。
+    #[test]
+    fn dirty_editor_host_viewers_ask_before_close_and_defer_save() {
+        let dir = std::env::temp_dir();
+        type Switch = fn(&mut PreviewPane, usize);
+        let cases: [(&str, &str, Switch); 3] = [
+            ("md_src_close.md", "# hi\n", |p, idx| {
+                p.enter_code_mode(idx).unwrap();
+            }),
+            ("json_text_close.json", "{\"a\":1}\n", |p, idx| {
+                if let Some(tab) = p.tabs_mut().get_mut(idx) {
+                    tab.backend_state = BackendState::Ready;
+                    if let Some(PreviewBackend::Json(json)) = tab.backend.as_mut() {
+                        json.mode = JsonMode::Text;
+                    }
+                }
+            }),
+            ("csv_text_close.csv", "a,b\n1,2\n", |p, idx| {
+                if let Some(tab) = p.tabs_mut().get_mut(idx) {
+                    tab.backend_state = BackendState::Ready;
+                    if let Some(PreviewBackend::Tabular(t)) = tab.backend.as_mut() {
+                        t.mode = TabularMode::Text;
+                    }
+                }
+            }),
+        ];
+        for (name, content, switch) in cases {
+            let path = dir.join(format!("{}_{name}", std::process::id()));
+            std::fs::write(&path, content).unwrap();
+            let mut p = PreviewPane::default();
+            let id = p.open_path(path.clone());
+            let idx = p.tabs().iter().position(|t| t.id == id).unwrap();
+            switch(&mut p, idx);
+            let tab = p.tabs().get(idx).unwrap();
+            assert!(tab.uses_editor_host(), "{name}: 应走 editor host");
+            if let Some(tab) = p.tabs_mut().get_mut(idx) {
+                tab.dirty = true;
+            }
+            assert!(p.ask_before_close(idx), "{name}: 脏时关闭应先询问");
+            assert_eq!(p.dirty_editor_tabs().len(), 1, "{name}");
+            assert!(
+                p.request_save_before_close_if_dirty(idx),
+                "{name}: 应走保存后再关"
+            );
+            assert!(p.has_pending_close(id), "{name}");
+            assert!(
+                p.take_pending_editor_commands()
+                    .iter()
+                    .any(|(tid, c)| *tid == id && matches!(c, EditorCommand::SaveDocument)),
+                "{name}: 应下发 SaveDocument"
+            );
+            let _ = std::fs::remove_file(&path).ok();
+        }
+    }
+
+    /// 不脏 / 非 editor host 的 tab:走原同步关闭路径(返回 `false`)。
     #[test]
     fn clean_tab_close_uses_sync_path() {
         let dir = std::env::temp_dir();

@@ -1321,6 +1321,88 @@ fn save_finished_then_close_reports_the_real_index_and_resets_tab_first() {
     );
 }
 
+/// Markdown 源码模式走 editor host:脏时关闭要问,确认保存会下发
+/// `SaveDocument`,等 host 回 `save_requested` 落盘并回执后才关页签。
+#[test]
+fn markdown_source_dirty_close_saves_through_the_editor_host_then_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let md = file(dir.path(), "edit.md", "# hi\n");
+    let caps = PreviewCapabilities::all();
+    let c = ctx(&caps, None);
+    let mut st = PreviewPanelState::default();
+    let (id, _) = open_markdown(&mut st, &c, &md);
+    let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
+    let _ = update(&mut st, Message::ToggleRenderMode(idx), &c);
+    let tab = st.pane.tabs().iter().find(|t| t.id == id).unwrap();
+    assert!(tab.uses_editor_host(), "Markdown 源码应由 editor host 承载");
+    let revision = tab.web_revision;
+    let binding = editor_binding(ViewerPanel::Files, id, &md);
+    let webview_id = binding.webview_id();
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        revision,
+        EditorEvent::Ready {
+            read_only: false,
+            language: "markdown".into(),
+        },
+    );
+    let _ = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        revision,
+        EditorEvent::DocumentChanged {
+            revision,
+            length: 9,
+            changes: Vec::new(),
+        },
+    );
+    assert!(st.pane.tabs().iter().find(|t| t.id == id).unwrap().dirty);
+    let idx = st.pane.tabs().iter().position(|t| t.id == id).unwrap();
+    let _ = update(&mut st, Message::CloseTab(idx), &c);
+    assert_eq!(
+        st.pane.close_confirm_tab().map(|(tab, _)| tab),
+        Some(id),
+        "脏 Markdown 源码关闭前应弹确认"
+    );
+    let _ = update(&mut st, Message::CloseSave(id), &c);
+    assert!(st.pane.has_pending_close(id), "确认保存后等写盘回执再关");
+    let scripts = dispatched(&mut st, webview_id);
+    assert!(
+        scripts.iter().any(|s| s.contains("save_document")),
+        "应通过 editor host 下发 SaveDocument: {scripts:?}"
+    );
+    let fx = send_editor(
+        &mut st,
+        &c,
+        &binding,
+        revision,
+        EditorEvent::SaveRequested {
+            revision,
+            text: "# changed\n".into(),
+        },
+    );
+    assert!(
+        fx.iter().any(|e| matches!(
+            e,
+            Effect::SaveFile { path, text, .. } if path == &md && text == "# changed\n"
+        )),
+        "SaveRequested 应产出写盘效果"
+    );
+    let _ = update(
+        &mut st,
+        Message::SaveFinished {
+            tab_id: id,
+            revision,
+            result: Ok(crate::SaveOutcome::Committed),
+        },
+        &c,
+    );
+    assert!(st.pane.tabs().iter().all(|t| t.id != id), "写盘成功并关闭");
+}
+
 /// 写盘在途期间用户又改了正文:旧写盘的回执不能清掉新的脏标,也不能清冲突
 /// 基线(D-I1)。
 #[test]

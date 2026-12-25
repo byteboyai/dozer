@@ -79,7 +79,7 @@ pub fn save_finished(
         let Some(tab) = pane.tabs_mut().iter_mut().find(|t| t.id == tab_id) else {
             return;
         };
-        if tab.uses_codemirror() {
+        if tab.uses_editor_host() {
             pane.queue_editor_command(
                 tab_id,
                 crate::EditorCommand::SaveResult { ok: result.is_ok() },
