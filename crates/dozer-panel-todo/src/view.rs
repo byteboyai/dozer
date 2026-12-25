@@ -914,7 +914,7 @@ pub fn todo_detail_card<'a>(
         prev_btn,
         next_btn,
     ]
-    .spacing(0)
+    .spacing(8)
     .align_y(iced_widget::core::Alignment::End);
     // 删除确认就地占用底部行(不另开浮层:另开窗口会让本弹窗失焦关闭)。
     let bottom_row: Element<'a, Message, iced_widget::Theme, iced_widget::Renderer> =
