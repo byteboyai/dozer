@@ -24,6 +24,32 @@ impl App {
             todo::Message::DetailMenuToggle(todo::DetailMenu::Category) => {
                 self.todo_detail_category_menu();
             }
+            todo::Message::DetailSetStatus(state) => {
+                // 详情弹窗改状态后跳到组内下一条(与「下一条」同序、不循环);
+                // 选的状态没变、有未保存草稿或已是最后一条时不跳。
+                let advance = self.active_workspace().is_some_and(|ws| {
+                    ws.todo
+                        .detail_open_idx()
+                        .and_then(|idx| ws.todo.items().get(idx))
+                        .is_some_and(|item| {
+                            let alive = item.dispatch_session_id.as_deref().is_some_and(|sid| {
+                                ws.tabs
+                                    .iter()
+                                    .chain(ws.ssh_tabs.iter())
+                                    .any(|t| t.alive && t.info.id == sid)
+                            });
+                            let current =
+                                todo::status_choice_state(todo::todo_display_state(item, alive));
+                            state != current
+                                && !ws.todo.detail_has_draft()
+                                && ws.todo.detail_group_neighbor(item.id, 1).is_some()
+                        })
+                });
+                self.todo_message(todo::Message::DetailSetStatus(state));
+                if advance {
+                    self.todo_detail_navigate(1);
+                }
+            }
             // 日历由任务详情弹窗宿主(独立窗口)用原生 NSDatePicker 弹出,
             // 不到这里;真走到了就忽略。
             todo::Message::DetailMenuToggle(todo::DetailMenu::Calendar) => {}
@@ -76,7 +102,7 @@ impl App {
             });
             // 状态选择里不提供「受阻」;受阻任务按下拉里的「进行中」算。
             let current = todo::status_choice_state(todo::todo_display_state(item, alive));
-            [
+            let mut items: Vec<Item<Message>> = [
                 (todo::TodoState::Pending, "status.pending", "To do"),
                 (todo::TodoState::Suspended, "status.suspended", "Suggested"),
                 (
@@ -104,7 +130,34 @@ impl App {
                     msg: Message::Todo(todo::Message::DetailSetStatus(state)),
                 }
             })
-            .collect()
+            .collect();
+            items.push(Item::Separator);
+            items.push(Item::Entry {
+                icon: Some(icons::IconKind::Send),
+                icon_color: Some(colors.cream),
+                label: dozer_panel_todo::i18n::t("card.send_to_agent", "Send to Agent", locale),
+                color: colors.body,
+                enabled: true,
+                msg: Message::Todo(todo::Message::DetailSendToAgent(item.id)),
+            });
+            let executing = ws.todo.detail_is_executing();
+            items.push(Item::Entry {
+                icon: Some(icons::IconKind::Trash),
+                icon_color: Some(colors.red),
+                label: if executing {
+                    dozer_panel_todo::i18n::t(
+                        "detail_delete.running",
+                        "The task is running and cannot be deleted",
+                        locale,
+                    )
+                } else {
+                    dozer_panel_todo::i18n::t("detail_delete.button", "Delete task", locale)
+                },
+                color: colors.red,
+                enabled: !executing,
+                msg: Message::Todo(todo::Message::DetailDeleteRequest),
+            });
+            items
         };
         let pos = self.last_cursor;
         if let Some(msg) = self.menu_show(items, pos) {

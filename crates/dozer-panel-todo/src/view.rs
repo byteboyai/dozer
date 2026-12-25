@@ -794,46 +794,6 @@ pub fn todo_detail_card<'a>(
         .and_then(|cid| todo.categories().iter().find(|c| c.id == cid))
         .map(|c| c.name.clone())
         .unwrap_or_else(|| crate::i18n::t("category.uncategorized", "Uncategorized", locale));
-    let send_tip = crate::i18n::t("card.send_to_agent", "Send to Agent", locale);
-    let send_btn = button(hover_icon(
-        include_bytes!("../assets/icons/send.svg"),
-        byteui::theme::icon_size::row(),
-        colors.cream,
-    ))
-    .on_press(Message::DetailSendToAgent(item.id))
-    .padding(4)
-    .style(ghost(colors.cream));
-    let send_btn = iced_widget::tooltip(
-        send_btn,
-        container(text(send_tip).size(byteui::theme::font::caption()))
-            .padding([4, 8])
-            .style(byteui::feedback::dialog::card_style),
-        iced_widget::tooltip::Position::Bottom,
-    );
-    let delete_tip = if todo.detail_is_executing() {
-        crate::i18n::t(
-            "detail_delete.running",
-            "The task is running and cannot be deleted",
-            locale,
-        )
-    } else {
-        crate::i18n::t("detail_delete.button", "Delete task", locale)
-    };
-    let delete_btn = button(icons::view(
-        icons::IconKind::Trash,
-        byteui::theme::icon_size::row(),
-        colors.red,
-    ))
-    .on_press_maybe((!todo.detail_is_executing()).then_some(Message::DetailDeleteRequest))
-    .padding(4)
-    .style(ghost(colors.red));
-    let delete_btn = iced_widget::tooltip(
-        delete_btn,
-        container(text(delete_tip).size(byteui::theme::font::caption()))
-            .padding([4, 8])
-            .style(byteui::feedback::dialog::card_style),
-        iced_widget::tooltip::Position::Bottom,
-    );
     // 上一条/下一条导航:组内顺序,边界置灰、不循环;有未提交回复时本地 update 忽略。
     let can_leave = !todo.detail_has_draft();
     let prev_id = todo
@@ -850,7 +810,7 @@ pub fn todo_detail_card<'a>(
             icon_color,
         ))
         .padding(4)
-        .style(ghost(icon_color));
+        .style(byteui::feedback::dialog::action_button_style(icon_color));
         let inner = if enabled { inner.on_press(msg) } else { inner };
         iced_widget::tooltip(
             inner,
@@ -892,6 +852,13 @@ pub fn todo_detail_card<'a>(
             .padding([4, 8])
             .style(ghost(color))
     };
+    // 底部操作按钮与弹窗操作按钮同款描边(1px 边框、圆角 4、panel 底)。
+    let action_button = |label: String, color: Color, msg: Message| {
+        button(text(label).size(body))
+            .on_press(msg)
+            .padding([4, 8])
+            .style(byteui::feedback::dialog::action_button_style(color))
+    };
     let with_chevron = |label: String, color: Color, msg: Message| {
         button(
             row![
@@ -903,7 +870,7 @@ pub fn todo_detail_card<'a>(
         )
         .on_press(msg)
         .padding([4, 8])
-        .style(ghost(color))
+        .style(byteui::feedback::dialog::action_button_style(color))
     };
     let plan_date_label = display_plan_date(item.plan_date.as_deref(), today_ymd().0);
     let top_row = row![
@@ -923,8 +890,16 @@ pub fn todo_detail_card<'a>(
     let top_row = container(top_row)
         .height(Length::Fixed(row_h))
         .align_y(iced_widget::core::alignment::Vertical::Center);
+    // 底部行文字与按钮按文字底边对齐:按钮上下各有 4 的 padding,只做底对齐
+    // 会让左侧文字比按钮文字低 4px,所以给左侧文字加同样的底部内边距抵消。
+    let bottom_caption = |label: String, color: Color| {
+        container(text(label).size(caption).color(color)).padding(Padding {
+            bottom: 4.0,
+            ..Padding::ZERO
+        })
+    };
     let bottom_row = row![
-        text(created_info).size(caption).color(colors.dim),
+        bottom_caption(created_info, colors.dim),
         iced_widget::Space::new().width(Length::Fill),
         with_chevron(
             category_name,
@@ -938,43 +913,42 @@ pub fn todo_detail_card<'a>(
         ),
         prev_btn,
         next_btn,
-        delete_btn,
-        send_btn,
     ]
     .spacing(0)
-    .align_y(iced_widget::core::Alignment::Center);
+    .align_y(iced_widget::core::Alignment::End);
     // 删除确认就地占用底部行(不另开浮层:另开窗口会让本弹窗失焦关闭)。
     let bottom_row: Element<'a, Message, iced_widget::Theme, iced_widget::Renderer> =
         if todo.detail_delete_confirm_open() {
             row![
-                text(crate::i18n::t(
-                    "detail_delete.description",
-                    "This task will be permanently deleted and cannot be restored.",
-                    locale,
-                ))
-                .size(caption)
-                .color(colors.red),
+                bottom_caption(
+                    crate::i18n::t(
+                        "detail_delete.description",
+                        "This task will be permanently deleted and cannot be restored.",
+                        locale,
+                    ),
+                    colors.red,
+                ),
                 iced_widget::Space::new().width(Length::Fill),
-                menu_button(
+                action_button(
                     crate::i18n::t("detail_delete.cancel", "Cancel", locale),
                     colors.cream,
                     Message::DetailDeleteCancel
                 ),
-                menu_button(
+                action_button(
                     crate::i18n::t("detail_delete.confirm", "Delete", locale),
                     colors.red,
                     Message::DetailDeleteConfirm
                 ),
             ]
             .spacing(8)
-            .align_y(iced_widget::core::Alignment::Center)
+            .align_y(iced_widget::core::Alignment::End)
             .into()
         } else {
             bottom_row.into()
         };
     let bottom_row = container(bottom_row)
         .height(Length::Fixed(row_h))
-        .align_y(iced_widget::core::alignment::Vertical::Center);
+        .align_y(iced_widget::core::alignment::Vertical::Bottom);
     let has_conversation = item.assigned_agent.is_some() || item.dispatch_session_id.is_some();
     if !has_conversation {
         let card = container(
