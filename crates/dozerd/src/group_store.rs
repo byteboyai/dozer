@@ -121,14 +121,31 @@ fn load_members(conn: &Connection, group_id: i64) -> Result<Vec<GroupMemberInfo>
 }
 
 fn load_group(conn: &Connection, group_id: i64) -> Result<GroupInfo> {
-    let (id, project_id, topic, created_ms, last_message_ms): (i64, i64, String, i64, i64) = conn
+    let (id, project_id, topic, created_ms, last_message_ms, turn_taking): (
+        i64,
+        i64,
+        String,
+        i64,
+        i64,
+        i64,
+    ) = conn
         .query_row(
             "SELECT g.id, g.project_id, g.topic, g.created_ms,
                     COALESCE((SELECT MAX(m.created_ms) FROM chat_group_messages m
-                              WHERE m.group_id = g.id), g.created_ms)
+                              WHERE m.group_id = g.id), g.created_ms),
+                    g.turn_taking
              FROM chat_groups g WHERE g.id = ?1",
             [group_id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
         )
         .optional()?
         .ok_or_else(|| anyhow::anyhow!("群聊不存在: id={group_id}"))?;
@@ -138,6 +155,7 @@ fn load_group(conn: &Connection, group_id: i64) -> Result<GroupInfo> {
         topic,
         created_ms: created_ms as u64,
         last_message_ms: Some(last_message_ms.max(created_ms) as u64),
+        turn_taking: turn_taking != 0,
         members: load_members(conn, id)?,
     })
 }
@@ -176,7 +194,8 @@ impl GroupStore {
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER NOT NULL,
                 topic TEXT NOT NULL,
-                created_ms INTEGER NOT NULL
+                created_ms INTEGER NOT NULL,
+                turn_taking INTEGER NOT NULL DEFAULT 0
              );
              CREATE INDEX IF NOT EXISTS chat_groups_project ON chat_groups(project_id);
              CREATE TABLE IF NOT EXISTS chat_group_members (
@@ -225,6 +244,16 @@ impl GroupStore {
                 [],
             )?;
         }
+        let has_turn_taking = conn
+            .prepare("SELECT 1 FROM pragma_table_info('chat_groups') WHERE name = 'turn_taking'")?
+            .exists([])?;
+        if !has_turn_taking {
+            conn.execute(
+                "ALTER TABLE chat_groups
+                 ADD COLUMN turn_taking INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -256,6 +285,18 @@ impl GroupStore {
 
     pub fn get_group(&self, group_id: i64) -> Result<GroupInfo> {
         let conn = self.conn.lock_recover("group_store.db");
+        load_group(&conn, group_id)
+    }
+
+    pub fn set_turn_taking(&self, group_id: i64, enabled: bool) -> Result<GroupInfo> {
+        let conn = self.conn.lock_recover("group_store.db");
+        let affected = conn.execute(
+            "UPDATE chat_groups SET turn_taking = ?1 WHERE id = ?2",
+            params![enabled as i64, group_id],
+        )?;
+        if affected == 0 {
+            bail!("群聊不存在: id={group_id}");
+        }
         load_group(&conn, group_id)
     }
 
@@ -707,6 +748,20 @@ mod tests {
         assert_eq!(s.list_groups(1).unwrap().len(), 1);
         assert!(s.list_groups(2).unwrap().is_empty(), "项目隔离");
         assert_eq!(s.get_member(m1).unwrap().unwrap().handle, "claude");
+    }
+
+    #[test]
+    fn turn_taking_defaults_off_and_is_saved_per_group() {
+        let (_d, s) = store();
+        let (g1, _m1, _m2) = group_with_two(&s);
+        let g2 = s.create_group(1, "另一个群").unwrap();
+        assert!(!s.get_group(g1).unwrap().turn_taking);
+        assert!(!s.get_group(g2.id).unwrap().turn_taking);
+        let updated = s.set_turn_taking(g1, true).unwrap();
+        assert!(updated.turn_taking);
+        assert!(s.get_group(g1).unwrap().turn_taking);
+        assert!(!s.get_group(g2.id).unwrap().turn_taking, "开关按群分别保存");
+        assert!(s.set_turn_taking(9999, true).is_err());
     }
 
     #[test]

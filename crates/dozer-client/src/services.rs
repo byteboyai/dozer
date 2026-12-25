@@ -1032,6 +1032,17 @@ impl GroupChatService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn set_group_turn_taking(
+        &self,
+        group_id: i64,
+        enabled: bool,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::GroupInfo, ServiceError>> {
+        Box::pin(async move {
+            Client::set_group_turn_taking(self, group_id, enabled)
+                .await
+                .map_err(into_service_error)
+        })
+    }
 }
 
 impl ConversationService for Client {

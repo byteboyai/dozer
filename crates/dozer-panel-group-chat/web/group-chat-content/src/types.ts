@@ -39,6 +39,7 @@ export interface Member {
 export interface Group {
   id: number;
   topic: string;
+  turn_taking: boolean;
   members: Member[];
 }
 
@@ -75,4 +76,5 @@ export type OutEvent =
   | { kind: 'remove_member'; member_id: number }
   | { kind: 'post'; group_id: number; text: string }
   | { kind: 'cancel'; group_id: number; scope: CancelScope }
-  | { kind: 'retry'; message_id: number };
+  | { kind: 'retry'; message_id: number }
+  | { kind: 'set_turn_taking'; group_id: number; enabled: boolean };

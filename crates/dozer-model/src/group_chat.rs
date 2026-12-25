@@ -1,6 +1,10 @@
 use crate::AgentKind;
 use serde::{Deserialize, Serialize};
 
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
 /// 群聊成员(spec 2026-10-02-group-chat-panel-design §5)。同一种 agent 可
 /// 多次入群扮演不同角色,`handle` 在群内唯一(忽略大小写)。第一版 `agent`
 /// 只会是 `Claude`/`Codex`,由 `dozerd::group_store` 校验。
@@ -24,6 +28,10 @@ pub struct GroupInfo {
     /// 前端回落到 `created_ms`。
     #[serde(default)]
     pub last_message_ms: Option<u64>,
+    /// 轮流发言:发消息未 `@` 时让全部成员按成员顺序依次发言。默认关闭。
+    /// 旧 dozerd 不带该字段时按 `false`;为避免改变既有 JSON 形状,`false` 不写出。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub turn_taking: bool,
     pub members: Vec<GroupMemberInfo>,
 }
 

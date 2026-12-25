@@ -9,10 +9,11 @@ import {
 import { MemberBar } from './MemberBar.tsx';
 
 export function Composer({
-  groupId, members, running, hint, height, draftOf, onDraft, onAddMember, onEditMember,
+  groupId, members, turnTaking, running, hint, height, draftOf, onDraft, onAddMember, onEditMember,
 }: {
   groupId: number;
   members: Member[];
+  turnTaking: boolean;
   running: boolean;
   hint: string | null;
   /** 输入框高度(px),与 Todo 新增任务框共用同一个值 */
@@ -119,10 +120,15 @@ export function Composer({
           rows={2}
           style={{ height: `${height}px` }}
           value={text}
-          placeholder={t(
-            'composer.placeholder',
-            'Type a message; use @ to call on members; Enter to send, Shift+Enter for a new line',
-          )}
+          placeholder={turnTaking
+            ? t(
+              'composer.placeholder_turn_taking',
+              'Type a message; all members take turns (use @ to call only named members); Enter to send, Shift+Enter for a new line',
+            )
+            : t(
+              'composer.placeholder',
+              'Type a message; use @ to call on members; Enter to send, Shift+Enter for a new line',
+            )}
           onInput={(e) => {
             const el = e.currentTarget;
             update(el.value, el.selectionStart ?? el.value.length);
@@ -134,9 +140,13 @@ export function Composer({
         <div class="gc-options">
           <MemberBar
             members={members}
+            turnTaking={turnTaking}
             onAdd={onAddMember}
             onEdit={onEditMember}
             onInsert={insertMember}
+            onToggleTurnTaking={(enabled) =>
+              send({ kind: 'set_turn_taking', group_id: groupId, enabled })
+            }
           />
           <div class="gc-composer-actions">
             {running && (

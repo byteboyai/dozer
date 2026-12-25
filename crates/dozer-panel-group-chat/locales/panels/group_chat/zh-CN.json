@@ -29,7 +29,9 @@
   "member_bar.no_role": "没有角色设定",
   "member_bar.add": "＋ 添加成员",
   "member_bar.edit": "编辑成员",
+  "member_bar.turn_taking": "轮流发言",
   "composer.placeholder": "输入消息,@ 点名成员发言;Enter 发送,Shift+Enter 换行",
+  "composer.placeholder_turn_taking": "输入消息,所有成员依次发言(带 @ 时只让被点名成员发言);Enter 发送,Shift+Enter 换行",
   "composer.stop_round": "停止本轮",
   "composer.send": "发送",
   "status.queued": "排队中",
@@ -70,5 +72,6 @@
   "error.remove_member_failed": "移除成员失败: {e}",
   "error.post_failed": "发送失败: {e}",
   "error.cancel_failed": "停止失败: {e}",
-  "error.retry_failed": "重试失败: {e}"
+  "error.retry_failed": "重试失败: {e}",
+  "error.set_turn_taking_failed": "保存轮流发言开关失败: {e}"
 }

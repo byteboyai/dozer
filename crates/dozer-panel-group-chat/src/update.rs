@@ -702,6 +702,16 @@ pub fn spawn_command(
                 Ok(message) => io.emit(Message::MessageUpdated(project_id, message)),
                 Err(e) => io.emit(fail("error.retry_failed", "Failed to retry: {e}", e)),
             },
+            Command::SetTurnTaking { group_id, enabled } => {
+                match chat.set_group_turn_taking(group_id, enabled).await {
+                    Ok(group) => io.emit(Message::GroupChanged(project_id, group)),
+                    Err(e) => io.emit(fail(
+                        "error.set_turn_taking_failed",
+                        "Failed to update turn-taking: {e}",
+                        e,
+                    )),
+                }
+            }
             Command::SelectGroup { .. } => {}
         }
     });
@@ -791,6 +801,7 @@ mod review_focus_tests {
             topic: format!("g{id}"),
             created_ms: 0,
             last_message_ms: None,
+            turn_taking: false,
             members: vec![],
         }
     }

@@ -42,6 +42,7 @@ export function App({ payload }: { payload: ViewPayload }) {
           <Composer
             groupId={group.id}
             members={group.members}
+            turnTaking={group.turn_taking}
             running={payload.running}
             hint={payload.hint}
             height={payload.composer_height_px}

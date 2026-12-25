@@ -720,6 +720,11 @@ pub enum Request {
     RetryGroupMessage {
         message_id: i64,
     },
+    /// 按群保存"轮流发言"开关:勾选后未 `@` 的消息让全部成员依次发言。
+    SetGroupTurnTaking {
+        group_id: i64,
+        enabled: bool,
+    },
     /// 历史请求:旧版 GUI 的「转为待办」。功能已移除,新 dozerd 只为协议兼容
     /// 保留该变体(旧 GUI 发来仍能反序列化)并回 `Reply::Error`,不再创建待办。
     PushGroupMessageToTodo {

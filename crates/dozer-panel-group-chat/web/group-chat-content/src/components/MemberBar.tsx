@@ -1,5 +1,6 @@
 import type { Member } from '../types.ts';
 import { t } from '../i18n.ts';
+import { AGENT_ICONS, ICONS } from '../agentIcons.ts';
 
 function PencilIcon() {
   return (
@@ -21,12 +22,14 @@ function PencilIcon() {
 }
 
 export function MemberBar({
-  members, onAdd, onEdit, onInsert,
+  members, turnTaking, onAdd, onEdit, onInsert, onToggleTurnTaking,
 }: {
   members: Member[];
+  turnTaking: boolean;
   onAdd: () => void;
   onEdit: (m: Member) => void;
   onInsert: (m: Member) => void;
+  onToggleTurnTaking: (enabled: boolean) => void;
 }) {
   return (
     <div class="gc-memberbar">
@@ -39,7 +42,12 @@ export function MemberBar({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onInsert(m)}
           >
-            @{m.handle}<span class="gc-chip-agent">{m.agent_label}</span>
+            <span
+              class="gc-chip-icon"
+              aria-hidden="true"
+              dangerouslySetInnerHTML={{ __html: AGENT_ICONS[m.agent] || ICONS.bot }}
+            />
+            @{m.handle}
           </button>
           <button
             type="button"
@@ -56,6 +64,14 @@ export function MemberBar({
       <button type="button" class="gc-chip gc-chip-add" onClick={onAdd}>
         {t('member_bar.add', '＋ Add member')}
       </button>
+      <label class="gc-turn-taking">
+        <input
+          type="checkbox"
+          checked={turnTaking}
+          onChange={(e) => onToggleTurnTaking(e.currentTarget.checked)}
+        />
+        <span>{t('member_bar.turn_taking', 'Take turns')}</span>
+      </label>
     </div>
   );
 }

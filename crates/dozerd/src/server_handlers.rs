@@ -64,6 +64,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::ListGroupMessages { .. }
             | Request::CancelGroup { .. }
             | Request::RetryGroupMessage { .. }
+            | Request::SetGroupTurnTaking { .. }
             | Request::PushGroupMessageToTodo { .. }
             | Request::ListCategories { .. }
             | Request::AddCategory { .. }
@@ -670,6 +671,14 @@ pub(crate) fn handle(
                 message: format!("重试失败: {e}"),
             },
         },
+        Request::SetGroupTurnTaking { group_id, enabled } => {
+            match groups.store().set_turn_taking(group_id, enabled) {
+                Ok(group) => Reply::Group { group },
+                Err(e) => Reply::Error {
+                    message: format!("保存轮流发言开关失败: {e}"),
+                },
+            }
+        }
         // 旧 GUI 仍可能发这个请求:变体保留在协议里以免反序列化失败,但功能已移除,
         // 不再新建待办(原有已转出的任务保留)。
         Request::PushGroupMessageToTodo { .. } => Reply::Error {

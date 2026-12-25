@@ -21,6 +21,7 @@ fn group(id: i64, topic: &str) -> GroupInfo {
         topic: topic.into(),
         created_ms: 0,
         last_message_ms: None,
+        turn_taking: false,
         members: vec![member(id * 10, "claude")],
     }
 }
@@ -769,6 +770,13 @@ fn every_async_command_reports_failure_with_its_own_wording() {
             "Failed to stop",
         ),
         (Command::Retry { message_id: 9 }, "Failed to retry"),
+        (
+            Command::SetTurnTaking {
+                group_id: 5,
+                enabled: true,
+            },
+            "Failed to update turn-taking",
+        ),
     ];
     let rt = runtime();
     for (cmd, wording) in cases {
@@ -963,6 +971,10 @@ fn successful_commands_emit_their_messages() {
             role_prompt: String::new(),
         },
         Command::RemoveMember { member_id: 1 },
+        Command::SetTurnTaking {
+            group_id: 5,
+            enabled: true,
+        },
     ] {
         spawn_command(&Default::default(), 7, cmd.clone(), &io);
         assert!(
@@ -1076,6 +1088,13 @@ fn command_failure_text_is_prefix_plus_the_service_message_unchanged() {
             "Failed to stop",
         ),
         (Command::Retry { message_id: 9 }, "Failed to retry"),
+        (
+            Command::SetTurnTaking {
+                group_id: 5,
+                enabled: true,
+            },
+            "Failed to update turn-taking",
+        ),
     ];
     let rt = runtime();
     for (cmd, wording) in cases {

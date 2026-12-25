@@ -97,6 +97,8 @@ fn agent_color_hex(agent: AgentKind) -> String {
 pub struct GroupVm {
     pub id: i64,
     pub topic: String,
+    /// 轮流发言:未 `@` 时全部成员依次发言。默认关闭,按群保存。
+    pub turn_taking: bool,
     pub members: Vec<MemberVm>,
 }
 
@@ -162,6 +164,7 @@ pub fn current_view_payload_with_composer_height(
         .map(|g| GroupVm {
             id: g.id,
             topic: g.topic.clone(),
+            turn_taking: g.turn_taking,
             members: g
                 .members
                 .iter()
@@ -326,6 +329,11 @@ pub enum GroupChatWebviewEvent {
     Retry {
         message_id: i64,
     },
+    /// 成员栏"轮流发言"勾选框。
+    SetTurnTaking {
+        group_id: i64,
+        enabled: bool,
+    },
 }
 
 pub fn parse_group_chat_event(body: &str) -> Result<GroupChatWebviewEvent, String> {
@@ -368,6 +376,10 @@ pub enum Command {
     },
     Retry {
         message_id: i64,
+    },
+    SetTurnTaking {
+        group_id: i64,
+        enabled: bool,
     },
 }
 
@@ -456,6 +468,9 @@ pub fn route_event(state: &WorkspaceState, event: GroupChatWebviewEvent) -> Opti
                 Some(GroupMessageStatus::Failed { .. }) | Some(GroupMessageStatus::Cancelled)
             )
             .then_some(Command::Retry { message_id })
+        }
+        Ev::SetTurnTaking { group_id, enabled } => {
+            group_exists(state, group_id).then_some(Command::SetTurnTaking { group_id, enabled })
         }
     }
 }
@@ -590,6 +605,7 @@ mod tests {
             topic: "评审登录方案".into(),
             created_ms: 0,
             last_message_ms: Some(123),
+            turn_taking: false,
             members: vec![
                 member(10, AgentKind::Claude, "架构师"),
                 member(11, AgentKind::Codex, "审阅者"),
@@ -1016,6 +1032,48 @@ mod tests {
         );
     }
 
+    #[test]
+    fn set_turn_taking_requires_an_existing_group() {
+        let s = state_with_messages(vec![]);
+        assert_eq!(
+            route_event(
+                &s,
+                ev(json!({"kind":"set_turn_taking","group_id":1,"enabled":true}))
+            ),
+            Some(Command::SetTurnTaking {
+                group_id: 1,
+                enabled: true
+            })
+        );
+        assert_eq!(
+            route_event(
+                &s,
+                ev(json!({"kind":"set_turn_taking","group_id":999,"enabled":true}))
+            ),
+            None
+        );
+        assert_eq!(
+            route_event(
+                &s,
+                ev(json!({"kind":"set_turn_taking","group_id":1,"enabled":false}))
+            ),
+            Some(Command::SetTurnTaking {
+                group_id: 1,
+                enabled: false
+            })
+        );
+    }
+
+    #[test]
+    fn payload_carries_turn_taking_per_group() {
+        let mut s = WorkspaceState::default();
+        let mut g = group();
+        g.turn_taking = true;
+        update(&mut s, Message::GroupsLoaded(7, Ok(vec![g])));
+        let p = current_view_payload(&s, 7, "en");
+        assert!(p.groups[0].turn_taking);
+    }
+
     // ---- 声明式推送状态 ----
 
     fn stamp() -> LocaleStamp {
@@ -1174,6 +1232,7 @@ mod s8a_golden_tests {
                 topic: "评审登录方案".into(),
                 created_ms: 0,
                 last_message_ms: Some(123),
+                turn_taking: false,
                 members: vec![
                     member(10, AgentKind::Claude, "架构师"),
                     member(11, AgentKind::Codex, "审阅者"),
@@ -1188,6 +1247,7 @@ mod s8a_golden_tests {
                 topic: "second".into(),
                 created_ms: 1,
                 last_message_ms: None,
+                turn_taking: false,
                 members: vec![],
             },
         ];
@@ -1293,6 +1353,8 @@ mod s8a_golden_tests {
             r#"{"kind":"cancel","group_id":1,"scope":"all"}"#,
             r#"{"kind":"retry","message_id":7}"#,
             r#"{"kind":"retry","message_id":1}"#,
+            r#"{"kind":"set_turn_taking","group_id":1,"enabled":true}"#,
+            r#"{"kind":"set_turn_taking","group_id":999,"enabled":false}"#,
             r#"{"kind":"nope"}"#,
             r#"{"kind":"post","group_id":1,"text":"#,
             r#"{"kind":"add_height","px":1}"#,

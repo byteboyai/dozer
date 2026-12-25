@@ -436,7 +436,15 @@ mod tests {
     }
 
     fn expected_mcp_args() -> serde_json::Value {
-        serde_json::json!(["serve", "--profile", "group-chat", "--group", "7", "--before-seq", "42"])
+        serde_json::json!([
+            "serve",
+            "--profile",
+            "group-chat",
+            "--group",
+            "7",
+            "--before-seq",
+            "42"
+        ])
     }
 
     #[test]
@@ -691,8 +699,15 @@ mod tests {
     #[test]
     fn agents_without_a_verified_readonly_mode_stay_unsupported() {
         assert!(
-            build_turn_command(AgentKind::Opencode, "x", Path::new("/p"), "p", scope(), None)
-                .is_none(),
+            build_turn_command(
+                AgentKind::Opencode,
+                "x",
+                Path::new("/p"),
+                "p",
+                scope(),
+                None
+            )
+            .is_none(),
             "Opencode 没有经实测验证的只读模式,不能进群聊"
         );
     }
@@ -700,9 +715,7 @@ mod tests {
     #[test]
     fn unsupported_agents_have_no_command() {
         for a in [AgentKind::Goose, AgentKind::Aider, AgentKind::Unknown] {
-            assert!(
-                build_turn_command(a, "x", Path::new("/p"), "p", scope(), None).is_none()
-            );
+            assert!(build_turn_command(a, "x", Path::new("/p"), "p", scope(), None).is_none());
         }
     }
 

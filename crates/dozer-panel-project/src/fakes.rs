@@ -750,6 +750,13 @@ impl dozer_services::GroupChatService for NoopGroupChat {
     ) -> BoxFuture<'_, Result<dozer_model::GroupMessageInfo, ServiceError>> {
         never()
     }
+    fn set_group_turn_taking(
+        &self,
+        _group_id: i64,
+        _enabled: bool,
+    ) -> BoxFuture<'_, Result<dozer_model::GroupInfo, ServiceError>> {
+        never()
+    }
 }
 
 struct NoopConversation;

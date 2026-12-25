@@ -1432,6 +1432,17 @@ impl Client {
         }
     }
 
+    pub async fn set_group_turn_taking(&self, group_id: i64, enabled: bool) -> Result<GroupInfo> {
+        match self
+            .roundtrip(&Request::SetGroupTurnTaking { group_id, enabled })
+            .await?
+        {
+            Reply::Group { group } => Ok(group),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
     pub async fn locate_in_file(
         &self,
         project_id: i64,

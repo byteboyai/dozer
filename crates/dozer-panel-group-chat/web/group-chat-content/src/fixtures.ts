@@ -10,7 +10,7 @@ const members = [
   { id: 10, agent: 'claude' as const, agent_label: 'Claude', agent_color: '#47DEF0', handle: 'architect', role_prompt: 'Owns the overall plan' },
   { id: 11, agent: 'codex' as const, agent_label: 'Codex', agent_color: '#4D8CFF', handle: 'reviewer', role_prompt: '' },
 ];
-const group: Group = { id: 1, topic: 'Review the login plan', members };
+const group: Group = { id: 1, topic: 'Review the login plan', turn_taking: false, members };
 
 const human = (id: number, seq: number, text: string): Message => ({
   id, seq, text, status: null, reason: null, duration_ms: null,
@@ -70,7 +70,7 @@ export const hintFixture: ViewPayload = { ...conversationFixture, hint: 'Members
 
 export const noMembersFixture: ViewPayload = {
   ...conversationFixture, messages: [],
-  groups: [{ id: 1, topic: 'Empty group', members: [] }],
+  groups: [{ id: 1, topic: 'Empty group', turn_taking: false, members: [] }],
 };
 
 export const noSelectionFixture: ViewPayload = {

@@ -470,6 +470,7 @@ pub(crate) fn group_info(id: i64, topic: &str) -> GroupInfo {
         topic: topic.into(),
         created_ms: 0,
         last_message_ms: None,
+        turn_taking: false,
         members: vec![],
     }
 }
@@ -658,6 +659,19 @@ impl GroupChatService for FakeGroupChat {
         self.write(format!("retry_group_message({message_id})"), move || {
             group_message(message_id, 1, 1)
         })
+    }
+    fn set_group_turn_taking(
+        &self,
+        group_id: i64,
+        enabled: bool,
+    ) -> BoxFuture<'_, Result<GroupInfo, ServiceError>> {
+        self.write(
+            format!("set_group_turn_taking({group_id},{enabled})"),
+            move || GroupInfo {
+                turn_taking: enabled,
+                ..group_info(group_id, "g")
+            },
+        )
     }
 }
 

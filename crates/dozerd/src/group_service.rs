@@ -138,9 +138,17 @@ impl GroupService {
             .map(|m| (m.id, m.handle.as_str()))
             .collect();
         let parsed = parse_mentions(trimmed, &roster);
-        let (human, placeholders) =
-            self.store
-                .post_human_message(group_id, trimmed, &parsed.members)?;
+        // 轮流发言:勾选且消息没有点名任何成员时,按成员栏顺序把全部成员入队;
+        // 消息带了 @(含未知 handle)就只让被点名者发言。
+        let speakers: Vec<i64> =
+            if group.turn_taking && parsed.members.is_empty() && parsed.unknown.is_empty() {
+                group.members.iter().map(|m| m.id).collect()
+            } else {
+                parsed.members.clone()
+            };
+        let (human, placeholders) = self
+            .store
+            .post_human_message(group_id, trimmed, &speakers)?;
         if !placeholders.is_empty() {
             self.wake_worker(group_id);
         }
@@ -494,6 +502,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn turn_taking_without_mention_runs_every_member_in_member_order() {
+        let f = fixture(FakeRunner::new(vec![
+            Ok("CLAUDE-先说".into()),
+            Ok("CODEX-补充".into()),
+        ]));
+        f.svc.store().set_turn_taking(f.gid, true).unwrap();
+        let out = f.svc.post(f.gid, "大家怎么看").unwrap();
+        assert_eq!(
+            out.placeholders.iter().map(|m| m.seq).collect::<Vec<_>>(),
+            vec![2, 3],
+            "一轮内按成员栏顺序把全部成员入队"
+        );
+        wait_until(|| all_settled(&f)).await;
+        let prompts = f.runner.prompts();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[0].contains("@claude"));
+        assert!(prompts[1].contains("@codex"));
+        assert!(
+            prompts[1].contains("CLAUDE-先说"),
+            "后发言者看得到前一位的回复"
+        );
+        let (msgs, _) = f
+            .svc
+            .store()
+            .list_messages_after_rev(f.gid, 0, 100)
+            .unwrap();
+        assert_eq!(msgs.len(), 3, "只进行一轮,回复不再触发新发言");
+        assert_eq!(msgs[2].text, "CODEX-补充");
+    }
+
+    #[tokio::test]
+    async fn turn_taking_with_mention_only_runs_named_members() {
+        let f = fixture(FakeRunner::new(vec![Ok("只有我".into())]));
+        f.svc.store().set_turn_taking(f.gid, true).unwrap();
+        let out = f.svc.post(f.gid, "@codex 你来说").unwrap();
+        assert_eq!(out.placeholders.len(), 1);
+        wait_until(|| all_settled(&f)).await;
+        let prompts = f.runner.prompts();
+        assert_eq!(prompts.len(), 1);
+        assert!(prompts[0].contains("@codex"));
+        assert_eq!(f.runner.requests()[0].group_id, f.gid, "只让被点名成员发言");
+    }
+
+    #[tokio::test]
     async fn unknown_handle_is_reported_but_does_not_block_known_ones() {
         let f = fixture(FakeRunner::new(vec![Ok("好".into())]));
         let out = f.svc.post(f.gid, "@nobody @claude 你来").unwrap();
@@ -675,19 +727,14 @@ mod tests {
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].group_id, f.gid);
         assert_eq!(
-            first[0].before_seq,
-            out.placeholders[0].seq,
+            first[0].before_seq, out.placeholders[0].seq,
             "首次发言的可见范围是占位消息的 seq"
         );
         f.svc.retry(out.placeholders[0].id).unwrap();
         wait_until(|| f.runner.requests().len() == 2).await;
         let second = f.runner.requests();
         assert_eq!(second[1].group_id, f.gid);
-        assert_eq!(
-            second[1].before_seq,
-            i64::MAX,
-            "重试按规格使用当前完整历史"
-        );
+        assert_eq!(second[1].before_seq, i64::MAX, "重试按规格使用当前完整历史");
     }
 
     #[tokio::test]

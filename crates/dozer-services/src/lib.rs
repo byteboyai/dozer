@@ -475,6 +475,11 @@ pub trait GroupChatService: Send + Sync {
         &self,
         message_id: i64,
     ) -> BoxFuture<'_, Result<GroupMessageInfo, ServiceError>>;
+    fn set_group_turn_taking(
+        &self,
+        group_id: i64,
+        enabled: bool,
+    ) -> BoxFuture<'_, Result<GroupInfo, ServiceError>>;
 }
 
 /// `list_conversations_with_summaries` 的结果:每行一个会话及其可选的总结。
@@ -1140,6 +1145,13 @@ mod tests {
             &self,
             _m: i64,
         ) -> BoxFuture<'_, Result<GroupMessageInfo, ServiceError>> {
+            Box::pin(async { Err(proto("mem")) })
+        }
+        fn set_group_turn_taking(
+            &self,
+            _g: i64,
+            _e: bool,
+        ) -> BoxFuture<'_, Result<GroupInfo, ServiceError>> {
             Box::pin(async { Err(proto("mem")) })
         }
     }

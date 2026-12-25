@@ -605,6 +605,7 @@ fn group_chat_group() {
             topic: "t".into(),
             created_ms: 5,
             last_message_ms: Some(9),
+            turn_taking: false,
             members: vec![m],
         },
         json!({"id":2,"project_id":1,"topic":"t","created_ms":5,"last_message_ms":9,

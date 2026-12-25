@@ -15,7 +15,9 @@
 {"body":"{\"kind\":\"cancel\",\"group_id\":1,\"scope\":\"all\"}","parse":{"Err":"unknown variant `all`, expected `turn` or `round`"},"route":null}
 {"body":"{\"kind\":\"retry\",\"message_id\":7}","parse":{"Ok":"ok"},"route":"Retry { message_id: 7 }"}
 {"body":"{\"kind\":\"retry\",\"message_id\":1}","parse":{"Ok":"ok"},"route":null}
-{"body":"{\"kind\":\"nope\"}","parse":{"Err":"unknown variant `nope`, expected one of `ready`, `failed`, `set_draft`, `create_group`, `select_group`, `delete_group`, `add_member`, `update_member`, `remove_member`, `post`, `cancel`, `retry` at line 1 column 14"},"route":null}
+{"body":"{\"kind\":\"set_turn_taking\",\"group_id\":1,\"enabled\":true}","parse":{"Ok":"ok"},"route":"SetTurnTaking { group_id: 1, enabled: true }"}
+{"body":"{\"kind\":\"set_turn_taking\",\"group_id\":999,\"enabled\":false}","parse":{"Ok":"ok"},"route":null}
+{"body":"{\"kind\":\"nope\"}","parse":{"Err":"unknown variant `nope`, expected one of `ready`, `failed`, `set_draft`, `create_group`, `select_group`, `delete_group`, `add_member`, `update_member`, `remove_member`, `post`, `cancel`, `retry`, `set_turn_taking` at line 1 column 14"},"route":null}
 {"body":"{\"kind\":\"post\",\"group_id\":1,\"text\":","parse":{"Err":"EOF while parsing a value at line 1 column 35"},"route":null}
-{"body":"{\"kind\":\"add_height\",\"px\":1}","parse":{"Err":"unknown variant `add_height`, expected one of `ready`, `failed`, `set_draft`, `create_group`, `select_group`, `delete_group`, `add_member`, `update_member`, `remove_member`, `post`, `cancel`, `retry` at line 1 column 20"},"route":null}
+{"body":"{\"kind\":\"add_height\",\"px\":1}","parse":{"Err":"unknown variant `add_height`, expected one of `ready`, `failed`, `set_draft`, `create_group`, `select_group`, `delete_group`, `add_member`, `update_member`, `remove_member`, `post`, `cancel`, `retry`, `set_turn_taking` at line 1 column 20"},"route":null}
 {"non_utf8":true}

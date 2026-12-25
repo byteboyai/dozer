@@ -54,7 +54,7 @@ function MemberForm({
       onClose={onClose}
     >
       {!editing && (
-        <label class="gc-field">
+        <label class="gc-form-field">
           <span>{t('dialog.agent', 'Agent')}</span>
           <select
             class="gc-text" value={agent}
@@ -70,12 +70,12 @@ function MemberForm({
           </select>
         </label>
       )}
-      <label class="gc-field">
+      <label class="gc-form-field">
         <span>{t('dialog.handle', 'In-group name (use @ to call on it)')}</span>
         <input class="gc-text" value={handle} onInput={(e) => setHandle(e.currentTarget.value)} />
         {err && <em class="gc-err">{err}</em>}
       </label>
-      <label class="gc-field">
+      <label class="gc-form-field">
         <span>{t('dialog.role', 'Role prompt (optional)')}</span>
         <textarea class="gc-text" rows={4} value={role} placeholder={t(
             'dialog.role_placeholder',

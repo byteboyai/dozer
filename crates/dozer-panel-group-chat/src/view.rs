@@ -255,6 +255,7 @@ mod tests {
                 topic: format!("g{id}"),
                 created_ms: 0,
                 last_message_ms: None,
+                turn_taking: false,
                 members: vec![],
             })
             .collect();

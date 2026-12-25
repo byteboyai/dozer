@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { render } from 'preact-render-to-string';
 import { App } from './components/App.tsx';
+import { Dialogs } from './components/Dialogs.tsx';
 import { setLocale } from './i18n.ts';
 import {
   unloadedFixture, noGroupsFixture,
@@ -85,6 +86,25 @@ test('composer placeholder explains @ and keys', () => {
   assert.match(out, /use @ to call on members/);
 });
 
+test('member bar has a take-turns checkbox after add member and switches the placeholder', () => {
+  const off = render(<App payload={conversationFixture} />);
+  assert.ok(off.indexOf('Add member') < off.indexOf('gc-turn-taking'), 'checkbox after add member');
+  assert.match(off, /<label class="gc-turn-taking"><input type="checkbox"/);
+  assert.match(off, /Take turns/);
+  assert.doesNotMatch(off, /all members take turns/);
+
+  const on = render(
+    <App
+      payload={{
+        ...conversationFixture,
+        groups: [{ ...conversationFixture.groups[0], turn_taking: true }],
+      }}
+    />,
+  );
+  assert.match(on, /class="gc-turn-taking"><input type="checkbox" checked/);
+  assert.match(on, /all members take turns/);
+});
+
 
 test('composer uses the shared height and an arrow send button', () => {
   const out = render(<App payload={conversationFixture} />);
@@ -92,6 +112,19 @@ test('composer uses the shared height and an arrow send button', () => {
   assert.match(out, /class="gc-send"/);
   assert.match(out, /aria-label="Send"/);
   assert.match(out, />↑<\/button>/);
+});
+
+test('member dialog form labels use their own class, not the composer field shell', () => {
+  const group = conversationFixture.groups[0];
+  const out = render(
+    <Dialogs
+      state={{ kind: 'member', groupId: group.id, editing: group.members[0] }}
+      group={group}
+      onClose={() => {}}
+    />,
+  );
+  assert.match(out, /<label class="gc-form-field">/);
+  assert.doesNotMatch(out, /class="gc-field"/);
 });
 
 test('members and their messages are coloured by the agent colour, not by join order', () => {

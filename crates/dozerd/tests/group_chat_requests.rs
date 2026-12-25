@@ -160,6 +160,9 @@ async fn full_flow_create_post_poll_incrementally() {
         .unwrap();
     assert_eq!(group.members.len(), 2);
     assert!(client.list_groups(project.id).await.unwrap().len() == 1);
+    let toggled = client.set_group_turn_taking(group.id, true).await.unwrap();
+    assert!(toggled.turn_taking);
+    assert!(client.list_groups(project.id).await.unwrap()[0].turn_taking);
 
     let (human, placeholders, unknown) = client
         .post_group_message(group.id, "@claude @codex @nobody 你们怎么看")
