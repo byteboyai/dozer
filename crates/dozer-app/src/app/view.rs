@@ -41,7 +41,9 @@ impl App {
         // 设置弹窗已迁到独立原生窗口(见 `platform::settings_overlay`),
         // 不再作为 iced 叠层叠加。
         byteui::feedback::math_curve::with_animation_paused(self.animations_paused, || {
-            self.view_inner()
+            dozer_ui::action_button::with_animation_paused(self.animations_paused, || {
+                self.view_inner()
+            })
         })
     }
 
@@ -508,6 +510,18 @@ pub(crate) enum PaneCorner {
     All,
 }
 
+/// 只保留下方两个圆角:叠在圆角外框里的底板要跟着圆,否则直角会盖住外框。
+fn bottom_corners(outer: Border) -> Border {
+    Border {
+        radius: Radius {
+            top_left: 0.0,
+            top_right: 0.0,
+            ..outer.radius
+        },
+        ..outer
+    }
+}
+
 /// 群聊详情:原生头部(标题行 + 选中群时的信息行),下面是网页的底壳。
 /// 头部高度与 `webview_geometry::group_chat_header_height` 对应。
 fn group_chat_detail<'a>(
@@ -546,7 +560,7 @@ fn group_chat_detail<'a>(
             app.group_chat_webview.failed(),
             app,
             Length::Fill,
-            Border::default(),
+            bottom_corners(outer),
         )
         .map(Message::GroupChatShell),
     );
@@ -2235,5 +2249,21 @@ mod controlled_tooltip_tests {
             crate::app::state::HOVER_TOOLTIP_DELAY,
             byteui::feedback::tooltip::TOOLTIP_DELAY
         );
+    }
+}
+
+#[cfg(test)]
+mod corner_tests {
+    use super::*;
+
+    #[test]
+    fn inner_shell_keeps_the_outer_bottom_corners_only() {
+        let outer = Border {
+            radius: Radius::from(8.0),
+            ..Border::default()
+        };
+        let r = bottom_corners(outer).radius;
+        assert_eq!((r.top_left, r.top_right), (0.0, 0.0));
+        assert_eq!((r.bottom_left, r.bottom_right), (8.0, 8.0));
     }
 }

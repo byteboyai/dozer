@@ -12,6 +12,7 @@ ui = [
     "dep:dozer-services",
     "dep:dozer-panel-host",
     "dep:byteui",
+    "dep:dozer-ui",
     "dep:bytehost-core",
     "dep:tokio",
     "dep:iced_widget",
@@ -27,6 +28,7 @@ dozer-services = { path = "../dozer-services", optional = true }
 dozer-panel-host = { path = "../dozer-panel-host", optional = true }
 dozer-capability = { path = "../dozer-capability", features = ["schema"], optional = true }
 byteui = { workspace = true, optional = true }
+dozer-ui = { path = "../dozer-ui", optional = true }
 bytehost-core = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 iced_widget = { version = "0.14", features = ["canvas", "svg", "markdown"], optional = true }

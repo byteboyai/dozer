@@ -1,0 +1,11 @@
+[package]
+name = "dozer-ui"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+# 本仓库面板共用的界面件。通用组件归 byteui;这里放还没发到那边的产品约定。
+[dependencies]
+byteui.workspace = true
+iced_widget = { version = "0.14", features = ["canvas", "svg"] }
+iced_renderer = "0.14"

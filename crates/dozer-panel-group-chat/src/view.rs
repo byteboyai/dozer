@@ -14,6 +14,8 @@ pub enum ShellMessage {
 /// 详情头部信息行的高度;`dozer-app` 按同一个常量下推网页。
 pub const SUMMARY_ROW_HEIGHT: f32 = 32.0;
 
+use dozer_ui::action_button::{ActionButton, action_button};
+
 const SUMMARY_ICON: &[u8] = include_bytes!("../assets/icons/sparkles.svg");
 
 /// 详情头部的信息行:时间、成员、"总结"按钮。没有选中群时返回 `None`。
@@ -47,34 +49,14 @@ pub fn summary_row<'a>(
     }
 
     let generating = state.summary_generating();
-    let enabled = !generating && state.has_summarizable();
-    let color = if enabled || generating { c.gold } else { c.dim };
-    let size = byteui::theme::icon_size::row();
-    let icon: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = if generating {
-        byteui::feedback::math_curve::view_animated::<Message>(
-            byteui::feedback::math_curve::Curve::RoseThree,
-            size,
-        )
-    } else {
-        iced_widget::svg(iced_widget::svg::Handle::from_memory(SUMMARY_ICON))
-            .width(Length::Fixed(size))
-            .height(Length::Fixed(size))
-            .style(move |_t, _s| iced_widget::svg::Style { color: Some(color) })
-            .into()
-    };
-    let summarize = button(
-        iced_widget::row![
-            icon,
-            text(i18n::t("detail.summarize", "Summarize", locale))
-                .size(byteui::theme::font::label())
-                .color(color),
-        ]
-        .spacing(4)
-        .align_y(iced_widget::core::Alignment::Center),
-    )
-    .on_press_maybe(enabled.then(|| host.wrap(Message::SummarizeRequested(project_id, id))))
-    .padding([4, 10])
-    .style(byteui::feedback::dialog::action_button_style(c.gold));
+    let summarize = action_button(ActionButton {
+        icon: SUMMARY_ICON,
+        label: i18n::t("detail.summarize", "Summarize", locale),
+        busy: generating,
+        on_press: state
+            .has_summarizable()
+            .then(|| host.wrap(Message::SummarizeRequested(project_id, id))),
+    });
 
     Some(
         container(
@@ -84,7 +66,8 @@ pub fn summary_row<'a>(
         )
         .width(Length::Fill)
         .height(Length::Fixed(SUMMARY_ROW_HEIGHT))
-        .padding([0.0, 10.0])
+        // 与网页总结区的左右内边距一致,时间才能和标题左对齐。
+        .padding([0.0, 20.0])
         .align_y(iced_widget::core::alignment::Vertical::Center)
         .into(),
     )
