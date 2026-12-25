@@ -4044,6 +4044,11 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             return;
         }
 
+        // 任务详情弹窗里主题化日历小窗口的事件。
+        if self.try_todo_calendar_overlay(event_loop, window_id, &event) {
+            return;
+        }
+
         // Todo 任务详情弹窗窗口自己那份 `WindowId` 的事件。
         if self.try_todo_detail_overlay(event_loop, window_id, &event) {
             return;

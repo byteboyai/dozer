@@ -30,9 +30,14 @@ test('board column order puts suspended left of pending', async () => {
   assert.deepEqual(BOARD_STATES, ['suspended', 'pending', 'in_progress', 'review', 'done']);
 });
 
-test('blocked cards sit in the in-progress column and dragging inside it keeps them blocked', () => {
-  const c = boardColumns([card(1, 'a', { state: 'blocked' }), card(2, 'b', { state: 'in_progress' })]);
-  assert.deepEqual(c.in_progress.map((i) => i.id), [1, 2]);
+test('blocked cards sit at the top of the in-progress column and dragging inside it keeps them blocked', () => {
+  const c = boardColumns([
+    card(2, 'b', { state: 'in_progress' }),
+    card(1, 'a', { state: 'blocked' }),
+    card(3, 'c', { state: 'in_progress' }),
+    card(4, 'd', { state: 'blocked' }),
+  ]);
+  assert.deepEqual(c.in_progress.map((i) => i.id), [1, 4, 2, 3]);
   assert.equal(dropTarget('blocked', 'in_progress'), null);
   assert.equal(dropTarget('blocked', 'review'), 'review');
 });

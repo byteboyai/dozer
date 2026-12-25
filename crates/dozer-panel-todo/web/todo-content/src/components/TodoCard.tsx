@@ -37,8 +37,7 @@ const rectOf = (e: Event) => (e.currentTarget as HTMLElement).getBoundingClientR
 export function TodoCard(p: CardProps) {
   const { item } = p;
   const done = item.state === 'done';
-  // 看板里没有状态按钮,受阻要在卡片上另外标出来。
-  const blockedMark = p.hideStatus === true && item.state === 'blocked';
+  const blocked = item.state === 'blocked';
   const dateLabel = done ? item.completed_label ?? '-' : displayPlanDate(item.plan_date, p.todayYear);
   const taRef = useRef<HTMLTextAreaElement>(null);
 
@@ -52,7 +51,7 @@ export function TodoCard(p: CardProps) {
 
   return (
     <div
-      class={`todo-card${done ? ' is-done' : ''}${p.selected ? ' is-selected' : ''}${p.dragging ? ' is-dragging' : ''}${p.draggable ? ' is-draggable' : ''}${p.fresh ? ' is-fresh' : ''}${blockedMark ? ' is-blocked' : ''}`}
+      class={`todo-card${done ? ' is-done' : ''}${p.selected ? ' is-selected' : ''}${p.dragging ? ' is-dragging' : ''}${p.draggable ? ' is-draggable' : ''}${p.fresh ? ' is-fresh' : ''}${blocked ? ' is-blocked' : ''}`}
       data-id={item.id}
       onPointerDown={(e) => {
         p.onSelect();
@@ -61,7 +60,6 @@ export function TodoCard(p: CardProps) {
     >
       <div class="card-top">
         <span class="card-number">{formatNumber(p.item.id)}</span>
-        {blockedMark ? <span class="blocked-badge">{statusLabel('blocked')}</span> : null}
         <span class="spacer" />
         <button type="button" class="date-badge" onClick={(e) => p.onOpenCalendar(rectOf(e))}>
           <span aria-hidden="true">▦</span>

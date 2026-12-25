@@ -87,11 +87,16 @@ pub(crate) struct TodoDetailOverlay {
     /// 最近一次下发的矩形(弹窗客户区逻辑坐标)与可见性。
     web_rect: Option<(f32, f32, f32, f32)>,
     web_visible: bool,
-    /// 日历:叠在内容视图上的原生 `NSDatePicker`(不缩 webview、不出 iced 浮层)。
-    date_picker: Option<crate::platform::native_date_picker::NativeDatePicker>,
+    /// 日历:独立小原生窗口承载的主题化日历(不缩 webview、天然盖在网页之上)。
+    calendar: Option<crate::platform::native_date_picker::NativeDatePicker>,
     /// 本次按下鼠标是否已经把日历收起:按钮在松开时才发消息,若正好点在日期
     /// 按钮上,不记这一笔就会刚收起又打开。
-    date_picker_closed_by_press: bool,
+    calendar_closed_by_press: bool,
+    /// 共享的 wgpu 句柄(日历小窗口自建渲染管线时按需克隆)。
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    instance: wgpu::Instance,
 }
 
 impl TodoDetailOverlay {
@@ -145,32 +150,33 @@ impl TodoDetailOverlay {
             web_pushed: None,
             web_rect: None,
             web_visible: true,
-            date_picker: None,
-            date_picker_closed_by_press: false,
+            calendar: None,
+            calendar_closed_by_press: false,
+            adapter: adapter.clone(),
+            device: device.clone(),
+            queue: queue.clone(),
+            instance: instance.clone(),
         }
     }
 
-    /// 用户选完日期后 `NSDatePicker` 会自己从父视图摘掉;清掉我们持有的引用。
-    fn prune_date_picker(&mut self) {
-        if self
-            .date_picker
-            .as_ref()
-            .is_some_and(|picker| !picker.attached())
-        {
-            self.date_picker = None;
+    fn close_calendar(&mut self, refocus_detail: bool) {
+        if self.calendar.take().is_some() && refocus_detail {
+            self.window.focus_window();
         }
     }
 
-    fn close_date_picker(&mut self) {
-        if let Some(mut picker) = self.date_picker.take() {
-            picker.hide();
-        }
+    pub(crate) fn calendar_is_open(&self) -> bool {
+        self.calendar.is_some()
     }
 
-    /// 点日期按钮:开/关原生日期选择器。日历浮在正文上方,正文矩形不变。
-    fn toggle_date_picker(&mut self, app: &App) {
-        if self.date_picker.is_some() {
-            self.close_date_picker();
+    pub(crate) fn calendar_window_id(&self) -> Option<WindowId> {
+        self.calendar.as_ref().map(|c| c.window_id())
+    }
+
+    /// 点日期按钮:开/关独立窗口的主题化日历。日历浮在正文上方,正文矩形不变。
+    fn toggle_date_picker(&mut self, app: &App, el: &ActiveEventLoop) {
+        if self.calendar.is_some() {
+            self.close_calendar(true);
             return;
         }
         let Some(ws) = app.active_workspace() else {
@@ -189,21 +195,73 @@ impl TodoDetailOverlay {
             .to_logical(self.window.scale_factor());
         let card = card_logical_size(&self.window);
         let offset = centered_card_offset(window_logical, card);
-        // 日历大约 240×200,贴在卡片右上日期按钮下方:靠卡片右缘、顶部行下。
-        let cal_w = 240.0;
-        let cal_h = 200.0;
+        let (cal_w, cal_h) = crate::platform::native_date_picker::CALENDAR_LOGICAL_SIZE;
+        // 贴在卡片右上日期按钮下方:靠卡片右缘、顶部行下。
         let x = offset.x + card.width - crate::extensions::todo::detail_web::CARD_PAD - cal_w;
-        let y = offset.y
+        let y = (offset.y
             + crate::extensions::todo::detail_web::CARD_PAD
             + crate::extensions::todo::detail_web::chrome_row_h()
-            + crate::extensions::todo::detail_web::CARD_GAP;
-        let rect = (x.max(0.0), y.max(0.0), cal_w, cal_h);
-        self.date_picker = crate::platform::native_date_picker::NativeDatePicker::show(
-            &self.window,
-            rect,
-            item.plan_date.as_deref(),
-            self.proxy.clone(),
+            + crate::extensions::todo::detail_web::CARD_GAP)
+            .min((window_logical.height - cal_h).max(0.0));
+        let anchor = (x.max(0.0), y.max(0.0));
+        let locale = app.locale.active_locale().to_owned();
+        self.calendar = crate::platform::native_date_picker::NativeDatePicker::show(
+            crate::platform::native_date_picker::CalendarOpen {
+                parent: &self.window,
+                adapter: &self.adapter,
+                device: &self.device,
+                queue: &self.queue,
+                instance: &self.instance,
+                el,
+                anchor,
+                selected: item.plan_date.as_deref(),
+                locale: &locale,
+                today: todo::today_ymd(),
+            },
         );
+    }
+
+    pub(crate) fn redraw_calendar(&mut self) {
+        if let Some(calendar) = &mut self.calendar {
+            calendar.redraw();
+        }
+    }
+
+    /// 日历窗口的事件:选日期/切月/关闭。返回给 `App` 的消息(如 `DetailSetDate`、
+    /// 点击其它窗口时连带关闭详情)。
+    pub(crate) fn handle_calendar_input(&mut self, event: &WindowEvent) -> Vec<Message> {
+        let mut out = Vec::new();
+        let mut closed = false;
+        let mut lost_focus = false;
+        if let Some(calendar) = &mut self.calendar {
+            match event {
+                WindowEvent::CloseRequested => closed = true,
+                WindowEvent::Focused(focused) => {
+                    if !focused && calendar.handle_focus(false) {
+                        closed = true;
+                        lost_focus = true;
+                    } else if *focused {
+                        let _ = calendar.handle_focus(true);
+                    }
+                }
+                _ => {
+                    out = calendar.handle_input(event);
+                    if calendar.closed() {
+                        closed = true;
+                    }
+                }
+            }
+        }
+        if closed {
+            let detail_focused = self.window.has_focus();
+            self.close_calendar(false);
+            if lost_focus && !detail_focused {
+                out.push(Message::Todo(todo::Message::DetailClose));
+            } else {
+                self.window.focus_window();
+            }
+        }
+        out
     }
 
     /// 建/摆正文 webview,并在状态变化时把任务内容推给页面。每次重绘调一次:
@@ -367,7 +425,6 @@ impl TodoDetailOverlay {
     }
 
     pub(crate) fn redraw(&mut self, app: &mut App) {
-        self.prune_date_picker();
         self.sync_web(app);
         let Some(ws) = app.active_workspace() else {
             return;
@@ -383,8 +440,12 @@ impl TodoDetailOverlay {
         );
     }
 
-    pub(crate) fn handle_input(&mut self, app: &mut App, event: &WindowEvent) -> Vec<Message> {
-        self.prune_date_picker();
+    pub(crate) fn handle_input(
+        &mut self,
+        app: &mut App,
+        event: &WindowEvent,
+        el: &ActiveEventLoop,
+    ) -> Vec<Message> {
         if let WindowEvent::KeyboardInput {
             event: key_event,
             is_synthetic: false,
@@ -395,8 +456,8 @@ impl TodoDetailOverlay {
                 == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)
         {
             // 日历开着时 Esc 先收起日历,不关弹窗。
-            if self.date_picker.is_some() {
-                self.close_date_picker();
+            if self.calendar_is_open() {
+                self.close_calendar(true);
                 return Vec::new();
             }
             // Esc 逐层退:删除确认 → 文件预览 → 关弹窗。
@@ -420,24 +481,16 @@ impl TodoDetailOverlay {
         if let Some(point) = self.cursor.position() {
             app.last_cursor = (point.x, point.y);
         }
-        // 点击日历外部:收起日历(点击本身继续照常派发)。
+        // 点击详情窗口(日历外面的区域):收起日历(点击本身继续照常派发)。
         if let WindowEvent::MouseInput {
             state: winit::event::ElementState::Pressed,
             button: winit::event::MouseButton::Left,
             ..
         } = event
+            && self.calendar_is_open()
         {
-            let outside = self.date_picker.as_ref().is_some_and(|picker| {
-                let (x, y, w, h) = picker.rect;
-                !self
-                    .cursor
-                    .position()
-                    .is_some_and(|p| p.x >= x && p.x <= x + w && p.y >= y && p.y <= y + h)
-            });
-            self.date_picker_closed_by_press = outside;
-            if outside {
-                self.close_date_picker();
-            }
+            self.close_calendar(false);
+            self.calendar_closed_by_press = true;
         }
         let Some(ws) = app.active_workspace() else {
             return Vec::new();
@@ -459,8 +512,8 @@ impl TodoDetailOverlay {
                 message,
                 Message::Todo(todo::Message::DetailMenuToggle(todo::DetailMenu::Calendar))
             ) {
-                if !std::mem::take(&mut self.date_picker_closed_by_press) {
-                    self.toggle_date_picker(app);
+                if !std::mem::take(&mut self.calendar_closed_by_press) {
+                    self.toggle_date_picker(app, el);
                 }
             } else {
                 out.push(message);

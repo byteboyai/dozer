@@ -162,21 +162,20 @@ test('list cards treat blocked as in-progress; the status menu has no blocked op
   assert.match(out, />In progress</);
 });
 
-test('blocked cards on the board show the red left border and the blocked label', () => {
+test('blocked cards are marked with is-blocked in all views and have no blocked text label', () => {
   setLocale('en');
-  const out = html({
-    ...threeSegmentsFixture,
-    view: 'board',
-    items: [
-      ...threeSegmentsFixture.items,
-      {
-        ...threeSegmentsFixture.items[0]!,
-        id: 50,
-        state: 'blocked',
-        text: '卡住了',
-      },
-    ],
-  });
-  assert.match(out, /class="todo-card[^"]* is-blocked/);
-  assert.match(out, /class="blocked-badge">Blocked</);
+  const items = [
+    ...threeSegmentsFixture.items,
+    {
+      ...threeSegmentsFixture.items[0]!,
+      id: 50,
+      state: 'blocked' as const,
+      text: '卡住了',
+    },
+  ];
+  for (const view of ['list', 'board'] as const) {
+    const out = html({ ...threeSegmentsFixture, view, items });
+    assert.match(out, /class="todo-card[^"]* is-blocked/);
+    assert.doesNotMatch(out, /class="blocked-badge"/);
+  }
 });

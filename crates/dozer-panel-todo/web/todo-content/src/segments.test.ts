@@ -16,6 +16,12 @@ test('splitSegments keeps open tasks mixed in order and done last', () => {
   assert.deepEqual(s.done.map((i) => i.id), [1, 5]);
 });
 
+test('blocked tasks sort to the top of the active segment, others keep order', () => {
+  const b: TodoCard = { ...c(3, 'active'), state: 'blocked' };
+  const s = splitSegments([c(1, 'active'), c(2, 'paused'), b, c(4, 'active')]);
+  assert.deepEqual(s.active.map((i) => i.id), [3, 1, 2, 4]);
+});
+
 test('formatNumber pads to three digits', () => {
   assert.equal(formatNumber(1), '#001');
   assert.equal(formatNumber(42), '#042');

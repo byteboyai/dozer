@@ -1,14 +1,20 @@
 import type { TodoCard } from './types.ts';
 
 export interface Segments {
-  /** 未完成(含建议),保持推送顺序 */
+  /** 未完成(含建议),保持推送顺序;受阻的排在最前面 */
   active: TodoCard[];
   done: TodoCard[];
+}
+
+/** 受阻的任务排在最前面,其余保持原顺序(稳定排序)。 */
+export function blockedFirst(items: TodoCard[]): TodoCard[] {
+  return [...items.filter((i) => i.state === 'blocked'), ...items.filter((i) => i.state !== 'blocked')];
 }
 
 export function splitSegments(items: TodoCard[]): Segments {
   const s: Segments = { active: [], done: [] };
   for (const it of items) s[it.segment === 'done' ? 'done' : 'active'].push(it);
+  s.active = blockedFirst(s.active);
   return s;
 }
 

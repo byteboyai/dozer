@@ -665,6 +665,43 @@ impl Runner {
         false
     }
 
+    /// 任务详情的主题化日历小窗口事件(独立原生窗口,浮在详情 webview 之上)。
+    pub(super) fn try_todo_calendar_overlay(
+        &mut self,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+        window_id: winit::window::WindowId,
+        event: &WindowEvent,
+    ) -> bool {
+        let (hit, messages) = match self {
+            Self::Ready {
+                todo_detail_overlay,
+                ..
+            } => {
+                if let Some(overlay) = todo_detail_overlay.as_mut()
+                    && Some(window_id) == overlay.calendar_window_id()
+                {
+                    let messages = if matches!(event, WindowEvent::RedrawRequested) {
+                        overlay.redraw_calendar();
+                        Vec::new()
+                    } else {
+                        overlay.handle_calendar_input(event)
+                    };
+                    (true, messages)
+                } else {
+                    (false, Vec::new())
+                }
+            }
+            _ => (false, Vec::new()),
+        };
+        if hit {
+            for message in messages {
+                self.dispatch(message);
+            }
+            self.sync_todo_detail_overlay(event_loop);
+        }
+        hit
+    }
+
     /// `todo_detail_overlay` 窗口自己那份 `WindowId` 的事件:命中原语在
     /// [`Runner::window_event`] 里提前返回,不干扰主窗口分支。
     pub(super) fn try_todo_detail_overlay(
@@ -692,12 +729,15 @@ impl Runner {
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Todo(crate::extensions::todo::Message::DetailClose));
             } else if let WindowEvent::Focused(focused) = event {
-                // 弹窗内无原生选择器,失焦即关闭(同 settings overlay)。
-                if overlay.handle_focus(*focused) {
+                // 日历窗口开着时详情失焦是日历经原生窗口抢走焦点造成,不关闭详情;
+                // 其余失焦即关闭(同 settings overlay)。
+                if *focused {
+                    let _ = overlay.handle_focus(true);
+                } else if !overlay.calendar_is_open() && overlay.handle_focus(false) {
                     self.dispatch(Message::Todo(crate::extensions::todo::Message::DetailClose));
                 }
             } else {
-                for message in overlay.handle_input(app, event) {
+                for message in overlay.handle_input(app, event, event_loop) {
                     self.dispatch(message);
                 }
             }
