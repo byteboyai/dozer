@@ -145,10 +145,7 @@ async fn reads_across_pages() {
         .await
         .unwrap()
         .expect("project");
-    let group = groups
-        .store()
-        .create_group(project.id, "翻页测试")
-        .unwrap();
+    let group = groups.store().create_group(project.id, "翻页测试").unwrap();
     for i in 1..=150 {
         groups
             .store()

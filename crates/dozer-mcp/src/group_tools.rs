@@ -303,9 +303,7 @@ mod tests {
                 3,
                 GroupAuthor::Member { member_id: 1 },
                 "失败",
-                Some(GroupMessageStatus::Failed {
-                    reason: "x".into(),
-                }),
+                Some(GroupMessageStatus::Failed { reason: "x".into() }),
             ),
             agent_done(4, 1, "完成"),
             message(5, GroupAuthor::System, "系统", None),

@@ -3226,31 +3226,30 @@ pub(crate) fn serve_profile_from_args(
             }
             "--group" => {
                 let value = take_value("--group", &mut index)?;
-                group = Some(value.parse::<i64>().map_err(|_| {
-                    format!("--group 必须是整数,收到 \"{value}\"\n{usage}")
-                })?);
+                group = Some(
+                    value
+                        .parse::<i64>()
+                        .map_err(|_| format!("--group 必须是整数,收到 \"{value}\"\n{usage}"))?,
+                );
             }
             "--before-seq" => {
                 let value = take_value("--before-seq", &mut index)?;
-                before_seq = Some(value.parse::<i64>().map_err(|_| {
-                    format!("--before-seq 必须是整数,收到 \"{value}\"\n{usage}")
-                })?);
+                before_seq =
+                    Some(value.parse::<i64>().map_err(|_| {
+                        format!("--before-seq 必须是整数,收到 \"{value}\"\n{usage}")
+                    })?);
             }
             other => return Err(format!("未知参数 \"{other}\"\n{usage}")),
         }
     }
     let scope = match (group, before_seq) {
         (None, None) => None,
-        (Some(group_id), Some(before_seq)) => {
-            Some(crate::group_tools::GroupScope {
-                group_id,
-                before_seq,
-            })
-        }
+        (Some(group_id), Some(before_seq)) => Some(crate::group_tools::GroupScope {
+            group_id,
+            before_seq,
+        }),
         _ => {
-            return Err(format!(
-                "--group 与 --before-seq 必须同时提供\n{usage}"
-            ));
+            return Err(format!("--group 与 --before-seq 必须同时提供\n{usage}"));
         }
     };
     if scope.is_some() && profile != crate::profile::McpProfile::GroupChat {
@@ -3282,9 +3281,12 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
                 .enable_all()
                 .build()
                 .expect("build tokio runtime");
-            if let Err(e) =
-                rt.block_on(run_for_profile_with_scope(&product, features, profile, group_scope))
-            {
+            if let Err(e) = rt.block_on(run_for_profile_with_scope(
+                &product,
+                features,
+                profile,
+                group_scope,
+            )) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
@@ -3557,9 +3559,7 @@ mod tests {
             parse(&["--profile", "full", "--group", "7", "--before-seq", "42"]).is_err(),
             "非 group-chat profile 不接受群范围"
         );
-        assert!(
-            parse(&["--profile", "daemon", "--group", "7", "--before-seq", "42"]).is_err()
-        );
+        assert!(parse(&["--profile", "daemon", "--group", "7", "--before-seq", "42"]).is_err());
         let (profile, scope) = parse(&[
             "--profile",
             "group-chat",
