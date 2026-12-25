@@ -540,15 +540,6 @@ mod tests {
     }
 
     #[test]
-    fn set_add_input_height_clamps_to_bounds() {
-        let mut ws_state = WorkspaceState::default();
-        ws_state.set_add_input_height(10_000.0);
-        assert!(ws_state.add_input_height() <= ADD_INPUT_MAX_HEIGHT);
-        ws_state.set_add_input_height(1.0);
-        assert!(ws_state.add_input_height() >= ADD_INPUT_MIN_HEIGHT);
-    }
-
-    #[test]
     fn category_drag_lifecycle_arm_confirm_over_take() {
         let mut ws_state = WorkspaceState::default();
         assert!(ws_state.category_drag().is_none());

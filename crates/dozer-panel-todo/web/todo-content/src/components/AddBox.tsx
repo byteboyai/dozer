@@ -1,19 +1,17 @@
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
+import { fitHeight } from '../../../../../dozer-app/web/shared/autogrow.ts';
 import { ChevronDown } from './ChevronDown.tsx';
 import { isAddSubmit } from '../compose.ts';
 import { MAX_TEXT_CHARS } from '../limits.ts';
 import { t } from '../i18n.ts';
 import { displayPlanDate } from '../calendar.ts';
 
-const MIN_H = 44;
-const MAX_H = 360;
-
 interface Props {
   draft: string;
+  /** 默认高度(px);内容超出后自动长高 */
   height: number;
   onDraft(v: string): void;
   onSubmit(): void;
-  onHeight(px: number, commit: boolean): void;
   collapsed: boolean;
   onCollapsed(v: boolean): void;
   categoryName: string;
@@ -27,7 +25,6 @@ interface Props {
 const rectOf = (e: Event) => (e.currentTarget as HTMLElement).getBoundingClientRect();
 
 export function AddBox(p: Props) {
-  const startRef = useRef<{ y: number; h: number } | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // 只在用户点窄栏展开时聚焦输入框;首次渲染、切项目不抢焦点。
   const focusRef = useRef(false);
@@ -37,24 +34,9 @@ export function AddBox(p: Props) {
       inputRef.current?.focus();
     }
   }, [p.collapsed]);
-  const clamp = (h: number) => Math.max(MIN_H, Math.min(MAX_H, h));
-
-  const onHandleDown = (e: PointerEvent) => {
-    e.preventDefault();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    startRef.current = { y: e.clientY, h: p.height };
-  };
-  const onHandleMove = (e: PointerEvent) => {
-    const s = startRef.current;
-    if (!s) return;
-    // 向上拉增高(同原生:框顶的拖拽手柄向上拉)
-    p.onHeight(clamp(s.h + (s.y - e.clientY)), false);
-  };
-  const onHandleUp = (e: PointerEvent) => {
-    const s = startRef.current;
-    startRef.current = null;
-    if (s) p.onHeight(clamp(s.h + (s.y - e.clientY)), true);
-  };
+  useLayoutEffect(() => {
+    if (inputRef.current) fitHeight(inputRef.current, p.height);
+  }, [p.draft, p.height, p.collapsed]);
 
   if (p.collapsed) {
     return (
@@ -77,12 +59,6 @@ export function AddBox(p: Props) {
   return (
     <div class="add-box">
       <div class="add-head">
-        <div
-          class="add-resize-handle"
-          onPointerDown={onHandleDown}
-          onPointerMove={onHandleMove}
-          onPointerUp={onHandleUp}
-        />
         <button type="button" class="icon-btn add-collapse" aria-label={t('add.collapse', 'Collapse')} title={t('add.collapse', 'Collapse')} onClick={() => p.onCollapsed(true)}>
           <ChevronDown />
         </button>

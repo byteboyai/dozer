@@ -430,9 +430,6 @@ pub enum TodoWebviewEvent {
     CloseFile,
     /// 详情弹窗内"在预览面板打开"当前文件。
     OpenInPreview,
-    AddHeight {
-        px: f32,
-    },
     /// 回存视图状态;`state` 是网页自己的 JSON,宿主只保管不解读。
     UiState {
         project_id: i64,
@@ -556,9 +553,6 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
         Ev::EditDirty { dirty } => Some(Routed::Message(Message::DetailEditDirty(dirty))),
         Ev::CloseFile => Some(Routed::CloseFile),
         Ev::OpenInPreview => Some(Routed::OpenInPreview),
-        Ev::AddHeight { px } => px
-            .is_finite()
-            .then_some(Routed::Message(Message::AddHeight(px))),
         Ev::UiState { project_id, state } => (state.len() <= MAX_UI_STATE_BYTES)
             .then_some(Routed::Message(Message::UiState { project_id, state })),
     }
@@ -943,10 +937,6 @@ mod tests {
                     group: Some(vec![1, 2, 3]),
                 },
             ),
-            (
-                r#"{"kind":"add_height","px":120.0}"#,
-                TodoWebviewEvent::AddHeight { px: 120.0 },
-            ),
         ];
         for (body, expected) in cases {
             assert_eq!(parse_todo_event(body).unwrap(), expected, "{body}");
@@ -1260,17 +1250,6 @@ mod tests {
                 "temp={temp} 不能当 after_id"
             );
         }
-    }
-
-    #[test]
-    fn route_add_height_requires_finite() {
-        let items = items3();
-        assert!(matches!(
-            route_event(&items, TodoWebviewEvent::AddHeight { px: 90.0 }),
-            Some(Routed::Message(Message::AddHeight(_)))
-        ));
-        assert!(route_event(&items, TodoWebviewEvent::AddHeight { px: f32::NAN }).is_none());
-        assert!(route_event(&items, TodoWebviewEvent::AddHeight { px: f32::INFINITY }).is_none());
     }
 
     #[test]

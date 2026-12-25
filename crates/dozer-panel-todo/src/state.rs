@@ -13,11 +13,8 @@ use std::sync::Arc;
 
 use super::*;
 
-/// 新增任务框高度上/下限(逻辑像素)。下限即默认高(约 3 行正文);上限让
-/// 列表区至少留出约 140px,且 `app.rs::RowDrag` 的 `TodoAddGrow` 分支会再
-/// 按窗口高夹一道,这里给的是硬上限(窗口极矮时由那里兜底)。
+/// 新增任务框(与群聊输入框)的默认高度(逻辑像素,约 3 行正文);内容超出后由网页自动长高。
 pub const ADD_INPUT_MIN_HEIGHT: f32 = 72.0;
-pub const ADD_INPUT_MAX_HEIGHT: f32 = 400.0;
 
 /// 详情弹窗里点击的菜单入口:状态/分类由宿主弹 macOS 原生菜单,日历由宿主
 /// 弹原生日期选择器(不再在弹窗里自绘浮层,网页正文也就无需让位)。
@@ -182,9 +179,6 @@ pub struct WorkspaceState {
     /// 只写日志、不弹 Toast 的诊断(例如 dozerd 不可用时的静默读取失败)。产品用 `take_diagnostics` 取走并记日志。
     pub diagnostics: Vec<String>,
     pub items: Vec<TodoInfo>,
-    /// 新增任务框高度(逻辑像素)。前端拖拽手柄调高后经 `AddHeight` 事件写回,
-    /// 0 表示"未拖过、用默认高",视图侧一律 `max(ADD_INPUT_MIN_HEIGHT)` 兜底。
-    pub add_input_height: f32,
     /// 网页回存的视图状态,按项目,只在本次运行内保留。
     pub ui_state: std::collections::HashMap<i64, String>,
     pub selected_row: Option<usize>,
@@ -339,16 +333,9 @@ impl WorkspaceState {
             .map(|item| item.text.as_str())
     }
 
-    /// 新增任务框有效高度:0(默认/未拖过)按最小高兜底,避免每帧重建时
-    /// 渲染成 0 高框。见 `add_input_height` 字段注释。
+    /// 新增任务框默认高度。
     pub fn add_input_height(&self) -> f32 {
-        self.add_input_height.max(ADD_INPUT_MIN_HEIGHT)
-    }
-
-    /// 前端拖拽手柄调高后经 `AddHeight` 事件写回,钳到
-    /// `[ADD_INPUT_MIN_HEIGHT, ADD_INPUT_MAX_HEIGHT]`。
-    pub fn set_add_input_height(&mut self, h: f32) {
-        self.add_input_height = h.clamp(ADD_INPUT_MIN_HEIGHT, ADD_INPUT_MAX_HEIGHT);
+        ADD_INPUT_MIN_HEIGHT
     }
 
     /// 当前项目全部分类节点(左侧树渲染 + 过滤计算用)。
@@ -882,8 +869,6 @@ pub enum Message {
     },
     /// webview `SetCategory`:`None` = 未分类。
     SetCategory(i64, Option<i64>),
-    /// webview `AddHeight`:新增框高度(px),由 `set_add_input_height` 钳制。
-    AddHeight(f32),
     /// webview `UiState`:保存网页的视图状态。
     UiState {
         project_id: i64,

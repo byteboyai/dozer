@@ -70,5 +70,4 @@ export type OutEvent =
   | { kind: 'send_to_agent'; id: number }
   | { kind: 'set_category'; id: number; category_id: number | null }
   | { kind: 'open_detail'; id: number; group?: number[] }
-  | { kind: 'add_height'; px: number }
   | { kind: 'ui_state'; project_id: number; state: string };

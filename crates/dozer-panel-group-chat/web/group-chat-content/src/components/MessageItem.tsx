@@ -68,7 +68,6 @@ export function MessageItem({
           dangerouslySetInnerHTML={{ __html: icon }}
         />
         <span class="gc-author">{m.author.label}</span>
-        {m.author.agent_label && <span class="gc-agent">{m.author.agent_label}</span>}
         {m.status && m.status !== 'done' && (
           <span class={`gc-status is-${m.status}`}>
             {m.status === 'running' && <span class="gc-dots" aria-hidden="true"><i /><i /><i /></span>}

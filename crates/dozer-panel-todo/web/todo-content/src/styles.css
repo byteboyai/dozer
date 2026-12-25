@@ -135,8 +135,6 @@ body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -
    「清空列表」按钮距底边 7px)。这里再加留白,间隙就成了两倍。 */
 .add-box { padding: 4px var(--content-inset) 0; border-top: 1px solid var(--border); }
 .add-head { position: relative; display: flex; justify-content: center; align-items: center; min-height: 16px; margin-bottom: 2px; }
-.add-resize-handle { height: 6px; width: 48px; border-radius: 3px; background: var(--border); cursor: ns-resize; }
-.add-collapse { position: absolute; left: calc(50% + 32px); }
 /* 输入框与操作行同在一个边框内;操作行在文本域下方,文字不会被盖住。 */
 .add-field { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .add-field:hover, .add-field:focus-within { border-color: var(--gold); }

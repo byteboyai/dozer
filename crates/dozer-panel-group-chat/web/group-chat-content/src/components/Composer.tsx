@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { fitHeight } from '../../../../../dozer-app/web/shared/autogrow.ts';
 import type { Member } from '../types.ts';
 import { send } from '../ipc.ts';
 import { t } from '../i18n.ts';
@@ -7,6 +8,8 @@ import {
   applyMention, filterMembers, mentionContext, mentionMenuOpen, nextDismissed,
 } from '../handle.ts';
 import { MemberBar } from './MemberBar.tsx';
+import { Chevron } from './Chevron.tsx';
+import { loadCollapsed, saveCollapsed } from '../composerCollapsed.ts';
 
 export function Composer({
   groupId, members, turnTaking, running, hint, height, draftOf, onDraft, onAddMember, onEditMember,
@@ -29,6 +32,19 @@ export function Composer({
   // 用户在哪个 `@`(下标)上按过 Esc;见 `mentionMenuOpen`。
   const [dismissed, setDismissed] = useState<number | null>(null);
   const area = useRef<HTMLTextAreaElement>(null);
+  const [collapsed, setCollapsed] = useState(() => loadCollapsed());
+  // 只在用户点窄栏展开时聚焦输入框;首次渲染、切群不抢焦点。
+  const focusOnExpand = useRef(false);
+  useEffect(() => {
+    if (!collapsed && focusOnExpand.current) {
+      focusOnExpand.current = false;
+      area.current?.focus();
+    }
+  }, [collapsed]);
+  const toggle = (v: boolean) => {
+    setCollapsed(v);
+    saveCollapsed(v);
+  };
 
   // 切群:载入该群草稿。
   useEffect(() => { setText(draftOf(groupId)); setPick(0); }, [groupId]);
@@ -96,8 +112,36 @@ export function Composer({
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); }
   };
 
+  useLayoutEffect(() => {
+    if (area.current) fitHeight(area.current, height);
+  }, [text, height, collapsed]);
+
+  if (collapsed) {
+    return (
+      <button
+        type="button"
+        class="gc-bar"
+        onClick={() => {
+          focusOnExpand.current = true;
+          toggle(false);
+        }}
+      >
+        <span>＋ {t('composer.expand', 'Type a message')}</span>
+        {text.trim() !== '' && <span class="gc-bar-draft">{t('composer.draft', 'Unsent draft')}</span>}
+        <span class="spacer" />
+        <Chevron up />
+      </button>
+    );
+  }
+
   return (
     <div class="gc-composer">
+      <div class="gc-add-head">
+        <button type="button" class="gc-collapse" aria-label={t('composer.collapse', 'Collapse')}
+          title={t('composer.collapse', 'Collapse')} onClick={() => toggle(true)}>
+          <Chevron />
+        </button>
+      </div>
       {hint && <div class="gc-hint">{hint}</div>}
       {menuOpen && (
         <div class="gc-mention-menu" role="listbox">

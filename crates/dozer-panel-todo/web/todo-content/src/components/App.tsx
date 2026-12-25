@@ -456,7 +456,6 @@ export function App({ payload }: { payload: ViewPayload }) {
   };
 
   const hasAny = segs.active.length + segs.done.length > 0;
-  const addHeight = ui.addHeight ?? payload.add_height_px;
 
   return (
     <div class="todo-root" ref={rootRef}>
@@ -516,7 +515,7 @@ export function App({ payload }: { payload: ViewPayload }) {
       ) : null}
       <AddBox
         draft={ui.addDraft}
-        height={addHeight}
+        height={payload.add_height_px}
         onDraft={(v) => {
           ui.addDraft = v;
           rerender();
@@ -536,11 +535,6 @@ export function App({ payload }: { payload: ViewPayload }) {
         onClearDate={() => {
           ui.addDate = null;
           rerender();
-        }}
-        onHeight={(px, commit) => {
-          ui.addHeight = px;
-          rerender();
-          if (commit) send({ kind: 'add_height', px });
         }}
       />
       {popover ? (

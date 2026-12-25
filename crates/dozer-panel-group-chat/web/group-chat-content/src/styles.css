@@ -95,7 +95,6 @@ button { appearance: none; font: inherit; cursor: pointer; color: inherit; }
 .gc-avatar-icon { width: 16px; height: 16px; flex: none; display: inline-flex; }
 .gc-avatar-icon svg { display: block; width: 100%; height: 100%; }
 .gc-author { font-weight: 600; }
-.gc-agent { color: var(--dim); font-size: 11px; }
 .gc-status { font-size: 11px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--dim); }
 .gc-status.is-running { color: var(--cyan); border-color: var(--cyan); }
 .gc-status.is-failed { color: var(--red); border-color: var(--red); }
@@ -134,9 +133,16 @@ button { appearance: none; font: inherit; cursor: pointer; color: inherit; }
 /* 输入框:外框/间距/字体/发送按钮与 Todo 的「添加新任务」框保持一致
    (`.add-box`/`.add-head`/`.add-field`/`.add-input`/`.add-options`/`.add-submit`)。 */
 .gc-composer { position: relative; border-top: 1px solid var(--border); padding: 4px var(--content-inset) 0; }
-/* Todo 的新增框顶部有一条 16px 高(再留 2px 间距)的拖拽手柄区;群聊这里
-   没有手柄,但占同样的高度,两个面板并排时输入框上下沿才对得齐。 */
-.gc-composer::before { content: ""; display: block; min-height: 16px; margin-bottom: 2px; }
+/* 与 Todo 新增框同样的顶部条:16px 高(再留 2px),里面是居中的收起箭头,
+   两个面板并排时输入框上下沿对得齐。 */
+.gc-add-head { display: flex; justify-content: center; align-items: center; min-height: 16px; margin-bottom: 2px; }
+.gc-collapse { appearance: none; background: transparent; border: 0; padding: 0 6px; color: var(--dim); display: inline-flex; cursor: pointer; }
+.gc-collapse:hover { color: var(--gold); }
+.gc-bar { display: flex; align-items: center; gap: 8px; width: 100%; flex: none; padding: 6px var(--content-inset); font: inherit;
+  color: var(--dim); background: transparent; border: 0; border-top: 1px solid var(--border); text-align: left; cursor: pointer; }
+.gc-bar:hover { color: var(--gold); }
+.gc-bar .spacer { flex: 1; }
+.gc-bar-draft { font-size: 11px; color: var(--gold); }
 .gc-hint { color: var(--orange); font-size: 12px; margin-bottom: 4px; }
 .gc-field { border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .gc-field:hover, .gc-field:focus-within { border-color: var(--gold); }

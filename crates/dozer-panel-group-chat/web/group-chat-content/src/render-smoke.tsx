@@ -22,12 +22,13 @@ test('loaded with no groups shows the empty-state', () => {
   assert.match(render(<App payload={noGroupsFixture} />), /No group chats yet/);
 });
 
-test('member bar lists handles with agent labels and an add button', () => {
+test('member bar lists handles with agent icons and an add button', () => {
   const out = render(<App payload={conversationFixture} />);
   assert.match(out, /@architect/);
-  assert.match(out, /Claude/);
+  assert.match(out, /class="gc-chip-icon"/);
   assert.match(out, /@reviewer/);
-  assert.match(out, /Codex/);
+  // 消息头只留图标和群内名称,不再跟灰色的 agent 名。
+  assert.doesNotMatch(out, /gc-agent/);
   assert.match(out, /Add member/);
 });
 
@@ -133,4 +134,25 @@ test('members and their messages are coloured by the agent colour, not by join o
     assert.match(out, new RegExp(`class="${cls}[^"]*" style="--accent:\\s*${color}`), `${cls} ${color}`);
   }
   assert.doesNotMatch(out, /gc-c[0-9]/);
+});
+
+test('composer has a collapse button', () => {
+  const out = render(<App payload={conversationFixture} />);
+  assert.match(out, /class="gc-collapse"[^>]*aria-label="Collapse"/);
+});
+
+test('a collapsed composer renders as a single bar and remembers it', () => {
+  const store = new Map([['dozer.group_chat.composer.collapsed', '1']]);
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) },
+  });
+  try {
+    const out = render(<App payload={conversationFixture} />);
+    assert.match(out, /class="gc-bar"/);
+    assert.match(out, /Type a message/);
+    assert.doesNotMatch(out, /class="gc-input"/);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: undefined });
+  }
 });

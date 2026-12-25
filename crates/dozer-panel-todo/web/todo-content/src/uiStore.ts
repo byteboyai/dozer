@@ -19,8 +19,6 @@ export interface ProjectUi {
   /** 上一次用来定默认分类的左栏选中值 */
   addCategoryKey: string | null;
   addFailedSeq: number;
-  /** 新增框当前高度(px);null = 用 payload.add_height_px */
-  addHeight: number | null;
   /** 上一次见到的 category_key;null = 还没收到过推送 */
   categoryKey: string | null;
   selectedId: number | null;
@@ -45,7 +43,6 @@ function fresh(): ProjectUi {
     addDate: null,
     addCategoryKey: null,
     addFailedSeq: 0,
-    addHeight: null,
     categoryKey: null,
     selectedId: null,
     lastRustSelected: null,

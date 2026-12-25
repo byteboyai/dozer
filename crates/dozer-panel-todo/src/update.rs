@@ -659,7 +659,6 @@ pub fn update(
                 emit(Message::CategoryMutated(res));
             });
         }
-        Message::AddHeight(px) => ws_state.set_add_input_height(px),
         Message::UiState { project_id, state } => {
             ws_state.ui_state.insert(project_id, state);
         }
