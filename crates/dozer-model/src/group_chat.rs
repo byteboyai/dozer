@@ -85,3 +85,15 @@ pub enum GroupCancelScope {
     /// 停当前发言并清掉本群排队中的全部发言。
     Round,
 }
+
+/// 群聊总结的当前状态(`GetGroupSummary` / `GenerateGroupSummary` 的应答内容)。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupSummaryState {
+    pub summary: Option<String>,
+    pub updated_ms: Option<u64>,
+    /// 还没进总结的可总结消息数。
+    pub uncovered: u32,
+    pub generating: bool,
+    /// 上一次生成失败的原因。
+    pub error: Option<String>,
+}

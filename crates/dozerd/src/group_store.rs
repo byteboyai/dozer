@@ -18,6 +18,34 @@ pub const HISTORY_FETCH_LIMIT: i64 = 300;
 
 const INTERRUPTED_REASON: &str = "dozerd 重启，本次发言被中断";
 
+/// 总结输入的一行:谁说的、第几条、说了什么。
+#[derive(Debug, Clone, PartialEq)]
+pub struct SummaryLine {
+    pub seq: i64,
+    /// "用户" / "@handle" / "已移除成员"。
+    pub speaker: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SummaryInput {
+    pub lines: Vec<SummaryLine>,
+    /// 这次总结覆盖到的序号;不越过最早一条还没答完的消息。
+    pub covered_seq: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredSummary {
+    pub summary: String,
+    pub covered_seq: i64,
+    pub updated_ms: u64,
+}
+
+/// "可总结"的消息:用户发言,或已完成的成员发言,且正文非空。
+const SUMMARIZABLE: &str = "(m.author_kind = 'human' OR \
+    (m.author_kind = 'member' AND m.status = 'done')) \
+    AND trim(m.text, ' ' || char(9) || char(10) || char(13)) <> ''";
+
 pub struct GroupStore {
     conn: Mutex<Connection>,
 }
@@ -227,7 +255,14 @@ impl GroupStore {
              CREATE UNIQUE INDEX IF NOT EXISTS chat_group_messages_seq
                 ON chat_group_messages(group_id, seq);
              CREATE INDEX IF NOT EXISTS chat_group_messages_rev
-                ON chat_group_messages(group_id, rev);",
+                ON chat_group_messages(group_id, rev);
+             CREATE TABLE IF NOT EXISTS chat_group_summaries (
+                group_id INTEGER PRIMARY KEY,
+                summary TEXT NOT NULL,
+                covered_seq INTEGER NOT NULL,
+                provider TEXT NOT NULL,
+                updated_ms INTEGER NOT NULL
+             );",
         )
         .context("建表")?;
         // 兼容已经由本功能早期版本创建的数据库。
@@ -309,6 +344,10 @@ impl GroupStore {
         )?;
         tx.execute(
             "DELETE FROM chat_group_members WHERE group_id = ?1",
+            [group_id],
+        )?;
+        tx.execute(
+            "DELETE FROM chat_group_summaries WHERE group_id = ?1",
             [group_id],
         )?;
         let affected = tx.execute("DELETE FROM chat_groups WHERE id = ?1", [group_id])?;
@@ -698,6 +737,87 @@ impl GroupStore {
         self.get_message(message_id)
     }
 
+    pub fn summary_input(&self, group_id: i64) -> Result<SummaryInput> {
+        let conn = self.conn.lock_recover("group_store.db");
+        let pending: Option<i64> = conn.query_row(
+            "SELECT MIN(seq) FROM chat_group_messages
+             WHERE group_id = ?1 AND status IN ('queued', 'running')",
+            [group_id],
+            |r| r.get(0),
+        )?;
+        let sql = format!(
+            "SELECT m.seq, m.author_kind, mem.handle, m.text FROM chat_group_messages m
+             LEFT JOIN chat_group_members mem ON mem.id = m.author_member_id
+             WHERE m.group_id = ?1 AND m.seq < ?2 AND {SUMMARIZABLE}
+             ORDER BY m.seq"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt.query_map(params![group_id, pending.unwrap_or(i64::MAX)], |r| {
+            let speaker = match (
+                r.get::<_, String>(1)?.as_str(),
+                r.get::<_, Option<String>>(2)?,
+            ) {
+                ("human", _) => "用户".to_string(),
+                (_, Some(handle)) => format!("@{handle}"),
+                _ => "已移除成员".to_string(),
+            };
+            Ok(SummaryLine {
+                seq: r.get(0)?,
+                speaker,
+                text: r.get(3)?,
+            })
+        })?;
+        let lines = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        let covered_seq = lines.last().map_or(0, |l| l.seq);
+        Ok(SummaryInput { lines, covered_seq })
+    }
+
+    pub fn summarizable_after(&self, group_id: i64, seq: i64) -> Result<u32> {
+        let conn = self.conn.lock_recover("group_store.db");
+        let sql = format!(
+            "SELECT COUNT(*) FROM chat_group_messages m
+             WHERE m.group_id = ?1 AND m.seq > ?2 AND {SUMMARIZABLE}"
+        );
+        Ok(conn.query_row(&sql, params![group_id, seq], |r| r.get(0))?)
+    }
+
+    pub fn load_summary(&self, group_id: i64) -> Result<Option<StoredSummary>> {
+        let conn = self.conn.lock_recover("group_store.db");
+        Ok(conn
+            .query_row(
+                "SELECT summary, covered_seq, updated_ms FROM chat_group_summaries
+                 WHERE group_id = ?1",
+                [group_id],
+                |r| {
+                    Ok(StoredSummary {
+                        summary: r.get(0)?,
+                        covered_seq: r.get(1)?,
+                        updated_ms: r.get::<_, i64>(2)? as u64,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// 群已不存在时什么都不写,返回 `false`。
+    pub fn save_summary(
+        &self,
+        group_id: i64,
+        summary: &str,
+        covered_seq: i64,
+        provider: &str,
+    ) -> Result<bool> {
+        let conn = self.conn.lock_recover("group_store.db");
+        let n = conn.execute(
+            "INSERT OR REPLACE INTO chat_group_summaries
+               (group_id, summary, covered_seq, provider, updated_ms)
+             SELECT ?1, ?2, ?3, ?4, ?5
+             WHERE EXISTS (SELECT 1 FROM chat_groups WHERE id = ?1)",
+            params![group_id, summary, covered_seq, provider, now_ms() as i64],
+        )?;
+        Ok(n > 0)
+    }
+
     /// 启动恢复:库里遗留的 `Queued`/`Running` 全部置 `Failed`(进程已经没了)。
     pub fn recover_interrupted(&self) -> Result<usize> {
         let ids: Vec<i64> = {
@@ -735,6 +855,67 @@ mod tests {
             .add_member(g.id, AgentKind::Codex, "codex", "挑刺的审阅者")
             .unwrap();
         (g.id, g.members[0].id, g.members[1].id)
+    }
+
+    fn mention(s: &GroupStore, gid: i64, members: &[i64]) -> Vec<GroupMessageInfo> {
+        s.post_human_message(gid, "问题", members).unwrap().1
+    }
+
+    #[test]
+    fn summary_input_skips_unfinished_failed_and_system_messages() {
+        let (_d, s) = store();
+        let (gid, m1, m2) = group_with_two(&s);
+        let p = mention(&s, gid, &[m1, m2]);
+        s.try_start(p[0].id).unwrap();
+        s.fail(p[0].id, "boom", None).unwrap();
+        s.try_start(p[1].id).unwrap();
+        s.finish(p[1].id, "方案可行", 1).unwrap();
+        let input = s.summary_input(gid).unwrap();
+        let lines: Vec<_> = input
+            .lines
+            .iter()
+            .map(|l| (l.speaker.as_str(), l.text.as_str()))
+            .collect();
+        assert_eq!(lines, [("用户", "问题"), ("@codex", "方案可行")]);
+        assert_eq!(input.covered_seq, p[1].seq);
+    }
+
+    #[test]
+    fn summary_input_stops_before_the_earliest_pending_reply() {
+        let (_d, s) = store();
+        let (gid, m1, m2) = group_with_two(&s);
+        let p = mention(&s, gid, &[m1, m2]);
+        s.try_start(p[0].id).unwrap();
+        s.try_start(p[1].id).unwrap();
+        s.finish(p[1].id, "先答完", 1).unwrap();
+        let input = s.summary_input(gid).unwrap();
+        assert_eq!(input.covered_seq, p[0].seq - 1);
+        assert_eq!(input.lines.len(), 1);
+        s.finish(p[0].id, "晚到的回复", 1).unwrap();
+        assert_eq!(s.summarizable_after(gid, input.covered_seq).unwrap(), 2);
+    }
+
+    #[test]
+    fn save_load_overwrite_summary() {
+        let (_d, s) = store();
+        let (gid, _, _) = group_with_two(&s);
+        assert!(s.load_summary(gid).unwrap().is_none());
+        assert!(s.save_summary(gid, "一", 1, "claude").unwrap());
+        assert!(s.save_summary(gid, "二", 3, "claude").unwrap());
+        let got = s.load_summary(gid).unwrap().unwrap();
+        assert_eq!((got.summary.as_str(), got.covered_seq), ("二", 3));
+        assert!(got.updated_ms > 0);
+    }
+
+    #[test]
+    fn delete_group_removes_summary_and_save_afterwards_is_refused() {
+        let (_d, s) = store();
+        let (gid, _, _) = group_with_two(&s);
+        s.save_summary(gid, "一", 1, "claude").unwrap();
+        s.delete_group(gid).unwrap();
+        assert!(s.load_summary(gid).unwrap().is_none());
+        assert!(!s.save_summary(gid, "复活", 2, "claude").unwrap());
+        assert!(s.load_summary(gid).unwrap().is_none());
     }
 
     #[test]
