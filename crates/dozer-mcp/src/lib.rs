@@ -1,6 +1,7 @@
 mod capability_routes;
 pub mod features;
 pub mod git_log_tools;
+pub mod group_tools;
 pub mod install;
 pub mod instructions;
 pub mod local_tools;

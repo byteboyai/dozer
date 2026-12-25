@@ -30,6 +30,8 @@ pub struct DozerMcpServer {
     /// 本进程的工作目录(已规整)。agent 常驻服务替各窗口拉起 MCP 时环境变量会过期,
     /// 项目归属以它为准,见 [`crate::scope`]。
     cwd: Option<std::path::PathBuf>,
+    /// `group-chat` profile 的当前群范围(由 dozerd 经启动参数传入)。
+    group_scope: Option<crate::group_tools::GroupScope>,
 }
 
 pub use dozer_capability::NoParams;
@@ -574,7 +576,24 @@ impl DozerMcpServer {
             cwd: std::env::current_dir()
                 .ok()
                 .map(|cwd| crate::scope::normalize(&cwd)),
+            group_scope: None,
         }
+    }
+
+    /// 给 `group-chat` profile 挂上当前群范围并注册 `read_group_messages`;
+    /// 其他 profile 原样返回(不注册工具)。
+    pub fn with_group_scope(mut self, scope: crate::group_tools::GroupScope) -> Self {
+        if self.profile == crate::profile::McpProfile::GroupChat {
+            self.group_scope = Some(scope);
+            for route in crate::group_tools::routes() {
+                self.tool_router.add_route(route);
+            }
+        }
+        self
+    }
+
+    pub(crate) fn group_scope(&self) -> Option<crate::group_tools::GroupScope> {
+        self.group_scope
     }
 
     /// 覆盖用于判定项目归属的工作目录(测试用;生产取进程工作目录)。
@@ -3066,6 +3085,15 @@ pub async fn run_for_profile(
     features: McpFeatures,
     profile: crate::profile::McpProfile,
 ) -> anyhow::Result<()> {
+    run_for_profile_with_scope(product, features, profile, None).await
+}
+
+async fn run_for_profile_with_scope(
+    product: &dozer_core::paths::ProductId,
+    features: McpFeatures,
+    profile: crate::profile::McpProfile,
+    group_scope: Option<crate::group_tools::GroupScope>,
+) -> anyhow::Result<()> {
     let (session_id, features) = match profile {
         // helper 不读会话变量,也不做"别家产品会话在"的安静模式判断。
         crate::profile::McpProfile::Helper => (None, features),
@@ -3105,6 +3133,10 @@ pub async fn run_for_profile(
     };
     let client = Client::new(product.socket_path());
     let server = DozerMcpServer::with_profile(client, session_id, features, server_name, profile);
+    let server = match group_scope {
+        Some(scope) => server.with_group_scope(scope),
+        None => server,
+    };
     let service = server.serve(stdio()).await?;
     service.waiting().await?;
     Ok(())
@@ -3157,30 +3189,76 @@ fn is_daemon_down(error: &anyhow::Error) -> bool {
     false
 }
 
-/// `serve` 子命令的参数:`[--profile helper|daemon|full]`,缺省 `full`。拼错的
+/// `serve` 子命令的参数:`[--profile helper|daemon|full|group-chat]`
+/// (`group-chat` 另需 `--group <i64> --before-seq <i64>`),缺省 `full`。拼错的
 /// 参数一律报错——`--prefile helper` 之类的笔误不能静默回落到 full。
-fn serve_profile_from_args(
+pub(crate) fn serve_profile_from_args(
     bin: &str,
     args: impl Iterator<Item = String>,
-) -> Result<crate::profile::McpProfile, String> {
-    let usage = format!("用法: {bin} serve [--profile helper|daemon|full|group-chat]");
+) -> Result<
+    (
+        crate::profile::McpProfile,
+        Option<crate::group_tools::GroupScope>,
+    ),
+    String,
+> {
+    let usage = format!(
+        "用法: {bin} serve [--profile helper|daemon|full|group-chat] [--group <id> --before-seq <seq>]"
+    );
     let args: Vec<String> = args.collect();
     let mut profile = crate::profile::McpProfile::Full;
+    let mut group: Option<i64> = None;
+    let mut before_seq: Option<i64> = None;
     let mut index = 0;
     while index < args.len() {
+        let take_value = |flag: &str, index: &mut usize| -> Result<String, String> {
+            let value = args
+                .get(*index + 1)
+                .ok_or_else(|| format!("{flag} 缺少取值\n{usage}"))?;
+            *index += 2;
+            Ok(value.clone())
+        };
         match args[index].as_str() {
             "--profile" => {
-                let value = args
-                    .get(index + 1)
-                    .ok_or_else(|| format!("--profile 缺少取值\n{usage}"))?;
-                profile = crate::profile::McpProfile::parse(value)
+                let value = take_value("--profile", &mut index)?;
+                profile = crate::profile::McpProfile::parse(&value)
                     .map_err(|message| format!("{message}\n{usage}"))?;
-                index += 2;
+            }
+            "--group" => {
+                let value = take_value("--group", &mut index)?;
+                group = Some(value.parse::<i64>().map_err(|_| {
+                    format!("--group 必须是整数,收到 \"{value}\"\n{usage}")
+                })?);
+            }
+            "--before-seq" => {
+                let value = take_value("--before-seq", &mut index)?;
+                before_seq = Some(value.parse::<i64>().map_err(|_| {
+                    format!("--before-seq 必须是整数,收到 \"{value}\"\n{usage}")
+                })?);
             }
             other => return Err(format!("未知参数 \"{other}\"\n{usage}")),
         }
     }
-    Ok(profile)
+    let scope = match (group, before_seq) {
+        (None, None) => None,
+        (Some(group_id), Some(before_seq)) => {
+            Some(crate::group_tools::GroupScope {
+                group_id,
+                before_seq,
+            })
+        }
+        _ => {
+            return Err(format!(
+                "--group 与 --before-seq 必须同时提供\n{usage}"
+            ));
+        }
+    };
+    if scope.is_some() && profile != crate::profile::McpProfile::GroupChat {
+        return Err(format!(
+            "--group/--before-seq 只能用于 --profile group-chat\n{usage}"
+        ));
+    }
+    Ok((profile, scope))
 }
 
 /// 产品入口:子命令与产品/特性注入(替代写死的 `main`)。
@@ -3192,9 +3270,9 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
     let arg1 = std::env::args().nth(1);
     match arg1.as_deref() {
         Some("serve") => {
-            let profile =
+            let (profile, group_scope) =
                 match serve_profile_from_args(&product.mcp_bin(), std::env::args().skip(2)) {
-                    Ok(profile) => profile,
+                    Ok(parsed) => parsed,
                     Err(message) => {
                         eprintln!("{message}");
                         std::process::exit(2);
@@ -3204,7 +3282,9 @@ pub fn run_main(product: dozer_core::paths::ProductId, features: McpFeatures) ->
                 .enable_all()
                 .build()
                 .expect("build tokio runtime");
-            if let Err(e) = rt.block_on(run_for_profile(&product, features, profile)) {
+            if let Err(e) =
+                rt.block_on(run_for_profile_with_scope(&product, features, profile, group_scope))
+            {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
@@ -3442,5 +3522,63 @@ mod tests {
         assert!(message.starts_with("dozerd 未运行"));
         assert!(message.contains("/tmp/x.sock"));
         assert!(message.contains("不会自动拉起"));
+    }
+
+    #[test]
+    fn serve_args_require_both_group_flags_and_the_group_chat_profile() {
+        let parse = |args: &[&str]| {
+            serve_profile_from_args("dozer-mcp", args.iter().map(|s| s.to_string()))
+        };
+        assert!(parse(&["--profile", "group-chat", "--group", "7"]).is_err());
+        assert!(parse(&["--profile", "group-chat", "--before-seq", "42"]).is_err());
+        assert!(
+            parse(&[
+                "--profile",
+                "group-chat",
+                "--group",
+                "seven",
+                "--before-seq",
+                "42"
+            ])
+            .is_err()
+        );
+        assert!(
+            parse(&[
+                "--profile",
+                "group-chat",
+                "--group",
+                "7",
+                "--before-seq",
+                "x"
+            ])
+            .is_err()
+        );
+        assert!(
+            parse(&["--profile", "full", "--group", "7", "--before-seq", "42"]).is_err(),
+            "非 group-chat profile 不接受群范围"
+        );
+        assert!(
+            parse(&["--profile", "daemon", "--group", "7", "--before-seq", "42"]).is_err()
+        );
+        let (profile, scope) = parse(&[
+            "--profile",
+            "group-chat",
+            "--group",
+            "7",
+            "--before-seq",
+            "42",
+        ])
+        .unwrap();
+        assert_eq!(profile, crate::profile::McpProfile::GroupChat);
+        assert_eq!(
+            scope,
+            Some(crate::group_tools::GroupScope {
+                group_id: 7,
+                before_seq: 42
+            })
+        );
+        let (profile, scope) = parse(&["--profile", "group-chat"]).unwrap();
+        assert_eq!(profile, crate::profile::McpProfile::GroupChat);
+        assert_eq!(scope, None);
     }
 }

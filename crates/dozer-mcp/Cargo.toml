@@ -38,13 +38,13 @@ anyhow.workspace = true
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+schemars = "1"
 rmcp = { version = "3.1.2", features = ["server", "macros", "transport-io"] }
 # 格式保留式 TOML 编辑：改 `~/.codex/config.toml` 时不能吃掉用户的注释。
 toml_edit = "0.25"
 
 [dev-dependencies]
 # capability_routes 的 schema 等价性测试用。
-schemars = "1"
 dozerd = { path = "../dozerd" }
 dozer-store-project = { path = "../dozer-store-project" }
 bytehost-apps = { workspace = true, features = ["server"] }
