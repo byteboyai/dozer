@@ -673,6 +673,28 @@ impl GroupChatService for FakeGroupChat {
             },
         )
     }
+    fn group_summary(
+        &self,
+        group_id: i64,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::GroupSummaryState, ServiceError>> {
+        self.write(format!("group_summary({group_id})"), move || {
+            dozer_core::protocol::GroupSummaryState {
+                generating: false,
+                ..Default::default()
+            }
+        })
+    }
+    fn generate_group_summary(
+        &self,
+        group_id: i64,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::GroupSummaryState, ServiceError>> {
+        self.write(format!("generate_group_summary({group_id})"), move || {
+            dozer_core::protocol::GroupSummaryState {
+                generating: true,
+                ..Default::default()
+            }
+        })
+    }
 }
 
 // ---- FakeConversation ----

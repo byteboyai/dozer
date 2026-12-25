@@ -1043,6 +1043,26 @@ impl GroupChatService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn group_summary(
+        &self,
+        group_id: i64,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::GroupSummaryState, ServiceError>> {
+        Box::pin(async move {
+            Client::group_summary(self, group_id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
+    fn generate_group_summary(
+        &self,
+        group_id: i64,
+    ) -> BoxFuture<'_, Result<dozer_core::protocol::GroupSummaryState, ServiceError>> {
+        Box::pin(async move {
+            Client::generate_group_summary(self, group_id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
 }
 
 impl ConversationService for Client {

@@ -66,6 +66,8 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::RetryGroupMessage { .. }
             | Request::SetGroupTurnTaking { .. }
             | Request::PushGroupMessageToTodo { .. }
+            | Request::GetGroupSummary { .. }
+            | Request::GenerateGroupSummary { .. }
             | Request::ListCategories { .. }
             | Request::AddCategory { .. }
             | Request::RenameCategory { .. }
@@ -679,6 +681,18 @@ pub(crate) fn handle(
                 },
             }
         }
+        Request::GetGroupSummary { group_id } => match groups.summary_state(group_id) {
+            Ok(state) => Reply::GroupSummary { state },
+            Err(e) => Reply::Error {
+                message: format!("取群聊总结失败: {e}"),
+            },
+        },
+        Request::GenerateGroupSummary { group_id } => match groups.generate_summary(group_id) {
+            Ok(state) => Reply::GroupSummary { state },
+            Err(e) => Reply::Error {
+                message: e.to_string(),
+            },
+        },
         // 旧 GUI 仍可能发这个请求:变体保留在协议里以免反序列化失败,但功能已移除,
         // 不再新建待办(原有已转出的任务保留)。
         Request::PushGroupMessageToTodo { .. } => Reply::Error {

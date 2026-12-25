@@ -276,3 +276,26 @@ async fn legacy_push_message_to_todo_is_rejected_without_creating_todo() {
     assert_eq!(msgs[0].todo_id, None);
     assert_eq!(msgs[0].id, human.id);
 }
+
+#[tokio::test]
+async fn summary_requests_round_trip() {
+    let daemon = start_daemon().await;
+    let dir = tempfile::tempdir().unwrap();
+    let project = daemon.projects.open(dir.path().to_str().unwrap()).unwrap();
+    let client = Client::new(daemon.socket.clone());
+    let group = client.create_group(project.id, "空群").await.unwrap();
+
+    let state = client.group_summary(group.id).await.unwrap();
+    assert_eq!(state, Default::default());
+
+    // 测试守护进程不一定配了总结器:两种拒绝原因都算走通了请求。
+    let err = client
+        .generate_group_summary(group.id)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("没有可总结的消息") || err.contains("总结功能未启用"),
+        "{err}"
+    );
+}

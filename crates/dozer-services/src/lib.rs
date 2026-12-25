@@ -4,8 +4,8 @@
 use dozer_model::{
     AgentKind, BackfillReport, BookmarkInfo, BookmarkScope, CategoryInfo, CategoryMoveDirection,
     CodeHealthReportInfo, ContextItemInfo, ConversationSummary, FileEditHistoryInfo,
-    GroupCancelScope, GroupInfo, GroupMessageInfo, LocalePreference, LocaleSnapshot,
-    LocaleWriteOutcome, MemoryDetail, MemoryImportSummary, MemoryInfo, MemoryWrite,
+    GroupCancelScope, GroupInfo, GroupMessageInfo, GroupSummaryState, LocalePreference,
+    LocaleSnapshot, LocaleWriteOutcome, MemoryDetail, MemoryImportSummary, MemoryInfo, MemoryWrite,
     MutationOutcome, ProjectInfo, ProjectRule, ReviewAction, RuleFileChange, RuleResolution,
     SessionEvent, SessionInfo, SessionSummaryPayload, SummaryBatchInfo, SummaryBatchPreview,
     SummaryJobInfo, TaskExecutionInfo, TodoInfo, TodoStoredStatus, TurnRecord, UsagePayload,
@@ -480,6 +480,14 @@ pub trait GroupChatService: Send + Sync {
         group_id: i64,
         enabled: bool,
     ) -> BoxFuture<'_, Result<GroupInfo, ServiceError>>;
+    fn group_summary(
+        &self,
+        group_id: i64,
+    ) -> BoxFuture<'_, Result<GroupSummaryState, ServiceError>>;
+    fn generate_group_summary(
+        &self,
+        group_id: i64,
+    ) -> BoxFuture<'_, Result<GroupSummaryState, ServiceError>>;
 }
 
 /// `list_conversations_with_summaries` 的结果:每行一个会话及其可选的总结。
@@ -1152,6 +1160,15 @@ mod tests {
             _g: i64,
             _e: bool,
         ) -> BoxFuture<'_, Result<GroupInfo, ServiceError>> {
+            Box::pin(async { Err(proto("mem")) })
+        }
+        fn group_summary(&self, _g: i64) -> BoxFuture<'_, Result<GroupSummaryState, ServiceError>> {
+            Box::pin(async { Err(proto("mem")) })
+        }
+        fn generate_group_summary(
+            &self,
+            _g: i64,
+        ) -> BoxFuture<'_, Result<GroupSummaryState, ServiceError>> {
             Box::pin(async { Err(proto("mem")) })
         }
     }

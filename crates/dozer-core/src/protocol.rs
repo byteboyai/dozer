@@ -725,6 +725,14 @@ pub enum Request {
         group_id: i64,
         enabled: bool,
     },
+    /// 读群聊总结的当前状态。
+    GetGroupSummary {
+        group_id: i64,
+    },
+    /// 开始生成群聊总结;已在生成时返回当前状态。
+    GenerateGroupSummary {
+        group_id: i64,
+    },
     /// 历史请求:旧版 GUI 的「转为待办」。功能已移除,新 dozerd 只为协议兼容
     /// 保留该变体(旧 GUI 发来仍能反序列化)并回 `Reply::Error`,不再创建待办。
     PushGroupMessageToTodo {
@@ -1037,6 +1045,10 @@ pub enum Reply {
     GroupMessages {
         messages: Vec<GroupMessageInfo>,
         latest_rev: i64,
+    },
+    /// `GetGroupSummary` / `GenerateGroupSummary` 应答。
+    GroupSummary {
+        state: GroupSummaryState,
     },
     /// `GetLocale` 应答:当前权威快照。
     Locale {

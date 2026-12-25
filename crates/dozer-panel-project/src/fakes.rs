@@ -757,6 +757,18 @@ impl dozer_services::GroupChatService for NoopGroupChat {
     ) -> BoxFuture<'_, Result<dozer_model::GroupInfo, ServiceError>> {
         never()
     }
+    fn group_summary(
+        &self,
+        _group_id: i64,
+    ) -> BoxFuture<'_, Result<dozer_model::GroupSummaryState, ServiceError>> {
+        never()
+    }
+    fn generate_group_summary(
+        &self,
+        _group_id: i64,
+    ) -> BoxFuture<'_, Result<dozer_model::GroupSummaryState, ServiceError>> {
+        never()
+    }
 }
 
 struct NoopConversation;

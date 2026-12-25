@@ -8,8 +8,8 @@ use bytehost_apps::proto::{AppReply, AppRequest};
 use dozer_core::protocol::{
     AgentKind, BookmarkInfo, BookmarkScope, CapabilityRequest, CapabilityResult, CategoryInfo,
     CategoryMoveDirection, CodeHealthReportInfo, ConversationSummary, GroupCancelScope, GroupInfo,
-    GroupMessageInfo, LocalePreference, LocaleSnapshot, LocaleWriteOutcome, LocateReport,
-    PreviewCommand, PreviewContext, ProjectInfo, Reply, Request, SessionInfo,
+    GroupMessageInfo, GroupSummaryState, LocalePreference, LocaleSnapshot, LocaleWriteOutcome,
+    LocateReport, PreviewCommand, PreviewContext, ProjectInfo, Reply, Request, SessionInfo,
     SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload, decode_line,
 };
 use dozer_services::{
@@ -1438,6 +1438,28 @@ impl Client {
             .await?
         {
             Reply::Group { group } => Ok(group),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    pub async fn group_summary(&self, group_id: i64) -> Result<GroupSummaryState> {
+        match self
+            .roundtrip(&Request::GetGroupSummary { group_id })
+            .await?
+        {
+            Reply::GroupSummary { state } => Ok(state),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    pub async fn generate_group_summary(&self, group_id: i64) -> Result<GroupSummaryState> {
+        match self
+            .roundtrip(&Request::GenerateGroupSummary { group_id })
+            .await?
+        {
+            Reply::GroupSummary { state } => Ok(state),
             Reply::Error { message } => Err(anyhow::anyhow!(message)),
             other => bail!("意外应答: {other:?}"),
         }
