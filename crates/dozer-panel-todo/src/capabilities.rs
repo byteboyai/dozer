@@ -168,7 +168,7 @@ fn set_status_schema() -> serde_json::Value {
 /// 列出当前项目的任务列表。
 pub const LIST_TODOS: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("list_todos", CapabilityPolicy::ReadOnly),
-    description: "列出当前项目的任务(id/文字/状态 state/计划日期(YYYY-MM-DD)/是否完成/是否建议/所在分类 id 与名称/创建者),顺序同面板列表。默认只返回未完成的前 50 条,不含已完成;可用 status(open/pending/suggested/in_progress/blocked/review/done/all)、plan_date(YYYY-MM-DD 或 MM-DD,后者指今年)、ids、created_by、query(关键词)、limit 筛选;brief 为真时只返回 id、首行标题、状态(查重用)。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。",
+    description: "列出当前项目的任务(id/文字/状态 state/计划日期(YYYY-MM-DD)/是否完成/是否建议/所在分类 id 与名称/创建者),顺序同面板列表。默认只返回未完成的前 50 条,不含已完成;可用 status(open/pending/suggested/in_progress/blocked/review/done/all)、plan_date(YYYY-MM-DD 或 MM-DD,后者指今年)、ids、created_by、query(关键词)、limit 筛选;brief 为真时只返回 id、首行标题、状态(查重用)。返回里的 total 是符合条件的总数,truncated 为真说明还有没返回的。默认结果混有待办和建议;用户说“待办”时用 status=pending,不含建议。",
     params_schema: list_schema,
 };
 
@@ -217,7 +217,7 @@ pub const SET_TODO_CATEGORY: CapabilityToolSpec = CapabilityToolSpec {
 /// 设为进行中 / 待验收。
 pub const SET_TODO_STATUS: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("set_todo_status", CapabilityPolicy::Write),
-    description: "把一条任务设为进行中(in_progress,开始做之前)、待验收(review,做完后)或受阻(blocked,做不下去时)。状态会一直保留到用户改动;完成只能由用户勾选,已完成的任务不能改。note 会追加到正文末尾(写结果或卡点),原文不动。只返回 id 和状态。",
+    description: "把一条任务设为进行中(in_progress,开始做之前)、待验收(review,做完后)或受阻(blocked,做不下去时)。状态会一直保留到用户改动;完成只能由用户勾选,已完成的任务和用户还没接受的建议任务不能改。note 会追加到正文末尾(写结果或卡点),原文不动。只返回 id 和状态。",
     params_schema: set_status_schema,
 };
 

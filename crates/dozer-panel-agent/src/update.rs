@@ -299,6 +299,10 @@ pub fn update(
             };
             tab.agent_state = agent_state;
             tab.agent = agent;
+            // 同一页签里又起了 agent(干过活才算,避免退出时迟到的事件误判)。
+            if agent_state == AgentState::Running {
+                tab.command_phase = crate::tabs::CommandPhase::Running;
+            }
             tab.model
                 .set_answer_dynamic_color(agent == AgentKind::Opencode);
             if let Some(tp) = transcript_path.clone() {
@@ -392,6 +396,7 @@ pub fn update(
                 osc: OscScanner::new(),
                 cwd: None,
                 last_exit: None,
+                command_phase: Default::default(),
                 // Codex 启动到第一条消息之间没有 hook:先用配置里的默认模型兜底。
                 llm_model: crate::codex_config::initial_llm_model(
                     agent,
@@ -899,6 +904,7 @@ mod tests {
             osc: OscScanner::new(),
             cwd: None,
             last_exit: None,
+            command_phase: Default::default(),
             llm_model: None,
             permission_mode: None,
             last_activity: None,

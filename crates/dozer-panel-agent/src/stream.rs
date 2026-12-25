@@ -221,6 +221,7 @@ pub fn adopt(
                 osc: dozer_panel_term::osc::OscScanner::new(),
                 cwd: None,
                 last_exit: None,
+                command_phase: Default::default(),
                 llm_model: None,
                 permission_mode: None,
                 last_activity: None,

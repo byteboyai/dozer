@@ -735,6 +735,88 @@ pub fn update(
                 d.body.perform(action);
             }
         }
+        Message::MemoryEditDraft {
+            kind,
+            description,
+            body,
+        } => {
+            if let Some(d) = &mut ws_state.memory_edit_draft {
+                d.kind = kind;
+                d.description = description;
+                d.body = iced_widget::text_editor::Content::with_text(&body);
+            }
+        }
+        Message::MemorySaveDrafts => {
+            ws_state.memory_save_failed = false;
+            let emit = ws_state
+                .requests
+                .scope(Some(project_id))
+                .wrap(emit, Message::AsyncResult);
+            let emit = shared(emit);
+            for (tab_id, savable) in ws_state.unsaved_memory_tabs() {
+                let Some(draft) = ws_state.memory_edit_draft_of(tab_id).filter(|_| savable) else {
+                    continue;
+                };
+                let write = draft.clone().into_write();
+                let memory = services.memory.clone();
+                let emit = emit.clone();
+                handle.spawn(async move {
+                    let result = memory
+                        .write_memory(project_id, write)
+                        .await
+                        .map_err(|e| e.message);
+                    emit(Message::MemoryDraftSaved(tab_id, result));
+                });
+            }
+        }
+        Message::MemoryDraftSaved(tab_id, result) => match result {
+            Ok(detail) => {
+                if ws_state.active_memory_tab == Some(tab_id) {
+                    ws_state.memory_edit_draft = None;
+                    ws_state.memory_markdown = MemoryMarkdown::of(&detail);
+                    ws_state.memory_detail = Some(detail);
+                } else if let Some(view) = ws_state.memory_tab_views.get_mut(&tab_id) {
+                    view.edit_draft = None;
+                    view.markdown = MemoryMarkdown::of(&detail);
+                    view.detail = Some(detail);
+                }
+                reload_memories(ws_state, project_id, services, handle, emit);
+            }
+            Err(e) => {
+                // 草稿留着;停到这一页签并重读详情,让冲突提示显示出来。
+                ws_state.memory_save_failed = true;
+                ws_state.error = Some(save_failed(&e));
+                let memory_id = ws_state
+                    .memory_tabs
+                    .iter()
+                    .find(|t| t.id == tab_id)
+                    .map(|t| t.memory_id);
+                switch_memory_tab(
+                    ws_state,
+                    tab_id,
+                    project_id,
+                    services,
+                    handle,
+                    shared(|_| {}),
+                );
+                ws_state.memory_tab_active = true;
+                if let Some(memory_id) = memory_id {
+                    let detail_emit = ws_state
+                        .requests
+                        .scope(Some(project_id))
+                        .wrap(emit, Message::AsyncResult);
+                    let detail_emit = ws_state
+                        .requests
+                        .begin(Some(project_id), "detail")
+                        .wrap(detail_emit, Message::AsyncResult);
+                    let memory = services.memory.clone();
+                    handle.spawn(async move {
+                        let fresh = memory.get_memory(project_id, memory_id).await;
+                        detail_emit(memory_detail_message(fresh));
+                    });
+                }
+            }
+        },
         Message::MemoryEditSubmit => {
             ws_state.requests.invalidate("memories");
             let emit = ws_state

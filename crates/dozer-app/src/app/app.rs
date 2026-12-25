@@ -511,6 +511,7 @@ pub struct App {
     pub(crate) todo_webview: crate::extensions::todo::WebviewPushState,
     /// 群聊内容区 webview 推送状态(App 级,固定单槽)。
     pub(crate) group_chat_webview: crate::extensions::group_chat::WebviewPushState,
+    pub(crate) memory_web: crate::app::MemoryWebPush,
     /// 应用面板当前要加载的地址(bytehost A4b1,见 `app_webview`)。
     pub(crate) app_views: crate::app_webview::AppViews,
     /// 已安装应用的列表轮询与每个应用面板的状态机(bytehost A4b2,见 `extensions::app_host`)。
@@ -766,6 +767,8 @@ pub(crate) const TODO_CONTENT_ID_OFFSET: usize = 6_000_000;
 /// 偏移冲突)。
 pub(crate) const GROUP_CHAT_CONTENT_ID_OFFSET: usize = 7_000_000;
 /// 应用面板 webview 的 id 段:`APP_CONTENT_ID_OFFSET + 槽号`(`AppSlot::index`,最多 65536 个)。
+/// 记忆详情网页的固定单槽位 ID。
+pub(crate) const MEMORY_CONTENT_ID_OFFSET: usize = 10_000_000;
 pub(crate) const APP_CONTENT_ID_OFFSET: usize = 8_000_000;
 
 /// `wait_for_pending_exit_tasks` 允许在飞的关 tab 收尾请求跑完的总预算。
@@ -1040,6 +1043,7 @@ impl App {
             git_commit_surface: git_log::GitCommitSurface::new(),
             todo_webview: crate::extensions::todo::WebviewPushState::default(),
             group_chat_webview: crate::extensions::group_chat::WebviewPushState::default(),
+            memory_web: Default::default(),
             app_views: crate::app_webview::AppViews::default(),
             app_host: crate::extensions::app_host::State::default(),
             purge_intents: Default::default(),
@@ -4668,6 +4672,38 @@ impl App {
                 }
                 (s, bounds)
             }));
+            // 记忆在前台:详情由固定单槽网页呈现(规则表单等原生态除外)。
+            if memory_in_front && dozer_panel_project::memory_web::web_wanted(&ws.project_panel) {
+                let file = webview_geometry::content_pane_bounds_for(
+                    side,
+                    window_width,
+                    window_height,
+                    &self.shell_state(),
+                );
+                // 记忆页签栏代替文件页签栏,正文从它下面开始。
+                let y = file.1 - byteui::theme::geometry::preview_chrome_top_px()
+                    + crate::workspace::MEMORY_TAB_BAR_HEIGHT;
+                let rect = (file.0, y, file.2, (file.3 + file.1 - y).max(0.0));
+                if rect.2 > 0.0 && rect.3 > 0.0 {
+                    out.push((
+                        WebviewSpec {
+                            id: MEMORY_CONTENT_ID_OFFSET,
+                            url: format!(
+                                "dozer://memory-content/host.html?theme={}",
+                                crate::preview::scheme_query_value()
+                            ),
+                            visible: !app_modal_open && !panel_popup_open,
+                            editor_binding: None,
+                            reserve: None,
+                            loading_generation: None,
+                            surface: None,
+                            park_offscreen: false,
+                            display_i18n: None,
+                        },
+                        rect,
+                    ));
+                }
+            }
         }
         out
     }

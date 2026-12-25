@@ -757,6 +757,14 @@ pub(crate) fn sync_webview_pool(
                                             return;
                                         }
                                     }
+                                } else if webview_id == crate::app::MEMORY_CONTENT_ID_OFFSET {
+                                    match dozer_panel_project::memory_web::parse_event(body) {
+                                        Ok(event) => Message::MemoryContentWebviewEvent(event),
+                                        Err(error) => {
+                                            dozer_core::log_warn!(LOG, %error, "无法解析 memory-content IPC");
+                                            return;
+                                        }
+                                    }
                                 } else if webview_id == crate::app::GROUP_CHAT_CONTENT_ID_OFFSET {
                                     match crate::extensions::group_chat::parse_group_chat_event(body) {
                                         Ok(event) => Message::GroupChatContentWebviewEvent(event),

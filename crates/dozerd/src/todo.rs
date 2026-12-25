@@ -440,7 +440,7 @@ impl TodoStore {
                 updated_by = ?6,
                 work_state = ?7,
                 text = CASE WHEN ?9 IS NULL THEN text ELSE text || char(10) || char(10) || ?9 END
-             WHERE id = ?5 AND (?8 = 0 OR done = 0) RETURNING {TODO_COLUMNS}"
+             WHERE id = ?5 AND (?8 = 0 OR (done = 0 AND paused = 0)) RETURNING {TODO_COLUMNS}"
         );
         conn.query_row(
             &sql,
@@ -459,7 +459,19 @@ impl TodoStore {
         )
         .map_err(|e| match e {
             rusqlite::Error::QueryReturnedNoRows if keep_done => {
-                anyhow::anyhow!("任务不存在或已经完成,不能改状态: id={id}")
+                // 区分「建议」与其它情况,让 agent 知道该停下而不是换个办法重试。
+                let suggested = conn
+                    .query_row(
+                        "SELECT paused = 1 AND done = 0 FROM todos WHERE id = ?1",
+                        [id],
+                        |row| row.get::<_, bool>(0),
+                    )
+                    .unwrap_or(false);
+                if suggested {
+                    anyhow::anyhow!("任务还是建议,需用户接受后才能开始做,请跳过: id={id}")
+                } else {
+                    anyhow::anyhow!("任务不存在或已经完成,不能改状态: id={id}")
+                }
             }
             rusqlite::Error::QueryReturnedNoRows => id_not_found(id),
             e => e.into(),
@@ -838,6 +850,28 @@ mod tests {
             .unwrap();
         assert_eq!(t.work_state, Some(TodoWorkState::Blocked));
         assert!(!t.done && !t.paused && t.text.ends_with("缺权限"));
+    }
+
+    #[test]
+    fn an_agent_cannot_start_a_suggested_task_but_the_user_can() {
+        let (_dir, store) = store();
+        let t = store.add(1, "agent 发现的", Some("claude")).unwrap();
+        for status in [
+            TodoStoredStatus::InProgress,
+            TodoStoredStatus::Review,
+            TodoStoredStatus::Blocked,
+        ] {
+            let err = store
+                .set_status_with_note(t.id, status, Some("claude"), Some("备注"))
+                .unwrap_err();
+            assert!(err.to_string().contains("建议"), "{err}");
+        }
+        let kept = &store.list(1).unwrap()[0];
+        assert!(kept.paused && kept.text == "agent 发现的");
+        let started = store
+            .set_status(t.id, TodoStoredStatus::InProgress, Some("user"))
+            .unwrap();
+        assert!(!started.paused);
     }
 
     #[test]
@@ -1284,6 +1318,9 @@ mod tests {
         let (_dir, store) = store();
         let t = store.add(1, "任务", Some("claude")).unwrap();
         assert!(t.paused, "agent 记的是建议");
+        store
+            .set_status(t.id, TodoStoredStatus::Todo, Some("user"))
+            .unwrap(); // 用户接受后 agent 才能开始做
         let t = store
             .set_status(t.id, TodoStoredStatus::InProgress, Some("claude"))
             .unwrap();

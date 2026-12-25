@@ -33,6 +33,18 @@ pub struct WorkspaceGitInfo {
     pub dirty: bool,
 }
 
+/// 由 OSC 133 推出的命令进度。没有 shell 集成(非 zsh)时恒 `Fresh`。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CommandPhase {
+    /// 还没跑过命令(zsh 的首个提示符也会报一次"命令结束",不算)。
+    #[default]
+    Fresh,
+    Running,
+    /// 命令已结束回到提示符。之后再跑别的命令不改回来,只有 agent 重新
+    /// 上报"运行中"才算数。
+    Exited,
+}
+
 /// 一个 tab 对应一个守护进程会话(或 SSH 通道)。
 pub struct SessionTab {
     pub info: SessionInfo,
@@ -50,6 +62,8 @@ pub struct SessionTab {
     pub cwd: Option<PathBuf>,
     /// OSC 133;D 上报的最近命令退出码;非零时终端栏红字提示。
     pub last_exit: Option<i32>,
+    /// 页签里启动的命令(agent CLI)是否已经结束。
+    pub command_phase: CommandPhase,
     /// 从 transcript 尾部提取的模型 id(渲染时经 `format_model_label`)。
     pub llm_model: Option<String>,
     /// 同上,来自 transcript 顶层 `permissionMode`。
@@ -83,10 +97,24 @@ impl SessionTab {
     /// 把一段会话输出送进 OSC 扫描器并落地状态(观察式,不改写字节)。
     pub fn ingest_osc(&mut self, bytes: &[u8]) {
         for ev in self.osc.feed(bytes) {
-            match ev {
-                dozer_panel_term::osc::OscEvent::Cwd(p) => self.cwd = Some(p),
-                dozer_panel_term::osc::OscEvent::CmdStart => self.last_exit = None,
-                dozer_panel_term::osc::OscEvent::CmdExit(code) => self.last_exit = Some(code),
+            self.apply_osc(ev);
+        }
+    }
+
+    fn apply_osc(&mut self, ev: dozer_panel_term::osc::OscEvent) {
+        match ev {
+            dozer_panel_term::osc::OscEvent::Cwd(p) => self.cwd = Some(p),
+            dozer_panel_term::osc::OscEvent::CmdStart => {
+                self.last_exit = None;
+                if self.command_phase == CommandPhase::Fresh {
+                    self.command_phase = CommandPhase::Running;
+                }
+            }
+            dozer_panel_term::osc::OscEvent::CmdExit(code) => {
+                self.last_exit = Some(code);
+                if self.command_phase == CommandPhase::Running {
+                    self.command_phase = CommandPhase::Exited;
+                }
             }
         }
     }

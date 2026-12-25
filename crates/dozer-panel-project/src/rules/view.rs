@@ -74,26 +74,28 @@ pub(crate) fn looks_like_outdated_protocol(error: &str) -> bool {
         || error.contains("Protocol")
 }
 
-pub(crate) fn load_error<'a>(error: &str, locale: &str) -> El<'a> {
+/// 规则文件读不出来时的提示文字(原生与记忆网页共用)。
+pub(crate) fn load_error_text(error: &str, locale: &str) -> String {
     if looks_like_outdated_protocol(error) {
-        return text(t(
+        return t(
             "memory.rule.restart_dozerd",
             "This panel needs the updated dozerd. Restart dozerd, then try again.",
             locale,
-        ))
-        .size(font::caption())
-        .color(color::current().red)
-        .into();
+        );
     }
-    text(t_args(
+    t_args(
         "memory.rule.load_failed",
         "Cannot read the project rules: {error}",
         locale,
         &[("error", error)],
-    ))
-    .size(font::caption())
-    .color(color::current().red)
-    .into()
+    )
+}
+
+pub(crate) fn load_error<'a>(error: &str, locale: &str) -> El<'a> {
+    text(load_error_text(error, locale))
+        .size(font::caption())
+        .color(color::current().red)
+        .into()
 }
 
 pub(crate) fn rule_list<'a>(mut col: Col<'a>, ws: &'a WorkspaceState, locale: &str) -> Col<'a> {

@@ -106,6 +106,7 @@ fn is_app_namespace(uri: &str) -> bool {
         "git-commit-content/",
         "todo-content/",
         "group-chat-content/",
+        "memory-content/",
     ]
     .iter()
     .any(|ns| rest.starts_with(ns))
@@ -169,6 +170,18 @@ pub fn handle_protocol(
     // 没有 data.json 特判,数据全靠 evaluate_script 推送。
     if let Some(path) = rest.strip_prefix("group-chat-content/") {
         return match dozer_panel_group_chat::assets::serve_group_chat_content(path) {
+            Some((mime, body)) => ProtocolReply {
+                status: 200,
+                mime,
+                body: body.to_vec(),
+            },
+            None => not_found(),
+        };
+    }
+
+    // memory-content host(记忆详情网页):资源由项目面板库嵌入。
+    if let Some(path) = rest.strip_prefix("memory-content/") {
+        return match dozer_panel_project::memory_web::serve_memory_content(path) {
             Some((mime, body)) => ProtocolReply {
                 status: 200,
                 mime,

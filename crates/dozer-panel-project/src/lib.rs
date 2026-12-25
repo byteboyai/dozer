@@ -21,6 +21,8 @@ pub mod i18n;
 #[cfg(feature = "ui")]
 pub mod links;
 #[cfg(feature = "ui")]
+pub mod memory_web;
+#[cfg(feature = "ui")]
 pub mod meta;
 #[cfg(feature = "ui")]
 pub mod rules;

@@ -338,6 +338,7 @@ impl App {
                 self.todo_detail_navigate(delta);
             }
             Message::Todo(msg) => self.update_todo_ui(msg),
+            Message::MemoryContentWebviewEvent(event) => self.on_memory_webview_event(event),
             Message::GroupChatContentWebviewEvent(event) => self.on_group_chat_webview_event(event),
             Message::GroupChatShell(crate::extensions::group_chat::ShellMessage::Retry) => {
                 self.group_chat_webview.clear_failed();

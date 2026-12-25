@@ -1,0 +1,27 @@
+{
+  "name": "dozer-memory-content",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Dozer 记忆详情页(memory-content),Preact + CodeMirror 离线打包,无 CDN/无运行时 Node。",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node test.mjs"
+  },
+  "dependencies": {
+    "@codemirror/commands": "6.11.1",
+    "@codemirror/lang-markdown": "6.5.2",
+    "@codemirror/language": "6.12.4",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.13",
+    "@lezer/highlight": "1.2.3",
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "esbuild": "0.28.2",
+    "preact-render-to-string": "6.7.0",
+    "typescript": "5.9.3"
+  }
+}

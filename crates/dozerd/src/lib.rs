@@ -5,6 +5,7 @@ pub mod briefing;
 mod browser_data;
 pub mod capability_bus;
 pub mod code_health;
+mod codex_user_config;
 pub mod daemon;
 pub mod default_agent_config;
 pub mod file_edit_history;

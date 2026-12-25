@@ -245,15 +245,20 @@ pub(crate) fn build_turn_command(
                 .arg("read-only")
                 .arg("--skip-git-repo-check")
                 // 忽略用户配置:只带群聊这一条 MCP(不加载用户其它 MCP/hooks/插件),
-                // 并对该 MCP 的工具默认放行(非交互模式下审批不可用)。用户其它配置
-                // 里的模型/provider 也不生效,使用 Codex 默认模型;文件与命令仍受只读
-                // 沙箱和默认审批约束。
+                // 并对该 MCP 的工具默认放行(非交互模式下审批不可用)。用户配置里的
+                // 模型与服务商设置由下面单独带回;文件与命令仍受只读沙箱和默认审批
+                // 约束。
                 .arg("--ignore-user-config")
                 .arg("-c")
                 .arg(format!(
                     "mcp_servers={{ {GROUP_MCP_SERVER} = {{ command = {exe}, args = [\"serve\", \"--profile\", \"group-chat\"], default_tools_approval_mode = \"approve\" }} }}",
                     exe = serde_json::to_string(&mcp_exe).unwrap_or_else(|_| "\"dozer-mcp\"".into()),
                 ));
+            let user = crate::codex_user_config::load();
+            for entry in user.config {
+                cmd.arg("-c").arg(entry);
+            }
+            cmd.envs(user.env);
             if let Some(path) = last_message_file {
                 cmd.arg("--output-last-message").arg(path);
             }

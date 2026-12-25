@@ -445,6 +445,8 @@ pub enum Message {
     ),
     /// Todo 内容区 webview 发回的事件(固定单槽,按固定 webview id 识别)。
     TodoContentWebviewEvent(crate::extensions::todo::TodoWebviewEvent),
+    /// 记忆详情网页发回的事件(固定单槽;事件自带记忆 id)。
+    MemoryContentWebviewEvent(dozer_panel_project::memory_web::WebEvent),
     /// 群聊面板 webview 发回的事件(固定单槽,按固定 webview id 识别)。
     GroupChatContentWebviewEvent(crate::extensions::group_chat::GroupChatWebviewEvent),
     /// 群聊原生壳(失败占位页)的"重试"。

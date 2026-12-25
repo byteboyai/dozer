@@ -3177,3 +3177,105 @@ fn reviewing_opens_the_next_memory_and_a_failure_stays() {
         assert!(!ws.memory_tab_active, "切去看文件的不抢回来");
     }
 }
+
+fn web_ws(id: i64) -> WorkspaceState {
+    let mut ws = new_ws();
+    ws.memory_detail = Some(reviewable_detail(id));
+    ws.memory_tab_active = true;
+    ws
+}
+
+#[test]
+fn web_events_for_another_entry_or_unoffered_actions_are_dropped() {
+    use crate::memory_web::{Action, WebEvent, messages_for};
+    let ws = web_ws(3);
+    let action = |id, action| messages_for(&ws, WebEvent::Action { id, action });
+    assert!(action(4, Action::Edit).is_empty(), "换了条目后的迟到事件");
+    assert!(action(3, Action::Demote).is_empty(), "当前没提供的动作");
+    assert!(matches!(
+        action(3, Action::Edit).as_slice(),
+        [Message::MemoryEditStart]
+    ));
+    // 没点过删除就不能直接确认。
+    assert!(messages_for(&ws, WebEvent::DeleteConfirm { id: 3 }).is_empty());
+}
+
+#[test]
+fn a_web_save_applies_the_draft_before_submitting_it() {
+    use crate::memory_web::{messages_for, parse_event, payload};
+    let rt = runtime();
+    let fake = FakeMemory::default();
+    let services = fake.clone().into_services();
+    let mut ws = web_ws(3);
+    run(&mut ws, Message::MemoryEditStart, 1, &services, &rt);
+    let event =
+        parse_event(r#"{"kind":"save","id":3,"category":"c","description":"d","body":"新正文"}"#)
+            .unwrap();
+    let messages = messages_for(&ws, event);
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::MemoryEditDraft { .. }, Message::MemoryEditSubmit]
+    ));
+    run(&mut ws, messages[0].clone(), 1, &services, &rt);
+    let pushed = payload(&ws, "zh-CN", 0).expect("编辑中仍由网页呈现");
+    assert_eq!(pushed["editing"]["body"], "新正文");
+    assert_eq!(pushed["editing"]["category"], "c");
+}
+
+#[test]
+fn the_page_steps_aside_for_the_close_confirmation() {
+    let mut ws = web_ws(3);
+    assert!(crate::memory_web::web_wanted(&ws));
+    ws.active_memory_tab = Some(1);
+    ws.memory_close_confirm = Some(1);
+    assert!(!crate::memory_web::web_wanted(&ws));
+    assert!(crate::memory_web::payload(&ws, "zh-CN", 0).is_none());
+}
+
+fn ws_with_dirty_tab(
+    services: &dozer_services::Services,
+    rt: &tokio::runtime::Runtime,
+) -> WorkspaceState {
+    let mut ws = web_ws(3);
+    ws.memory_tabs.push(MemoryTabInfo {
+        id: 1,
+        memory_id: 3,
+        title: "t".into(),
+        loading: false,
+    });
+    ws.active_memory_tab = Some(1);
+    run(&mut ws, Message::MemoryEditStart, 1, services, rt);
+    run(
+        &mut ws,
+        Message::MemoryEditBodyInput("未保存".into()),
+        1,
+        services,
+        rt,
+    );
+    assert_eq!(ws.unsaved_memory_tabs(), vec![(1, true)]);
+    ws
+}
+
+#[test]
+fn saving_before_close_clears_the_drafts() {
+    let rt = runtime();
+    let fake = FakeMemory::default();
+    let services = fake.clone().into_services();
+    let mut ws = ws_with_dirty_tab(&services, &rt);
+    settle(&mut ws, Message::MemorySaveDrafts, &services, &rt);
+    assert!(fake.calls()[0].starts_with("write_memory(1,"));
+    assert!(ws.unsaved_memory_tabs().is_empty());
+    assert!(!ws.take_memory_save_failed());
+}
+
+#[test]
+fn a_refused_save_before_close_keeps_the_draft_and_reports_it() {
+    let rt = runtime();
+    let fake = FakeMemory::failing_writes(ServiceErrorKind::Rejected, "请重新加载");
+    let services = fake.into_services();
+    let mut ws = ws_with_dirty_tab(&services, &rt);
+    settle(&mut ws, Message::MemorySaveDrafts, &services, &rt);
+    assert_eq!(ws.unsaved_memory_tabs(), vec![(1, true)]);
+    assert_eq!(ws.active_memory_tab, Some(1));
+    assert!(ws.take_memory_save_failed());
+}

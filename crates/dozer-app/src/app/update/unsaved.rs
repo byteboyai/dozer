@@ -53,11 +53,23 @@ impl App {
             .collect()
     }
 
+    /// 记忆页签里未保存的草稿:(页签 id, 能否直接保存)。
+    fn dirty_memory_tabs(&self, project: i64) -> Vec<(u64, bool)> {
+        match self.projects.get(&project) {
+            Some(WorkspaceSlot::Loaded(ws)) => ws.project_panel.unsaved_memory_tabs(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn has_unsaved(&self, project: i64) -> bool {
+        !self.dirty_tabs(project).is_empty() || !self.dirty_memory_tabs(project).is_empty()
+    }
+
     fn first_dirty_project(&self) -> Option<i64> {
         self.active_project_id
             .into_iter()
             .chain(self.project_order.iter().copied())
-            .find(|id| !self.dirty_tabs(*id).is_empty())
+            .find(|id| self.has_unsaved(*id))
     }
 
     fn ask_about_exit(&mut self, closing: Option<i64>, project: i64) {
@@ -90,7 +102,7 @@ impl App {
 
     /// 关项目页签前的拦截:返回 `true` 表示先别关。
     pub(crate) fn hold_project_close(&mut self, id: i64) -> bool {
-        if self.dirty_tabs(id).is_empty() {
+        if !self.has_unsaved(id) {
             return false;
         }
         self.ask_about_exit(Some(id), id);
@@ -114,6 +126,9 @@ impl App {
                         dozer_panel_preview::Message::CloseDiscard(tab),
                     );
                 }
+                if let Some(WorkspaceSlot::Loaded(ws)) = self.projects.get_mut(&project) {
+                    ws.project_panel.discard_memory_drafts();
+                }
                 self.continue_exit(closing);
             }
             UnsavedChoice::Save => {
@@ -127,6 +142,14 @@ impl App {
                     return;
                 }
                 let dirty = self.dirty_tabs(project);
+                let memory = self.dirty_memory_tabs(project);
+                if memory.iter().any(|(_, savable)| !savable) {
+                    self.unsaved_toast(
+                        "unsaved.rule_draft",
+                        "A rule promotion form is still open. Submit or cancel it first.",
+                    );
+                    return;
+                }
                 if dirty.iter().any(|(_, _, savable)| !savable) {
                     self.unsaved_toast(
                         "unsaved.cannot_save",
@@ -138,6 +161,9 @@ impl App {
                     for (kind, tab, _) in dirty {
                         ws.preview_pane_mut(kind).queue_save(tab);
                     }
+                }
+                if !memory.is_empty() {
+                    self.update_project_ui(dozer_panel_project::Message::MemorySaveDrafts);
                 }
                 self.unsaved_exit = Some(UnsavedExit {
                     closing,
@@ -157,7 +183,17 @@ impl App {
         else {
             return;
         };
-        if self.dirty_tabs(project).is_empty() {
+        let memory_failed = match self.projects.get_mut(&project) {
+            Some(WorkspaceSlot::Loaded(ws)) => ws.project_panel.take_memory_save_failed(),
+            _ => false,
+        };
+        if memory_failed {
+            self.unsaved_exit = None;
+            self.unsaved_toast(
+                "unsaved.save_failed",
+                "Saving did not finish, so nothing was closed.",
+            );
+        } else if !self.has_unsaved(project) {
             self.unsaved_exit = None;
             self.continue_exit(closing);
         } else if Instant::now() > deadline {
@@ -214,11 +250,13 @@ impl App {
             if pending.deadline.is_some() {
                 return None;
             }
-            let count = self.dirty_tabs(pending.project).len().to_string();
+            let count = (self.dirty_tabs(pending.project).len()
+                + self.dirty_memory_tabs(pending.project).len())
+            .to_string();
             (
                 host_text_args(
                     "unsaved.exit_detail",
-                    "{count} file(s) in this project have unsaved changes.",
+                    "{count} item(s) in this project have unsaved changes.",
                     &locale,
                     &[("count", &count)],
                 ),

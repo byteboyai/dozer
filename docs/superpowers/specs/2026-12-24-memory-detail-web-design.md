@@ -23,48 +23,18 @@ webview（`dozer://memory-content/host.html?theme=…`），只在记忆页签�
 同一组几何常量，切到文件预览或打开原生浮层时隐藏/下移（沿用预览 webview 的避让
 做法）。
 
-### Rust → 网页（`window.__dozer.dispatch(json)`，整份状态推送）
+### 协议
 
-```json
-{
-  "protocol_version": 1,
-  "revision": 3,
-  "ui_locale": "zh-CN",
-  "scheme": "dark",
-  "detail": {
-    "id": 12, "title": "…", "kind": "project", "description": "…", "body": "…",
-    "review_state": "pending", "source": "agent", "updated_by": "claude",
-    "updated_ms": 0, "version_ms": 0,
-    "revision": { "kind": "…", "description": "…", "body": "…", "by": "claude", "ms": 0 }
-  },
-  "offered": { "edit": true, "delete": true, "review": ["confirm", "reject", "obsolete"] },
-  "editing": { "kind": "…", "description": "…", "body": "…", "conflict": false },
-  "delete_confirm": false,
-  "comes_back_on_sync": false,
-  "labels": { "save": "保存", "confirm": "确认", "…": "…" }
-}
-```
+以代码为准：`crates/dozer-panel-project/src/memory_web.rs` 与
+`web/memory-content/src/types.ts` 同名同形，改一边要改另一边。
 
-- `editing` 为 `null` 表示只读展示态；非 `null` 时页面进入 CodeMirror 编辑态。
-- 页面经 `parse` 校验后按 `revision` 丢弃旧包（同 git-commit-content）。
-- 推送走 `SingleSlotSurface` 同款声明式比较：状态变才推，ready 后补推。
-
-### 网页 → Rust（`window.ipc.postMessage(JSON.stringify(ev))`）
-
-| 事件 | 字段 | 宿主处理 |
-|------|------|----------|
-| `ready` | — | 标记 webview 已就绪，下一帧补推当前状态 |
-| `edit_start` | — | 等同 `MemoryEditStart`（按当前详情生成草稿） |
-| `draft_change` | `kind` / `description` / `body` | 更新 `memory_edit_draft`（不触发网络；前端防抖 150ms） |
-| `save_requested` | — | 等同 `MemoryEditSubmit`（⌘S 与保存按钮） |
-| `edit_cancel` | — | 等同 `MemoryEditCancel` |
-| `review` | `action`: `confirm`/`reject`/`obsolete`/`accept_revision`/`discard_revision` | 等同 `MemoryReview(detail.id, action)` |
-| `delete_request` / `delete_confirm` / `delete_cancel` | — | 对应 `MemoryDeleteRequest/Confirm/Cancel` |
-
-- 宿主继续用现有 `Message::Memory*` 流程执行读写与自动跳到下一条；执行结果变化后
-  重新组包推送，网页只反映宿主状态。
-- 事件只在「当前激活记忆页签 + 当前详情 id 与包内一致 + webview 属于当前代」时
-  接受，其余丢弃并记日志（同 git-commit-content 的归属校验思路）。
+- Rust → 网页：整份状态 `{protocol_version, revision, payload}`，文案在 Rust 侧本地化
+  后随包下发；状态没变不推，页面重建后重新补推。
+- 网页 → Rust：`ready`、`failed`、`action`（裁示/提升/降级/编辑/删除）、`draft`、
+  `save`、`overwrite`、`edit_cancel`、`delete_confirm`、`delete_cancel`。除前两个外都带
+  记忆 id，与当前详情对不上即丢弃；`save`/`overwrite` 带完整草稿，避免防抖丢字。
+- 编辑中草稿以页面输入为准，宿主回推不覆盖；换条目时页面按 id 重建表单。
+- “提升为规则”表单、规则漂移对照、页签关闭确认条打开时，整个详情回到原生绘制。
 
 ## 未保存内容的处理（含 #364）
 

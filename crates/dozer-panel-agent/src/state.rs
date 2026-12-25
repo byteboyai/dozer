@@ -2,7 +2,7 @@
 
 use crate::adapter::{AgentHostEvent, AgentRequest};
 use crate::restore::RestoredSession;
-use crate::tabs::{SessionTab, TabBackend};
+use crate::tabs::{CommandPhase, SessionTab, TabBackend};
 use crate::update::{Message, forward_events};
 use dozer_model::AgentKind;
 use dozer_panel_host::{Notice, NoticeOutbox};
@@ -110,12 +110,13 @@ impl AgentPanelState {
         })
     }
 
-    /// 该会话是否已在某个存活页签里运行;有则返回页签下标供直接切换。
+    /// 该会话是否已在某个页签里运行(agent 还没退出);有则返回页签下标供直接切换。
     /// 除了本面板恢复过的页签,也认 hook 上报的转写路径(手工在终端里
     /// `resume` 同一会话时,文件名 stem 就是 conversation_id)。
     pub fn restored_tab_index(&self, conversation_id: &str) -> Option<usize> {
         self.tabs.iter().position(|t| {
-            if !t.alive {
+            // CLI 已退出、只剩 shell 的页签不算在运行,恢复时另开新页签。
+            if !t.alive || t.command_phase == CommandPhase::Exited {
                 return false;
             }
             if self
@@ -176,6 +177,7 @@ impl AgentPanelState {
                 osc: OscScanner::new(),
                 cwd: None,
                 last_exit: None,
+                command_phase: Default::default(),
                 llm_model: None,
                 permission_mode: None,
                 last_activity: None,
@@ -183,6 +185,11 @@ impl AgentPanelState {
                 backend: TabBackend::Daemon,
             };
             tab.ingest_osc(&snapshot);
+            // 接回来的会话早过了首个提示符;快照可能已丢了命令开始标记,
+            // 之后的"命令结束"仍应认作 agent 退出。
+            if tab.command_phase == CommandPhase::Fresh {
+                tab.command_phase = CommandPhase::Running;
+            }
             self.tabs.push(tab);
         }
     }
@@ -285,5 +292,36 @@ mod tests {
         state.adopt_restored(Vec::new(), &tokio::runtime::Handle::current(), |_| {});
         assert!(state.tabs.is_empty());
         assert_eq!(state.next_tab_id, 0);
+    }
+
+    #[tokio::test]
+    async fn a_tab_whose_cli_exited_is_not_reused_for_resume() {
+        const PROMPT: &[u8] = b"\x1b]133;D;0\x07";
+        const START: &[u8] = b"\x1b]133;C\x07";
+        let (session, _events) = restored("one", b"");
+        let mut state = AgentPanelState::new();
+        state.adopt_restored(vec![session], &tokio::runtime::Handle::current(), |_| {});
+        state.mark_restored_tab(0, "conv".into());
+        // 全新页签:首个提示符不算 CLI 退出(恢复命令还没敲进去)。
+        state.tabs[0].command_phase = CommandPhase::Fresh;
+        state.tabs[0].ingest_osc(PROMPT);
+        assert_eq!(state.restored_tab_index("conv"), Some(0));
+        state.tabs[0].ingest_osc(START);
+        assert_eq!(state.restored_tab_index("conv"), Some(0));
+        state.tabs[0].ingest_osc(PROMPT);
+        assert_eq!(state.restored_tab_index("conv"), None);
+        // 之后跑别的命令,也不算这条会话又在运行。
+        state.tabs[0].ingest_osc(START);
+        assert_eq!(state.restored_tab_index("conv"), None);
+    }
+
+    #[tokio::test]
+    async fn an_exit_is_noticed_even_if_the_snapshot_lost_the_start_mark() {
+        let (session, _events) = restored("one", b"agent screen");
+        let mut state = AgentPanelState::new();
+        state.adopt_restored(vec![session], &tokio::runtime::Handle::current(), |_| {});
+        state.mark_restored_tab(0, "conv".into());
+        state.tabs[0].ingest_osc(b"\x1b]133;D;0\x07");
+        assert_eq!(state.restored_tab_index("conv"), None);
     }
 }

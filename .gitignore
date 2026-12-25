@@ -59,3 +59,6 @@ crates/dozer-app/web/plantuml-viewer/node_modules/
 # CEF probe build output
 spike/cef-browser-probe/dist/
 spike/cef-browser-probe/target/
+
+# memory-content 网页依赖
+crates/dozer-panel-project/web/memory-content/node_modules/

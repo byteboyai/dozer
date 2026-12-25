@@ -1087,7 +1087,7 @@ fn shorten_path(p: &str) -> String {
 
 /// 相对时间文案:刚刚 / N 分钟前 / N 小时前 / N 天前。与 Dozer
 /// `workspace::relative_time_text` 逐字一致(只在库内解析本面板文案)。
-fn relative_time_text(locale: &str, modified_ms: u64, now_ms: u64) -> String {
+pub(crate) fn relative_time_text(locale: &str, modified_ms: u64, now_ms: u64) -> String {
     let ago = now_ms.saturating_sub(modified_ms) / 1000;
     if ago < 60 {
         t("time.just_now", "Just now", locale)
@@ -1521,7 +1521,7 @@ fn memory_row<'a>(
         .into()
 }
 
-fn state_label(state: ReviewState, locale: &str) -> String {
+pub(crate) fn state_label(state: ReviewState, locale: &str) -> String {
     let (key, fallback) = match state {
         ReviewState::Pending => ("memory.state.pending", "Pending"),
         ReviewState::Confirmed => ("memory.state.confirmed", "Confirmed"),
@@ -1532,7 +1532,7 @@ fn state_label(state: ReviewState, locale: &str) -> String {
     t(key, fallback, locale)
 }
 
-fn source_label(source: MemorySource, locale: &str) -> String {
+pub(crate) fn source_label(source: MemorySource, locale: &str) -> String {
     let (key, fallback) = match source {
         MemorySource::Agent => ("memory.source.agent", "Written by agent"),
         MemorySource::Mirror => ("memory.source.mirror", "Synced from agent files"),
@@ -1541,7 +1541,7 @@ fn source_label(source: MemorySource, locale: &str) -> String {
     t(key, fallback, locale)
 }
 
-fn review_label(action: ReviewAction, locale: &str) -> String {
+pub(crate) fn review_label(action: ReviewAction, locale: &str) -> String {
     let (key, fallback) = match action {
         ReviewAction::Confirm => ("memory.review.confirm", "Confirm"),
         ReviewAction::Reject => ("memory.review.reject", "Reject"),
@@ -1626,14 +1626,19 @@ pub fn memory_pane<'a, M: 'a>(
     ws_state: &'a WorkspaceState,
     locale: &'a str,
 ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
-    let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
-        match &ws_state.memory_detail {
-            Some(detail) => memory_detail_view(locale, ws_state, detail, now_ms()),
-            None => container(iced_widget::Space::new())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
-        };
+    // 平时详情由 `memory-content` 网页盖在这块区域上(见 `memory_web`);原生只
+    // 在规则表单、漂移对照、关闭确认这几种情况下绘制详情。
+    let native = ws_state
+        .memory_detail
+        .as_ref()
+        .filter(|_| !crate::memory_web::web_wanted(ws_state));
+    let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = match native {
+        Some(detail) => memory_detail_view(locale, ws_state, detail, now_ms()),
+        None => container(iced_widget::Space::new())
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+    };
     let content = if ws_state
         .memory_close_confirm
         .is_some_and(|id| Some(id) == ws_state.active_memory_tab)

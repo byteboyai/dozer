@@ -3370,6 +3370,11 @@ impl Runner {
                 let _ = view.evaluate_script(&js);
             }
         }
+        for (webview_id, js) in app.memory_content_scripts(&available_webview_ids) {
+            if let Some(crate::runtime::PoolEntry { view, .. }) = webviews.get(&webview_id) {
+                let _ = view.evaluate_script(&js);
+            }
+        }
         // 群聊面板 webview(单固定槽):声明式推送,同 Todo 节奏。
         for (webview_id, js) in
             app.group_chat_content_scripts(&available_webview_ids, std::time::Instant::now())

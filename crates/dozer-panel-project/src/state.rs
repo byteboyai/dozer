@@ -374,6 +374,8 @@ pub struct WorkspaceState {
     pub(crate) memory_loading: bool,
     /// 当前记忆正文与待审修订解析后的 Markdown。
     pub(crate) memory_markdown: MemoryMarkdown,
+    /// 关闭项目/退出前的记忆保存有失败的。
+    pub(crate) memory_save_failed: bool,
     /// 处理完当前这条后要接着打开的记忆。
     pub(crate) memory_advance: Option<i64>,
     /// 待发提示;产品每条消息后统一排空成自己的 Toast。
@@ -542,6 +544,39 @@ impl WorkspaceState {
             return rule_differs(draft, detail);
         }
         false
+    }
+
+    /// 有未保存内容的记忆页签:(页签 id, 能否直接保存)。提升规则的草稿要写进
+    /// 仓库文件,不在关闭时自动保存。
+    pub fn unsaved_memory_tabs(&self) -> Vec<(u64, bool)> {
+        self.memory_tabs
+            .iter()
+            .filter(|tab| self.memory_tab_has_unsaved_edit(tab.id))
+            .map(|tab| (tab.id, self.memory_edit_draft_of(tab.id).is_some()))
+            .collect()
+    }
+
+    pub(crate) fn memory_edit_draft_of(&self, tab_id: u64) -> Option<&MemoryDraft> {
+        if self.active_memory_tab == Some(tab_id) {
+            self.memory_edit_draft.as_ref()
+        } else {
+            self.memory_tab_views.get(&tab_id)?.edit_draft.as_ref()
+        }
+    }
+
+    /// 丢弃所有记忆页签里的编辑与提升草稿(用户选了“不保存”)。
+    pub fn discard_memory_drafts(&mut self) {
+        self.memory_edit_draft = None;
+        self.rule_draft = None;
+        for view in self.memory_tab_views.values_mut() {
+            view.edit_draft = None;
+            view.rule_draft = None;
+        }
+    }
+
+    /// 关闭前的保存是否失败过(取走)。
+    pub fn take_memory_save_failed(&mut self) -> bool {
+        std::mem::take(&mut self.memory_save_failed)
     }
 
     /// 记忆页签是否打开(含正在读取)。
@@ -950,6 +985,16 @@ pub enum Message {
     MemoryEditBodyAction(iced_widget::text_editor::Action),
     MemoryEditSubmit,
     /// 看过变化后的内容,仍用草稿覆盖它。
+    /// 记忆网页回传的整份编辑草稿。
+    MemoryEditDraft {
+        kind: String,
+        description: String,
+        body: String,
+    },
+    /// 关闭项目/退出前保存所有记忆编辑草稿。
+    MemorySaveDrafts,
+    /// 上面那批保存里某个页签的结果。
+    MemoryDraftSaved(u64, Result<dozer_model::MemoryDetail, String>),
     MemoryEditOverwrite,
     MemoryEditCancel,
     /// 点删除按钮,进入二次确认态。
