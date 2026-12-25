@@ -68,10 +68,21 @@ pub fn build_prompt(input: &PromptInput) -> String {
     let rendered: Vec<String> = history
         .iter()
         .map(|m| {
+            let truncated = m.text.chars().count() > MAX_MESSAGE_CHARS;
+            let hint = if truncated {
+                format!(
+                    "（本条过长已截断,用 read_group_messages from_seq={} 读全文）",
+                    m.seq
+                )
+            } else {
+                String::new()
+            };
             format!(
-                "[{}] {}",
+                "[#{} {}] {}{}",
+                m.seq,
                 author_label(&m.author, roster),
-                truncate_chars(&m.text, MAX_MESSAGE_CHARS)
+                truncate_chars(&m.text, MAX_MESSAGE_CHARS),
+                hint
             )
         })
         .collect();
@@ -87,11 +98,24 @@ pub fn build_prompt(input: &PromptInput) -> String {
     }
     let omitted = omitted_before + kept_from;
     let omitted_line = if omitted > 0 {
-        format!("（更早的 {omitted} 条已省略）\n")
+        format!("（更早的 {omitted} 条已省略,可用 read_group_messages 读取）\n")
     } else {
         String::new()
     };
     let history_block = rendered[kept_from..].join("\n");
+    let trigger_hint = if trigger.text.chars().count() > MAX_TRIGGER_CHARS {
+        format!(
+            "（本条过长已截断,用 read_group_messages from_seq={} 读全文）",
+            trigger.seq
+        )
+    } else {
+        String::new()
+    };
+    let trigger_text = format!(
+        "{}{}",
+        truncate_chars(&trigger.text, MAX_TRIGGER_CHARS),
+        trigger_hint
+    );
 
     format!(
         "你正在一个多 agent 讨论群里发言。\n\
@@ -111,7 +135,6 @@ pub fn build_prompt(input: &PromptInput) -> String {
          {trigger_text}",
         handle = me.handle,
         agent = me.agent.display_label(),
-        trigger_text = truncate_chars(&trigger.text, MAX_TRIGGER_CHARS),
     )
 }
 
@@ -212,9 +235,13 @@ mod tests {
             omitted_before: 0,
             trigger: &h,
         });
-        assert!(p.contains("[用户] 议题"));
-        assert!(p.contains("[@架构师（Claude）] 我的观点"));
-        assert!(p.contains("[已移除成员] 已离开的人说的"));
+        assert!(p.contains("[#1 用户] 议题"));
+        assert!(p.contains("[#2 @架构师（Claude）] 我的观点"));
+        assert!(p.contains("[#3 已移除成员] 已离开的人说的"));
+        assert!(
+            !p.contains("read_group_messages"),
+            "没有省略和截断时不出现提示: {p}"
+        );
     }
 
     #[test]
@@ -235,6 +262,7 @@ mod tests {
             trigger: &trigger,
         });
         assert!(p.contains("更早的"), "超预算要有省略标记");
+        assert!(p.contains("可用 read_group_messages 读取"), "{p}");
         assert!(p.contains(&format!("8:{}", &big[..30])), "最新的必须保留");
         assert!(!p.contains(&format!("1:{}", &big[..30])), "最早的被丢");
     }
@@ -251,7 +279,52 @@ mod tests {
             omitted_before: 25,
             trigger: &trigger,
         });
-        assert!(p.contains("更早的 25 条已省略"), "{p}");
+        assert!(
+            p.contains("更早的 25 条已省略,可用 read_group_messages 读取"),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn overlong_history_message_points_to_its_seq() {
+        let r = roster();
+        let long = "长".repeat(MAX_MESSAGE_CHARS + 10);
+        let h = vec![
+            msg(1, GroupAuthor::Human, "短消息"),
+            msg(2, GroupAuthor::Human, &long),
+        ];
+        let trigger = h[0].clone();
+        let p = build_prompt(&PromptInput {
+            topic: "t",
+            me: &r[0],
+            roster: &r,
+            history: &h,
+            omitted_before: 0,
+            trigger: &trigger,
+        });
+        assert!(
+            p.contains("（本条过长已截断,用 read_group_messages from_seq=2 读全文）"),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn overlong_trigger_points_to_its_seq() {
+        let r = roster();
+        let long = "短".repeat(MAX_TRIGGER_CHARS + 10);
+        let trigger = msg(2, GroupAuthor::Human, &long);
+        let p = build_prompt(&PromptInput {
+            topic: "t",
+            me: &r[0],
+            roster: &r,
+            history: std::slice::from_ref(&trigger),
+            omitted_before: 0,
+            trigger: &trigger,
+        });
+        assert!(
+            p.contains("（本条过长已截断,用 read_group_messages from_seq=2 读全文）"),
+            "{p}"
+        );
     }
 
     #[test]

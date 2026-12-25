@@ -291,6 +291,8 @@ impl GroupService {
                     project_dir,
                     prompt,
                     timeout: GROUP_TURN_TIMEOUT,
+                    group_id,
+                    before_seq: history_before_seq,
                 },
                 cancel_rx,
             )
@@ -322,7 +324,7 @@ mod tests {
     use std::time::Duration;
 
     struct FakeRunner {
-        prompts: StdMutex<Vec<String>>,
+        requests: StdMutex<Vec<crate::group_adapter::TurnRequest>>,
         script: StdMutex<VecDeque<Result<String, TurnError>>>,
         /// true:`run` 一直挂起直到被取消(模拟长时间发言)。
         block_until_cancel: bool,
@@ -331,20 +333,23 @@ mod tests {
     impl FakeRunner {
         fn new(script: Vec<Result<String, TurnError>>) -> Arc<Self> {
             Arc::new(Self {
-                prompts: StdMutex::new(vec![]),
+                requests: StdMutex::new(vec![]),
                 script: StdMutex::new(script.into()),
                 block_until_cancel: false,
             })
         }
         fn blocking() -> Arc<Self> {
             Arc::new(Self {
-                prompts: StdMutex::new(vec![]),
+                requests: StdMutex::new(vec![]),
                 script: StdMutex::new(VecDeque::new()),
                 block_until_cancel: true,
             })
         }
+        fn requests(&self) -> Vec<crate::group_adapter::TurnRequest> {
+            self.requests.lock().unwrap().clone()
+        }
         fn prompts(&self) -> Vec<String> {
-            self.prompts.lock().unwrap().clone()
+            self.requests().into_iter().map(|r| r.prompt).collect()
         }
     }
 
@@ -355,7 +360,7 @@ mod tests {
             mut cancel: watch::Receiver<bool>,
         ) -> BoxFuture<'a, Result<String, TurnError>> {
             Box::pin(async move {
-                self.prompts.lock().unwrap().push(req.prompt.clone());
+                self.requests.lock().unwrap().push(req.clone());
                 if self.block_until_cancel {
                     loop {
                         if *cancel.borrow() {
@@ -655,6 +660,33 @@ mod tests {
         assert!(
             f.runner.prompts()[1].contains("失败之后的新讨论"),
             "重试应使用当前群聊历史"
+        );
+    }
+
+    #[tokio::test]
+    async fn turn_request_carries_group_scope_and_retry_uses_max_before_seq() {
+        let f = fixture(FakeRunner::new(vec![
+            Err(TurnError::Empty),
+            Ok("重试成功".into()),
+        ]));
+        let out = f.svc.post(f.gid, "@claude 说说").unwrap();
+        wait_until(|| all_settled(&f)).await;
+        let first = f.runner.requests();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].group_id, f.gid);
+        assert_eq!(
+            first[0].before_seq,
+            out.placeholders[0].seq,
+            "首次发言的可见范围是占位消息的 seq"
+        );
+        f.svc.retry(out.placeholders[0].id).unwrap();
+        wait_until(|| f.runner.requests().len() == 2).await;
+        let second = f.runner.requests();
+        assert_eq!(second[1].group_id, f.gid);
+        assert_eq!(
+            second[1].before_seq,
+            i64::MAX,
+            "重试按规格使用当前完整历史"
         );
     }
 

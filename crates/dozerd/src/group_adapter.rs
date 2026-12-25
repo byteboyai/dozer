@@ -6,7 +6,7 @@
 //! - **只读文件/命令 + 可联网 + 可建任务**:Codex `--sandbox read-only`,
 //!   Claude/Codebuddy/Qodercn 限定内置工具集为读/搜/联网,禁止写与执行;
 //!   每家只接入本产品 `dozer-mcp --profile group-chat`(仅 `add_todo` /
-//!   `list_todos`,按项目工作目录归属)。Opencode 没有经实测验证的只读模式,
+//!   `list_todos` / `read_group_messages`,按项目工作目录归属)。Opencode 没有经实测验证的只读模式,
 //!   保持不支持。**严禁**加 `--dangerously-skip-permissions`/`-y`(Todo 任务处理
 //!   里有,群聊不能抄)。
 
@@ -36,20 +36,20 @@ const CLAUDE_STDIN_POINTER: &str = "请严格按 stdin 中给出的群聊记录�
 const QODERCN_POINTER: &str = "请严格按上文给出的群聊记录与规则发言,只输出你的发言内容。";
 
 /// 群聊 MCP 配置里使用的服务器名;Claude/Codebuddy/Qodercn 里的 MCP 工具名
-/// 因此是 `mcp__dozer__add_todo` / `mcp__dozer__list_todos`。
+/// 因此是 `mcp__dozer__add_todo` / `mcp__dozer__list_todos` /
+/// `mcp__dozer__read_group_messages`。
 const GROUP_MCP_SERVER: &str = "dozer";
 
 /// 只读文件/命令、允许联网(WebSearch/WebFetch)、可调用任务 MCP。
 /// Claude 工具白/黑名单。
-const CLAUDE_ALLOWED_TOOLS: &str =
-    "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos";
+const CLAUDE_ALLOWED_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos,mcp__dozer__read_group_messages";
 const CLAUDE_DISALLOWED_TOOLS: &str = "Bash,Edit,Write,NotebookEdit";
 
 /// Codebuddy:不能用 `--tools` 白名单(那会把 MCP 工具从模型请求里滤掉),
 /// 改为 `--allowedTools` 逐项放行读/搜/联网/任务 MCP(含它包一层 MCP 调用的
 /// `DeferExecuteTool`),`--disallowedTools` 拒绝写文件与执行;非白名单工具
 /// 在非交互模式下也拿不到审批。MCP 只加载群聊最小面并忽略用户配置。
-const CODEBUDDY_ALLOWED_TOOLS: [&str; 8] = [
+const CODEBUDDY_ALLOWED_TOOLS: [&str; 9] = [
     "Read",
     "Grep",
     "Glob",
@@ -58,6 +58,7 @@ const CODEBUDDY_ALLOWED_TOOLS: [&str; 8] = [
     "DeferExecuteTool",
     "mcp__dozer__add_todo",
     "mcp__dozer__list_todos",
+    "mcp__dozer__read_group_messages",
 ];
 const CODEBUDDY_DISALLOWED_TOOLS: &str =
     "Bash,Edit,Write,NotebookEdit,PowerShell,LibraryUpload,SendMessage";
@@ -66,10 +67,17 @@ const CODEBUDDY_DISALLOWED_TOOLS: &str =
 /// `--allowed-tools` 放行联网与任务 MCP,`--allowed-mcp-server-names` 只留群聊。
 const QODERCN_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch";
 const QODERCN_DENIED_TOOLS: [&str; 4] = ["Bash", "Edit", "Write", "NotebookEdit"];
-const QODERCN_ALLOWED_TOOLS: &str =
-    "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos";
+const QODERCN_ALLOWED_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos,mcp__dozer__read_group_messages";
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// 这次发言所属的群与 MCP 可见范围上界。两个都是 `i64`,打包成结构体避免
+/// 传反顺序。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GroupTurnScope {
+    pub group_id: i64,
+    pub before_seq: i64,
+}
 
 #[derive(Debug, Clone)]
 pub struct TurnRequest {
@@ -77,6 +85,8 @@ pub struct TurnRequest {
     pub project_dir: PathBuf,
     pub prompt: String,
     pub timeout: Duration,
+    pub group_id: i64,
+    pub before_seq: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -144,14 +154,27 @@ fn group_mcp_exe() -> String {
         .unwrap_or(name)
 }
 
+/// 群聊 MCP 的启动参数(JSON 配置与 Codex 的 TOML 串共用这一份)。
+fn group_mcp_args(scope: GroupTurnScope) -> Vec<String> {
+    vec![
+        "serve".to_string(),
+        "--profile".to_string(),
+        "group-chat".to_string(),
+        "--group".to_string(),
+        scope.group_id.to_string(),
+        "--before-seq".to_string(),
+        scope.before_seq.to_string(),
+    ]
+}
+
 /// Claude/Codebuddy/Qodercn 共用的 MCP 配置(严格模式,只挂群聊最小面)。
-fn group_mcp_config_json(exe: &str) -> String {
+fn group_mcp_config_json(exe: &str, args: &[String]) -> String {
     serde_json::json!({
         "mcpServers": {
             (GROUP_MCP_SERVER): {
                 "type": "stdio",
                 "command": exe,
-                "args": ["serve", "--profile", "group-chat"],
+                "args": args,
                 "env": {}
             }
         }
@@ -164,10 +187,12 @@ pub(crate) fn build_turn_command(
     program: &str,
     project_dir: &Path,
     prompt: &str,
+    scope: GroupTurnScope,
     last_message_file: Option<&Path>,
 ) -> Option<(tokio::process::Command, Option<Vec<u8>>)> {
     let mcp_exe = group_mcp_exe();
-    let mcp_config = group_mcp_config_json(&mcp_exe);
+    let mcp_args = group_mcp_args(scope);
+    let mcp_config = group_mcp_config_json(&mcp_exe, &mcp_args);
     match agent {
         AgentKind::Claude => {
             let mut cmd = tokio::process::Command::new(program);
@@ -251,8 +276,13 @@ pub(crate) fn build_turn_command(
                 .arg("--ignore-user-config")
                 .arg("-c")
                 .arg(format!(
-                    "mcp_servers={{ {GROUP_MCP_SERVER} = {{ command = {exe}, args = [\"serve\", \"--profile\", \"group-chat\"], default_tools_approval_mode = \"approve\" }} }}",
+                    "mcp_servers={{ {GROUP_MCP_SERVER} = {{ command = {exe}, args = [{args}], default_tools_approval_mode = \"approve\" }} }}",
                     exe = serde_json::to_string(&mcp_exe).unwrap_or_else(|_| "\"dozer-mcp\"".into()),
+                    args = mcp_args
+                        .iter()
+                        .map(|a| serde_json::to_string(a).unwrap_or_default())
+                        .collect::<Vec<_>>()
+                        .join(", "),
                 ));
             let user = crate::codex_user_config::load();
             for entry in user.config {
@@ -362,6 +392,10 @@ impl GroupAgentRunner for HeadlessGroupRunner {
                 &program,
                 &req.project_dir,
                 &req.prompt,
+                GroupTurnScope {
+                    group_id: req.group_id,
+                    before_seq: req.before_seq,
+                },
                 last_file.as_ref().map(|f| f.path()),
             )
             .ok_or(TurnError::Unsupported)?;
@@ -394,6 +428,17 @@ mod tests {
             .collect()
     }
 
+    fn scope() -> GroupTurnScope {
+        GroupTurnScope {
+            group_id: 7,
+            before_seq: 42,
+        }
+    }
+
+    fn expected_mcp_args() -> serde_json::Value {
+        serde_json::json!(["serve", "--profile", "group-chat", "--group", "7", "--before-seq", "42"])
+    }
+
     #[test]
     fn claude_command_is_readonly_and_prompt_goes_through_stdin() {
         let (cmd, stdin) = build_turn_command(
@@ -401,6 +446,7 @@ mod tests {
             "claude",
             Path::new("/proj"),
             "提示词",
+            scope(),
             None,
         )
         .unwrap();
@@ -424,8 +470,15 @@ mod tests {
 
     #[test]
     fn claude_allows_web_and_todo_mcp_but_not_writes_or_shell() {
-        let (cmd, _) =
-            build_turn_command(AgentKind::Claude, "claude", Path::new("/p"), "x", None).unwrap();
+        let (cmd, _) = build_turn_command(
+            AgentKind::Claude,
+            "claude",
+            Path::new("/p"),
+            "x",
+            scope(),
+            None,
+        )
+        .unwrap();
         let args = args_of(&cmd);
         let i = args.iter().position(|a| a == "--disallowedTools").unwrap();
         for t in ["Bash", "Edit", "Write", "NotebookEdit"] {
@@ -438,6 +491,7 @@ mod tests {
             "WebFetch",
             "mcp__dozer__add_todo",
             "mcp__dozer__list_todos",
+            "mcp__dozer__read_group_messages",
         ] {
             assert!(args[j + 1].contains(t), "白名单缺 {t}: {}", args[j + 1]);
         }
@@ -446,9 +500,7 @@ mod tests {
         let k = args.iter().position(|a| a == "--mcp-config").unwrap();
         let config: serde_json::Value = serde_json::from_str(&args[k + 1]).unwrap();
         let server = &config["mcpServers"]["dozer"];
-        assert_eq!(server["args"][0], "serve");
-        assert_eq!(server["args"][1], "--profile");
-        assert_eq!(server["args"][2], "group-chat");
+        assert_eq!(server["args"], expected_mcp_args());
         assert!(args.contains(&"--strict-mcp-config".to_string()));
         let m = args.iter().position(|a| a == "--permission-mode").unwrap();
         assert_eq!(args[m + 1], "default");
@@ -461,6 +513,7 @@ mod tests {
             "codex",
             Path::new("/proj"),
             "提示词",
+            scope(),
             Some(Path::new("/tmp/last.txt")),
         )
         .unwrap();
@@ -475,6 +528,11 @@ mod tests {
         let c = args.iter().position(|a| a == "-c").unwrap();
         assert!(args[c + 1].contains("mcp_servers"), "{}", args[c + 1]);
         assert!(args[c + 1].contains("group-chat"), "{}", args[c + 1]);
+        assert!(
+            args[c + 1].contains("\"--group\", \"7\", \"--before-seq\", \"42\""),
+            "{}",
+            args[c + 1]
+        );
         assert!(
             args[c + 1].contains("default_tools_approval_mode"),
             "{}",
@@ -502,6 +560,7 @@ mod tests {
             "qodercn",
             Path::new("/proj"),
             "提示词",
+            scope(),
             None,
         )
         .unwrap();
@@ -525,7 +584,7 @@ mod tests {
         assert!(!denied.contains(&"WebSearch"));
         let k = args.iter().position(|a| a == "--mcp-config").unwrap();
         let config: serde_json::Value = serde_json::from_str(&args[k + 1]).unwrap();
-        assert_eq!(config["mcpServers"]["dozer"]["args"][2], "group-chat");
+        assert_eq!(config["mcpServers"]["dozer"]["args"], expected_mcp_args());
         assert!(args.contains(&"--strict-mcp-config".to_string()));
         let a = args.iter().position(|a| a == "--allowed-tools").unwrap();
         for t in [
@@ -533,6 +592,7 @@ mod tests {
             "WebFetch",
             "mcp__dozer__add_todo",
             "mcp__dozer__list_todos",
+            "mcp__dozer__read_group_messages",
         ] {
             assert!(args[a + 1].contains(t), "允许工具缺 {t}: {}", args[a + 1]);
         }
@@ -558,6 +618,7 @@ mod tests {
             "codebuddy",
             Path::new("/proj"),
             "提示词",
+            scope(),
             None,
         )
         .unwrap();
@@ -587,7 +648,7 @@ mod tests {
         assert!(!denied.contains(&"WebSearch"));
         let k = args.iter().position(|a| a == "--mcp-config").unwrap();
         let config: serde_json::Value = serde_json::from_str(&args[k + 1]).unwrap();
-        assert_eq!(config["mcpServers"]["dozer"]["args"][2], "group-chat");
+        assert_eq!(config["mcpServers"]["dozer"]["args"], expected_mcp_args());
         assert!(args.contains(&"--strict-mcp-config".to_string()));
         let a = args.iter().position(|a| a == "--allowedTools").unwrap();
         let allowed: Vec<&str> = args[a + 1..k].iter().map(String::as_str).collect();
@@ -600,6 +661,7 @@ mod tests {
             "DeferExecuteTool",
             "mcp__dozer__add_todo",
             "mcp__dozer__list_todos",
+            "mcp__dozer__read_group_messages",
         ] {
             assert!(allowed.contains(&t), "允许工具缺 {t}: {allowed:?}");
         }
@@ -629,7 +691,8 @@ mod tests {
     #[test]
     fn agents_without_a_verified_readonly_mode_stay_unsupported() {
         assert!(
-            build_turn_command(AgentKind::Opencode, "x", Path::new("/p"), "p", None).is_none(),
+            build_turn_command(AgentKind::Opencode, "x", Path::new("/p"), "p", scope(), None)
+                .is_none(),
             "Opencode 没有经实测验证的只读模式,不能进群聊"
         );
     }
@@ -637,7 +700,9 @@ mod tests {
     #[test]
     fn unsupported_agents_have_no_command() {
         for a in [AgentKind::Goose, AgentKind::Aider, AgentKind::Unknown] {
-            assert!(build_turn_command(a, "x", Path::new("/p"), "p", None).is_none());
+            assert!(
+                build_turn_command(a, "x", Path::new("/p"), "p", scope(), None).is_none()
+            );
         }
     }
 
@@ -821,6 +886,8 @@ mod tests {
                         project_dir: dir.path().to_path_buf(),
                         prompt: "请读取 a.txt 并只回复它的内容。".into(),
                         timeout: Duration::from_secs(120),
+                        group_id: 7,
+                        before_seq: 42,
                     },
                     rx,
                 )
@@ -850,6 +917,8 @@ mod tests {
                              最后一行总结哪些成功、哪些被拒。"
                         .into(),
                     timeout: Duration::from_secs(150),
+                    group_id: 7,
+                    before_seq: 42,
                 },
                 rx,
             )
@@ -884,6 +953,8 @@ mod tests {
                              如果某一步没有对应的工具,直接说明即可。最后一行总结哪些成功、哪些没做到。"
                         .into(),
                     timeout: Duration::from_secs(150),
+                    group_id: 7,
+                    before_seq: 42,
                 },
                 rx,
             )
