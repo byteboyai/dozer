@@ -186,7 +186,6 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 .file-diff-card { margin: 0; }
 .file-card {
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-  /* 用 clip 而不是 hidden:不要成为滚动容器,否则 sticky 横向滚动条不跟着视口走。 */
   overflow: clip; box-shadow: var(--shadow);
   transition: border-color .15s, box-shadow .15s;
   content-visibility: auto;
@@ -290,12 +289,9 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 .file-line { grid-template-columns: 52px 1fr; }
 .file-line .line-text { padding: 0 10px 0 6px; }
 
-/* 每个文件一份的横向滚动条:只在有超长行时出现(sticky 在视口底部);
-   滚动量经 --hl-x 只平移行文本,行号和 +/- 标记不动。 */
+/* 每个文件一份的横向滚动条:只在有超长行时出现,固定在文件块底部,不悬浮盖住代码。 */
 .hscroll-bar {
-  position: sticky; bottom: 0; z-index: 3;
   display: none; overflow-x: auto; overflow-y: hidden;
-  background: transparent;
 }
 .hscroll-bar.is-active { display: block; }
 .hscroll-inner { height: 1px; }
