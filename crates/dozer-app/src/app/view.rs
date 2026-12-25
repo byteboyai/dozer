@@ -508,6 +508,59 @@ pub(crate) enum PaneCorner {
     All,
 }
 
+/// 群聊详情:原生头部(标题行 + 选中群时的信息行),下面是网页的底壳。
+/// 头部高度与 `webview_geometry::group_chat_header_height` 对应。
+fn group_chat_detail<'a>(
+    app: &'a App,
+    ws: &'a crate::workspace::Workspace,
+    width: Length,
+    outer: Border,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let locale = app.locale.active_locale();
+    let collapse = app.list_collapse_button(crate::panel_host::CollapseButton {
+        kind: PanelKind::GroupChat,
+        collapsed: app.list_collapsed(PanelKind::GroupChat),
+        hover_id: HoverId::list_collapse(PanelKind::GroupChat),
+        tooltip_collapse: crate::i18n::host_text("panel.collapse_list", "Collapse list", locale)
+            .into(),
+        tooltip_expand: crate::i18n::host_text("panel.expand_list", "Expand list", locale).into(),
+        on_select: Message::TogglePanelListCollapse(PanelKind::GroupChat),
+        on_hover: |h| Message::Hover(HoverId::list_collapse(PanelKind::GroupChat), h),
+    });
+    let title = container(homespace::home_panel_head_with_actions(
+        byteui::interaction::icons::IconKind::SquareSparkles,
+        dozer_panel_group_chat::i18n::t("head.list", "Group chat", locale),
+        Some(collapse),
+    ))
+    .padding(theme::region::project_pane().padding);
+    let mut content = column![title];
+    if let Some(row) = group_chat::summary_row(
+        &ws.group_chat,
+        app,
+        ws.project.as_ref().map(|p| p.id).unwrap_or_default(),
+    ) {
+        content = content.push(row.map(Message::GroupChat));
+    }
+    content = content.push(
+        group_chat::content_pane(
+            app.group_chat_webview.failed(),
+            app,
+            Length::Fill,
+            Border::default(),
+        )
+        .map(Message::GroupChatShell),
+    );
+    container(content)
+        .width(width)
+        .height(Length::Fill)
+        .style(move |_theme: &iced_widget::Theme| container::Style {
+            background: Some(byteui::theme::color::current().panel.into()),
+            border: outer,
+            ..container::Style::default()
+        })
+        .into()
+}
+
 /// 把 `left_zone`/`right_zone` 的圆角背景"透"到内部 pane 上:iced 的
 /// `Container::clip(true)` 只把子元素裁成**矩形**,裁不出圆角,所以 pane
 /// 自己的方角会戳出 zone 的圆角 CARD 背景,在四角形成小尖角。让 pane 的外
@@ -1123,22 +1176,15 @@ pub(crate) fn panel_body<'a>(
             // `group_chat::content_pane`)+ 右侧原生群列表(选择/新建/删除群)。
             // 群列表收起时详情独占整条配对宽,同 Usage/CodeHealth。
             if app.list_collapsed(PanelKind::GroupChat) {
-                return group_chat::content_pane(
-                    app.group_chat_webview.failed(),
-                    app,
-                    Length::Fill,
-                    zone_pane_border(zone, ac),
-                )
-                .map(Message::GroupChatShell);
+                return group_chat_detail(app, ws, Length::Fill, zone_pane_border(zone, ac));
             }
             let (list_portion, content_portion) = split_portions(app.dims.group_chat_split);
-            let content_pane = group_chat::content_pane(
-                app.group_chat_webview.failed(),
+            let content_pane = group_chat_detail(
                 app,
+                ws,
                 Length::FillPortion(content_portion),
                 zone_pane_border(zone, lc),
-            )
-            .map(Message::GroupChatShell);
+            );
             let list_pane = group_chat::list_pane(
                 &ws.group_chat,
                 app,

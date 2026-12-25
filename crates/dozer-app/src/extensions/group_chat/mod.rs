@@ -3,7 +3,7 @@
 //! re-exports plus the original effect tests (which exercise the shared code
 //! through Dozer's fake services).
 pub use dozer_panel_group_chat::consts::POLL_INTERVAL;
-pub use dozer_panel_group_chat::view::{ShellMessage, content_pane, list_pane};
+pub use dozer_panel_group_chat::view::{ShellMessage, content_pane, list_pane, summary_row};
 pub use dozer_panel_group_chat::{
     GroupChatWebviewEvent, Message, WebviewPushState, WorkspaceState, host, on_activate,
     parse_group_chat_event, poll_if_due, run_effect, update,

@@ -11,6 +11,85 @@ pub enum ShellMessage {
     Retry,
 }
 
+/// 详情头部信息行的高度;`dozer-app` 按同一个常量下推网页。
+pub const SUMMARY_ROW_HEIGHT: f32 = 32.0;
+
+const SUMMARY_ICON: &[u8] = include_bytes!("../assets/icons/sparkles.svg");
+
+/// 详情头部的信息行:时间、成员、"总结"按钮。没有选中群时返回 `None`。
+/// 生成中只在按钮图标上做动画。
+pub fn summary_row<'a>(
+    state: &'a WorkspaceState,
+    host: &'a impl PanelDisplay<Message>,
+    project_id: i64,
+) -> Option<Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>> {
+    let id = state.selected()?;
+    let group = state.groups().iter().find(|g| g.id == id)?;
+    let locale = host.locale();
+    let c = byteui::theme::color::current();
+    let caption = byteui::theme::font::caption_sm();
+    let time = host.absolute_time(group.last_message_ms.unwrap_or(group.created_ms));
+    let mut info = iced_widget::row![text(time).size(caption).color(c.dim)]
+        .spacing(10)
+        .align_y(iced_widget::core::Alignment::Center);
+    for member in &group.members {
+        info = info.push(
+            iced_widget::row![
+                host.agent_icon(member.agent, host.agent_icon_color(member.agent)),
+                text(format!("@{}", member.handle))
+                    .size(caption)
+                    .color(c.dim)
+                    .wrapping(iced_widget::core::text::Wrapping::None),
+            ]
+            .spacing(4)
+            .align_y(iced_widget::core::Alignment::Center),
+        );
+    }
+
+    let generating = state.summary_generating();
+    let enabled = !generating && state.has_summarizable();
+    let color = if enabled || generating { c.gold } else { c.dim };
+    let size = byteui::theme::icon_size::row();
+    let icon: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = if generating {
+        byteui::feedback::math_curve::view_animated::<Message>(
+            byteui::feedback::math_curve::Curve::RoseThree,
+            size,
+        )
+    } else {
+        iced_widget::svg(iced_widget::svg::Handle::from_memory(SUMMARY_ICON))
+            .width(Length::Fixed(size))
+            .height(Length::Fixed(size))
+            .style(move |_t, _s| iced_widget::svg::Style { color: Some(color) })
+            .into()
+    };
+    let summarize = button(
+        iced_widget::row![
+            icon,
+            text(i18n::t("detail.summarize", "Summarize", locale))
+                .size(byteui::theme::font::label())
+                .color(color),
+        ]
+        .spacing(4)
+        .align_y(iced_widget::core::Alignment::Center),
+    )
+    .on_press_maybe(enabled.then(|| host.wrap(Message::SummarizeRequested(project_id, id))))
+    .padding([4, 10])
+    .style(byteui::feedback::dialog::action_button_style(c.gold));
+
+    Some(
+        container(
+            iced_widget::row![container(info).width(Length::Fill).clip(true), summarize]
+                .spacing(8)
+                .align_y(iced_widget::core::Alignment::Center),
+        )
+        .width(Length::Fill)
+        .height(Length::Fixed(SUMMARY_ROW_HEIGHT))
+        .padding([0.0, 10.0])
+        .align_y(iced_widget::core::alignment::Vertical::Center)
+        .into(),
+    )
+}
+
 pub fn list_pane<'a>(
     state: &'a WorkspaceState,
     host: &'a impl PanelDisplay<Message>,
@@ -206,6 +285,9 @@ mod tests {
 
     struct Stub;
     impl PanelDisplay<Message> for Stub {
+        fn absolute_time(&self, ts_ms: u64) -> String {
+            format!("t{ts_ms}")
+        }
         fn wrap(&self, message: Message) -> Message {
             message
         }
@@ -302,5 +384,27 @@ mod tests {
         update(&mut state, GcMessage::NewGroupDialogToggle(7));
         let _ = list_pane(&state, &Stub, 0, Length::Fill, Border::default());
         let _ = crate::dialog::new_group_dialog_card(&state, &Stub, 7);
+    }
+
+    #[test]
+    fn summary_row_needs_a_selected_group() {
+        let mut state = WorkspaceState::default();
+        assert!(summary_row(&state, &Stub, 7).is_none());
+        crate::update::update(
+            &mut state,
+            Message::GroupsLoaded(
+                7,
+                Ok(vec![dozer_model::GroupInfo {
+                    id: 1,
+                    project_id: 7,
+                    topic: "t".into(),
+                    created_ms: 0,
+                    last_message_ms: None,
+                    turn_taking: false,
+                    members: vec![],
+                }]),
+            ),
+        );
+        assert!(summary_row(&state, &Stub, 7).is_some());
     }
 }

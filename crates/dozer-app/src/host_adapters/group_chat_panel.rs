@@ -66,6 +66,10 @@ impl dozer_panel_group_chat::adapter::PanelDisplay<Message> for App {
         crate::workspace::relative_time_text(last_ts_ms, now_ms, self.locale.active_locale())
     }
 
+    fn absolute_time(&self, ts_ms: u64) -> String {
+        dozer_panel_todo::format_todo_datetime(ts_ms)
+    }
+
     fn line_height(&self) -> f32 {
         crate::theme::terminal_font::line_height_factor()
     }

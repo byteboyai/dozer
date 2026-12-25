@@ -1128,9 +1128,21 @@ fn fetch_messages_passes_after_rev_and_the_poll_limit_to_the_service() {
         }
         other => panic!("unexpected: {other:?}"),
     }
+    // 消息取到后顺带取总结状态。
+    assert!(matches!(
+        rx.recv_timeout(TIMEOUT).unwrap().result_payload(),
+        Message::SummaryLoaded {
+            group_id: 5,
+            result: Ok(_),
+            ..
+        }
+    ));
     assert_eq!(
         fake.calls(),
-        vec![format!("list_group_messages(5,3,{POLL_LIMIT})")]
+        vec![
+            format!("list_group_messages(5,3,{POLL_LIMIT})"),
+            "group_summary(5)".to_string(),
+        ]
     );
 }
 

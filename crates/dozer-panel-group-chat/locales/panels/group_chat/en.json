@@ -77,5 +77,6 @@
   "error.cancel_failed": "Failed to stop: {e}",
   "error.retry_failed": "Failed to retry: {e}",
   "error.set_turn_taking_failed": "Failed to update turn-taking: {e}",
-  "error.summarize_failed": "Failed to summarize: {e}"
+  "error.summarize_failed": "Failed to summarize: {e}",
+  "detail.summarize": "Summarize"
 }

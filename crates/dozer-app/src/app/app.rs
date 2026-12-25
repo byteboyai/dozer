@@ -4435,6 +4435,9 @@ impl App {
                     &self.shell_state(),
                     content_desired,
                     list_visible,
+                    crate::webview_geometry::group_chat_header_height(
+                        ws.group_chat.selected().is_some(),
+                    ),
                 );
                 if bounds.2 > 0.0 && bounds.3 > 0.0 {
                     let Some(spec) = dozer_panel_group_chat::assets::group_chat_webview_spec(

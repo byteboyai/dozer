@@ -593,8 +593,21 @@ pub fn todo_content_pane_bounds_for(
     )
 }
 
-/// 群聊面板聊天详情侧 webview 矩形(左侧;右侧是原生群列表列),顶部无原生头
-/// (`chrome_top = 0`,成员条/消息/输入框都在 webview 里)。与用量 / 代码健康度
+/// 群聊详情原生头部的高度:标题行(算法同对话详情),选中群时再加一行信息行。
+pub(crate) fn group_chat_header_height(has_summary_row: bool) -> f32 {
+    let pad = crate::theme::region::project_pane().padding;
+    let title = pad.top + byteui::theme::geometry::tab_button_size() + 4.0 + 1.0 + pad.bottom;
+    let row = if has_summary_row {
+        dozer_panel_group_chat::view::SUMMARY_ROW_HEIGHT
+    } else {
+        0.0
+    };
+    title + row
+}
+
+/// 群聊面板聊天详情侧 webview 矩形(左侧;右侧是原生群列表列),顶部让出
+/// `chrome_top`(原生头部,见 [`group_chat_header_height`];成员条/消息/输入框
+/// 都在 webview 里)。与用量 / 代码健康度
 /// 同构("内容在前、列表在后",`content_first = true`),差别:群列表列可收起
 /// (`dims.group_chat_list_collapsed`,收起后详情独占整条配对宽)。与用量面板
 /// "无筛选栏时内容独占整宽"同一个分支(`list_visible = false`)。不可摆放
@@ -607,6 +620,7 @@ pub fn group_chat_content_pane_bounds_for(
     state: &ShellState,
     content_desired: bool,
     list_visible: bool,
+    chrome_top: f32,
 ) -> (f32, f32, f32, f32) {
     pair_content_pane_bounds_for(
         side,
@@ -616,7 +630,7 @@ pub fn group_chat_content_pane_bounds_for(
         PairPane {
             kind: PanelKind::GroupChat,
             split: state.dims.group_chat_split,
-            chrome_top: 0.0,
+            chrome_top,
             content_desired,
             list_visible,
             content_first: true,
@@ -971,6 +985,22 @@ pub fn point_in_browser_content(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn group_chat_content_bounds_shift_down_by_the_native_header() {
+        let state = ShellState {
+            right_view: PanelKind::GroupChat,
+            ..test_state()
+        };
+        let at = |top| {
+            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &state, true, true, top)
+        };
+        // 让出量不小于圆角内缩后,头部多高就下推多少。
+        let (low, high) = (at(40.0), at(70.0));
+        assert_eq!(high.1, low.1 + 30.0);
+        assert_eq!(high.3, low.3 - 30.0);
+        assert!(group_chat_header_height(true) > group_chat_header_height(false));
+    }
+
     use super::*;
     use crate::app::{PanelDims, ShellLayout};
     use crate::chrome::rail;
@@ -2130,8 +2160,15 @@ mod tests {
             right_view: PanelKind::GroupChat,
             ..test_state()
         };
-        let (_, _, w, h) =
-            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &state, false, false);
+        let (_, _, w, h) = group_chat_content_pane_bounds_for(
+            Side::Right,
+            1600.0,
+            900.0,
+            &state,
+            false,
+            false,
+            0.0,
+        );
         assert_eq!((w, h), (0.0, 0.0));
     }
 
@@ -2142,16 +2179,30 @@ mod tests {
             right_collapsed: true,
             ..test_state()
         };
-        let (_, _, w, h) =
-            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &state, true, false);
+        let (_, _, w, h) = group_chat_content_pane_bounds_for(
+            Side::Right,
+            1600.0,
+            900.0,
+            &state,
+            true,
+            false,
+            0.0,
+        );
         assert_eq!((w, h), (0.0, 0.0));
     }
 
     #[test]
     fn group_chat_content_zero_when_panel_kind_is_not_group_chat() {
         let state = test_state();
-        let (_, _, w, h) =
-            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &state, true, false);
+        let (_, _, w, h) = group_chat_content_pane_bounds_for(
+            Side::Right,
+            1600.0,
+            900.0,
+            &state,
+            true,
+            false,
+            0.0,
+        );
         assert_eq!((w, h), (0.0, 0.0));
     }
 
@@ -2169,7 +2220,7 @@ mod tests {
             ..test_state()
         };
         let (gx, _, gw, gh) =
-            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &gc, true, false);
+            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &gc, true, false, 0.0);
         let (ux, _, uw, _) =
             usage_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &us, true, false);
         assert!(gw > 100.0 && gh > 100.0, "w={gw} h={gh}");
@@ -2187,9 +2238,9 @@ mod tests {
             ..test_state()
         };
         let (_, _, full_w, _) =
-            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &gc, true, false);
+            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &gc, true, false, 0.0);
         let (_, _, split_w, _) =
-            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &gc, true, true);
+            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &gc, true, true, 0.0);
         assert!(
             full_w > 100.0 && split_w > 100.0,
             "full={full_w} split={split_w}"
@@ -2208,8 +2259,15 @@ mod tests {
             right_view: PanelKind::GroupChat,
             ..test_state()
         };
-        let (_, y, _, _) =
-            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &state, true, false);
+        let (_, y, _, _) = group_chat_content_pane_bounds_for(
+            Side::Right,
+            1600.0,
+            900.0,
+            &state,
+            true,
+            false,
+            0.0,
+        );
         let zone = theme::region::right_zone();
         let pad = zone.padding.left;
         let corner_r = zone
@@ -2228,8 +2286,15 @@ mod tests {
             maximized: Some(MaximizedPane::Right),
             ..test_state()
         };
-        let (x, y, w, h) =
-            group_chat_content_pane_bounds_for(Side::Right, 1600.0, 900.0, &state, true, false);
+        let (x, y, w, h) = group_chat_content_pane_bounds_for(
+            Side::Right,
+            1600.0,
+            900.0,
+            &state,
+            true,
+            false,
+            0.0,
+        );
         assert!(w > 100.0 && h > 100.0, "w={w} h={h}");
         let (x0, avail_w) = maximized_box_x_range(1600.0);
         assert!(x >= x0 && x + w <= x0 + avail_w, "x={x} w={w}");

@@ -77,5 +77,6 @@
   "error.cancel_failed": "停止失败: {e}",
   "error.retry_failed": "重试失败: {e}",
   "error.set_turn_taking_failed": "保存轮流发言开关失败: {e}",
-  "error.summarize_failed": "总结失败：{e}"
+  "error.summarize_failed": "总结失败：{e}",
+  "detail.summarize": "总结"
 }
