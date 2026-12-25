@@ -166,11 +166,13 @@ test('no summary renders no summary area', () => {
   assert.doesNotMatch(render(<App payload={conversationFixture} />), /gc-summary/);
 });
 
-test('summary sits above the message list with the group topic', () => {
+test('summary scrolls with the messages, before the first one', () => {
   const out = render(<App payload={summaryOf({})} />);
   assert.match(out, /gc-summary-title/);
   assert.match(out, /<strong>plan B<\/strong>/);
-  assert.ok(out.indexOf('gc-summary') < out.indexOf('gc-messages'));
+  const at = (needle: string) => out.indexOf(needle);
+  assert.ok(at('class="gc-messages"') < at('class="gc-summary"'));
+  assert.ok(at('class="gc-summary"') < at('class="gc-msg '));
 });
 
 test('summary text is escaped', () => {

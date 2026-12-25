@@ -152,7 +152,9 @@ details.trace-toggle > summary .trace-stats { margin-left: 6px; opacity: .75; }
 
 .summary { margin-bottom: 24px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .summary-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--cream); overflow-wrap: anywhere; }
-.summary-body { overflow-wrap: anywhere; }
+/* 正文与群聊总结同一个灰蓝色。 */
+.summary-body { overflow-wrap: anywhere; color: #9AB4C4; }
+.summary-body .md-table td { color: inherit; }
 .summary-body.collapsed { max-height: 33vh; overflow: hidden; }
 .summary-empty { color: var(--dim); }
 .summary-error { color: var(--red); overflow-wrap: anywhere; }

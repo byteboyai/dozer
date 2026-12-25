@@ -10,6 +10,7 @@ mod preview;
 mod project;
 mod runtime;
 mod summary;
+mod summary_text;
 mod todo;
 mod usage;
 
@@ -23,5 +24,6 @@ pub use preview::*;
 pub use project::*;
 pub use runtime::*;
 pub use summary::*;
+pub use summary_text::break_numbered_items;
 pub use todo::*;
 pub use usage::*;

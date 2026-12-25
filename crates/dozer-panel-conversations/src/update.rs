@@ -238,7 +238,10 @@ fn write_review_snapshot(ws_state: &WorkspaceState, ctx: &UpdateCtx<'_>) {
         agent_label: rv.agent.label(),
         agent_color: rv.agent_color.clone(),
         summary_title: rv.summary_title.clone(),
-        summary_text: rv.summary_text.clone(),
+        summary_text: rv
+            .summary_text
+            .as_deref()
+            .map(dozer_model::break_numbered_items),
         summary_error: ws_state
             .summary_error(cid)
             .map(|error| crate::i18n::render(error, ctx.locale)),

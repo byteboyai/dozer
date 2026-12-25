@@ -35,10 +35,13 @@ export function App({ payload }: { payload: ViewPayload }) {
         </div>
       ) : (
         <>
-          {payload.summary && (
-            <GroupSummary key={group.id} topic={group.topic} summary={payload.summary} />
-          )}
           <MessageList
+            generating={!!payload.summary?.generating}
+            summary={
+              payload.summary && (
+                <GroupSummary key={group.id} topic={group.topic} summary={payload.summary} />
+              )
+            }
             messages={payload.messages}
             groupId={group.id}
             hasMembers={group.members.length > 0}

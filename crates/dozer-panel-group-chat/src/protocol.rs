@@ -252,7 +252,9 @@ pub fn current_view_payload_with_composer_height(
 
     let generating = state.summary_generating();
     let stored = state.summary();
-    let text = stored.and_then(|s| s.summary.clone());
+    let text = stored
+        .and_then(|s| s.summary.as_deref())
+        .map(dozer_model::break_numbered_items);
     let error = stored.and_then(|s| s.error.clone());
     let summary = (text.is_some() || error.is_some() || generating).then(|| SummaryVm {
         text,
