@@ -29,4 +29,7 @@ pub mod log {
     pub fn warn(message: &str, detail: &str) {
         tracing::warn!(target:"dozer::panel::group_chat","{message}: {detail}");
     }
+    pub fn debug(message: &str, detail: &str) {
+        tracing::debug!(target:"dozer::panel::group_chat","{message}: {detail}");
+    }
 }

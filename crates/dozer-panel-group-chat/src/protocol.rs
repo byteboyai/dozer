@@ -114,6 +114,15 @@ pub struct MessageVm {
     pub duration_ms: Option<u64>,
 }
 
+/// 总结区要画的内容。
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SummaryVm {
+    pub text: Option<String>,
+    pub uncovered: u32,
+    pub generating: bool,
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct GroupChatViewPayload {
     pub project_id: i64,
@@ -123,6 +132,8 @@ pub struct GroupChatViewPayload {
     pub selected_group_id: Option<i64>,
     /// 当前选中群的消息,按 `seq` 升序。
     pub messages: Vec<MessageVm>,
+    /// 没有总结、没在生成、也没有错误时为 `None`(总结区整块不显示)。
+    pub summary: Option<SummaryVm>,
     /// 一次性发送提示("无人被点名…"/"未找到成员 @x"),下次发送/切群时清除。
     pub hint: Option<String>,
     /// 本群有 `Queued`/`Running` 的发言(输入框旁显示"停止本轮")。
@@ -239,7 +250,19 @@ pub fn current_view_payload_with_composer_height(
         })
         .collect();
 
+    let generating = state.summary_generating();
+    let stored = state.summary();
+    let text = stored.and_then(|s| s.summary.clone());
+    let error = stored.and_then(|s| s.error.clone());
+    let summary = (text.is_some() || error.is_some() || generating).then(|| SummaryVm {
+        text,
+        uncovered: stored.map_or(0, |s| s.uncovered),
+        generating,
+        error,
+    });
+
     GroupChatViewPayload {
+        summary,
         project_id,
         loaded: state.loaded(),
         groups,
@@ -767,6 +790,34 @@ mod tests {
             p,
             "同一状态两次计算相等(声明式去重依赖它)"
         );
+    }
+
+    #[test]
+    fn payload_carries_summary_only_when_there_is_something_to_show() {
+        let mut state = state_with_messages(vec![]);
+        let group_id = state.selected().unwrap();
+        let load = |state: &mut WorkspaceState, value| {
+            crate::update::update(
+                state,
+                crate::update::Message::SummaryLoaded {
+                    project_id: 7,
+                    group_id,
+                    result: Ok(value),
+                },
+            );
+        };
+        load(&mut state, dozer_model::GroupSummaryState::default());
+        assert_eq!(current_view_payload(&state, 7, "en").summary, None);
+        load(
+            &mut state,
+            dozer_model::GroupSummaryState {
+                summary: Some("结论".into()),
+                uncovered: 2,
+                ..Default::default()
+            },
+        );
+        let vm = current_view_payload(&state, 7, "en").summary.unwrap();
+        assert_eq!((vm.text.as_deref(), vm.uncovered), (Some("结论"), 2));
     }
 
     #[test]

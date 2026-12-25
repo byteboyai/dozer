@@ -103,7 +103,7 @@ pub fn take_content_script(
 }
 
 pub fn poll_wanted(state: &WorkspaceState, panel_visible: bool) -> bool {
-    panel_visible && (state.load_pending() || state.has_active_turn())
+    panel_visible && (state.load_pending() || state.has_active_turn() || state.summary_generating())
 }
 
 fn dispatch_script(json: &str) -> String {

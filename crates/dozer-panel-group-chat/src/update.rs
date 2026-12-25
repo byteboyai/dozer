@@ -7,7 +7,9 @@
 
 use crate::consts::{POLL_BACKOFF, POLL_INTERVAL, POLL_LIMIT};
 use crate::protocol::Command;
-use dozer_model::{AgentKind, GroupInfo, GroupMessageInfo, GroupMessageStatus, LocalizedText};
+use dozer_model::{
+    AgentKind, GroupInfo, GroupMessageInfo, GroupMessageStatus, GroupSummaryState, LocalizedText,
+};
 use dozer_panel_host::{Notice, NoticeLevel, NoticeOutbox, PanelIo};
 use dozer_services::ServiceError;
 use std::collections::{BTreeMap, HashMap};
@@ -32,6 +34,10 @@ pub struct WorkspaceState {
     last_poll: Option<Instant>,
     backoff_until: Option<Instant>,
     hint: Option<LocalizedText>,
+    /// 当前选中群的总结状态;切群清空。
+    summary: Option<GroupSummaryState>,
+    /// 点了"总结"、生成请求还没回来。期间轮询带回的状态可能早于本次请求,忽略。
+    summarize_in_flight: bool,
     /// 原生群列表侧"新建群聊"弹窗主题框草稿(多行 text_editor,约 3 行定高)。
     new_group_topic: iced_widget::text_editor::Content,
     /// 群聊内容页(webview)消息输入框草稿,按 group_id 存。webview 是单固定
@@ -89,6 +95,22 @@ pub enum Message {
     /// 原生列表交互的悬停/无操作占位。
     Noop(i64),
     /// 一次性失败(新建群失败、发送失败…),进 Toast。后台任务(拿不到 locale)
+    /// 轮询顺带取回的总结状态。
+    SummaryLoaded {
+        project_id: i64,
+        group_id: i64,
+        result: Result<GroupSummaryState, String>,
+    },
+    /// 头部"总结"按钮(项目 id, 群 id)。
+    SummarizeRequested(i64, i64),
+    /// 生成请求被接受。
+    SummarizeStarted {
+        project_id: i64,
+        group_id: i64,
+        state: GroupSummaryState,
+    },
+    /// 生成请求被拒或没发出去(项目 id, 群 id, 原因)。
+    SummarizeFailed(i64, i64, String),
     /// 构造 keyed 文案,渲染端解析。
     Failed(i64, LocalizedText),
     /// 弹窗提交的创建群失败:带回提交时的主题,让弹窗带着草稿重新打开(同时进 Toast)。
@@ -122,8 +144,12 @@ impl Message {
             | Message::NewGroupAgentToggled(p, _)
             | Message::Noop(p)
             | Message::Failed(p, _)
+            | Message::SummarizeRequested(p, _)
+            | Message::SummarizeFailed(p, _, _)
             | Message::CreateFailed(p, _, _) => *p,
             Message::SelectRequested(p, _)
+            | Message::SummaryLoaded { project_id: p, .. }
+            | Message::SummarizeStarted { project_id: p, .. }
             | Message::Polled { project_id: p, .. }
             | Message::Posted { project_id: p, .. } => *p,
         }
@@ -137,6 +163,8 @@ pub enum Effect {
     FetchMessages { group_id: i64 },
     /// 新建群(主题由弹窗输入提供)。
     CreateGroup { topic: String },
+    /// 请求 dozerd 生成当前群的总结。
+    GenerateSummary { group_id: i64 },
     /// 群创建成功后批量加入已勾选的 agent(handle 默认取品牌名,角色留空)。
     AddMembers {
         group_id: i64,
@@ -224,6 +252,28 @@ impl WorkspaceState {
         serde_json::to_string(&map).unwrap_or_else(|_| "{}".into())
     }
 
+    pub fn summary(&self) -> Option<&GroupSummaryState> {
+        self.summary.as_ref()
+    }
+
+    pub fn summary_generating(&self) -> bool {
+        self.summarize_in_flight || self.summary.as_ref().is_some_and(|s| s.generating)
+    }
+
+    /// 有没有可总结的消息:用户发言或已完成的成员发言,正文非空(与 dozerd 同一口径)。
+    pub fn has_summarizable(&self) -> bool {
+        self.messages.iter().any(|m| {
+            let counts = match m.author {
+                dozer_model::GroupAuthor::Human => true,
+                dozer_model::GroupAuthor::Member { .. } => {
+                    matches!(m.status, Some(GroupMessageStatus::Done))
+                }
+                dozer_model::GroupAuthor::System => false,
+            };
+            counts && !m.text.trim().is_empty()
+        })
+    }
+
     pub fn has_active_turn(&self) -> bool {
         self.messages.iter().any(|m| is_active(&m.status))
     }
@@ -263,6 +313,8 @@ impl WorkspaceState {
         self.messages.clear();
         self.latest_rev = 0;
         self.hint = None;
+        self.summary = None;
+        self.summarize_in_flight = false;
         self.poll_in_flight = false;
     }
 
@@ -472,6 +524,54 @@ pub fn update(state: &mut WorkspaceState, msg: Message) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Message::SummaryLoaded {
+            group_id, result, ..
+        } => {
+            if state.selected != Some(group_id) || state.summarize_in_flight {
+                return Vec::new();
+            }
+            match result {
+                Ok(summary) => state.summary = Some(summary),
+                // 旧 dozerd 不认识这个请求时每次轮询都会失败,不打扰用户。
+                Err(e) => crate::log::debug("取群聊总结失败", &e),
+            }
+            Vec::new()
+        }
+        Message::SummarizeRequested(_, group_id) => {
+            if state.selected != Some(group_id)
+                || state.summary_generating()
+                || !state.has_summarizable()
+            {
+                return Vec::new();
+            }
+            state.summarize_in_flight = true;
+            vec![Effect::GenerateSummary { group_id }]
+        }
+        Message::SummarizeStarted {
+            group_id,
+            state: summary,
+            ..
+        } => {
+            if state.selected == Some(group_id) {
+                state.summarize_in_flight = false;
+                state.summary = Some(summary);
+            }
+            Vec::new()
+        }
+        Message::SummarizeFailed(_, group_id, e) => {
+            if state.selected == Some(group_id) {
+                state.summarize_in_flight = false;
+            }
+            state.outbox.push(
+                NoticeLevel::Error,
+                crate::i18n::keyed_args(
+                    "error.summarize_failed",
+                    "Failed to summarize: {e}",
+                    &[("e", &e)],
+                ),
+            );
+            Vec::new()
+        }
         Message::SelectRequested(_, group_id) => state.select(group_id),
         Message::NewGroupTopicAction(_, action) => {
             state.new_group_topic.perform(action.clone());
@@ -598,11 +698,25 @@ pub fn spawn_fetch_messages(
             .list_group_messages(group_id, after_rev, POLL_LIMIT)
             .await
             .map_err(|e| e.message);
+        let messages_ok = result.is_ok();
         io.emit(Message::Polled {
             project_id,
             group_id,
             result,
         });
+        // 消息之后再取总结:保证总结不旧于刚拿到的消息(未总结条数才对得上)。
+        if messages_ok {
+            let result = services
+                .group_chat
+                .group_summary(group_id)
+                .await
+                .map_err(|e| e.message);
+            io.emit(Message::SummaryLoaded {
+                project_id,
+                group_id,
+                result,
+            });
+        }
     });
 }
 
@@ -728,6 +842,20 @@ pub fn run_effect(
         Effect::FetchMessages { group_id } => {
             spawn_fetch_messages(requests, project_id, group_id, 0, io)
         }
+        Effect::GenerateSummary { group_id } => {
+            // 不走请求令牌:切群后旧群的应答按 group_id 丢弃。
+            let io = io.with_request(requests.scope(Some(project_id)), Message::AsyncResult);
+            io.spawn(move |services, io| async move {
+                match services.group_chat.generate_group_summary(group_id).await {
+                    Ok(state) => io.emit(Message::SummarizeStarted {
+                        project_id,
+                        group_id,
+                        state,
+                    }),
+                    Err(e) => io.emit(Message::SummarizeFailed(project_id, group_id, e.message)),
+                }
+            });
+        }
         Effect::CreateGroup { topic } => spawn_create_from_dialog(requests, project_id, topic, io),
         Effect::AddMembers { group_id, members } => {
             // handle 默认取品牌名(均属合法 handle 字符),角色留空。每个 agent
@@ -774,7 +902,8 @@ pub fn poll_if_due(
         spawn_load_groups(&state.requests, project_id, io);
         return;
     }
-    let (Some(group_id), true) = (state.selected(), state.has_active_turn()) else {
+    let waiting = state.has_active_turn() || state.summary_generating();
+    let (Some(group_id), true) = (state.selected(), waiting) else {
         return;
     };
     if state.poll_due(now) {
@@ -792,7 +921,7 @@ pub fn on_activate(state: &mut WorkspaceState) {
 #[cfg(test)]
 mod review_focus_tests {
     use super::*;
-    use dozer_model::{GroupInfo, GroupMessageInfo, GroupMessageStatus};
+    use dozer_model::{GroupInfo, GroupMessageInfo, GroupMessageStatus, GroupSummaryState};
 
     fn group(id: i64) -> GroupInfo {
         GroupInfo {
@@ -838,6 +967,124 @@ mod review_focus_tests {
             },
         );
         assert_eq!(state.groups()[0].last_message_ms, Some(500));
+    }
+
+    fn summary_state(text: &str) -> GroupSummaryState {
+        GroupSummaryState {
+            summary: Some(text.into()),
+            ..Default::default()
+        }
+    }
+
+    fn loaded(
+        state: &mut WorkspaceState,
+        group_id: i64,
+        result: Result<GroupSummaryState, String>,
+    ) {
+        update(
+            state,
+            Message::SummaryLoaded {
+                project_id: 7,
+                group_id,
+                result,
+            },
+        );
+    }
+
+    fn state_with_one_message() -> WorkspaceState {
+        let mut state = WorkspaceState::default();
+        update(
+            &mut state,
+            Message::GroupsLoaded(7, Ok(vec![group(1), group(2)])),
+        );
+        update(
+            &mut state,
+            Message::Polled {
+                project_id: 7,
+                group_id: 1,
+                result: Ok((vec![msg(1, 1, 1, None)], 1)),
+            },
+        );
+        state
+    }
+
+    #[test]
+    fn stale_summary_after_switching_group_is_dropped() {
+        let mut state = state_with_one_message();
+        state.select(2);
+        loaded(&mut state, 1, Ok(summary_state("旧群")));
+        assert!(state.summary().is_none());
+    }
+
+    #[test]
+    fn summary_fetch_failure_is_silent_and_keeps_old_value() {
+        let mut state = state_with_one_message();
+        loaded(&mut state, 1, Ok(summary_state("有")));
+        state.take_outbox();
+        loaded(&mut state, 1, Err("unknown request".into()));
+        assert_eq!(state.summary().unwrap().summary.as_deref(), Some("有"));
+        assert!(state.take_outbox().is_empty());
+    }
+
+    #[test]
+    fn summarize_request_marks_generating_until_the_reply_and_failure_resets_it() {
+        let mut state = state_with_one_message();
+        let fx = update(&mut state, Message::SummarizeRequested(7, 1));
+        assert_eq!(fx, vec![Effect::GenerateSummary { group_id: 1 }]);
+        assert!(state.summary_generating());
+        // 点按钮之前发出的轮询结果晚到,不能把"生成中"冲掉。
+        loaded(&mut state, 1, Ok(GroupSummaryState::default()));
+        assert!(state.summary_generating());
+        assert!(update(&mut state, Message::SummarizeRequested(7, 1)).is_empty());
+        update(&mut state, Message::SummarizeFailed(7, 1, "boom".into()));
+        assert!(!state.summary_generating());
+        assert_eq!(state.take_outbox().len(), 1);
+    }
+
+    #[test]
+    fn a_started_summary_keeps_polling_wanted_without_active_turns() {
+        let mut state = state_with_one_message();
+        update(&mut state, Message::SummarizeRequested(7, 1));
+        update(
+            &mut state,
+            Message::SummarizeStarted {
+                project_id: 7,
+                group_id: 1,
+                state: GroupSummaryState {
+                    generating: true,
+                    ..Default::default()
+                },
+            },
+        );
+        assert!(!state.has_active_turn());
+        assert!(crate::host::poll_wanted(&state, true));
+        loaded(&mut state, 1, Ok(summary_state("好了")));
+        assert!(!crate::host::poll_wanted(&state, true));
+    }
+
+    #[test]
+    fn has_summarizable_ignores_failed_and_empty_messages() {
+        let mut state = WorkspaceState::default();
+        update(&mut state, Message::GroupsLoaded(7, Ok(vec![group(1)])));
+        let mut failed = msg(
+            1,
+            1,
+            1,
+            Some(GroupMessageStatus::Failed { reason: "x".into() }),
+        );
+        failed.author = dozer_model::GroupAuthor::Member { member_id: 3 };
+        let mut system = msg(2, 2, 2, None);
+        system.author = dozer_model::GroupAuthor::System;
+        update(
+            &mut state,
+            Message::Polled {
+                project_id: 7,
+                group_id: 1,
+                result: Ok((vec![failed, system], 2)),
+            },
+        );
+        assert!(!state.has_summarizable());
+        assert!(update(&mut state, Message::SummarizeRequested(7, 1)).is_empty());
     }
 
     #[test]
