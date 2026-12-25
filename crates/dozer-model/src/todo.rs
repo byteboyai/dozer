@@ -23,6 +23,17 @@ pub enum TodoStoredStatus {
     Blocked,
 }
 
+/// 任务的一段工作时段。只记"什么时候、哪个会话在做",提交归属打开详情时现算。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkInterval {
+    pub session_id: Option<String>,
+    pub agent: Option<String>,
+    pub conversation_id: Option<String>,
+    pub started_ms: u64,
+    /// `None` = 进行中。
+    pub ended_ms: Option<u64>,
+}
+
 /// `todos.work_state`:进行到哪了。只对未完成、未搁置的任务有意义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -17,8 +17,10 @@ mod category_drag;
 pub mod detail_web;
 #[cfg(feature = "ui")]
 mod filter;
+
 #[cfg(feature = "ui")]
 pub mod i18n;
+pub mod links;
 #[cfg(feature = "ui")]
 mod protocol;
 #[cfg(feature = "ui")]
