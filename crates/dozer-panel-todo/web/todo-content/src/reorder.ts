@@ -55,3 +55,40 @@ export function reconcilePendingOrder(
   if (!pending.every((id) => serverIds.includes(id))) return null;
   return pending.every((id, i) => id === serverIds[i]) ? null : pending;
 }
+
+/** 受阻任务固定显示在最前,拖动只能在自己这一组(受阻 / 其余)里移动:把 `slot` 夹到组内。 */
+export function slotWithinGroup(
+  visible: number[],
+  blocked: ReadonlySet<number>,
+  draggedId: number,
+  slot: number,
+): number {
+  const rest = visible.filter((id) => id !== draggedId);
+  const nBlocked = rest.filter((id) => blocked.has(id)).length;
+  return blocked.has(draggedId)
+    ? Math.max(0, Math.min(slot, nBlocked))
+    : Math.max(nBlocked, Math.min(slot, rest.length));
+}
+
+export interface Move {
+  /** 存储(推送)顺序 */
+  stored: number[];
+  /** 屏幕上的顺序(受阻在前) */
+  visible: number[];
+  blocked: ReadonlySet<number>;
+  dragged: number;
+  slot: number;
+}
+
+/** 按屏幕上的放置位置算出存储顺序里的 `after_id`。屏幕上的前一张卡片与被拖卡片同组时
+ *  就是它;放到组首时,改为插在本组下一张卡片在存储顺序里的前一位之后。 */
+export function afterIdForMove({ stored, visible, blocked, dragged, slot }: Move): number | null {
+  const rest = visible.filter((id) => id !== dragged);
+  const s = slotWithinGroup(visible, blocked, dragged, slot);
+  const prev = s > 0 ? rest[s - 1] : undefined;
+  if (prev !== undefined && blocked.has(prev) === blocked.has(dragged)) return prev;
+  const next = rest[s];
+  const storedRest = stored.filter((id) => id !== dragged);
+  const i = next === undefined ? -1 : storedRest.indexOf(next);
+  return i > 0 ? storedRest[i - 1] : null;
+}

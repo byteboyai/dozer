@@ -5,7 +5,7 @@ import { UiStore } from '../uiStore.ts';
 import { EMPTY_DATE_RANGE, visibleItems } from '../filter.ts';
 import { splitSegments, limitDone, DONE_PAGE } from '../segments.ts';
 import { boardColumns } from '../board.ts';
-import { afterIdForSlot, isNoopMove, moveToSlot, reconcilePendingOrder, slotFromY } from '../reorder.ts';
+import { afterIdForMove, slotWithinGroup, isNoopMove, moveToSlot, reconcilePendingOrder, slotFromY } from '../reorder.ts';
 import { decideAdd, decideEdit } from '../limits.ts';
 import { NewTaskTracker } from '../newTasks.ts';
 import { Toolbar } from './Toolbar.tsx';
@@ -239,9 +239,12 @@ export function App({ payload }: { payload: ViewPayload }) {
   // 拖动期间的预览顺序(只在进行中段)
   const activeIds = segs.active.map((i) => i.id);
   const settledPending = reconcilePendingOrder(pendingOrder, activeIds);
+  // 受阻任务置顶只是显示顺序:落库要按存储顺序换算,拖动也不能跨组。
+  const blockedIds = new Set(segs.active.filter((i) => i.state === 'blocked').map((i) => i.id));
+  const storedIds = shown.filter((i) => i.segment !== 'done').map((i) => i.id);
   const previewIds =
     drag && drag.active
-      ? moveToSlot(activeIds, drag.id, drag.slot)
+      ? moveToSlot(activeIds, drag.id, slotWithinGroup(activeIds, blockedIds, drag.id, drag.slot))
       : settledPending ?? activeIds;
   const activeById = new Map(segs.active.map((i) => [i.id, i]));
   const activeOrdered = previewIds.map((id) => activeById.get(id)!).filter(Boolean);
@@ -329,9 +332,13 @@ export function App({ payload }: { payload: ViewPayload }) {
     };
     const finish = (commit: boolean) => {
       const d = dragRef.current;
-      if (d && d.active && commit && !isNoopMove(activeIds, d.id, d.slot)) {
-        setPendingOrder(moveToSlot(activeIds, d.id, d.slot));
-        send({ kind: 'reorder', id: d.id, after_id: afterIdForSlot(activeIds, d.id, d.slot) });
+      const slot = d ? slotWithinGroup(activeIds, blockedIds, d.id, d.slot) : 0;
+      if (d && d.active && commit && !isNoopMove(activeIds, d.id, slot)) {
+        setPendingOrder(moveToSlot(activeIds, d.id, slot));
+        const after_id = afterIdForMove({
+          stored: storedIds, visible: activeIds, blocked: blockedIds, dragged: d.id, slot,
+        });
+        send({ kind: 'reorder', id: d.id, after_id });
       }
       setDrag(null);
     };
