@@ -487,10 +487,10 @@ impl TodoDetailOverlay {
             button: winit::event::MouseButton::Left,
             ..
         } = event
-            && self.calendar_is_open()
         {
+            // 每次按下都重新赋值,避免上一次留下的标记吞掉之后的日期按钮点击。
+            self.calendar_closed_by_press = self.calendar_is_open();
             self.close_calendar(false);
-            self.calendar_closed_by_press = true;
         }
         let Some(ws) = app.active_workspace() else {
             return Vec::new();

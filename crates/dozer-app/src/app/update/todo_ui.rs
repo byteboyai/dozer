@@ -25,25 +25,20 @@ impl App {
                 self.todo_detail_category_menu();
             }
             todo::Message::DetailSetStatus(state) => {
-                // 详情弹窗改状态后跳到组内下一条(与「下一条」同序、不循环);
-                // 选的状态没变、有未保存草稿或已是最后一条时不跳。
+                // 详情弹窗改状态后跳到组内下一条(与「下一条」同序、不循环)。
                 let advance = self.active_workspace().is_some_and(|ws| {
-                    ws.todo
+                    let alive = ws
+                        .todo
                         .detail_open_idx()
                         .and_then(|idx| ws.todo.items().get(idx))
-                        .is_some_and(|item| {
-                            let alive = item.dispatch_session_id.as_deref().is_some_and(|sid| {
-                                ws.tabs
-                                    .iter()
-                                    .chain(ws.ssh_tabs.iter())
-                                    .any(|t| t.alive && t.info.id == sid)
-                            });
-                            let current =
-                                todo::status_choice_state(todo::todo_display_state(item, alive));
-                            state != current
-                                && !ws.todo.detail_has_draft()
-                                && ws.todo.detail_group_neighbor(item.id, 1).is_some()
-                        })
+                        .and_then(|item| item.dispatch_session_id.as_deref())
+                        .is_some_and(|sid| {
+                            ws.tabs
+                                .iter()
+                                .chain(ws.ssh_tabs.iter())
+                                .any(|t| t.alive && t.info.id == sid)
+                        });
+                    ws.todo.detail_advances_after_status(state, alive)
                 });
                 self.todo_message(todo::Message::DetailSetStatus(state));
                 if advance {

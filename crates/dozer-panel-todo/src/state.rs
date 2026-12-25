@@ -648,6 +648,19 @@ impl WorkspaceState {
             })
     }
 
+    /// 在详情弹窗里把状态改成 `target` 后要不要跳到组内下一条:任何状态改变都跳
+    /// (含受阻改进行中);状态没变、有未保存草稿或已是最后一条时不跳。
+    /// `alive` 是派发给它的会话是否还活着。
+    pub fn detail_advances_after_status(&self, target: TodoState, alive: bool) -> bool {
+        self.detail_open
+            .and_then(|idx| self.items.get(idx))
+            .is_some_and(|item| {
+                target != todo_display_state(item, alive)
+                    && !self.detail_has_draft()
+                    && self.detail_group_neighbor(item.id, 1).is_some()
+            })
+    }
+
     /// 打开详情弹窗时锁定当前可见组(`detail_group`)。由宿主在调用 `open_detail`
     /// 之后紧接着写入;组顺序 = 推送载荷里前端可见的任务顺序,与 `items` 当前
     /// 下标不一定一致(前端还有搜索/状态筛选),所以这里存 id 而不是下标。
@@ -1032,6 +1045,30 @@ mod detail_popup_tests {
             "plan_date": null,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn detail_status_change_advances_including_blocked_to_in_progress() {
+        let mut blocked = item(1);
+        blocked.work_state = Some(dozer_model::TodoWorkState::Blocked);
+        let mut ws = WorkspaceState {
+            items: vec![blocked, item(2)],
+            ..Default::default()
+        };
+        ws.set_detail_group(vec![1, 2]);
+        ws.open_detail(0, Vec::new());
+        assert!(ws.detail_advances_after_status(TodoState::InProgress, false));
+        assert!(!ws.detail_advances_after_status(TodoState::Blocked, false));
+        ws.detail_edit_dirty = true;
+        assert!(
+            !ws.detail_advances_after_status(TodoState::Done, false),
+            "有草稿不跳"
+        );
+        ws.open_detail(1, Vec::new());
+        assert!(
+            !ws.detail_advances_after_status(TodoState::Done, false),
+            "最后一条不跳"
+        );
     }
 
     #[test]
