@@ -54,12 +54,21 @@ export interface Message {
   duration_ms: number | null;
 }
 
+export interface Summary {
+  text: string | null;
+  uncovered: number;
+  generating: boolean;
+  error: string | null;
+}
+
 export interface ViewPayload {
   project_id: number;
   loaded: boolean;
   groups: Group[];
   selected_group_id: number | null;
   messages: Message[];
+  /** 没有总结、没在生成、也没有错误时为 null */
+  summary: Summary | null;
   hint: string | null;
   running: boolean;
   /** 输入框高度(px),与 Todo 新增任务框共用同一个值 */

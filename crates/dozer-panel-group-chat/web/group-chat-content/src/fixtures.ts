@@ -1,7 +1,7 @@
 import type { Group, Message, ViewPayload } from './types.ts';
 
 export const unloadedFixture: ViewPayload = {
-  project_id: 1, loaded: false, groups: [], selected_group_id: null, messages: [], hint: null, running: false,
+  project_id: 1, loaded: false, groups: [], selected_group_id: null, messages: [], summary: null, hint: null, running: false,
   composer_height_px: 72,
 };
 export const noGroupsFixture: ViewPayload = { ...unloadedFixture, loaded: true };
@@ -31,7 +31,7 @@ const agent = (
 });
 
 export const conversationFixture: ViewPayload = {
-  project_id: 1, loaded: true, groups: [group], selected_group_id: 1, hint: null, running: false,
+  project_id: 1, loaded: true, groups: [group], selected_group_id: 1, summary: null, hint: null, running: false,
   composer_height_px: 72,
   messages: [
     human(1, 1, '@architect @reviewer Should login require a captcha?'),
@@ -66,7 +66,7 @@ export const maliciousFixture: ViewPayload = {
   ],
 };
 
-export const hintFixture: ViewPayload = { ...conversationFixture, hint: 'Members not found: @nobody' };
+export const hintFixture: ViewPayload = { ...conversationFixture, summary: null, hint: 'Members not found: @nobody' };
 
 export const noMembersFixture: ViewPayload = {
   ...conversationFixture, messages: [],

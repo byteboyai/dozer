@@ -156,3 +156,31 @@ test('a collapsed composer renders as a single bar and remembers it', () => {
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: undefined });
   }
 });
+
+const summaryOf = (over: Partial<NonNullable<typeof conversationFixture.summary>>) => ({
+  ...conversationFixture,
+  summary: { text: 'Agreed on **plan B**', uncovered: 0, generating: false, error: null, ...over },
+});
+
+test('no summary renders no summary area', () => {
+  assert.doesNotMatch(render(<App payload={conversationFixture} />), /gc-summary/);
+});
+
+test('summary sits above the message list with the group topic', () => {
+  const out = render(<App payload={summaryOf({})} />);
+  assert.match(out, /gc-summary-title/);
+  assert.match(out, /<strong>plan B<\/strong>/);
+  assert.ok(out.indexOf('gc-summary') < out.indexOf('gc-messages'));
+});
+
+test('summary text is escaped', () => {
+  const out = render(<App payload={summaryOf({ text: '<img src=x onerror=alert(1)>' })} />);
+  assert.doesNotMatch(out, /<img src=x/);
+});
+
+test('summary shows uncovered count and failure', () => {
+  const out = render(<App payload={summaryOf({ uncovered: 3, error: 'timed out' })} />);
+  assert.match(out, /3 new messages not summarized/);
+  assert.match(out, /timed out/);
+});
+

@@ -2,6 +2,7 @@ import { useRef, useState } from 'preact/hooks';
 import type { ViewPayload } from '../types.ts';
 import { t } from '../i18n.ts';
 import { MessageList } from './MessageList.tsx';
+import { GroupSummary } from './GroupSummary.tsx';
 import { Composer } from './Composer.tsx';
 import { Dialogs, type DialogState } from './Dialogs.tsx';
 
@@ -34,6 +35,9 @@ export function App({ payload }: { payload: ViewPayload }) {
         </div>
       ) : (
         <>
+          {payload.summary && (
+            <GroupSummary key={group.id} topic={group.topic} summary={payload.summary} />
+          )}
           <MessageList
             messages={payload.messages}
             groupId={group.id}

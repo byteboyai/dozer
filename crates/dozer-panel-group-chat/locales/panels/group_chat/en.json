@@ -78,5 +78,8 @@
   "error.retry_failed": "Failed to retry: {e}",
   "error.set_turn_taking_failed": "Failed to update turn-taking: {e}",
   "error.summarize_failed": "Failed to summarize: {e}",
-  "detail.summarize": "Summarize"
+  "detail.summarize": "Summarize",
+  "summary.uncovered": "{count} new messages not summarized",
+  "summary.expand": "Expand",
+  "summary.collapse": "Collapse"
 }
