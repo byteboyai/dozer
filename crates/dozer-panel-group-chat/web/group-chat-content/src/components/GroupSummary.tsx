@@ -10,14 +10,16 @@ export function GroupSummary({ topic, summary }: { topic: string; summary: Summa
   const body = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
+    // 只在收起时量:展开后不再裁切,量出来会把"收起"按钮弄丢。
+    if (expanded) return;
     const measure = () => {
       const el = body.current;
-      setOverflows(!!el && el.scrollHeight > window.innerHeight / 3 + 1);
+      setOverflows(!!el && el.scrollHeight > el.clientHeight + 1);
     };
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
-  }, [summary.text]);
+  }, [summary.text, expanded]);
 
   return (
     <section class={expanded ? 'gc-summary is-expanded' : 'gc-summary'}>

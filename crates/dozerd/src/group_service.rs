@@ -41,7 +41,8 @@ pub type SummaryFactory =
 
 /// 总结的进行态,只在内存里:重启后回到"没在生成"。
 enum SummaryRun {
-    Generating,
+    /// 发送端用来在删群、关停时叫停总结器子进程。
+    Generating(watch::Sender<bool>),
     Failed(String),
 }
 
@@ -155,6 +156,11 @@ impl GroupService {
             self.cancel(id, GroupCancelScope::Round);
         }
         self.workers.lock_recover("workers lock").clear();
+        for run in self.summaries.lock_recover("summaries").values() {
+            if let SummaryRun::Generating(cancel) = run {
+                let _ = cancel.send(true);
+            }
+        }
     }
     pub fn post(self: &Arc<Self>, group_id: i64, text: &str) -> Result<PostOutcome> {
         let stopping = self.stopping.lock_recover("group admission");
@@ -204,7 +210,7 @@ impl GroupService {
         // 先读进行态再读库:反过来的话,刚好在两次读之间生成完会漏掉新总结,
         // 又报"没在生成",GUI 就此停止轮询。
         let (generating, error) = match self.summaries.lock_recover("summaries").get(&group_id) {
-            Some(SummaryRun::Generating) => (true, None),
+            Some(SummaryRun::Generating(_)) => (true, None),
             Some(SummaryRun::Failed(error)) => (false, Some(error.clone())),
             None => (false, None),
         };
@@ -231,19 +237,22 @@ impl GroupService {
         if input.lines.is_empty() {
             bail!("没有可总结的消息");
         }
+        let (cancel, cancelled) = watch::channel(false);
         {
             let mut runs = self.summaries.lock_recover("summaries");
-            if matches!(runs.get(&group_id), Some(SummaryRun::Generating)) {
+            if matches!(runs.get(&group_id), Some(SummaryRun::Generating(_))) {
                 drop(runs);
                 return self.summary_state(group_id);
             }
-            runs.insert(group_id, SummaryRun::Generating);
+            runs.insert(group_id, SummaryRun::Generating(cancel));
         }
         let svc = Arc::clone(self);
         let runtime = tokio::runtime::Handle::current();
         // 管线的 future 不要求 Send,同总结 worker 一样在阻塞线程里驱动。
         tokio::task::spawn_blocking(move || {
-            let result = runtime.block_on(svc.summarize(group_id, factory, input));
+            let work = svc.summarize(group_id, factory, input);
+            let result =
+                runtime.block_on(crate::process_runner::with_cancellation(cancelled, work));
             let mut runs = svc.summaries.lock_recover("summaries");
             // 条目已被删群清掉时不再写回。
             if !runs.contains_key(&group_id) {
@@ -333,7 +342,11 @@ impl GroupService {
     pub fn delete_group(&self, group_id: i64) -> Result<()> {
         self.cancel(group_id, GroupCancelScope::Round);
         self.store.delete_group(group_id)?;
-        self.summaries.lock_recover("summaries").remove(&group_id);
+        if let Some(SummaryRun::Generating(cancel)) =
+            self.summaries.lock_recover("summaries").remove(&group_id)
+        {
+            let _ = cancel.send(true);
+        }
         self.workers.lock_recover("workers lock").remove(&group_id);
         Ok(())
     }
@@ -1104,5 +1117,48 @@ mod tests {
         store.try_start(reply).unwrap();
         store.finish(reply, "补上的回答", 1).unwrap();
         assert_eq!(f.svc.summary_state(f.gid).unwrap().uncovered, 1);
+    }
+
+    /// 跑一个真实子进程,只有取消信号传到执行层才会提前结束。
+    #[cfg(unix)]
+    struct SleepingSummary;
+
+    #[cfg(unix)]
+    impl Summarizer for SleepingSummary {
+        fn call(
+            &mut self,
+            _: &str,
+            _: &str,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<String, PipelineError>> + Send + 'static>,
+        > {
+            Box::pin(async {
+                let mut command = tokio::process::Command::new("/bin/sleep");
+                command.arg("30");
+                let spec =
+                    crate::process_runner::ExecutionSpec::new(command, Duration::from_secs(60));
+                let _ = crate::process_runner::run(spec).await;
+                Err(PipelineError::InputUnavailable)
+            })
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_cancels_a_running_summary() {
+        let f = fixture(FakeRunner::new(vec![]));
+        f.svc.set_summary_factory(Arc::new(|| {
+            let config =
+                match crate::summary_config::resolve_provider(Some(AgentKind::Claude), None) {
+                    crate::summary_config::SummaryProviderResolution::Configured(c, _) => c,
+                    _ => unreachable!(),
+                };
+            Ok((config, Box::new(SleepingSummary) as _))
+        }));
+        say(&f, "问题");
+        f.svc.generate_summary(f.gid).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        f.svc.shutdown();
+        assert!(!settled(&f).await.generating);
     }
 }

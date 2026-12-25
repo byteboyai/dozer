@@ -94,7 +94,6 @@ pub enum Message {
     NewGroupSubmit(i64),
     /// 原生列表交互的悬停/无操作占位。
     Noop(i64),
-    /// 一次性失败(新建群失败、发送失败…),进 Toast。后台任务(拿不到 locale)
     /// 轮询顺带取回的总结状态。
     SummaryLoaded {
         project_id: i64,
@@ -111,6 +110,7 @@ pub enum Message {
     },
     /// 生成请求被拒或没发出去(项目 id, 群 id, 原因)。
     SummarizeFailed(i64, i64, String),
+    /// 一次性失败(新建群失败、发送失败…),进 Toast。后台任务(拿不到 locale)
     /// 构造 keyed 文案,渲染端解析。
     Failed(i64, LocalizedText),
     /// 弹窗提交的创建群失败:带回提交时的主题,让弹窗带着草稿重新打开(同时进 Toast)。
@@ -563,6 +563,8 @@ pub fn update(state: &mut WorkspaceState, msg: Message) -> Vec<Effect> {
             if state.selected == Some(group_id) {
                 state.summarize_in_flight = false;
                 state.summary = Some(summary);
+                // 在这之前发出的取数,结果可能比这份旧。
+                state.requests.invalidate("summary");
             }
             Vec::new()
         }
@@ -700,6 +702,8 @@ pub fn spawn_fetch_messages(
         requests.begin(Some(project_id), "messages"),
         Message::AsyncResult,
     );
+    // 总结状态跟着消息一起取,但单独作废(见 `SummarizeStarted`)。
+    let summary_token = requests.begin(Some(project_id), "summary");
     io.spawn(move |services, io| async move {
         let result = services
             .group_chat
@@ -719,11 +723,12 @@ pub fn spawn_fetch_messages(
                 .group_summary(group_id)
                 .await
                 .map_err(|e| e.message);
-            io.emit(Message::SummaryLoaded {
-                project_id,
-                group_id,
-                result,
-            });
+            io.with_request(summary_token, Message::AsyncResult)
+                .emit(Message::SummaryLoaded {
+                    project_id,
+                    group_id,
+                    result,
+                });
         }
     });
 }
@@ -851,7 +856,10 @@ pub fn run_effect(
             spawn_fetch_messages(requests, project_id, group_id, 0, io)
         }
         Effect::FetchSummary { group_id } => {
-            let io = io.with_request(requests.scope(Some(project_id)), Message::AsyncResult);
+            let io = io.with_request(
+                requests.begin(Some(project_id), "summary"),
+                Message::AsyncResult,
+            );
             io.spawn(move |services, io| async move {
                 let result = services
                     .group_chat
@@ -1029,6 +1037,32 @@ mod review_focus_tests {
             },
         );
         state
+    }
+
+    /// 点击前发出的取数可能晚于"已开始生成"到达,不能把生成中冲掉。
+    #[test]
+    fn a_summary_fetched_before_generation_started_is_dropped() {
+        let mut state = state_with_one_message();
+        let old = state.requests.begin(Some(7), "summary");
+        state.summarize_in_flight = true;
+        update(
+            &mut state,
+            Message::SummarizeStarted {
+                project_id: 7,
+                group_id: 1,
+                state: GroupSummaryState {
+                    generating: true,
+                    ..Default::default()
+                },
+            },
+        );
+        let stale = Message::SummaryLoaded {
+            project_id: 7,
+            group_id: 1,
+            result: Ok(GroupSummaryState::default()),
+        };
+        update(&mut state, Message::AsyncResult(old, Box::new(stale)));
+        assert!(state.summary_generating());
     }
 
     /// 没点名任何人就不会有轮询,总结的"未总结条数"得靠这次单独刷新。

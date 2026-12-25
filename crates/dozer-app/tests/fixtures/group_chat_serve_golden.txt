@@ -1,5 +1,5 @@
 host.html	200	378	8ff6eebd307248a1c13c9def91bd49b7f3b8750d7ae99ba31fad255a467a6850
-group-chat-content.js	200	49876	eda398df2e506ec1328dc9c6df4346982273a8d17341bd884073c66bf68fefb5
+group-chat-content.js	200	49884	dff8e6f4ea6b614f631cd084fb0415eb9d2fbf8f804de45f1025ae58a424a345
 group-chat-content.css	200	10970	a994832167e2ceee188584c0f1753b8f522f1f826cc0acd0231b28e13b0ecf07
 ../usage-content/host.html	404
 nope	404
