@@ -1,3 +1,4 @@
+import { CalendarIcon } from './CalendarIcon.tsx';
 import { isInlineCommit } from '../compose.ts';
 import { t } from '../i18n.ts';
 import { displayPlanDate } from '../calendar.ts';
@@ -36,7 +37,7 @@ export function Toolbar(p: Props) {
               p.onOpenDateRange((e.currentTarget as HTMLElement).getBoundingClientRect())
             }
           >
-            <span aria-hidden="true">▦</span>
+            <CalendarIcon hasDate={hasRange} />
             <span class="date-range-label">{rangeLabel}</span>
           </button>
           {hasRange ? (

@@ -1,3 +1,4 @@
+import { CalendarIcon } from './CalendarIcon.tsx';
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { fitHeight } from '../../../../../dozer-app/web/shared/autogrow.ts';
 import { ChevronDown } from './ChevronDown.tsx';
@@ -86,7 +87,7 @@ export function AddBox(p: Props) {
             <ChevronDown />
           </button>
           <button type="button" class="date-badge" title={t('add.plan_date', 'Plan date')} onClick={(e) => p.onOpenDate(rectOf(e))}>
-            <span aria-hidden="true">▦</span>
+            <CalendarIcon hasDate={!!p.date} />
             <span>{displayPlanDate(p.date, p.todayYear)}</span>
           </button>
           {p.date ? (

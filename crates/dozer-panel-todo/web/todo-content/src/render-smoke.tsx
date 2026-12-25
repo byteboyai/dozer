@@ -179,3 +179,11 @@ test('blocked cards are marked with is-blocked in all views and have no blocked 
     assert.doesNotMatch(out, /class="blocked-badge"/);
   }
 });
+
+test('date buttons use a calendar icon, with a check once a date is set', () => {
+  const out = html(threeSegmentsFixture);
+  assert.doesNotMatch(out, /▦/);
+  assert.match(out, /class="calendar-icon"/);
+  assert.match(out, /class="calendar-icon has-date"/);
+});
+

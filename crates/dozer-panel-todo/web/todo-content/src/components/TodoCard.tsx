@@ -1,3 +1,4 @@
+import { CalendarIcon } from './CalendarIcon.tsx';
 import { useEffect, useRef } from 'preact/hooks';
 import type { TodoCard as Card } from '../types.ts';
 import { statusChoiceState, statusLabel } from '../statusMeta.ts';
@@ -62,7 +63,7 @@ export function TodoCard(p: CardProps) {
         <span class="card-number">{formatNumber(p.item.id)}</span>
         <span class="spacer" />
         <button type="button" class="date-badge" onClick={(e) => p.onOpenCalendar(rectOf(e))}>
-          <span aria-hidden="true">▦</span>
+          <CalendarIcon hasDate={!!item.plan_date} />
           <span>{dateLabel}</span>
         </button>
       </div>
