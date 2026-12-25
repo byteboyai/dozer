@@ -20,7 +20,6 @@
   "summary_job_missing": "Summary task not found, please retry",
   "summary_poll_failed": "Failed to query summary: {error}",
   "summary_refresh_failed": "Summary generated, but refreshing sessions failed: {error}",
-  "load_more": "Load more…",
   "pane_title": "Conversations",
   "detail.with": "with",
   "generate_summary": "Summarize",

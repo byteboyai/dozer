@@ -21,5 +21,6 @@
   "trace.summary_empty": "No summary has been generated for this conversation yet",
   "trace.no_conversation": "No conversation",
   "trace.expand": "Expand",
-  "trace.collapse": "Collapse"
+  "trace.collapse": "Collapse",
+  "trace.load_more": "Load more…"
 }

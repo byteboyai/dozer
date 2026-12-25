@@ -45,4 +45,6 @@ export interface TraceData {
   summary_error?: string | null;
   summaries_enabled?: boolean;
   entries: TraceEntry[];
+  /** 还有后续回合可取。 */
+  has_more?: boolean;
 }

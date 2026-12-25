@@ -161,20 +161,45 @@ fn restore_conversation_requests_the_host_to_open_the_agent_tab() {
     );
 }
 
+/// 网页按 `has_more` 决定要不要显示"加载更多";游标是最后一个回合号,
+/// 不是折叠后的条目数。
 #[test]
-fn load_more_appends_instead_of_replacing() {
-    let fake =
-        FakeConversation::default().with_turns("a", vec![turn(0, "first"), turn(2, "second")]);
-    let f = Fixture::new(fake, FakeSummary::default());
+fn load_more_continues_after_the_last_turn_and_refreshes_in_place() {
+    // 两页:首页满 200 个回合(最后一个回合号 398),后面还有一个。
+    let turns: Vec<_> = (0..201).map(|i| turn(i * 2, &format!("t{i}"))).collect();
+    let fake = FakeConversation::default().with_turns("a", turns);
+    let f = Fixture::new(fake.clone(), FakeSummary::default());
     let mut state = state();
     open(&f, &mut state, "a");
-    state.review.as_mut().unwrap().entries = entries("first");
-    let rx = f.send(&mut state, Message::DetailLoadMore("a".into(), 1));
+    let has_more = |state: &WorkspaceState| {
+        let json: serde_json::Value = serde_json::from_str(&snapshot(state).unwrap()).unwrap();
+        json["has_more"].as_bool().unwrap()
+    };
+    assert!(has_more(&state));
+    let nonce = state.review.as_ref().unwrap().nonce;
+
+    let rx = f.send(&mut state, Message::DetailLoadMore);
     f.send(&mut state, rx.recv_timeout(TIMEOUT).unwrap());
     assert_eq!(
-        state.review.as_ref().unwrap().entries,
-        [entries("first"), entries("second")].concat()
+        fake.calls().last().unwrap(),
+        "get_conversation_turns(a,398,200)"
     );
+    assert_eq!(state.review.as_ref().unwrap().entries.len(), 201);
+    assert!(!has_more(&state));
+    // 原地重取,不整页重新导航(否则滚动位置回到顶部)。
+    assert_eq!(state.review.as_ref().unwrap().nonce, nonce);
+    assert!(state.take_review_refresh());
+}
+#[test]
+fn a_short_page_has_nothing_more_to_load() {
+    let fake = FakeConversation::default().with_turns("a", vec![turn(0, "only")]);
+    let f = Fixture::new(fake.clone(), FakeSummary::default());
+    let mut state = state();
+    open(&f, &mut state, "a");
+    let json: serde_json::Value = serde_json::from_str(&snapshot(&state).unwrap()).unwrap();
+    assert_eq!(json["has_more"], false);
+    f.send(&mut state, Message::DetailLoadMore);
+    assert_eq!(fake.calls().len(), 1);
 }
 #[test]
 fn stale_review_results_for_another_source_are_dropped_and_do_not_touch_the_snapshot() {
@@ -191,7 +216,7 @@ fn stale_review_results_for_another_source_are_dropped_and_do_not_touch_the_snap
         Message::ReviewLoaded {
             source: ReviewSource::Conversation("a".into()),
             append: false,
-            result: Ok(entries("A")),
+            result: Ok(vec![turn(0, "A")]),
         },
     );
     assert_eq!(snapshot(&state), before);
@@ -278,10 +303,10 @@ fn append_finishing_after_switch_is_dropped_even_if_the_source_is_reopened() {
         .recv_timeout(TIMEOUT)
         .unwrap()
         .1
-        .send(vec![turn(0, "first")])
+        .send((0..200).map(|i| turn(i, "first")).collect())
         .unwrap();
     f.send(&mut state, a.recv_timeout(TIMEOUT).unwrap());
-    let append = f.send(&mut state, Message::DetailLoadMore("a".into(), 0));
+    let append = f.send(&mut state, Message::DetailLoadMore);
     let (_, finish_append) = ready.recv_timeout(TIMEOUT).unwrap();
     let b = f.send(
         &mut state,
@@ -306,7 +331,7 @@ fn append_finishing_after_switch_is_dropped_even_if_the_source_is_reopened() {
         .unwrap();
     f.send(&mut state, reopened.recv_timeout(TIMEOUT).unwrap());
     let before = snapshot(&state);
-    finish_append.send(vec![turn(1, "old append")]).unwrap();
+    finish_append.send(vec![turn(200, "old append")]).unwrap();
     f.send(&mut state, append.recv_timeout(TIMEOUT).unwrap());
     assert_eq!(snapshot(&state), before);
 }

@@ -21,5 +21,6 @@
   "trace.summary_empty": "该对话还没有生成总结",
   "trace.no_conversation": "暂无对话",
   "trace.expand": "展开",
-  "trace.collapse": "收起"
+  "trace.collapse": "收起",
+  "trace.load_more": "加载更多…"
 }

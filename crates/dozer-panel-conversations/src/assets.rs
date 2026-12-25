@@ -45,6 +45,8 @@ impl std::fmt::Display for ProtocolError {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewTraceEvent {
     DocumentLoaded,
+    /// 点了页面末尾的"加载更多"。
+    LoadMore,
 }
 pub fn parse_review_trace_event(
     raw: &str,

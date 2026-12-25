@@ -27,6 +27,7 @@ fn review_snapshot_through_the_library_matches_the_golden() {
     .unwrap();
     let entries = review_entries_from_turns(&turns);
     let snapshot = ReviewSnapshot {
+        has_more: false,
         entries: &entries,
         agent_label: AgentKind::Claude.label(),
         agent_color: None,

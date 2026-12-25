@@ -3,6 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import type { TraceData } from './types.ts';
 import { Entry } from './components/Entry.tsx';
 import { Summary } from './components/Summary.tsx';
+import { LoadMore } from './components/LoadMore.tsx';
 import { setLocale, t } from './i18n.ts';
 import './styles.css';
 
@@ -91,6 +92,7 @@ function App() {
           key={i}
         />
       ))}
+      <LoadMore data={data} />
     </RenderErrorBoundary>
   );
 }

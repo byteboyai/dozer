@@ -1,7 +1,6 @@
 use crate::{
     adapter::{ConvHover, ConversationsCapabilities, ConversationsRequest, TextInputTarget},
     filter::conversation_agents_present,
-    review::{ReviewEntry, merge_review_entries},
     snapshot::{
         ReviewSnapshot, ReviewSource, ReviewView, mark_review_loaded,
         refresh_open_conversation_summary,
@@ -37,11 +36,12 @@ pub enum Message {
     BackfillState(i64, dozer_model::BackfillState),
     SessionsRefreshed(i64, Result<Vec<SessionRow>, ServiceError>),
     SessionOpen(String, AgentKind),
-    DetailLoadMore(String, i64),
+    /// 网页里点了"加载更多"。
+    DetailLoadMore,
     ReviewLoaded {
         source: ReviewSource,
         append: bool,
-        result: Result<Vec<ReviewEntry>, String>,
+        result: Result<Vec<dozer_model::TurnRecord>, String>,
     },
     /// The legacy event carries no nonce: it marks the current review nonce.
     ReviewTraceLoaded,
@@ -155,10 +155,18 @@ pub fn update(
                 summary_time: Some((ctx.format_time)(row.last_ts)),
                 loaded_nonce: None,
             });
+            ws_state.detail_turns.clear();
+            ws_state.detail_has_more = false;
             spawn_detail(ws_state, ctx, cid, -1, false, emit);
         }
-        Message::DetailLoadMore(cid, after) => {
-            if ws_state.current_conversation_id() == Some(cid.as_str()) {
+        Message::DetailLoadMore => {
+            let Some(cid) = ws_state.current_conversation_id().map(str::to_string) else {
+                return;
+            };
+            if let Some(last) = ws_state.detail_turns.last()
+                && ws_state.detail_has_more
+            {
+                let after = last.turn_index;
                 spawn_detail(ws_state, ctx, cid, after, true, emit);
             }
         }
@@ -171,12 +179,23 @@ pub fn update(
                 return;
             };
             match result {
-                Ok(entries) => {
-                    ws_state.review_nonce = ws_state.review_nonce.wrapping_add(1);
-                    merge_review_entries(&mut rv.entries, entries, append);
-                    rv.nonce = ws_state.review_nonce;
+                Ok(page) => {
+                    ws_state.detail_has_more =
+                        page.len() == crate::filter::CONVERSATION_DETAIL_PAGE_SIZE as usize;
+                    if !append {
+                        ws_state.detail_turns.clear();
+                    }
+                    ws_state.detail_turns.extend(page);
+                    rv.entries = crate::review::review_entries_from_turns(&ws_state.detail_turns);
                     rv.error = None;
-                    write_review_snapshot(ws_state, ctx);
+                    if append {
+                        // 原地重取:整页重新导航会把滚动位置弹回顶部。
+                        publish_review(ws_state, ctx);
+                    } else {
+                        ws_state.review_nonce = ws_state.review_nonce.wrapping_add(1);
+                        rv.nonce = ws_state.review_nonce;
+                        write_review_snapshot(ws_state, ctx);
+                    }
                 }
                 Err(error) => rv.error = Some(error),
             }
@@ -237,6 +256,7 @@ fn write_review_snapshot(ws_state: &WorkspaceState, ctx: &UpdateCtx<'_>) {
         entries: &rv.entries,
         agent_label: rv.agent.label(),
         agent_color: rv.agent_color.clone(),
+        has_more: ws_state.detail_has_more,
         summary_title: rv.summary_title.clone(),
         summary_text: rv
             .summary_text
@@ -275,7 +295,6 @@ fn spawn_detail(
         let result = service
             .get_conversation_turns(cid, after, crate::filter::CONVERSATION_DETAIL_PAGE_SIZE)
             .await
-            .map(|turns| crate::review::review_entries_from_turns(&turns))
             .map_err(|e| e.to_string());
         emit(Message::ReviewLoaded {
             source,

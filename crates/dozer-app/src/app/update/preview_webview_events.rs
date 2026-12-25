@@ -76,8 +76,16 @@ impl App {
                 self.git_commit_content_event(event, surface);
             }
             Message::TodoContentWebviewEvent(event) => self.todo_content_event(event),
-            Message::ReviewTraceWebviewEvent(_event) => {
-                self.conversations_message(None, conversations::Message::ReviewTraceLoaded)
+            Message::ReviewTraceWebviewEvent(event) => {
+                let message = match event {
+                    dozer_panel_preview::ReviewTraceEvent::DocumentLoaded => {
+                        conversations::Message::ReviewTraceLoaded
+                    }
+                    dozer_panel_preview::ReviewTraceEvent::LoadMore => {
+                        conversations::Message::DetailLoadMore
+                    }
+                };
+                self.conversations_message(None, message)
             }
             Message::Host(host_event) => self.host_event(host_event),
             Message::Preview(kind, msg) => self.preview_ui(kind, msg),

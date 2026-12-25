@@ -545,6 +545,7 @@ mod review_golden_tests {
         .unwrap();
         let entries = review_entries_from_turns(&turns);
         let snapshot = crate::snapshot::ReviewSnapshot {
+            has_more: false,
             entries: &entries,
             agent_label: dozer_model::AgentKind::Claude.label(),
             agent_color: None,
@@ -557,58 +558,6 @@ mod review_golden_tests {
         assert_eq!(
             actual,
             include_str!("../../dozer-app/tests/fixtures/review_snapshot_golden.json")
-        );
-    }
-}
-
-pub fn merge_review_entries(existing: &mut Vec<ReviewEntry>, new: Vec<ReviewEntry>, append: bool) {
-    if append {
-        existing.extend(new);
-    } else {
-        *existing = new;
-    }
-}
-#[cfg(test)]
-mod merge_tests {
-    use super::*;
-    #[test]
-    fn merge_review_entries_append_true_accumulates_instead_of_replacing() {
-        let mut existing = vec![ReviewEntry::Human {
-            text: "第一页第一条".into(),
-        }];
-        let new = vec![ReviewEntry::Human {
-            text: "第二页第一条".into(),
-        }];
-        merge_review_entries(&mut existing, new, true);
-        assert_eq!(existing.len(), 2, "加载更多应该追加,不该丢掉已有内容");
-        assert_eq!(
-            existing[0],
-            ReviewEntry::Human {
-                text: "第一页第一条".into()
-            }
-        );
-        assert_eq!(
-            existing[1],
-            ReviewEntry::Human {
-                text: "第二页第一条".into()
-            }
-        );
-    }
-    #[test]
-    fn merge_review_entries_append_false_replaces() {
-        let mut existing = vec![ReviewEntry::Human {
-            text: "旧内容".into(),
-        }];
-        let new = vec![ReviewEntry::Human {
-            text: "首次加载的新内容".into(),
-        }];
-        merge_review_entries(&mut existing, new, false);
-        assert_eq!(existing.len(), 1);
-        assert_eq!(
-            existing[0],
-            ReviewEntry::Human {
-                text: "首次加载的新内容".into()
-            }
         );
     }
 }

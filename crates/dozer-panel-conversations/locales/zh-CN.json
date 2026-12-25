@@ -20,7 +20,6 @@
   "summary_job_missing": "总结任务不存在，请重试",
   "summary_poll_failed": "查询总结失败: {error}",
   "summary_refresh_failed": "总结已生成，但刷新会话失败: {error}",
-  "load_more": "加载更多…",
   "pane_title": "对话",
   "detail.with": "与",
   "generate_summary": "总结",

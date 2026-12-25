@@ -9,6 +9,11 @@ pub struct WorkspaceState {
     pub backfill: Option<dozer_model::BackfillState>,
     /// Current detail; the snapshot is published only for accepted current-source results.
     pub review: Option<ReviewView>,
+    /// 打开着的详情已取回的原始回合;条目由它整体折叠得出,翻页边界不会把
+    /// 一个回合劈开。
+    pub(crate) detail_turns: Vec<dozer_model::TurnRecord>,
+    /// 上一页取满了,可能还有后续回合。
+    pub(crate) detail_has_more: bool,
     /// Workspace-wide wrapping watermark, independent of the selected source.
     pub review_nonce: u64,
     pub(crate) review_snapshot: Arc<Mutex<Option<String>>>,

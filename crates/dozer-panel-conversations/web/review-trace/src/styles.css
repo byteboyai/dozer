@@ -163,3 +163,11 @@ details.trace-toggle > summary .trace-stats { margin-left: 6px; opacity: .75; }
   background: none; border: 1px solid var(--gold); border-radius: 6px;
   color: var(--gold); font: inherit; font-size: 11px; cursor: pointer;
 }
+
+.load-more {
+  display: block; margin: 16px auto 4px; padding: 4px 14px;
+  appearance: none; background: none; font: inherit; font-size: 12px;
+  color: #9AB4C4; border: 1px solid rgba(154, 180, 196, 0.35); border-radius: 6px;
+  cursor: pointer;
+}
+.load-more:disabled { opacity: 0.5; cursor: default; }

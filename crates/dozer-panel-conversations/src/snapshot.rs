@@ -13,6 +13,8 @@ pub struct ReviewSnapshot<'a> {
     /// 宿主按主题解析后的 agent 颜色(如 `#47DEF0`);web 端不再写死颜色。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_color: Option<String>,
+    /// 还有后续回合可取,网页据此显示"加载更多"。
+    pub has_more: bool,
     /// 页面顶部的总结标题/全文(没有总结时为 `None`)。
     pub summary_title: Option<String>,
     pub summary_text: Option<String>,
