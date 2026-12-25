@@ -11,7 +11,11 @@ import {
   cursorName,
   encodeCursor,
   encodeEvent,
+  fillCount,
   lineWindow,
+  linkGroups,
+  type DetailLabels,
+  type DetailLinks,
   type DetailPayload,
   type DetailFilePayload,
   type OutEvent,
@@ -76,6 +80,7 @@ function showView(): void {
   view.innerHTML = renderMarkdown(payload.text);
   if (payload.note) view.prepend(noteBlock(payload.note, payload.noteBlocked));
   markPaths(view);
+  if (payload.links) view.append(linksBlock(payload.links, payload.labels));
   view.addEventListener('dblclick', () => startEdit());
   view.addEventListener('click', onPathClick);
   app.appendChild(view);
@@ -90,6 +95,63 @@ function noteBlock(note: string, blocked: boolean): HTMLElement {
   block.innerHTML = renderMarkdown(note);
   block.addEventListener('dblclick', (e) => e.stopPropagation());
   return block;
+}
+
+/** 关联区:会话、提交、未提交改动。全部按文本节点写入(提交说明不可信)。 */
+function linksBlock(links: DetailLinks, labels: DetailLabels): HTMLElement {
+  const block = document.createElement('section');
+  block.className = 'links';
+  block.addEventListener('dblclick', (e) => e.stopPropagation());
+  block.append(textEl('h3', labels.links));
+
+  for (const session of links.sessions) {
+    const row = document.createElement('div');
+    row.className = 'link-row';
+    const ended = session.ended_ms === null ? labels.linksRunning : formatWhen(session.ended_ms);
+    row.append(textEl('span', session.agent, 'link-key'));
+    row.append(textEl('span', `${formatWhen(session.started_ms)} – ${ended}`, 'link-main'));
+    const conversation_id = session.conversation_id;
+    if (conversation_id) {
+      const open = textEl('button', labels.linksOpen) as HTMLButtonElement;
+      open.type = 'button';
+      open.addEventListener('click', () => post({ kind: 'open_session', conversation_id, agent: session.agent }));
+      row.append(open);
+    }
+    block.append(row);
+  }
+
+  for (const group of linkGroups(links, labels)) {
+    block.append(textEl('h4', group.title));
+    for (const commit of group.commits) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'link-row commit';
+      row.append(textEl('span', commit.short, 'link-key'));
+      row.append(textEl('span', commit.summary, 'link-main'));
+      row.append(textEl('span', fillCount(labels.linksFiles, commit.files), 'link-meta'));
+      row.addEventListener('click', () => post({ kind: 'open_commit', sha: commit.sha }));
+      block.append(row);
+    }
+  }
+
+  if (links.uncommitted) {
+    block.append(textEl('div', fillCount(labels.linksUncommitted, links.uncommitted), 'link-meta'));
+  }
+  if (links.error) block.append(textEl('div', links.error, 'link-meta'));
+  return block;
+}
+
+function textEl(tag: string, text: string, className?: string): HTMLElement {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  if (className) el.className = className;
+  return el;
+}
+
+function formatWhen(ms: number): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 /** 宿主确认存在的路径才显示为可点。 */

@@ -382,6 +382,8 @@ impl TodoDetailOverlay {
                     | Some("open_in_preview")
                     | Some("close_file")
                     | Some("check_paths")
+                    | Some("open_commit")
+                    | Some("open_session")
                     | Some("edit_dirty") => match todo::parse_todo_event(body) {
                         Ok(event) => Message::TodoContentWebviewEvent(event),
                         Err(error) => {

@@ -93,6 +93,14 @@ pub fn update(
                 {
                     publish_review(ws_state, ctx);
                 }
+                if let Some((cid, agent)) = ws_state.pending_open.take() {
+                    let listed = ws_state
+                        .sessions()
+                        .is_some_and(|rows| rows.iter().any(|r| r.conversation_id == cid));
+                    if listed {
+                        update(ws_state, Message::SessionOpen(cid, agent), ctx, emit);
+                    }
+                }
             }
             Err(e) => {
                 // 首次加载失败:置空列表(不停在 None,界面不会一直"加载中");已有列表则保留。
@@ -141,8 +149,10 @@ pub fn update(
                 .sessions()
                 .and_then(|rows| rows.iter().find(|row| row.conversation_id == cid).cloned())
             else {
+                ws_state.pending_open = Some((cid, agent));
                 return;
             };
+            ws_state.pending_open = None;
             ws_state.review = Some(ReviewView {
                 source: ReviewSource::Conversation(cid.clone()),
                 entries: vec![],

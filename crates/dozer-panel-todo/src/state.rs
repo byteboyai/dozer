@@ -250,6 +250,8 @@ pub struct WorkspaceState {
     pub detail_file_seq: u64,
     /// 当前任务正文引用到、且确实存在于项目内的路径(网页据此标为可点)。
     pub detail_paths: Vec<String>,
+    /// 当前弹窗任务的关联(会话与提交),后台算好后写入。
+    pub detail_links: Option<crate::links::DetailLinks>,
     /// "清空列表"确认弹窗是否展开。点 footbar「清空列表」按钮先弹这个
     /// 确认框(危险操作,不可撤销),取消/遮罩收起,确认才真正触发
     /// `Message::ClearListConfirm`。
@@ -604,7 +606,15 @@ impl WorkspaceState {
         self.detail_file = None;
         self.detail_file_seq = self.detail_file_seq.wrapping_add(1);
         self.detail_paths.clear();
+        self.detail_links = None;
         self.detail_edit_dirty = false;
+    }
+
+    /// 写入后台算好的关联;翻页或关弹窗后迟到的结果直接丢弃。
+    pub fn set_detail_links(&mut self, todo_id: i64, links: crate::links::DetailLinks) {
+        if self.detail_open_id() == Some(todo_id) {
+            self.detail_links = Some(links);
+        }
     }
 
     /// 当前弹窗任务的 id。
@@ -754,6 +764,8 @@ pub enum Message {
     DetailFileLoaded(i64, u64, DetailFileView),
     /// 后台校验完正文引用的路径:`(项目 id, 任务 id, 存在的路径)`。
     DetailPathsChecked(i64, i64, Vec<String>),
+    /// 后台算好的关联(项目 id、任务 id、结果)。
+    DetailLinksLoaded(i64, i64, crate::links::DetailLinks),
     /// 网页上报正文编辑器是否有未保存改动。
     DetailEditDirty(bool),
     /// 详情弹窗删除按钮:打开删除确认框(不直接删)。
@@ -1011,9 +1023,9 @@ impl Message {
     pub fn result_project(&self) -> Option<i64> {
         match self {
             Self::AsyncResult(token, _) => dozer_panel_host::project_of(token.scope()),
-            Self::DetailFileLoaded(project_id, ..) | Self::DetailPathsChecked(project_id, ..) => {
-                Some(*project_id)
-            }
+            Self::DetailFileLoaded(project_id, ..)
+            | Self::DetailPathsChecked(project_id, ..)
+            | Self::DetailLinksLoaded(project_id, ..) => Some(*project_id),
             _ => None,
         }
     }
@@ -1087,5 +1099,28 @@ mod detail_popup_tests {
         assert!(!ws.detail_delete_confirm_open());
         assert!(ws.detail_paths.is_empty());
         assert_eq!(ws.detail_open_id(), Some(2));
+    }
+
+    #[test]
+    fn links_for_another_task_are_dropped_and_switching_clears_them() {
+        let item = |id: i64| -> dozer_model::TodoInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "project_id": 1, "text": "t", "done": false, "rank": 0,
+                "created_ms": 0, "completed_at_ms": null, "plan_date": null,
+                "dispatch_session_id": null, "dispatch_at_ms": null,
+            }))
+            .unwrap()
+        };
+        let mut ws = WorkspaceState {
+            items: vec![item(1), item(2)],
+            ..Default::default()
+        };
+        ws.open_detail(0, Vec::new());
+        ws.set_detail_links(2, Default::default());
+        assert!(ws.detail_links.is_none());
+        ws.set_detail_links(1, Default::default());
+        assert!(ws.detail_links.is_some());
+        ws.open_detail(1, Vec::new());
+        assert!(ws.detail_links.is_none());
     }
 }

@@ -73,6 +73,13 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "back": t("detail.file.back", "Back to task"),
                 "openInPreview": t("detail.file.open_in_preview", "Open in preview"),
                 "truncated": t("detail.file.truncated", "Only part of the file is shown"),
+                "links": t("detail.links.title", "Related work"),
+                "linksConfirmed": t("detail.links.confirmed", "Commits"),
+                "linksPossible": t("detail.links.possible", "Same time window, may be unrelated"),
+                "linksUncommitted": t("detail.links.uncommitted", "{count} uncommitted files in the repository"),
+                "linksFiles": t("detail.links.files", "{count} files"),
+                "linksRunning": t("detail.links.running", "now"),
+                "linksOpen": t("detail.links.open", "Open"),
             },
             "colors": {
                 "bg": hex(colors.panel),
@@ -87,6 +94,7 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "red": hex(colors.red),
             },
             "paths": todo.detail_paths,
+            "links": todo.detail_links.as_ref().filter(|links| !links.is_empty()),
             "file": todo.detail_file.as_ref().map(|f| {
                 serde_json::json!({
                     "rel_path": f.rel_path,
@@ -159,6 +167,52 @@ mod tests {
             open_detail(Some("做完了"), Some(Review))["noteBlocked"],
             false
         );
+    }
+
+    fn with_links(links: crate::links::DetailLinks) -> serde_json::Value {
+        let item: dozer_model::TodoInfo = serde_json::from_value(serde_json::json!({
+            "id": 1, "project_id": 1, "text": "任务", "done": false, "rank": 0,
+            "created_ms": 0, "completed_at_ms": null, "plan_date": null,
+            "dispatch_session_id": null, "dispatch_at_ms": null,
+        }))
+        .unwrap();
+        let mut ws = WorkspaceState {
+            items: vec![item],
+            detail_open: Some(0),
+            ..Default::default()
+        };
+        ws.set_detail_links(1, links);
+        serde_json::from_str(&payload_json(&ws, "zh-CN").unwrap()).unwrap()
+    }
+
+    fn commit(sha: &str) -> crate::links::LinkedCommit {
+        crate::links::LinkedCommit {
+            sha: sha.into(),
+            short: sha.into(),
+            summary: "s".into(),
+            files: 1,
+        }
+    }
+
+    #[test]
+    fn payload_omits_links_when_there_is_nothing_to_show() {
+        let empty = crate::links::DetailLinks {
+            uncommitted: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(with_links(empty)["links"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn payload_keeps_confirmed_and_possible_apart() {
+        let links = with_links(crate::links::DetailLinks {
+            confirmed: vec![commit("aaa")],
+            possible: vec![commit("bbb")],
+            ..Default::default()
+        });
+        assert_eq!(links["links"]["confirmed"][0]["sha"], "aaa");
+        assert_eq!(links["links"]["possible"][0]["sha"], "bbb");
+        assert_eq!(links["labels"]["linksPossible"], "同一时段，可能无关");
     }
 
     #[test]

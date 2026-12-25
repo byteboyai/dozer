@@ -20,6 +20,8 @@ pub struct WorkspaceState {
     pub(crate) host_requests: Vec<ConversationsRequest>,
     pub requests: dozer_panel_host::RequestTrackers,
     pub(crate) sessions: Option<Vec<SessionRow>>,
+    /// 别处要求打开、但列表里还没有的会话;下一次列表刷新后再试一次。
+    pub(crate) pending_open: Option<(String, dozer_model::AgentKind)>,
     pub(crate) pages: usize,
     pub(crate) search: String,
     pub(crate) search_draft: String,

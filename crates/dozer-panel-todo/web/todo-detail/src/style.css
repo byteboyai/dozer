@@ -87,3 +87,15 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--body);
 .bar button:hover { color: var(--gold); }
 .bar button.primary { border: 1px solid var(--border); }
 .bar button.primary:hover { border-color: var(--gold); }
+
+/* 关联区:在正文下方、随正文滚动。 */
+.links { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 13px; }
+.md > .links h3 { margin: 4px 0 8px; font-size: 13px; color: var(--cream); }
+.md > .links h4 { margin: 10px 0 4px; font-size: 12px; font-weight: normal; color: var(--dim); }
+.link-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 6px; border-radius: 6px; }
+button.link-row { appearance: none; background: transparent; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.link-row:hover { background: var(--tab-hover); }
+.link-key { flex: none; color: var(--cyan); }
+.link-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-meta { flex: none; color: var(--dim); font-size: 12px; }
+.link-row > button { appearance: none; background: transparent; border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; color: var(--cream); padding: 2px 10px; cursor: pointer; }

@@ -9,6 +9,56 @@ export interface DetailLabels {
   back: string;
   openInPreview: string;
   truncated: string;
+  links: string;
+  linksConfirmed: string;
+  linksPossible: string;
+  linksUncommitted: string;
+  linksFiles: string;
+  linksRunning: string;
+  linksOpen: string;
+}
+
+export interface LinkedCommit {
+  sha: string;
+  short: string;
+  summary: string;
+  files: number;
+}
+
+export interface LinkedSession {
+  agent: string;
+  started_ms: number;
+  ended_ms: number | null;
+  conversation_id: string | null;
+}
+
+export interface DetailLinks {
+  sessions: LinkedSession[];
+  confirmed: LinkedCommit[];
+  possible: LinkedCommit[];
+  uncommitted: number | null;
+  error: string | null;
+}
+
+export interface CommitGroup {
+  title: string;
+  commits: LinkedCommit[];
+}
+
+/** 确定的排前面,"可能"的单独成组;空组不出现。 */
+export function linkGroups(
+  links: DetailLinks | null | undefined,
+  labels: Pick<DetailLabels, 'linksConfirmed' | 'linksPossible'>,
+): CommitGroup[] {
+  if (!links) return [];
+  return [
+    { title: labels.linksConfirmed, commits: links.confirmed },
+    { title: labels.linksPossible, commits: links.possible },
+  ].filter((group) => group.commits.length > 0);
+}
+
+export function fillCount(template: string, count: number): string {
+  return template.replace('{count}', String(count));
 }
 
 /** 宿主推来的整份状态。`colors` 是 CSS 变量名 -> 色值(宿主主题的真实取值)。 */
@@ -33,6 +83,7 @@ export interface DetailPayload {
   /** 正文引用里确实存在于项目内的路径(宿主核对后回填)。 */
   paths: string[];
   file: DetailFilePayload | null;
+  links?: DetailLinks | null;
 }
 
 export type OutEvent =
@@ -43,7 +94,9 @@ export type OutEvent =
   | { kind: 'open_in_preview' }
   | { kind: 'check_paths'; paths: string[] }
   | { kind: 'edit_dirty'; dirty: boolean }
-  | { kind: 'close_file' };
+  | { kind: 'close_file' }
+  | { kind: 'open_commit'; sha: string }
+  | { kind: 'open_session'; conversation_id: string; agent: string };
 
 export type EditCheck =
   | { ok: true; text: string }

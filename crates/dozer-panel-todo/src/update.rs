@@ -528,6 +528,9 @@ pub fn update(
                 ws_state.detail_file = Some(view);
             }
         }
+        Message::DetailLinksLoaded(_, todo_id, links) => {
+            ws_state.set_detail_links(todo_id, links);
+        }
         Message::DetailPathsChecked(_, todo_id, paths) => {
             if ws_state.detail_open_id() == Some(todo_id) {
                 ws_state.detail_paths = paths;

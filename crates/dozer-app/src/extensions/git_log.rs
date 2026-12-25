@@ -332,6 +332,8 @@ pub struct State {
     cache: Option<GitLogSnapshot>,
     error: Option<dozer_model::LocalizedText>,
     selected: Option<CommitId>,
+    /// 别处要求选中、但快照还没载入的提交;载入后执行一次。
+    pending_select: Option<CommitId>,
     detail: Option<Result<CommitDetail, dozer_model::LocalizedText>>,
     /// 最近一次点击的文件卡片或清单项路径(`CommitDetail.files[].path`)。
     /// 换提交时清空;没点过时为空。
@@ -381,6 +383,14 @@ pub struct State {
 }
 
 impl State {
+    /// 要选中某个提交:快照已就绪返回 `true`(调用方直接发 `SelectCommit`),
+    /// 否则记下,等快照载入后执行。
+    pub fn select_when_loaded(&mut self, oid: CommitId) -> bool {
+        let ready = self.cache.is_some() && self.pending.is_none();
+        self.pending_select = (!ready).then_some(oid);
+        ready
+    }
+
     /// commit 列表当前应该显示到第几条(客户端分页,见 `COMMIT_PAGE_SIZE`
     /// 上方注释)。`pages` 是"点过几次'更多'"(0-based),`+1` 折算成
     /// "当前共几页"再乘页大小。
@@ -572,10 +582,14 @@ pub fn update(
                 Ok(snapshot) => {
                     state.cache = Some(snapshot);
                     state.error = None;
+                    if let Some(oid) = state.pending_select.take() {
+                        return update(state, Message::SelectCommit(oid), handle, emit);
+                    }
                 }
                 Err(err) => {
                     state.cache = None;
                     state.error = Some(err);
+                    state.pending_select = None;
                 }
             }
             None
@@ -2118,5 +2132,29 @@ mod tests {
             assert!(text.contains("git_log_files"), "{text}");
         }
         assert!(agent_reference_text(id, "zh-CN").contains("提交"));
+    }
+
+    #[test]
+    fn select_before_the_snapshot_is_applied_after_it_loads() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let repo = PathBuf::from("/nowhere");
+        let oid = CommitId::from_str(&"a".repeat(40)).unwrap();
+        let mut state = State {
+            pending: Some(PendingSnapshot {
+                repo_path: repo.clone(),
+                max_count: 10,
+                generation: 1,
+            }),
+            ..Default::default()
+        };
+        assert!(!state.select_when_loaded(oid));
+        update(
+            &mut state,
+            Message::SnapshotLoaded(repo.clone(), 10, 1, Ok(snapshot_at(&repo, 10))),
+            runtime.handle(),
+            |_| {},
+        );
+        assert_eq!(state.selected, Some(oid));
+        assert!(state.select_when_loaded(oid), "快照就绪后直接选");
     }
 }

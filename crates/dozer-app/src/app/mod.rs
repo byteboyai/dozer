@@ -20,6 +20,7 @@ mod message;
 mod state;
 mod todo_detail_file;
 mod todo_execution;
+mod todo_links;
 mod update;
 mod view;
 

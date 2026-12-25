@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkEdit, cursorName, encodeCursor, encodeEvent, lineWindow, parseCodeRef, parseHref, parsePathRef } from './protocol.ts';
+import { checkEdit, cursorName, encodeCursor, encodeEvent, fillCount, lineWindow, linkGroups, parseCodeRef, parseHref, parsePathRef } from './protocol.ts';
+
+const linkLabels = { linksConfirmed: 'Commits', linksPossible: 'Maybe' };
 
 test('checkEdit trims, rejects empty and unchanged text', () => {
   assert.deepEqual(checkEdit('  新内容  ', '旧内容', 100), { ok: true, text: '新内容' });
@@ -57,4 +59,33 @@ test('lineWindow keeps the target line inside the rendered range', () => {
   assert.deepEqual(lineWindow(1000, null, 100), [0, 100]);
   assert.deepEqual(lineWindow(1000, 500, 100), [449, 549]);
   assert.deepEqual(lineWindow(1000, 1000, 100), [900, 1000]);
+});
+
+test('no links means no section', () => {
+  assert.deepEqual(linkGroups(null, linkLabels), []);
+  assert.deepEqual(linkGroups(undefined, linkLabels), []);
+});
+
+test('confirmed and possible commits stay in separate groups', () => {
+  const groups = linkGroups(
+    {
+      sessions: [],
+      confirmed: [{ sha: 'a', short: 'a', summary: 's', files: 2 }],
+      possible: [{ sha: 'b', short: 'b', summary: 't', files: 1 }],
+      uncommitted: 3,
+      error: null,
+    },
+    linkLabels,
+  );
+  assert.deepEqual(
+    groups.map((g) => [g.title, g.commits.map((c) => c.sha)]),
+    [
+      ['Commits', ['a']],
+      ['Maybe', ['b']],
+    ],
+  );
+});
+
+test('count labels are filled in', () => {
+  assert.equal(fillCount('{count} files', 2), '2 files');
 });

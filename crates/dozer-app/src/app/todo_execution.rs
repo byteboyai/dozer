@@ -1,7 +1,8 @@
 //! Task execution requests, polling lifetime and project/task/revision routing.
 use super::todo_detail_file;
+use super::todo_links;
 use super::*;
-use crate::extensions::{toast, todo};
+use crate::extensions::{git_log, toast, todo};
 impl App {
     /// 打开任务详情弹窗:先本地记下 `idx`(弹窗定位/后续"处理"要用),再
     /// 异步拉 `GetTodoDetail`。RPC 结果经专门的 `Message::TodoDetailLoaded`
@@ -22,8 +23,107 @@ impl App {
         self.todo_detail_fetch();
     }
 
+    /// 后台算当前弹窗任务的关联(会话、提交、未提交改动),不阻塞弹窗打开。
+    fn todo_detail_fetch_links(&mut self) {
+        let Some((project_id, repo)) = self.todo_detail_repo() else {
+            return;
+        };
+        let Some(item) = self
+            .active_workspace()
+            .and_then(|ws| ws.todo.items().get(ws.todo.detail_open_idx()?))
+        else {
+            return;
+        };
+        let (todo_id, created_ms) = (item.id, item.created_ms);
+        let want_uncommitted = !item.done
+            && matches!(
+                item.work_state,
+                Some(dozer_model::TodoWorkState::InProgress | dozer_model::TodoWorkState::Review)
+            );
+        let service = crate::host_adapters::services::services_for(&self.client).todo;
+        let proxy = self.proxy.clone();
+        self.handle.spawn(async move {
+            // 旧 dozerd 不认识这个请求:按没有时段处理,提交说明里的编号照样能认。
+            let intervals = service
+                .list_work_intervals(todo_id)
+                .await
+                .unwrap_or_default();
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            let query = todo_links::LinkQuery {
+                todo_id,
+                created_ms,
+                intervals,
+                now_ms,
+                want_uncommitted,
+            };
+            let Ok(links) =
+                tokio::task::spawn_blocking(move || todo_links::collect(&repo, query)).await
+            else {
+                return;
+            };
+            let _ = proxy.send_event(Message::Todo(todo::Message::DetailLinksLoaded(
+                project_id, todo_id, links,
+            )));
+        });
+    }
+
+    /// 点击关联区的提交:关弹窗、切到 Git Log 并选中它。只认当前关联区里列出的提交。
+    pub(crate) fn todo_detail_open_commit(&mut self, sha: &str) {
+        let listed = self
+            .active_workspace()
+            .and_then(|ws| ws.todo.detail_links.as_ref())
+            .is_some_and(|links| {
+                links
+                    .confirmed
+                    .iter()
+                    .chain(&links.possible)
+                    .any(|c| c.sha == sha)
+            });
+        let Ok(oid) = sha.parse::<bytegit::CommitId>() else {
+            return;
+        };
+        if !listed {
+            return;
+        }
+        self.todo_message(todo::Message::DetailClose);
+        self.show_panel(PanelKind::GitLog);
+        // 面板原本就开着时 `show_panel` 不做任何事,这里补一次同步。
+        self.sync_git_log_to_active_project();
+        if self.git_log.select_when_loaded(oid) {
+            self.update(Message::GitLog(git_log::Message::SelectCommit(oid)));
+        }
+    }
+
+    /// 点击关联区的会话:关弹窗、切到对话面板打开它。
+    pub(crate) fn todo_detail_open_session(
+        &mut self,
+        conversation_id: String,
+        agent: dozer_model::AgentKind,
+    ) {
+        let listed = self
+            .active_workspace()
+            .and_then(|ws| ws.todo.detail_links.as_ref())
+            .is_some_and(|links| {
+                links
+                    .sessions
+                    .iter()
+                    .any(|s| s.conversation_id.as_deref() == Some(conversation_id.as_str()))
+            });
+        if !listed {
+            return;
+        }
+        self.todo_message(todo::Message::DetailClose);
+        self.show_panel(PanelKind::Conversations);
+        self.update(Message::Conversations(
+            crate::extensions::conversations::Message::SessionOpen(conversation_id, agent),
+        ));
+    }
+
     /// 拉当前弹窗任务的回合与执行状态(打开、上下条切换共用)。
     fn todo_detail_fetch(&mut self) {
+        self.todo_detail_fetch_links();
         let Some((project_id, id, has_conversation, nonce)) =
             self.active_workspace().and_then(|ws| {
                 let idx = ws.todo.detail_open_idx()?;

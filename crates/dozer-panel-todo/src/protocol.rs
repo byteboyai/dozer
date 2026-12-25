@@ -430,6 +430,15 @@ pub enum TodoWebviewEvent {
     CloseFile,
     /// 详情弹窗内"在预览面板打开"当前文件。
     OpenInPreview,
+    /// 点了关联区的一个提交。
+    OpenCommit {
+        sha: String,
+    },
+    /// 点了关联区某个会话的"打开"。
+    OpenSession {
+        conversation_id: String,
+        agent: String,
+    },
     /// 回存视图状态;`state` 是网页自己的 JSON,宿主只保管不解读。
     UiState {
         project_id: i64,
@@ -466,6 +475,13 @@ pub enum Routed {
     },
     CloseFile,
     OpenInPreview,
+    OpenCommit {
+        sha: String,
+    },
+    OpenSession {
+        conversation_id: String,
+        agent: AgentKind,
+    },
 }
 
 fn index_of(items: &[TodoInfo], id: i64) -> Option<usize> {
@@ -553,6 +569,15 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
         Ev::EditDirty { dirty } => Some(Routed::Message(Message::DetailEditDirty(dirty))),
         Ev::CloseFile => Some(Routed::CloseFile),
         Ev::OpenInPreview => Some(Routed::OpenInPreview),
+        Ev::OpenCommit { sha } => (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then_some(Routed::OpenCommit { sha }),
+        Ev::OpenSession {
+            conversation_id,
+            agent,
+        } => Some(Routed::OpenSession {
+            conversation_id,
+            agent: AgentKind::from_label(&agent)?,
+        }),
         Ev::UiState { project_id, state } => (state.len() <= MAX_UI_STATE_BYTES)
             .then_some(Routed::Message(Message::UiState { project_id, state })),
     }
@@ -1359,5 +1384,31 @@ mod tests {
         let out = encode_todo_push(1, None, payload(1).payload);
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert!(v["ui_locale"].is_null(), "旧 Host 无语言上下文时不内联字段");
+    }
+
+    #[test]
+    fn open_commit_rejects_non_hex_sha() {
+        let route = |sha: &str| route_event(&[], TodoWebviewEvent::OpenCommit { sha: sha.into() });
+        assert!(route("--upload-pack=x").is_none());
+        assert!(route(&"g".repeat(40)).is_none());
+        assert!(matches!(
+            route(&"a1".repeat(20)),
+            Some(Routed::OpenCommit { .. })
+        ));
+    }
+
+    #[test]
+    fn open_session_rejects_unknown_agent() {
+        let route = |agent: &str| {
+            route_event(
+                &[],
+                TodoWebviewEvent::OpenSession {
+                    conversation_id: "c".into(),
+                    agent: agent.into(),
+                },
+            )
+        };
+        assert!(route("external").is_none());
+        assert!(matches!(route("claude"), Some(Routed::OpenSession { .. })));
     }
 }
