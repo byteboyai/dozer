@@ -5,6 +5,7 @@ mod capability;
 mod conversation;
 mod group_chat;
 mod i18n;
+pub mod links;
 mod misc;
 mod preview;
 mod project;

@@ -5,15 +5,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytegit::{GitErrorKind, Repo, StatusOptions};
 use dozer_model::WorkInterval;
-use dozer_panel_todo::links::{CommitFacts, DetailLinks, LinkedCommit, LinkedSession, classify};
-
-/// 一次最多看多少条提交。
-pub(super) const MAX_COMMITS: usize = 500;
-
-/// 提交时间只有秒精度:比较前把毫秒时间降到整秒,同一秒内的提交不被漏掉。
-pub(super) fn floor_to_second(ms: u64) -> u64 {
-    ms / 1000 * 1000
-}
+use dozer_panel_todo::links::{
+    CommitFacts, DetailLinks, LinkedCommit, LinkedSession, MAX_COMMITS, classify, floor_to_second,
+};
 
 pub(super) fn millis(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)

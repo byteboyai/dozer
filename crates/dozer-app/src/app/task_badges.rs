@@ -7,9 +7,11 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use bytegit::{CommitId, Repo};
 use dozer_model::{ProjectWorkInterval, TodoInfo, TodoWorkState, WorkInterval};
-use dozer_panel_todo::links::{CommitFacts, TaskFacts, task_title, tasks_by_commit};
+use dozer_panel_todo::links::{
+    CommitFacts, MAX_COMMITS, TaskFacts, floor_to_second, task_title, tasks_by_commit,
+};
 
-use super::todo_links::{MAX_COMMITS, floor_to_second, millis};
+use super::todo_links::millis;
 use crate::extensions::git_log::{CommitTask, TaskBadges, TaskState};
 
 fn task_state(todo: &TodoInfo) -> TaskState {
