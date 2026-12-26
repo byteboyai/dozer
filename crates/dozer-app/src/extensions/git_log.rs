@@ -348,6 +348,10 @@ pub struct CommitTask {
     pub state: TaskState,
     /// 只是时间对得上,可能无关。
     pub possible: bool,
+    /// agent 复核结论:属于 / 无关;`None` = 没复核过。
+    pub verdict: Option<bool>,
+    /// 归属只来自复核(说明里没编号,时间也对不上)。
+    pub by_review_only: bool,
 }
 
 pub type TaskBadges = HashMap<CommitId, Vec<CommitTask>>;
@@ -359,7 +363,7 @@ const MAX_BADGE_IDS: usize = 3;
 fn badge_text(tasks: &[CommitTask]) -> Option<String> {
     let ids: Vec<String> = tasks
         .iter()
-        .filter(|t| !t.possible)
+        .filter(|t| !t.possible && !t.by_review_only)
         .map(|t| format!("#{}", t.todo_id))
         .collect();
     if ids.is_empty() {
@@ -2246,6 +2250,8 @@ mod tests {
             title: String::new(),
             state: TaskState::Pending,
             possible,
+            verdict: None,
+            by_review_only: false,
         }
     }
 
@@ -2258,6 +2264,9 @@ mod tests {
             Some("#2")
         );
         assert_eq!(badge_text(&[hit(1, true)]), None);
+        let mut reviewed = hit(3, false);
+        reviewed.by_review_only = true;
+        assert_eq!(badge_text(&[reviewed]), None);
     }
 
     #[test]

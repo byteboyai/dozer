@@ -17,6 +17,11 @@ function Rows({ commit, tasks }: { commit: string; tasks: CommitTask[] }) {
           <span class="task-id">#{task.id}</span>
           <span class="task-title">{task.title}</span>
           <span class="meta-note">{taskStateLabel(task.state)}</span>
+          {task.verdict === false ? (
+            <span class="meta-note review-unrelated">
+              {t('detail.tasks.verdict_unrelated', 'Review: unrelated')}
+            </span>
+          ) : null}
         </button>
       ))}
     </>
@@ -32,11 +37,22 @@ export function RelatedTasks({
   tasks: CommitTask[];
 }) {
   if (tasks.length === 0) return null;
-  const possible = tasks.filter((task) => task.possible);
+  // 与任务详情一致:复核认为属于的(原本只是可能、或复核补充的)单列一组。
+  const reviewed = tasks.filter(
+    (task) => task.by_review_only || (task.possible && task.verdict === true),
+  );
+  const rest = tasks.filter((task) => !reviewed.includes(task));
+  const possible = rest.filter((task) => task.possible);
   return (
     <section class="related-tasks">
       <h2>{t('detail.tasks.title', 'Related tasks')}</h2>
-      <Rows commit={commit} tasks={tasks.filter((task) => !task.possible)} />
+      <Rows commit={commit} tasks={rest.filter((task) => !task.possible)} />
+      {reviewed.length > 0 ? (
+        <>
+          <h3>{t('detail.tasks.reviewed', 'Agent review')}</h3>
+          <Rows commit={commit} tasks={reviewed} />
+        </>
+      ) : null}
       {possible.length > 0 ? (
         <>
           <h3>

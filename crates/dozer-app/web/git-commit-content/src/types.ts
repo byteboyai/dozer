@@ -56,6 +56,8 @@ export interface CommitTask {
   title: string;
   state: 'pending' | 'in_progress' | 'review' | 'blocked' | 'done' | 'suggested';
   possible: boolean;
+  verdict: boolean | null;
+  by_review_only: boolean;
 }
 
 export interface CommitDetail {

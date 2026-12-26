@@ -6,7 +6,7 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 use bytegit::{CommitId, Repo};
-use dozer_model::{ProjectWorkInterval, TodoInfo, TodoWorkState, WorkInterval};
+use dozer_model::{CommitReview, ProjectWorkInterval, TodoInfo, TodoWorkState, WorkInterval};
 use dozer_panel_todo::links::{
     CommitFacts, MAX_COMMITS, TaskFacts, floor_to_second, task_title, tasks_by_commit,
 };
@@ -34,6 +34,7 @@ pub(crate) fn collect(
     dir: &Path,
     todos: &[TodoInfo],
     intervals: &[ProjectWorkInterval],
+    reviews: &[CommitReview],
     now_ms: u64,
 ) -> TaskBadges {
     let Some(earliest) = todos.iter().map(|t| floor_to_second(t.created_ms)).min() else {
@@ -71,23 +72,47 @@ pub(crate) fn collect(
         })
         .collect();
     let by_id: HashMap<i64, &TodoInfo> = todos.iter().map(|t| (t.id, t)).collect();
-    tasks_by_commit(&tasks, &facts, now_ms)
-        .into_iter()
-        .filter_map(|(sha, hits)| {
-            let id: CommitId = sha.parse().ok()?;
-            let tasks = hits
+    let mut hits = tasks_by_commit(&tasks, &facts, now_ms);
+    let task = |todo_id: i64, possible: bool, verdict: Option<bool>, by_review_only: bool| {
+        let todo = by_id.get(&todo_id)?;
+        Some(CommitTask {
+            todo_id,
+            title: task_title(&todo.text),
+            state: task_state(todo),
+            possible,
+            verdict,
+            by_review_only,
+        })
+    };
+    let verdict = |sha: &str, todo_id: i64| {
+        reviews
+            .iter()
+            .find(|r| r.todo_id == todo_id && r.sha == sha)
+            .map(|r| r.belongs)
+    };
+    facts
+        .iter()
+        .filter_map(|fact| {
+            let found = hits.remove(&fact.sha).unwrap_or_default();
+            let mut tasks: Vec<CommitTask> = found
                 .iter()
                 .filter_map(|hit| {
-                    let todo = by_id.get(&hit.todo_id)?;
-                    Some(CommitTask {
-                        todo_id: hit.todo_id,
-                        title: task_title(&todo.text),
-                        state: task_state(todo),
-                        possible: hit.possible,
-                    })
+                    let judged = verdict(&fact.sha, hit.todo_id);
+                    task(hit.todo_id, hit.possible, judged, false)
                 })
                 .collect();
-            Some((id, tasks))
+            // 复核补充的:与任务详情一样,只认任务创建之后的提交。
+            tasks.extend(reviews.iter().filter_map(|r| {
+                let todo = by_id.get(&r.todo_id)?;
+                (r.belongs
+                    && r.sha == fact.sha
+                    && fact.time_ms >= floor_to_second(todo.created_ms)
+                    && !found.iter().any(|hit| hit.todo_id == r.todo_id))
+                .then(|| task(r.todo_id, false, Some(true), true))?
+            }));
+            tasks.sort_by_key(|t| t.todo_id);
+            let id: CommitId = fact.sha.parse().ok()?;
+            (!tasks.is_empty()).then_some((id, tasks))
         })
         .collect()
 }
@@ -97,7 +122,7 @@ mod tests {
     use super::*;
     use crate::extensions::git_log::DEFAULT_MAX_COMMITS;
     use bytegit::testutil::TempRepo;
-    use dozer_model::WorkInterval;
+    use dozer_model::{CommitReview, WorkInterval};
 
     fn todo(id: i64, extra: serde_json::Value) -> TodoInfo {
         let mut value = serde_json::json!({
@@ -131,6 +156,7 @@ mod tests {
             repo.path(),
             &[todo(7, serde_json::json!({}))],
             &[],
+            &[],
             200_000_000,
         );
         assert_eq!(
@@ -140,6 +166,8 @@ mod tests {
                 title: "任务7".into(),
                 state: TaskState::Pending,
                 possible: false,
+                verdict: None,
+                by_review_only: false,
             }]
         );
     }
@@ -153,6 +181,7 @@ mod tests {
             &[todo(7, serde_json::json!({}))],
             // 秒内的毫秒:同一秒的提交仍要算上。
             &[open_since(7, 100_000_900)],
+            &[],
             200_000_000,
         );
         assert!(found[&id][0].possible);
@@ -168,6 +197,7 @@ mod tests {
             repo.path(),
             &[todo(7, serde_json::json!({}))],
             &[],
+            &[],
             200_000_000,
         );
         assert_eq!(found.keys().copied().collect::<Vec<_>>(), [tagged]);
@@ -182,14 +212,14 @@ mod tests {
         for n in 1..=DEFAULT_MAX_COMMITS as i64 {
             repo.commit_file_at("a", &n.to_string(), "x", 100_000 + n);
         }
-        let found = collect(repo.path(), &[todo(7, serde_json::json!({}))], &[], 1);
+        let found = collect(repo.path(), &[todo(7, serde_json::json!({}))], &[], &[], 1);
         assert!(found.contains_key(&oldest));
     }
 
     #[test]
     fn not_a_repo_is_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let found = collect(dir.path(), &[todo(7, serde_json::json!({}))], &[], 1);
+        let found = collect(dir.path(), &[todo(7, serde_json::json!({}))], &[], &[], 1);
         assert!(found.is_empty());
     }
 
@@ -217,5 +247,51 @@ mod tests {
             TaskState::Blocked
         );
         assert_eq!(of(serde_json::json!({})), TaskState::Pending);
+    }
+
+    fn review(todo_id: i64, sha: bytegit::CommitId, belongs: bool) -> CommitReview {
+        CommitReview {
+            todo_id,
+            sha: sha.to_hex(),
+            belongs,
+            reason: "r".into(),
+            agent: "codex".into(),
+            session_id: None,
+            created_ms: 1,
+        }
+    }
+
+    #[test]
+    fn a_review_adds_a_task_without_a_badge() {
+        let repo = TempRepo::new();
+        let id = repo.commit_file_at("a", "1", "x", 100_000);
+        let older = repo.commit_file_at("b", "2", "y", 99_000);
+        let todos = [todo(7, serde_json::json!({}))];
+        let reviews = [review(7, id, true), review(7, older, true)];
+        let found = collect(repo.path(), &todos, &[], &reviews, 200_000_000);
+        assert!(found[&id][0].by_review_only);
+        assert_eq!(found[&id][0].verdict, Some(true));
+        assert!(!found[&id][0].possible);
+        assert!(!found.contains_key(&older), "早于任务创建的不算");
+        let no = [review(7, id, false)];
+        assert!(collect(repo.path(), &todos, &[], &no, 200_000_000).is_empty());
+    }
+
+    #[test]
+    fn a_rejected_possible_task_is_labelled() {
+        let repo = TempRepo::new();
+        let id = repo.commit_file_at("a", "1", "x", 100_000);
+        let found = collect(
+            repo.path(),
+            &[todo(7, serde_json::json!({}))],
+            &[open_since(7, 100_000_900)],
+            &[review(7, id, false)],
+            200_000_000,
+        );
+        let task = &found[&id][0];
+        assert_eq!(
+            (task.possible, task.verdict, task.by_review_only),
+            (true, Some(false), false)
+        );
     }
 }

@@ -271,6 +271,8 @@ pub struct CommitTaskDto {
     /// pending | in_progress | review | blocked | done | suggested
     pub state: &'static str,
     pub possible: bool,
+    pub verdict: Option<bool>,
+    pub by_review_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -528,6 +530,8 @@ fn detail_dto(detail: &CommitDetail, state: &super::State, locale: &str) -> Comm
                 super::TaskState::Done => "done",
             },
             possible: task.possible,
+            verdict: task.verdict,
+            by_review_only: task.by_review_only,
         })
         .collect();
     CommitDetailDto {
@@ -868,6 +872,8 @@ mod tests {
                 title: "任务7".into(),
                 state: super::super::TaskState::Review,
                 possible: true,
+                verdict: Some(false),
+                by_review_only: false,
             }],
         );
         state
@@ -889,6 +895,8 @@ mod tests {
                 title: "任务7".into(),
                 state: "review",
                 possible: true,
+                verdict: Some(false),
+                by_review_only: false,
             }]
         );
     }

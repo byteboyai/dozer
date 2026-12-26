@@ -355,8 +355,8 @@ test('related tasks are grouped and labelled', () => {
     <CommitDetailView
       detail={detail({
         tasks: [
-          { id: 12, title: '修登录', state: 'review', possible: false },
-          { id: 13, title: '另一件', state: 'in_progress', possible: true },
+          { id: 12, title: '修登录', state: 'review', possible: false, verdict: null, by_review_only: false },
+          { id: 13, title: '另一件', state: 'in_progress', possible: true, verdict: null, by_review_only: false },
         ],
       })}
       mode="split"
@@ -369,6 +369,27 @@ test('related tasks are grouped and labelled', () => {
   assert.match(html, /#12/);
   assert.match(html, /待验收/);
   assert.match(html, /同一时段，可能无关[\s\S]*#13/);
+});
+
+test('agent verdicts get their own group and label', () => {
+  const task = (id: number, possible: boolean, verdict: boolean | null, by_review_only: boolean) => ({
+    id, title: 't', state: 'review' as const, possible, verdict, by_review_only,
+  });
+  const html = render(
+    <CommitDetailView
+      detail={detail({
+        tasks: [task(12, false, false, false), task(13, true, true, false), task(14, false, true, true), task(15, true, false, false)],
+      })}
+      mode="split"
+      selectedFile={null}
+      revision={1}
+      onOpenFile={() => {}}
+    />,
+  );
+  const [confirmed, rest] = html.split('agent 复核</h3>');
+  assert.match(confirmed, /#12[\s\S]*复核：无关/);
+  assert.match(rest, /#13[\s\S]*#14/);
+  assert.match(rest, /同一时段，可能无关[\s\S]*#15[\s\S]*复核：无关/);
 });
 
 test('no related tasks means no section', () => {

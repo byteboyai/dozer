@@ -196,12 +196,17 @@ impl App {
                 .list_project_work_intervals(project_id)
                 .await
                 .unwrap_or_default();
+            // 读不到(旧 dozerd)按没有复核处理。
+            let reviews = service
+                .list_commit_reviews(project_id, None)
+                .await
+                .unwrap_or_default();
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64);
             let dir = repo.clone();
             let Ok(badges) = tokio::task::spawn_blocking(move || {
-                crate::app::task_badges::collect(&dir, &todos, &intervals, now_ms)
+                crate::app::task_badges::collect(&dir, &todos, &intervals, &reviews, now_ms)
             })
             .await
             else {
