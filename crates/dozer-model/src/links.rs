@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::WorkInterval;
+use crate::{CommitReview, WorkInterval};
 
 /// 一次最多看多少条提交。
 pub const MAX_COMMITS: usize = 500;
@@ -125,6 +125,67 @@ pub fn tasks_by_commit(
         }
     }
     out
+}
+
+/// 带复核结论的提交。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewedCommit {
+    pub commit: CommitFacts,
+    pub review: Option<CommitReview>,
+}
+
+/// 归属叠加复核结论后的分组;每组保持提交原有顺序。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reviewed {
+    /// 说明里写了编号的;可能带 `belongs = false`,界面据此提醒。
+    pub confirmed: Vec<ReviewedCommit>,
+    /// 复核认为属于、但不在 `confirmed` 里的。
+    pub reviewed: Vec<ReviewedCommit>,
+    /// 还没复核的可能提交。
+    pub possible: Vec<ReviewedCommit>,
+    /// 原属可能、复核认为无关的。
+    pub rejected: Vec<ReviewedCommit>,
+}
+
+/// `reviews` 只含这一条任务的结论;`commits` 是候选窗口内的全部提交,
+/// 指向窗口外提交号的结论忽略。归属本身不因结论改变。
+pub fn apply_reviews(
+    found: Classified,
+    commits: &[CommitFacts],
+    reviews: &[CommitReview],
+) -> Reviewed {
+    let contains = |list: &[CommitFacts], sha: &str| list.iter().any(|c| c.sha == sha);
+    let mut out = Reviewed::default();
+    for commit in commits {
+        let review = reviews.iter().find(|r| r.sha == commit.sha).cloned();
+        let belongs = review.as_ref().map(|r| r.belongs);
+        let group = if contains(&found.confirmed, &commit.sha) {
+            &mut out.confirmed
+        } else {
+            let possible = contains(&found.possible, &commit.sha);
+            match belongs {
+                Some(true) => &mut out.reviewed,
+                Some(false) if possible => &mut out.rejected,
+                None if possible => &mut out.possible,
+                _ => continue,
+            }
+        };
+        group.push(ReviewedCommit {
+            commit: commit.clone(),
+            review,
+        });
+    }
+    out
+}
+
+/// 复核会话就是做过这条任务的会话。
+pub fn is_self_review(review: &CommitReview, intervals: &[WorkInterval]) -> bool {
+    let Some(session) = review.session_id.as_deref() else {
+        return false;
+    };
+    intervals.iter().any(|i| {
+        i.session_id.as_deref() == Some(session) || i.conversation_id.as_deref() == Some(session)
+    })
 }
 
 /// 任务正文的首个非空行,去掉行首的标题/列表符号和行内的加粗、反引号。
@@ -289,5 +350,82 @@ mod tests {
         assert_eq!(task_title("## 标题"), "标题");
         assert_eq!(task_title("- 条目"), "条目");
         assert_eq!(task_title("  "), "");
+    }
+
+    fn review(sha: &str, belongs: bool) -> CommitReview {
+        CommitReview {
+            todo_id: 1,
+            sha: sha.into(),
+            belongs,
+            reason: "r".into(),
+            agent: "codex".into(),
+            session_id: Some("s".into()),
+            created_ms: 1,
+        }
+    }
+
+    fn reviewed(commits: &[ReviewedCommit]) -> Vec<&str> {
+        commits.iter().map(|c| c.commit.sha.as_str()).collect()
+    }
+
+    fn overlay(reviews: &[CommitReview]) -> Reviewed {
+        let commits = vec![
+            commit("tagged", "todo #1", 150),
+            commit("inside", "x", 160),
+            commit("outside", "x", 900),
+        ];
+        let found = classify(1, 0, &[interval(100, Some(200))], 1_000, commits.clone());
+        apply_reviews(found, &commits, reviews)
+    }
+
+    #[test]
+    fn verdicts_move_possible_commits() {
+        let yes = overlay(&[review("inside", true)]);
+        assert_eq!(reviewed(&yes.reviewed), ["inside"]);
+        assert!(yes.possible.is_empty());
+        let no = overlay(&[review("inside", false)]);
+        assert_eq!(reviewed(&no.rejected), ["inside"]);
+        assert!(no.possible.is_empty() && no.reviewed.is_empty());
+        let none = overlay(&[]);
+        assert_eq!(reviewed(&none.possible), ["inside"]);
+        assert!(none.possible[0].review.is_none());
+    }
+
+    #[test]
+    fn a_tagged_commit_stays_confirmed_when_rejected() {
+        let found = overlay(&[review("tagged", false)]);
+        assert_eq!(reviewed(&found.confirmed), ["tagged"]);
+        assert!(!found.confirmed[0].review.as_ref().unwrap().belongs);
+        assert!(found.rejected.is_empty());
+    }
+
+    #[test]
+    fn a_reviewer_can_add_a_commit_outside_both_lists() {
+        let yes = overlay(&[review("outside", true)]);
+        assert_eq!(reviewed(&yes.reviewed), ["outside"]);
+        let no = overlay(&[review("outside", false)]);
+        assert!(no.reviewed.is_empty() && no.rejected.is_empty());
+    }
+
+    /// rebase 后旧提交号不在窗口里。
+    #[test]
+    fn a_verdict_for_a_vanished_commit_is_ignored() {
+        let found = overlay(&[review("gone", true)]);
+        assert!(found.reviewed.is_empty() && found.rejected.is_empty());
+        assert_eq!(reviewed(&found.possible), ["inside"]);
+    }
+
+    #[test]
+    fn self_review_matches_session_or_conversation_id() {
+        let mut by_session = interval(0, None);
+        by_session.session_id = Some("s".into());
+        let mut by_conversation = interval(0, None);
+        by_conversation.conversation_id = Some("s".into());
+        assert!(is_self_review(&review("a", true), &[by_session]));
+        assert!(is_self_review(&review("a", true), &[by_conversation]));
+        assert!(!is_self_review(&review("a", true), &[interval(0, None)]));
+        let mut unknown = review("a", true);
+        unknown.session_id = None;
+        assert!(!is_self_review(&unknown, &[interval(0, None)]));
     }
 }
