@@ -263,6 +263,8 @@ pub(crate) enum Runner {
         webview_rects: Vec<(f32, f32, f32, f32)>,
         /// 控件请求的下一次重绘时间(页签淡入、提示延时),见 `redraw_schedule`。
         widget_redraw_at: Option<std::time::Instant>,
+        /// 独立弹窗里忙碌按钮动画的下一帧,见 `redraw_schedule::OverlayFrames`。
+        overlay_frames: crate::platform::redraw_schedule::OverlayFrames<winit::window::Window>,
         /// 本次 `sync_previews` 中**被丢弃或替换原生实例**的池槽 id(来自两个
         /// 池的 `PoolSyncOutcome::dropped`:预算淘汰、host 种类切换、项目切换
         /// 整池清空后重建等)。单固定槽面板(Usage/CodeHealth)在紧随其后的
@@ -3534,8 +3536,16 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         cause: winit::event::StartCause,
     ) {
         if let winit::event::StartCause::ResumeTimeReached { .. } = cause
-            && let Self::Ready { app, window, .. } = self
+            && let Self::Ready {
+                app,
+                window,
+                overlay_frames,
+                ..
+            } = self
         {
+            for overlay in overlay_frames.take_due(std::time::Instant::now()) {
+                overlay.request_redraw();
+            }
             // Todo 面板可见时轮询磁盘上的 `.dozer/todo.md`,agent 或用户
             // 在编辑器中改完文件,面板能自动跟上。
             app.poll_todo_if_visible();
@@ -3596,9 +3606,11 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             app,
             browser_native,
             widget_redraw_at,
+            overlay_frames,
             ..
         } = self
         {
+            let next_overlay = overlay_frames.wake_in(std::time::Instant::now());
             // 控件请求已过点(这一帧画得比请求间隔还久)也要立刻唤醒重绘,
             // 丢掉会让淡入停在半途;每帧重绘都会清掉它,不会空转。
             let next_widget = crate::platform::redraw_schedule::wake_in(
@@ -3623,7 +3635,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             // Browser Use 的条件等待/拖拽：事件环只在输入和 CEF 自己的调度时醒，
             // 这类定时操作要自己排下一拍。
             let next_browser_timed = browser_native.cef_timed_poll_interval();
-            let wakes: [(bool, Duration); 14] = [
+            let wakes: [(bool, Duration); 15] = [
                 (
                     app.any_hover_anim_active(),
                     crate::event::HOVER_ANIM_INTERVAL,
@@ -3657,6 +3669,10 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 // only schedule the next poll when no request is pending.
                 (next_locale.is_some(), next_locale.unwrap_or(Duration::ZERO)),
                 (next_widget.is_some(), next_widget.unwrap_or(Duration::ZERO)),
+                (
+                    next_overlay.is_some(),
+                    next_overlay.unwrap_or(Duration::ZERO),
+                ),
                 (
                     next_browser_timed.is_some(),
                     next_browser_timed.unwrap_or(Duration::ZERO),
@@ -3897,6 +3913,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 webview_project: None,
                 webview_rects: Vec::new(),
                 widget_redraw_at: None,
+                overlay_frames: Default::default(),
                 pool_dropped_ids: std::collections::HashSet::new(),
                 cursor_phys: winit::dpi::PhysicalPosition::new(0.0, 0.0),
                 files_dragging: false,

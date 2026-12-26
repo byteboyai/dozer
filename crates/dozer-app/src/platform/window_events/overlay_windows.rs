@@ -22,6 +22,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             search_overlay,
             ..
         } = self
@@ -34,7 +35,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Search(extensions::search::Message::SearchClose));
@@ -92,6 +96,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             file_history_overlay,
             ..
         } = self
@@ -104,7 +109,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::FileHistory(
@@ -162,6 +170,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             edit_history_overlay,
             ..
         } = self
@@ -174,7 +183,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::EditHistory(
@@ -207,6 +219,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             project_create_overlay,
             ..
         } = self
@@ -219,7 +232,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::ProjectCreate(
@@ -259,6 +275,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             settings_overlay,
             ..
         } = self
@@ -271,7 +288,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Settings(extensions::settings::Message::Close));
@@ -376,6 +396,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             database_drivers_overlay,
             ..
         } = self
@@ -388,7 +409,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Database(
@@ -422,6 +446,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             database_source_overlay,
             ..
         } = self
@@ -434,7 +459,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Database(
@@ -468,6 +496,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             files_move_overlay,
             ..
         } = self
@@ -480,7 +509,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Files(files::Message::MoveCancel));
@@ -511,6 +543,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             project_scaffold_overlay,
             ..
         } = self
@@ -523,7 +556,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Project(
@@ -550,6 +586,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             project_delete_overlay,
             ..
         } = self
@@ -562,7 +599,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Project(
@@ -595,6 +635,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             ssh_host_overlay,
             ..
         } = self
@@ -607,7 +648,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Ssh(extensions::ssh::Message::DraftCancel));
@@ -637,6 +681,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             group_chat_create_overlay,
             ..
         } = self
@@ -649,7 +694,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 let msg = overlay.cancel_message();
@@ -712,6 +760,7 @@ impl Runner {
     ) -> bool {
         if let Self::Ready {
             app,
+            overlay_frames,
             todo_detail_overlay,
             ..
         } = self
@@ -724,7 +773,10 @@ impl Runner {
                 let owner = overlay.window_arc();
                 byteui::feedback::math_curve::with_animation_paused(
                     !owner.has_focus() || owner.is_minimized().unwrap_or(false),
-                    || overlay.redraw(app),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Todo(crate::extensions::todo::Message::DetailClose));

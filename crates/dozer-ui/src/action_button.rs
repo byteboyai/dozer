@@ -19,6 +19,7 @@ const STEPS: usize = 24;
 
 thread_local! {
     static PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ANIMATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// 在这次视图构建里停掉流光(窗口不可见时由宿主传 `true`)。
@@ -27,6 +28,12 @@ pub fn with_animation_paused<T>(paused: bool, build: impl FnOnce() -> T) -> T {
     let built = build();
     PAUSED.with(|state| state.set(previous));
     built
+}
+
+/// 上次调用以来本线程有没有建出过忙碌中的按钮(读完清零)。给不处理控件
+/// 重绘请求的自管窗口用,让它们自己排下一帧。
+pub fn take_animating() -> bool {
+    ANIMATING.with(|state| state.replace(false))
 }
 
 pub struct ActionButton<M> {
@@ -52,6 +59,9 @@ pub fn action_button<'a, M: Clone + 'a>(
             ..colors.dim
         }
     };
+    if spec.busy {
+        ANIMATING.with(|state| state.set(true));
+    }
     let size = byteui::theme::icon_size::row();
     let icon: Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> = if spec.busy {
         byteui::feedback::math_curve::view_animated_with_color::<M>(
@@ -198,6 +208,26 @@ impl<M> canvas::Program<M, iced_widget::Theme, iced_renderer::Renderer> for Bord
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn build(busy: bool) {
+        let _ = action_button(ActionButton {
+            icon: b"<svg/>",
+            label: "x".into(),
+            busy,
+            on_press: Some(()),
+        });
+    }
+
+    /// 自管绘制的窗口靠它知道这一帧里有没有要继续播的动画。
+    #[test]
+    fn building_a_busy_button_is_reported_once() {
+        take_animating();
+        build(false);
+        assert!(!take_animating());
+        build(true);
+        assert!(take_animating());
+        assert!(!take_animating());
+    }
 
     #[test]
     fn highlight_path_follows_the_rounded_border_and_wraps() {
