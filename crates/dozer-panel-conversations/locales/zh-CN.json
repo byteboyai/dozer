@@ -10,6 +10,7 @@
   "row.task_suffix_truncated": " · 关联任务: {text}…",
   "more": "更多",
   "error.list_load_failed": "会话列表加载失败: {e}",
+  "error.load_more_failed": "加载更多失败: {e}",
   "common.loading": "加载中…",
   "panel.collapse_list": "收起列表",
   "panel.expand_list": "展开列表",

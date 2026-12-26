@@ -207,6 +207,20 @@ pub fn update(
                         write_review_snapshot(ws_state, ctx);
                     }
                 }
+                // 追加失败不能写 `error`:那会撤掉网页,把已载入的内容换成错误页。
+                Err(error) if append => {
+                    ws_state.outbox.push_keyed_cooldown(
+                        dozer_panel_host::NoticeLevel::Error,
+                        crate::i18n::keyed_args(
+                            "error.load_more_failed",
+                            "Failed to load more: {e}",
+                            &[("e", error.as_str())],
+                        ),
+                        "conversations-load-more",
+                        std::time::Instant::now(),
+                    );
+                    publish_review(ws_state, ctx);
+                }
                 Err(error) => rv.error = Some(error),
             }
         }

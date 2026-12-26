@@ -895,3 +895,32 @@ fn summary_completion_from_a_closed_workspace_is_rejected_by_the_new_owner() {
     assert!(!reopened.summary_generating("a"));
     assert!(reopened.take_outbox().is_empty());
 }
+#[test]
+fn a_failed_load_more_keeps_the_loaded_turns_and_only_reports() {
+    let turns: Vec<_> = (0..200).map(|i| turn(i, "x")).collect();
+    let fake = FakeConversation::default().with_turns("a", turns);
+    let f = Fixture::new(fake, FakeSummary::default());
+    let mut state = state();
+    open(&f, &mut state, "a");
+    let before = snapshot(&state);
+    let shown = state.review.as_ref().unwrap().entries.len();
+    state.take_review_refresh();
+
+    f.send(
+        &mut state,
+        Message::ReviewLoaded {
+            source: ReviewSource::Conversation("a".into()),
+            append: true,
+            result: Err("boom".into()),
+        },
+    );
+
+    let rv = state.review.as_ref().unwrap();
+    assert_eq!((rv.error.as_deref(), rv.entries.len()), (None, shown));
+    assert_eq!(snapshot(&state), before);
+    // 网页要换上新数据,"加载更多"按钮才会从忙碌中恢复。
+    assert!(state.take_review_refresh());
+    let notices = state.take_outbox();
+    assert_eq!(notices.len(), 1);
+    assert!(crate::i18n::render(&notices[0].text, "en").contains("boom"));
+}
