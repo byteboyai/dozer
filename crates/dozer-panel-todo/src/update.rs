@@ -331,6 +331,8 @@ pub fn update(
             ws_state.prune_category_filters();
         }
         Message::LoadFailed(kind, message) => {
+            // 列表没载成:别让之前要打开的任务在以后某次刷新时突然弹出来。
+            ws_state.pending_open = None;
             if kind == ServiceErrorKind::Unavailable {
                 ws_state
                     .diagnostics

@@ -23,6 +23,46 @@ impl App {
         self.todo_detail_fetch();
     }
 
+    /// 从别的面板打开某任务的详情(Git Log 点提交所属的任务)。
+    pub(crate) fn todo_detail_open_by_id(&mut self, todo_id: i64) {
+        self.show_panel(PanelKind::Todo);
+        let found = self
+            .active_workspace()
+            .and_then(|ws| ws.todo.items().iter().position(|t| t.id == todo_id));
+        if let Some(idx) = found {
+            self.todo_detail_open(idx, vec![todo_id]);
+            return;
+        }
+        // 列表还没载入过(或没刷到):先记下,载入后再开。
+        let Some(project_id) = self.active_project_id else {
+            return;
+        };
+        let service = crate::host_adapters::services::services_for(&self.client).todo;
+        let handle = self.handle.clone();
+        let proxy = self.proxy.clone();
+        let emit = move |m: todo::Message| {
+            let _ = proxy.send_event(Message::Todo(m));
+        };
+        self.with_focused_project(|ws, _io| {
+            ws.todo.request_open(todo_id);
+            todo::request_todos_refresh(&ws.todo.requests, project_id, &service, &handle, emit);
+        });
+    }
+
+    /// 任务列表载入后,打开此前要求打开的那条。
+    pub(crate) fn todo_detail_open_pending(&mut self) {
+        let mut outcome = todo::PendingOpen::None;
+        self.with_focused_project(|ws, _io| outcome = ws.todo.take_pending_open());
+        if let todo::PendingOpen::Open(idx) = outcome
+            && let Some(id) = self
+                .active_workspace()
+                .and_then(|ws| ws.todo.items().get(idx))
+                .map(|item| item.id)
+        {
+            self.todo_detail_open(idx, vec![id]);
+        }
+    }
+
     /// 后台算当前弹窗任务的关联(会话、提交、未提交改动),不阻塞弹窗打开。
     fn todo_detail_fetch_links(&mut self) {
         let Some((project_id, repo)) = self.todo_detail_repo() else {

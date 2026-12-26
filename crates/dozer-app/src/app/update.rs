@@ -337,7 +337,13 @@ impl App {
             Message::Todo(todo::Message::DetailNavigate(delta)) => {
                 self.todo_detail_navigate(delta);
             }
-            Message::Todo(msg) => self.update_todo_ui(msg),
+            Message::Todo(msg) => {
+                let list_loaded = matches!(msg, todo::Message::Loaded(_));
+                self.update_todo_ui(msg);
+                if list_loaded {
+                    self.todo_detail_open_pending();
+                }
+            }
             Message::MemoryContentWebviewEvent(event) => self.on_memory_webview_event(event),
             Message::GroupChatContentWebviewEvent(event) => self.on_group_chat_webview_event(event),
             Message::GroupChatShell(crate::extensions::group_chat::ShellMessage::Retry) => {

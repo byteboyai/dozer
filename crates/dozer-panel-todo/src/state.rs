@@ -169,9 +169,22 @@ pub struct DetailFileView {
     pub kind: &'static str,
 }
 
+/// 别处(Git Log)要求打开某任务详情的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingOpen {
+    /// 没有待打开的任务。
+    None,
+    /// 在列表里的下标。
+    Open(usize),
+    /// 任务已不存在(提示已放进 `outbox`)。
+    Missing,
+}
+
 /// Todo 面板挂在每个 `Workspace` 上的状态。
 #[derive(Default)]
 pub struct WorkspaceState {
+    /// 列表载入后要打开详情的任务。
+    pub pending_open: Option<i64>,
     pub requests: dozer_panel_host::RequestTrackers,
     /// 待发提示(失败/被拒等一次性反馈)。`App::update` 的包装函数每次处理完消息后
     /// 统一排空成 Toast,见 `dozer_panel_host::NoticeOutbox`。
@@ -690,6 +703,32 @@ impl WorkspaceState {
         None
     }
 
+    /// 记下"列表载入后打开这条任务"。
+    pub fn request_open(&mut self, todo_id: i64) {
+        self.pending_open = Some(todo_id);
+    }
+
+    /// 列表载入后调用一次。
+    pub fn take_pending_open(&mut self) -> PendingOpen {
+        let Some(id) = self.pending_open.take() else {
+            return PendingOpen::None;
+        };
+        match self.items.iter().position(|item| item.id == id) {
+            Some(idx) => PendingOpen::Open(idx),
+            None => {
+                self.outbox.push(
+                    dozer_panel_host::NoticeLevel::Warning,
+                    dozer_model::LocalizedText::keyed(
+                        TODO_OWNER,
+                        "error.task_missing",
+                        "This task no longer exists",
+                    ),
+                );
+                PendingOpen::Missing
+            }
+        }
+    }
+
     pub fn close_detail(&mut self) {
         self.detail_watch = None;
         self.detail_nonce = self.detail_nonce.wrapping_add(1);
@@ -1122,5 +1161,44 @@ mod detail_popup_tests {
         assert!(ws.detail_links.is_some());
         ws.open_detail(1, Vec::new());
         assert!(ws.detail_links.is_none());
+    }
+}
+
+#[cfg(test)]
+mod pending_open_tests {
+    use super::*;
+
+    fn item(id: i64) -> dozer_model::TodoInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "project_id": 1, "text": "t", "done": false, "rank": 0, "created_ms": 0,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn pending_open_resolves_once_the_list_has_the_task() {
+        let mut ws = WorkspaceState::default();
+        ws.request_open(2);
+        ws.items = vec![item(1), item(2)];
+        assert_eq!(ws.take_pending_open(), PendingOpen::Open(1));
+        assert_eq!(ws.take_pending_open(), PendingOpen::None);
+    }
+
+    #[test]
+    fn pending_open_reports_a_deleted_task() {
+        let mut ws = WorkspaceState::default();
+        ws.request_open(9);
+        ws.items = vec![item(1)];
+        assert_eq!(ws.take_pending_open(), PendingOpen::Missing);
+        assert_eq!(ws.outbox.take().len(), 1);
+        assert_eq!(ws.take_pending_open(), PendingOpen::None);
+    }
+
+    #[test]
+    fn no_request_is_none() {
+        assert_eq!(
+            WorkspaceState::default().take_pending_open(),
+            PendingOpen::None
+        );
     }
 }

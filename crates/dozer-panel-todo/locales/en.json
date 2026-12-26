@@ -32,6 +32,7 @@
   "detail.edit_empty": "Content cannot be empty",
   "detail.edit_too_long": "Content is too long",
   "detail.submit": "Send",
+  "error.task_missing": "This task no longer exists",
   "error.action_failed": "Todo operation failed: {e}",
   "error.tasks_load_failed": "Failed to load tasks: {message}",
   "error.category_failed": "Category operation failed: {e}",
