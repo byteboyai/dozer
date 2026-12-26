@@ -40,6 +40,7 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::GetTodoDetail { .. }
             | Request::SetTodoStatus { .. }
             | Request::ListTodoWorkIntervals { .. }
+            | Request::ListProjectWorkIntervals { .. }
             | Request::SessionBriefing { .. }
             | Request::ListMemories { .. }
             | Request::WriteMemory { .. }
@@ -414,8 +415,17 @@ pub(crate) fn handle(
                 message: format!("设置任务状态失败: {e}"),
             },
         },
+        Request::ListProjectWorkIntervals { project_id } => {
+            crate::work_intervals::settle_exited(&todos, None, &registry, &transcripts);
+            match todos.project_work_intervals(project_id) {
+                Ok(intervals) => Reply::ProjectWorkIntervals { intervals },
+                Err(e) => Reply::Error {
+                    message: format!("读取项目工作时段失败: {e}"),
+                },
+            }
+        }
         Request::ListTodoWorkIntervals { todo_id } => {
-            crate::work_intervals::settle_exited(&todos, todo_id, &registry, &transcripts);
+            crate::work_intervals::settle_exited(&todos, Some(todo_id), &registry, &transcripts);
             match todos.work_intervals(todo_id) {
                 Ok(intervals) => Reply::TodoWorkIntervals { intervals },
                 Err(e) => Reply::Error {

@@ -9,9 +9,9 @@ use dozer_core::protocol::{
     AgentKind, BookmarkInfo, BookmarkScope, CapabilityRequest, CapabilityResult, CategoryInfo,
     CategoryMoveDirection, CodeHealthReportInfo, ConversationSummary, GroupCancelScope, GroupInfo,
     GroupMessageInfo, GroupSummaryState, LocalePreference, LocaleSnapshot, LocaleWriteOutcome,
-    LocateReport, PreviewCommand, PreviewContext, ProjectInfo, Reply, Request, SessionInfo,
-    SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload, WorkInterval,
-    decode_line,
+    LocateReport, PreviewCommand, PreviewContext, ProjectInfo, ProjectWorkInterval, Reply, Request,
+    SessionInfo, SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload,
+    WorkInterval, decode_line,
 };
 use dozer_services::{
     BookmarkService, BoxFuture, CodeHealthService, ContextService, ConversationRows,
@@ -1765,6 +1765,20 @@ impl Client {
             .await?
         {
             Reply::TodoWorkIntervals { intervals } => Ok(intervals),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    pub async fn list_project_work_intervals(
+        &self,
+        project_id: i64,
+    ) -> Result<Vec<ProjectWorkInterval>> {
+        match self
+            .roundtrip(&Request::ListProjectWorkIntervals { project_id })
+            .await?
+        {
+            Reply::ProjectWorkIntervals { intervals } => Ok(intervals),
             Reply::Error { message } => Err(anyhow::anyhow!(message)),
             other => bail!("意外应答: {other:?}"),
         }

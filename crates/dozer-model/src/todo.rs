@@ -34,6 +34,13 @@ pub struct WorkInterval {
     pub ended_ms: Option<u64>,
 }
 
+/// 带所属任务的工作时段(按项目批量查询时用)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectWorkInterval {
+    pub todo_id: i64,
+    pub interval: WorkInterval,
+}
+
 /// `todos.work_state`:进行到哪了。只对未完成、未搁置的任务有意义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

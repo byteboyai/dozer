@@ -130,6 +130,13 @@ pub trait TodoService: Send + Sync {
     ) -> BoxFuture<'_, Result<Vec<dozer_model::WorkInterval>, ServiceError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// 某项目全部任务的工作时段。默认按"没有记录"处理。
+    fn list_project_work_intervals(
+        &self,
+        _project_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<dozer_model::ProjectWorkInterval>, ServiceError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     fn add_todo(&self, project_id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>>;
     /// 带分类与计划日期新增。默认实现只给不支持这两项的宿主兜底。
     fn add_todo_with(

@@ -2,7 +2,7 @@
 //! 提交归属由界面在打开任务详情时现算。
 
 use anyhow::Result;
-use dozer_core::protocol::WorkInterval;
+use dozer_core::protocol::{ProjectWorkInterval, WorkInterval};
 use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, params};
 
@@ -96,6 +96,23 @@ impl TodoStore {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// 某项目全部任务的时段(Git Log 标记提交用)。
+    pub fn project_work_intervals(&self, project_id: i64) -> Result<Vec<ProjectWorkInterval>> {
+        let conn = self.conn.lock_recover("todo.db");
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {COLUMNS}, todo_id FROM todo_work_intervals
+              WHERE todo_id IN (SELECT id FROM todos WHERE project_id = ?1)
+              ORDER BY todo_id, started_ms, id"
+        ))?;
+        let rows = stmt.query_map([project_id], |row| {
+            Ok(ProjectWorkInterval {
+                todo_id: row.get(5)?,
+                interval: row_to_interval(row)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// 逐段核对并落库:`settle` 返回改过的值(结束时间、对话 id),没变化返回 `None`。
     /// `todo_id` 为 `None` 时处理所有任务的**未结束**时段(启动时收拾孤儿)。
     pub fn settle_intervals(
@@ -153,11 +170,11 @@ pub(crate) fn record_start(
 /// 读取前核对:会话已退出的未结束时段按退出时间结束;缺对话 id 的再解析一次。
 pub(crate) fn settle_exited(
     todos: &TodoStore,
-    todo_id: i64,
+    todo_id: Option<i64>,
     registry: &crate::registry::SessionRegistry,
     transcripts: &crate::transcripts::TranscriptStore,
 ) {
-    let settled = todos.settle_intervals(Some(todo_id), |interval| {
+    let settled = todos.settle_intervals(todo_id, |interval| {
         let session = registry.get(interval.session_id.as_deref()?)?;
         Some(WorkInterval {
             ended_ms: interval.ended_ms.or_else(|| session.exited_ms()),
@@ -169,7 +186,7 @@ pub(crate) fn settle_exited(
         })
     });
     if let Err(error) = settled {
-        dozer_core::log_warn!(LOG, %error, todo_id, "核对任务工作时段失败");
+        dozer_core::log_warn!(LOG, %error, ?todo_id, "核对任务工作时段失败");
     }
 }
 
@@ -292,6 +309,17 @@ mod tests {
             (after.ended_ms, after.conversation_id.as_deref()),
             (Some(10), Some("c"))
         );
+    }
+
+    #[test]
+    fn project_intervals_only_cover_that_project() {
+        let (_dir, store, id) = store();
+        let other = store.add(2, "别的项目", None).unwrap().id;
+        open(&store, id, 10);
+        open(&store, other, 20);
+        let all = store.project_work_intervals(1).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!((all[0].todo_id, all[0].interval.started_ms), (id, 10));
     }
 
     #[test]
