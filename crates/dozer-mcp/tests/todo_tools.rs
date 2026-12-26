@@ -745,3 +745,67 @@ async fn the_review_records_the_session() {
         Some(f.session_id.as_str())
     );
 }
+
+#[tokio::test]
+async fn a_reworded_commit_can_still_be_reviewed() {
+    let f = review_fixture().await;
+    let git = |args: &[&str], envs: &[(&str, String)]| {
+        let mut command = std::process::Command::new("git");
+        command.args(args).current_dir(f.repo.path());
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        assert!(command.status().unwrap().success());
+    };
+    // 作者时间改到任务创建之前,提交时间保持现在。
+    git(
+        &["commit", "-q", "--amend", "--no-edit", "--date=@1000 +0000"],
+        &[
+            ("GIT_COMMITTER_NAME", "t".into()),
+            ("GIT_COMMITTER_EMAIL", "t@example.com".into()),
+        ],
+    );
+    let head = bytegit::Repo::discover_workdir(f.repo.path())
+        .unwrap()
+        .log(bytegit::LogOptions::new(1))
+        .unwrap()[0]
+        .id
+        .to_hex();
+    assert_eq!(f.submit(f.todo_id, &[(&head, true, "ok")]).await, Ok(1));
+    assert_eq!(entry(&f.commits().await, &head)["group"], "reviewed");
+}
+
+/// 面板派发的 agent 自己复核:记它自己的会话与 agent,不借同目录终端会话的名。
+#[tokio::test]
+async fn a_dispatched_review_does_not_borrow_a_sibling_agent() {
+    let f = review_fixture().await;
+    let dispatched = "task-1-123".to_string();
+    let server = DozerMcpServer::new(
+        Client::new(f.client.socket_path().to_path_buf()),
+        dispatched.clone(),
+    )
+    .with_cwd(Some(f.repo.path().to_path_buf()));
+    server
+        .submit_todo_commit_review(Parameters(SubmitTodoCommitReviewParams {
+            id: f.todo_id,
+            reviews: vec![CommitReviewInput {
+                commit: f.tagged.clone(),
+                belongs: true,
+                reason: "ok".into(),
+            }],
+        }))
+        .await
+        .unwrap();
+    let project = f.client.list_projects().await.unwrap().remove(0);
+    let reviews = f
+        .client
+        .list_commit_reviews(project.id, Some(f.todo_id))
+        .await
+        .unwrap();
+    assert_eq!(reviews[0].session_id.as_deref(), Some(dispatched.as_str()));
+    assert_eq!(
+        reviews[0].conversation_id.as_deref(),
+        Some(dispatched.as_str())
+    );
+    assert_eq!(reviews[0].agent, "unknown");
+}

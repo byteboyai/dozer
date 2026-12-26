@@ -440,12 +440,27 @@ pub(crate) fn handle(
             verdicts,
             agent,
             session_id,
-        } => match todos.save_commit_reviews(todo_id, &verdicts, &agent, session_id.as_deref()) {
-            Ok(reviews) => Reply::CommitReviews { reviews },
-            Err(e) => Reply::Error {
-                message: format!("保存复核结论失败: {e}"),
-            },
-        },
+        } => {
+            let conversation_id = session_id.as_deref().and_then(|sid| {
+                if dozer_core::protocol::is_dispatch_session(sid) {
+                    return Some(sid.to_string());
+                }
+                registry
+                    .get(sid)
+                    .and_then(|s| conversation_id_for_session(&s, &transcripts))
+            });
+            let reviewer = crate::commit_reviews::Reviewer {
+                agent: &agent,
+                session_id: session_id.as_deref(),
+                conversation_id: conversation_id.as_deref(),
+            };
+            match todos.save_commit_reviews(todo_id, &verdicts, &reviewer) {
+                Ok(reviews) => Reply::CommitReviews { reviews },
+                Err(e) => Reply::Error {
+                    message: format!("保存复核结论失败: {e}"),
+                },
+            }
+        }
         Request::ListCommitReviews {
             project_id,
             todo_id,

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use bytegit::{CommitId, Repo};
 use dozer_model::{CommitReview, ProjectWorkInterval, TodoInfo, TodoWorkState, WorkInterval};
@@ -37,14 +37,15 @@ pub(crate) fn collect(
     reviews: &[CommitReview],
     now_ms: u64,
 ) -> TaskBadges {
-    let Some(earliest) = todos.iter().map(|t| floor_to_second(t.created_ms)).min() else {
+    if todos.is_empty() {
         return TaskBadges::new();
-    };
+    }
     let Ok(repo) = Repo::discover_workdir(dir) else {
         return TaskBadges::new();
     };
-    let since = UNIX_EPOCH + Duration::from_millis(earliest);
-    let Ok(commits) = repo.log_local_branches(since, MAX_COMMITS) else {
+    // 不用 `since` 预筛:它按作者时间过滤,而归属按提交时间认定,改写过的提交
+    // 会被漏掉。三处(任务详情、Git Log、MCP)口径一致。
+    let Ok(commits) = repo.log_local_branches(UNIX_EPOCH, MAX_COMMITS) else {
         return TaskBadges::new();
     };
     let facts: Vec<CommitFacts> = commits
@@ -257,6 +258,7 @@ mod tests {
             reason: "r".into(),
             agent: "codex".into(),
             session_id: None,
+            conversation_id: None,
             created_ms: 1,
         }
     }
@@ -293,5 +295,33 @@ mod tests {
             (task.possible, task.verdict, task.by_review_only),
             (true, Some(false), false)
         );
+    }
+
+    /// 改写过的提交:作者时间早于任务,提交时间晚于任务。按提交时间算。
+    fn amend_at(dir: &Path, secs: i64) {
+        let status = std::process::Command::new("git")
+            .args(["commit", "-q", "--amend", "--no-edit"])
+            .env("GIT_COMMITTER_DATE", format!("@{secs} +0000"))
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn a_reworded_commit_is_judged_by_its_commit_time() {
+        let repo = TempRepo::new();
+        repo.commit_file_at("a", "1", "todo #7", 99_000);
+        amend_at(repo.path(), 100_002);
+        let found = collect(
+            repo.path(),
+            &[todo(7, serde_json::json!({}))],
+            &[],
+            &[],
+            200_000_000,
+        );
+        assert_eq!(found.len(), 1);
     }
 }

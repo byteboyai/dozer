@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use dozer_core::protocol::{CommitReview, CommitVerdict};
 use dozer_core::sync::LockRecover;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::todo::TodoStore;
 
@@ -14,6 +14,7 @@ pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS todo_commit_reviews 
     reason TEXT NOT NULL,
     agent TEXT NOT NULL,
     session_id TEXT,
+    conversation_id TEXT,
     created_ms INTEGER NOT NULL,
     PRIMARY KEY (todo_id, sha)
  );";
@@ -49,20 +50,52 @@ fn checked(verdict: &CommitVerdict) -> Result<CommitVerdict> {
     })
 }
 
+/// 谁做的这次复核。
+pub struct Reviewer<'a> {
+    pub agent: &'a str,
+    pub session_id: Option<&'a str>,
+    pub conversation_id: Option<&'a str>,
+}
+
+/// 派发执行的会话用派发时记下的 agent:MCP 端看不到它,给的名字可能借自同目录的
+/// 别的会话。
+fn dispatch_agent(conn: &Connection, session_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT agent FROM todo_work_intervals
+              WHERE session_id = ?1 AND agent IS NOT NULL
+                AND todo_id IN (SELECT id FROM todos WHERE dispatch_session_id = ?1)
+              ORDER BY id DESC LIMIT 1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 impl TodoStore {
     /// 一批结论在一个事务里写:任一条不合格或任务不存在,一条都不写。
     pub fn save_commit_reviews(
         &self,
         todo_id: i64,
         verdicts: &[CommitVerdict],
-        agent: &str,
-        session_id: Option<&str>,
+        reviewer: &Reviewer<'_>,
     ) -> Result<Vec<CommitReview>> {
         let verdicts = verdicts.iter().map(checked).collect::<Result<Vec<_>>>()?;
         let created_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
         let mut conn = self.conn.lock_recover("todo.db");
+        let Reviewer {
+            session_id,
+            conversation_id,
+            ..
+        } = *reviewer;
+        let agent = match session_id {
+            Some(id) if dozer_core::protocol::is_dispatch_session(id) => {
+                dispatch_agent(&conn, id)?.unwrap_or_else(|| "unknown".into())
+            }
+            _ => reviewer.agent.to_owned(),
+        };
         let tx = conn.transaction()?;
         let exists: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM todos WHERE id = ?1)",
@@ -76,8 +109,9 @@ impl TodoStore {
         for verdict in verdicts {
             tx.execute(
                 "INSERT OR REPLACE INTO todo_commit_reviews
-                    (todo_id, sha, belongs, reason, agent, session_id, created_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    (todo_id, sha, belongs, reason, agent, session_id, conversation_id,
+                     created_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     todo_id,
                     verdict.sha,
@@ -85,6 +119,7 @@ impl TodoStore {
                     verdict.reason,
                     agent,
                     session_id,
+                    conversation_id,
                     created_ms as i64
                 ],
             )?;
@@ -93,8 +128,9 @@ impl TodoStore {
                 sha: verdict.sha,
                 belongs: verdict.belongs,
                 reason: verdict.reason,
-                agent: agent.to_owned(),
+                agent: agent.clone(),
                 session_id: session_id.map(str::to_owned),
+                conversation_id: conversation_id.map(str::to_owned),
                 created_ms,
             });
         }
@@ -110,7 +146,7 @@ impl TodoStore {
     ) -> Result<Vec<CommitReview>> {
         let conn = self.conn.lock_recover("todo.db");
         let mut stmt = conn.prepare(
-            "SELECT todo_id, sha, belongs, reason, agent, session_id, created_ms
+            "SELECT todo_id, sha, belongs, reason, agent, session_id, created_ms, conversation_id
                FROM todo_commit_reviews
               WHERE todo_id IN (SELECT id FROM todos WHERE project_id = ?1)
                 AND (?2 IS NULL OR todo_id = ?2)
@@ -125,6 +161,7 @@ impl TodoStore {
                 agent: row.get(4)?,
                 session_id: row.get(5)?,
                 created_ms: row.get::<_, i64>(6)? as u64,
+                conversation_id: row.get(7)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -153,8 +190,16 @@ mod tests {
         }
     }
 
+    fn reviewer<'a>(agent: &'a str, session_id: &'a str) -> Reviewer<'a> {
+        Reviewer {
+            agent,
+            session_id: Some(session_id),
+            conversation_id: Some("conv"),
+        }
+    }
+
     fn save(store: &TodoStore, id: i64, verdicts: &[CommitVerdict]) -> Result<Vec<CommitReview>> {
-        store.save_commit_reviews(id, verdicts, "claude", Some("s1"))
+        store.save_commit_reviews(id, verdicts, &reviewer("claude", "s1"))
     }
 
     #[test]
@@ -170,6 +215,7 @@ mod tests {
         );
         assert_eq!(reviews[0].session_id.as_deref(), Some("s1"));
         assert!(reviews[0].created_ms > 0);
+        assert_eq!(reviews[0].conversation_id.as_deref(), Some("conv"));
     }
 
     #[test]
@@ -220,5 +266,33 @@ mod tests {
         }
         assert!(store.commit_reviews(1, None).unwrap().is_empty());
         assert!(save(&store, id, &[verdict(B, true, &"长".repeat(500))]).is_ok());
+    }
+
+    /// 派发的执行不在会话列表里,MCP 端只能借到同目录别的会话的名字:
+    /// 以派发时记下的 agent 为准,查不到就写 unknown,不借名。
+    #[test]
+    fn a_dispatched_review_takes_the_dispatch_agent() {
+        let (_dir, store, id) = store();
+        let other = store.add(1, "派发的任务", None).unwrap().id;
+        store.set_dispatch_session(other, "task-9-1").unwrap();
+        store
+            .open_interval(other, Some("task-9-1"), Some("codex"), None, 1)
+            .unwrap();
+        let saved = store
+            .save_commit_reviews(
+                id,
+                &[verdict(A, true, "r")],
+                &reviewer("claude", "task-9-1"),
+            )
+            .unwrap();
+        assert_eq!(saved[0].agent, "codex");
+        let saved = store
+            .save_commit_reviews(
+                id,
+                &[verdict(A, true, "r")],
+                &reviewer("claude", "task-0-0"),
+            )
+            .unwrap();
+        assert_eq!(saved[0].agent, "unknown");
     }
 }

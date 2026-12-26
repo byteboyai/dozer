@@ -1,7 +1,7 @@
 //! `get_todo_commits` / `submit_todo_commit_review` 读仓库的部分。阻塞调用,放后台线程。
 
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytegit::{GitErrorKind, Repo};
 use dozer_model::links::{CommitFacts, MAX_COMMITS, apply_reviews, classify, floor_to_second};
@@ -14,8 +14,9 @@ const MAX_FILES: usize = 50;
 /// 可以被复核的提交:本地分支、非合并、任务创建之后的最新 [`MAX_COMMITS`] 条。
 pub(crate) fn candidates(dir: &Path, created_ms: u64) -> Result<Vec<CommitFacts>, String> {
     let repo = open(dir)?;
-    let since = UNIX_EPOCH + Duration::from_millis(floor_to_second(created_ms));
-    let commits = match repo.log_local_branches(since, MAX_COMMITS) {
+    // 不用 `since` 预筛:它按作者时间过滤,而归属按提交时间认定,改写过的提交
+    // 会被漏掉。三处(任务详情、Git Log、MCP)口径一致。
+    let commits = match repo.log_local_branches(UNIX_EPOCH, MAX_COMMITS) {
         Ok(commits) => commits,
         Err(e) if e.kind() == GitErrorKind::NoCommits => Vec::new(),
         Err(e) => return Err(format!("读取提交记录失败: {}", e.message())),
@@ -28,6 +29,7 @@ pub(crate) fn candidates(dir: &Path, created_ms: u64) -> Result<Vec<CommitFacts>
             message: c.message,
             time_ms: millis(c.time),
         })
+        .filter(|c| c.time_ms >= floor_to_second(created_ms))
         .collect())
 }
 

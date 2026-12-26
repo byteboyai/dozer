@@ -180,11 +180,9 @@ pub fn apply_reviews(
 
 /// 复核会话就是做过这条任务的会话。
 pub fn is_self_review(review: &CommitReview, intervals: &[WorkInterval]) -> bool {
-    let Some(session) = review.session_id.as_deref() else {
-        return false;
-    };
+    let same = |mine: &Option<String>, theirs: &Option<String>| mine.is_some() && mine == theirs;
     intervals.iter().any(|i| {
-        i.session_id.as_deref() == Some(session) || i.conversation_id.as_deref() == Some(session)
+        same(&review.session_id, &i.session_id) || same(&review.conversation_id, &i.conversation_id)
     })
 }
 
@@ -360,6 +358,7 @@ mod tests {
             reason: "r".into(),
             agent: "codex".into(),
             session_id: Some("s".into()),
+            conversation_id: Some("c".into()),
             created_ms: 1,
         }
     }
@@ -415,17 +414,20 @@ mod tests {
         assert_eq!(reviewed(&found.possible), ["inside"]);
     }
 
+    /// 恢复对话后会话 id 换了,对话 id 不变,仍是自评。
     #[test]
     fn self_review_matches_session_or_conversation_id() {
         let mut by_session = interval(0, None);
         by_session.session_id = Some("s".into());
         let mut by_conversation = interval(0, None);
-        by_conversation.conversation_id = Some("s".into());
+        by_conversation.session_id = Some("old".into());
+        by_conversation.conversation_id = Some("c".into());
         assert!(is_self_review(&review("a", true), &[by_session]));
         assert!(is_self_review(&review("a", true), &[by_conversation]));
         assert!(!is_self_review(&review("a", true), &[interval(0, None)]));
         let mut unknown = review("a", true);
         unknown.session_id = None;
+        unknown.conversation_id = None;
         assert!(!is_self_review(&unknown, &[interval(0, None)]));
     }
 }

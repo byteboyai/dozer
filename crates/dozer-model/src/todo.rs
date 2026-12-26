@@ -52,6 +52,9 @@ pub struct CommitReview {
     pub reason: String,
     pub agent: String,
     pub session_id: Option<String>,
+    /// 复核时的对话 id:恢复对话后会话 id 会换,自评靠它认。
+    #[serde(default)]
+    pub conversation_id: Option<String>,
     pub created_ms: u64,
 }
 

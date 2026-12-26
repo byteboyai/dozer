@@ -1,7 +1,7 @@
 //! 任务详情"关联"区的数据:读仓库、按工作时段与提交说明认定归属。阻塞调用,在后台线程跑。
 
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytegit::{GitErrorKind, Repo, StatusOptions};
 use dozer_model::{CommitReview, WorkInterval};
@@ -51,8 +51,9 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
         }
     }
     let created_ms = floor_to_second(query.created_ms);
-    let since = UNIX_EPOCH + Duration::from_millis(created_ms);
-    let commits = match repo.log_local_branches(since, MAX_COMMITS) {
+    // 不用 `since` 预筛:它按作者时间过滤,而归属按提交时间认定,改写过的提交
+    // 会被漏掉。三处(任务详情、Git Log、MCP)口径一致。
+    let commits = match repo.log_local_branches(UNIX_EPOCH, MAX_COMMITS) {
         Ok(commits) => commits,
         Err(e) if e.kind() == GitErrorKind::NoCommits => return links,
         Err(e) => {
@@ -68,6 +69,7 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
             message: c.message.clone(),
             time_ms: millis(c.time),
         })
+        .filter(|c| c.time_ms >= created_ms)
         .collect();
     let intervals: Vec<WorkInterval> = query
         .intervals
@@ -152,6 +154,7 @@ mod tests {
             reason: "because".into(),
             agent: "codex".into(),
             session_id: Some("s".into()),
+            conversation_id: None,
             created_ms: 1,
         };
         let mut q = query(vec![interval()]);
@@ -218,5 +221,26 @@ mod tests {
         let gone = collect(Path::new("/definitely/not/here"), query(vec![interval()]));
         assert_eq!(gone.error, None);
         assert_eq!(gone.sessions.len(), 1);
+    }
+
+    /// 改写过的提交:作者时间早于任务,提交时间晚于任务。按提交时间算。
+    fn amend_at(dir: &Path, secs: i64) {
+        let status = std::process::Command::new("git")
+            .args(["commit", "-q", "--amend", "--no-edit"])
+            .env("GIT_COMMITTER_DATE", format!("@{secs} +0000"))
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn a_reworded_commit_is_judged_by_its_commit_time() {
+        let t = TempRepo::new();
+        t.commit_file_at("a.txt", "a", "todo #7", 99_000);
+        amend_at(t.path(), 100_002);
+        assert_eq!(collect(t.path(), query(Vec::new())).confirmed.len(), 1);
     }
 }
