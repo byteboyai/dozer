@@ -90,7 +90,7 @@ button:disabled, button:disabled * { cursor: default !important; }
 body.is-card-dragging, body.is-card-dragging * { user-select: none !important; -webkit-user-select: none !important; cursor: move !important; }
 .todo-card.is-dragging { opacity: .55; }
 /* 受阻:浅红底色区分(主题红加透明度);不再用左侧红边或文字标识。 */
-.todo-card.is-blocked { background: color-mix(in srgb, var(--red) 14%, var(--card)); }
+.todo-card.is-blocked { background: color-mix(in srgb, var(--red) 40%, var(--card)); }
 /* 刷新时新出现的任务卡片:短暂金色高亮/提亮,约 1.6s 自然消退
    (时长与 App.tsx FRESH_MS 一致);减少动态效果时改为静态高亮。 */
 @keyframes todo-card-fresh {
