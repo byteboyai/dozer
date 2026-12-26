@@ -80,6 +80,10 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "links": t("detail.links.title", "Related work"),
                 "linksConfirmed": t("detail.links.confirmed", "Commits"),
                 "linksPossible": t("detail.links.possible", "Same time window, may be unrelated"),
+                "linksReviewed": t("detail.links.reviewed", "Agent review"),
+                "linksRejected": keep_count("detail.links.rejected", "Judged unrelated ({count})"),
+                "linksDisputed": t("detail.links.disputed", "The message names this task, but the agent review says it is unrelated"),
+                "linksSelfReview": t("detail.links.self_review", "Self-review"),
                 "linksUncommitted": keep_count("detail.links.uncommitted", "{count} uncommitted files in the repository"),
                 "linksFiles": keep_count("detail.links.files", "{count} files"),
                 "linksRunning": t("detail.links.running", "now"),
@@ -195,6 +199,7 @@ mod tests {
             short: sha.into(),
             summary: "s".into(),
             files: 1,
+            review: None,
         }
     }
 
@@ -207,6 +212,7 @@ mod tests {
             "仓库当前有 {count} 个文件未提交"
         );
         assert_eq!(labels["linksFiles"], "{count} 个文件");
+        assert_eq!(labels["linksRejected"], "复核认为无关（{count}）");
     }
 
     #[test]
@@ -228,6 +234,30 @@ mod tests {
         assert_eq!(links["links"]["confirmed"][0]["sha"], "aaa");
         assert_eq!(links["links"]["possible"][0]["sha"], "bbb");
         assert_eq!(links["labels"]["linksPossible"], "同一时段，可能无关");
+    }
+
+    #[test]
+    fn payload_keeps_review_groups_apart() {
+        let mut judged = commit("ccc");
+        judged.review = Some(crate::links::ReviewMark {
+            belongs: false,
+            reason: "别的改动".into(),
+            agent: "codex".into(),
+            self_review: true,
+        });
+        let links = with_links(crate::links::DetailLinks {
+            reviewed: vec![commit("aaa")],
+            rejected: vec![judged],
+            ..Default::default()
+        });
+        assert_eq!(links["links"]["reviewed"][0]["sha"], "aaa");
+        assert_eq!(
+            links["links"]["rejected"][0]["review"]["reason"],
+            "别的改动"
+        );
+        assert_eq!(links["links"]["rejected"][0]["review"]["self_review"], true);
+        assert_eq!(links["labels"]["linksReviewed"], "agent 复核");
+        assert_eq!(links["labels"]["linksSelfReview"], "自评");
     }
 
     #[test]

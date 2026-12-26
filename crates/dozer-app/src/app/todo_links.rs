@@ -4,9 +4,10 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytegit::{GitErrorKind, Repo, StatusOptions};
-use dozer_model::WorkInterval;
+use dozer_model::{CommitReview, WorkInterval};
 use dozer_panel_todo::links::{
-    CommitFacts, DetailLinks, LinkedCommit, LinkedSession, MAX_COMMITS, classify, floor_to_second,
+    CommitFacts, DetailLinks, LinkedCommit, LinkedSession, MAX_COMMITS, ReviewMark, ReviewedCommit,
+    apply_reviews, classify, floor_to_second, is_self_review,
 };
 
 pub(super) fn millis(time: SystemTime) -> u64 {
@@ -21,6 +22,8 @@ pub(crate) struct LinkQuery {
     pub now_ms: u64,
     /// 任务处于进行中或待验收时才报未提交文件数。
     pub want_uncommitted: bool,
+    /// 这条任务的 agent 复核结论。
+    pub reviews: Vec<CommitReview>,
 }
 
 pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
@@ -57,7 +60,7 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
             return links;
         }
     };
-    let facts = commits
+    let facts: Vec<CommitFacts> = commits
         .iter()
         .map(|c| CommitFacts {
             sha: c.id.to_hex(),
@@ -74,24 +77,39 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
             ..i.clone()
         })
         .collect();
-    let found = classify(query.todo_id, created_ms, &intervals, query.now_ms, facts);
+    let found = classify(
+        query.todo_id,
+        created_ms,
+        &intervals,
+        query.now_ms,
+        facts.clone(),
+    );
+    let grouped = apply_reviews(found, &facts, &query.reviews);
     // 只对命中的提交数文件。
-    let linked = |facts: Vec<CommitFacts>| -> Vec<LinkedCommit> {
-        facts
+    let linked = |entries: Vec<ReviewedCommit>| -> Vec<LinkedCommit> {
+        entries
             .into_iter()
-            .filter_map(|fact| {
-                let id = fact.sha.parse().ok()?;
+            .filter_map(|ReviewedCommit { commit, review }| {
+                let id = commit.sha.parse().ok()?;
                 Some(LinkedCommit {
-                    short: fact.sha.chars().take(7).collect(),
+                    short: commit.sha.chars().take(7).collect(),
                     files: repo.commit_files(id).map_or(0, |files| files.len()),
-                    sha: fact.sha,
-                    summary: fact.summary,
+                    sha: commit.sha,
+                    summary: commit.summary,
+                    review: review.map(|review| ReviewMark {
+                        self_review: is_self_review(&review, &intervals),
+                        belongs: review.belongs,
+                        reason: review.reason,
+                        agent: review.agent,
+                    }),
                 })
             })
             .collect()
     };
-    links.confirmed = linked(found.confirmed);
-    links.possible = linked(found.possible);
+    links.confirmed = linked(grouped.confirmed);
+    links.reviewed = linked(grouped.reviewed);
+    links.possible = linked(grouped.possible);
+    links.rejected = linked(grouped.rejected);
     links
 }
 
@@ -99,6 +117,7 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
 mod tests {
     use super::*;
     use bytegit::testutil::TempRepo;
+    use dozer_model::CommitReview;
 
     fn query(intervals: Vec<WorkInterval>) -> LinkQuery {
         LinkQuery {
@@ -108,7 +127,54 @@ mod tests {
             intervals,
             now_ms: 200_000_000,
             want_uncommitted: true,
+            reviews: Vec::new(),
         }
+    }
+
+    #[test]
+    fn reviews_split_the_commit_groups() {
+        let t = TempRepo::new();
+        t.commit_file_at("a.txt", "a", "feat (todo #7)", 100_000);
+        t.commit_file_at("b.txt", "b", "untagged", 100_001);
+        t.commit_file_at("c.txt", "c", "unrelated work", 100_002);
+        let shas: Vec<String> = collect(t.path(), query(vec![interval()]))
+            .possible
+            .iter()
+            .map(|c| c.sha.clone())
+            .collect();
+        let tagged = collect(t.path(), query(Vec::new())).confirmed[0]
+            .sha
+            .clone();
+        let review = |sha: &str, belongs| CommitReview {
+            todo_id: 7,
+            sha: sha.into(),
+            belongs,
+            reason: "because".into(),
+            agent: "codex".into(),
+            session_id: Some("s".into()),
+            created_ms: 1,
+        };
+        let mut q = query(vec![interval()]);
+        // 时间倒序:shas[0] 是最新的那个。
+        q.reviews = vec![
+            review(&shas[0], false),
+            review(&shas[1], true),
+            review(&tagged, false),
+        ];
+        let links = collect(t.path(), q);
+        assert_eq!(links.confirmed[0].sha, tagged);
+        assert!(!links.confirmed[0].review.as_ref().unwrap().belongs);
+        assert_eq!(links.reviewed[0].sha, shas[1]);
+        assert_eq!(links.rejected[0].sha, shas[0]);
+        assert!(links.possible.is_empty());
+        let mark = links.rejected[0].review.as_ref().unwrap();
+        assert_eq!(
+            (mark.agent.as_str(), mark.reason.as_str()),
+            ("codex", "because")
+        );
+        assert!(mark.self_review, "会话 s 就是做过这条任务的会话");
+        assert!(links.lists(&shas[0]) && links.lists(&shas[1]) && links.lists(&tagged));
+        assert!(!links.lists("0000"));
     }
 
     fn interval() -> WorkInterval {

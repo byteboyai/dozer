@@ -1,8 +1,9 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { checkEdit, cursorName, encodeCursor, encodeEvent, fillCount, lineWindow, linkGroups, parseCodeRef, parseHref, parsePathRef } from './protocol.ts';
+import { checkEdit, cursorName, encodeCursor, encodeEvent, fillCount, isDisputed, lineWindow, linkGroups, parseCodeRef, parseHref, parsePathRef } from './protocol.ts';
 
-const linkLabels = { linksConfirmed: 'Commits', linksPossible: 'Maybe' };
+const linkLabels = { linksConfirmed: 'Commits', linksReviewed: 'Reviewed', linksPossible: 'Maybe' };
 
 test('checkEdit trims, rejects empty and unchanged text', () => {
   assert.deepEqual(checkEdit('  新内容  ', '旧内容', 100), { ok: true, text: '新内容' });
@@ -70,6 +71,8 @@ test('confirmed and possible commits stay in separate groups', () => {
   const groups = linkGroups(
     {
       sessions: [],
+      reviewed: [{ sha: 'r', short: 'r', summary: 'u', files: 1 }],
+      rejected: [{ sha: 'x', short: 'x', summary: 'v', files: 1 }],
       confirmed: [{ sha: 'a', short: 'a', summary: 's', files: 2 }],
       possible: [{ sha: 'b', short: 'b', summary: 't', files: 1 }],
       uncommitted: 3,
@@ -81,6 +84,7 @@ test('confirmed and possible commits stay in separate groups', () => {
     groups.map((g) => [g.title, g.commits.map((c) => c.sha)]),
     [
       ['Commits', ['a']],
+      ['Reviewed', ['r']],
       ['Maybe', ['b']],
     ],
   );
@@ -88,4 +92,27 @@ test('confirmed and possible commits stay in separate groups', () => {
 
 test('count labels are filled in', () => {
   assert.equal(fillCount('{count} files', 2), '2 files');
+});
+
+// 提交说明与复核理由都是不可信文本:关联区只许按文本节点写。
+test('the related-work section never writes HTML', () => {
+  const source = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  const block = source.slice(source.indexOf('function commitRows'), source.indexOf('function textEl'));
+  assert.ok(block.includes('review.reason'));
+  assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(block));
+});
+
+test('only a tagged commit judged unrelated is disputed', () => {
+  const commit = (belongs: boolean) => ({
+    sha: 'a', short: 'a', summary: 's', files: 1,
+    review: { belongs, reason: 'r', agent: 'codex', self_review: false },
+  });
+  const no = commit(false);
+  const yes = commit(true);
+  const bare = { sha: 'b', short: 'b', summary: 't', files: 1, review: null };
+  const links = {
+    sessions: [], confirmed: [no, yes, bare], reviewed: [], possible: [], rejected: [commit(false)],
+    uncommitted: null, error: null,
+  };
+  assert.deepEqual([no, yes, bare, links.rejected[0]].map((c) => isDisputed(links, c)), [true, false, false, false]);
 });

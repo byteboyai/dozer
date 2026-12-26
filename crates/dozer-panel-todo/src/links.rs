@@ -9,6 +9,17 @@ pub struct LinkedCommit {
     pub short: String,
     pub summary: String,
     pub files: usize,
+    pub review: Option<ReviewMark>,
+}
+
+/// 一个提交上的 agent 复核结论。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReviewMark {
+    pub belongs: bool,
+    pub reason: String,
+    pub agent: String,
+    /// 复核会话就是做过这条任务的会话。
+    pub self_review: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -25,17 +36,36 @@ pub struct DetailLinks {
     pub sessions: Vec<LinkedSession>,
     pub confirmed: Vec<LinkedCommit>,
     pub possible: Vec<LinkedCommit>,
+    /// agent 复核认为属于、但说明里没写编号的。
+    pub reviewed: Vec<LinkedCommit>,
+    /// 原属"可能"、复核认为无关的;界面折叠显示。
+    pub rejected: Vec<LinkedCommit>,
     /// 仓库当前未提交的文件数;只在进行中 / 待验收时给,不声称属于本任务。
     pub uncommitted: Option<usize>,
     pub error: Option<String>,
 }
 
 impl DetailLinks {
+    /// 这个提交号在关联区里列出过(只有列出过的才允许点开)。
+    pub fn lists(&self, sha: &str) -> bool {
+        [
+            &self.confirmed,
+            &self.reviewed,
+            &self.possible,
+            &self.rejected,
+        ]
+        .into_iter()
+        .flatten()
+        .any(|c| c.sha == sha)
+    }
+
     /// 没有任何可显示的内容(整个区域不出现)。
     pub fn is_empty(&self) -> bool {
         self.sessions.is_empty()
             && self.confirmed.is_empty()
             && self.possible.is_empty()
+            && self.reviewed.is_empty()
+            && self.rejected.is_empty()
             && self.uncommitted.is_none_or(|n| n == 0)
             && self.error.is_none()
     }

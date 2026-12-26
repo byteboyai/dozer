@@ -98,4 +98,8 @@ button.link-row:hover { background: var(--tab-hover); }
 .link-key { flex: none; color: var(--cyan); }
 .link-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .link-meta { flex: none; color: var(--dim); font-size: 12px; }
+.link-review { padding: 0 6px 6px; font-size: 12px; }
+.link-review > .link-meta { margin-right: 8px; }
+.link-disputed { color: var(--gold); }
+.links details > summary { cursor: pointer; margin-top: 10px; }
 .link-row > button { appearance: none; background: transparent; border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; color: var(--cream); padding: 2px 10px; cursor: pointer; }

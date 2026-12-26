@@ -93,12 +93,18 @@ impl App {
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64);
+            // 读不到(旧 dozerd)按没有复核处理。
+            let reviews = service
+                .list_commit_reviews(project_id, Some(todo_id))
+                .await
+                .unwrap_or_default();
             let query = todo_links::LinkQuery {
                 todo_id,
                 created_ms,
                 intervals,
                 now_ms,
                 want_uncommitted,
+                reviews,
             };
             let Ok(links) =
                 tokio::task::spawn_blocking(move || todo_links::collect(&repo, query)).await
@@ -116,13 +122,7 @@ impl App {
         let listed = self
             .active_workspace()
             .and_then(|ws| ws.todo.detail_links.as_ref())
-            .is_some_and(|links| {
-                links
-                    .confirmed
-                    .iter()
-                    .chain(&links.possible)
-                    .any(|c| c.sha == sha)
-            });
+            .is_some_and(|links| links.lists(sha));
         let Ok(oid) = sha.parse::<bytegit::CommitId>() else {
             return;
         };

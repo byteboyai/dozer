@@ -17,6 +17,8 @@ import {
   type DetailLabels,
   type DetailLinks,
   type DetailPayload,
+  type LinkedCommit,
+  isDisputed,
   type DetailFilePayload,
   type OutEvent,
 } from './protocol.ts';
@@ -97,6 +99,28 @@ function noteBlock(note: string, blocked: boolean): HTMLElement {
   return block;
 }
 
+/** 提交行,带复核结论时下面多一行理由。 */
+function commitRows(commits: LinkedCommit[], links: DetailLinks, labels: DetailLabels): HTMLElement[] {
+  return commits.flatMap((commit) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'link-row commit';
+    row.append(textEl('span', commit.short, 'link-key'));
+    row.append(textEl('span', commit.summary, 'link-main'));
+    row.append(textEl('span', fillCount(labels.linksFiles, commit.files), 'link-meta'));
+    row.addEventListener('click', () => post({ kind: 'open_commit', sha: commit.sha }));
+    const review = commit.review;
+    if (!review) return [row];
+    const note = document.createElement('div');
+    note.className = 'link-review';
+    const who = review.self_review ? `${review.agent}（${labels.linksSelfReview}）` : review.agent;
+    note.append(textEl('span', who, 'link-meta'));
+    note.append(textEl('span', review.reason));
+    if (isDisputed(links, commit)) note.append(textEl('div', labels.linksDisputed, 'link-disputed'));
+    return [row, note];
+  });
+}
+
 /** 关联区:会话、提交、未提交改动。全部按文本节点写入(提交说明不可信)。 */
 function linksBlock(links: DetailLinks, labels: DetailLabels): HTMLElement {
   const block = document.createElement('section');
@@ -122,16 +146,15 @@ function linksBlock(links: DetailLinks, labels: DetailLabels): HTMLElement {
 
   for (const group of linkGroups(links, labels)) {
     block.append(textEl('h4', group.title));
-    for (const commit of group.commits) {
-      const row = document.createElement('button');
-      row.type = 'button';
-      row.className = 'link-row commit';
-      row.append(textEl('span', commit.short, 'link-key'));
-      row.append(textEl('span', commit.summary, 'link-main'));
-      row.append(textEl('span', fillCount(labels.linksFiles, commit.files), 'link-meta'));
-      row.addEventListener('click', () => post({ kind: 'open_commit', sha: commit.sha }));
-      block.append(row);
-    }
+    block.append(...commitRows(group.commits, links, labels));
+  }
+
+  // 复核认为无关的:收起,可展开,不删除。
+  if (links.rejected.length > 0) {
+    const folded = document.createElement('details');
+    folded.append(textEl('summary', fillCount(labels.linksRejected, links.rejected.length), 'link-meta'));
+    folded.append(...commitRows(links.rejected, links, labels));
+    block.append(folded);
   }
 
   if (links.uncommitted) {

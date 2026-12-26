@@ -12,6 +12,10 @@ export interface DetailLabels {
   links: string;
   linksConfirmed: string;
   linksPossible: string;
+  linksReviewed: string;
+  linksRejected: string;
+  linksDisputed: string;
+  linksSelfReview: string;
   linksUncommitted: string;
   linksFiles: string;
   linksRunning: string;
@@ -23,6 +27,14 @@ export interface LinkedCommit {
   short: string;
   summary: string;
   files: number;
+  review?: ReviewMark | null;
+}
+
+export interface ReviewMark {
+  belongs: boolean;
+  reason: string;
+  agent: string;
+  self_review: boolean;
 }
 
 export interface LinkedSession {
@@ -36,6 +48,8 @@ export interface DetailLinks {
   sessions: LinkedSession[];
   confirmed: LinkedCommit[];
   possible: LinkedCommit[];
+  reviewed: LinkedCommit[];
+  rejected: LinkedCommit[];
   uncommitted: number | null;
   error: string | null;
 }
@@ -48,13 +62,19 @@ export interface CommitGroup {
 /** 确定的排前面,"可能"的单独成组;空组不出现。 */
 export function linkGroups(
   links: DetailLinks | null | undefined,
-  labels: Pick<DetailLabels, 'linksConfirmed' | 'linksPossible'>,
+  labels: Pick<DetailLabels, 'linksConfirmed' | 'linksReviewed' | 'linksPossible'>,
 ): CommitGroup[] {
   if (!links) return [];
   return [
     { title: labels.linksConfirmed, commits: links.confirmed },
+    { title: labels.linksReviewed, commits: links.reviewed },
     { title: labels.linksPossible, commits: links.possible },
   ].filter((group) => group.commits.length > 0);
+}
+
+/** 说明里写明属于本任务、复核却认为无关:要提醒,归属不变。 */
+export function isDisputed(links: DetailLinks, commit: LinkedCommit): boolean {
+  return links.confirmed.includes(commit) && commit.review?.belongs === false;
 }
 
 export function fillCount(template: string, count: number): string {
