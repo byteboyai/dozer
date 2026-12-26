@@ -7,11 +7,11 @@ use base64::engine::general_purpose::STANDARD as B64;
 use bytehost_apps::proto::{AppReply, AppRequest};
 use dozer_core::protocol::{
     AgentKind, BookmarkInfo, BookmarkScope, CapabilityRequest, CapabilityResult, CategoryInfo,
-    CategoryMoveDirection, CodeHealthReportInfo, ConversationSummary, GroupCancelScope, GroupInfo,
-    GroupMessageInfo, GroupSummaryState, LocalePreference, LocaleSnapshot, LocaleWriteOutcome,
-    LocateReport, PreviewCommand, PreviewContext, ProjectInfo, ProjectWorkInterval, Reply, Request,
-    SessionInfo, SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload,
-    WorkInterval, decode_line,
+    CategoryMoveDirection, CodeHealthReportInfo, CommitReview, CommitVerdict, ConversationSummary,
+    GroupCancelScope, GroupInfo, GroupMessageInfo, GroupSummaryState, LocalePreference,
+    LocaleSnapshot, LocaleWriteOutcome, LocateReport, PreviewCommand, PreviewContext, ProjectInfo,
+    ProjectWorkInterval, Reply, Request, SessionInfo, SessionSummaryPayload, TaskExecutionInfo,
+    TodoInfo, TurnRecord, UsagePayload, WorkInterval, decode_line,
 };
 use dozer_services::{
     BookmarkService, BoxFuture, CodeHealthService, ContextService, ConversationRows,
@@ -1779,6 +1779,42 @@ impl Client {
             .await?
         {
             Reply::ProjectWorkIntervals { intervals } => Ok(intervals),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
+    }
+
+    pub async fn save_commit_reviews(
+        &self,
+        todo_id: i64,
+        verdicts: Vec<CommitVerdict>,
+        agent: &str,
+        session_id: Option<&str>,
+    ) -> Result<Vec<CommitReview>> {
+        self.commit_reviews_reply(&Request::SaveCommitReviews {
+            todo_id,
+            verdicts,
+            agent: agent.to_owned(),
+            session_id: session_id.map(str::to_owned),
+        })
+        .await
+    }
+
+    pub async fn list_commit_reviews(
+        &self,
+        project_id: i64,
+        todo_id: Option<i64>,
+    ) -> Result<Vec<CommitReview>> {
+        self.commit_reviews_reply(&Request::ListCommitReviews {
+            project_id,
+            todo_id,
+        })
+        .await
+    }
+
+    async fn commit_reviews_reply(&self, request: &Request) -> Result<Vec<CommitReview>> {
+        match self.roundtrip(request).await? {
+            Reply::CommitReviews { reviews } => Ok(reviews),
             Reply::Error { message } => Err(anyhow::anyhow!(message)),
             other => bail!("意外应答: {other:?}"),
         }

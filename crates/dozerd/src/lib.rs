@@ -6,6 +6,7 @@ mod browser_data;
 pub mod capability_bus;
 pub mod code_health;
 mod codex_user_config;
+mod commit_reviews;
 pub mod daemon;
 pub mod default_agent_config;
 pub mod file_edit_history;

@@ -208,6 +208,8 @@ impl TodoStore {
         // 老库(建表时还没有 category_id/paused 列)迁移:CREATE TABLE IF NOT
         conn.execute_batch(crate::work_intervals::SCHEMA)
             .context("建工作时段表")?;
+        conn.execute_batch(crate::commit_reviews::SCHEMA)
+            .context("建复核结论表")?;
         // EXISTS 对已存在的表不生效,新列需要单独补。SQLite 的 ALTER TABLE
         // ADD COLUMN 没有 IF NOT EXISTS 语法,靠 PRAGMA table_info 先查有没有
         // 再决定要不要补(同 transcripts.rs 的 is_error 列前例)。
@@ -566,6 +568,7 @@ impl TodoStore {
             });
         }
         crate::work_intervals::delete_for(&conn, id);
+        crate::commit_reviews::delete_for(&conn, id);
         Ok(())
     }
 

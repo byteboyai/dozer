@@ -41,6 +41,8 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::SetTodoStatus { .. }
             | Request::ListTodoWorkIntervals { .. }
             | Request::ListProjectWorkIntervals { .. }
+            | Request::SaveCommitReviews { .. }
+            | Request::ListCommitReviews { .. }
             | Request::SessionBriefing { .. }
             | Request::ListMemories { .. }
             | Request::WriteMemory { .. }
@@ -433,6 +435,26 @@ pub(crate) fn handle(
                 },
             }
         }
+        Request::SaveCommitReviews {
+            todo_id,
+            verdicts,
+            agent,
+            session_id,
+        } => match todos.save_commit_reviews(todo_id, &verdicts, &agent, session_id.as_deref()) {
+            Ok(reviews) => Reply::CommitReviews { reviews },
+            Err(e) => Reply::Error {
+                message: format!("保存复核结论失败: {e}"),
+            },
+        },
+        Request::ListCommitReviews {
+            project_id,
+            todo_id,
+        } => match todos.commit_reviews(project_id, todo_id) {
+            Ok(reviews) => Reply::CommitReviews { reviews },
+            Err(e) => Reply::Error {
+                message: format!("读取复核结论失败: {e}"),
+            },
+        },
         Request::SessionBriefing { session_id } => {
             let project_id = registry.get(&session_id).and_then(|s| s.info().project_id);
             let text = project_id.map_or_else(String::new, |project_id| {

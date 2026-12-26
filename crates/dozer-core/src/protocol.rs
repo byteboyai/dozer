@@ -4,10 +4,10 @@ pub use dozer_model::{
     AgentKind, AgentState, BackfillFailure, BackfillPhase, BackfillReport, BackfillState,
     BookmarkInfo, BookmarkScope, CapabilityConcurrency, CapabilityError, CapabilityErrorClass,
     CapabilityRequest, CapabilityResult, CapabilityStatus, CategoryInfo, CategoryMoveDirection,
-    CodeHealthReportInfo, ContextItemInfo, ConversationSummary, ConversationSummaryResult,
-    FileEditHistoryInfo, GroupAuthor, GroupCancelScope, GroupInfo, GroupMemberInfo,
-    GroupMessageInfo, GroupMessageStatus, GroupSummaryState, Locale, LocalePreference,
-    LocaleSnapshot, LocaleWriteOutcome, LocateMatch, LocateReport, MemoryDetail,
+    CodeHealthReportInfo, CommitReview, CommitVerdict, ContextItemInfo, ConversationSummary,
+    ConversationSummaryResult, FileEditHistoryInfo, GroupAuthor, GroupCancelScope, GroupInfo,
+    GroupMemberInfo, GroupMessageInfo, GroupMessageStatus, GroupSummaryState, Locale,
+    LocalePreference, LocaleSnapshot, LocaleWriteOutcome, LocateMatch, LocateReport, MemoryDetail,
     MemoryHistoryEntry, MemoryImportSummary, MemoryInfo, MemoryRevision, MemorySource, MemoryWrite,
     MutationOutcome, PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
     PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
@@ -648,6 +648,20 @@ pub enum Request {
     ListProjectWorkIntervals {
         project_id: i64,
     },
+    /// 写入 agent 对任务相关提交的复核结论。应答 `Reply::CommitReviews`(写入的那些)。
+    SaveCommitReviews {
+        todo_id: i64,
+        verdicts: Vec<CommitVerdict>,
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    /// 某项目(或其中一条任务)的复核结论。应答 `Reply::CommitReviews`。
+    ListCommitReviews {
+        project_id: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        todo_id: Option<i64>,
+    },
     /// 列出某项目全部分类节点,扁平返回(不分页,数据量小)。
     ListCategories {
         project_id: i64,
@@ -971,6 +985,9 @@ pub enum Reply {
     },
     ProjectWorkIntervals {
         intervals: Vec<ProjectWorkInterval>,
+    },
+    CommitReviews {
+        reviews: Vec<CommitReview>,
     },
     Todo {
         todo: TodoInfo,

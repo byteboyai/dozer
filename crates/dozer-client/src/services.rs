@@ -583,6 +583,17 @@ impl TodoService for Client {
                 .map_err(into_service_error)
         })
     }
+    fn list_commit_reviews(
+        &self,
+        project_id: i64,
+        todo_id: Option<i64>,
+    ) -> BoxFuture<'_, Result<Vec<dozer_core::protocol::CommitReview>, ServiceError>> {
+        Box::pin(async move {
+            Client::list_commit_reviews(self, project_id, todo_id)
+                .await
+                .map_err(into_service_error)
+        })
+    }
     fn set_todo_status(
         &self,
         id: i64,

@@ -34,6 +34,27 @@ pub struct WorkInterval {
     pub ended_ms: Option<u64>,
 }
 
+/// agent 对一个提交是否属于任务的判断(提交时的输入)。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitVerdict {
+    /// 40 位完整提交号。
+    pub sha: String,
+    pub belongs: bool,
+    pub reason: String,
+}
+
+/// 落库的复核结论。同一任务同一提交只留最后一次。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitReview {
+    pub todo_id: i64,
+    pub sha: String,
+    pub belongs: bool,
+    pub reason: String,
+    pub agent: String,
+    pub session_id: Option<String>,
+    pub created_ms: u64,
+}
+
 /// 带所属任务的工作时段(按项目批量查询时用)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectWorkInterval {
