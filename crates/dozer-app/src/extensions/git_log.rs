@@ -16,7 +16,7 @@ use iced_widget::core::widget::operation::Focusable;
 use iced_widget::core::widget::{Id, Operation};
 use iced_widget::core::{Alignment, Border, Element, Font, Length, Rectangle};
 use iced_widget::{column, container, row, scrollable, text};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Mutex;
@@ -254,6 +254,8 @@ pub fn build(repo_path: &Path, max_count: usize) -> Result<GitLogSnapshot, Strin
 /// 顶层 `Message`,不知道自己被包在哪个外层类型里。
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// 宿主算好的"提交 → 任务":仓库路径、请求代数、结果。
+    TaskBadgesLoaded(PathBuf, u64, TaskBadges),
     SelectCommit(CommitId),
     /// 详情标题行的收起/展开提交列表按钮,内核处理(收起态归 `App::dims`)。
     ToggleListCollapse,
@@ -327,8 +329,55 @@ struct PendingSnapshot {
     generation: u64,
 }
 
+/// 提交所属任务的状态(面板自己的类型,不引用 Todo 面板库)。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskState {
+    Suggested,
+    Pending,
+    InProgress,
+    Review,
+    Blocked,
+    Done,
+}
+
+/// 一个提交所属的一条任务;由宿主现算后交给面板。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitTask {
+    pub todo_id: i64,
+    pub title: String,
+    pub state: TaskState,
+    /// 只是时间对得上,可能无关。
+    pub possible: bool,
+}
+
+pub type TaskBadges = HashMap<CommitId, Vec<CommitTask>>;
+
+/// 列表里一张卡片最多列几个编号。
+const MAX_BADGE_IDS: usize = 3;
+
+/// 提交卡片上的任务编号:只列"确定"的。
+fn badge_text(tasks: &[CommitTask]) -> Option<String> {
+    let ids: Vec<String> = tasks
+        .iter()
+        .filter(|t| !t.possible)
+        .map(|t| format!("#{}", t.todo_id))
+        .collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let mut text = ids[..ids.len().min(MAX_BADGE_IDS)].join(" ");
+    if ids.len() > MAX_BADGE_IDS {
+        text.push_str(&format!(" +{}", ids.len() - MAX_BADGE_IDS));
+    }
+    Some(text)
+}
+
 #[derive(Default, Debug, Clone)]
 pub struct State {
+    /// 提交 → 任务(当前快照那个仓库的);换仓库时清空。
+    task_badges: TaskBadges,
+    /// 最近一次任务标记请求的代数,晚到的旧结果按它丢弃。
+    badge_generation: u64,
     cache: Option<GitLogSnapshot>,
     error: Option<dozer_model::LocalizedText>,
     selected: Option<CommitId>,
@@ -394,6 +443,16 @@ impl State {
     /// commit 列表当前应该显示到第几条(客户端分页,见 `COMMIT_PAGE_SIZE`
     /// 上方注释)。`pages` 是"点过几次'更多'"(0-based),`+1` 折算成
     /// "当前共几页"再乘页大小。
+    pub fn tasks_for(&self, id: CommitId) -> &[CommitTask] {
+        self.task_badges.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    /// 发起一次任务标记计算,返回它的代数。
+    pub fn next_badge_request(&mut self) -> u64 {
+        self.badge_generation = self.badge_generation.wrapping_add(1);
+        self.badge_generation
+    }
+
     pub fn commit_visible_count(&self) -> usize {
         (self.pages + 1) * COMMIT_PAGE_SIZE
     }
@@ -594,6 +653,14 @@ pub fn update(
             }
             None
         }
+        Message::TaskBadgesLoaded(repo_path, generation, badges) => {
+            if generation == state.badge_generation
+                && state.cache_repo_path() == Some(repo_path.as_path())
+            {
+                state.task_badges = badges;
+            }
+            None
+        }
         Message::CommitListMore => {
             state.pages += 1;
             None
@@ -712,6 +779,7 @@ pub(crate) fn request_project_refresh(
     // 旧项目的一切痕迹都不带走:快照(`cache`)清掉让面板进"加载中…",
     // `request_refresh` 顺带清掉选中提交/详情/展开/全文视图等状态。
     state.cache = None;
+    state.task_badges.clear();
     request_refresh(state, repo_path, max_count, handle, emit);
 }
 
@@ -839,6 +907,7 @@ fn commit_list_view<'a>(
     selected: Option<CommitId>,
     head_branch: Option<&'a str>,
     visible_count: usize,
+    badges: &TaskBadges,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let mut list = column![].spacing(8);
     for row in rows.iter().take(visible_count) {
@@ -869,6 +938,18 @@ fn commit_list_view<'a>(
         ]
         .spacing(8)
         .align_y(alignment::Vertical::Center);
+        // 所属任务编号靠右;不用金色(金色是甲方动作专属)。
+        let line1 = match badges.get(&row.oid).and_then(|tasks| badge_text(tasks)) {
+            Some(badge) => line1
+                .push(iced_widget::Space::new().width(Length::Fill))
+                .push(
+                    text(badge)
+                        .size(byteui::theme::font::caption_sm())
+                        .color(byteui::theme::color::current().dim)
+                        .font(Font::default()),
+                ),
+            None => line1,
+        };
         // 第 2~4 行不再缩进到图标之后:四行左缘都对齐图标左缘,整张卡片只有
         // 一条左边线(需求 2026-12-23)。行距 4。
         let summary_line = text(row.summary.clone())
@@ -1128,6 +1209,7 @@ pub fn view<'a>(
             state.selected,
             head_branch,
             state.commit_visible_count(),
+            &state.task_badges,
         ));
     }
     left = left.push(git_panel_footer_bar(state, head_branch, &locale));
@@ -2156,5 +2238,49 @@ mod tests {
         );
         assert_eq!(state.selected, Some(oid));
         assert!(state.select_when_loaded(oid), "快照就绪后直接选");
+    }
+
+    fn hit(todo_id: i64, possible: bool) -> CommitTask {
+        CommitTask {
+            todo_id,
+            title: String::new(),
+            state: TaskState::Pending,
+            possible,
+        }
+    }
+
+    #[test]
+    fn badge_lists_confirmed_tasks_only() {
+        let tasks: Vec<CommitTask> = (1..=5).map(|id| hit(id, false)).collect();
+        assert_eq!(badge_text(&tasks).as_deref(), Some("#1 #2 #3 +2"));
+        assert_eq!(
+            badge_text(&[hit(1, true), hit(2, false)]).as_deref(),
+            Some("#2")
+        );
+        assert_eq!(badge_text(&[hit(1, true)]), None);
+    }
+
+    #[test]
+    fn stale_badges_are_dropped() {
+        let repo = PathBuf::from("/repo");
+        let oid = test_oid(1);
+        let mut state = State {
+            cache: Some(snapshot_at(&repo, 20)),
+            ..State::default()
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let deliver = |state: &mut State, path: &Path, generation| {
+            let table = TaskBadges::from([(oid, vec![hit(1, false)])]);
+            let msg = Message::TaskBadgesLoaded(path.to_path_buf(), generation, table);
+            update(state, msg, rt.handle(), |_| {});
+        };
+        let old = state.next_badge_request();
+        let new = state.next_badge_request();
+        deliver(&mut state, &repo, old);
+        assert!(state.tasks_for(oid).is_empty());
+        deliver(&mut state, Path::new("/other"), new);
+        assert!(state.tasks_for(oid).is_empty());
+        deliver(&mut state, &repo, new);
+        assert_eq!(state.tasks_for(oid).len(), 1);
     }
 }

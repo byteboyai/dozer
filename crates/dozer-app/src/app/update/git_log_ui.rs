@@ -146,8 +146,16 @@ impl App {
                 let emit = move |m| {
                     let _ = proxy.send_event(Message::GitLog(m));
                 };
+                // 快照换了或用户换了提交时重算任务标记(任务状态可能变过)。
+                let refresh_badges = matches!(
+                    &msg,
+                    git_log::Message::SnapshotLoaded(..) | git_log::Message::SelectCommit(_)
+                );
                 if let Some(next) = git_log::update(&mut self.git_log, msg, &handle, emit.clone()) {
                     self.update(Message::GitLog(next));
+                }
+                if refresh_badges {
+                    self.refresh_task_badges();
                 }
                 if is_branch_switch_success
                     && let Some(repo_path) = self
@@ -165,6 +173,44 @@ impl App {
                 }
             }
         }
+    }
+
+    /// 后台算当前仓库的"提交 → 任务",结果回给 Git Log。
+    fn refresh_task_badges(&mut self) {
+        let Some(project) = self.active_workspace().and_then(|ws| ws.project.as_ref()) else {
+            return;
+        };
+        let (project_id, repo) = (project.id, std::path::PathBuf::from(&project.path));
+        if self.git_log.cache_repo_path() != Some(repo.as_path()) {
+            return;
+        }
+        let generation = self.git_log.next_badge_request();
+        let service = crate::host_adapters::services::services_for(&self.client).todo;
+        let proxy = self.proxy.clone();
+        self.handle.spawn(async move {
+            let Ok(todos) = service.list_todos(project_id).await else {
+                return;
+            };
+            // 旧 dozerd 不认识这个请求:按没有时段处理,提交说明里的编号照样能认。
+            let intervals = service
+                .list_project_work_intervals(project_id)
+                .await
+                .unwrap_or_default();
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            let dir = repo.clone();
+            let Ok(badges) = tokio::task::spawn_blocking(move || {
+                crate::app::task_badges::collect(&dir, &todos, &intervals, now_ms)
+            })
+            .await
+            else {
+                return;
+            };
+            let _ = proxy.send_event(Message::GitLog(git_log::Message::TaskBadgesLoaded(
+                repo, generation, badges,
+            )));
+        });
     }
 
     pub(super) fn git_commit_content_event(

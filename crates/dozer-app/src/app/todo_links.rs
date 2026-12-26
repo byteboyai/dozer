@@ -11,11 +11,11 @@ use dozer_panel_todo::links::{CommitFacts, DetailLinks, LinkedCommit, LinkedSess
 const MAX_COMMITS: usize = 500;
 
 /// 提交时间只有秒精度:比较前把毫秒时间降到整秒,同一秒内的提交不被漏掉。
-fn floor_to_second(ms: u64) -> u64 {
+pub(super) fn floor_to_second(ms: u64) -> u64 {
     ms / 1000 * 1000
 }
 
-fn millis(time: SystemTime) -> u64 {
+pub(super) fn millis(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }

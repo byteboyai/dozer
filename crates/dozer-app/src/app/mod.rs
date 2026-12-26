@@ -18,6 +18,7 @@ mod locale;
 mod memory_web;
 mod message;
 mod state;
+pub(crate) mod task_badges;
 mod todo_detail_file;
 mod todo_execution;
 mod todo_links;
