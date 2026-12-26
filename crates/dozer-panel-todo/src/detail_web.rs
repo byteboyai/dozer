@@ -52,6 +52,10 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
     let item = todo.items().get(todo.detail_open_idx()?)?;
     let colors = current();
     let t = |key: &str, fallback: &str| crate::i18n::t(key, fallback, locale);
+    // 数量由网页填:`{count}` 要原样带过去,不传参数会整条落到兜底文案。
+    let keep_count = |key: &str, fallback: &str| {
+        crate::i18n::t_args(key, fallback, locale, &[("count", "{count}")])
+    };
     let scheme = match current_scheme() {
         ColorScheme::Dark => "dark",
         ColorScheme::Light => "light",
@@ -76,8 +80,8 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "links": t("detail.links.title", "Related work"),
                 "linksConfirmed": t("detail.links.confirmed", "Commits"),
                 "linksPossible": t("detail.links.possible", "Same time window, may be unrelated"),
-                "linksUncommitted": t("detail.links.uncommitted", "{count} uncommitted files in the repository"),
-                "linksFiles": t("detail.links.files", "{count} files"),
+                "linksUncommitted": keep_count("detail.links.uncommitted", "{count} uncommitted files in the repository"),
+                "linksFiles": keep_count("detail.links.files", "{count} files"),
                 "linksRunning": t("detail.links.running", "now"),
                 "linksOpen": t("detail.links.open", "Open"),
             },
@@ -192,6 +196,17 @@ mod tests {
             summary: "s".into(),
             files: 1,
         }
+    }
+
+    /// 带数量的文案交给网页填数,占位符必须原样留着。
+    #[test]
+    fn link_count_labels_keep_their_placeholder() {
+        let labels = with_links(Default::default())["labels"].clone();
+        assert_eq!(
+            labels["linksUncommitted"],
+            "仓库当前有 {count} 个文件未提交"
+        );
+        assert_eq!(labels["linksFiles"], "{count} 个文件");
     }
 
     #[test]
