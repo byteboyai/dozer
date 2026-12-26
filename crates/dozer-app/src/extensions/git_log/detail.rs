@@ -261,6 +261,16 @@ pub struct CommitDetailDto {
     pub deletions: usize,
     pub total_files: usize,
     pub files: Vec<FileCardDto>,
+    pub tasks: Vec<CommitTaskDto>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CommitTaskDto {
+    pub id: i64,
+    pub title: String,
+    /// pending | in_progress | review | blocked | done | suggested
+    pub state: &'static str,
+    pub possible: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -503,7 +513,25 @@ fn detail_dto(detail: &CommitDetail, state: &super::State, locale: &str) -> Comm
             }
         })
         .collect();
+    let tasks = state
+        .tasks_for(detail.commit)
+        .iter()
+        .map(|task| CommitTaskDto {
+            id: task.todo_id,
+            title: task.title.clone(),
+            state: match task.state {
+                super::TaskState::Suggested => "suggested",
+                super::TaskState::Pending => "pending",
+                super::TaskState::InProgress => "in_progress",
+                super::TaskState::Review => "review",
+                super::TaskState::Blocked => "blocked",
+                super::TaskState::Done => "done",
+            },
+            possible: task.possible,
+        })
+        .collect();
     CommitDetailDto {
+        tasks,
         id: detail.commit.to_hex(),
         short_id: detail.commit.short(7),
         title: detail.title.clone(),
@@ -568,6 +596,7 @@ pub enum GitCommitWebviewEvent {
     LoadMore { commit: String },
     OpenFile { commit: String, path: String },
     OpenCommit { commit: String, target: String },
+    OpenTask { commit: String, todo_id: i64 },
     SetMode { mode: GitDiffMode },
 }
 
@@ -580,6 +609,7 @@ pub fn parse_git_commit_event(body: &str) -> Result<GitCommitWebviewEvent, Strin
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentAction {
     OpenCommit(CommitId),
+    OpenTask(i64),
     SetMode(GitDiffMode),
 }
 
@@ -592,6 +622,14 @@ pub fn route_content_event(
 ) -> Option<ContentAction> {
     match event {
         GitCommitWebviewEvent::Ready => None,
+        GitCommitWebviewEvent::OpenTask { commit, todo_id } => {
+            let (oid, _) = targeted_detail(state, &commit)?;
+            if !state.tasks_for(oid).iter().any(|t| t.todo_id == todo_id) {
+                log_reject(&commit, "open_task", "");
+                return None;
+            }
+            Some(ContentAction::OpenTask(todo_id))
+        }
         GitCommitWebviewEvent::SelectFile { commit, path } => {
             let (_, detail) = targeted_detail(state, &commit)?;
             if !detail.files.iter().any(|f| f.path == path) {
@@ -819,6 +857,62 @@ mod tests {
             detail: Some(Ok(detail)),
             ..State::default()
         }
+    }
+
+    fn state_with_task(repo: &Path, oid: CommitId) -> State {
+        let mut state = repo_state(repo, oid, dummy_detail(oid, 0));
+        state.task_badges.insert(
+            oid,
+            vec![super::super::CommitTask {
+                todo_id: 7,
+                title: "任务7".into(),
+                state: super::super::TaskState::Review,
+                possible: true,
+            }],
+        );
+        state
+    }
+
+    #[test]
+    fn payload_carries_the_commit_tasks() {
+        let repo = TempRepo::new();
+        let oid = repo.commit_file("a.txt", "x\n", "one");
+        let state = state_with_task(repo.path(), oid);
+        let CommitViewDto::Ready { detail } = view_payload(&state, GitDiffMode::Split, "en").view
+        else {
+            panic!("ready")
+        };
+        assert_eq!(
+            detail.tasks,
+            [CommitTaskDto {
+                id: 7,
+                title: "任务7".into(),
+                state: "review",
+                possible: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn open_task_only_for_a_listed_task() {
+        let repo = TempRepo::new();
+        let oid = repo.commit_file("a.txt", "x\n", "one");
+        let mut state = state_with_task(repo.path(), oid);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let mut route = |commit: CommitId, todo_id| {
+            route_content_event(
+                &mut state,
+                GitCommitWebviewEvent::OpenTask {
+                    commit: commit.to_hex(),
+                    todo_id,
+                },
+                rt.handle(),
+                |_| {},
+            )
+        };
+        assert_eq!(route(oid, 8), None);
+        assert_eq!(route(commit_id(9), 7), None);
+        assert_eq!(route(oid, 7), Some(ContentAction::OpenTask(7)));
     }
 
     #[test]

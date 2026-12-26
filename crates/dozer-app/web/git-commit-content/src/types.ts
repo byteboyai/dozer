@@ -51,6 +51,13 @@ export interface Refs {
   truncated: boolean;
 }
 
+export interface CommitTask {
+  id: number;
+  title: string;
+  state: 'pending' | 'in_progress' | 'review' | 'blocked' | 'done' | 'suggested';
+  possible: boolean;
+}
+
 export interface CommitDetail {
   id: string;
   short_id: string;
@@ -65,6 +72,7 @@ export interface CommitDetail {
   deletions: number;
   total_files: number;
   files: FileCard[];
+  tasks: CommitTask[];
 }
 
 export type FileView =
@@ -104,5 +112,6 @@ export type OutEvent =
   | { kind: 'expand_file'; commit: string; path: string }
   | { kind: 'load_more'; commit: string }
   | { kind: 'open_file'; commit: string; path: string }
+  | { kind: 'open_task'; commit: string; todo_id: number }
   | { kind: 'open_commit'; commit: string; target: string }
   | { kind: 'set_mode'; mode: DiffMode };

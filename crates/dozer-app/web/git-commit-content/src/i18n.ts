@@ -12,7 +12,7 @@ import en from '../../../locales/panels/git_log/en.json' with { type: 'json' };
 import zhCN from '../../../locales/panels/git_log/zh-CN.json' with {
   type: 'json',
 };
-import type { ChangeKind } from './types.ts';
+import type { ChangeKind, CommitTask } from './types.ts';
 
 const OWNER = 'dozer.git_log';
 const DEFAULT_LOCALE = 'en';
@@ -47,6 +47,23 @@ export function t(
   args?: Record<string, string>,
 ): string {
   return resolver.resolve({ owner: OWNER, key, fallback, args }, currentLocale);
+}
+
+export function taskStateLabel(state: CommitTask['state']): string {
+  switch (state) {
+    case 'pending':
+      return t('detail.tasks.state.pending', 'To do');
+    case 'in_progress':
+      return t('detail.tasks.state.in_progress', 'In progress');
+    case 'review':
+      return t('detail.tasks.state.review', 'In review');
+    case 'blocked':
+      return t('detail.tasks.state.blocked', 'Blocked');
+    case 'done':
+      return t('detail.tasks.state.done', 'Done');
+    case 'suggested':
+      return t('detail.tasks.state.suggested', 'Suggested');
+  }
 }
 
 export function statusLabel(status: ChangeKind): string {

@@ -22,6 +22,7 @@ const payload = (title: string): Payload => ({
       deletions: 0,
       total_files: 0,
       files: [],
+      tasks: [],
     },
   },
   full_file: null,

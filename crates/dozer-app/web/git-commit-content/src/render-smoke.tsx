@@ -25,6 +25,7 @@ const detail = (over: Partial<CommitDetail> = {}): CommitDetail => ({
   additions: 5,
   deletions: 2,
   total_files: 1,
+  tasks: [],
   files: [
     {
       path: 'src/main.rs',
@@ -347,4 +348,30 @@ test('the header the app draws natively is not repeated in the page', () => {
   assert.match(html, /class="commit-title"/);
   // 父提交链接跟分支标签同一行。
   assert.match(html, /class="refs-row"[\s\S]*ref-chip branch[\s\S]*class="parents"/);
+});
+
+test('related tasks are grouped and labelled', () => {
+  const html = render(
+    <CommitDetailView
+      detail={detail({
+        tasks: [
+          { id: 12, title: '修登录', state: 'review', possible: false },
+          { id: 13, title: '另一件', state: 'in_progress', possible: true },
+        ],
+      })}
+      mode="split"
+      selectedFile={null}
+      revision={1}
+      onOpenFile={() => {}}
+    />,
+  );
+  assert.match(html, /关联任务/);
+  assert.match(html, /#12/);
+  assert.match(html, /待验收/);
+  assert.match(html, /同一时段，可能无关[\s\S]*#13/);
+});
+
+test('no related tasks means no section', () => {
+  const html = render(<App payload={payload()} />);
+  assert.doesNotMatch(html, /关联任务/);
 });

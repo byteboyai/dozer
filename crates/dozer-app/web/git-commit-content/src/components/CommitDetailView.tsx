@@ -3,6 +3,7 @@ import type { CommitDetail, DiffMode } from '../types.ts';
 import { statusLabel, t } from '../i18n.ts';
 import { send } from '../ipc.ts';
 import { FileCard } from './FileCard.tsx';
+import { RelatedTasks } from './RelatedTasks.tsx';
 
 function RenamePath({
   oldPath,
@@ -172,6 +173,8 @@ export function CommitDetailView({
           )}
         </div>
       ) : null}
+
+      <RelatedTasks commit={detail.id} tasks={detail.tasks} />
 
       <div class="stats-row">
         <div class="stats-text">

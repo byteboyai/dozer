@@ -74,5 +74,13 @@
   "fileview.empty": "Empty file",
   "send.to_agent": "Send to agent",
   "send.reference": "Use git commit {id} as context (fetch it with git_log_files via the dozer MCP).",
-  "send.no_terminal": "No visible agent terminal to send the commit to"
+  "send.no_terminal": "No visible agent terminal to send the commit to",
+  "detail.tasks.title": "Related tasks",
+  "detail.tasks.possible": "Same time window, may be unrelated",
+  "detail.tasks.state.pending": "To do",
+  "detail.tasks.state.in_progress": "In progress",
+  "detail.tasks.state.review": "In review",
+  "detail.tasks.state.blocked": "Blocked",
+  "detail.tasks.state.done": "Done",
+  "detail.tasks.state.suggested": "Suggested"
 }

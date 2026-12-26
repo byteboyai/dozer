@@ -74,5 +74,13 @@
   "fileview.empty": "空文件",
   "send.to_agent": "发送给 agent",
   "send.reference": "以 git 提交 {id} 为上下文(通过 dozer mcp 的 git_log_files 获取)。",
-  "send.no_terminal": "没有可见的 agent 终端,无法发送提交"
+  "send.no_terminal": "没有可见的 agent 终端,无法发送提交",
+  "detail.tasks.title": "关联任务",
+  "detail.tasks.possible": "同一时段，可能无关",
+  "detail.tasks.state.pending": "待办",
+  "detail.tasks.state.in_progress": "进行中",
+  "detail.tasks.state.review": "待验收",
+  "detail.tasks.state.blocked": "受阻",
+  "detail.tasks.state.done": "已完成",
+  "detail.tasks.state.suggested": "建议"
 }

@@ -235,6 +235,7 @@ impl App {
             Some(git_log::ContentAction::OpenCommit(oid)) => {
                 self.update(Message::GitLog(git_log::Message::SelectCommit(oid)));
             }
+            Some(git_log::ContentAction::OpenTask(_)) => {}
             Some(git_log::ContentAction::SetMode(mode)) => self.apply_git_diff_mode(mode),
             None => {}
         }
