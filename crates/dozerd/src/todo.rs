@@ -509,10 +509,15 @@ impl TodoStore {
         Ok(todo)
     }
 
-    /// 重新交给 agent 处理时清掉进行状态(否则界面还停在"待验收")。
+    /// 重新交给 agent 处理时清掉进行状态(否则界面还停在"待验收")、上一轮的
+    /// 说明,并结束上一轮的工作时段。
     pub fn clear_work_state(&self, id: i64) -> Result<()> {
         let conn = self.conn.lock_recover("todo.db");
-        conn.execute("UPDATE todos SET work_state = NULL WHERE id = ?1", [id])?;
+        conn.execute(
+            "UPDATE todos SET work_state = NULL, note = NULL WHERE id = ?1",
+            [id],
+        )?;
+        crate::work_intervals::close_open(&conn, id, now_ms());
         Ok(())
     }
 

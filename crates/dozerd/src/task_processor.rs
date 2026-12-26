@@ -110,40 +110,45 @@ pub fn start_task(
         .path_of(todo.project_id)
         .map_err(|e| AdmissionError::Other(anyhow::anyhow!(e.to_string())))?
         .ok_or_else(|| AdmissionError::Other(anyhow::anyhow!("找不到该任务所属的项目")))?;
-    // 重新交给 agent:撤掉上一轮留下的进行中 / 待验收。
-    todos
-        .clear_work_state(todo.id)
-        .map_err(|e| AdmissionError::Other(anyhow::anyhow!(e.to_string())))?;
     let session_id = match &todo.dispatch_session_id {
         Some(id) => id.clone(),
         None => {
-            let minted = format!("task-{}-{}", todo.id, now_ms());
+            let minted = dozer_core::protocol::dispatch_session_id(todo.id, now_ms());
             todos
                 .set_dispatch_session(todo.id, &minted)
                 .map_err(|e| AdmissionError::Other(anyhow::anyhow!(e.to_string())))?;
             minted
         }
     };
-    // 面板派发也开一段;执行结束时在 `run_attempt` 里收掉。
-    crate::work_intervals::record_start(
-        todos,
-        todo.id,
-        Some(&session_id),
-        Some(agent.label()),
-        Some(&session_id),
-    );
     let context = AttemptContext {
-        conversation_id: session_id,
+        conversation_id: session_id.clone(),
         agent,
         project_dir,
         task_title: todo.text.clone(),
     };
-    executions.admit(
+    let admission = executions.admit(
         todo.id,
         &input_fingerprint(&todo.text, human_reply),
         idempotency_key,
         context,
-    )
+    )?;
+    // 只有真正开始了一次执行才动任务:被拒绝或重放时,上一轮的状态、说明和
+    // 工作时段原样保留。
+    if let Admission::Started(_) = admission {
+        // 重新交给 agent:撤掉上一轮留下的进行中 / 待验收、说明和未结束时段。
+        todos
+            .clear_work_state(todo.id)
+            .map_err(|e| AdmissionError::Other(anyhow::anyhow!(e.to_string())))?;
+        // 面板派发也开一段;执行结束或中止时收掉。
+        crate::work_intervals::record_start(
+            todos,
+            todo.id,
+            Some(&session_id),
+            Some(agent.label()),
+            Some(&session_id),
+        );
+    }
+    Ok(admission)
 }
 
 /// 执行一个已准入的 attempt:先持久化人类输入,再调 headless;成功/失败都
@@ -279,6 +284,131 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dozer_core::protocol::{AgentKind, TodoStoredStatus};
+
+    struct Dispatch {
+        _dir: tempfile::TempDir,
+        executions: Arc<TaskExecutionStore>,
+        todos: TodoStore,
+        projects: ProjectStore,
+        id: i64,
+    }
+
+    /// 一条已指派 agent 的任务,之前由会话 `old` 设为进行中。
+    fn dispatchable() -> Dispatch {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("dozer.db");
+        let projects = ProjectStore::new(&db).unwrap();
+        let project = projects.open(dir.path().to_str().unwrap()).unwrap();
+        let todos = TodoStore::new(&db).unwrap();
+        let id = todos.add(project.id, "任务", None).unwrap().id;
+        todos.assign_agent(id, AgentKind::Claude).unwrap();
+        todos
+            .set_status(id, TodoStoredStatus::InProgress, Some("claude"))
+            .unwrap();
+        todos
+            .open_interval(id, Some("old"), Some("claude"), None, 1)
+            .unwrap();
+        // 执行结果要写对话回合,这些表由对话库建。
+        TranscriptStore::open(&db).unwrap();
+        Dispatch {
+            executions: Arc::new(TaskExecutionStore::open(&db).unwrap()),
+            todos,
+            projects,
+            id,
+            _dir: dir,
+        }
+    }
+
+    impl Dispatch {
+        fn start(&self, key: Option<&str>) -> Result<Admission, AdmissionError> {
+            let todo = self.todos.get(self.id).unwrap();
+            let input = TaskInput {
+                human_reply: None,
+                idempotency_key: key,
+            };
+            start_task(&self.executions, &self.todos, &self.projects, &todo, input)
+        }
+
+        /// `(会话, 是否还没结束)`。
+        fn intervals(&self) -> Vec<(String, bool)> {
+            self.todos
+                .work_intervals(self.id)
+                .unwrap()
+                .into_iter()
+                .map(|i| (i.session_id.unwrap_or_default(), i.ended_ms.is_none()))
+                .collect()
+        }
+
+        fn open_sessions(&self) -> Vec<String> {
+            self.intervals()
+                .into_iter()
+                .filter_map(|(session, open)| open.then_some(session))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn redispatch_ends_the_earlier_interval_and_clears_the_blocked_reason() {
+        let d = dispatchable();
+        // 这条任务以前派发过:再派发沿用原会话 id,不走 `set_dispatch_session`。
+        d.todos.set_dispatch_session(d.id, "task-9-9").unwrap();
+        d.todos
+            .set_status_with_note(
+                d.id,
+                TodoStoredStatus::Blocked,
+                Some("claude"),
+                Some("缺权限"),
+            )
+            .unwrap();
+        d.todos
+            .open_interval(d.id, Some("old"), Some("claude"), None, 2)
+            .unwrap();
+
+        let attempt = d.start(None).unwrap();
+
+        assert_eq!(d.open_sessions(), ["task-9-9"]);
+        assert_eq!(d.todos.get(d.id).unwrap().note, None);
+        drop(attempt);
+    }
+
+    #[test]
+    fn a_dropped_attempt_ends_its_interval() {
+        let d = dispatchable();
+        let attempt = d.start(None).unwrap();
+        assert_eq!(d.open_sessions().len(), 1);
+        drop(attempt);
+        assert_eq!(d.open_sessions(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_rejected_dispatch_changes_nothing() {
+        let d = dispatchable();
+        let _running = d.start(None).unwrap();
+        d.todos
+            .set_status(d.id, TodoStoredStatus::InProgress, Some("claude"))
+            .unwrap();
+        let before = d.intervals();
+
+        assert!(matches!(d.start(None), Err(AdmissionError::InFlight)));
+
+        assert_eq!(d.intervals(), before);
+        assert!(d.todos.get(d.id).unwrap().work_state.is_some());
+    }
+
+    #[test]
+    fn a_replayed_request_opens_no_interval() {
+        let d = dispatchable();
+        let Ok(Admission::Started(attempt)) = d.start(Some("k")) else {
+            panic!("首次应当开始");
+        };
+        attempt.finish_failure("test", "x").unwrap();
+        let before = d.intervals();
+
+        assert!(matches!(d.start(Some("k")), Ok(Admission::Existing(_))));
+
+        assert_eq!(d.intervals(), before);
+    }
 
     fn turn(role: &str) -> TurnRecord {
         TurnRecord {

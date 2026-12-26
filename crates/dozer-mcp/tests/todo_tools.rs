@@ -397,6 +397,44 @@ async fn working_on_a_task_records_an_interval_for_the_agent_session() {
     );
 }
 
+/// 面板派发的执行不是终端会话(`task-…`),时段要记在它自己名下,不能顺手
+/// 记到同一目录里另一个无关的会话上。
+#[tokio::test]
+async fn a_dispatched_execution_is_not_attributed_to_a_sibling_session() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let project = client.open_project("/tmp").await.unwrap().expect("项目");
+    let sibling = session_with_agent(&sock, project.id, AgentKind::Claude).await;
+    let dispatched = "task-1-123".to_string();
+    let server = DozerMcpServer::new(Client::new(sock.clone()), dispatched.clone())
+        .with_cwd(Some("/tmp".into()));
+    let todo = client
+        .add_todo_as(project.id, "派发的事", "user")
+        .await
+        .unwrap();
+
+    server
+        .set_todo_status(Parameters(SetTodoStatusParams {
+            id: todo.id,
+            status: AgentTodoStatus::InProgress,
+            note: None,
+        }))
+        .await
+        .unwrap();
+
+    let intervals = client.list_todo_work_intervals(todo.id).await.unwrap();
+    assert_eq!(intervals.len(), 1);
+    assert_ne!(intervals[0].session_id.as_deref(), Some(sibling.as_str()));
+    assert_eq!(
+        intervals[0].session_id.as_deref(),
+        Some(dispatched.as_str())
+    );
+    assert_eq!(
+        intervals[0].conversation_id.as_deref(),
+        Some(dispatched.as_str())
+    );
+}
+
 fn category(name: &str, parent_id: Option<i64>) -> Parameters<AddTodoCategoryParams> {
     Parameters(AddTodoCategoryParams {
         name: name.into(),

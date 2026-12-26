@@ -2399,7 +2399,12 @@ impl DozerMcpServer {
         let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
         require_note(status, note)?;
         // 记不到会话只是少了工作时段里的会话信息,不挡状态修改。
-        let session_id = self.resolve_scope().await.ok().and_then(|s| s.session_id);
+        // 面板派发的执行不在会话列表里,按工作目录归属会借到同目录的另一个会话:
+        // 直接用它自己的 id。
+        let session_id = match self.session_id.as_deref() {
+            Some(id) if dozer_core::protocol::is_dispatch_session(id) => Some(id.to_string()),
+            _ => self.resolve_scope().await.ok().and_then(|s| s.session_id),
+        };
         let todo = self
             .client
             .set_todo_status_noted(id, status, &actor, note, session_id.as_deref())

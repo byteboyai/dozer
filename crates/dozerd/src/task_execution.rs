@@ -483,6 +483,11 @@ impl Drop for RunningAttempt {
         }
         if let Some(store) = self.store.upgrade() {
             let _ = store.interrupt(&self.attempt_id, "aborted");
+            crate::work_intervals::close_session(
+                &store.conn.lock_recover("task_execution.db"),
+                &self.context.conversation_id,
+                now_ms(),
+            );
         }
     }
 }

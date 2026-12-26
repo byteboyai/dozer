@@ -392,10 +392,14 @@ pub(crate) fn handle(
                 if status == dozer_core::protocol::TodoStoredStatus::InProgress
                     && actor.as_deref() != Some("user")
                 {
-                    let conversation_id = session_id
-                        .as_deref()
-                        .and_then(|sid| registry.get(sid))
-                        .and_then(|s| conversation_id_for_session(&s, &transcripts));
+                    let conversation_id = session_id.as_deref().and_then(|sid| {
+                        if dozer_core::protocol::is_dispatch_session(sid) {
+                            return Some(sid.to_string());
+                        }
+                        registry
+                            .get(sid)
+                            .and_then(|s| conversation_id_for_session(&s, &transcripts))
+                    });
                     crate::work_intervals::record_start(
                         &todos,
                         id,
