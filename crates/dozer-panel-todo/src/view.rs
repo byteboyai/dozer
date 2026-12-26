@@ -707,6 +707,16 @@ pub fn category_pseudo_row<'a>(
     .into()
 }
 
+/// 计划日期按钮的图标:设了日期用带勾的日历。byteui 没有 `calendar-check`,
+/// 图标放在本面板的 assets 里。
+fn plan_date_icon(plan_date: Option<&str>) -> &'static [u8] {
+    if plan_date.is_some() {
+        include_bytes!("../assets/icons/calendar-check.svg")
+    } else {
+        byteui::interaction::icons::IconKind::Calendar.bytes()
+    }
+}
+
 /// 任务详情弹窗的卡片本体:由独立原生窗口宿主
 /// `platform::todo_detail_overlay` 渲染。上半部分是任务**全文**,按 Markdown
 /// 渲染(卡片上只显示去掉标记、截断后的纯文字);任务曾被指派给 agent、
@@ -846,12 +856,6 @@ pub fn todo_detail_card<'a>(
         Some(agent) => format!("{agent} @ {created_at}"),
         None => created_at,
     };
-    let menu_button = |label: String, color: Color, msg: Message| {
-        button(text(label).size(body))
-            .on_press(msg)
-            .padding([4, 8])
-            .style(ghost(color))
-    };
     // 底部操作按钮与弹窗操作按钮同款描边(1px 边框、圆角 4、panel 底)。
     let action_button = |label: String, color: Color, msg: Message| {
         button(text(label).size(body))
@@ -873,16 +877,23 @@ pub fn todo_detail_card<'a>(
         .style(byteui::feedback::dialog::action_button_style(color))
     };
     let plan_date_label = display_plan_date(item.plan_date.as_deref(), today_ymd().0);
+    let date_button = button(
+        row![
+            hover_icon(plan_date_icon(item.plan_date.as_deref()), 14.0, colors.dim),
+            text(plan_date_label).size(body),
+        ]
+        .spacing(4)
+        .align_y(iced_widget::core::Alignment::Center),
+    )
+    .on_press(Message::DetailMenuToggle(DetailMenu::Calendar))
+    .padding([4, 8])
+    .style(ghost(colors.dim));
     let top_row = row![
         text(format!("#{:03}", item.id))
             .size(body)
             .color(colors.cream),
         iced_widget::Space::new().width(Length::Fill),
-        menu_button(
-            plan_date_label,
-            colors.dim,
-            Message::DetailMenuToggle(DetailMenu::Calendar)
-        ),
+        date_button,
         close_btn,
     ]
     .spacing(8)
@@ -1148,5 +1159,18 @@ mod top_row_tests {
             crate::adapter::top_row_inner_h_px(),
             byteui::theme::geometry::tab_button_size() + 12.0 * scale
         );
+    }
+}
+
+#[cfg(test)]
+mod plan_date_icon_tests {
+    use super::*;
+
+    #[test]
+    fn the_icon_shows_whether_a_date_is_set() {
+        let checked = |bytes: &[u8]| String::from_utf8_lossy(bytes).contains("m9 16 2 2 4-4");
+        assert!(checked(plan_date_icon(Some("2026-12-26"))));
+        assert!(!checked(plan_date_icon(None)));
+        assert!(!plan_date_icon(None).is_empty());
     }
 }
