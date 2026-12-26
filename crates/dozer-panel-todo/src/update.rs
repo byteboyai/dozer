@@ -312,6 +312,10 @@ pub fn update(
                 .map(|item| item.id);
             ws_state.items = todos;
             ws_state.prune_source_filters();
+            // 别处要求打开的任务:只有被接受的这份列表能决定它在不在。
+            if let PendingOpen::Open(idx) = ws_state.take_pending_open() {
+                ws_state.open_ready = Some(ws_state.items[idx].id);
+            }
             if let Some(id) = open_id {
                 match ws_state.items.iter().position(|i| i.id == id) {
                     Some(pos) => ws_state.detail_open = Some(pos),

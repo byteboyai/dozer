@@ -8,7 +8,7 @@ use dozer_model::WorkInterval;
 use dozer_panel_todo::links::{CommitFacts, DetailLinks, LinkedCommit, LinkedSession, classify};
 
 /// 一次最多看多少条提交。
-const MAX_COMMITS: usize = 500;
+pub(super) const MAX_COMMITS: usize = 500;
 
 /// 提交时间只有秒精度:比较前把毫秒时间降到整秒,同一秒内的提交不被漏掉。
 pub(super) fn floor_to_second(ms: u64) -> u64 {

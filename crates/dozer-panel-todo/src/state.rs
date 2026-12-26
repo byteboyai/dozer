@@ -185,6 +185,8 @@ pub enum PendingOpen {
 pub struct WorkspaceState {
     /// 列表载入后要打开详情的任务。
     pub pending_open: Option<i64>,
+    /// 列表载入后确认存在、等宿主打开详情的任务。
+    pub open_ready: Option<i64>,
     pub requests: dozer_panel_host::RequestTrackers,
     /// 待发提示(失败/被拒等一次性反馈)。`App::update` 的包装函数每次处理完消息后
     /// 统一排空成 Toast,见 `dozer_panel_host::NoticeOutbox`。
@@ -727,6 +729,11 @@ impl WorkspaceState {
                 PendingOpen::Missing
             }
         }
+    }
+
+    /// 宿主取走"现在可以打开"的任务。
+    pub fn take_open_ready(&mut self) -> Option<i64> {
+        self.open_ready.take()
     }
 
     pub fn close_detail(&mut self) {

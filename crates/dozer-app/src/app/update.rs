@@ -338,10 +338,11 @@ impl App {
                 self.todo_detail_navigate(delta);
             }
             Message::Todo(msg) => {
-                let list_loaded = matches!(msg, todo::Message::Loaded(_));
+                // 异步结果包在 `AsyncResult` 里,带着它所属的项目。
+                let result_project = msg.result_project();
                 self.update_todo_ui(msg);
-                if list_loaded {
-                    self.todo_detail_open_pending();
+                if let Some(project_id) = result_project {
+                    self.todo_detail_open_pending(project_id);
                 }
             }
             Message::MemoryContentWebviewEvent(event) => self.on_memory_webview_event(event),

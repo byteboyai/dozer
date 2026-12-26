@@ -49,16 +49,18 @@ impl App {
         });
     }
 
-    /// 任务列表载入后,打开此前要求打开的那条。
-    pub(crate) fn todo_detail_open_pending(&mut self) {
-        let mut outcome = todo::PendingOpen::None;
-        self.with_focused_project(|ws, _io| outcome = ws.todo.take_pending_open());
-        if let todo::PendingOpen::Open(idx) = outcome
-            && let Some(id) = self
-                .active_workspace()
-                .and_then(|ws| ws.todo.items().get(idx))
-                .map(|item| item.id)
-        {
+    /// 任务列表载入后,打开此前要求打开的那条。`project_id` 是这条结果所属的
+    /// 项目;期间用户切走了就放弃,不在别的项目上弹窗。
+    pub(crate) fn todo_detail_open_pending(&mut self, project_id: i64) {
+        let mut ready = None;
+        self.with_project(project_id, |ws, _io| ready = ws.todo.take_open_ready());
+        let Some(id) = ready.filter(|_| self.active_project_id == Some(project_id)) else {
+            return;
+        };
+        let found = self
+            .active_workspace()
+            .and_then(|ws| ws.todo.items().iter().position(|t| t.id == id));
+        if let Some(idx) = found {
             self.todo_detail_open(idx, vec![id]);
         }
     }
@@ -458,5 +460,52 @@ impl App {
         self.with_project(project_id, |ws, _| {
             ws.todo.set_detail_watch(watch.abort_handle())
         });
+    }
+}
+
+#[cfg(test)]
+mod pending_open_tests {
+    use std::sync::Arc;
+
+    use dozer_services::TodoService;
+
+    use crate::extensions::todo;
+    use crate::service_fakes::FakeTodo;
+
+    fn item(id: i64) -> dozer_model::TodoInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "project_id": 1, "text": "t", "done": false, "rank": 0, "created_ms": 0,
+        }))
+        .unwrap()
+    }
+
+    /// 走真实的刷新路径:结果包在 `AsyncResult` 信封里,被后一次请求顶掉的结果
+    /// 会被丢弃——只有被接受的那次列表能决定任务在不在。
+    #[test]
+    fn a_requested_task_resolves_on_the_accepted_list() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        for (wanted, expected) in [(2, Some(2)), (9, None)] {
+            let service: Arc<dyn TodoService> = Arc::new(FakeTodo::ok(vec![item(2)], vec![]));
+            let mut ws = todo::WorkspaceState::default();
+            ws.request_open(wanted);
+            let fetch = |ws: &todo::WorkspaceState| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                todo::request_todos_refresh(&ws.requests, 1, &service, rt.handle(), move |m| {
+                    let _ = tx.send(m);
+                });
+                rx.recv().unwrap()
+            };
+            let superseded = fetch(&ws);
+            let accepted = fetch(&ws);
+            let apply = |ws: &mut todo::WorkspaceState, msg| {
+                todo::update(ws, msg, 1, &service, rt.handle(), |_| {});
+            };
+            apply(&mut ws, superseded);
+            assert_eq!(ws.take_open_ready(), None);
+            assert!(ws.outbox.take().is_empty(), "被顶掉的结果不能报任务不存在");
+            apply(&mut ws, accepted);
+            assert_eq!(ws.take_open_ready(), expected);
+            assert_eq!(ws.outbox.take().len(), usize::from(expected.is_none()));
+        }
     }
 }

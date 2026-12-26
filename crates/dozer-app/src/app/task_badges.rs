@@ -9,8 +9,8 @@ use bytegit::{CommitId, Repo};
 use dozer_model::{ProjectWorkInterval, TodoInfo, TodoWorkState, WorkInterval};
 use dozer_panel_todo::links::{CommitFacts, TaskFacts, task_title, tasks_by_commit};
 
-use super::todo_links::{floor_to_second, millis};
-use crate::extensions::git_log::{CommitTask, DEFAULT_MAX_COMMITS, TaskBadges, TaskState};
+use super::todo_links::{MAX_COMMITS, floor_to_second, millis};
+use crate::extensions::git_log::{CommitTask, TaskBadges, TaskState};
 
 fn task_state(todo: &TodoInfo) -> TaskState {
     if todo.done {
@@ -41,7 +41,7 @@ pub(crate) fn collect(
         return TaskBadges::new();
     };
     let since = UNIX_EPOCH + Duration::from_millis(earliest);
-    let Ok(commits) = repo.log_local_branches(since, DEFAULT_MAX_COMMITS) else {
+    let Ok(commits) = repo.log_local_branches(since, MAX_COMMITS) else {
         return TaskBadges::new();
     };
     let facts: Vec<CommitFacts> = commits
@@ -93,6 +93,7 @@ pub(crate) fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::extensions::git_log::DEFAULT_MAX_COMMITS;
     use bytegit::testutil::TempRepo;
     use dozer_model::WorkInterval;
 
@@ -168,6 +169,19 @@ mod tests {
             200_000_000,
         );
         assert_eq!(found.keys().copied().collect::<Vec<_>>(), [tagged]);
+    }
+
+    /// 任务详情能列出的提交(见 `todo_links`),Git Log 上也要能看到标记:
+    /// 上限不能跟着列表的首屏条数走。
+    #[test]
+    fn commits_beyond_the_list_page_are_still_marked() {
+        let repo = TempRepo::new();
+        let oldest = repo.commit_file_at("a", "0", "todo #7", 100_000);
+        for n in 1..=DEFAULT_MAX_COMMITS as i64 {
+            repo.commit_file_at("a", &n.to_string(), "x", 100_000 + n);
+        }
+        let found = collect(repo.path(), &[todo(7, serde_json::json!({}))], &[], 1);
+        assert!(found.contains_key(&oldest));
     }
 
     #[test]
