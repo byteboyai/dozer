@@ -11,5 +11,6 @@ pub mod rules;
 pub mod scope;
 pub mod server;
 pub mod ssh_tools;
+mod todo_review;
 
 pub use features::McpFeatures;

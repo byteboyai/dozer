@@ -123,6 +123,33 @@ pub struct SetTodoCategoryParams {
     pub category_id: Option<i64>,
 }
 
+/// `get_todo_commits` 的参数。
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct GetTodoCommitsParams {
+    /// 任务 id。
+    pub id: i64,
+}
+
+/// 对一个提交的判断。
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct CommitReviewInput {
+    /// 40 位完整提交号(get_todo_commits 返回的 `commit`)。
+    pub commit: String,
+    /// 这个提交是否属于该任务。
+    pub belongs: bool,
+    /// 一句理由,最多 500 字。
+    pub reason: String,
+}
+
+/// `submit_todo_commit_review` 的参数。
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct SubmitTodoCommitReviewParams {
+    /// 任务 id。
+    pub id: i64,
+    /// 1 到 50 条判断。
+    pub reviews: Vec<CommitReviewInput>,
+}
+
 const fn decl(name: &'static str, policy: CapabilityPolicy) -> CapabilityDecl {
     CapabilityDecl {
         name,
@@ -222,6 +249,28 @@ pub const SET_TODO_STATUS: CapabilityToolSpec = CapabilityToolSpec {
     params_schema: set_status_schema,
 };
 
+fn get_commits_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<GetTodoCommitsParams>()
+}
+
+fn submit_review_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SubmitTodoCommitReviewParams>()
+}
+
+/// 读一条任务的相关提交。
+pub const GET_TODO_COMMITS: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("get_todo_commits", CapabilityPolicy::ReadOnly),
+    description: "审核一条任务的实现时用:返回任务正文、做过它的工作时段和相关提交(提交号、说明、改动文件、分组 group:confirmed 说明里写了本任务编号 / possible 只是时间落在时段内 / reviewed 复核认为属于 / rejected 复核认为无关,以及已有的复核结论)。只看本地分支上任务创建之后的最新提交。",
+    params_schema: get_commits_schema,
+};
+
+/// 写回复核结论。
+pub const SUBMIT_TODO_COMMIT_REVIEW: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("submit_todo_commit_review", CapabilityPolicy::Write),
+    description: "写回你对相关提交的判断:每个提交给出属于/无关和一句理由;也可以补充你认为属于、但列表里没有的提交。判断不了的不要提交。同一提交再次提交以最后一次为准。任一条不合格整批拒绝。复核只是单独显示给用户,不改变任务状态,也不代表任务完成。",
+    params_schema: submit_review_schema,
+};
+
 /// 本面板全部声明(顺序即 `McpFeatures::todos` 组的工具顺序)。
 pub const SPECS: &[&CapabilityToolSpec] = &[
     &LIST_TODOS,
@@ -232,6 +281,8 @@ pub const SPECS: &[&CapabilityToolSpec] = &[
     &ADD_TODO_CATEGORY,
     &SET_TODO_CATEGORY,
     &SET_TODO_STATUS,
+    &GET_TODO_COMMITS,
+    &SUBMIT_TODO_COMMIT_REVIEW,
 ];
 
 #[cfg(test)]
@@ -252,6 +303,8 @@ mod tests {
                 "add_todo_category",
                 "set_todo_category",
                 "set_todo_status",
+                "get_todo_commits",
+                "submit_todo_commit_review",
             ]
         );
         for spec in SPECS {

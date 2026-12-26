@@ -124,6 +124,8 @@ fn daemon_respects_the_feature_switches() {
         "add_todo_category",
         "set_todo_category",
         "set_todo_status",
+        "get_todo_commits",
+        "submit_todo_commit_review",
     ] {
         assert!(
             !names.contains(&todo.to_string()),

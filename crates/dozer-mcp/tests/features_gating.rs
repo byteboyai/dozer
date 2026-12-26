@@ -52,6 +52,8 @@ fn each_feature_group_removes_exactly_its_tools() {
                 "add_todo_category",
                 "set_todo_category",
                 "set_todo_status",
+                "get_todo_commits",
+                "submit_todo_commit_review",
             ],
         ),
         (

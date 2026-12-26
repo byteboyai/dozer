@@ -1,8 +1,9 @@
 use dozer_client::{Client, NewSession};
 use dozer_core::protocol::AgentKind;
 use dozer_mcp::server::{
-    AddTodoCategoryParams, AddTodoParams, DozerMcpServer, EditTodoTextParams, NoParams,
-    SetTodoCategoryParams, SetTodoStatusParams, ToggleTodoParams,
+    AddTodoCategoryParams, AddTodoParams, CommitReviewInput, DozerMcpServer, EditTodoTextParams,
+    GetTodoCommitsParams, NoParams, SetTodoCategoryParams, SetTodoStatusParams,
+    SubmitTodoCommitReviewParams, ToggleTodoParams,
 };
 use dozer_panel_todo::capabilities::{AgentTodoStatus, ListTodosParams};
 use rmcp::handler::server::wrapper::Parameters;
@@ -540,5 +541,207 @@ async fn set_todo_category_moves_and_clears_and_rejects_other_projects() {
     assert_eq!(
         cleared.structured_content.unwrap()["category_id"],
         serde_json::Value::Null
+    );
+}
+
+fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64
+}
+
+/// 一个带仓库的项目、一条任务、两个提交(一个写了编号,一个在工作时段里)。
+struct ReviewFixture {
+    _guard: CleanupGuard,
+    repo: bytegit::testutil::TempRepo,
+    client: Client,
+    server: DozerMcpServer,
+    session_id: String,
+    todo_id: i64,
+    tagged: String,
+    untagged: String,
+}
+
+async fn review_fixture() -> ReviewFixture {
+    let (sock, guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let repo = bytegit::testutil::TempRepo::new();
+    let project = client
+        .open_project(&repo.path().to_string_lossy())
+        .await
+        .unwrap()
+        .expect("项目");
+    let session_id = session_with_agent(&sock, project.id, AgentKind::Claude).await;
+    let server = DozerMcpServer::new(Client::new(sock), session_id.clone());
+    let todo = client
+        .add_todo_as(project.id, "做点事", "user")
+        .await
+        .unwrap();
+    server
+        .set_todo_status(Parameters(SetTodoStatusParams {
+            id: todo.id,
+            status: AgentTodoStatus::InProgress,
+            note: None,
+        }))
+        .await
+        .unwrap();
+    let message = format!("feat (todo #{})", todo.id);
+    repo.commit_file_at("a.txt", "a", &message, now_secs());
+    repo.commit_file_at("b.txt", "b", "untagged in window", now_secs());
+    let log = bytegit::Repo::discover_workdir(repo.path())
+        .unwrap()
+        .log(bytegit::LogOptions::new(10))
+        .unwrap();
+    let sha = |summary: &str| {
+        log.iter()
+            .find(|c| c.summary == summary)
+            .unwrap()
+            .id
+            .to_hex()
+    };
+    let (tagged, untagged) = (sha(&message), sha("untagged in window"));
+    ReviewFixture {
+        _guard: guard,
+        repo,
+        client,
+        server,
+        session_id,
+        todo_id: todo.id,
+        tagged,
+        untagged,
+    }
+}
+
+impl ReviewFixture {
+    async fn commits(&self) -> serde_json::Value {
+        self.server
+            .get_todo_commits(Parameters(GetTodoCommitsParams { id: self.todo_id }))
+            .await
+            .unwrap()
+            .structured_content
+            .expect("结构化内容")
+    }
+
+    async fn submit(&self, id: i64, reviews: &[(&str, bool, &str)]) -> Result<i64, String> {
+        let reviews = reviews
+            .iter()
+            .map(|(commit, belongs, reason)| CommitReviewInput {
+                commit: (*commit).into(),
+                belongs: *belongs,
+                reason: (*reason).into(),
+            })
+            .collect();
+        self.server
+            .submit_todo_commit_review(Parameters(SubmitTodoCommitReviewParams { id, reviews }))
+            .await
+            .map(|r| r.structured_content.unwrap()["saved"].as_i64().unwrap())
+            .map_err(|e| e.message.to_string())
+    }
+}
+
+fn entry<'a>(value: &'a serde_json::Value, sha: &str) -> &'a serde_json::Value {
+    value["commits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["commit"] == sha)
+        .expect("提交在列表里")
+}
+
+#[tokio::test]
+async fn get_todo_commits_lists_tagged_and_possible_commits() {
+    let f = review_fixture().await;
+    let value = f.commits().await;
+    assert_eq!(value["task"]["id"], f.todo_id);
+    assert_eq!(value["task"]["text"], "做点事");
+    assert_eq!(value["intervals"].as_array().unwrap().len(), 1);
+    assert_eq!(entry(&value, &f.tagged)["group"], "confirmed");
+    assert_eq!(entry(&value, &f.tagged)["files"][0], "a.txt");
+    assert_eq!(entry(&value, &f.untagged)["group"], "possible");
+    assert!(entry(&value, &f.untagged)["review"].is_null());
+    drop(f.repo);
+}
+
+#[tokio::test]
+async fn submitted_reviews_show_up_on_the_next_read() {
+    let f = review_fixture().await;
+    let saved = f
+        .submit(
+            f.todo_id,
+            &[
+                (&f.untagged, false, "改的是别的东西"),
+                (&f.tagged, true, "对得上"),
+            ],
+        )
+        .await;
+    assert_eq!(saved, Ok(2));
+    let value = f.commits().await;
+    assert_eq!(entry(&value, &f.untagged)["group"], "rejected");
+    assert_eq!(
+        entry(&value, &f.untagged)["review"]["reason"],
+        "改的是别的东西"
+    );
+    assert_eq!(entry(&value, &f.untagged)["review"]["agent"], "claude");
+    assert_eq!(entry(&value, &f.tagged)["group"], "confirmed");
+}
+
+#[tokio::test]
+async fn a_bad_commit_rejects_the_whole_batch() {
+    let f = review_fixture().await;
+    let missing = "0".repeat(40);
+    for bad in [&f.untagged[..7], missing.as_str()] {
+        let err = f
+            .submit(f.todo_id, &[(&f.tagged, true, "ok"), (bad, true, "ok")])
+            .await
+            .unwrap_err();
+        assert!(err.contains(bad), "{err}");
+    }
+    assert!(
+        f.submit(f.todo_id, &[(&f.tagged, true, " ")])
+            .await
+            .is_err()
+    );
+    assert!(f.submit(f.todo_id, &[]).await.is_err());
+    assert!(entry(&f.commits().await, &f.tagged)["review"].is_null());
+}
+
+#[tokio::test]
+async fn reviewing_another_projects_task_is_refused() {
+    let f = review_fixture().await;
+    let other = f
+        .client
+        .add_todo_as(9_999, "别的项目", "user")
+        .await
+        .unwrap();
+    let err = f
+        .submit(other.id, &[(&f.tagged, true, "ok")])
+        .await
+        .unwrap_err();
+    assert!(err.contains("不属于当前项目"), "{err}");
+}
+
+#[tokio::test]
+async fn the_review_records_the_session() {
+    let f = review_fixture().await;
+    f.submit(f.todo_id, &[(&f.tagged, true, "ok")])
+        .await
+        .unwrap();
+    let project = f
+        .client
+        .list_projects()
+        .await
+        .unwrap()
+        .into_iter()
+        .next()
+        .unwrap();
+    let reviews = f
+        .client
+        .list_commit_reviews(project.id, Some(f.todo_id))
+        .await
+        .unwrap();
+    assert_eq!(
+        reviews[0].session_id.as_deref(),
+        Some(f.session_id.as_str())
     );
 }

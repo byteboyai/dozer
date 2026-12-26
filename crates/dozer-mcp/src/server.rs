@@ -49,8 +49,9 @@ pub use dozer_panel_files::capabilities::{
 };
 pub use dozer_panel_project::capabilities::{GetMemoryParams, WriteMemoryParams};
 pub use dozer_panel_todo::capabilities::{
-    AddTodoCategoryParams, AddTodoParams, AgentTodoStatus, EditTodoTextParams,
-    SetTodoCategoryParams, SetTodoStatusParams, ToggleTodoParams,
+    AddTodoCategoryParams, AddTodoParams, AgentTodoStatus, CommitReviewInput, EditTodoTextParams,
+    GetTodoCommitsParams, SetTodoCategoryParams, SetTodoStatusParams, SubmitTodoCommitReviewParams,
+    ToggleTodoParams,
 };
 
 const SUMMARY_TITLE_MAX_CHARS: usize = 200;
@@ -86,6 +87,22 @@ fn todo_json(todo: &dozer_core::protocol::TodoInfo) -> serde_json::Value {
         "plan_date": todo.plan_date,
         "note": todo.note,
     })
+}
+
+/// 一次最多写回多少条复核结论。
+const MAX_REVIEWS: usize = 50;
+
+/// 旧 dozerd 不认识复核请求,回"协议错误":换成让用户能处理的说法。
+fn review_daemon_error(error: anyhow::Error) -> McpError {
+    let text = format!("{error}");
+    if text.contains("协议错误") {
+        McpError::internal_error(
+            "dozerd 版本较旧,没有保存任何内容;请让用户重启 dozerd".to_string(),
+            None,
+        )
+    } else {
+        McpError::invalid_params(text, None)
+    }
 }
 
 /// 受阻必须说明卡在哪里。dozerd 也会拒绝;这里先拦,旧 dozerd 同样挡得住。
@@ -338,6 +355,16 @@ impl DozerMcpServer {
                 todo::SET_TODO_STATUS,
                 set_todo_status,
                 todo::SetTodoStatusParams
+            ));
+            router.add_route(route!(
+                todo::GET_TODO_COMMITS,
+                get_todo_commits,
+                todo::GetTodoCommitsParams
+            ));
+            router.add_route(route!(
+                todo::SUBMIT_TODO_COMMIT_REVIEW,
+                submit_todo_commit_review,
+                todo::SubmitTodoCommitReviewParams
             ));
         }
         {
@@ -2399,12 +2426,7 @@ impl DozerMcpServer {
         let note = note.as_deref().map(str::trim).filter(|n| !n.is_empty());
         require_note(status, note)?;
         // 记不到会话只是少了工作时段里的会话信息,不挡状态修改。
-        // 面板派发的执行不在会话列表里,按工作目录归属会借到同目录的另一个会话:
-        // 直接用它自己的 id。
-        let session_id = match self.session_id.as_deref() {
-            Some(id) if dozer_core::protocol::is_dispatch_session(id) => Some(id.to_string()),
-            _ => self.resolve_scope().await.ok().and_then(|s| s.session_id),
-        };
+        let session_id = self.session_for_record().await;
         let todo = self
             .client
             .set_todo_status_noted(id, status, &actor, note, session_id.as_deref())
@@ -2762,6 +2784,11 @@ impl DozerMcpServer {
     /// 任务必须属于本会话所在的项目:agent 只能改自己项目的待办,
     /// 用别的项目(或不存在)的 id 一律拒绝,什么都不写。
     async fn require_own_todo(&self, id: i64) -> Result<(), McpError> {
+        self.own_todo(id).await.map(|_| ())
+    }
+
+    /// 本项目里的这条任务,连同项目 id。
+    async fn own_todo(&self, id: i64) -> Result<(i64, dozer_core::protocol::TodoInfo), McpError> {
         let (project_id, _agent) = self
             .resolve_project_and_agent()
             .await
@@ -2771,14 +2798,119 @@ impl DozerMcpServer {
             .list_todos(project_id)
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        if own.iter().any(|t| t.id == id) {
-            Ok(())
-        } else {
-            Err(McpError::invalid_params(
-                format!("任务 {id} 不属于当前项目(或不存在);先用 list_todos 查看本项目的任务 id"),
-                None,
-            ))
+        own.into_iter()
+            .find(|t| t.id == id)
+            .map(|todo| (project_id, todo))
+            .ok_or_else(|| {
+                McpError::invalid_params(
+                    format!(
+                        "任务 {id} 不属于当前项目(或不存在);先用 list_todos 查看本项目的任务 id"
+                    ),
+                    None,
+                )
+            })
+    }
+
+    /// 写记录时记哪个会话。面板派发的执行不在会话列表里,按工作目录归属会借到
+    /// 同目录的另一个会话:直接用它自己的 id。
+    async fn session_for_record(&self) -> Option<String> {
+        match self.session_id.as_deref() {
+            Some(id) if dozer_core::protocol::is_dispatch_session(id) => Some(id.to_string()),
+            _ => self.resolve_scope().await.ok().and_then(|s| s.session_id),
         }
+    }
+
+    async fn project_dir(&self, project_id: i64) -> Result<std::path::PathBuf, McpError> {
+        self.client
+            .list_projects()
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?
+            .into_iter()
+            .find(|p| p.id == project_id)
+            .map(|p| p.path.into())
+            .ok_or_else(|| McpError::internal_error("找不到任务所在的项目".to_string(), None))
+    }
+
+    pub async fn get_todo_commits(
+        &self,
+        Parameters(dozer_panel_todo::capabilities::GetTodoCommitsParams { id }): Parameters<
+            dozer_panel_todo::capabilities::GetTodoCommitsParams,
+        >,
+    ) -> Result<CallToolResult, McpError> {
+        let (project_id, todo) = self.own_todo(id).await?;
+        let dir = self.project_dir(project_id).await?;
+        let task = crate::todo_review::TaskCommits {
+            todo_id: id,
+            created_ms: todo.created_ms,
+            text: todo.text,
+            intervals: self
+                .client
+                .list_todo_work_intervals(id)
+                .await
+                .map_err(review_daemon_error)?,
+            reviews: self
+                .client
+                .list_commit_reviews(project_id, Some(id))
+                .await
+                .map_err(review_daemon_error)?,
+            now_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+        };
+        let value = tokio::task::spawn_blocking(move || crate::todo_review::read(&dir, task))
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?
+            .map_err(|e| McpError::internal_error(e, None))?;
+        Ok(CallToolResult::structured(value))
+    }
+
+    pub async fn submit_todo_commit_review(
+        &self,
+        Parameters(dozer_panel_todo::capabilities::SubmitTodoCommitReviewParams { id, reviews }): Parameters<dozer_panel_todo::capabilities::SubmitTodoCommitReviewParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let (project_id, todo) = self.own_todo(id).await?;
+        if reviews.is_empty() || reviews.len() > MAX_REVIEWS {
+            return Err(McpError::invalid_params(
+                format!("reviews 要有 1 到 {MAX_REVIEWS} 条"),
+                None,
+            ));
+        }
+        let dir = self.project_dir(project_id).await?;
+        let created_ms = todo.created_ms;
+        let candidates =
+            tokio::task::spawn_blocking(move || crate::todo_review::candidates(&dir, created_ms))
+                .await
+                .map_err(|e| McpError::internal_error(format!("{e}"), None))?
+                .map_err(|e| McpError::internal_error(e, None))?;
+        let mut verdicts = Vec::with_capacity(reviews.len());
+        for review in reviews {
+            let sha = review.commit.to_ascii_lowercase();
+            if !candidates.iter().any(|c| c.sha == sha) {
+                return Err(McpError::invalid_params(
+                    format!(
+                        "提交 {} 不在可复核范围内:要给 40 位完整提交号,且是本地分支上任务创建之后的非合并提交(rebase 过的请重新读取)。整批未保存。",
+                        review.commit
+                    ),
+                    None,
+                ));
+            }
+            verdicts.push(dozer_model::CommitVerdict {
+                sha,
+                belongs: review.belongs,
+                reason: review.reason,
+            });
+        }
+        let (_, actor) = self
+            .resolve_project_and_actor()
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        let session_id = self.session_for_record().await;
+        let saved = self
+            .client
+            .save_commit_reviews(id, verdicts, &actor, session_id.as_deref())
+            .await
+            .map_err(review_daemon_error)?;
+        Ok(CallToolResult::structured(json!({ "saved": saved.len() })))
     }
 
     /// session_id → (project_id, agent) 的解析逻辑。`agent` 用于
@@ -3463,6 +3595,8 @@ mod tests {
 
     #[test]
     fn blocked_needs_a_note_before_the_daemon_is_asked() {
+        let stale = review_daemon_error(anyhow::anyhow!("协议错误: unknown variant"));
+        assert!(stale.message.contains("重启 dozerd"), "{}", stale.message);
         let err = require_note(TodoStoredStatus::Blocked, None).unwrap_err();
         assert!(err.message.contains("卡在哪里"), "{}", err.message);
         require_note(TodoStoredStatus::Blocked, Some("缺权限")).unwrap();

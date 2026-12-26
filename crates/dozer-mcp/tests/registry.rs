@@ -1,4 +1,4 @@
-//! 注册表就是"现有 56 个工具 + 它们的层次/组/策略"的唯一声明处。
+//! 注册表就是"现有 58 个工具 + 它们的层次/组/策略"的唯一声明处。
 //! 名字必须与 `tests/fixtures/tools_list_golden.json` 逐字一致。
 
 use dozer_capability::{CapabilityDecl, ExecLocation, Layer};
@@ -20,7 +20,7 @@ fn golden_names() -> Vec<String> {
 #[test]
 fn registry_names_equal_the_golden_tools_list() {
     let mut names: Vec<&str> = dozer_mcp::registry::DECLS.iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 56, "注册表应恰好声明 56 条能力");
+    assert_eq!(names.len(), 58, "注册表应恰好声明 58 条能力");
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
@@ -44,6 +44,8 @@ fn registry_groups_match_the_feature_groups() {
                 "add_todo_category",
                 "set_todo_category",
                 "set_todo_status",
+                "get_todo_commits",
+                "submit_todo_commit_review",
             ],
         ),
         (
@@ -111,7 +113,7 @@ fn registry_groups_match_the_feature_groups() {
         );
     }
     let total: usize = expected.iter().map(|(_, names)| names.len()).sum();
-    assert_eq!(total, 56);
+    assert_eq!(total, 58);
 }
 
 #[test]
@@ -199,6 +201,8 @@ const DECLARATIONS: &[&str] = &[
     "add_todo_category todo/todos Write Daemon",
     "set_todo_category todo/todos Write Daemon",
     "set_todo_status todo/todos Write Daemon",
+    "get_todo_commits todo/todos ReadOnly Daemon",
+    "submit_todo_commit_review todo/todos Write Daemon",
     "get_preview_context files/preview ReadOnly Cached",
     "preview_navigate files/preview ReadOnly Gui(Parallel,2000ms,read,uncancellable)",
     "locate_in_file files/preview ReadOnly Local",
