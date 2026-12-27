@@ -9,7 +9,7 @@ if [ "${1:-}" = "--self-test" ]; then
   exec python3 scripts/tests/test_host_deps.py
 fi
 
-HOST_ADAPTER_CRATES='dozer-app dozer-client dozer-core dozerd dozer-mcp dozer-hook dozer-panel-agent dozer-panel-browser dozer-panel-conversations dozer-panel-files dozer-panel-group-chat dozer-panel-host dozer-panel-preview dozer-panel-project dozer-panel-term dozer-panel-todo dozer-panel-usage'
+HOST_ADAPTER_CRATES='dozer-app dozer-client dozer-core dozerd dozer-mcp dozer-hook dozer-panel-agent dozer-panel-browser dozer-panel-conversations dozer-panel-files dozer-panel-group-chat dozer-panel-host dozer-panel-preview dozer-panel-project dozer-panel-term dozer-panel-todo dozer-panel-usage dozer-ui'
 IDENTITY_CONTRACT=''
 metadata=$(cargo metadata --locked --all-features --format-version 1) || {
   echo "无法读取锁定依赖图,依赖门禁失败" >&2
