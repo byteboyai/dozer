@@ -149,7 +149,9 @@ impl App {
                 // 快照换了或用户换了提交时重算任务标记(任务状态可能变过)。
                 let refresh_badges = matches!(
                     &msg,
-                    git_log::Message::SnapshotLoaded(..) | git_log::Message::SelectCommit(_)
+                    git_log::Message::SnapshotLoaded(..)
+                        | git_log::Message::SelectCommit(_)
+                        | git_log::Message::RefreshTaskBadges
                 );
                 if let Some(next) = git_log::update(&mut self.git_log, msg, &handle, emit.clone()) {
                     self.update(Message::GitLog(next));
@@ -184,34 +186,36 @@ impl App {
         if self.git_log.cache_repo_path() != Some(repo.as_path()) {
             return;
         }
-        let generation = self.git_log.next_badge_request();
+        let Some(generation) = self.git_log.begin_badge_request() else {
+            return;
+        };
         let service = crate::host_adapters::services::services_for(&self.client).todo;
         let proxy = self.proxy.clone();
         self.handle.spawn(async move {
-            let Ok(todos) = service.list_todos(project_id).await else {
-                return;
-            };
-            // 旧 dozerd 不认识这个请求:按没有时段处理,提交说明里的编号照样能认。
-            let intervals = service
-                .list_project_work_intervals(project_id)
+            // 没算成也要回一条:否则"正在算"永远不清。
+            let badges = async {
+                let todos = service.list_todos(project_id).await.ok()?;
+                // 旧 dozerd 不认识这个请求:按没有时段处理,提交说明里的编号照样能认。
+                let intervals = service
+                    .list_project_work_intervals(project_id)
+                    .await
+                    .unwrap_or_default();
+                // 读不到(旧 dozerd)按没有复核处理。
+                let reviews = service
+                    .list_commit_reviews(project_id, None)
+                    .await
+                    .unwrap_or_default();
+                let now_ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                let dir = repo.clone();
+                tokio::task::spawn_blocking(move || {
+                    crate::app::task_badges::collect(&dir, &todos, &intervals, &reviews, now_ms)
+                })
                 .await
-                .unwrap_or_default();
-            // 读不到(旧 dozerd)按没有复核处理。
-            let reviews = service
-                .list_commit_reviews(project_id, None)
-                .await
-                .unwrap_or_default();
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64);
-            let dir = repo.clone();
-            let Ok(badges) = tokio::task::spawn_blocking(move || {
-                crate::app::task_badges::collect(&dir, &todos, &intervals, &reviews, now_ms)
-            })
-            .await
-            else {
-                return;
-            };
+                .ok()
+            }
+            .await;
             let _ = proxy.send_event(Message::GitLog(git_log::Message::TaskBadgesLoaded(
                 repo, generation, badges,
             )));

@@ -254,8 +254,10 @@ pub fn build(repo_path: &Path, max_count: usize) -> Result<GitLogSnapshot, Strin
 /// 顶层 `Message`,不知道自己被包在哪个外层类型里。
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// 宿主算好的"提交 → 任务":仓库路径、请求代数、结果。
-    TaskBadgesLoaded(PathBuf, u64, TaskBadges),
+    /// 宿主算好的"提交 → 任务":仓库路径、请求代数、结果(`None` = 没算成)。
+    TaskBadgesLoaded(PathBuf, u64, Option<TaskBadges>),
+    /// 计算期间又有人要过标记:宿主再算一次。
+    RefreshTaskBadges,
     SelectCommit(CommitId),
     /// 详情标题行的收起/展开提交列表按钮,内核处理(收起态归 `App::dims`)。
     ToggleListCollapse,
@@ -382,6 +384,9 @@ pub struct State {
     task_badges: TaskBadges,
     /// 最近一次任务标记请求的代数,晚到的旧结果按它丢弃。
     badge_generation: u64,
+    /// 同时最多一个在算(要扫整段历史)、一个排队。
+    badge_running: bool,
+    badge_queued: bool,
     cache: Option<GitLogSnapshot>,
     error: Option<dozer_model::LocalizedText>,
     selected: Option<CommitId>,
@@ -451,10 +456,15 @@ impl State {
         self.task_badges.get(&id).map_or(&[], Vec::as_slice)
     }
 
-    /// 发起一次任务标记计算,返回它的代数。
-    pub fn next_badge_request(&mut self) -> u64 {
+    /// 要开始一次任务标记计算就返回它的代数;已经有一个在算则记下、返回 `None`。
+    pub fn begin_badge_request(&mut self) -> Option<u64> {
+        if self.badge_running {
+            self.badge_queued = true;
+            return None;
+        }
+        self.badge_running = true;
         self.badge_generation = self.badge_generation.wrapping_add(1);
-        self.badge_generation
+        Some(self.badge_generation)
     }
 
     pub fn commit_visible_count(&self) -> usize {
@@ -658,13 +668,19 @@ pub fn update(
             None
         }
         Message::TaskBadgesLoaded(repo_path, generation, badges) => {
-            if generation == state.badge_generation
+            if generation != state.badge_generation {
+                return None;
+            }
+            state.badge_running = false;
+            if let Some(badges) = badges
                 && state.cache_repo_path() == Some(repo_path.as_path())
             {
                 state.task_badges = badges;
             }
-            None
+            std::mem::take(&mut state.badge_queued).then_some(Message::RefreshTaskBadges)
         }
+        // 只是让宿主发起下一次计算。
+        Message::RefreshTaskBadges => None,
         Message::CommitListMore => {
             state.pages += 1;
             None
@@ -2269,6 +2285,50 @@ mod tests {
         assert_eq!(badge_text(&[reviewed]), None);
     }
 
+    /// 同时最多一个在算、一个排队:算的过程中再多次请求,只补算一次。
+    #[test]
+    fn badge_requests_are_coalesced() {
+        let mut state = State {
+            cache: Some(snapshot_at(Path::new("/repo"), 20)),
+            ..State::default()
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let finish = |state: &mut State, generation| {
+            let msg = Message::TaskBadgesLoaded(
+                PathBuf::from("/repo"),
+                generation,
+                Some(TaskBadges::new()),
+            );
+            update(state, msg, rt.handle(), |_| {})
+        };
+        let first = state.begin_badge_request().unwrap();
+        assert_eq!(state.begin_badge_request(), None);
+        assert_eq!(state.begin_badge_request(), None);
+        assert!(matches!(
+            finish(&mut state, first),
+            Some(Message::RefreshTaskBadges)
+        ));
+        let second = state.begin_badge_request().unwrap();
+        assert!(finish(&mut state, second).is_none());
+        assert!(state.begin_badge_request().is_some());
+    }
+
+    #[test]
+    fn a_failed_badge_request_keeps_the_marks_and_frees_the_slot() {
+        let oid = test_oid(1);
+        let mut state = State {
+            cache: Some(snapshot_at(Path::new("/repo"), 20)),
+            task_badges: TaskBadges::from([(oid, vec![hit(1, false)])]),
+            ..State::default()
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let generation = state.begin_badge_request().unwrap();
+        let msg = Message::TaskBadgesLoaded(PathBuf::from("/repo"), generation, None);
+        update(&mut state, msg, rt.handle(), |_| {});
+        assert_eq!(state.tasks_for(oid).len(), 1);
+        assert!(state.begin_badge_request().is_some());
+    }
+
     #[test]
     fn stale_badges_are_dropped() {
         let repo = PathBuf::from("/repo");
@@ -2280,11 +2340,11 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let deliver = |state: &mut State, path: &Path, generation| {
             let table = TaskBadges::from([(oid, vec![hit(1, false)])]);
-            let msg = Message::TaskBadgesLoaded(path.to_path_buf(), generation, table);
+            let msg = Message::TaskBadgesLoaded(path.to_path_buf(), generation, Some(table));
             update(state, msg, rt.handle(), |_| {});
         };
-        let old = state.next_badge_request();
-        let new = state.next_badge_request();
+        let new = state.begin_badge_request().unwrap();
+        let old = new.wrapping_sub(1);
         deliver(&mut state, &repo, old);
         assert!(state.tasks_for(oid).is_empty());
         deliver(&mut state, Path::new("/other"), new);
