@@ -1,6 +1,6 @@
 host.html	text/html	385	655b9188df84be2f6dd6b8874ae3313a0b5148ef10026352056b125fc88eda18
-review-trace.js	text/javascript	34007	fb41fdde0d368965a0fd402eb00ce6f629c6cad2ec779b666e54687fc6b2217c
-review-trace.css	text/css	6267	e8669a4cf16efae25214965dabca728a95c761cae90b464806882efae2997eca
+review-trace.js	text/javascript	35212	412ebd04b96cb905f6a2e1ae3c64b11eae453f248d55b99bcab54011ea607020
+review-trace.css	text/css	6833	65eb3b022414a9bca8cdc2995b4fd7c23bb3e3bb7ea1e11743c5d8ca100d1bd1
 data.json	application/json	910	b2bbaf8c52c81b20729961bdb77bfe56ad94569f4fd5931a840a9356442c83e7
 data.json without snapshot	404
 {"entries":[{"ToolResult":{"content":"孤儿 �\n​","is_error":true,"call_id":"orphan"}},{"Human":{"text":"你好 👋\n检查工具"}},{"AiTurn":{"text":"完成 ✅\n总结","thinking_text":"思考一​\n思考二","tool_calls":[{"summary":"Read 文档","input_json":"{\"file_path\":\"说明.md\"}","id":"read-1"},{"summary":"测试","input_json":null,"id":"test-2"}],"tool_results":[{"content":"读取成功\n第二行","is_error":false,"call_id":"read-1"},{"content":"测试成功","is_error":false,"call_id":"test-2"}],"tokens_in":60,"tokens_out":14,"tokens_cache_read":3,"tokens_cache_write":4}},{"AiTurn":{"text":"独立回复","thinking_text":null,"tool_calls":[],"tool_results":[],"tokens_in":0,"tokens_out":1,"tokens_cache_read":0,"tokens_cache_write":0}}],"agent_label":"claude","has_more":false,"summary_title":"审阅 👋","summary_text":"第一行\n第二行 �​","summaries_enabled":true}
