@@ -31,6 +31,19 @@ pub struct LinkedSession {
     pub conversation_id: Option<String>,
 }
 
+/// 详情里"要求复核"的一块:一次自评或一次他人复核。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct RequirementBlock {
+    pub agent: String,
+    pub self_review: bool,
+    pub created_ms: u64,
+    /// 复核之后又有算作本任务的提交。
+    pub new_changes: bool,
+    /// 复核之后任务正文改过。
+    pub text_changed: bool,
+    pub items: Vec<dozer_model::RequirementItem>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct DetailLinks {
     pub sessions: Vec<LinkedSession>,
@@ -46,6 +59,9 @@ pub struct DetailLinks {
     /// 提交行只显示、不可点(宿主没有能打开提交的面板)。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub commits_static: bool,
+    /// agent 对任务要求的复核,他人在前。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub requirement_reviews: Vec<RequirementBlock>,
 }
 
 impl DetailLinks {
@@ -81,6 +97,7 @@ impl DetailLinks {
             && self.rejected.is_empty()
             && self.uncommitted.is_none_or(|n| n == 0)
             && self.error.is_none()
+            && self.requirement_reviews.is_empty()
     }
 }
 

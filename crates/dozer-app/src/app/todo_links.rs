@@ -8,8 +8,10 @@ use dozer_model::links::{
     CommitFacts, MAX_COMMITS, ReviewedCommit, apply_reviews, classify, floor_to_second,
     is_self_review,
 };
-use dozer_model::{CommitReview, WorkInterval};
-use dozer_panel_todo::links::{DetailLinks, LinkedCommit, LinkedSession, ReviewMark};
+use dozer_model::{CommitReview, RequirementReview, WorkInterval};
+use dozer_panel_todo::links::{
+    DetailLinks, LinkedCommit, LinkedSession, RequirementBlock, ReviewMark,
+};
 
 pub(super) fn millis(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)
@@ -25,6 +27,42 @@ pub(crate) struct LinkQuery {
     pub want_uncommitted: bool,
     /// 这条任务的 agent 复核结论。
     pub reviews: Vec<CommitReview>,
+    /// 任务现在的正文。
+    pub text: String,
+    /// 这条任务的要求复核。
+    pub requirement_reviews: Vec<RequirementReview>,
+}
+
+fn requirement_blocks(reviews: &[RequirementReview], text: &str) -> Vec<RequirementBlock> {
+    let mut blocks: Vec<RequirementBlock> = reviews
+        .iter()
+        .map(|r| RequirementBlock {
+            agent: r.agent.clone(),
+            self_review: r.self_review,
+            created_ms: r.created_ms,
+            new_changes: false,
+            text_changed: r.task_text.trim() != text.trim(),
+            items: r.items.clone(),
+        })
+        .collect();
+    blocks.sort_by_key(|b| b.self_review);
+    blocks
+}
+
+/// 现在算作本任务的提交里,有复核时没见过的。
+fn mark_new_changes(links: &mut DetailLinks, reviews: &[RequirementReview]) {
+    let owned: Vec<&str> = links
+        .confirmed
+        .iter()
+        .chain(&links.reviewed)
+        .map(|c| c.sha.as_str())
+        .collect();
+    for block in &mut links.requirement_reviews {
+        block.new_changes = reviews
+            .iter()
+            .find(|r| r.self_review == block.self_review)
+            .is_some_and(|r| owned.iter().any(|sha| !r.commits.iter().any(|c| c == sha)));
+    }
 }
 
 pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
@@ -39,6 +77,7 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
                 conversation_id: i.conversation_id.clone(),
             })
             .collect(),
+        requirement_reviews: requirement_blocks(&query.requirement_reviews, &query.text),
         ..Default::default()
     };
     // 不是仓库(或目录已移走):只显示会话,不算错误。
@@ -113,6 +152,7 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
     links.reviewed = linked(grouped.reviewed);
     links.possible = linked(grouped.possible);
     links.rejected = linked(grouped.rejected);
+    mark_new_changes(&mut links, &query.requirement_reviews);
     links
 }
 
@@ -120,7 +160,7 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
 mod tests {
     use super::*;
     use bytegit::testutil::TempRepo;
-    use dozer_model::CommitReview;
+    use dozer_model::{CommitReview, RequirementItem, RequirementReview, RequirementVerdict};
 
     fn query(intervals: Vec<WorkInterval>) -> LinkQuery {
         LinkQuery {
@@ -131,7 +171,75 @@ mod tests {
             now_ms: 200_000_000,
             want_uncommitted: true,
             reviews: Vec::new(),
+            text: "任务".into(),
+            requirement_reviews: Vec::new(),
         }
+    }
+
+    fn requirement_review(self_review: bool, commits: &[&str], text: &str) -> RequirementReview {
+        RequirementReview {
+            todo_id: 7,
+            self_review,
+            items: vec![RequirementItem {
+                requirement: "要点".into(),
+                verdict: RequirementVerdict::Unmet,
+                reason: "依据".into(),
+            }],
+            commits: commits.iter().map(|c| c.to_string()).collect(),
+            task_text: text.into(),
+            agent: "codex".into(),
+            session_id: None,
+            conversation_id: None,
+            created_ms: 1,
+        }
+    }
+
+    #[test]
+    fn requirement_reviews_flag_later_commits_and_edited_text() {
+        let t = TempRepo::new();
+        t.commit_file_at("a.txt", "a", "feat (todo #7)", 100_000);
+        t.commit_file_at("b.txt", "b", "more (todo #7)", 100_001);
+        let tagged: Vec<String> = collect(t.path(), query(Vec::new()))
+            .confirmed
+            .iter()
+            .map(|c| c.sha.clone())
+            .collect();
+        let flags = |commits: &[&str], text: &str, now: &str| {
+            let mut q = query(Vec::new());
+            q.text = now.into();
+            q.requirement_reviews = vec![requirement_review(false, commits, text)];
+            let block = &collect(t.path(), q).requirement_reviews[0];
+            (block.new_changes, block.text_changed)
+        };
+        let all: Vec<&str> = tagged.iter().map(String::as_str).collect();
+        assert_eq!(flags(&all[1..], "旧正文", "新正文"), (true, true));
+        assert_eq!(flags(&all, "任务", "  任务\n\n"), (false, false));
+    }
+
+    #[test]
+    fn requirement_reviews_show_without_a_repository() {
+        let mut q = query(Vec::new());
+        q.requirement_reviews = vec![requirement_review(false, &["x"], "任务")];
+        let links = collect(Path::new("/definitely/not/here"), q);
+        assert_eq!(links.requirement_reviews.len(), 1);
+        assert!(!links.requirement_reviews[0].new_changes);
+        assert!(!links.is_empty());
+    }
+
+    #[test]
+    fn others_come_before_self_review_in_requirement_reviews() {
+        let mut q = query(Vec::new());
+        q.requirement_reviews = vec![
+            requirement_review(true, &[], "任务"),
+            requirement_review(false, &[], "任务"),
+        ];
+        let links = collect(Path::new("/definitely/not/here"), q);
+        let order: Vec<bool> = links
+            .requirement_reviews
+            .iter()
+            .map(|r| r.self_review)
+            .collect();
+        assert_eq!(order, [false, true]);
     }
 
     #[test]

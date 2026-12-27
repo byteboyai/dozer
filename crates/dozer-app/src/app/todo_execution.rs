@@ -77,6 +77,7 @@ impl App {
             return;
         };
         let (todo_id, created_ms) = (item.id, item.created_ms);
+        let text = item.text.clone();
         let want_uncommitted = !item.done
             && matches!(
                 item.work_state,
@@ -98,6 +99,10 @@ impl App {
                 .list_commit_reviews(project_id, Some(todo_id))
                 .await
                 .unwrap_or_default();
+            let requirement_reviews = service
+                .list_requirement_reviews(todo_id)
+                .await
+                .unwrap_or_default();
             let query = todo_links::LinkQuery {
                 todo_id,
                 created_ms,
@@ -105,6 +110,8 @@ impl App {
                 now_ms,
                 want_uncommitted,
                 reviews,
+                text,
+                requirement_reviews,
             };
             let Ok(links) =
                 tokio::task::spawn_blocking(move || todo_links::collect(&repo, query)).await
