@@ -128,6 +128,7 @@ fn summary_progress_refreshes_the_open_page_in_place() {
     );
     let mut state = state();
     open(&f, &mut state, "a");
+    f.send(&mut state, Message::ReviewTraceLoaded);
     assert!(!state.take_review_refresh(), "首次打开靠导航取数据");
     let nonce = state.review.as_ref().unwrap().nonce;
     f.send(
@@ -176,6 +177,7 @@ fn load_more_continues_after_the_last_turn_and_refreshes_in_place() {
     let f = Fixture::new(fake.clone(), FakeSummary::default());
     let mut state = state();
     open(&f, &mut state, "a");
+    f.send(&mut state, Message::ReviewTraceLoaded);
     let has_more = |state: &WorkspaceState| {
         let json: serde_json::Value = serde_json::from_str(&snapshot(state).unwrap()).unwrap();
         json["has_more"].as_bool().unwrap()
@@ -907,6 +909,7 @@ fn a_failed_load_more_keeps_the_loaded_turns_and_only_reports() {
     let f = Fixture::new(fake, FakeSummary::default());
     let mut state = state();
     open(&f, &mut state, "a");
+    f.send(&mut state, Message::ReviewTraceLoaded);
     let before = snapshot(&state);
     let shown = state.review.as_ref().unwrap().entries.len();
     state.take_review_refresh();
@@ -996,6 +999,7 @@ fn opening_a_conversation_puts_its_tasks_in_the_snapshot() {
     let (turns, linked) = open_results(&f, &mut state, "a");
     f.send(&mut state, turns);
     f.send(&mut state, linked);
+    f.send(&mut state, Message::ReviewTraceLoaded);
     assert_eq!(linked_json(&state), expected_link());
     assert!(state.take_review_refresh(), "页面已打开,要原地重取");
 }
@@ -1096,4 +1100,19 @@ fn without_a_todo_panel_tasks_are_listed_but_not_openable() {
     assert_eq!(json["linked_todos_static"], true);
     f.send(&mut state, Message::OpenLinkedTodo(1));
     assert_eq!(state.take_requests(), vec![]);
+}
+
+/// 新页面还没载入完就要刷新:发出去会落在上一页上,新页面因此拿不到。
+/// 指令要留到页面报"已载入"之后。
+#[test]
+fn a_refresh_waits_until_the_new_page_has_loaded() {
+    let f = linked_fixture("a");
+    let mut state = state();
+    let (turns, linked) = open_results(&f, &mut state, "a");
+    f.send(&mut state, turns);
+    f.send(&mut state, linked);
+    assert!(!state.take_review_refresh());
+    f.send(&mut state, Message::ReviewTraceLoaded);
+    assert!(state.take_review_refresh());
+    assert!(!state.take_review_refresh());
 }

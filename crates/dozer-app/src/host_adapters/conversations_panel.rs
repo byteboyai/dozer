@@ -156,6 +156,8 @@ fn agent_color_hex(agent: AgentKind) -> String {
     format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
 }
 
+dozer_core::scope!(LOG, panel, "conversations");
+
 /// 对话详情的"关联任务"数据:任务列表加项目的全部工作时段。
 struct ServiceTodoSource(std::sync::Arc<dyn dozer_services::TodoService>);
 impl dozer_panel_conversations::adapter::ConversationTodoSource for ServiceTodoSource {
@@ -179,7 +181,10 @@ impl dozer_panel_conversations::adapter::ConversationTodoSource for ServiceTodoS
                 .0
                 .list_project_work_intervals(project_id)
                 .await
-                .unwrap_or_default();
+                .unwrap_or_else(|error| {
+                    dozer_core::log_warn!(LOG, %error, project_id, "读取任务工作时段失败");
+                    Vec::new()
+                });
             Ok((todos, intervals))
         })
     }

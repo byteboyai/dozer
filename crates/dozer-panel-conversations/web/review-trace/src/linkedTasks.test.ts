@@ -27,3 +27,14 @@ test('is plain text when the host cannot open tasks', () => {
   assert.doesNotMatch(html, /<button/);
   assert.match(html, /#7/);
 });
+
+test('clicking a task asks the host to open it', () => {
+  const sent: string[] = [];
+  Object.assign(globalThis, { window: { ipc: { postMessage: (m: string) => sent.push(m) } } });
+  const section = LinkedTasks({ todos: [{ todo_id: 7, title: 't', state: 'done' }] })!;
+  const [, rows] = section.props.children as [unknown, { props: { onClick: () => void } }[]];
+  rows[0].props.onClick();
+  assert.deepEqual(sent.map((m) => JSON.parse(m)), [
+    { protocol_version: 1, payload: { kind: 'open_todo', todo_id: 7 } },
+  ]);
+});

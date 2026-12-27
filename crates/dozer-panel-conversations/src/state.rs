@@ -53,7 +53,12 @@ impl WorkspaceState {
 
     /// 宿主取走"页面需要原地重取数据"标记。
     pub fn take_review_refresh(&mut self) -> bool {
-        std::mem::take(&mut self.review_refresh_pending)
+        // 当前页面还没载入完时,发出去的指令会落在上一页上:先留着。
+        let loaded = self
+            .review
+            .as_ref()
+            .is_some_and(|rv| rv.loaded_nonce == Some(rv.nonce));
+        loaded && std::mem::take(&mut self.review_refresh_pending)
     }
 
     pub fn start_summary_generation(&mut self, conversation_id: String) -> bool {
