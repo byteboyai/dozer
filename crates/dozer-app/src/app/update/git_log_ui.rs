@@ -176,7 +176,7 @@ impl App {
     }
 
     /// 后台算当前仓库的"提交 → 任务",结果回给 Git Log。
-    fn refresh_task_badges(&mut self) {
+    pub(crate) fn refresh_task_badges(&mut self) {
         let Some(project) = self.active_workspace().and_then(|ws| ws.project.as_ref()) else {
             return;
         };

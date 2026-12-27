@@ -1856,7 +1856,12 @@ impl App {
     /// 与程序化显示(`show_panel`)共用同一份,保证两条路径切进同一个面板时行为一致。
     fn fire_panel_switch_in(&mut self, kind: PanelKind) {
         match kind {
-            PanelKind::GitLog => self.sync_git_log_to_active_project(),
+            PanelKind::GitLog => {
+                self.sync_git_log_to_active_project();
+                // 快照没换就不会触发重算:重新打开时补算一次(上次可能失败了,
+                // 任务状态也可能变过)。
+                self.refresh_task_badges();
+            }
             PanelKind::Todo => self.with_focused_project(|ws, io| {
                 if let Some(ctx) = workspace_activation_ctx(ws, io, Message::Todo) {
                     todo::on_activate(&ws.todo, &ctx);
