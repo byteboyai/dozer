@@ -12,6 +12,8 @@ pub mod filter;
 #[cfg(feature = "ui")]
 pub mod i18n;
 #[cfg(feature = "ui")]
+pub mod linked;
+#[cfg(feature = "ui")]
 pub mod review;
 #[cfg(feature = "ui")]
 pub mod snapshot;
