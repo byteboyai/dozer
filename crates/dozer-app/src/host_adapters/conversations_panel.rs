@@ -156,6 +156,35 @@ fn agent_color_hex(agent: AgentKind) -> String {
     format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
 }
 
+/// 对话详情的"关联任务"数据:任务列表加项目的全部工作时段。
+struct ServiceTodoSource(std::sync::Arc<dyn dozer_services::TodoService>);
+impl dozer_panel_conversations::adapter::ConversationTodoSource for ServiceTodoSource {
+    fn todos_and_intervals(
+        &self,
+        project_id: i64,
+    ) -> dozer_services::BoxFuture<
+        '_,
+        Result<
+            (
+                Vec<dozer_model::TodoInfo>,
+                Vec<dozer_model::ProjectWorkInterval>,
+            ),
+            dozer_services::ServiceError,
+        >,
+    > {
+        Box::pin(async move {
+            let todos = self.0.list_todos(project_id).await?;
+            // 旧 dozerd 不认识时段请求:按没有时段处理,总结指向的任务照样能列。
+            let intervals = self
+                .0
+                .list_project_work_intervals(project_id)
+                .await
+                .unwrap_or_default();
+            Ok((todos, intervals))
+        })
+    }
+}
+
 pub(crate) fn update_ctx<'a>(
     project_id: i64,
     path: &'a Path,
@@ -177,7 +206,9 @@ pub(crate) fn update_ctx<'a>(
             .unwrap_or(0),
         format_time: &dozer_panel_todo::format_todo_datetime,
         agent_color: &agent_color_hex,
-        todos: None,
+        todos: Some(std::sync::Arc::new(ServiceTodoSource(
+            services.todo.clone(),
+        ))),
     }
 }
 impl App {
@@ -262,6 +293,7 @@ impl App {
                     conversation_id,
                     agent,
                 } => self.restore_conversation(project_id, conversation_id, agent),
+                ConversationsRequest::OpenTodo(todo_id) => self.todo_detail_open_by_id(todo_id),
             }
         }
     }

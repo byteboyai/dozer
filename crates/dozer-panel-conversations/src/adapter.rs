@@ -49,6 +49,8 @@ pub enum ConversationsRequest {
         conversation_id: String,
         agent: AgentKind,
     },
+    /// 打开这条任务的详情。
+    OpenTodo(i64),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConvHover {

@@ -1064,3 +1064,19 @@ fn without_a_source_nothing_is_requested() {
     ));
     assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
 }
+
+#[test]
+fn opening_a_listed_task_asks_the_host() {
+    let f = linked_fixture("a");
+    let mut state = state();
+    let (turns, linked) = open_results(&f, &mut state, "a");
+    f.send(&mut state, turns);
+    f.send(&mut state, linked);
+    f.send(&mut state, Message::OpenLinkedTodo(99));
+    assert_eq!(state.take_requests(), vec![], "不在列表里的编号不认");
+    f.send(&mut state, Message::OpenLinkedTodo(1));
+    assert_eq!(
+        state.take_requests(),
+        vec![ConversationsRequest::OpenTodo(1)]
+    );
+}

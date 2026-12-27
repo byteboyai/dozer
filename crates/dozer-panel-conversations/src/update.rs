@@ -66,6 +66,8 @@ pub enum Message {
         at: (f32, f32),
     },
     AgentFilterClose,
+    /// 网页里点了一条关联任务。
+    OpenLinkedTodo(i64),
     Hover(ConvHover, bool),
     TextInputMenuOpen(TextInputTarget),
 }
@@ -288,6 +290,14 @@ pub fn update(
                     conversation_id,
                     agent,
                 });
+        }
+        Message::OpenLinkedTodo(todo_id) => {
+            // 只认当前列出的任务:页面内容不可当作指令来源。
+            if ws_state.detail_linked.iter().any(|t| t.todo_id == todo_id) {
+                ws_state
+                    .host_requests
+                    .push(ConversationsRequest::OpenTodo(todo_id));
+            }
         }
         Message::Hover(..) | Message::TextInputMenuOpen(..) => {}
     }

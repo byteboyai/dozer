@@ -84,6 +84,9 @@ impl App {
                     dozer_panel_preview::ReviewTraceEvent::LoadMore => {
                         conversations::Message::DetailLoadMore
                     }
+                    dozer_panel_preview::ReviewTraceEvent::OpenTodo { todo_id } => {
+                        conversations::Message::OpenLinkedTodo(todo_id)
+                    }
                 };
                 self.conversations_message(None, message)
             }

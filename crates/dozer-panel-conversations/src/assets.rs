@@ -47,6 +47,10 @@ pub enum ReviewTraceEvent {
     DocumentLoaded,
     /// 点了页面末尾的"加载更多"。
     LoadMore,
+    /// 点了关联任务里的一条。
+    OpenTodo {
+        todo_id: i64,
+    },
 }
 pub fn parse_review_trace_event(
     raw: &str,
@@ -105,6 +109,15 @@ mod tests {
         let raw = r#"{"protocol_version":1,"payload":{"kind":"document_loaded"}}"#;
         let env = parse_review_trace_event(raw).expect("应解析成功");
         assert_eq!(env.payload, ReviewTraceEvent::DocumentLoaded);
+        let open = parse_review_trace_event(
+            r#"{"protocol_version":1,"payload":{"kind":"open_todo","todo_id":7}}"#,
+        )
+        .unwrap();
+        assert_eq!(open.payload, ReviewTraceEvent::OpenTodo { todo_id: 7 });
+        assert_eq!(
+            parse_review_trace_event(r#"{"protocol_version":1,"payload":{"kind":"open_todo"}}"#),
+            Err(ProtocolError::UnknownPayload("open_todo".into()))
+        );
         // 省略的信封字段(project_id/panel/tab_id/document_id/revision/
         // request_id)全部落到 `#[serde(default)]`,不要求 JS 侧提供——
         // review-trace 单槽非 tab,没有这些身份需要携带。
