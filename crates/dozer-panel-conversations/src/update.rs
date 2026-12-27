@@ -1,5 +1,8 @@
 use crate::{
-    adapter::{ConvHover, ConversationsCapabilities, ConversationsRequest, TextInputTarget},
+    adapter::{
+        ConvHover, ConversationTodoSource, ConversationsCapabilities, ConversationsRequest,
+        TextInputTarget,
+    },
     filter::conversation_agents_present,
     snapshot::{
         ReviewSnapshot, ReviewSource, ReviewView, mark_review_loaded,
@@ -27,6 +30,8 @@ pub struct UpdateCtx<'a> {
     pub format_time: &'a dyn Fn(u64) -> String,
     /// 宿主解析后的 agent 主题色(如 `#47DEF0`),随数据传给网页面板。
     pub agent_color: &'a dyn Fn(AgentKind) -> String,
+    /// 任务数据;`None` = 宿主没有任务系统。
+    pub todos: Option<Arc<dyn ConversationTodoSource>>,
 }
 /// Panel messages. The library owns list, review and summary transitions;
 /// the host maps hover and text input menu messages to its desktop facilities.
@@ -45,6 +50,10 @@ pub enum Message {
     },
     /// The legacy event carries no nonce: it marks the current review nonce.
     ReviewTraceLoaded,
+    LinkedTodosLoaded {
+        source: ReviewSource,
+        todos: Vec<crate::linked::LinkedTodo>,
+    },
     SummaryGenerate(String, AgentKind),
     SummaryGenerateFinished(i64, String, Result<(), dozer_model::LocalizedText>),
     /// 恢复历史会话(交给宿主打开/切换到 agent 页签)。
@@ -167,6 +176,8 @@ pub fn update(
             });
             ws_state.detail_turns.clear();
             ws_state.detail_has_more = false;
+            ws_state.detail_linked.clear();
+            spawn_linked(ws_state, ctx, cid.clone(), row.task_id, emit.clone());
             spawn_detail(ws_state, ctx, cid, -1, false, emit);
         }
         Message::DetailLoadMore => {
@@ -225,6 +236,18 @@ pub fn update(
             }
         }
         Message::ReviewTraceLoaded => mark_review_loaded(&mut ws_state.review),
+        Message::LinkedTodosLoaded { source, todos } => {
+            let Some(rv) = ws_state.review.as_ref().filter(|rv| rv.source == source) else {
+                return;
+            };
+            // `nonce == 0` = 回合还没到;首次写快照时会带上。
+            let page_has_data = rv.nonce != 0;
+            let changed = !todos.is_empty();
+            ws_state.detail_linked = todos;
+            if page_has_data && changed {
+                publish_review(ws_state, ctx);
+            }
+        }
         Message::SummaryGenerate(cid, _) => {
             if !ctx.caps.summaries || !ws_state.start_summary_generation(cid.clone()) {
                 return;
@@ -290,6 +313,7 @@ fn write_review_snapshot(ws_state: &WorkspaceState, ctx: &UpdateCtx<'_>) {
             .summary_error(cid)
             .map(|error| crate::i18n::render(error, ctx.locale)),
         summaries_enabled: ctx.caps.summaries,
+        linked_todos: &ws_state.detail_linked,
     };
     *ws_state.review_snapshot.lock().expect("review snapshot 锁") =
         Some(serde_json::to_string(&snapshot).unwrap_or_default());
@@ -299,6 +323,39 @@ fn write_review_snapshot(ws_state: &WorkspaceState, ctx: &UpdateCtx<'_>) {
 fn publish_review(ws_state: &mut WorkspaceState, ctx: &UpdateCtx<'_>) {
     write_review_snapshot(ws_state, ctx);
     ws_state.review_refresh_pending = true;
+}
+
+fn spawn_linked(
+    state: &WorkspaceState,
+    ctx: &UpdateCtx<'_>,
+    cid: String,
+    summary_task_id: Option<i64>,
+    emit: impl Fn(Message) + Send + 'static,
+) {
+    if !ctx.caps.linked_todos {
+        return;
+    }
+    let Some(todos) = ctx.todos.clone() else {
+        return;
+    };
+    let project_id = ctx.project_id;
+    let source = ReviewSource::Conversation(cid.clone());
+    let emit = state
+        .requests
+        .begin(Some(project_id), "linked")
+        .wrap(emit, Message::AsyncResult);
+    ctx.handle.spawn(async move {
+        let todos = match todos.todos_and_intervals(project_id).await {
+            Ok((todos, intervals)) => {
+                crate::linked::linked_todos(&cid, summary_task_id, &todos, &intervals)
+            }
+            Err(error) => {
+                crate::log::warn("读取关联任务失败", &error.to_string());
+                Vec::new()
+            }
+        };
+        emit(Message::LinkedTodosLoaded { source, todos });
+    });
 }
 
 fn spawn_detail(

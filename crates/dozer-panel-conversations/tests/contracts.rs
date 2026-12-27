@@ -35,6 +35,7 @@ fn review_snapshot_through_the_library_matches_the_golden() {
         summary_text: Some("第一行\n第二行 �\u{200b}".into()),
         summary_error: None,
         summaries_enabled: true,
+        linked_todos: &[],
     };
     assert_eq!(
         serde_json::to_string(&snapshot).unwrap(),

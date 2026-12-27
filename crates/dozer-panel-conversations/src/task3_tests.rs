@@ -1,7 +1,7 @@
 use crate::{
     Message,
     adapter::*,
-    fakes::{FakeConversation, FakeSummary, conversation_row},
+    fakes::{FakeConversation, FakeSummary, FakeTodoSource, conversation_row},
     review::ReviewEntry,
     snapshot::{ReviewPaneState, ReviewSource, review_pane_state},
     state::WorkspaceState,
@@ -30,6 +30,7 @@ struct Fixture {
     rt: tokio::runtime::Runtime,
     conversation: Arc<dyn ConversationService>,
     summary: Arc<dyn SummaryService>,
+    todos: Option<Arc<dyn ConversationTodoSource>>,
 }
 impl Fixture {
     fn new(
@@ -44,6 +45,7 @@ impl Fixture {
                 .unwrap(),
             conversation: Arc::new(conversation),
             summary: Arc::new(summary),
+            todos: None,
         }
     }
     fn ctx(&self) -> UpdateCtx<'_> {
@@ -58,6 +60,7 @@ impl Fixture {
             now_ms: 200,
             format_time: &format_time,
             agent_color: &agent_color,
+            todos: self.todos.clone(),
         }
     }
     fn send(&self, state: &mut WorkspaceState, msg: Message) -> mpsc::Receiver<Message> {
@@ -923,4 +926,141 @@ fn a_failed_load_more_keeps_the_loaded_turns_and_only_reports() {
     let notices = state.take_outbox();
     assert_eq!(notices.len(), 1);
     assert!(crate::i18n::render(&notices[0].text, "en").contains("boom"));
+}
+
+/// 任务 1(进行中),有一段工作时段记在对话 `cid` 上。
+fn linked_fixture(cid: &str) -> Fixture {
+    let todo = serde_json::from_value(serde_json::json!({
+        "id": 1, "project_id": 7, "text": "任务1", "done": false, "rank": 0,
+        "created_ms": 1, "work_state": "in_progress",
+    }))
+    .unwrap();
+    let interval = serde_json::from_value(serde_json::json!({
+        "todo_id": 1,
+        "interval": {"session_id": null, "agent": null, "conversation_id": cid,
+                     "started_ms": 1, "ended_ms": null},
+    }))
+    .unwrap();
+    fixture_with(Ok((vec![todo], vec![interval])))
+}
+
+fn fixture_with(
+    result: Result<
+        (
+            Vec<dozer_model::TodoInfo>,
+            Vec<dozer_model::ProjectWorkInterval>,
+        ),
+        ServiceError,
+    >,
+) -> Fixture {
+    let mut f = Fixture::new(
+        FakeConversation::default()
+            .with_turns("a", vec![turn(0, "hello")])
+            .with_turns("b", vec![turn(0, "bye")]),
+        FakeSummary::default(),
+    );
+    f.todos = Some(Arc::new(FakeTodoSource { result }));
+    f
+}
+
+/// 打开对话后发出的两个异步结果:(回合, 关联任务)。
+fn open_results(f: &Fixture, state: &mut WorkspaceState, cid: &str) -> (Message, Message) {
+    let rx = f.send(state, Message::SessionOpen(cid.into(), AgentKind::Claude));
+    let mut got = [
+        rx.recv_timeout(TIMEOUT).unwrap(),
+        rx.recv_timeout(TIMEOUT).unwrap(),
+    ];
+    let is_turns = |m: &Message| matches!(m.clone().result_payload(), Message::ReviewLoaded { .. });
+    if !is_turns(&got[0]) {
+        got.swap(0, 1);
+    }
+    let [turns, linked] = got;
+    (turns, linked)
+}
+
+fn linked_json(state: &WorkspaceState) -> serde_json::Value {
+    let json: serde_json::Value = serde_json::from_str(&snapshot(state).unwrap()).unwrap();
+    json["linked_todos"].clone()
+}
+
+fn expected_link() -> serde_json::Value {
+    serde_json::json!([{"todo_id": 1, "title": "任务1", "state": "in_progress"}])
+}
+
+#[test]
+fn opening_a_conversation_puts_its_tasks_in_the_snapshot() {
+    let f = linked_fixture("a");
+    let mut state = state();
+    let (turns, linked) = open_results(&f, &mut state, "a");
+    f.send(&mut state, turns);
+    f.send(&mut state, linked);
+    assert_eq!(linked_json(&state), expected_link());
+    assert!(state.take_review_refresh(), "页面已打开,要原地重取");
+}
+
+#[test]
+fn tasks_arriving_before_the_turns_are_not_lost() {
+    let f = linked_fixture("a");
+    let mut state = state();
+    let (turns, linked) = open_results(&f, &mut state, "a");
+    f.send(&mut state, linked);
+    assert_eq!(snapshot(&state), None, "回合没到之前还没有页面数据");
+    f.send(&mut state, turns);
+    assert_eq!(linked_json(&state), expected_link());
+}
+
+#[test]
+fn a_late_result_for_another_conversation_is_ignored() {
+    let f = linked_fixture("a");
+    let mut state = state();
+    let (_, stale) = open_results(&f, &mut state, "a");
+    let (turns, _) = open_results(&f, &mut state, "b");
+    f.send(&mut state, turns);
+    // 去掉请求序号的外壳,只靠 source 判断。
+    f.send(&mut state, stale.result_payload());
+    assert_eq!(linked_json(&state), serde_json::Value::Null);
+}
+
+#[test]
+fn switching_conversations_drops_the_previous_tasks() {
+    let f = linked_fixture("a");
+    let mut state = state();
+    let (turns, linked) = open_results(&f, &mut state, "a");
+    f.send(&mut state, turns);
+    f.send(&mut state, linked);
+    let (turns, linked) = open_results(&f, &mut state, "b");
+    f.send(&mut state, turns);
+    f.send(&mut state, linked);
+    assert_eq!(linked_json(&state), serde_json::Value::Null);
+}
+
+#[test]
+fn a_failing_source_leaves_the_detail_usable() {
+    let f = fixture_with(Err(ServiceError::new(ServiceErrorKind::Rejected, "boom")));
+    let mut state = state();
+    let (turns, linked) = open_results(&f, &mut state, "a");
+    f.send(&mut state, turns);
+    f.send(&mut state, linked);
+    assert_eq!(state.review.as_ref().unwrap().entries, entries("hello"));
+    assert_eq!(linked_json(&state), serde_json::Value::Null);
+    assert!(state.take_outbox().is_empty());
+}
+
+#[test]
+fn without_a_source_nothing_is_requested() {
+    let f = Fixture::new(
+        FakeConversation::default().with_turns("a", vec![turn(0, "hello")]),
+        FakeSummary::default(),
+    );
+    let mut state = state();
+    let rx = f.send(
+        &mut state,
+        Message::SessionOpen("a".into(), AgentKind::Claude),
+    );
+    let first = rx.recv_timeout(TIMEOUT).unwrap();
+    assert!(matches!(
+        first.result_payload(),
+        Message::ReviewLoaded { .. }
+    ));
+    assert!(rx.recv_timeout(Duration::from_millis(200)).is_err());
 }

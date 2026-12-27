@@ -177,6 +177,7 @@ pub(crate) fn update_ctx<'a>(
             .unwrap_or(0),
         format_time: &dozer_panel_todo::format_todo_datetime,
         agent_color: &agent_color_hex,
+        todos: None,
     }
 }
 impl App {

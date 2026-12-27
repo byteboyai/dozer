@@ -117,7 +117,10 @@ mod tests {
         let todos = [todo(1, json!({})), todo(2, json!({}))];
         let intervals = [interval(1, Some("c1"), 100)];
         // 只来自总结的排在后面
-        assert_eq!(ids(&linked_todos("c1", Some(2), &todos, &intervals)), [1, 2]);
+        assert_eq!(
+            ids(&linked_todos("c1", Some(2), &todos, &intervals)),
+            [1, 2]
+        );
         assert_eq!(ids(&linked_todos("c1", Some(1), &todos, &intervals)), [1]);
     }
 
@@ -132,7 +135,10 @@ mod tests {
     #[test]
     fn title_and_state_follow_the_task() {
         let todos = [
-            todo(1, json!({"text": "**修一个问题**\n细节", "work_state": "review"})),
+            todo(
+                1,
+                json!({"text": "**修一个问题**\n细节", "work_state": "review"}),
+            ),
             todo(2, json!({"done": true, "work_state": "review"})),
             todo(3, json!({"paused": true})),
             todo(4, json!({})),

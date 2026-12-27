@@ -553,6 +553,7 @@ mod review_golden_tests {
             summary_text: Some("第一行\n第二行 �\u{200b}".into()),
             summary_error: None,
             summaries_enabled: true,
+            linked_todos: &[],
         };
         let actual = serde_json::to_string(&snapshot).unwrap();
         assert_eq!(

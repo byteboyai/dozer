@@ -19,6 +19,23 @@ impl ConversationsCapabilities {
 pub trait LinkedTodos {
     fn linked_text(&self, conversation_id: &str) -> Option<String>;
 }
+/// 宿主提供的任务数据:对话详情用它现算"这次对话做过的任务"。
+/// 没有任务系统的产品不提供,详情里就没有这一块。
+pub trait ConversationTodoSource: Send + Sync {
+    fn todos_and_intervals(
+        &self,
+        project_id: i64,
+    ) -> dozer_services::BoxFuture<
+        '_,
+        Result<
+            (
+                Vec<dozer_model::TodoInfo>,
+                Vec<dozer_model::ProjectWorkInterval>,
+            ),
+            dozer_services::ServiceError,
+        >,
+    >;
+}
 #[derive(Debug, Clone, PartialEq)]
 pub enum ConversationsRequest {
     ShowAgentFilter {

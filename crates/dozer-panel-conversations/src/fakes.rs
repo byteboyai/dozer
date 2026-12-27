@@ -126,6 +126,37 @@ impl ConversationService for FakeConversation {
     }
 }
 
+// ---- FakeTodoSource ----
+
+pub(crate) struct FakeTodoSource {
+    pub(crate) result: Result<
+        (
+            Vec<dozer_model::TodoInfo>,
+            Vec<dozer_model::ProjectWorkInterval>,
+        ),
+        ServiceError,
+    >,
+}
+
+impl crate::adapter::ConversationTodoSource for FakeTodoSource {
+    fn todos_and_intervals(
+        &self,
+        _project_id: i64,
+    ) -> BoxFuture<
+        '_,
+        Result<
+            (
+                Vec<dozer_model::TodoInfo>,
+                Vec<dozer_model::ProjectWorkInterval>,
+            ),
+            ServiceError,
+        >,
+    > {
+        let result = self.result.clone();
+        Box::pin(async move { result })
+    }
+}
+
 // ---- FakeSummary ----
 
 struct SummaryState {

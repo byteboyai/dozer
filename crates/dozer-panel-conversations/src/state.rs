@@ -14,6 +14,8 @@ pub struct WorkspaceState {
     pub(crate) detail_turns: Vec<dozer_model::TurnRecord>,
     /// 上一页取满了,可能还有后续回合。
     pub(crate) detail_has_more: bool,
+    /// 打开着的对话做过的任务。
+    pub(crate) detail_linked: Vec<crate::linked::LinkedTodo>,
     /// Workspace-wide wrapping watermark, independent of the selected source.
     pub review_nonce: u64,
     pub(crate) review_snapshot: Arc<Mutex<Option<String>>>,
