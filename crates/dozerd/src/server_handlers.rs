@@ -389,34 +389,43 @@ pub(crate) fn handle(
             actor,
             note,
             session_id,
-        } => match todos.set_status_with_note(id, status, actor.as_deref(), note.as_deref()) {
-            Ok(todo) => {
-                // 用户在界面上拖进"进行中"不算有人在做,只记 agent 与外部渠道。
-                if status == dozer_core::protocol::TodoStoredStatus::InProgress
-                    && actor.as_deref() != Some("user")
-                {
-                    let conversation_id = session_id.as_deref().and_then(|sid| {
-                        if dozer_core::protocol::is_dispatch_session(sid) {
-                            return Some(sid.to_string());
-                        }
-                        registry
-                            .get(sid)
-                            .and_then(|s| conversation_id_for_session(&s, &transcripts))
-                    });
-                    crate::work_intervals::record_start(
-                        &todos,
-                        id,
-                        session_id.as_deref(),
-                        actor.as_deref(),
-                        conversation_id.as_deref(),
-                    );
+        } => {
+            // 用户在界面上拖动不算有人在做,只记 agent 与外部渠道。
+            let by_agent = actor.as_deref() != Some("user");
+            let in_progress = status == dozer_core::protocol::TodoStoredStatus::InProgress;
+            let conversation_id = session_id.as_deref().filter(|_| by_agent).and_then(|sid| {
+                if dozer_core::protocol::is_dispatch_session(sid) {
+                    return Some(sid.to_string());
                 }
-                Reply::Todo { todo }
+                registry
+                    .get(sid)
+                    .and_then(|s| conversation_id_for_session(&s, &transcripts))
+            });
+            // 离开进行中会结束时段,接手的对话要在那之前记下。
+            if !in_progress
+                && by_agent
+                && let (Some(sid), Some(cid)) = (session_id.as_deref(), conversation_id.as_deref())
+            {
+                crate::work_intervals::record_handover(&todos, id, sid, actor.as_deref(), cid);
             }
-            Err(e) => Reply::Error {
-                message: format!("设置任务状态失败: {e}"),
-            },
-        },
+            match todos.set_status_with_note(id, status, actor.as_deref(), note.as_deref()) {
+                Ok(todo) => {
+                    if in_progress && by_agent {
+                        crate::work_intervals::record_start(
+                            &todos,
+                            id,
+                            session_id.as_deref(),
+                            actor.as_deref(),
+                            conversation_id.as_deref(),
+                        );
+                    }
+                    Reply::Todo { todo }
+                }
+                Err(e) => Reply::Error {
+                    message: format!("设置任务状态失败: {e}"),
+                },
+            }
+        }
         Request::ListProjectWorkIntervals { project_id } => {
             crate::work_intervals::settle_exited(&todos, None, &registry, &transcripts);
             match todos.project_work_intervals(project_id) {

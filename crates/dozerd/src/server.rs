@@ -1242,7 +1242,13 @@ async fn handle_conn(
                         Request::HookEvent { session_id, agent, event, ts_ms, data } => {
                             if let Some(s)=registry.get(&session_id) {
                                 s.set_agent(agent);
-                                if let Some(path)=extract_transcript_path(&data){s.set_transcript_path(path);}
+                                if let Some(path)=extract_transcript_path(&data){
+                                    let first=s.info().transcript_path.is_none();
+                                    s.set_transcript_path(path);
+                                    if first && let Some(cid)=conversation_id_for_session(&s,&transcripts) && let Err(error)=request_stores.todos.fill_conversation(&session_id,&cid){
+                                        dozer_core::log_warn!(LOG, %error, "补记任务时段的对话失败");
+                                    }
+                                }
                                 if let Some(state)=agent_state_for(&event){s.set_agent_state(state,&event,ts_ms);}
                                 if let Some(path)=HookWrite::path_in(&event,&data){
                                     let info=s.info();

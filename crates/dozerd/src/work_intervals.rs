@@ -63,7 +63,8 @@ pub(crate) fn delete_for(conn: &Connection, todo_id: i64) {
 dozer_core::scope!(LOG, module, "work_intervals");
 
 impl TodoStore {
-    /// 开一段。同一任务同一会话已有未结束时段就不重复开。
+    /// 开一段。同一任务同一会话已有未结束时段就不重复开;但会话里换了对话
+    /// (`/clear` 之后)时,结束旧对话那一段,另开一段记在新对话上。
     pub fn open_interval(
         &self,
         todo_id: i64,
@@ -74,11 +75,57 @@ impl TodoStore {
     ) -> Result<()> {
         let conn = self.conn.lock_recover("todo.db");
         conn.execute(
+            "UPDATE todo_work_intervals SET ended_ms = ?4
+              WHERE todo_id = ?1 AND session_id IS ?2 AND ended_ms IS NULL
+                AND conversation_id <> ?3",
+            params![todo_id, session_id, conversation_id, now_ms as i64],
+        )?;
+        conn.execute(
             "INSERT INTO todo_work_intervals (todo_id, session_id, agent, conversation_id, started_ms)
              SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (
                 SELECT 1 FROM todo_work_intervals
                  WHERE todo_id = ?1 AND ended_ms IS NULL AND session_id IS ?2)",
             params![todo_id, session_id, agent, conversation_id, now_ms as i64],
+        )?;
+        Ok(())
+    }
+
+    /// 进行中的任务被同一会话里的另一个对话改了状态:说明那个对话接手过,
+    /// 记到它名下。没有未结束时段、或对话没换时什么都不做。
+    pub fn hand_over_interval(
+        &self,
+        todo_id: i64,
+        session_id: &str,
+        agent: Option<&str>,
+        conversation_id: &str,
+        now_ms: u64,
+    ) -> Result<()> {
+        let taken_over: bool = self.conn.lock_recover("todo.db").query_row(
+            "SELECT EXISTS (SELECT 1 FROM todo_work_intervals
+              WHERE todo_id = ?1 AND session_id = ?2 AND ended_ms IS NULL
+                AND conversation_id <> ?3)",
+            params![todo_id, session_id, conversation_id],
+            |row| row.get(0),
+        )?;
+        if taken_over {
+            self.open_interval(
+                todo_id,
+                Some(session_id),
+                agent,
+                Some(conversation_id),
+                now_ms,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// 会话第一次知道自己的对话 id 时,补到它名下还缺 id 的时段上(含已结束的)。
+    /// 只在"第一次"调用,之后换对话不能回填,否则会记错人。
+    pub fn fill_conversation(&self, session_id: &str, conversation_id: &str) -> Result<()> {
+        self.conn.lock_recover("todo.db").execute(
+            "UPDATE todo_work_intervals SET conversation_id = ?2
+              WHERE session_id = ?1 AND conversation_id IS NULL",
+            params![session_id, conversation_id],
         )?;
         Ok(())
     }
@@ -164,6 +211,21 @@ pub(crate) fn record_start(
 ) {
     if let Err(error) = todos.open_interval(todo_id, session_id, agent, conversation_id, now_ms()) {
         dozer_core::log_warn!(LOG, %error, todo_id, "记录任务工作时段失败");
+    }
+}
+
+/// 离开进行中之前调用:换了对话的会话在这里留下记录,随后状态修改结束它。
+pub(crate) fn record_handover(
+    todos: &TodoStore,
+    todo_id: i64,
+    session_id: &str,
+    agent: Option<&str>,
+    conversation_id: &str,
+) {
+    if let Err(error) =
+        todos.hand_over_interval(todo_id, session_id, agent, conversation_id, now_ms())
+    {
+        dozer_core::log_warn!(LOG, %error, todo_id, "记录任务接手的对话失败");
     }
 }
 
@@ -308,6 +370,82 @@ mod tests {
         assert_eq!(
             (after.ended_ms, after.conversation_id.as_deref()),
             (Some(10), Some("c"))
+        );
+    }
+
+    fn start(store: &TodoStore, id: i64, cid: Option<&str>, at: u64) {
+        store
+            .open_interval(id, Some("s1"), Some("claude"), cid, at)
+            .unwrap();
+    }
+
+    fn spans(store: &TodoStore, id: i64) -> Vec<(Option<String>, u64, Option<u64>)> {
+        store
+            .work_intervals(id)
+            .unwrap()
+            .into_iter()
+            .map(|i| (i.conversation_id, i.started_ms, i.ended_ms))
+            .collect()
+    }
+
+    #[test]
+    fn starting_again_from_a_new_conversation_splits_the_interval() {
+        let (_dir, store, id) = store();
+        start(&store, id, Some("c1"), 10);
+        start(&store, id, Some("c1"), 15);
+        start(&store, id, Some("c2"), 20);
+        assert_eq!(
+            spans(&store, id),
+            [
+                (Some("c1".into()), 10, Some(20)),
+                (Some("c2".into()), 20, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_status_change_from_a_new_conversation_records_the_handover() {
+        let (_dir, store, id) = store();
+        start(&store, id, Some("c1"), 10);
+        store
+            .hand_over_interval(id, "s1", Some("claude"), "c1", 20)
+            .unwrap();
+        assert_eq!(spans(&store, id).len(), 1);
+        store
+            .hand_over_interval(id, "s1", Some("claude"), "c2", 30)
+            .unwrap();
+        assert_eq!(
+            spans(&store, id),
+            [
+                (Some("c1".into()), 10, Some(30)),
+                (Some("c2".into()), 30, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn handover_needs_an_open_interval() {
+        let (_dir, store, id) = store();
+        store
+            .hand_over_interval(id, "s1", Some("claude"), "c2", 30)
+            .unwrap();
+        assert!(spans(&store, id).is_empty());
+    }
+
+    #[test]
+    fn the_first_known_conversation_fills_the_sessions_intervals() {
+        let (_dir, store, id) = store();
+        start(&store, id, None, 10);
+        store.close_intervals(id, 20);
+        start(&store, id, None, 30);
+        store.fill_conversation("other", "cx").unwrap();
+        store.fill_conversation("s1", "c1").unwrap();
+        assert_eq!(
+            spans(&store, id),
+            [
+                (Some("c1".into()), 10, Some(20)),
+                (Some("c1".into()), 30, None)
+            ]
         );
     }
 
