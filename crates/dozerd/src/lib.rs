@@ -31,6 +31,7 @@ pub mod project_rules;
 pub mod projects;
 pub mod registry;
 pub mod release;
+mod requirement_reviews;
 pub mod ring;
 pub mod server;
 mod server_handlers;

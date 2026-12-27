@@ -210,6 +210,8 @@ impl TodoStore {
             .context("建工作时段表")?;
         conn.execute_batch(crate::commit_reviews::SCHEMA)
             .context("建复核结论表")?;
+        conn.execute_batch(crate::requirement_reviews::SCHEMA)
+            .context("建要求复核表")?;
         // EXISTS 对已存在的表不生效,新列需要单独补。SQLite 的 ALTER TABLE
         // ADD COLUMN 没有 IF NOT EXISTS 语法,靠 PRAGMA table_info 先查有没有
         // 再决定要不要补(同 transcripts.rs 的 is_error 列前例)。
@@ -569,6 +571,7 @@ impl TodoStore {
         }
         crate::work_intervals::delete_for(&conn, id);
         crate::commit_reviews::delete_for(&conn, id);
+        crate::requirement_reviews::delete_for(&conn, id);
         Ok(())
     }
 

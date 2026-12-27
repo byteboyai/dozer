@@ -59,7 +59,7 @@ pub struct Reviewer<'a> {
 
 /// 派发执行的会话用派发时记下的 agent:MCP 端看不到它,给的名字可能借自同目录的
 /// 别的会话。
-fn dispatch_agent(conn: &Connection, session_id: &str) -> Result<Option<String>> {
+pub(crate) fn dispatch_agent(conn: &Connection, session_id: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT agent FROM todo_work_intervals

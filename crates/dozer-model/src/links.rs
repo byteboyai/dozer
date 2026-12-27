@@ -180,10 +180,24 @@ pub fn apply_reviews(
 
 /// 复核会话就是做过这条任务的会话。
 pub fn is_self_review(review: &CommitReview, intervals: &[WorkInterval]) -> bool {
-    let same = |mine: &Option<String>, theirs: &Option<String>| mine.is_some() && mine == theirs;
-    intervals.iter().any(|i| {
-        same(&review.session_id, &i.session_id) || same(&review.conversation_id, &i.conversation_id)
-    })
+    is_own_session(
+        review.session_id.as_deref(),
+        review.conversation_id.as_deref(),
+        intervals,
+    )
+}
+
+/// 这个会话(或对话)出现在任务的工作时段里。
+pub fn is_own_session(
+    session_id: Option<&str>,
+    conversation_id: Option<&str>,
+    intervals: &[WorkInterval],
+) -> bool {
+    let same =
+        |mine: Option<&str>, theirs: &Option<String>| mine.is_some() && mine == theirs.as_deref();
+    intervals
+        .iter()
+        .any(|i| same(session_id, &i.session_id) || same(conversation_id, &i.conversation_id))
 }
 
 /// 任务正文的首个非空行,去掉行首的标题/列表符号和行内的加粗、反引号。

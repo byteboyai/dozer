@@ -58,6 +58,39 @@ pub struct CommitReview {
     pub created_ms: u64,
 }
 
+/// 一条任务要求做到了没有。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequirementVerdict {
+    Met,
+    Unmet,
+    Unclear,
+}
+
+/// agent 从任务正文拆出的一条要点和它的判断。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequirementItem {
+    pub requirement: String,
+    pub verdict: RequirementVerdict,
+    pub reason: String,
+}
+
+/// 落库的要求复核。每个任务按"自评 / 他人"各留最新一份。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequirementReview {
+    pub todo_id: i64,
+    pub self_review: bool,
+    pub items: Vec<RequirementItem>,
+    /// 复核时属于本任务的提交号。
+    pub commits: Vec<String>,
+    /// 复核时的任务正文,用来发现之后改过。
+    pub task_text: String,
+    pub agent: String,
+    pub session_id: Option<String>,
+    pub conversation_id: Option<String>,
+    pub created_ms: u64,
+}
+
 /// 带所属任务的工作时段(按项目批量查询时用)。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectWorkInterval {

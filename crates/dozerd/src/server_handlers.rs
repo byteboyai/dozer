@@ -43,6 +43,8 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::ListProjectWorkIntervals { .. }
             | Request::SaveCommitReviews { .. }
             | Request::ListCommitReviews { .. }
+            | Request::SaveRequirementReview { .. }
+            | Request::ListRequirementReviews { .. }
             | Request::SessionBriefing { .. }
             | Request::ListMemories { .. }
             | Request::WriteMemory { .. }
@@ -116,6 +118,22 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::ListFileEditHistory { .. }
     )
 }
+/// 复核会话对应的对话 id:派发执行用会话 id 本身,其余从 transcript 解析。
+fn reviewer_conversation(
+    session_id: Option<&str>,
+    registry: &crate::registry::SessionRegistry,
+    transcripts: &crate::transcripts::TranscriptStore,
+) -> Option<String> {
+    session_id.and_then(|sid| {
+        if dozer_core::protocol::is_dispatch_session(sid) {
+            return Some(sid.to_string());
+        }
+        registry
+            .get(sid)
+            .and_then(|s| conversation_id_for_session(&s, transcripts))
+    })
+}
+
 pub(crate) fn handle(
     request: Request,
     stores: Stores,
@@ -450,14 +468,8 @@ pub(crate) fn handle(
             agent,
             session_id,
         } => {
-            let conversation_id = session_id.as_deref().and_then(|sid| {
-                if dozer_core::protocol::is_dispatch_session(sid) {
-                    return Some(sid.to_string());
-                }
-                registry
-                    .get(sid)
-                    .and_then(|s| conversation_id_for_session(&s, &transcripts))
-            });
+            let conversation_id =
+                reviewer_conversation(session_id.as_deref(), &registry, &transcripts);
             let reviewer = crate::commit_reviews::Reviewer {
                 agent: &agent,
                 session_id: session_id.as_deref(),
@@ -477,6 +489,35 @@ pub(crate) fn handle(
             Ok(reviews) => Reply::CommitReviews { reviews },
             Err(e) => Reply::Error {
                 message: format!("读取复核结论失败: {e}"),
+            },
+        },
+        Request::SaveRequirementReview {
+            todo_id,
+            items,
+            commits,
+            agent,
+            session_id,
+        } => {
+            let conversation_id =
+                reviewer_conversation(session_id.as_deref(), &registry, &transcripts);
+            let reviewer = crate::commit_reviews::Reviewer {
+                agent: &agent,
+                session_id: session_id.as_deref(),
+                conversation_id: conversation_id.as_deref(),
+            };
+            match todos.save_requirement_review(todo_id, &items, &commits, &reviewer) {
+                Ok(review) => Reply::RequirementReviews {
+                    reviews: vec![review],
+                },
+                Err(e) => Reply::Error {
+                    message: format!("保存要求复核失败: {e}"),
+                },
+            }
+        }
+        Request::ListRequirementReviews { todo_id } => match todos.requirement_reviews(todo_id) {
+            Ok(reviews) => Reply::RequirementReviews { reviews },
+            Err(e) => Reply::Error {
+                message: format!("读取要求复核失败: {e}"),
             },
         },
         Request::SessionBriefing { session_id } => {

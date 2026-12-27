@@ -11,12 +11,13 @@ pub use dozer_model::{
     MemoryHistoryEntry, MemoryImportSummary, MemoryInfo, MemoryRevision, MemorySource, MemoryWrite,
     MutationOutcome, PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
     PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
-    PreviewTabularContext, ProjectInfo, ProjectRule, ProjectWorkInterval, ReviewAction,
-    ReviewState, RuleDrift, RuleFileChange, RuleResolution, RuntimeCapabilities, SessionInfo,
-    SessionSummaryPayload, StreamMode, SummaryBatchInfo, SummaryBatchPreview, SummaryErrorKind,
-    SummaryJobInfo, SummaryJobStatus, SummaryProviderInfo, SummaryStatus, SummaryTrigger,
-    TaskExecutionInfo, TaskExecutionStatus, TerminalEvent, TerminalState, TodoInfo,
-    TodoStoredStatus, TodoWorkState, ToolCallInfo, TurnRecord, UsagePayload, WorkInterval,
+    PreviewTabularContext, ProjectInfo, ProjectRule, ProjectWorkInterval, RequirementItem,
+    RequirementReview, RequirementVerdict, ReviewAction, ReviewState, RuleDrift, RuleFileChange,
+    RuleResolution, RuntimeCapabilities, SessionInfo, SessionSummaryPayload, StreamMode,
+    SummaryBatchInfo, SummaryBatchPreview, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus,
+    SummaryProviderInfo, SummaryStatus, SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus,
+    TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, TodoWorkState, ToolCallInfo,
+    TurnRecord, UsagePayload, WorkInterval,
 };
 
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
@@ -662,6 +663,19 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         todo_id: Option<i64>,
     },
+    /// 写入 agent 对任务要求的复核。应答 `Reply::RequirementReviews`(写入的那份)。
+    SaveRequirementReview {
+        todo_id: i64,
+        items: Vec<RequirementItem>,
+        commits: Vec<String>,
+        agent: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session_id: Option<String>,
+    },
+    /// 一条任务的要求复核,他人复核在前。应答 `Reply::RequirementReviews`。
+    ListRequirementReviews {
+        todo_id: i64,
+    },
     /// 列出某项目全部分类节点,扁平返回(不分页,数据量小)。
     ListCategories {
         project_id: i64,
@@ -988,6 +1002,9 @@ pub enum Reply {
     },
     CommitReviews {
         reviews: Vec<CommitReview>,
+    },
+    RequirementReviews {
+        reviews: Vec<RequirementReview>,
     },
     Todo {
         todo: TodoInfo,

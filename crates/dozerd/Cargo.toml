@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 dozer-fingerprint = { path = "../dozer-fingerprint" }
 dozer-core = { path = "../dozer-core", features = ["logging"] }
+dozer-model = { path = "../dozer-model" }
 dozer-file-io = { path = "../dozer-file-io" }
 dozer-file-edit = { path = "../dozer-file-edit" }
 dozer-services = { path = "../dozer-services" }

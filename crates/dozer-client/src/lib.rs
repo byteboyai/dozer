@@ -10,8 +10,9 @@ use dozer_core::protocol::{
     CategoryMoveDirection, CodeHealthReportInfo, CommitReview, CommitVerdict, ConversationSummary,
     GroupCancelScope, GroupInfo, GroupMessageInfo, GroupSummaryState, LocalePreference,
     LocaleSnapshot, LocaleWriteOutcome, LocateReport, PreviewCommand, PreviewContext, ProjectInfo,
-    ProjectWorkInterval, Reply, Request, SessionInfo, SessionSummaryPayload, TaskExecutionInfo,
-    TodoInfo, TurnRecord, UsagePayload, WorkInterval, decode_line,
+    ProjectWorkInterval, Reply, Request, RequirementItem, RequirementReview, SessionInfo,
+    SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload, WorkInterval,
+    decode_line,
 };
 use dozer_services::{
     BookmarkService, BoxFuture, CodeHealthService, ContextService, ConversationRows,
@@ -1810,6 +1811,37 @@ impl Client {
             todo_id,
         })
         .await
+    }
+
+    pub async fn save_requirement_review(
+        &self,
+        todo_id: i64,
+        items: Vec<RequirementItem>,
+        commits: Vec<String>,
+        agent: &str,
+        session_id: Option<&str>,
+    ) -> Result<Vec<RequirementReview>> {
+        self.requirement_reviews_reply(&Request::SaveRequirementReview {
+            todo_id,
+            items,
+            commits,
+            agent: agent.to_owned(),
+            session_id: session_id.map(str::to_owned),
+        })
+        .await
+    }
+
+    pub async fn list_requirement_reviews(&self, todo_id: i64) -> Result<Vec<RequirementReview>> {
+        self.requirement_reviews_reply(&Request::ListRequirementReviews { todo_id })
+            .await
+    }
+
+    async fn requirement_reviews_reply(&self, request: &Request) -> Result<Vec<RequirementReview>> {
+        match self.roundtrip(request).await? {
+            Reply::RequirementReviews { reviews } => Ok(reviews),
+            Reply::Error { message } => Err(anyhow::anyhow!(message)),
+            other => bail!("意外应答: {other:?}"),
+        }
     }
 
     async fn commit_reviews_reply(&self, request: &Request) -> Result<Vec<CommitReview>> {

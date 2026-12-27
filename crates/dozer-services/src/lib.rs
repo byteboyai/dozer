@@ -145,6 +145,13 @@ pub trait TodoService: Send + Sync {
     ) -> BoxFuture<'_, Result<Vec<dozer_model::CommitReview>, ServiceError>> {
         Box::pin(async { Ok(Vec::new()) })
     }
+    /// 一条任务的要求复核,他人在前。默认按"没有复核"处理。
+    fn list_requirement_reviews(
+        &self,
+        _todo_id: i64,
+    ) -> BoxFuture<'_, Result<Vec<dozer_model::RequirementReview>, ServiceError>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
     fn add_todo(&self, project_id: i64, text: String) -> BoxFuture<'_, Result<(), ServiceError>>;
     /// 带分类与计划日期新增。默认实现只给不支持这两项的宿主兜底。
     fn add_todo_with(

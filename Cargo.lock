@@ -2764,6 +2764,7 @@ dependencies = [
  "dozer-file-io",
  "dozer-fingerprint",
  "dozer-i18n",
+ "dozer-model",
  "dozer-services",
  "dozer-store-project",
  "futures-util",
