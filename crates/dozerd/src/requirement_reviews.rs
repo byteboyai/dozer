@@ -168,7 +168,6 @@ impl TodoStore {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::commit_reviews::Reviewer;
     use crate::todo::TodoStore;
     use dozer_core::protocol::{RequirementItem, RequirementReview, RequirementVerdict};
