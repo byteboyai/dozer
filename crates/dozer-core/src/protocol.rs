@@ -1160,6 +1160,16 @@ pub fn is_dispatch_session(session_id: &str) -> bool {
     session_id.starts_with(DISPATCH_SESSION_PREFIX)
 }
 
+/// 派发执行的会话 id 里带的任务号;不是派发会话时返回 `None`。
+pub fn dispatch_todo_id(session_id: &str) -> Option<i64> {
+    session_id
+        .strip_prefix(DISPATCH_SESSION_PREFIX)?
+        .split_once('-')?
+        .0
+        .parse()
+        .ok()
+}
+
 const DISPATCH_SESSION_PREFIX: &str = "task-";
 
 #[cfg(test)]

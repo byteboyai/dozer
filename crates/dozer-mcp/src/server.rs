@@ -2927,12 +2927,34 @@ impl DozerMcpServer {
     /// 标成 `"external"`,内部渠道与今天一致(spec §7.6)。
     pub(crate) async fn resolve_project_and_actor(&self) -> anyhow::Result<(i64, String)> {
         let scope = self.resolve_scope().await?;
-        let actor = if scope.channel == crate::scope::Channel::External {
+        let dispatched = self
+            .session_id
+            .as_deref()
+            .filter(|id| dozer_core::protocol::is_dispatch_session(id));
+        let actor = if let Some(id) = dispatched {
+            self.dispatch_actor(id).await
+        } else if scope.channel == crate::scope::Channel::External {
             "external".to_string()
         } else {
             scope.agent.label().to_string()
         };
         Ok((scope.project_id, actor))
+    }
+
+    /// 派发执行的 agent 名:按工作目录归属会借到别的会话的,只认派发时记在
+    /// 那条任务工作时段上的;查不到记 `unknown`。
+    async fn dispatch_actor(&self, session_id: &str) -> String {
+        let intervals = match dozer_core::protocol::dispatch_todo_id(session_id) {
+            Some(todo_id) => self.client.list_todo_work_intervals(todo_id).await,
+            None => Ok(Vec::new()),
+        };
+        intervals
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .filter(|i| i.session_id.as_deref() == Some(session_id))
+            .find_map(|i| i.agent)
+            .unwrap_or_else(|| "unknown".into())
     }
 
     /// 环境变量会话 + 工作目录 → 本次调用的归属(规则见 [`crate::scope`])。

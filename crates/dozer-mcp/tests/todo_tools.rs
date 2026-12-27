@@ -436,6 +436,48 @@ async fn a_dispatched_execution_is_not_attributed_to_a_sibling_session() {
     );
 }
 
+/// 执行者名字同样不能借同目录会话的:用派发时记下的 agent,没有记录就是 unknown。
+#[tokio::test]
+async fn a_dispatched_execution_does_not_borrow_a_sibling_agent_name() {
+    let (sock, _guard) = start_daemon().await;
+    let client = Client::new(sock.clone());
+    let project = client.open_project("/tmp").await.unwrap().expect("项目");
+    session_with_agent(&sock, project.id, AgentKind::Claude).await;
+    for (dispatch_agent, expected) in [(None, "unknown"), (Some("codex"), "codex")] {
+        let todo = client
+            .add_todo_as(project.id, "派发的事", "user")
+            .await
+            .unwrap();
+        let dispatched = format!("task-{}-123", todo.id);
+        if let Some(agent) = dispatch_agent {
+            // 面板派发时记下的那一段。
+            client
+                .set_todo_status_noted(
+                    todo.id,
+                    dozer_core::protocol::TodoStoredStatus::InProgress,
+                    agent,
+                    None,
+                    Some(&dispatched),
+                )
+                .await
+                .unwrap();
+        }
+        let server = DozerMcpServer::new(Client::new(sock.clone()), dispatched.clone())
+            .with_cwd(Some("/tmp".into()));
+        let added = server
+            .add_todo(Parameters(AddTodoParams {
+                text: format!("派发里新建的 {expected}"),
+                category_id: None,
+                user_requested: false,
+            }))
+            .await
+            .unwrap()
+            .structured_content
+            .expect("结构化内容");
+        assert_eq!(added["created_by"], expected, "{added}");
+    }
+}
+
 fn category(name: &str, parent_id: Option<i64>) -> Parameters<AddTodoCategoryParams> {
     Parameters(AddTodoCategoryParams {
         name: name.into(),
