@@ -4,11 +4,12 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytegit::{GitErrorKind, Repo, StatusOptions};
-use dozer_model::{CommitReview, WorkInterval};
-use dozer_panel_todo::links::{
-    CommitFacts, DetailLinks, LinkedCommit, LinkedSession, MAX_COMMITS, ReviewMark, ReviewedCommit,
-    apply_reviews, classify, floor_to_second, is_self_review,
+use dozer_model::links::{
+    CommitFacts, MAX_COMMITS, ReviewedCommit, apply_reviews, classify, floor_to_second,
+    is_self_review,
 };
+use dozer_model::{CommitReview, WorkInterval};
+use dozer_panel_todo::links::{DetailLinks, LinkedCommit, LinkedSession, ReviewMark};
 
 pub(super) fn millis(time: SystemTime) -> u64 {
     time.duration_since(UNIX_EPOCH)

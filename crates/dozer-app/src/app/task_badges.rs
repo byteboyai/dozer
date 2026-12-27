@@ -1,15 +1,15 @@
 //! Git Log 上"提交属于哪条任务"的数据:读仓库,按与任务详情同一套规则
-//! (`dozer_panel_todo::links`)现算。阻塞调用,在后台线程跑。
+//! (`dozer_model::links`)现算。阻塞调用,在后台线程跑。
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use bytegit::{CommitId, Repo};
-use dozer_model::{CommitReview, ProjectWorkInterval, TodoInfo, TodoWorkState, WorkInterval};
-use dozer_panel_todo::links::{
+use dozer_model::links::{
     CommitFacts, MAX_COMMITS, TaskFacts, floor_to_second, task_title, tasks_by_commit,
 };
+use dozer_model::{CommitReview, ProjectWorkInterval, TodoInfo, TodoWorkState, WorkInterval};
 
 use super::todo_links::millis;
 use crate::extensions::git_log::{CommitTask, TaskBadges, TaskState};
