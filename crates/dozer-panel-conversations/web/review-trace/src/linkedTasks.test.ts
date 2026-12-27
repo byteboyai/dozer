@@ -19,3 +19,11 @@ test('lists number, title and state, escaping the title', () => {
   assert.match(html, /In review/);
   assert.doesNotMatch(html, /<img/);
 });
+
+test('is plain text when the host cannot open tasks', () => {
+  const html = render(
+    h(LinkedTasks, { todos: [{ todo_id: 7, title: 't', state: 'done' }], openable: false }),
+  );
+  assert.doesNotMatch(html, /<button/);
+  assert.match(html, /#7/);
+});

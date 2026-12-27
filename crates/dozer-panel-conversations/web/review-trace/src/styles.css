@@ -172,7 +172,8 @@ details.trace-toggle > summary .trace-stats { margin-left: 6px; opacity: .75; }
   appearance: none; background: none; border: none; font: inherit; font-size: 12px;
   color: var(--cream); text-align: left; cursor: pointer;
 }
-.linked-row:hover .linked-name { text-decoration: underline; }
+.linked-row.static { cursor: default; }
+button.linked-row:hover .linked-name { text-decoration: underline; }
 .linked-id, .linked-state { flex: none; color: var(--dim); }
 .linked-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 

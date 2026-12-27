@@ -26,6 +26,8 @@ pub struct ReviewSnapshot<'a> {
     /// 这次对话做过的任务;没有时整个字段省略。
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub linked_todos: &'a [crate::linked::LinkedTodo],
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub linked_todos_static: bool,
 }
 /// 审阅内容的来源:对话面板的
 /// conversation 详情,整段摊平加载。

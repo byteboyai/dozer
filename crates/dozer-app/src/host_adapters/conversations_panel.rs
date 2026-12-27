@@ -198,7 +198,10 @@ pub(crate) fn update_ctx<'a>(
         conversation: &services.conversation,
         summary: &services.summary,
         handle,
-        caps: ConversationsCapabilities::all(),
+        caps: ConversationsCapabilities {
+            open_linked_todo: crate::panel_registry::link_targets().todo,
+            ..ConversationsCapabilities::all()
+        },
         locale,
         now_ms: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

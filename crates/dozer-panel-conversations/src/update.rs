@@ -293,7 +293,9 @@ pub fn update(
         }
         Message::OpenLinkedTodo(todo_id) => {
             // 只认当前列出的任务:页面内容不可当作指令来源。
-            if ws_state.detail_linked.iter().any(|t| t.todo_id == todo_id) {
+            if ctx.caps.open_linked_todo
+                && ws_state.detail_linked.iter().any(|t| t.todo_id == todo_id)
+            {
                 ws_state
                     .host_requests
                     .push(ConversationsRequest::OpenTodo(todo_id));
@@ -324,6 +326,7 @@ fn write_review_snapshot(ws_state: &WorkspaceState, ctx: &UpdateCtx<'_>) {
             .map(|error| crate::i18n::render(error, ctx.locale)),
         summaries_enabled: ctx.caps.summaries,
         linked_todos: &ws_state.detail_linked,
+        linked_todos_static: !ctx.caps.open_linked_todo && !ws_state.detail_linked.is_empty(),
     };
     *ws_state.review_snapshot.lock().expect("review snapshot 锁") =
         Some(serde_json::to_string(&snapshot).unwrap_or_default());

@@ -111,6 +111,9 @@ impl App {
             else {
                 return;
             };
+            let mut links = links;
+            let targets = crate::panel_registry::link_targets();
+            links.restrict(targets.git_log, targets.conversations);
             let _ = proxy.send_event(Message::Todo(todo::Message::DetailLinksLoaded(
                 project_id, todo_id, links,
             )));

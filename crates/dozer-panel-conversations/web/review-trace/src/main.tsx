@@ -82,7 +82,7 @@ function App() {
   return (
     <RenderErrorBoundary>
       <Summary data={data} />
-      <LinkedTasks todos={data.linked_todos} />
+      <LinkedTasks todos={data.linked_todos} openable={!data.linked_todos_static} />
       {data.entries.length === 0 && (
         <p class="summary-empty">{t('trace.no_conversation', 'No conversation')}</p>
       )}

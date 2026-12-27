@@ -273,6 +273,9 @@ pub struct CommitTaskDto {
     pub possible: bool,
     pub verdict: Option<bool>,
     pub by_review_only: bool,
+    /// 只显示、不可点(宿主没有任务面板)。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub static_row: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -532,6 +535,7 @@ fn detail_dto(detail: &CommitDetail, state: &super::State, locale: &str) -> Comm
             possible: task.possible,
             verdict: task.verdict,
             by_review_only: task.by_review_only,
+            static_row: !crate::panel_registry::link_targets().todo,
         })
         .collect();
     CommitDetailDto {
@@ -897,6 +901,7 @@ mod tests {
                 possible: true,
                 verdict: Some(false),
                 by_review_only: false,
+                static_row: false,
             }]
         );
     }

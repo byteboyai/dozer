@@ -31,6 +31,7 @@ struct Fixture {
     conversation: Arc<dyn ConversationService>,
     summary: Arc<dyn SummaryService>,
     todos: Option<Arc<dyn ConversationTodoSource>>,
+    caps: ConversationsCapabilities,
 }
 impl Fixture {
     fn new(
@@ -46,6 +47,7 @@ impl Fixture {
             conversation: Arc::new(conversation),
             summary: Arc::new(summary),
             todos: None,
+            caps: ConversationsCapabilities::all(),
         }
     }
     fn ctx(&self) -> UpdateCtx<'_> {
@@ -55,7 +57,7 @@ impl Fixture {
             conversation: &self.conversation,
             summary: &self.summary,
             handle: self.rt.handle(),
-            caps: ConversationsCapabilities::all(),
+            caps: self.caps,
             locale: "zh-CN",
             now_ms: 200,
             format_time: &format_time,
@@ -1079,4 +1081,19 @@ fn opening_a_listed_task_asks_the_host() {
         state.take_requests(),
         vec![ConversationsRequest::OpenTodo(1)]
     );
+}
+
+#[test]
+fn without_a_todo_panel_tasks_are_listed_but_not_openable() {
+    let mut f = linked_fixture("a");
+    f.caps.open_linked_todo = false;
+    let mut state = state();
+    let (turns, linked) = open_results(&f, &mut state, "a");
+    f.send(&mut state, turns);
+    f.send(&mut state, linked);
+    let json: serde_json::Value = serde_json::from_str(&snapshot(&state).unwrap()).unwrap();
+    assert_eq!(json["linked_todos"], expected_link());
+    assert_eq!(json["linked_todos_static"], true);
+    f.send(&mut state, Message::OpenLinkedTodo(1));
+    assert_eq!(state.take_requests(), vec![]);
 }

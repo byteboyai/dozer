@@ -298,6 +298,7 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
   border: 1px solid var(--border); border-radius: 6px; background: var(--card);
   color: inherit; font: inherit; padding: 6px 10px; cursor: pointer;
 }
-.task-row:hover { background: var(--card-hover); }
+button.task-row:hover { background: var(--card-hover); }
+.task-row.static { cursor: default; }
 .task-id { color: var(--cyan); }
 .task-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

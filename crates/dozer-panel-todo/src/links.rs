@@ -43,9 +43,22 @@ pub struct DetailLinks {
     /// 仓库当前未提交的文件数;只在进行中 / 待验收时给,不声称属于本任务。
     pub uncommitted: Option<usize>,
     pub error: Option<String>,
+    /// 提交行只显示、不可点(宿主没有能打开提交的面板)。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub commits_static: bool,
 }
 
 impl DetailLinks {
+    /// 按宿主实际能打开的面板收掉链接。
+    pub fn restrict(&mut self, commits_openable: bool, sessions_openable: bool) {
+        self.commits_static = !commits_openable;
+        if !sessions_openable {
+            for session in &mut self.sessions {
+                session.conversation_id = None;
+            }
+        }
+    }
+
     /// 这个提交号在关联区里列出过(只有列出过的才允许点开)。
     pub fn lists(&self, sha: &str) -> bool {
         [
@@ -68,5 +81,36 @@ impl DetailLinks {
             && self.rejected.is_empty()
             && self.uncommitted.is_none_or(|n| n == 0)
             && self.error.is_none()
+    }
+}
+
+#[cfg(test)]
+mod restrict_tests {
+    use super::*;
+
+    fn links() -> DetailLinks {
+        DetailLinks {
+            sessions: vec![LinkedSession {
+                agent: "claude".into(),
+                started_ms: 1,
+                ended_ms: None,
+                conversation_id: Some("c1".into()),
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn missing_panels_turn_their_links_into_plain_text() {
+        let mut kept = links();
+        kept.restrict(true, true);
+        assert_eq!(kept, links());
+        let json = serde_json::to_string(&kept).unwrap();
+        assert!(!json.contains("commits_static"));
+
+        let mut cut = links();
+        cut.restrict(false, false);
+        assert!(cut.commits_static);
+        assert_eq!(cut.sessions[0].conversation_id, None);
     }
 }

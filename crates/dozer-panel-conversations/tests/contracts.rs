@@ -36,6 +36,7 @@ fn review_snapshot_through_the_library_matches_the_golden() {
         summary_error: None,
         summaries_enabled: true,
         linked_todos: &[],
+        linked_todos_static: false,
     };
     assert_eq!(
         serde_json::to_string(&snapshot).unwrap(),

@@ -5,25 +5,32 @@ import { send } from '../ipc.ts';
 function Rows({ commit, tasks }: { commit: string; tasks: CommitTask[] }) {
   return (
     <>
-      {tasks.map((task) => (
-        <button
-          type="button"
-          class="task-row"
-          key={task.id}
-          onClick={() =>
-            send({ kind: 'open_task', commit, todo_id: task.id })
-          }
-        >
-          <span class="task-id">#{task.id}</span>
-          <span class="task-title">{task.title}</span>
-          <span class="meta-note">{taskStateLabel(task.state)}</span>
-          {task.verdict === false ? (
-            <span class="meta-note review-unrelated">
-              {t('detail.tasks.verdict_unrelated', 'Review: unrelated')}
-            </span>
-          ) : null}
-        </button>
-      ))}
+      {tasks.map((task) => {
+        const cells = (
+          <>
+            <span class="task-id">#{task.id}</span>
+            <span class="task-title">{task.title}</span>
+            <span class="meta-note">{taskStateLabel(task.state)}</span>
+            {task.verdict === false ? (
+              <span class="meta-note review-unrelated">
+                {t('detail.tasks.verdict_unrelated', 'Review: unrelated')}
+              </span>
+            ) : null}
+          </>
+        );
+        return task.static_row ? (
+          <div class="task-row static" key={task.id}>{cells}</div>
+        ) : (
+          <button
+            type="button"
+            class="task-row"
+            key={task.id}
+            onClick={() => send({ kind: 'open_task', commit, todo_id: task.id })}
+          >
+            {cells}
+          </button>
+        );
+      })}
     </>
   );
 }

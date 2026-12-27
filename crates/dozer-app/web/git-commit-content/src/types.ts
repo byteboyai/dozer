@@ -58,6 +58,8 @@ export interface CommitTask {
   possible: boolean;
   verdict: boolean | null;
   by_review_only: boolean;
+  /** 宿主没有任务面板:只显示,不可点。 */
+  static_row?: boolean;
 }
 
 export interface CommitDetail {

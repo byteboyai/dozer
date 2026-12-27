@@ -19,7 +19,13 @@ function open(todoId: number) {
   );
 }
 
-export function LinkedTasks({ todos }: { todos?: LinkedTodo[] }) {
+export function LinkedTasks({
+  todos,
+  openable = true,
+}: {
+  todos?: LinkedTodo[];
+  openable?: boolean;
+}) {
   if (!todos?.length) return null;
   return h(
     'section',
@@ -27,8 +33,10 @@ export function LinkedTasks({ todos }: { todos?: LinkedTodo[] }) {
     h('h2', { class: 'linked-title' }, t('trace.linked_todos', 'Related tasks')),
     todos.map((todo) =>
       h(
-        'button',
-        { type: 'button', class: 'linked-row', key: todo.todo_id, onClick: () => open(todo.todo_id) },
+        openable ? 'button' : 'div',
+        openable
+          ? { type: 'button', class: 'linked-row', key: todo.todo_id, onClick: () => open(todo.todo_id) }
+          : { class: 'linked-row static', key: todo.todo_id },
         h('span', { class: 'linked-id' }, `#${todo.todo_id}`),
         h('span', { class: 'linked-name' }, todo.title),
         h(

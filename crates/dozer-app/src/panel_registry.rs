@@ -180,6 +180,27 @@ pub(crate) fn catalog() -> &'static PanelCatalog {
     }
 }
 
+/// 关联里的跳转指向哪些面板:目标没注册时那一处只显示文字,不给链接。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LinkTargets {
+    pub git_log: bool,
+    pub conversations: bool,
+    pub todo: bool,
+}
+
+fn link_targets_of(catalog: &PanelCatalog) -> LinkTargets {
+    let has = |kind| catalog.descriptor(kind).is_some();
+    LinkTargets {
+        git_log: has(PanelKind::GitLog),
+        conversations: has(PanelKind::Conversations),
+        todo: has(PanelKind::Todo),
+    }
+}
+
+pub(crate) fn link_targets() -> LinkTargets {
+    link_targets_of(catalog())
+}
+
 /// `PanelKind → PanelId` 的便捷入口(经当前清单)。未注册返回 `None`。
 pub(crate) fn panel_id(id: PanelKind) -> Option<PanelId> {
     catalog().panel_id(id)
@@ -225,6 +246,26 @@ mod tests {
             left: left.to_vec(),
             right: right.to_vec(),
         }
+    }
+
+    #[test]
+    fn link_targets_follow_the_registered_panels() {
+        let all = link_targets_of(&crate::product::dozer_catalog());
+        assert!(all.git_log && all.conversations && all.todo);
+        let few = link_targets_of(&small());
+        let has = |k| small().descriptor(k).is_some();
+        assert_eq!(
+            (few.git_log, few.conversations, few.todo),
+            (
+                has(PanelKind::GitLog),
+                has(PanelKind::Conversations),
+                has(PanelKind::Todo)
+            )
+        );
+        assert!(
+            !(few.git_log && few.conversations && few.todo),
+            "小清单要缺一个"
+        );
     }
 
     #[test]

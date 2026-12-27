@@ -554,6 +554,7 @@ mod review_golden_tests {
             summary_error: None,
             summaries_enabled: true,
             linked_todos: &[],
+            linked_todos_static: false,
         };
         let actual = serde_json::to_string(&snapshot).unwrap();
         assert_eq!(

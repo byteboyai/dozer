@@ -53,6 +53,8 @@ export interface TraceData {
   entries: TraceEntry[];
   /** 这次对话做过的任务;没有时缺省。 */
   linked_todos?: LinkedTodo[];
+  /** 宿主没有任务面板:只显示,不可点。 */
+  linked_todos_static?: boolean;
   /** 还有后续回合可取。 */
   has_more?: boolean;
 }

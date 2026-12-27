@@ -52,6 +52,8 @@ export interface DetailLinks {
   rejected: LinkedCommit[];
   uncommitted: number | null;
   error: string | null;
+  /** 宿主打不开提交:提交行只显示。 */
+  commits_static?: boolean;
 }
 
 export interface CommitGroup {

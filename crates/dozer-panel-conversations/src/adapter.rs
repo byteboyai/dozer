@@ -7,12 +7,15 @@ use iced_widget::core::{Color, Element, Padding};
 pub struct ConversationsCapabilities {
     pub summaries: bool,
     pub linked_todos: bool,
+    /// 宿主能打开任务详情;为假时关联任务只显示、不可点。
+    pub open_linked_todo: bool,
 }
 impl ConversationsCapabilities {
     pub const fn all() -> Self {
         Self {
             summaries: true,
             linked_todos: true,
+            open_linked_todo: true,
         }
     }
 }

@@ -102,13 +102,15 @@ function noteBlock(note: string, blocked: boolean): HTMLElement {
 /** 提交行,带复核结论时下面多一行理由。 */
 function commitRows(commits: LinkedCommit[], links: DetailLinks, labels: DetailLabels): HTMLElement[] {
   return commits.flatMap((commit) => {
-    const row = document.createElement('button');
-    row.type = 'button';
+    const row = document.createElement(links.commits_static ? 'div' : 'button');
+    if (row instanceof HTMLButtonElement) row.type = 'button';
     row.className = 'link-row commit';
     row.append(textEl('span', commit.short, 'link-key'));
     row.append(textEl('span', commit.summary, 'link-main'));
     row.append(textEl('span', fillCount(labels.linksFiles, commit.files), 'link-meta'));
-    row.addEventListener('click', () => post({ kind: 'open_commit', sha: commit.sha }));
+    if (!links.commits_static) {
+      row.addEventListener('click', () => post({ kind: 'open_commit', sha: commit.sha }));
+    }
     const review = commit.review;
     if (!review) return [row];
     const note = document.createElement('div');

@@ -392,6 +392,22 @@ test('agent verdicts get their own group and label', () => {
   assert.match(rest, /同一时段，可能无关[\s\S]*#15[\s\S]*复核：无关/);
 });
 
+test('a task is plain text when the app cannot open it', () => {
+  const html = render(
+    <CommitDetailView
+      detail={detail({
+        tasks: [{ id: 21, title: 't', state: 'done', possible: false, verdict: null, by_review_only: false, static_row: true }],
+      })}
+      mode="split"
+      selectedFile={null}
+      revision={1}
+      onOpenFile={() => {}}
+    />,
+  );
+  assert.match(html, /class="task-row static"[\s\S]*#21/);
+  assert.doesNotMatch(html, /<button[^>]*task-row/);
+});
+
 test('no related tasks means no section', () => {
   const html = render(<App payload={payload()} />);
   assert.doesNotMatch(html, /关联任务/);
