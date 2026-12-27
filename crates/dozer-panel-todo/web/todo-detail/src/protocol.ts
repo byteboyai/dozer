@@ -20,6 +20,25 @@ export interface DetailLabels {
   linksFiles: string;
   linksRunning: string;
   linksOpen: string;
+  requirementsTitle: string;
+  requirementsOther: string;
+  requirementsNewChanges: string;
+  requirementsTextChanged: string;
+}
+
+export type Verdict = 'met' | 'unmet' | 'unclear';
+
+export interface RequirementBlock {
+  agent: string;
+  self_review: boolean;
+  created_ms: number;
+  new_changes: boolean;
+  text_changed: boolean;
+  items: { requirement: string; verdict: Verdict; reason: string }[];
+}
+
+export function verdictMark(verdict: Verdict): string {
+  return verdict === 'met' ? '✓' : verdict === 'unmet' ? '✗' : '?';
 }
 
 export interface LinkedCommit {
@@ -54,6 +73,17 @@ export interface DetailLinks {
   error: string | null;
   /** 宿主打不开提交:提交行只显示。 */
   commits_static?: boolean;
+  /** agent 对任务要求的复核,他人在前。 */
+  requirement_reviews?: RequirementBlock[];
+}
+
+/** 原"关联"区是否有内容;只有要求复核时不出这个区。 */
+export function hasRelatedWork(links: DetailLinks): boolean {
+  return (
+    links.sessions.length + links.confirmed.length + links.possible.length + links.reviewed.length + links.rejected.length > 0 ||
+    !!links.uncommitted ||
+    !!links.error
+  );
 }
 
 export interface CommitGroup {

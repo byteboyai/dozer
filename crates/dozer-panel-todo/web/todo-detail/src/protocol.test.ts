@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { checkEdit, cursorName, encodeCursor, encodeEvent, fillCount, isDisputed, lineWindow, linkGroups, parseCodeRef, parseHref, parsePathRef } from './protocol.ts';
+import { checkEdit, cursorName, encodeCursor, encodeEvent, fillCount, isDisputed, lineWindow, linkGroups, parseCodeRef, parseHref, parsePathRef, hasRelatedWork, verdictMark } from './protocol.ts';
 
 const linkLabels = { linksConfirmed: 'Commits', linksReviewed: 'Reviewed', linksPossible: 'Maybe' };
 
@@ -115,4 +115,22 @@ test('only a tagged commit judged unrelated is disputed', () => {
     uncommitted: null, error: null,
   };
   assert.deepEqual([no, yes, bare, links.rejected[0]].map((c) => isDisputed(links, c)), [true, false, false, false]);
+});
+
+test('verdictMark covers the three verdicts', () => {
+  assert.deepEqual((['met', 'unmet', 'unclear'] as const).map(verdictMark), ['✓', '✗', '?']);
+});
+
+test('a requirement review alone does not open the related-work block', () => {
+  const none = { sessions: [], confirmed: [], possible: [], reviewed: [], rejected: [], uncommitted: 0, error: null };
+  assert.equal(hasRelatedWork(none), false);
+  assert.equal(hasRelatedWork({ ...none, sessions: [{ agent: 'a', started_ms: 1, ended_ms: null, conversation_id: null }] }), true);
+  assert.equal(hasRelatedWork({ ...none, uncommitted: 2 }), true);
+});
+
+test('requirement text is never set as HTML', () => {
+  const source = readFileSync(new URL('./main.ts', import.meta.url), 'utf8');
+  const body = source.split('function requirementsBlock')[1]?.split('\n}\n')[0];
+  assert.ok(body, 'requirementsBlock exists');
+  assert.ok(!body.includes('innerHTML'));
 });

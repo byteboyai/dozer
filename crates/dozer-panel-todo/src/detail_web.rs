@@ -88,6 +88,10 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "linksFiles": keep_count("detail.links.files", "{count} files"),
                 "linksRunning": t("detail.links.running", "now"),
                 "linksOpen": t("detail.links.open", "Open"),
+                "requirementsTitle": t("detail.requirements.title", "Requirement review"),
+                "requirementsOther": t("detail.requirements.other", "Reviewed by another agent"),
+                "requirementsNewChanges": t("detail.requirements.new_changes", "New commits since this review"),
+                "requirementsTextChanged": t("detail.requirements.text_changed", "Task text changed since this review"),
             },
             "colors": {
                 "bg": hex(colors.panel),
@@ -100,6 +104,7 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "card": hex(colors.card),
                 "tab-hover": hex(colors.tab_hover),
                 "red": hex(colors.red),
+                "green": hex(colors.green),
             },
             "paths": todo.detail_paths,
             "links": todo.detail_links.as_ref().filter(|links| !links.is_empty()),
@@ -258,6 +263,36 @@ mod tests {
         assert_eq!(links["links"]["rejected"][0]["review"]["self_review"], true);
         assert_eq!(links["labels"]["linksReviewed"], "agent 复核");
         assert_eq!(links["labels"]["linksSelfReview"], "自评");
+    }
+
+    #[test]
+    fn payload_carries_requirement_reviews_and_their_labels() {
+        let payload = with_links(crate::links::DetailLinks {
+            requirement_reviews: vec![crate::links::RequirementBlock {
+                agent: "codex".into(),
+                self_review: false,
+                created_ms: 1,
+                new_changes: true,
+                text_changed: false,
+                items: vec![dozer_model::RequirementItem {
+                    requirement: "要点".into(),
+                    verdict: dozer_model::RequirementVerdict::Unmet,
+                    reason: "依据".into(),
+                }],
+            }],
+            ..Default::default()
+        });
+        let block = &payload["links"]["requirement_reviews"][0];
+        assert_eq!(block["items"][0]["verdict"], "unmet");
+        assert_eq!(block["new_changes"], true);
+        assert_eq!(payload["labels"]["requirementsTitle"], "要求复核");
+        assert_eq!(payload["labels"]["requirementsOther"], "他人复核");
+        assert!(
+            payload["colors"]["green"]
+                .as_str()
+                .unwrap()
+                .starts_with('#')
+        );
     }
 
     #[test]

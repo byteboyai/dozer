@@ -16,6 +16,9 @@ import {
   linkGroups,
   type DetailLabels,
   type DetailLinks,
+  type RequirementBlock,
+  hasRelatedWork,
+  verdictMark,
   type DetailPayload,
   type LinkedCommit,
   isDisputed,
@@ -82,7 +85,10 @@ function showView(): void {
   view.innerHTML = renderMarkdown(payload.text);
   if (payload.note) view.prepend(noteBlock(payload.note, payload.noteBlocked));
   markPaths(view);
-  if (payload.links) view.append(linksBlock(payload.links, payload.labels));
+  if (payload.links?.requirement_reviews?.length) {
+    view.append(requirementsBlock(payload.links.requirement_reviews, payload.labels));
+  }
+  if (payload.links && hasRelatedWork(payload.links)) view.append(linksBlock(payload.links, payload.labels));
   view.addEventListener('dblclick', () => startEdit());
   view.addEventListener('click', onPathClick);
   app.appendChild(view);
@@ -121,6 +127,33 @@ function commitRows(commits: LinkedCommit[], links: DetailLinks, labels: DetailL
     if (isDisputed(links, commit)) note.append(textEl('div', labels.linksDisputed, 'link-disputed'));
     return [row, note];
   });
+}
+
+/** 要求复核区:每份一段。要点和依据来自 agent,全部按文本节点写入。 */
+function requirementsBlock(reviews: RequirementBlock[], labels: DetailLabels): HTMLElement {
+  const block = document.createElement('section');
+  block.className = 'links requirements';
+  block.addEventListener('dblclick', (e) => e.stopPropagation());
+  block.append(textEl('h3', labels.requirementsTitle));
+  for (const review of reviews) {
+    const head = document.createElement('h4');
+    const who = review.self_review ? labels.linksSelfReview : labels.requirementsOther;
+    head.append(textEl('span', `${who} · ${review.agent} · ${formatWhen(review.created_ms)}`));
+    if (review.new_changes) head.append(textEl('span', labels.requirementsNewChanges, 'requirement-stale'));
+    if (review.text_changed) head.append(textEl('span', labels.requirementsTextChanged, 'requirement-stale'));
+    block.append(head);
+    for (const item of review.items) {
+      const row = document.createElement('div');
+      row.className = `requirement ${item.verdict}`;
+      row.append(textEl('span', verdictMark(item.verdict), 'requirement-mark'));
+      const body = document.createElement('div');
+      body.append(textEl('div', item.requirement));
+      body.append(textEl('div', item.reason, 'link-meta'));
+      row.append(body);
+      block.append(row);
+    }
+  }
+  return block;
 }
 
 /** 关联区:会话、提交、未提交改动。全部按文本节点写入(提交说明不可信)。 */

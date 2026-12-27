@@ -103,3 +103,8 @@ button.link-row:hover { background: var(--tab-hover); }
 .link-disputed { color: var(--gold); }
 .links details > summary { cursor: pointer; margin-top: 10px; }
 .link-row > button { appearance: none; background: transparent; border: 1px solid var(--border); border-radius: 6px; font: inherit; font-size: 12px; color: var(--cream); padding: 2px 10px; cursor: pointer; }
+.requirement { display: flex; gap: 8px; margin: 4px 0; }
+.requirement-mark { flex: none; width: 1em; text-align: center; color: var(--dim); }
+.requirement.met .requirement-mark { color: var(--green); }
+.requirement.unmet .requirement-mark { color: var(--red); }
+.requirement-stale { margin-left: 8px; color: var(--cream); }

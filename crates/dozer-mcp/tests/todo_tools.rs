@@ -883,7 +883,7 @@ async fn submit_requirement_review_records_current_commits() {
     let reviews = f.client.list_requirement_reviews(f.todo_id).await.unwrap();
     assert_eq!(reviews.len(), 1);
     // 只记说明里写了编号的提交,不含只是时间对得上的。
-    assert_eq!(reviews[0].commits, [f.tagged.clone()]);
+    assert_eq!(reviews[0].commits, std::slice::from_ref(&f.tagged));
     assert_eq!(reviews[0].task_text, "做点事");
     assert_eq!(reviews[0].items[1].requirement, "要点二");
 }
