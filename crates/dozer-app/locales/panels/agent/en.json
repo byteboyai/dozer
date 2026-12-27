@@ -22,5 +22,12 @@
   "trace.no_conversation": "No conversation",
   "trace.expand": "Expand",
   "trace.collapse": "Collapse",
-  "trace.load_more": "Load more…"
+  "trace.load_more": "Load more…",
+  "trace.linked_todos": "Related tasks",
+  "trace.todo_state_pending": "To do",
+  "trace.todo_state_suggested": "Suggested",
+  "trace.todo_state_in_progress": "In progress",
+  "trace.todo_state_blocked": "Blocked",
+  "trace.todo_state_review": "In review",
+  "trace.todo_state_done": "Done"
 }

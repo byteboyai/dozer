@@ -164,6 +164,18 @@ details.trace-toggle > summary .trace-stats { margin-left: 6px; opacity: .75; }
   color: var(--gold); font: inherit; font-size: 11px; cursor: pointer;
 }
 
+/* 关联任务:与总结同一套分隔线,一条一行。 */
+.linked-tasks { margin-bottom: 24px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.linked-title { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--dim); }
+.linked-row {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 3px 0;
+  appearance: none; background: none; border: none; font: inherit; font-size: 12px;
+  color: var(--cream); text-align: left; cursor: pointer;
+}
+.linked-row:hover .linked-name { text-decoration: underline; }
+.linked-id, .linked-state { flex: none; color: var(--dim); }
+.linked-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
 .load-more {
   display: block; margin: 16px auto 4px; padding: 4px 14px;
   appearance: none; background: none; font: inherit; font-size: 12px;

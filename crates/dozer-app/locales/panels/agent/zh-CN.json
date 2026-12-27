@@ -22,5 +22,12 @@
   "trace.no_conversation": "暂无对话",
   "trace.expand": "展开",
   "trace.collapse": "收起",
-  "trace.load_more": "加载更多…"
+  "trace.load_more": "加载更多…",
+  "trace.linked_todos": "关联任务",
+  "trace.todo_state_pending": "待办",
+  "trace.todo_state_suggested": "建议",
+  "trace.todo_state_in_progress": "进行中",
+  "trace.todo_state_blocked": "受阻",
+  "trace.todo_state_review": "待验收",
+  "trace.todo_state_done": "已完成"
 }

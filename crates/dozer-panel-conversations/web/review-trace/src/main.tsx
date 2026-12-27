@@ -4,6 +4,7 @@ import type { TraceData } from './types.ts';
 import { Entry } from './components/Entry.tsx';
 import { Summary } from './components/Summary.tsx';
 import { LoadMore } from './components/LoadMore.tsx';
+import { LinkedTasks } from './components/LinkedTasks.ts';
 import { setLocale, t } from './i18n.ts';
 import './styles.css';
 
@@ -81,6 +82,7 @@ function App() {
   return (
     <RenderErrorBoundary>
       <Summary data={data} />
+      <LinkedTasks todos={data.linked_todos} />
       {data.entries.length === 0 && (
         <p class="summary-empty">{t('trace.no_conversation', 'No conversation')}</p>
       )}

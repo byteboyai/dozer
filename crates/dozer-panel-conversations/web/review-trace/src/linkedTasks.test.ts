@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { h } from 'preact';
+import render from 'preact-render-to-string';
+import { LinkedTasks } from './components/LinkedTasks.ts';
+
+test('renders nothing without linked tasks', () => {
+  assert.equal(render(h(LinkedTasks, { todos: undefined })), '');
+  assert.equal(render(h(LinkedTasks, { todos: [] })), '');
+});
+
+test('lists number, title and state, escaping the title', () => {
+  const html = render(
+    h(LinkedTasks, { todos: [{ todo_id: 7, title: '<img src=x>', state: 'review' }] }),
+  );
+  assert.match(html, /Related tasks/);
+  assert.match(html, /#7/);
+  assert.match(html, /&lt;img src=x>/);
+  assert.match(html, /In review/);
+  assert.doesNotMatch(html, /<img/);
+});

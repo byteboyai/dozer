@@ -36,6 +36,12 @@ export type TraceEntry =
   | { AiTurn: AiTurnData }
   | { ToolResult: ToolResult };
 
+export interface LinkedTodo {
+  todo_id: number;
+  title: string;
+  state: 'pending' | 'suggested' | 'in_progress' | 'blocked' | 'review' | 'done';
+}
+
 export interface TraceData {
   agent_label?: AgentLabel;
   /** 宿主按当前主题解析后的 agent 颜色(如 #47DEF0)。 */
@@ -45,6 +51,8 @@ export interface TraceData {
   summary_error?: string | null;
   summaries_enabled?: boolean;
   entries: TraceEntry[];
+  /** 这次对话做过的任务;没有时缺省。 */
+  linked_todos?: LinkedTodo[];
   /** 还有后续回合可取。 */
   has_more?: boolean;
 }
