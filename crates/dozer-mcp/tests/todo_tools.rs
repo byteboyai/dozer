@@ -2,8 +2,9 @@ use dozer_client::{Client, NewSession};
 use dozer_core::protocol::AgentKind;
 use dozer_mcp::server::{
     AddTodoCategoryParams, AddTodoParams, CommitReviewInput, DozerMcpServer, EditTodoTextParams,
-    GetTodoCommitsParams, NoParams, SetTodoCategoryParams, SetTodoStatusParams,
-    SubmitTodoCommitReviewParams, ToggleTodoParams,
+    GetTodoCommitsParams, NoParams, RequirementItemInput, SetTodoCategoryParams,
+    SetTodoStatusParams, SubmitTodoCommitReviewParams, SubmitTodoRequirementReviewParams,
+    ToggleTodoParams, VerdictInput,
 };
 use dozer_panel_todo::capabilities::{AgentTodoStatus, ListTodosParams};
 use rmcp::handler::server::wrapper::Parameters;
@@ -850,4 +851,60 @@ async fn a_dispatched_review_does_not_borrow_a_sibling_agent() {
         Some(dispatched.as_str())
     );
     assert_eq!(reviews[0].agent, "unknown");
+}
+
+fn requirement(text: &str, verdict: VerdictInput) -> RequirementItemInput {
+    RequirementItemInput {
+        requirement: text.into(),
+        verdict,
+        reason: "依据".into(),
+    }
+}
+
+#[tokio::test]
+async fn submit_requirement_review_records_current_commits() {
+    let f = review_fixture().await;
+    let reply = f
+        .server
+        .submit_todo_requirement_review(Parameters(SubmitTodoRequirementReviewParams {
+            id: f.todo_id,
+            items: vec![
+                requirement("要点一", VerdictInput::Met),
+                requirement("要点二", VerdictInput::Unclear),
+            ],
+        }))
+        .await
+        .unwrap()
+        .structured_content
+        .expect("结构化内容");
+    assert_eq!(reply["saved"], 2);
+    // 复核用的就是做任务的会话。
+    assert_eq!(reply["self_review"], true);
+    let reviews = f.client.list_requirement_reviews(f.todo_id).await.unwrap();
+    assert_eq!(reviews.len(), 1);
+    // 只记说明里写了编号的提交,不含只是时间对得上的。
+    assert_eq!(reviews[0].commits, [f.tagged.clone()]);
+    assert_eq!(reviews[0].task_text, "做点事");
+    assert_eq!(reviews[0].items[1].requirement, "要点二");
+}
+
+#[tokio::test]
+async fn requirement_review_of_another_projects_task_is_rejected() {
+    let f = review_fixture().await;
+    let foreign = f.client.add_todo(999, "别的任务").await.unwrap();
+    let error = f
+        .server
+        .submit_todo_requirement_review(Parameters(SubmitTodoRequirementReviewParams {
+            id: foreign.id,
+            items: vec![requirement("要点", VerdictInput::Met)],
+        }))
+        .await;
+    assert!(error.is_err());
+    assert!(
+        f.client
+            .list_requirement_reviews(foreign.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }

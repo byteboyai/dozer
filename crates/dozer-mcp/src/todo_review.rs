@@ -51,9 +51,18 @@ pub(crate) struct TaskCommits {
     pub now_ms: u64,
 }
 
-pub(crate) fn read(dir: &Path, task: TaskCommits) -> Result<Value, String> {
-    let commits = candidates(dir, task.created_ms)?;
-    let repo = open(dir)?;
+/// 现在算作本任务的提交号:说明里写了编号的,和复核认为属于的。
+pub(crate) fn owned_commits(dir: &Path, task: TaskCommits) -> Result<Vec<String>, String> {
+    let grouped = group(&task, &candidates(dir, task.created_ms)?);
+    Ok(grouped
+        .confirmed
+        .into_iter()
+        .chain(grouped.reviewed)
+        .map(|entry| entry.commit.sha)
+        .collect())
+}
+
+fn group(task: &TaskCommits, commits: &[CommitFacts]) -> dozer_model::links::Reviewed {
     // 与任务详情一样按整秒比较。
     let intervals: Vec<WorkInterval> = task
         .intervals
@@ -68,9 +77,15 @@ pub(crate) fn read(dir: &Path, task: TaskCommits) -> Result<Value, String> {
         floor_to_second(task.created_ms),
         &intervals,
         task.now_ms,
-        commits.clone(),
+        commits.to_vec(),
     );
-    let grouped = apply_reviews(found, &commits, &task.reviews);
+    apply_reviews(found, commits, &task.reviews)
+}
+
+pub(crate) fn read(dir: &Path, task: TaskCommits) -> Result<Value, String> {
+    let commits = candidates(dir, task.created_ms)?;
+    let repo = open(dir)?;
+    let grouped = group(&task, &commits);
     let mut listed = Vec::new();
     for (group, entries) in [
         ("confirmed", grouped.confirmed),

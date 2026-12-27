@@ -2873,6 +2873,76 @@
     }
   },
   {
+    "name": "submit_todo_requirement_review",
+    "description": "写回你对“任务要求有没有做到”的判断:把任务正文拆成要点,每条给 met(做到)/ unmet(没做到)/ unclear(看不出来)和一句依据。只有看得到依据才给 met,要实机或人工确认的给 unclear。任一条不合格整批拒绝;同类(自评或他人)再次提交整份替换。只单独显示给用户,不改变任务状态,也不代表任务完成。",
+    "inputSchema": {
+      "$defs": {
+        "RequirementItemInput": {
+          "description": "任务的一条要点和判断。",
+          "properties": {
+            "reason": {
+              "description": "一句依据,最多 500 字。",
+              "type": "string"
+            },
+            "requirement": {
+              "description": "从任务正文拆出的一条要求,最多 200 字。",
+              "type": "string"
+            },
+            "verdict": {
+              "$ref": "#/$defs/VerdictInput"
+            }
+          },
+          "required": [
+            "requirement",
+            "verdict",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "VerdictInput": {
+          "description": "一条要求做到了没有。",
+          "oneOf": [
+            {
+              "const": "met",
+              "description": "做到了,看得到依据。",
+              "type": "string"
+            },
+            {
+              "const": "unmet",
+              "description": "没做到。",
+              "type": "string"
+            },
+            {
+              "const": "unclear",
+              "description": "看不出来(例如要实机或人工确认)。",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "description": "任务 id。",
+          "format": "int64",
+          "type": "integer"
+        },
+        "items": {
+          "description": "1 到 30 条要点。",
+          "items": {
+            "$ref": "#/$defs/RequirementItemInput"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "items"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "toggle_todo",
     "description": "勾选或取消勾选一条任务的完成状态。",
     "inputSchema": {

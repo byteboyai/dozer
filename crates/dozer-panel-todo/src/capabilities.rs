@@ -150,6 +150,37 @@ pub struct SubmitTodoCommitReviewParams {
     pub reviews: Vec<CommitReviewInput>,
 }
 
+/// 一条要求做到了没有。
+#[derive(Debug, Clone, Copy, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VerdictInput {
+    /// 做到了,看得到依据。
+    Met,
+    /// 没做到。
+    Unmet,
+    /// 看不出来(例如要实机或人工确认)。
+    Unclear,
+}
+
+/// 任务的一条要点和判断。
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct RequirementItemInput {
+    /// 从任务正文拆出的一条要求,最多 200 字。
+    pub requirement: String,
+    pub verdict: VerdictInput,
+    /// 一句依据,最多 500 字。
+    pub reason: String,
+}
+
+/// `submit_todo_requirement_review` 的参数。
+#[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+pub struct SubmitTodoRequirementReviewParams {
+    /// 任务 id。
+    pub id: i64,
+    /// 1 到 30 条要点。
+    pub items: Vec<RequirementItemInput>,
+}
+
 const fn decl(name: &'static str, policy: CapabilityPolicy) -> CapabilityDecl {
     CapabilityDecl {
         name,
@@ -271,6 +302,17 @@ pub const SUBMIT_TODO_COMMIT_REVIEW: CapabilityToolSpec = CapabilityToolSpec {
     params_schema: submit_review_schema,
 };
 
+fn requirement_review_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SubmitTodoRequirementReviewParams>()
+}
+
+/// 写回要求复核。
+pub const SUBMIT_TODO_REQUIREMENT_REVIEW: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("submit_todo_requirement_review", CapabilityPolicy::Write),
+    description: "写回你对“任务要求有没有做到”的判断:把任务正文拆成要点,每条给 met(做到)/ unmet(没做到)/ unclear(看不出来)和一句依据。只有看得到依据才给 met,要实机或人工确认的给 unclear。任一条不合格整批拒绝;同类(自评或他人)再次提交整份替换。只单独显示给用户,不改变任务状态,也不代表任务完成。",
+    params_schema: requirement_review_schema,
+};
+
 /// 本面板全部声明(顺序即 `McpFeatures::todos` 组的工具顺序)。
 pub const SPECS: &[&CapabilityToolSpec] = &[
     &LIST_TODOS,
@@ -283,6 +325,7 @@ pub const SPECS: &[&CapabilityToolSpec] = &[
     &SET_TODO_STATUS,
     &GET_TODO_COMMITS,
     &SUBMIT_TODO_COMMIT_REVIEW,
+    &SUBMIT_TODO_REQUIREMENT_REVIEW,
 ];
 
 #[cfg(test)]
@@ -305,6 +348,7 @@ mod tests {
                 "set_todo_status",
                 "get_todo_commits",
                 "submit_todo_commit_review",
+                "submit_todo_requirement_review",
             ]
         );
         for spec in SPECS {

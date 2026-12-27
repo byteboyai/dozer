@@ -50,8 +50,9 @@ pub use dozer_panel_files::capabilities::{
 pub use dozer_panel_project::capabilities::{GetMemoryParams, WriteMemoryParams};
 pub use dozer_panel_todo::capabilities::{
     AddTodoCategoryParams, AddTodoParams, AgentTodoStatus, CommitReviewInput, EditTodoTextParams,
-    GetTodoCommitsParams, SetTodoCategoryParams, SetTodoStatusParams, SubmitTodoCommitReviewParams,
-    ToggleTodoParams,
+    GetTodoCommitsParams, RequirementItemInput, SetTodoCategoryParams, SetTodoStatusParams,
+    SubmitTodoCommitReviewParams, SubmitTodoRequirementReviewParams, ToggleTodoParams,
+    VerdictInput,
 };
 
 const SUMMARY_TITLE_MAX_CHARS: usize = 200;
@@ -365,6 +366,11 @@ impl DozerMcpServer {
                 todo::SUBMIT_TODO_COMMIT_REVIEW,
                 submit_todo_commit_review,
                 todo::SubmitTodoCommitReviewParams
+            ));
+            router.add_route(route!(
+                todo::SUBMIT_TODO_REQUIREMENT_REVIEW,
+                submit_todo_requirement_review,
+                todo::SubmitTodoRequirementReviewParams
             ));
         }
         {
@@ -2831,15 +2837,14 @@ impl DozerMcpServer {
             .ok_or_else(|| McpError::internal_error("找不到任务所在的项目".to_string(), None))
     }
 
-    pub async fn get_todo_commits(
+    /// 认定一条任务相关提交所需的数据。
+    async fn task_commits(
         &self,
-        Parameters(dozer_panel_todo::capabilities::GetTodoCommitsParams { id }): Parameters<
-            dozer_panel_todo::capabilities::GetTodoCommitsParams,
-        >,
-    ) -> Result<CallToolResult, McpError> {
-        let (project_id, todo) = self.own_todo(id).await?;
-        let dir = self.project_dir(project_id).await?;
-        let task = crate::todo_review::TaskCommits {
+        project_id: i64,
+        todo: dozer_core::protocol::TodoInfo,
+    ) -> Result<crate::todo_review::TaskCommits, McpError> {
+        let id = todo.id;
+        Ok(crate::todo_review::TaskCommits {
             todo_id: id,
             created_ms: todo.created_ms,
             text: todo.text,
@@ -2856,7 +2861,18 @@ impl DozerMcpServer {
             now_ms: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64),
-        };
+        })
+    }
+
+    pub async fn get_todo_commits(
+        &self,
+        Parameters(dozer_panel_todo::capabilities::GetTodoCommitsParams { id }): Parameters<
+            dozer_panel_todo::capabilities::GetTodoCommitsParams,
+        >,
+    ) -> Result<CallToolResult, McpError> {
+        let (project_id, todo) = self.own_todo(id).await?;
+        let dir = self.project_dir(project_id).await?;
+        let task = self.task_commits(project_id, todo).await?;
         let value = tokio::task::spawn_blocking(move || crate::todo_review::read(&dir, task))
             .await
             .map_err(|e| McpError::internal_error(format!("{e}"), None))?
@@ -2911,6 +2927,53 @@ impl DozerMcpServer {
             .await
             .map_err(review_daemon_error)?;
         Ok(CallToolResult::structured(json!({ "saved": saved.len() })))
+    }
+
+    pub async fn submit_todo_requirement_review(
+        &self,
+        Parameters(dozer_panel_todo::capabilities::SubmitTodoRequirementReviewParams {
+            id,
+            items,
+        }): Parameters<dozer_panel_todo::capabilities::SubmitTodoRequirementReviewParams>,
+    ) -> Result<CallToolResult, McpError> {
+        use dozer_model::RequirementVerdict;
+        use dozer_panel_todo::capabilities::VerdictInput;
+        let (project_id, todo) = self.own_todo(id).await?;
+        let items: Vec<_> = items
+            .into_iter()
+            .map(|item| dozer_model::RequirementItem {
+                requirement: item.requirement,
+                verdict: match item.verdict {
+                    VerdictInput::Met => RequirementVerdict::Met,
+                    VerdictInput::Unmet => RequirementVerdict::Unmet,
+                    VerdictInput::Unclear => RequirementVerdict::Unclear,
+                },
+                reason: item.reason,
+            })
+            .collect();
+        let count = items.len();
+        let dir = self.project_dir(project_id).await?;
+        let task = self.task_commits(project_id, todo).await?;
+        // 不是仓库或还没有提交:复核照存,只是记不下提交号。
+        let commits =
+            tokio::task::spawn_blocking(move || crate::todo_review::owned_commits(&dir, task))
+                .await
+                .map_err(|e| McpError::internal_error(format!("{e}"), None))?
+                .unwrap_or_default();
+        let (_, actor) = self
+            .resolve_project_and_actor()
+            .await
+            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
+        let session_id = self.session_for_record().await;
+        let saved = self
+            .client
+            .save_requirement_review(id, items, commits, &actor, session_id.as_deref())
+            .await
+            .map_err(review_daemon_error)?;
+        let self_review = saved.first().is_some_and(|r| r.self_review);
+        Ok(CallToolResult::structured(
+            json!({ "saved": count, "self_review": self_review }),
+        ))
     }
 
     /// session_id → (project_id, agent) 的解析逻辑。`agent` 用于
