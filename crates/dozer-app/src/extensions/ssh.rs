@@ -736,6 +736,15 @@ impl russh::client::Handler for TestHandler {
     }
 }
 
+/// 面板连接的客户端配置。keepalive 让静默断线(休眠、换网络)在一分钟左右内
+/// 被发现,连接才不会一直显示"还连着"。
+fn panel_config() -> russh::client::Config {
+    russh::client::Config {
+        keepalive_interval: Some(std::time::Duration::from_secs(15)),
+        ..Default::default()
+    }
+}
+
 /// SSH 握手共享段。connect + host key 校验(`TestHandler::check_server_key`)加认证,返回 `Handle` 本身。
 ///
 /// 调用方若要继续开 channel(阶段 2 终端),`Handle` 必须留在作用域内全程存活到 channel 读写半都不再用为止(见设计文档"背景"末尾;不能在这个函数里把 `Handle` 提前丢弃只返回别的东西)。`test_connection` 只需要确认握手成功,用完直接让 `handle` 在函数结尾正常析构(不开 channel,没有"提前丢弃"的风险)。`pub(crate)` 是因为阶段 2 的 `Workspace::spawn_ssh_tab`(在 `workspace.rs`,另一个模块)要直接调它来建终端连接。
@@ -743,14 +752,12 @@ pub(crate) async fn handshake(
     host: &SshHost,
     password: Option<String>,
 ) -> Result<russh::client::Handle<TestHandler>, SshError> {
-    handshake_with(host, russh::client::Config::default(), || {
-        match &host.auth {
-            AuthMethod::Password => Ok(Credential::Password(password.unwrap_or_default())),
-            AuthMethod::PrivateKey { key_path } => {
-                russh::keys::load_secret_key(key_path, password.as_deref())
-                    .map(|key| Credential::Key(Box::new(key)))
-                    .map_err(|_| SshError::AuthFailed)
-            }
+    handshake_with(host, panel_config(), || match &host.auth {
+        AuthMethod::Password => Ok(Credential::Password(password.unwrap_or_default())),
+        AuthMethod::PrivateKey { key_path } => {
+            russh::keys::load_secret_key(key_path, password.as_deref())
+                .map(|key| Credential::Key(Box::new(key)))
+                .map_err(|_| SshError::AuthFailed)
         }
     })
     .await
@@ -2828,6 +2835,11 @@ mod tests {
     }
 
     // ---- 信任文件落在项目目录之内 ----
+
+    #[test]
+    fn panel_connections_send_keepalives() {
+        assert!(panel_config().keepalive_interval.is_some());
+    }
 
     #[test]
     fn the_unavailable_hint_does_not_claim_the_setting_is_outside_the_project() {

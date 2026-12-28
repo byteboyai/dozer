@@ -5,7 +5,9 @@ use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest};
 use super::action::{self, Action};
 use super::dispatch::{NO_COMMAND, NOT_CONNECTED};
 use super::local::LocalScope;
-use super::lookup::{bind_terminal, host_key, join_bound, split_terminal, target_host};
+use super::lookup::{
+    bind_prompt, bind_terminal, host_key, join_bound, split_terminal, target_host,
+};
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
 };
@@ -66,6 +68,8 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
         && let Some(line) = ws.ssh_prompt_line(&host.id)
     {
         add_prompt_field(&mut ask.summary.fields, &line, ctx.locale);
+        // 批准的是看到的这个提示符:执行时它变了(换了目录、身份)就不敲。
+        ask.bound = ask.bound.as_deref().map(|bound| bind_prompt(bound, &line));
     }
     decision
 }

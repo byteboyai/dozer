@@ -286,6 +286,8 @@ pub struct Workspace {
     pub(crate) ssh_live: ssh::live::LiveConns,
     /// 用户在某台主机的终端里是否有敲了还没提交的输入(按主机 id)。
     pub(crate) ssh_line_dirty: HashMap<String, bool>,
+    /// 回车(或 agent 的命令)发出后还没有输出回来的主机。
+    pub(crate) ssh_awaiting: std::collections::HashSet<String>,
     /// 每台主机最近一条 agent 敲进终端的命令。
     pub(crate) ssh_runs: HashMap<String, ssh::agent::ActiveRun>,
     /// SFTP tab 状态(阶段 3),按 host_id 去重——同一主机同时只有一个
@@ -625,6 +627,7 @@ impl Workspace {
             ssh_active: None,
             ssh_live: Default::default(),
             ssh_line_dirty: Default::default(),
+            ssh_awaiting: Default::default(),
             ssh_runs: Default::default(),
             sftp_tabs: HashMap::new(),
             ssh_tab_overflow_anchor: None,
@@ -753,8 +756,12 @@ impl Workspace {
     pub(crate) fn ssh_user_typed(&mut self, host_id: &str, bytes: &[u8]) {
         let dirty = self.ssh_line_dirty.entry(host_id.to_string()).or_default();
         *dirty = ssh::agent::line_dirty_after(*dirty, bytes);
+        if matches!(bytes.last(), Some(b'\r' | b'\n' | 0x03)) {
+            self.ssh_awaiting.insert(host_id.to_string());
+        }
         if let Some(run) = self.ssh_runs.get(host_id) {
-            run.events.send(ssh::agent::RunEvent::UserInput);
+            let submits = matches!(bytes.last(), Some(b'\r' | b'\n' | 0x03));
+            run.events.send(ssh::agent::RunEvent::UserInput { submits });
         }
     }
 
@@ -791,11 +798,21 @@ impl Workspace {
         &mut self,
         host_id: &str,
         instance: Option<u64>,
+        approved_prompt: Option<&str>,
         command: &str,
     ) -> Result<tokio::sync::OwnedMutexGuard<ssh::agent::TerminalRun>, String> {
         let not_connected = || ssh::agent::NOT_CONNECTED.to_string();
         let instance = instance.ok_or_else(not_connected)?;
         let tab = self.ssh_terminal_tab(host_id).ok_or_else(not_connected)?;
+        if approved_prompt
+            .is_some_and(|line| self.ssh_prompt_line(host_id).as_deref() != Some(line))
+        {
+            return Err(
+                "[terminal_busy] 终端的提示符在等待审批期间变了(可能换了目录或身份),请重新调用"
+                    .to_string(),
+            );
+        }
+        let tab_id = tab.tab_id;
         ssh::agent::may_type(&ssh::agent::TypeCheck {
             alive: tab.alive,
             alt: tab.model.alt_screen(),
@@ -805,6 +822,7 @@ impl Workspace {
                 .ssh_runs
                 .get(host_id)
                 .is_some_and(|active| active.run.try_lock().is_err()),
+            pending: self.ssh_awaiting.contains(host_id),
         })?;
         let (events, run) = ssh::agent::run_channel();
         let run = StdArc::new(tokio::sync::Mutex::new(run));
@@ -821,10 +839,12 @@ impl Workspace {
         };
         out.send(SshOut::Data(format!("{command}\r").into_bytes()))
             .map_err(|_| not_connected())?;
+        self.ssh_awaiting.insert(host_id.to_string());
         self.ssh_runs.insert(
             host_id.to_string(),
             ssh::agent::ActiveRun {
                 events,
+                tab_id,
                 run,
                 instance,
             },
@@ -852,15 +872,18 @@ impl Workspace {
     }
 
     /// 终端页签收到输出(已喂进终端模型之后)。
-    pub(crate) fn ssh_terminal_output(&self, tab_id: usize, bytes: &[u8]) {
+    pub(crate) fn ssh_terminal_output(&mut self, tab_id: usize, bytes: &[u8]) {
         let Some(tab) = self.ssh_tabs.iter().find(|t| t.tab_id == tab_id) else {
             return;
         };
-        let Some(active) = tab
-            .info
-            .id
-            .strip_prefix("ssh:")
-            .and_then(|host_id| self.ssh_runs.get(host_id))
+        let Some(host_id) = tab.info.id.strip_prefix("ssh:") else {
+            return;
+        };
+        self.ssh_awaiting.remove(host_id);
+        let Some(active) = self
+            .ssh_runs
+            .get(host_id)
+            .filter(|active| active.tab_id == tab_id)
         else {
             return;
         };
@@ -878,6 +901,7 @@ impl Workspace {
     /// 页签新开或关掉:之前的行状态与在途命令都作废。
     pub(crate) fn ssh_forget_terminal(&mut self, host_id: &str) {
         self.ssh_line_dirty.remove(host_id);
+        self.ssh_awaiting.remove(host_id);
         self.ssh_runs.remove(host_id);
     }
 
@@ -1204,6 +1228,10 @@ impl Workspace {
         let project_id = project.id;
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
+        // 同一主机只开一个终端页签:握手还没完成时的第二次点击不再开一个。
+        if self.ssh_live.opening(&host_id, ssh::SshTabKind::Terminal) {
+            return;
+        }
         self.ssh_forget_terminal(&host_id);
 
         let password = ssh::keyring_password(project_id, &host_id);
@@ -1455,43 +1483,57 @@ impl Workspace {
             // 终端连接的既有约束,理由一样(不能提前析构掉 SSH 连接本身)。
             let handle = StdArc::new(handle);
             live.connected(&handle);
-            while let Some(cmd) = cmd_rx.recv().await {
-                match cmd {
-                    ssh::sftp::SftpCmd::ReadDir(dir) => {
-                        let result = sftp
-                            .read_dir(dir.clone())
-                            .await
-                            .map(|read_dir| {
-                                read_dir
-                                    .map(|e| ssh::sftp::RemoteEntry {
-                                        path: e.path(),
-                                        name: e.file_name(),
-                                        is_dir: e.file_type().is_dir(),
-                                    })
-                                    .collect::<Vec<_>>()
-                            })
-                            .map_err(|e| e.to_string());
-                        let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
-                            ssh::sftp::Message::RemoteDirLoaded(
-                                host_id_for_task.clone(),
-                                dir,
-                                result,
-                            ),
-                        )));
-                    }
-                    ssh::sftp::SftpCmd::Upload { local, remote_dir } => {
-                        let result = ssh::sftp::upload(&sftp, &local, &remote_dir).await;
-                        let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
-                            ssh::sftp::Message::TransferResult(host_id_for_task.clone(), result),
-                        )));
-                    }
-                    ssh::sftp::SftpCmd::Download { remote, local_dir } => {
-                        let result = ssh::sftp::download(&sftp, &remote, &local_dir).await;
-                        let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
-                            ssh::sftp::Message::TransferResult(host_id_for_task.clone(), result),
-                        )));
+            // 这个循环平时不读连接,断了也不知道:另盯一眼,断开就撤掉登记,
+            // 叫停正在借用它的 agent 操作。
+            let serve = async {
+                while let Some(cmd) = cmd_rx.recv().await {
+                    match cmd {
+                        ssh::sftp::SftpCmd::ReadDir(dir) => {
+                            let result = sftp
+                                .read_dir(dir.clone())
+                                .await
+                                .map(|read_dir| {
+                                    read_dir
+                                        .map(|e| ssh::sftp::RemoteEntry {
+                                            path: e.path(),
+                                            name: e.file_name(),
+                                            is_dir: e.file_type().is_dir(),
+                                        })
+                                        .collect::<Vec<_>>()
+                                })
+                                .map_err(|e| e.to_string());
+                            let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
+                                ssh::sftp::Message::RemoteDirLoaded(
+                                    host_id_for_task.clone(),
+                                    dir,
+                                    result,
+                                ),
+                            )));
+                        }
+                        ssh::sftp::SftpCmd::Upload { local, remote_dir } => {
+                            let result = ssh::sftp::upload(&sftp, &local, &remote_dir).await;
+                            let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
+                                ssh::sftp::Message::TransferResult(
+                                    host_id_for_task.clone(),
+                                    result,
+                                ),
+                            )));
+                        }
+                        ssh::sftp::SftpCmd::Download { remote, local_dir } => {
+                            let result = ssh::sftp::download(&sftp, &remote, &local_dir).await;
+                            let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
+                                ssh::sftp::Message::TransferResult(
+                                    host_id_for_task.clone(),
+                                    result,
+                                ),
+                            )));
+                        }
                     }
                 }
+            };
+            tokio::select! {
+                _ = serve => {}
+                _ = ssh::live::release_when_closed(&*handle, live) => {}
             }
             // cmd_tx 全部 drop(tab 被关闭)→ 循环退出 → handle/sftp 析构 →
             // 连接关闭。

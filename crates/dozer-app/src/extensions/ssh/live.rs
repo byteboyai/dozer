@@ -44,6 +44,43 @@ impl<H> Default for LiveConns<H> {
     }
 }
 
+/// 能问出"会话是不是已经断了"的连接。
+pub(crate) trait Closable {
+    fn is_closed(&self) -> bool;
+}
+
+impl Closable for PanelHandle {
+    fn is_closed(&self) -> bool {
+        russh::client::Handle::is_closed(self)
+    }
+}
+
+/// 测试里顶替连接用。
+#[cfg(test)]
+impl Closable for () {
+    fn is_closed(&self) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+impl Closable for u8 {
+    fn is_closed(&self) -> bool {
+        false
+    }
+}
+
+const CLOSED_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// 会话断开时丢掉登记,叫停正在借用它的操作。永不返回,和页签自己的循环一起 `select!`。
+pub(crate) async fn release_when_closed<H: Closable>(handle: &H, writer: LiveWriter<H>) {
+    while !handle.is_closed() {
+        tokio::time::sleep(CLOSED_POLL).await;
+    }
+    drop(writer);
+    std::future::pending::<()>().await;
+}
+
 /// 由页签任务持有;丢弃即表示这条连接不能再用。
 pub(crate) struct LiveWriter<H = PanelHandle> {
     link: Slot<H>,
@@ -102,6 +139,18 @@ impl<H> LiveConns<H> {
             close(&entry.link);
         }
     }
+}
+
+impl<H: Closable> LiveConns<H> {
+    /// 这台主机的页签正在握手:任务还在,还没登记连接。
+    pub(crate) fn opening(&self, host_id: &str, kind: SshTabKind) -> bool {
+        self.entries
+            .get(&(host_id.to_owned(), kind))
+            .is_some_and(|entry| {
+                entry.closed.has_changed().is_ok()
+                    && entry.link.lock_recover("ssh.live").handle.is_none()
+            })
+    }
 
     /// 主机配置与建连时不一致(指纹不同)的连接不算。
     fn live(&self, host_id: &str, kind: SshTabKind, fingerprint: &str) -> Option<(u64, Conn<H>)> {
@@ -115,6 +164,9 @@ impl<H> LiveConns<H> {
             .handle
             .as_ref()?
             .upgrade()?;
+        if handle.is_closed() {
+            return None;
+        }
         let closed = entry.closed.clone();
         Some((entry.instance, Conn { handle, closed }))
     }
@@ -208,5 +260,54 @@ mod tests {
         let mut closed = live.connection("h", "fp").unwrap().closed;
         drop(writer);
         assert!(closed.changed().await.is_err());
+    }
+
+    #[derive(Default)]
+    struct Flag(std::sync::atomic::AtomicBool);
+
+    impl Closable for Flag {
+        fn is_closed(&self) -> bool {
+            self.0.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    #[test]
+    fn a_closed_session_is_not_a_connection() {
+        let mut live = LiveConns::<Flag>::default();
+        let writer = live.open("h", Sftp, "fp".into());
+        let handle = Arc::new(Flag::default());
+        writer.connected(&handle);
+        assert!(live.connection("h", "fp").is_some());
+        handle.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(live.connection("h", "fp").is_none());
+    }
+
+    /// 没有别的读写盯着连接的页签(SFTP):会话一断就叫停正在用它的操作。
+    #[tokio::test(start_paused = true)]
+    async fn a_closed_session_releases_the_writer() {
+        let mut live = LiveConns::<Flag>::default();
+        let writer = live.open("h", Sftp, "fp".into());
+        let handle = Arc::new(Flag::default());
+        writer.connected(&handle);
+        let mut closed = live.connection("h", "fp").unwrap().closed;
+        let session = handle.clone();
+        tokio::spawn(async move { release_when_closed(&*session, writer).await });
+        handle.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        let woke = tokio::time::timeout(std::time::Duration::from_secs(10), closed.changed());
+        assert!(woke.await.expect("released").is_err());
+    }
+
+    #[test]
+    fn a_tab_still_connecting_counts_as_opening() {
+        let mut live = LiveConns::<Flag>::default();
+        assert!(!live.opening("h", Terminal));
+        let writer = live.open("h", Terminal, "fp".into());
+        assert!(live.opening("h", Terminal));
+        let handle = Arc::new(Flag::default());
+        writer.connected(&handle);
+        assert!(!live.opening("h", Terminal));
+        let failed = live.open("h", Terminal, "fp".into());
+        drop(failed);
+        assert!(!live.opening("h", Terminal));
     }
 }

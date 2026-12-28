@@ -93,8 +93,24 @@ pub(super) fn bind_terminal(bound: &str, instance: u64) -> String {
     format!("{bound}{TERMINAL_MARK}{instance}")
 }
 
-/// [`bind_terminal`] 的逆:其余部分与实例号。
+/// 排在最后:确认框里给用户看过的提示符行。
+const PROMPT_MARK: &str = "\u{1f}prompt=";
+
+pub(super) fn bind_prompt(bound: &str, line: &str) -> String {
+    format!("{bound}{PROMPT_MARK}{line}")
+}
+
+/// [`bind_prompt`] 的逆。
+pub(super) fn split_prompt(bound: &str) -> (&str, Option<&str>) {
+    match bound.split_once(PROMPT_MARK) {
+        Some((rest, line)) => (rest, Some(line)),
+        None => (bound, None),
+    }
+}
+
+/// [`bind_terminal`] 的逆:其余部分与实例号(提示符部分一并去掉)。
 pub(super) fn split_terminal(bound: &str) -> (&str, Option<u64>) {
+    let (bound, _) = split_prompt(bound);
     match bound.split_once(TERMINAL_MARK) {
         Some((rest, instance)) => (rest, instance.parse().ok()),
         None => (bound, None),

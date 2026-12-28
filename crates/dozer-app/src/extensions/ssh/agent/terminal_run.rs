@@ -22,8 +22,14 @@ pub(crate) struct Screen {
 }
 
 pub(crate) enum RunEvent {
-    Output { bytes: Vec<u8>, screen: Screen },
-    UserInput,
+    Output {
+        bytes: Vec<u8>,
+        screen: Screen,
+    },
+    /// `submits`:这串字节以回车或 Ctrl-C 结尾。
+    UserInput {
+        submits: bool,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -47,8 +53,10 @@ struct Shared {
     saw_newline: bool,
     interfered: bool,
     closed: bool,
-    /// 命令结束后用户又敲了键:之后的输出不属于这条命令。
+    /// 用户接手了终端:之后的输出不属于这条命令,不再收。
     sealed: bool,
+    /// 命令在提问时用户开始回答,到回车为止。
+    answering: bool,
     last_event: Option<Instant>,
 }
 
@@ -72,9 +80,14 @@ impl RunSink {
     pub(crate) fn send(&self, event: RunEvent) {
         self.0.update(|shared| {
             match event {
-                RunEvent::UserInput => {
+                // 只有回答命令的提问不算接手。认不出的提示符、全屏程序、抢在提示符
+                // 之前敲的字都按接手处理:宁可少收,不能读到用户自己的操作。
+                RunEvent::UserInput { submits } => {
                     shared.interfered = true;
-                    shared.sealed |= matches!(quiet_state(shared), State::Completed);
+                    shared.answering |=
+                        matches!(quiet_state(shared), State::WaitingForInput) && !shared.sealed;
+                    shared.sealed |= !shared.answering;
+                    shared.answering &= !submits;
                 }
                 RunEvent::Output { .. } if shared.sealed => {}
                 RunEvent::Output { bytes, screen } => {
@@ -147,6 +160,9 @@ impl TerminalRun {
                 if shared.closed {
                     return Err(RunClosed);
                 }
+                if shared.sealed {
+                    break quiet_state(&shared);
+                }
                 let quiet_at = shared.last_event.map(|at| at + QUIET);
                 match quiet_at {
                     Some(at) if at <= Instant::now() => match quiet_state(&shared) {
@@ -165,7 +181,7 @@ impl TerminalRun {
         let mut shared = self.channel.shared.lock_recover("ssh.terminal_run");
         let capped = std::mem::take(&mut shared.buffer).finish();
         let completed = matches!(state, State::Completed);
-        self.finished |= completed;
+        self.finished |= completed || shared.sealed;
         Ok(RunReport {
             completed,
             waiting_for_input: matches!(state, State::WaitingForInput),
@@ -309,7 +325,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn user_input_sets_interfered() {
         let (sink, mut run) = run_channel();
-        sink.send(RunEvent::UserInput);
+        sink.send(RunEvent::UserInput { submits: true });
         sink.send(out("x\r\nh$ ", "h$ "));
         assert!(run.collect(LONG).await.unwrap().user_interfered);
     }
@@ -330,7 +346,7 @@ mod tests {
     async fn user_typing_after_the_prompt_seals_the_run() {
         let (sink, mut run) = run_channel();
         sink.send(out("ls\r\na\r\nh$ ", "h$ "));
-        sink.send(RunEvent::UserInput);
+        sink.send(RunEvent::UserInput { submits: true });
         sink.send(out("cat secret\r\nTOKEN\r\nh$ ", "h$ "));
         let report = run.collect(LONG).await.unwrap();
         assert!(report.completed);
@@ -342,10 +358,50 @@ mod tests {
     async fn user_answering_a_running_command_keeps_collecting() {
         let (sink, mut run) = run_channel();
         sink.send(out("sudo x\r\nPassword: ", "Password: "));
-        sink.send(RunEvent::UserInput);
+        sink.send(RunEvent::UserInput { submits: true });
         sink.send(out("\r\ndone\r\nh$ ", "h$ "));
         let report = run.collect(LONG).await.unwrap();
         assert!(report.completed && report.user_interfered);
+        assert!(report.output.contains("done"));
+    }
+
+    /// 命令把提示符换成认不出的样子(或进了全屏程序)后,用户的操作不能被读走。
+    #[tokio::test(start_paused = true)]
+    async fn any_user_input_off_a_question_ends_collection() {
+        for (command, screen, alt) in [
+            ("exec fish\r\n❯ ", "❯ ", false),
+            ("vim f\r\n~", "~", true),
+            ("sleep 9\r\n", "", false),
+        ] {
+            let (sink, mut run) = run_channel();
+            sink.send(RunEvent::Output {
+                bytes: command.as_bytes().to_vec(),
+                screen: Screen {
+                    before: screen.into(),
+                    after: String::new(),
+                    alt,
+                },
+            });
+            sink.send(RunEvent::UserInput { submits: false });
+            sink.send(out("cat .env\r\nTOKEN\r\nh$ ", "h$ "));
+            let report = run.collect(LONG).await.unwrap();
+            assert!(!report.output.contains("TOKEN"), "{command}: {report:?}");
+            assert!(!report.completed && report.user_interfered);
+            assert!(run.finished(), "{command}");
+        }
+    }
+
+    /// 回答 `[y/N]`:逐键输入到回车为止都算回答,之后的输出照常收。
+    #[tokio::test(start_paused = true)]
+    async fn answering_a_question_key_by_key_keeps_collecting() {
+        let (sink, mut run) = run_channel();
+        sink.send(out("rm x\r\nsure? [y/N] ", "sure? [y/N] "));
+        sink.send(RunEvent::UserInput { submits: false });
+        sink.send(out("y", "sure? [y/N] y"));
+        sink.send(RunEvent::UserInput { submits: true });
+        sink.send(out("\r\ndone\r\nh$ ", "h$ "));
+        let report = run.collect(LONG).await.unwrap();
+        assert!(report.completed, "{report:?}");
         assert!(report.output.contains("done"));
     }
 

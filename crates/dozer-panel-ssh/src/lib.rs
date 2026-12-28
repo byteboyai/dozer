@@ -170,7 +170,7 @@ pub const LIST_HOSTS: CapabilityToolSpec = CapabilityToolSpec {
 /// `ssh_exec`:把一条命令敲进用户的终端。
 pub const EXEC: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_exec", CapabilityPolicy::NeedsApproval, true),
-    description: "把一条单行命令敲进用户的终端(Dozer SSH 面板里这台主机的终端页签)并返回之后的输出,用户全程看得到;沿用终端当前的身份、目录与环境。要求用户已经连着这台主机,agent 不能自己连接。host 是主机的 id 或精确 name(见 ssh_list_hosts)。必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。终端在全屏程序里、用户当前行有没提交的输入、光标不在 shell 提示符上、或还有一条 agent 命令在进行时直接拒绝([terminal_busy])。没有退出码(exit_code 固定为 null),输出里 stdout 与错误输出合在一起;需要退出码时在命令后接 `; echo $?`。completed 为 true 表示输出静默后回到了提示符(这是推断);为 false 时命令可能仍在运行,用 ssh_terminal_wait 继续等,timeout_secs 默认 60、上限 600。waiting_for_input 表示终端在要口令或确认,只能由用户在终端里处理。user_interfered 表示期间用户敲过键。输出超过 65536 字节时保留开头与结尾,截断中间。",
+    description: "把一条单行命令敲进用户的终端(Dozer SSH 面板里这台主机的终端页签)并返回之后的输出,用户全程看得到;沿用终端当前的身份、目录与环境。要求用户已经连着这台主机,agent 不能自己连接。host 是主机的 id 或精确 name(见 ssh_list_hosts)。必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。终端在全屏程序里、用户当前行有没提交的输入、光标不在 shell 提示符上、或还有一条 agent 命令在进行时直接拒绝([terminal_busy])。没有退出码(exit_code 固定为 null),输出里 stdout 与错误输出合在一起;需要退出码时在命令后接 `; echo $?`。completed 为 true 表示输出静默后回到了提示符(这是推断);为 false 时命令可能仍在运行,用 ssh_terminal_wait 继续等,timeout_secs 默认 60、上限 600。waiting_for_input 表示终端在要口令或确认,只能由用户在终端里处理。user_interfered 表示期间用户敲过键;除了回答命令的提问以外,用户一敲键就不再收集之后的输出。终端提示符在等待审批期间变了也会拒绝。输出超过 65536 字节时保留开头与结尾,截断中间。",
     params_schema: exec_schema,
 };
 

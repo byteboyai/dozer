@@ -232,6 +232,8 @@ NON_UI_STRINGS = {
     ("crates/dozer-app/src/extensions/ssh/agent/typing.rs", "这个终端还有一条 agent 命令在进行,用 ssh_terminal_wait 等它结束"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/typing.rs", "终端正在运行全屏程序(如 vim、top、less),请让用户退出后再试"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/extensions/ssh/agent/typing.rs", "用户的当前行有还没提交的输入,请让用户回车或按 Ctrl-U 清掉后再试"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/extensions/ssh/agent/typing.rs", "终端还没有对上一次回车作出回应,稍后再试"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
+    ("crates/dozer-app/src/workspace/state.rs", "[terminal_busy] 终端的提示符在等待审批期间变了(可能换了目录或身份),请重新调用"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/workspace/state.rs", "[no_command] 这台主机上没有在进行的 agent 命令,先用 ssh_exec"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/workspace/state.rs", "[terminal_busy] 已经有一个调用在等这条命令"): "给外部 agent 的 MCP 结果文案(经 CapabilityResult 回给 agent),不是界面文案",
     ("crates/dozer-app/src/approval.rs", "用户拒绝了这次操作"): "给 agent 的固定结果文案(spec §5.3 钉死的措辞),经 CapabilityResult 回给 agent,不是界面文案",

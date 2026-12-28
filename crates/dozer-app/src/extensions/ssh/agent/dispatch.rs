@@ -19,10 +19,10 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use super::action::{self, Action};
 use super::local::LocalScope;
-use super::lookup::{split_terminal, target_host};
+use super::lookup::{split_prompt, split_terminal, target_host};
 use super::terminal_run::TerminalRun;
 use crate::extensions::ssh::SshHost;
-use crate::extensions::ssh::live::{Conn, LiveConns, PanelHandle};
+use crate::extensions::ssh::live::{Closable, Conn, LiveConns, PanelHandle};
 use crate::extensions::ssh::trust::host_fingerprint;
 use tokio::sync::watch;
 
@@ -108,6 +108,8 @@ pub(crate) const CONFIG_CHANGED_WHILE_QUEUED: &str =
 
 /// 一次已放行、主机已确定的调用。含命令全文或文件内容,故不实现 `Debug`。
 pub(crate) struct Job<H = PanelHandle> {
+    /// 确认框里给用户看过的提示符行;没有问过用户时为 `None`。
+    approved_prompt: Option<String>,
     /// 借用的连接:页签任务结束时 `closed` 会报错,执行随之中止。
     conn: Conn<H>,
     request_id: String,
@@ -135,7 +137,7 @@ impl<H> Job<H> {
 
 /// 确定在哪台主机上做什么;`bound` 见 [`target_host`]。`Err` 是给 agent 的说明
 /// (参数类错误)。
-pub(crate) fn prepare_job<H>(
+pub(crate) fn prepare_job<H: Closable>(
     request: &CapabilityRequest,
     hosts: &[SshHost],
     scope: &LocalScope,
@@ -143,6 +145,7 @@ pub(crate) fn prepare_job<H>(
     config_epoch: u64,
     live: &LiveConns<H>,
 ) -> Result<Job<H>, String> {
+    let approved_prompt = bound.and_then(|b| split_prompt(b).1).map(str::to_string);
     let (bound, approved_terminal) = match bound.map(split_terminal) {
         Some((rest, terminal)) => (Some(rest), terminal),
         None => (None, None),
@@ -165,6 +168,7 @@ pub(crate) fn prepare_job<H>(
         .connection(&host.id, &fingerprint)
         .ok_or(NOT_CONNECTED)?;
     Ok(Job {
+        approved_prompt,
         conn,
         request_id: request.request_id.clone(),
         capability: request.capability.clone(),
@@ -178,6 +182,7 @@ pub(crate) fn prepare_job<H>(
 pub(crate) struct TerminalJob {
     pub request_id: String,
     pub host_id: String,
+    pub approved_prompt: Option<String>,
     /// `None` 表示只是继续等上一条命令。
     pub command: Option<String>,
     pub timeout: Duration,
@@ -198,6 +203,7 @@ impl<H> Job<H> {
         Ok(TerminalJob {
             request_id: self.request_id,
             host_id: self.host.id,
+            approved_prompt: self.approved_prompt,
             command,
             timeout: Duration::from_secs(timeout_secs.into()),
             closed: self.conn.closed,

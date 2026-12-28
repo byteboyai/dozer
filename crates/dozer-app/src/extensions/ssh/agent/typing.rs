@@ -8,6 +8,8 @@ use super::terminal_run::{RunSink, TerminalRun};
 /// 一台主机上最近一条 agent 命令。丢弃即让等待中的调用收到"已关闭"。
 pub(crate) struct ActiveRun {
     pub events: RunSink,
+    /// 只收这个页签的输出。
+    pub tab_id: usize,
     /// 同一时刻只有一个调用在收集;锁被拿着就是"还在等"。
     pub run: Arc<tokio::sync::Mutex<TerminalRun>>,
     /// 敲进的是哪一个终端页签实例。
@@ -22,6 +24,8 @@ pub(crate) struct TypeCheck {
     /// 光标行:(光标前, 光标起)。
     pub screen: (String, String),
     pub awaited: bool,
+    /// 回车或命令发出去了,终端还没有任何反应。
+    pub pending: bool,
 }
 
 /// 任一条件不满足就拒绝,不排队重试。
@@ -30,6 +34,8 @@ pub(crate) fn may_type(check: &TypeCheck) -> Result<(), String> {
         "终端已断开"
     } else if check.awaited {
         "这个终端还有一条 agent 命令在进行,用 ssh_terminal_wait 等它结束"
+    } else if check.pending {
+        "终端还没有对上一次回车作出回应,稍后再试"
     } else if check.alt {
         "终端正在运行全屏程序(如 vim、top、less),请让用户退出后再试"
     } else if check.dirty {
@@ -53,6 +59,7 @@ mod tests {
             dirty: false,
             screen: ("h$ ".into(), String::new()),
             awaited: false,
+            pending: false,
         }
     }
 
@@ -61,12 +68,13 @@ mod tests {
     #[test]
     fn may_type_refuses_each_condition() {
         assert_eq!(may_type(&ready()), Ok(()));
-        let cases: [Case; 5] = [
+        let cases: [Case; 6] = [
             (|c| c.alive = false, "断开"),
             (|c| c.alt = true, "全屏"),
             (|c| c.dirty = true, "Ctrl-U"),
             (|c| c.screen.0 = "Password: ".into(), "提示符"),
             (|c| c.awaited = true, "ssh_terminal_wait"),
+            (|c| c.pending = true, "回车"),
         ];
         for (break_it, says) in cases {
             let mut check = ready();

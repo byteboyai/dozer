@@ -218,7 +218,7 @@ pub(crate) fn browser_result_report(
 /// The `ssh_list_hosts` result: what an agent may know about the configured
 /// hosts. Deliberately a whitelist of fields — never the key path, a password
 /// or anything from the keychain.
-pub(crate) fn list_hosts_value<H>(
+pub(crate) fn list_hosts_value<H: ssh::live::Closable>(
     hosts: &[SshHost],
     live: &ssh::live::LiveConns<H>,
 ) -> serde_json::Value {
@@ -690,9 +690,12 @@ impl App {
                             // 检查与写入都在这一次调用里,不让出 GUI 线程。
                             let instance = ws.ssh_terminal_instance(&call.host_id);
                             let run = match &call.command {
-                                Some(command) => {
-                                    ws.ssh_agent_type(&call.host_id, instance, command)
-                                }
+                                Some(command) => ws.ssh_agent_type(
+                                    &call.host_id,
+                                    instance,
+                                    call.approved_prompt.as_deref(),
+                                    command,
+                                ),
                                 None => ws.ssh_agent_wait(&call.host_id, instance),
                             };
                             match run {
