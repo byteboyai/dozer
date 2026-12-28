@@ -144,6 +144,8 @@ memchr = "2"
 dozer-panel-preview = { path = "../dozer-panel-preview", features = ["tabular-loader"] }
 
 [dev-dependencies]
+# `start_paused` 虚拟时间(共享终端的静默判定测试)。
+tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
 tempfile = "3"
 # SSH 测试服务端生成一次性主机密钥;版本须与 russh 的 `rand_core` 0.10 一致。

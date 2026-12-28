@@ -77,13 +77,13 @@ const STREAM_BUFFER_MAX_BYTES: usize = 4 * 1024 * 1024;
 /// 收集一路输出,内存有界。超过上限时丢弃中间部分而不是停止收集——日志类输出的结尾
 /// 往往更重要,所以头尾都必须是真实的头尾,省略字节数也保持精确。
 #[derive(Default)]
-struct StreamBuffer {
+pub(super) struct StreamBuffer {
     bytes: Vec<u8>,
     dropped: usize,
 }
 
 impl StreamBuffer {
-    fn push(&mut self, data: &[u8]) {
+    pub(super) fn push(&mut self, data: &[u8]) {
         self.bytes.extend_from_slice(data);
         if self.bytes.len() > STREAM_BUFFER_MAX_BYTES {
             // 头尾各留 `OUTPUT_CAP_BYTES`,都比 `cap_output` 最终要的多,因此它的
@@ -94,7 +94,7 @@ impl StreamBuffer {
         }
     }
 
-    fn finish(&self) -> CappedOutput {
+    pub(super) fn finish(&self) -> CappedOutput {
         cap_output_with_dropped(&self.bytes, self.dropped)
     }
 }
