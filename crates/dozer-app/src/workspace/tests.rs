@@ -1597,3 +1597,25 @@ fn adopting_another_project_drops_the_previous_projects_ssh_hosts() {
     ws.reset_disk_backed_panels(b.path(), 2, no_ssh_trust());
     assert!(ws.ssh.hosts().is_empty(), "A 的主机不能带到 B");
 }
+
+#[test]
+fn a_dead_ssh_terminal_is_discarded_so_it_can_reconnect() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let mut ws = Workspace::empty_for_project_placeholder();
+    assert!(!ws.reuse_ssh_terminal("h1"));
+    ws.ssh_tabs
+        .push(make_test_tab(&rt, "ssh:h1", AgentKind::Unknown));
+    assert!(ws.reuse_ssh_terminal("h1"));
+    assert_eq!(ws.ssh_tabs.len(), 1);
+    assert_eq!(
+        ws.ssh_active,
+        Some((
+            "h1".to_string(),
+            crate::extensions::ssh::SshTabKind::Terminal
+        ))
+    );
+    ws.ssh_tabs[0].alive = false;
+    assert!(!ws.reuse_ssh_terminal("h1"));
+    assert!(ws.ssh_tabs.is_empty());
+    assert_eq!(ws.ssh_active, None);
+}

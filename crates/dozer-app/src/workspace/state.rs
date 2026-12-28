@@ -1107,6 +1107,30 @@ impl Workspace {
         }
     }
 
+    /// 这台主机有活着的终端页签就切过去并返回 `true`;断掉的页签丢弃,
+    /// 返回 `false` 让调用方重新建连。
+    pub(crate) fn reuse_ssh_terminal(&mut self, host_id: &str) -> bool {
+        let is_host = |t: &SessionTab| t.info.id.strip_prefix("ssh:") == Some(host_id);
+        let Some(idx) = self.ssh_tabs.iter().position(is_host) else {
+            return false;
+        };
+        if self.ssh_tabs[idx].alive {
+            self.select_ssh_tab(host_id.to_string(), ssh::SshTabKind::Terminal);
+            return true;
+        }
+        self.ssh_tabs.remove(idx).forwarder.abort();
+        self.ssh_live.remove(host_id, ssh::SshTabKind::Terminal);
+        self.ssh_forget_terminal(host_id);
+        if self
+            .ssh_active
+            .as_ref()
+            .is_some_and(|(h, k)| h == host_id && *k == ssh::SshTabKind::Terminal)
+        {
+            self.ssh_active = None;
+        }
+        false
+    }
+
     /// 切换 SSH 面板当前显示哪个 tab。目标 tab 不存在时 no-op(保持
     /// 原有 `ssh_active` 不变,不是清空——镜像其它"目标已消失"场景的
     /// 既有容错口径)。
@@ -1367,24 +1391,27 @@ key: key_bytes,
 
             // 主机已登录:在同一个连接上开一个临时 session channel 采集
             // 操作系统信息(`cat /etc/os-release`),结果经 `FetchOsResult`
-            // 落到主机卡片名字后面。与 shell 泵循环并行不冲突(SSH 连接
-            // 支持多 channel),5 秒超时罩住慢命令,采集失败只是"卡片不
-            // 展示 OS 段",不影响终端本身。
-            let os_host_id = host_id.clone();
-            let os_task = tokio::time::timeout(
-                std::time::Duration::from_secs(5),
-                ssh::fetch_os_info(&handle),
-            )
-            .await
-            .unwrap_or_else(|_| Err(ssh::os_probe_timeout()));
-            let _ = proxy.send_event(Message::Ssh(ssh::Message::FetchOsResult(
-                project_id,
-                os_host_id,
-                os_task,
-            )));
+            // 落到主机卡片名字后面。和下面的泵循环一起跑,慢命令不耽误终端
+            // 收发;5 秒超时,采集失败只是"卡片不展示 OS 段"。
+            let os_probe = async {
+                let os = tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    ssh::fetch_os_info(&handle),
+                )
+                .await
+                .unwrap_or_else(|_| Err(ssh::os_probe_timeout()));
+                let _ = proxy.send_event(Message::Ssh(ssh::Message::FetchOsResult(
+                    project_id,
+                    host_id.clone(),
+                    os,
+                )));
+            };
+            let mut os_probe = std::pin::pin!(os_probe);
+            let mut probed = false;
 
             loop {
                 tokio::select! {
+                    () = &mut os_probe, if !probed => probed = true,
                     msg = read_half.wait() => match msg {
                         Some(russh::ChannelMsg::Data { data }) | Some(russh::ChannelMsg::ExtendedData { data, .. }) => {
                             if proxy

@@ -94,17 +94,9 @@ impl App {
                 let ssh_cols = self.ssh_cols;
                 let ssh_rows = self.ssh_rows;
                 self.with_focused_project(|ws, io| {
-                    // 已经开着这台主机的终端 tab 就直接切过去,不重新握手
-                    // 连一遍(阶段 3 SFTP 决定"每个 tab 独立新建连接",但
-                    // 终端 tab 本来就是"一台主机一条常驻连接",重复点
-                    // "终端"图标应该是切换焦点而不是叠加新连接)。
-                    let already_open = ws
-                        .ssh_tabs
-                        .iter()
-                        .any(|t| t.info.id.strip_prefix("ssh:") == Some(host_id.as_str()));
-                    if already_open {
-                        ws.select_ssh_tab(host_id, ssh::SshTabKind::Terminal);
-                    } else {
+                    // 终端 tab 是"一台主机一条常驻连接":还活着就切过去,
+                    // 不叠加新连接;断掉的丢弃后重新握手。
+                    if !ws.reuse_ssh_terminal(&host_id) {
                         ws.ssh
                             .record_reopen_after_trust(host_id.clone(), ssh::SshTabKind::Terminal);
                         ws.spawn_ssh_tab(io, host_id, ssh_cols, ssh_rows);
