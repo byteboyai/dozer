@@ -198,6 +198,9 @@ impl Runner {
                 );
 
                 *widget_redraw_at = None;
+                // 绘制帧里控件发出的消息一律不处理,只有尺寸实测例外(传感器
+                // 只在这一帧上报,丢了就不会再发)。
+                let mut frame_messages = Vec::new();
                 let (state, _) = interface.update(
                     &[Event::Window(
                         window::Event::RedrawRequested(Instant::now()),
@@ -205,7 +208,7 @@ impl Runner {
                     *cursor,
                     renderer,
                     clipboard,
-                    &mut Vec::new(),
+                    &mut frame_messages,
                 );
                 if let user_interface::State::Updated { redraw_request, .. } = &state
                     && crate::platform::redraw_schedule::apply(widget_redraw_at, *redraw_request)
@@ -711,6 +714,13 @@ impl Runner {
                 }
 
                 *cache = interface.into_cache();
+
+                for message in frame_messages {
+                    if matches!(message, Message::SshTerminalMeasured(..)) {
+                        app.update(message);
+                        window.request_redraw();
+                    }
+                }
 
                 // `interface` 已被消费,对 `app` 的不可变借用
                 // 随之释放——之前算好的 Files 搜索框真实焦点

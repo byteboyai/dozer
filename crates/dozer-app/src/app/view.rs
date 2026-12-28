@@ -2153,12 +2153,16 @@ pub(crate) fn ssh_terminal_pane<'a>(
                         let focused =
                             terminal::keyboard_term_target(app.left_view, app.active_zone)
                                 == terminal::TermTarget::SshPanel;
-                        term_view::view(
+                        let term = term_view::view(
                             &tab.model,
                             focused,
                             terminal::TermTarget::SshPanel,
                             focused.then(|| app.term_ime_preedit()).flatten(),
-                        )
+                        );
+                        // 行列数按实际画出来的大小定,见 `ssh_pane_px`。
+                        iced_widget::sensor(term)
+                            .on_resize(|size| Message::SshTerminalMeasured(size.width, size.height))
+                            .into()
                     }
                     None => ssh_empty_state(app.locale.active_locale()),
                 }

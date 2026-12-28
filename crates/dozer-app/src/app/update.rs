@@ -385,6 +385,10 @@ impl App {
                     })
                 });
             }
+            Message::SshTerminalMeasured(width, height) => {
+                self.ssh_measured = Some((width, height));
+                self.sync_terminal_grid();
+            }
             Message::PaneResized {
                 cols,
                 rows,

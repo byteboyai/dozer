@@ -103,6 +103,9 @@ pub enum Message {
     /// （包括当前不可见的），保证切换 tab 时尺寸已经是最新的。
     /// 共享终端 pane 与 SSH 面板内嵌终端并行重算:两个 pane 几何不同,
     /// 必须带着各自的网格一起下发,否则 SSH 终端会沿用共享终端的列数。
+    /// SSH 终端控件这一帧实际拿到的像素大小(逻辑像素)。见
+    /// [`crate::app::ssh_pane_px`]。
+    SshTerminalMeasured(f32, f32),
     PaneResized {
         cols: u16,
         rows: u16,

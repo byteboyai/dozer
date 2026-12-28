@@ -280,6 +280,8 @@ pub struct App {
     /// pane 几何不同,`PaneResized` 各带一份,无法互相替代。
     pub(crate) ssh_cols: u16,
     pub(crate) ssh_rows: u16,
+    /// SSH 终端最近一次实测的像素大小;还没画过时为 `None`。
+    pub(crate) ssh_measured: Option<(f32, f32)>,
     /// 当前终端 IME 组字预览(未提交,`Ime::Preedit` 驱动):不进 PTY,只在
     /// `term_view::draw` 里叠一层带下划线的预览文字。`Ime::Commit`/组字
     /// 取消(空 preedit)时清空。只对 `App::keyboard_term_target()` 当前
@@ -968,6 +970,7 @@ impl App {
             rows: DEFAULT_ROWS,
             ssh_cols: DEFAULT_COLS,
             ssh_rows: DEFAULT_ROWS,
+            ssh_measured: None,
             term_ime_preedit: None,
             daemon_unavailable,
             last_todo_poll_at: std::time::Instant::now(),
@@ -3580,7 +3583,10 @@ impl App {
         // `ssh_terminal_pane_pixel_size` 按左栏 `主机列表|终端` 配对换算一份
         // 独立网格——否则 SSH 终端永远套用共享终端的列数,窗口/分隔条一动
         // 宽度就跟不上宿主面板(见该函数注释)。
-        let (ssh_pane_w, ssh_pane_h) = ssh_terminal_pane_pixel_size(w, h, &self.shell_state());
+        let (ssh_pane_w, ssh_pane_h) = ssh_pane_px(
+            self.ssh_measured,
+            ssh_terminal_pane_pixel_size(w, h, &self.shell_state()),
+        );
         let (ssh_cols, ssh_rows) = crate::term::term_view::grid_size(ssh_pane_w, ssh_pane_h);
         // 共享终端与 SSH 终端各自只在当前可见时才有可测量的 pane。某个 pane
         // 此刻不可换算(右侧收起 / 左面板区收起)时,它的终端可能仍挂在后台
@@ -5734,6 +5740,21 @@ mod tests {
             (h - expected).abs() < 0.01,
             "SSH 终端 pane 高度:{h}, expected:{expected}"
         );
+    }
+
+    #[test]
+    fn ssh_grid_prefers_the_measured_pane_over_the_estimate() {
+        let estimate = (300.0, 700.0);
+        assert_eq!(ssh_pane_px(None, estimate), estimate);
+        assert_eq!(ssh_pane_px(Some((900.0, 640.0)), estimate), (900.0, 640.0));
+    }
+
+    /// 传感器只在绘制帧上报尺寸,那一帧的消息默认丢弃,要单独接出来。
+    #[test]
+    fn the_redraw_frame_delivers_the_measured_ssh_size() {
+        let redraw = include_str!("../platform/window_events/redraw.rs");
+        assert!(redraw.contains("Message::SshTerminalMeasured(..)"));
+        assert!(redraw.contains("&mut frame_messages"));
     }
 
     #[test]
