@@ -2577,7 +2577,15 @@ mod tests {
         let available = ws.agent_trust_available();
         let scope = ws.local_scope();
         let request = exec_request(host);
-        agent::decide_for(&request, Some(&ws.hosts), available, scope, "en", None)
+        agent::decide_for(
+            &request,
+            Some(&ws.hosts),
+            available,
+            scope,
+            "en",
+            None,
+            &|_| Some(1),
+        )
     }
 
     /// 信任库不可用时(信任文件在项目里)更要知道它在哪里:下载不能写到那里。
@@ -2757,7 +2765,15 @@ mod tests {
         // 这一次的命令同样因绑定不符被拒。
         let bound = ask.bound.as_deref();
         assert!(
-            agent::prepare_job(&exec_request("h1"), &ws.hosts, ws.local_scope(), bound, 0).is_err()
+            agent::prepare_job(
+                &exec_request("h1"),
+                &ws.hosts,
+                ws.local_scope(),
+                bound,
+                0,
+                &live::LiveConns::<()>::default(),
+            )
+            .is_err()
         );
     }
 

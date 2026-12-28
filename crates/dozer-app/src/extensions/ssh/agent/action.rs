@@ -12,7 +12,7 @@ use russh::client::{Handle, Handler};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-use super::dispatch::{CONNECT_TIMEOUT, JobError};
+use super::dispatch::{JobError, OPEN_TIMEOUT};
 use super::exec::{clamp_timeout_secs, run_exec};
 use super::local::{LocalScope, ResolvedDestination, ResolvedSource};
 use super::lookup::{LOCAL_CHANGED, split_bound};
@@ -195,7 +195,7 @@ fn removable_path(path: String) -> Result<String, String> {
 }
 
 /// 在已连接的会话上执行;返回值就是工具的返回值。
-pub(super) async fn run_action<H: Handler>(
+pub(crate) async fn run_action<H: Handler>(
     handle: &Handle<H>,
     action: Action,
 ) -> Result<serde_json::Value, JobError> {
@@ -250,7 +250,7 @@ pub(super) async fn run_action<H: Handler>(
 async fn open_local<T: Send + 'static>(
     open: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, JobError> {
-    match tokio::time::timeout(CONNECT_TIMEOUT, tokio::task::spawn_blocking(open)).await {
+    match tokio::time::timeout(OPEN_TIMEOUT, tokio::task::spawn_blocking(open)).await {
         Ok(Ok(opened)) => opened.map_err(JobError::Sftp),
         Ok(Err(_)) => Err(JobError::Panicked),
         Err(_) => Err(JobError::Sftp("本地磁盘没有响应".to_string())),
@@ -261,9 +261,9 @@ async fn open_local<T: Send + 'static>(
 async fn open_within_limit<T>(
     open: impl Future<Output = Result<T, SshError>>,
 ) -> Result<T, JobError> {
-    tokio::time::timeout(CONNECT_TIMEOUT, open)
+    tokio::time::timeout(OPEN_TIMEOUT, open)
         .await
-        .map_err(|_| JobError::ConnectTimeout)?
+        .map_err(|_| JobError::OpenTimeout)?
         .map_err(|_| JobError::Sftp("无法打开 SFTP:这台主机可能没有启用 SFTP 子系统".to_string()))
 }
 

@@ -1,5 +1,5 @@
-//! 已放行的调用怎么执行:绑定主机、同主机限流、存活核对、读凭据、有时限的连接,
-//! 以及把结局变成回给 agent 的结果。
+//! 已放行的调用怎么执行:绑定主机与用户已建立的连接、同主机限流、存活核对,以及
+//! 把结局变成回给 agent 的结果。这里从不建立连接、不读任何凭据。
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -17,23 +17,24 @@ use dozer_panel_ssh::PER_HOST_INFLIGHT;
 use futures::FutureExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
-use super::action::{self, Action, run_action};
+use super::action::{self, Action};
 use super::local::LocalScope;
-use super::lookup::{HOST_CHANGED, target_host};
-use crate::extensions::ssh::key_file::KeyLoadError;
-use crate::extensions::ssh::{AuthMethod, Credential, SshError, SshHost, handshake_with};
+use super::lookup::{split_terminal, target_host};
+use crate::extensions::ssh::live::{Conn, LiveConns, PanelHandle};
+use crate::extensions::ssh::trust::host_fingerprint;
+use crate::extensions::ssh::{SshError, SshHost};
 
-/// 握手(连接 + 主机密钥校验 + 认证)的上限;命令自己的超时从开 channel 才算起,
-/// 不可达的主机否则要等操作系统的 TCP 超时。
-pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+/// 在现有连接上开通道、起 SFTP 子系统的上限。
+pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// 一次调用失败的原因。
 #[derive(Debug)]
 pub(crate) enum JobError {
-    ConnectTimeout,
-    /// 私钥文件已不是载入主机时解析到的那个;没有发起连接。
-    HostChanged,
-    /// 连接、认证或打开 channel 失败;命令没有发出。
+    /// 用户关了页签或连接断了。
+    ConnectionClosed,
+    /// 在现有连接上开通道超时。
+    OpenTimeout,
+    /// 打开 channel 失败;命令没有发出。
     Ssh(SshError),
     /// 执行请求发出之后才失败;命令可能已在主机上执行。
     AfterExec(SshError),
@@ -41,50 +42,6 @@ pub(crate) enum JobError {
     Panicked,
     /// 已连上但文件操作没成功;文案直接给 agent。
     Sftp(String),
-}
-
-/// 握手(含主机密钥校验与认证)后执行一个动作;连接随返回关闭。`connect_timeout`
-/// 只管握手,动作自己有时限。
-pub(crate) async fn connect_and_run(
-    host: SshHost,
-    password: Option<String>,
-    action: Action,
-    connect_timeout: Duration,
-) -> Result<serde_json::Value, JobError> {
-    let connect = async {
-        let credential = load_credential(&host, password).await?;
-        handshake_with(&host, agent_client_config(), || Ok(credential))
-            .await
-            .map_err(JobError::Ssh)
-    };
-    let handle = tokio::time::timeout(connect_timeout, connect)
-        .await
-        .map_err(|_| JobError::ConnectTimeout)??;
-    run_action(&handle, action).await
-}
-
-/// agent 发起的连接的 russh 配置:服务器停止应答时由 keepalive 在 `interval × max`
-/// (约 90 秒)内断开,连接不会比任务活得更久。不设 `inactivity_timeout`:它按"没收到
-/// 数据"计时,会掐断一条正常运行、暂时没有输出的长命令;命令自己的超时另有 `timeout_secs`。
-fn agent_client_config() -> russh::client::Config {
-    russh::client::Config {
-        keepalive_interval: Some(Duration::from_secs(30)),
-        keepalive_max: 3,
-        ..russh::client::Config::default()
-    }
-}
-
-/// 连接之前取好凭据。私钥只从载入主机时解析到的文件读,绝不按 `key_path` 重新找。
-async fn load_credential(host: &SshHost, password: Option<String>) -> Result<Credential, JobError> {
-    if host.auth == AuthMethod::Password {
-        return Ok(Credential::Password(password.unwrap_or_default()));
-    }
-    let key = host.resolved_key.clone().ok_or(JobError::HostChanged)?;
-    match tokio::task::spawn_blocking(move || key.load(password.as_deref())).await {
-        Ok(Ok(key)) => Ok(Credential::Key(key)),
-        Ok(Err(KeyLoadError::Ssh(error))) => Err(JobError::Ssh(error)),
-        Ok(Err(KeyLoadError::Changed)) | Err(_) => Err(JobError::HostChanged),
-    }
 }
 
 /// 同一台主机同时在途的调用上限(`PER_HOST_INFLIGHT`),超出的按先后排队,避免打满
@@ -139,16 +96,20 @@ pub(crate) fn host_limiter() -> &'static HostLimiter {
     &LIMITER
 }
 
-/// 主机用私钥登录、但配置的路径没有指向一个存在的文件。
-pub(crate) const KEY_NOT_FOUND: &str =
-    "找不到这台主机的私钥文件:请让用户在 Dozer 的 SSH 面板里改成已存在文件的绝对路径";
+/// 用户没有连着这台主机;agent 没有任何办法触发连接。
+pub(crate) const NOT_CONNECTED: &str =
+    "[not_connected] 这台主机没有打开的连接:请让用户在 Dozer 的 SSH 面板里连接后再试";
+
+pub(crate) const CONNECTION_CLOSED: &str = "[not_connected] 连接已关闭,操作中止";
 
 /// 排队等名额期间主机配置或信任设置变了。
 pub(crate) const CONFIG_CHANGED_WHILE_QUEUED: &str =
     "主机配置或信任设置在排队等待期间变了,没有执行;请重新发起调用";
 
 /// 一次已放行、主机已确定的调用。含命令全文或文件内容,故不实现 `Debug`。
-pub(crate) struct Job {
+pub(crate) struct Job<H = PanelHandle> {
+    /// 借用的连接:页签任务结束时 `closed` 会报错,执行随之中止。
+    conn: Conn<H>,
     request_id: String,
     capability: String,
     host: SshHost,
@@ -158,7 +119,7 @@ pub(crate) struct Job {
     pinned_epoch: u64,
 }
 
-impl Job {
+impl<H> Job<H> {
     pub(crate) fn request_id(&self) -> &str {
         &self.request_id
     }
@@ -170,33 +131,38 @@ impl Job {
     pub(crate) fn host_id(&self) -> &str {
         &self.host.id
     }
-
-    #[cfg(test)]
-    pub(in crate::extensions::ssh) fn host(&self) -> &SshHost {
-        &self.host
-    }
 }
 
 /// 确定在哪台主机上做什么;`bound` 见 [`target_host`]。`Err` 是给 agent 的说明
 /// (参数类错误)。
-pub(crate) fn prepare_job(
+pub(crate) fn prepare_job<H>(
     request: &CapabilityRequest,
     hosts: &[SshHost],
     scope: &LocalScope,
     bound: Option<&str>,
     config_epoch: u64,
-) -> Result<Job, String> {
+    live: &LiveConns<H>,
+) -> Result<Job<H>, String> {
+    let (bound, approved_terminal) = match bound.map(split_terminal) {
+        Some((rest, terminal)) => (Some(rest), terminal),
+        None => (None, None),
+    };
     // 本地文件在这里最后一次解析,此后只认解析结果。
     let (host_key, action) = action::parse_bound(request, scope, bound)?;
-    let mut host = target_host(hosts, &host_key, bound)?.clone();
-    if let AuthMethod::PrivateKey { key_path } = &mut host.auth {
-        let Some(key) = &host.resolved_key else {
-            return Err(KEY_NOT_FOUND.to_string());
-        };
-        // 任务从此只认解析到的文件,配置的路径不再起作用。
-        key_path.clone_from(&key.path);
+    let host = target_host(hosts, &host_key, bound)?.clone();
+    let fingerprint = host_fingerprint(&host);
+    // 命令类要敲进终端页签;且必须还是批准时的那一个。
+    if request.capability == "ssh_exec" {
+        let current = live.terminal_instance(&host.id, &fingerprint);
+        if current.is_none() || approved_terminal.is_some_and(|n| Some(n) != current) {
+            return Err(NOT_CONNECTED.into());
+        }
     }
+    let conn = live
+        .connection(&host.id, &fingerprint)
+        .ok_or(NOT_CONNECTED)?;
     Ok(Job {
+        conn,
         request_id: request.request_id.clone(),
         capability: request.capability.clone(),
         host,
@@ -205,58 +171,52 @@ pub(crate) fn prepare_job(
     })
 }
 
-/// 执行一次已放行的调用(命令与文件操作共用):排到名额 → 核对请求仍在等待 → 读钥匙串 → 再核对 → 执行。
+/// 执行一次已放行的调用:排到名额 → 核对请求仍在等待 → 在借来的连接上执行。
 ///
-/// 不能执行一个已无人等待的请求,而两处等待都可能很久:排队(以及 agent 取消后审批框
-/// 最多 2 秒才撤掉)之后核对一次,免得为作废的请求弹钥匙串授权框;授权框本身又可能
-/// 停留几分钟,所以拿到口令后、握手前再核对一次。任一次查询结果不是 `Running` 就返回
-/// `None`:不执行,也没有结果可报。查询本身失败时同样不执行,但 agent 可能还在等,
-/// 所以报一条失败。
-pub(crate) async fn run_job<Q, QF, QE, P, R, RF>(
-    job: Job,
+/// 不能执行一个已无人等待的请求,而排队可能很久(agent 取消后审批框最多 2 秒才撤掉),
+/// 所以执行前再查一次;结果不是 `Running` 就返回 `None`:不执行,也没有结果可报。查询
+/// 本身失败时同样不执行,但 agent 可能还在等,所以报一条失败。页签在任何时候关掉,
+/// 这次调用都立即中止。
+pub(crate) async fn run_job<H, Q, QF, QE, R, RF>(
+    job: Job<H>,
     limiter: &HostLimiter,
     query: Q,
-    password: P,
     run: R,
 ) -> Option<CapabilityResult>
 where
     Q: Fn() -> QF,
     QF: Future<Output = Result<CapabilityResult, QE>>,
-    P: FnOnce() -> Option<String> + Send + 'static,
-    R: FnOnce(SshHost, Option<String>, Action) -> RF,
+    R: FnOnce(Arc<H>, Action) -> RF,
     RF: Future<Output = Result<serde_json::Value, JobError>>,
 {
     let _slot = limiter.acquire(&job.host.id).await;
-    // 授权是对排队前那个状态给的;下面每个可能很久的等待之后都再核对一次,
-    // 配置或信任变过就不带着旧授权去连。
+    // 授权是对排队前那个状态给的,配置或信任变过就不带着旧授权去执行。
     if job.pinned_epoch != limiter.config_epoch() {
         return Some(config_changed(&job.request_id));
     }
     if let ControlFlow::Break(result) = check_liveness(&job.request_id, query().await) {
         return result;
     }
-    // 读钥匙串可能弹系统授权框并阻塞,不能占住异步线程。
-    let password = tokio::task::spawn_blocking(password).await.ok().flatten();
-    if let ControlFlow::Break(result) = check_liveness(&job.request_id, query().await) {
-        return result;
-    }
-    // 授权框停留期间用户可能删了主机、关了自动执行或改了口令:口令按 id 读,
-    // 不核对就会把新口令发给旧地址。
     if job.pinned_epoch != limiter.config_epoch() {
         return Some(config_changed(&job.request_id));
     }
     let Job {
+        conn,
         request_id,
-        host,
         action,
         ..
     } = job;
-    // panic 只会结束这个后台任务,agent 就要一直等到总线超时;改成一条失败结果。连接归
-    // 这个 future 所有,随它丢弃。
-    let outcome = AssertUnwindSafe(async move { run(host, password, action).await })
-        .catch_unwind()
-        .await
-        .unwrap_or(Err(JobError::Panicked));
+    let Conn { handle, mut closed } = conn;
+    if closed.has_changed().is_err() {
+        return Some(job_result(&request_id, Err(JobError::ConnectionClosed)));
+    }
+    // panic 只会结束这个后台任务,agent 就要一直等到总线超时;改成一条失败结果。
+    let running = AssertUnwindSafe(async move { run(handle, action).await }).catch_unwind();
+    let outcome = tokio::select! {
+        biased;
+        _ = closed.changed() => Err(JobError::ConnectionClosed),
+        outcome = running => outcome.unwrap_or(Err(JobError::Panicked)),
+    };
     Some(job_result(&request_id, outcome))
 }
 
@@ -291,12 +251,13 @@ pub(in crate::extensions::ssh) fn job_result(
 ) -> CapabilityResult {
     let (class, message) = match outcome {
         Ok(value) => return CapabilityResult::ok(request_id, value),
-        Err(JobError::ConnectTimeout) => {
-            (CapabilityErrorClass::Timeout, "连接主机超时".to_string())
-        }
-        Err(JobError::HostChanged) => (
+        Err(JobError::ConnectionClosed) => (
             CapabilityErrorClass::InvalidParams,
-            HOST_CHANGED.to_string(),
+            CONNECTION_CLOSED.to_string(),
+        ),
+        Err(JobError::OpenTimeout) => (
+            CapabilityErrorClass::Timeout,
+            "在现有连接上打开通道超时".to_string(),
         ),
         Err(JobError::Panicked) => (
             CapabilityErrorClass::Internal,
@@ -337,12 +298,13 @@ pub(crate) fn host_key_message(err: &SshError) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::action::run_action;
     use super::super::test_support::*;
     use super::*;
+    use crate::extensions::ssh::AuthMethod;
     use crate::extensions::ssh::test_server::start_with;
     use crate::extensions::ssh::test_sftp_server::Quirks;
-    use std::cell::{Cell, RefCell};
-    use std::time::Instant;
+    use std::cell::Cell;
 
     #[test]
     fn host_key_messages_have_the_expected_prefixes() {
@@ -373,6 +335,7 @@ mod tests {
             &LocalScope::default(),
             bound,
             0,
+            &linked_forever(hosts).live,
         ) {
             Ok(_) => panic!("expected a failure"),
             Err(message) => message,
@@ -403,69 +366,28 @@ mod tests {
         assert_eq!(prepare_error(&[], Some(&bound)), CHANGED);
     }
 
-    #[test]
-    fn a_key_swapped_while_an_approval_waits_makes_the_execution_fail_as_changed() {
-        let bound = ask_for(&[key_host("/keys/deploy")], "web").bound.unwrap();
-        assert!(
-            prepare_job(
-                &exec_request("web"),
-                &[key_host("/keys/deploy")],
-                &LocalScope::default(),
-                Some(&bound),
-                0
-            )
-            .is_ok()
-        );
-        assert_eq!(
-            prepare_error(&[key_host("/keys/admin")], Some(&bound)),
-            "主机配置在等待审批期间被修改"
-        );
-    }
-
-    /// 与命令同一条路:任务里只剩解析到的文件,配置的路径不再出现。
-    #[tokio::test]
-    async fn sftp_uses_the_resolved_key_path_never_the_configured_one() {
-        let mut target = key_host("/keys/resolved");
-        target.auth = AuthMethod::PrivateKey {
-            key_path: "/project/configured".into(),
-        };
-        let project = Project::new();
-        for request in sftp_requests() {
-            let job =
-                prepare_job(&request, &[target.clone()], &project.scope, None, 0).expect("job");
-            let resolved = AuthMethod::PrivateKey {
-                key_path: "/keys/resolved".into(),
-            };
-            assert_eq!(job.host.auth, resolved, "{}", request.capability);
-
-            // 解析到的文件已不在:失败,而不是退回去试配置的路径或口令。
-            let limit = Duration::from_secs(5);
-            let result = connect_and_run(job.host, None, job.action, limit).await;
-            assert!(
-                matches!(result, Err(JobError::HostChanged)),
-                "{}: {result:?}",
-                request.capability
-            );
-
-            let mut unresolved = target.clone();
-            unresolved.resolved_key = None;
-            assert!(prepare_job(&request, &[unresolved], &project.scope, None, 0).is_err());
-        }
-    }
-
     #[tokio::test]
     async fn sftp_shares_the_liveness_checks_and_the_host_limit() {
         let project = Project::new();
         for request in sftp_requests() {
             let hosts = [host("a1", "web")];
-            let job = || prepare_job(&request, &hosts, &project.scope, None, 0).expect("job");
+            let job = || {
+                prepare_job(
+                    &request,
+                    &hosts,
+                    &project.scope,
+                    None,
+                    0,
+                    &linked_forever(&hosts).live,
+                )
+                .expect("job")
+            };
             let limiter = HostLimiter::default();
             let dead = run_job(
                 job(),
                 &limiter,
                 async || answer(CapabilityStatus::Failed),
-                || panic!("the keychain must not be read for a dead request"),
-                async |_, _, _| panic!("a dead request must not run"),
+                async |_, _| panic!("a dead request must not run"),
             )
             .await;
             assert!(dead.is_none());
@@ -474,8 +396,7 @@ mod tests {
                 job(),
                 &limiter,
                 async || answer(CapabilityStatus::Running),
-                || None,
-                async |_, _, _| {
+                async |_, _| {
                     assert!(acquires_soon(&limiter, "a1").await.is_none());
                     Err(JobError::Sftp("文件操作失败".into()))
                 },
@@ -496,11 +417,18 @@ mod tests {
             let limiter = HostLimiter::default();
             let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
             let result = run_job(
-                prepare_job(&request, &[host("a1", "web")], &project.scope, None, 0).expect("job"),
+                prepare_job(
+                    &request,
+                    &[host("a1", "web")],
+                    &project.scope,
+                    None,
+                    0,
+                    &linked_forever(&[host("a1", "web")]).live,
+                )
+                .expect("job"),
                 &limiter,
                 async || answer(CapabilityStatus::Running),
-                || None,
-                async |_, _, _| {
+                async |_, _| {
                     tokio::task::yield_now().await;
                     panic!("payload with /secret/path")
                 },
@@ -532,12 +460,12 @@ mod tests {
                 &LocalScope::default(),
                 None,
                 0,
+                &linked_forever(&[host("a1", "web")]).live,
             )
             .expect("job"),
             &HostLimiter::default(),
             async || answer(CapabilityStatus::Running),
-            || None,
-            async |_, _, action| run_action(&handle, action).await,
+            async |_, action| run_action(&handle, action).await,
         )
         .await
         .expect("exactly one result");
@@ -554,7 +482,15 @@ mod tests {
             let requests = sftp_requests();
             let request = requests.iter().find(|r| r.capability == capability);
             let hosts = [host("a1", "web")];
-            prepare_job(request.unwrap(), &hosts, &project.scope, None, 0).map(|_| ())
+            prepare_job(
+                request.unwrap(),
+                &hosts,
+                &project.scope,
+                None,
+                0,
+                &linked_forever(&hosts).live,
+            )
+            .map(|_| ())
         };
         assert!(prepare("ssh_sftp_upload").is_ok() && prepare("ssh_sftp_download").is_ok());
         std::fs::remove_file(project.root().join(UPLOAD_SOURCE)).unwrap();
@@ -574,6 +510,7 @@ mod tests {
             &LocalScope::default(),
             Some(&bound),
             0,
+            &linked_forever(&[host("a1", "web")]).live,
         )
         .expect("job");
         assert_eq!(job.host.id, "a1");
@@ -581,7 +518,7 @@ mod tests {
 
     // ---- 执行调度 ----
 
-    fn job(timeout_secs: Option<u32>) -> Job {
+    fn job(timeout_secs: Option<u32>) -> Job<()> {
         let mut request = exec_request("web");
         request.args["timeout_secs"] = timeout_secs.into();
         prepare_job(
@@ -590,6 +527,7 @@ mod tests {
             &LocalScope::default(),
             None,
             0,
+            &linked_forever(&[host("a1", "web")]).live,
         )
         .expect("job")
     }
@@ -628,8 +566,7 @@ mod tests {
                 job(None),
                 &HostLimiter::default(),
                 async || gone.clone(),
-                || panic!("the keychain must not be read for a dead request"),
-                async |_, _, _| {
+                async |_, _| {
                     ran.set(true);
                     Ok(outcome())
                 },
@@ -643,7 +580,7 @@ mod tests {
     /// 查询失败不等于请求已结束:agent 可能还在等,必须告诉它没有执行。
     #[tokio::test]
     async fn a_failed_liveness_query_reports_not_executed_once() {
-        for failing_query in [1, 2] {
+        for failing_query in [1] {
             let limiter = HostLimiter::default();
             let _two = (limiter.acquire("a1").await, limiter.acquire("a1").await);
             let queries = Cell::new(0);
@@ -658,11 +595,7 @@ mod tests {
                         answer(CapabilityStatus::Running)
                     }
                 },
-                move || {
-                    assert_eq!(failing_query, 2, "the keychain must not be read");
-                    Some("s3cret".to_string())
-                },
-                async |_, _, _| panic!("an unconfirmed request must not run"),
+                async |_, _| panic!("an unconfirmed request must not run"),
             )
             .await
             .expect("one result");
@@ -685,22 +618,9 @@ mod tests {
             timeout_secs: 5,
         };
 
-        // 刚释放的端口:连接被拒绝。
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let closed = SshHost {
-            host: "127.0.0.1".into(),
-            port,
-            ..host("a1", "web")
-        };
-        let refused = connect_and_run(closed, None, exec("echo hi"), Duration::from_secs(5))
-            .await
-            .expect_err("nobody is listening");
-        assert!(matches!(refused, JobError::Ssh(_)), "{refused:?}");
         let before = [
-            refused,
-            JobError::ConnectTimeout,
+            JobError::ConnectionClosed,
+            JobError::OpenTimeout,
             JobError::Ssh(SshError::AuthFailed),
             JobError::Ssh(SshError::UnknownHostKey {
                 fingerprint: "SHA256:abc".into(),
@@ -725,83 +645,6 @@ mod tests {
         assert!(!unsent.contains(SUFFIX), "{unsent}");
     }
 
-    /// 系统授权框可能停留几分钟,期间 agent 已取消:用户再点允许也不能执行。
-    #[tokio::test]
-    async fn liveness_is_rechecked_after_the_keychain_read() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let limiter = HostLimiter::default();
-        let keychain_reads = Arc::new(AtomicUsize::new(0));
-        let queries = Cell::new(0);
-        let executions = Cell::new(0);
-        let reads = keychain_reads.clone();
-        let result = run_job(
-            job(None),
-            &limiter,
-            async || {
-                queries.set(queries.get() + 1);
-                answer(if queries.get() == 1 {
-                    CapabilityStatus::Running
-                } else {
-                    CapabilityStatus::Failed
-                })
-            },
-            move || {
-                reads.fetch_add(1, Ordering::SeqCst);
-                Some("s3cret".to_string())
-            },
-            async |_, _, _| {
-                executions.set(executions.get() + 1);
-                Ok(outcome())
-            },
-        )
-        .await;
-        assert_eq!(keychain_reads.load(Ordering::SeqCst), 1);
-        assert_eq!(queries.get(), 2);
-        assert_eq!(executions.get(), 0);
-        assert!(result.is_none());
-        // 名额已归还:三个都能立即拿到。
-        let mut held = Vec::new();
-        for _ in 0..PER_HOST_INFLIGHT {
-            held.push(acquires_soon(&limiter, "a1").await.expect("free slot"));
-        }
-    }
-
-    #[tokio::test]
-    async fn exec_checks_liveness_then_reads_the_password_then_runs() {
-        let seen = RefCell::new(Vec::new());
-        let result = run_job(
-            job(Some(30)),
-            &HostLimiter::default(),
-            async || answer(CapabilityStatus::Running),
-            || Some("s3cret".to_string()),
-            async |host: SshHost, password, action| {
-                let Action::Exec {
-                    command,
-                    timeout_secs: secs,
-                } = action
-                else {
-                    panic!("expected a command")
-                };
-                seen.borrow_mut().push((host.id, password, command, secs));
-                Ok(outcome())
-            },
-        )
-        .await
-        .expect("a result");
-        assert_eq!(
-            seen.into_inner(),
-            [(
-                "a1".to_string(),
-                Some("s3cret".to_string()),
-                COMMAND.to_string(),
-                30
-            )]
-        );
-        assert_eq!(result.request_id, "req-web");
-        assert_eq!(result.status, CapabilityStatus::Ok);
-        assert_eq!(result.value, Some(outcome()));
-    }
-
     #[tokio::test]
     async fn exec_clamps_the_timeout_before_running() {
         for (requested, expected) in [(Some(0), 1), (None, 60), (Some(9999), 600)] {
@@ -810,8 +653,7 @@ mod tests {
                 job(requested),
                 &HostLimiter::default(),
                 async || answer(CapabilityStatus::Running),
-                || None,
-                async |_, _, action| {
+                async |_, action| {
                     let Action::Exec {
                         timeout_secs: secs, ..
                     } = action
@@ -848,58 +690,97 @@ mod tests {
         assert_eq!(class, CapabilityErrorClass::Internal);
         assert!(m.starts_with("认证失败"), "{m}");
         assert_eq!(
-            mapped(JobError::ConnectTimeout),
-            (CapabilityErrorClass::Timeout, "连接主机超时".to_string())
+            mapped(JobError::OpenTimeout),
+            (
+                CapabilityErrorClass::Timeout,
+                "在现有连接上打开通道超时".to_string()
+            )
         );
         let (class, m) = mapped(JobError::Ssh(russh::Error::Disconnect.into()));
         assert_eq!(class, CapabilityErrorClass::Internal);
         assert!(m.contains(&russh::Error::Disconnect.to_string()), "{m}");
     }
 
+    /// 页签一关,正在跑的调用立即结束。
     #[tokio::test]
-    async fn connect_phase_is_bounded() {
-        // 接受连接但从不说话;不设上限时握手会一直等下去。
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+    async fn job_aborts_when_the_connection_closes() {
+        let mut links = linked(&[host("a1", "web")]);
+        let job = prepare_job(
+            &exec_request("web"),
+            &[host("a1", "web")],
+            &LocalScope::default(),
+            None,
+            0,
+            &links.live,
+        )
+        .expect("job");
+        let running = tokio::spawn(async move {
+            run_job(
+                job,
+                &HostLimiter::default(),
+                || async { answer(CapabilityStatus::Running) },
+                |_, _| std::future::pending::<Result<serde_json::Value, JobError>>(),
+            )
             .await
-            .unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let silent = tokio::spawn(async move {
-            let _conn = listener.accept().await;
-            std::future::pending::<()>().await;
         });
-        let target = SshHost {
-            host: "127.0.0.1".into(),
-            port,
-            ..host("a1", "web")
-        };
-        let limit = Duration::from_millis(200);
-        let echo = Action::Exec {
-            command: "echo hi".into(),
-            timeout_secs: 60,
-        };
-        let start = Instant::now();
-        let result = connect_and_run(target, None, echo, limit).await;
-        assert!(
-            matches!(result, Err(JobError::ConnectTimeout)),
-            "{result:?}"
-        );
-        assert!(start.elapsed() >= limit);
-        assert!(start.elapsed() < Duration::from_secs(5));
-        silent.abort();
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        links.writers.clear();
+        let result = tokio::time::timeout(Duration::from_secs(2), running)
+            .await
+            .expect("must not hang")
+            .unwrap()
+            .expect("one result");
+        assert_eq!(result.error.unwrap().message, CONNECTION_CLOSED);
+    }
+
+    #[test]
+    fn without_a_connection_no_job_is_prepared() {
+        let empty = linked(&[]);
+        let error = prepare_job(
+            &exec_request("web"),
+            &[host("a1", "web")],
+            &LocalScope::default(),
+            None,
+            0,
+            &empty.live,
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert!(error.starts_with("[not_connected]"), "{error}");
+    }
+
+    /// agent 这条路上没有拨号、读钥匙串、加载私钥的代码。
+    #[test]
+    fn agent_modules_never_dial() {
+        let sources = [
+            include_str!("../agent.rs"),
+            include_str!("action.rs"),
+            include_str!("dispatch.rs"),
+            include_str!("exec.rs"),
+            include_str!("gate.rs"),
+            include_str!("local.rs"),
+            include_str!("lookup.rs"),
+            include_str!("terminal_guard.rs"),
+            include_str!("terminal_run.rs"),
+            include_str!("../../../capability_gui.rs"),
+        ];
+        for source in sources {
+            let code = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            for banned in [
+                "keyring_password",
+                "handshake",
+                "russh::client::connect",
+                ".load(password",
+            ] {
+                assert!(!code.contains(banned), "{banned}");
+            }
+        }
     }
 
     async fn acquires_soon(limiter: &HostLimiter, host_id: &str) -> Option<HostSlot> {
         tokio::time::timeout(Duration::from_millis(50), limiter.acquire(host_id))
             .await
             .ok()
-    }
-
-    #[test]
-    fn agent_connections_use_keepalive_but_not_an_inactivity_timeout() {
-        let config = agent_client_config();
-        assert_eq!(config.keepalive_interval, Some(Duration::from_secs(30)));
-        assert_eq!(config.keepalive_max, 3);
-        assert!(config.inactivity_timeout.is_none());
     }
 
     #[tokio::test]
@@ -919,8 +800,7 @@ mod tests {
                     job,
                     &limiter,
                     || async { answer(CapabilityStatus::Running) },
-                    || None,
-                    |_, _, _| async { panic!("must not run") },
+                    |_, _| async { panic!("must not run") },
                 )
                 .await
             }
@@ -934,27 +814,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_change_while_the_keychain_prompt_is_open_stops_the_call() {
-        let limiter = Arc::new(HostLimiter::default());
-        let changer = limiter.clone();
-        let result = run_job(
-            job(None),
-            &limiter,
-            || async { answer(CapabilityStatus::Running) },
-            // 授权框停留期间用户删了主机或改了口令。
-            move || {
-                changer.note_config_changed();
-                Some("new-password".to_string())
-            },
-            |_, _, _| async { panic!("must not run with a stale authorization") },
-        )
-        .await
-        .expect("one failed result");
-        assert_eq!(result.status, CapabilityStatus::Failed);
-        assert!(result.error.unwrap().message.contains("排队等待期间"));
-    }
-
-    #[tokio::test]
     async fn a_call_prepared_at_an_older_epoch_never_runs() {
         let limiter = HostLimiter::default();
         limiter.note_config_changed();
@@ -963,8 +822,7 @@ mod tests {
             job(None),
             &limiter,
             || async { answer(CapabilityStatus::Running) },
-            || None,
-            |_, _, _| async { panic!("must not run") },
+            |_, _| async { panic!("must not run") },
         )
         .await
         .expect("one failed result");
@@ -988,8 +846,7 @@ mod tests {
                     job,
                     &limiter,
                     || async { answer(CapabilityStatus::Running) },
-                    || None,
-                    |_, _, _| async { Ok(outcome()) },
+                    |_, _| async { Ok(outcome()) },
                 )
                 .await
             }
@@ -1008,8 +865,7 @@ mod tests {
             job,
             &limiter,
             || async { answer(CapabilityStatus::Running) },
-            || None,
-            |_, _, _| async { Ok(outcome()) },
+            |_, _| async { Ok(outcome()) },
         )
         .await
         .expect("a result");
@@ -1053,8 +909,7 @@ mod tests {
                 assert!(acquires_soon(&limiter, "a1").await.is_none());
                 answer(CapabilityStatus::Running)
             },
-            || None,
-            async |_, _, _| {
+            async |_, _| {
                 assert!(acquires_soon(&limiter, "a1").await.is_none());
                 Ok(outcome())
             },

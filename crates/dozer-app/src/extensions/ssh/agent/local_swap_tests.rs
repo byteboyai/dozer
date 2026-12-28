@@ -10,7 +10,7 @@ use dozer_core::protocol::{
 use super::action::run_action;
 use super::dispatch::{HostLimiter, Job, prepare_job, run_job};
 use super::gate::decide_for;
-use super::lookup::{join_bound, split_bound};
+use super::lookup::{bind_terminal, join_bound, split_bound};
 use super::test_support::*;
 use crate::approval::Decision;
 use crate::extensions::ssh::SshHost;
@@ -62,7 +62,15 @@ impl Case {
 
     fn decide(&self, host: SshHost, bound: Option<&str>) -> Decision {
         let scope = &self.project.scope;
-        decide_for(&self.request, Some(&[host]), true, scope, "zh-CN", bound)
+        decide_for(
+            &self.request,
+            Some(&[host]),
+            true,
+            scope,
+            "zh-CN",
+            bound,
+            &|_| Some(1),
+        )
     }
 
     /// 用户看过并批准时的绑定。
@@ -71,9 +79,17 @@ impl Case {
         ask.bound.expect("a binding")
     }
 
-    fn prepare(&self, bound: &str) -> Result<Job, String> {
+    fn prepare(&self, bound: &str) -> Result<Job<()>, String> {
         let hosts = [host("a1", "web")];
-        prepare_job(&self.request, &hosts, &self.project.scope, Some(bound), 0)
+        let links = linked_forever(&hosts);
+        prepare_job(
+            &self.request,
+            &hosts,
+            &self.project.scope,
+            Some(bound),
+            0,
+            &links.live,
+        )
     }
 
     /// 没有任务就不会有连接。
@@ -85,7 +101,7 @@ impl Case {
     }
 
     /// 真的执行;`before_open` 在任务准备好、连接已建立、本地文件还没打开时运行。
-    async fn run(&self, job: Job, before_open: impl FnOnce(&Self)) -> CapabilityResult {
+    async fn run(&self, job: Job<()>, before_open: impl FnOnce(&Self)) -> CapabilityResult {
         let (_port, handle) = start_and_connect().await;
         let running = async || {
             Ok::<_, String>(CapabilityResult {
@@ -95,11 +111,11 @@ impl Case {
                 error: None,
             })
         };
-        let run = async |_, _, action| {
+        let run = async |_, action| {
             before_open(self);
             run_action(&handle, action).await
         };
-        run_job(job, &HostLimiter::default(), running, || None, run)
+        run_job(job, &HostLimiter::default(), running, run)
             .await
             .expect("exactly one result")
     }
@@ -284,9 +300,12 @@ fn bound_keeps_the_host_part_separable_and_exact() {
         let error = case.prepare(&other).err().expect("another host");
         assert_eq!(error, "主机配置在等待审批期间被修改");
     }
-    // 没有本地文件的工具只绑定主机。
+    // 没有本地文件的命令工具只绑定主机与终端实例。
     let bound = ask_for(&[host("a1", "web")], "web").bound.unwrap();
-    assert_eq!(bound, host_fingerprint(&host("a1", "web")));
+    assert_eq!(
+        bound,
+        bind_terminal(&host_fingerprint(&host("a1", "web")), 1)
+    );
 }
 
 /// 扫描源码:agent 给的 `local_path` 只在 `action::parse` 里变成确定的文件,`parse` 只经

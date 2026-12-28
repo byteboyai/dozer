@@ -431,15 +431,11 @@ fn spawn_ssh_job(io: &ShellIo, project_id: i64, job: ssh::agent::Job) {
         let request_id = job.request_id().to_string();
         let capability = job.capability().to_string();
         let host_id = job.host_id().to_string();
-        let keychain_host = host_id.clone();
         let result = ssh::agent::run_job(
             job,
             ssh::agent::host_limiter(),
             || client.query_capability(project_id, &request_id),
-            move || ssh::keyring_password(project_id, &keychain_host),
-            |host, password, action| {
-                ssh::agent::connect_and_run(host, password, action, ssh::agent::CONNECT_TIMEOUT)
-            },
+            |handle, action| async move { ssh::agent::run_action(&handle, action).await },
         )
         .await;
         match result {
@@ -666,7 +662,8 @@ impl App {
                 // 授权是对此刻的主机配置与信任给的:先记版本再取快照(同在 UI 线程),
                 // 之后任何等待里它们变了,job 都不会执行。
                 let epoch = ssh::agent::host_limiter().config_epoch();
-                match ssh::agent::prepare_job(request, hosts, scope, bound, epoch) {
+                let live = &ws.ssh_live;
+                match ssh::agent::prepare_job(request, hosts, scope, bound, epoch, live) {
                     Ok(job) => {
                         spawn_ssh_job(io, project_id, job);
                         None

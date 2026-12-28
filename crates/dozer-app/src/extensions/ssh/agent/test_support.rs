@@ -1,13 +1,17 @@
 //! `agent` 各模块测试共用的主机与请求样例。
 
 use std::path::Path;
+use std::sync::Arc;
 
 use dozer_core::protocol::{CapabilityConcurrency, CapabilityRequest};
 
 use super::gate::decide_for;
 use super::local::LocalScope;
 use crate::approval::{ApprovalAsk, Decision};
+use crate::extensions::ssh::SshTabKind;
 use crate::extensions::ssh::key_file::ResolvedKey;
+use crate::extensions::ssh::live::{LiveConns, LiveWriter};
+use crate::extensions::ssh::trust::host_fingerprint;
 use crate::extensions::ssh::{AuthMethod, SshHost};
 
 pub(super) fn host(id: &str, name: &str) -> SshHost {
@@ -45,6 +49,40 @@ pub(super) fn auto_host(id: &str, name: &str) -> SshHost {
     }
 }
 
+/// 闸门测试默认"终端页签连着,实例号 1"。
+pub(super) fn online(_: &SshHost) -> Option<u64> {
+    Some(1)
+}
+
+/// 每台主机都有一个连着的终端页签;连接用 `()` 顶替。
+pub(super) struct Linked {
+    pub live: LiveConns<()>,
+    pub writers: Vec<LiveWriter<()>>,
+    _handles: Vec<Arc<()>>,
+}
+
+pub(super) fn linked(hosts: &[SshHost]) -> Linked {
+    let mut live = LiveConns::default();
+    let (mut writers, mut handles) = (Vec::new(), Vec::new());
+    for host in hosts {
+        let writer = live.open(&host.id, SshTabKind::Terminal, host_fingerprint(host));
+        let handle = Arc::new(());
+        writer.connected(&handle);
+        writers.push(writer);
+        handles.push(handle);
+    }
+    Linked {
+        live,
+        writers,
+        _handles: handles,
+    }
+}
+
+/// 活到进程结束的 [`linked`]:任务里的连接在整个测试期间都算连着。
+pub(super) fn linked_forever(hosts: &[SshHost]) -> &'static Linked {
+    Box::leak(Box::new(linked(hosts)))
+}
+
 pub(super) fn expect_ask(decision: Decision) -> ApprovalAsk {
     match decision {
         Decision::Ask(ask) => *ask,
@@ -60,6 +98,7 @@ pub(super) fn ask_for(hosts: &[SshHost], key: &str) -> ApprovalAsk {
         &LocalScope::default(),
         "zh-CN",
         None,
+        &online,
     ))
 }
 

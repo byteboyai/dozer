@@ -3,14 +3,14 @@
 use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest};
 
 use super::action::{self, Action};
-use super::dispatch::KEY_NOT_FOUND;
+use super::dispatch::NOT_CONNECTED;
 use super::local::LocalScope;
-use super::lookup::{join_bound, target_host};
+use super::lookup::{bind_terminal, join_bound, split_terminal, target_host};
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
 };
 use crate::extensions::ssh::trust::host_fingerprint;
-use crate::extensions::ssh::{self, AuthMethod, SSH_OWNER, SshHost, t};
+use crate::extensions::ssh::{self, SSH_OWNER, SshHost, t};
 
 /// 审批框里最多展示的待写入内容。
 const WRITE_PREVIEW_BYTES: usize = 4 * 1024;
@@ -22,6 +22,16 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
         .workspace
         .is_some_and(|ws| ws.ssh.agent_trust_available());
     let scope = ctx.workspace.map(|ws| ws.ssh.local_scope().clone());
+    // 只有用户已连着的主机能用;命令类还要求是终端页签。
+    let connected = |host: &SshHost| {
+        let live = &ctx.workspace?.ssh_live;
+        let fingerprint = host_fingerprint(host);
+        if ctx.request.capability == "ssh_exec" {
+            live.terminal_instance(&host.id, &fingerprint)
+        } else {
+            live.connection(&host.id, &fingerprint).map(|_| 0)
+        }
+    };
     let mut decision = decide_for(
         ctx.request,
         hosts,
@@ -29,6 +39,7 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
         &scope.unwrap_or_default(),
         ctx.locale,
         ctx.bound,
+        &connected,
     );
     // 后台项目的请求也会弹框:说明是哪个项目发起的。
     if let (Decision::Ask(ask), Some(project)) = (
@@ -61,12 +72,17 @@ pub(in crate::extensions::ssh) fn decide_for(
     scope: &LocalScope,
     locale: &str,
     bound: Option<&str>,
+    connected: &dyn Fn(&SshHost) -> Option<u64>,
 ) -> Decision {
     let Some(hosts) = hosts else {
         return Decision::Fail(
             CapabilityErrorClass::ProjectUnavailable,
             "项目尚未载入".into(),
         );
+    };
+    let (bound, approved_terminal) = match bound.map(split_terminal) {
+        Some((rest, terminal)) => (Some(rest), terminal),
+        None => (None, None),
     };
     // 不合格的本地路径在这里就失败,不拿去问用户,免确认的主机也一样。
     let target = action::parse_bound(request, scope, bound)
@@ -75,16 +91,23 @@ pub(in crate::extensions::ssh) fn decide_for(
         Ok(target) => target,
         Err(message) => return Decision::Fail(CapabilityErrorClass::InvalidParams, message),
     };
-    // 私钥找不到时批准后必然失败:不拿去问用户。
-    if matches!(host.auth, AuthMethod::PrivateKey { .. }) && host.resolved_key.is_none() {
-        return Decision::Fail(CapabilityErrorClass::InvalidParams, KEY_NOT_FOUND.into());
+    // 没连着就直接失败,免确认的主机也一样:agent 没有办法触发连接。
+    let Some(instance) = connected(host) else {
+        return Decision::Fail(CapabilityErrorClass::InvalidParams, NOT_CONNECTED.into());
+    };
+    let is_exec = matches!(action, Action::Exec { .. });
+    if is_exec && approved_terminal.is_some_and(|approved| approved != instance) {
+        return Decision::Fail(CapabilityErrorClass::InvalidParams, NOT_CONNECTED.into());
     }
     let trust_available = trust_available && host.key_allows_trust();
     if trust_available && host.agent_auto_approve {
         return Decision::Auto;
     }
     let fingerprint = host_fingerprint(host);
-    let bound = join_bound(&fingerprint, action.local_binding().as_deref());
+    let mut bound = join_bound(&fingerprint, action.local_binding().as_deref());
+    if is_exec {
+        bound = bind_terminal(&bound, instance);
+    }
     let mut fields = vec![
         (t("agent.field_host", "Host", locale), host.name.clone()),
         (
@@ -92,41 +115,6 @@ pub(in crate::extensions::ssh) fn decide_for(
             format!("{}@{}:{}", host.username, host.host, host.port),
         ),
     ];
-    if let AuthMethod::PrivateKey { key_path } = &host.auth {
-        // 先列真正会用的文件;配置的路径不同(经过符号链接)时也列出来。
-        // 找不到私钥的主机已在上面被拒绝,走不到这里。
-        match &host.resolved_key {
-            None => {}
-            Some(key) => {
-                fields.push((
-                    t("agent.field_key_file", "Private key file", locale),
-                    key.path.clone(),
-                ));
-                if key.path != *key_path {
-                    fields.push((
-                        t("agent.field_key_configured", "Configured key path", locale),
-                        key_path.clone(),
-                    ));
-                }
-                // 项目里的钥匙 agent 能改写;这类主机从不被持久信任,但一次性批准时
-                // 用户也该知道文件不在他们的掌控之外。放在最前面:后面的主机名、路径
-                // 没有长度上限,排在后面会被它们挤出可视区。
-                if !key.outside_project {
-                    fields.insert(
-                        0,
-                        (
-                            t("agent.field_key_warning", "Key file warning", locale),
-                            t(
-                                "agent.key_in_project",
-                                "This key file is inside the project, so the agent can rewrite it. Approving this once does not stop that.",
-                                locale,
-                            ),
-                        ),
-                    );
-                }
-            }
-        }
-    }
     let ActionSummary {
         title,
         fields: action_fields,
@@ -445,6 +433,62 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    fn decide_with(host: &SshHost, instance: Option<u64>, bound: Option<&str>) -> Decision {
+        let request = exec_request(&host.name);
+        decide_for(
+            &request,
+            Some(std::slice::from_ref(host)),
+            true,
+            &LocalScope::default(),
+            "zh-CN",
+            bound,
+            &|_| instance,
+        )
+    }
+
+    fn not_connected(decision: Decision) -> bool {
+        matches!(&decision, Decision::Fail(CapabilityErrorClass::InvalidParams, m) if m.starts_with("[not_connected]"))
+    }
+
+    #[test]
+    fn gate_fails_without_a_connection() {
+        for target in [host("a1", "web"), auto_host("a1", "web")] {
+            assert!(not_connected(decide_with(&target, None, None)));
+        }
+    }
+
+    #[test]
+    fn exec_bound_includes_terminal_instance() {
+        let target = host("a1", "web");
+        let first = expect_ask(decide_with(&target, Some(1), None))
+            .bound
+            .unwrap();
+        let second = expect_ask(decide_with(&target, Some(2), None))
+            .bound
+            .unwrap();
+        assert_ne!(first, second);
+        assert!(not_connected(decide_with(&target, Some(2), Some(&first))));
+        expect_ask(decide_with(&target, Some(1), Some(&first)));
+    }
+
+    #[test]
+    fn a_waiting_command_still_gets_its_auto_run_notice() {
+        let target = auto_host("a1", "web");
+        let bound = expect_ask(decide_with(&host("a1", "web"), Some(1), None))
+            .bound
+            .unwrap();
+        let notice = auto_run_notice(&exec_request("web"), &[target], "zh-CN", Some(&bound));
+        assert_eq!(notice.expect("notice").host_id, "a1");
+    }
+
+    #[test]
+    fn dialog_no_longer_shows_key_file_fields() {
+        let ask = expect_ask(decide_with(&key_host("/keys/deploy"), Some(1), None));
+        for (_, value) in ask.summary.fields {
+            assert!(!value.contains("/keys/"), "{value}");
+        }
+    }
+
     #[test]
     fn decide_asks_by_default() {
         ask_for(&[host("a1", "web")], "web");
@@ -461,6 +505,7 @@ mod tests {
                 &LocalScope::default(),
                 "zh-CN",
                 None,
+                &|_| Some(1),
             )
         };
         assert!(matches!(decide("web"), Decision::Auto));
@@ -477,6 +522,7 @@ mod tests {
             &LocalScope::default(),
             "zh-CN",
             None,
+            &|_| Some(1),
         ));
         assert!(ask.remember.is_none());
     }
@@ -492,6 +538,7 @@ mod tests {
             &LocalScope::default(),
             "zh-CN",
             None,
+            &|_| Some(1),
         ) {
             Decision::Fail(CapabilityErrorClass::InvalidParams, message) => {
                 assert!(
@@ -530,6 +577,7 @@ mod tests {
             &LocalScope::default(),
             "zh-CN",
             None,
+            &|_| Some(1),
         ) {
             Decision::Fail(CapabilityErrorClass::InvalidParams, message) => {
                 assert!(!message.contains("done-marker"), "{message}")
@@ -551,6 +599,7 @@ mod tests {
             &LocalScope::default(),
             "zh-CN",
             None,
+            &|_| Some(1),
         ));
         assert_eq!(ask.panel, "ssh");
         assert_eq!(ask.summary.title, "在 web 上执行命令");
@@ -569,6 +618,7 @@ mod tests {
             &LocalScope::default(),
             "zh-CN",
             None,
+            &|_| Some(1),
         ));
         let last = ask.summary.fields.last().expect("fields");
         assert_eq!(last.1, "未知");
@@ -587,70 +637,14 @@ mod tests {
             }) => {
                 assert_eq!(project_id, 7);
                 assert_eq!(host_id, "a1");
-                assert_eq!(Some(fingerprint), ask.bound);
+                // 「不再询问」认主机指纹;审批绑定另带终端实例号。
+                assert_eq!(
+                    Some(fingerprint),
+                    Some(host_fingerprint(&host("a1", "web")))
+                );
+                assert!(ask.bound.expect("bound").ends_with("terminal=1"));
             }
             other => panic!("unexpected message {other:?}"),
-        }
-    }
-
-    #[test]
-    fn the_approval_dialog_lists_the_key_file_for_key_auth_hosts() {
-        let field = |h: SshHost| {
-            let fields = ask_for(&[h], "web").summary.fields;
-            fields.into_iter().find(|(label, _)| label == "私钥文件")
-        };
-        let (_, path) = field(key_host("/keys/deploy")).expect("key file field");
-        assert_eq!(path, "/keys/deploy");
-        assert!(field(host("a1", "web")).is_none());
-    }
-
-    #[test]
-    fn a_key_file_inside_the_project_is_flagged_in_the_dialog() {
-        let warning = |inside: bool| {
-            let mut host = key_host("/keys/deploy");
-            host.resolved_key.as_mut().unwrap().outside_project = !inside;
-            let fields = ask_for(&[host], "web").summary.fields;
-            fields
-                .into_iter()
-                .find(|(label, _)| label == "私钥文件提示")
-        };
-        let (_, text) = warning(true).expect("a warning for an in-project key");
-        assert!(text.contains("agent 可以改写"), "{text}");
-        assert!(warning(false).is_none(), "an outside key needs no warning");
-        // 口令认证的主机没有私钥文件,也没有这条提示。
-        let fields = ask_for(&[host("a1", "web")], "web").summary.fields;
-        assert!(fields.iter().all(|(label, _)| label != "私钥文件提示"));
-    }
-
-    #[test]
-    fn the_key_file_warning_comes_before_every_other_field() {
-        let mut host = key_host("/keys/deploy");
-        host.resolved_key.as_mut().unwrap().outside_project = false;
-        let fields = ask_for(&[host], "web").summary.fields;
-        assert_eq!(fields[0].0, "私钥文件提示");
-    }
-
-    #[test]
-    fn an_unresolved_key_is_refused_instead_of_asked() {
-        let mut unresolved = key_host("/keys/deploy");
-        unresolved.resolved_key = None;
-        for host in [unresolved.clone(), {
-            let mut h = unresolved;
-            h.agent_auto_approve = true;
-            h
-        }] {
-            let decision = decide_for(
-                &exec_request("web"),
-                Some(&[host]),
-                true,
-                &LocalScope::default(),
-                "zh-CN",
-                None,
-            );
-            assert!(
-                matches!(&decision, Decision::Fail(CapabilityErrorClass::InvalidParams, m) if m == KEY_NOT_FOUND),
-                "{decision:?}"
-            );
         }
     }
 
@@ -682,6 +676,7 @@ mod tests {
             &LocalScope::default(),
             "zh-CN",
             None,
+            &|_| Some(1),
         ))
         .summary
         .fields;
@@ -716,6 +711,7 @@ mod tests {
             &LocalScope::default(),
             "zh-CN",
             Some(&bound),
+            &|_| Some(1),
         );
         assert!(matches!(again, Decision::Ask(_)), "{again:?}");
     }
@@ -767,6 +763,7 @@ mod tests {
             &LocalScope::default(),
             "zh-CN",
             None,
+            &|_| Some(1),
         ))
         .summary
     }
@@ -851,7 +848,15 @@ mod tests {
             ));
 
             let decide = |hosts: &[SshHost], trust| {
-                decide_for(&request, Some(hosts), trust, &project.scope, "zh-CN", None)
+                decide_for(
+                    &request,
+                    Some(hosts),
+                    trust,
+                    &project.scope,
+                    "zh-CN",
+                    None,
+                    &|_| Some(1),
+                )
             };
             let auto = [auto_host("a1", "web")];
             assert!(matches!(decide(&auto, true), Decision::Auto));
@@ -895,6 +900,7 @@ mod tests {
             scope,
             "zh-CN",
             None,
+            &|_| Some(1),
         ))
         .summary
     }
@@ -903,7 +909,15 @@ mod tests {
     fn refusal(project: &Project, request: &CapabilityRequest) -> String {
         let decide = |host: SshHost| {
             let hosts = [host];
-            let decision = decide_for(request, Some(&hosts), true, &project.scope, "zh-CN", None);
+            let decision = decide_for(
+                request,
+                Some(&hosts),
+                true,
+                &project.scope,
+                "zh-CN",
+                None,
+                &|_| Some(1),
+            );
             match decision {
                 Decision::Fail(CapabilityErrorClass::InvalidParams, message) => message,
                 other => panic!("expected InvalidParams, got {other:?}"),
@@ -1042,6 +1056,7 @@ mod tests {
                     scope,
                     locale,
                     None,
+                    &|_| Some(1),
                 ))
                 .summary;
                 let length = summary.title.chars().count();
@@ -1108,6 +1123,7 @@ mod tests {
                     &LocalScope::default(),
                     "zh-CN",
                     bound,
+                    &|_| Some(1),
                 ))
             })
         };

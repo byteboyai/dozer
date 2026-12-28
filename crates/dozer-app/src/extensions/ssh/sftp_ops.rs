@@ -56,7 +56,7 @@ impl Default for WriteLimits {
     fn default() -> Self {
         Self {
             transfer: TRANSFER_TIMEOUT,
-            open: super::agent::CONNECT_TIMEOUT,
+            open: super::agent::OPEN_TIMEOUT,
             cleanup: CLEANUP_TIMEOUT,
         }
     }

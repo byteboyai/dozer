@@ -85,6 +85,22 @@ pub(super) fn split_bound(bound: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// 命令类请求的审批绑定还带着终端页签的实例号;分隔符是控制字符,指纹与本地文件
+/// 身份(单行 JSON)里不会出现。
+const TERMINAL_MARK: &str = "\u{1e}terminal=";
+
+pub(super) fn bind_terminal(bound: &str, instance: u64) -> String {
+    format!("{bound}{TERMINAL_MARK}{instance}")
+}
+
+/// [`bind_terminal`] 的逆:其余部分与实例号。
+pub(super) fn split_terminal(bound: &str) -> (&str, Option<u64>) {
+    match bound.split_once(TERMINAL_MARK) {
+        Some((rest, instance)) => (rest, instance.parse().ok()),
+        None => (bound, None),
+    }
+}
+
 /// 这次请求作用于哪台主机。`bound` 是审批绑定,只看其中的主机部分,即用户已看过的
 /// 那台:指纹含 `id`,所以这是按 id 重新取并核对,主机没了或被改过都匹配不上;绝不退回
 /// 按名称查找。
@@ -96,7 +112,7 @@ pub(super) fn target_host<'a>(
     match bound {
         Some(bound) => hosts
             .iter()
-            .find(|h| host_fingerprint(h) == split_bound(bound).0)
+            .find(|h| host_fingerprint(h) == split_bound(split_terminal(bound).0).0)
             .ok_or_else(|| HOST_CHANGED.to_string()),
         None => resolve_host(hosts, key).map_err(|e| e.message()),
     }

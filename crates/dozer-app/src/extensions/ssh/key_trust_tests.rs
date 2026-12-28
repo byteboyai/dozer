@@ -8,8 +8,6 @@ use std::path::{Path, PathBuf};
 use super::*;
 use crate::approval::{ApprovalAsk, Decision};
 
-const CHANGED: &str = "主机配置在等待审批期间被修改";
-
 /// 临时目录里的 `project/`、`keys/`(两把项目外的私钥)与信任库;路径都已规范化。
 struct Fixture {
     root: PathBuf,
@@ -132,22 +130,21 @@ fn request() -> dozer_core::protocol::CapabilityRequest {
 fn decide(ws: &WorkspaceState) -> Decision {
     let available = ws.agent_trust_available();
     let scope = ws.local_scope();
-    agent::decide_for(&request(), Some(ws.hosts()), available, scope, "en", None)
+    agent::decide_for(
+        &request(),
+        Some(ws.hosts()),
+        available,
+        scope,
+        "en",
+        None,
+        &|_| Some(1),
+    )
 }
 
 fn ask(ws: &WorkspaceState) -> ApprovalAsk {
     match decide(ws) {
         Decision::Ask(ask) => *ask,
         other => panic!("expected Ask, got {other:?}"),
-    }
-}
-
-/// 现在执行会打开哪个私钥文件。
-fn exec_key(ws: &WorkspaceState, bound: Option<&str>) -> Result<PathBuf, String> {
-    let job = agent::prepare_job(&request(), ws.hosts(), ws.local_scope(), bound, 0)?;
-    match &job.host().auth {
-        AuthMethod::PrivateKey { key_path } => Ok(key_path.into()),
-        AuthMethod::Password => panic!("expected key auth"),
     }
 }
 
@@ -190,10 +187,6 @@ fn relative_tilde_missing_and_dangling_key_paths_fail_closed() {
         &dangling,
     ] {
         f.assert_never_trusted(path);
-        let ws = f.load(path);
-        // 私钥找不到:不问用户,直接拒绝;执行侧同样失败。
-        assert!(matches!(decide(&ws), Decision::Fail(..)), "{path:?}");
-        assert!(exec_key(&ws, None).is_err(), "{path:?}");
     }
 }
 
@@ -212,18 +205,6 @@ fn a_project_symlink_to_an_outside_key_repointed_to_another_outside_key_turns_tr
 }
 
 #[test]
-fn before_a_reload_execution_still_uses_the_originally_resolved_key_file() {
-    let f = Fixture::new();
-    let link = f.project().join("k");
-    symlink(f.key("deploy"), &link).unwrap();
-    let mut ws = f.load(&link);
-    f.remember(&mut ws);
-    repoint(&link, &f.key("admin"));
-    assert!(matches!(decide(&ws), Decision::Auto));
-    assert_eq!(exec_key(&ws, None).unwrap(), f.key("deploy"));
-}
-
-#[test]
 fn the_same_through_a_symlinked_directory_in_the_path() {
     let f = Fixture::new();
     let other = f.root.join("other");
@@ -234,39 +215,8 @@ fn the_same_through_a_symlinked_directory_in_the_path() {
     let mut ws = f.load(&link.join("deploy"));
     f.remember(&mut ws);
     repoint(&link, &other);
-    assert_eq!(exec_key(&ws, None).unwrap(), f.key("deploy"));
     f.reload(&mut ws);
     assert!(!ws.hosts[0].agent_auto_approve);
-}
-
-#[test]
-fn a_symlink_repointed_while_an_approval_waits_never_uses_the_second_key() {
-    let f = Fixture::new();
-    let link = f.project().join("k");
-    symlink(f.key("deploy"), &link).unwrap();
-    let mut ws = f.load(&link);
-    let bound = ask(&ws).bound.unwrap();
-    repoint(&link, &f.key("admin"));
-    assert_eq!(exec_key(&ws, Some(&bound)).unwrap(), f.key("deploy"));
-    // 期间重新载入过:主机已不是用户看到的那台。
-    f.reload(&mut ws);
-    assert_eq!(exec_key(&ws, Some(&bound)).unwrap_err(), CHANGED);
-}
-
-#[test]
-fn the_approval_dialog_shows_the_resolved_key_path() {
-    let f = Fixture::new();
-    let paths = |key_path: &Path| -> Vec<String> {
-        let fields = ask(&f.load(key_path)).summary.fields;
-        let values = fields.into_iter().map(|(_, value)| value);
-        values.filter(|value| value.contains('/')).collect()
-    };
-    let text = |path: &Path| path.to_str().unwrap().to_string();
-    let link = f.project().join("k");
-    symlink(f.key("deploy"), &link).unwrap();
-    assert_eq!(paths(&link), [text(&f.key("deploy")), text(&link)]);
-    // 两者相同时只列一次。
-    assert_eq!(paths(&f.key("deploy")), [text(&f.key("deploy"))]);
 }
 
 #[test]
@@ -278,51 +228,6 @@ fn the_bound_string_contains_neither_key_path() {
     for part in ["configured-name", "deploy", "keys"] {
         assert!(!bound.contains(part), "{bound}");
     }
-}
-
-/// 只监听、统计有没有人连上来的端口。
-async fn listener() -> (tokio::net::TcpListener, u16) {
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .unwrap();
-    let port = listener.local_addr().unwrap().port();
-    (listener, port)
-}
-
-#[tokio::test]
-async fn an_in_project_key_replaced_by_a_symlink_after_approval_fails_as_changed() {
-    let f = Fixture::new();
-    let key = f.project().join("k");
-    std::fs::write(&key, "k").unwrap();
-    let ws = f.load(&key);
-    let bound = ask(&ws).bound.unwrap();
-    let job =
-        agent::prepare_job(&request(), ws.hosts(), ws.local_scope(), Some(&bound), 0).unwrap();
-    repoint(&key, &f.key("admin"));
-
-    let (listener, port) = listener().await;
-    let target = SshHost {
-        host: "127.0.0.1".into(),
-        port,
-        ..job.host().clone()
-    };
-    let limit = std::time::Duration::from_secs(5);
-    let id = agent::Action::Exec {
-        command: "id".into(),
-        timeout_secs: 5,
-    };
-    let result = agent::connect_and_run(target, None, id, limit).await;
-    assert!(
-        matches!(result, Err(agent::JobError::HostChanged)),
-        "{result:?}"
-    );
-    let connection = std::time::Duration::from_millis(100);
-    assert!(
-        tokio::time::timeout(connection, listener.accept())
-            .await
-            .is_err(),
-        "nothing may connect"
-    );
 }
 
 /// 表单上点开开关之后、保存之前,项目里的符号链接被改指向另一把私钥。
@@ -358,12 +263,6 @@ fn the_form_turns_the_toggle_off_for_a_key_that_cannot_be_trusted() {
     f.run(&mut ws, Message::DraftAgentAutoApproveToggled(true));
     f.run(&mut ws, Message::DraftSave);
     assert!(ws.hosts[0].agent_auto_approve);
-}
-
-#[test]
-fn a_changed_key_file_is_reported_like_a_changed_host() {
-    let result = agent::job_result("r", Err(agent::JobError::HostChanged));
-    assert_eq!(result.error.unwrap().message, CHANGED);
 }
 
 /// 写入口自己也把关,不只靠界面与消息处理。
