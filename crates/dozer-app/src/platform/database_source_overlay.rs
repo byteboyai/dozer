@@ -1,6 +1,6 @@
 //! Database「新增/编辑数据源」表单的独立原生窗口宿主。设计见
 //! `docs/superpowers/specs/2026-09-23-standard-dialog-overlay-design.md`。
-//! 简单失焦即关闭 + IME + 原生右键粘贴菜单——结构同 `settings_overlay.rs`,
+//! IME + 原生右键粘贴菜单——结构同 `settings_overlay.rs`,
 //! 无需 `suppress_next_blur`(表单内无会拉起系统浏览器/原生选择器的按钮,
 //! brainstorming 阶段已用 `grep -rn "rfd::" extensions/database/` 核实)。
 
@@ -20,7 +20,6 @@ use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{
     backdrop_card, open_overlay, popup_card_size, reposition_overlay,
 };
-use bytehost_desktop::FocusTracker;
 
 fn card_logical_size(window: &Window) -> LogicalSize<f32> {
     popup_card_size(window, 480.0)
@@ -45,7 +44,6 @@ pub(crate) fn sync_action(open: bool, overlay_present: bool) -> SyncAction {
 pub(crate) struct DatabaseSourceOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
-    focus: FocusTracker,
     cursor: mouse::Cursor,
     modifiers: ModifiersState,
 }
@@ -92,7 +90,6 @@ impl DatabaseSourceOverlay {
         DatabaseSourceOverlay {
             window,
             gpu,
-            focus: FocusTracker::default(),
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
         }
@@ -113,10 +110,6 @@ impl DatabaseSourceOverlay {
             main_inner_size,
             scale,
         );
-    }
-
-    pub(crate) fn handle_focus(&mut self, focused: bool) -> bool {
-        self.focus.handle_focus(focused)
     }
 
     /// `draft` 从 `ws.database.editing()` 取——`redraw`/`handle_input` 顶部

@@ -79,7 +79,7 @@ impl SettingsOverlay {
         );
         let (window, gpu) = bytehost_desktop::dialog::try_create_dialog_resources(
             || {
-                let window = bytehost_desktop::overlay::try_open_child_window(
+                let window = crate::platform::overlay_window::try_open_child_window(
                     main_window,
                     pos,
                     size,

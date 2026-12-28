@@ -42,11 +42,6 @@ impl Runner {
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Search(extensions::search::Message::SearchClose));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 合成 Focused(false) 不计为失焦(见 SearchOverlay::handle_focus)。
-                if overlay.handle_focus(*focused) {
-                    self.dispatch(Message::Search(extensions::search::Message::SearchClose));
-                }
             } else {
                 for message in overlay.handle_input(app, event) {
                     self.dispatch(message);
@@ -118,12 +113,6 @@ impl Runner {
                 self.dispatch(Message::FileHistory(
                     extensions::file_history::Message::Close,
                 ));
-            } else if let WindowEvent::Focused(focused) = event {
-                if overlay.handle_focus(*focused) {
-                    self.dispatch(Message::FileHistory(
-                        extensions::file_history::Message::Close,
-                    ));
-                }
             } else {
                 for message in overlay.handle_input(app, event) {
                     self.dispatch(message);
@@ -192,12 +181,6 @@ impl Runner {
                 self.dispatch(Message::EditHistory(
                     extensions::edit_history::Message::Close,
                 ));
-            } else if let WindowEvent::Focused(focused) = event {
-                if overlay.handle_focus(*focused) {
-                    self.dispatch(Message::EditHistory(
-                        extensions::edit_history::Message::Close,
-                    ));
-                }
             } else {
                 for message in overlay.handle_input(app, event) {
                     self.dispatch(message);
@@ -333,13 +316,6 @@ impl Runner {
                 // 发一条 cancel 消息,让触发条件本身归位。
                 let cancel = overlay.cancel_message();
                 self.dispatch(cancel);
-            } else if let WindowEvent::Focused(focused) = event {
-                // 合成 Focused(false) 不计为失焦(见 FocusTracker 文档)。
-                let should_close = overlay.handle_focus(*focused);
-                if should_close {
-                    let cancel = overlay.cancel_message();
-                    self.dispatch(cancel);
-                }
             } else {
                 let messages = overlay.handle_input(event);
                 for message in messages {
@@ -418,13 +394,6 @@ impl Runner {
                 self.dispatch(Message::Database(
                     extensions::database::Message::DriversPopupToggle,
                 ));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 无文本输入、无原生选择器,失焦即关闭不需要吞例外。
-                if overlay.handle_focus(*focused) {
-                    self.dispatch(Message::Database(
-                        extensions::database::Message::DriversPopupToggle,
-                    ));
-                }
             } else {
                 for message in overlay.handle_input(app, event) {
                     self.dispatch(message);
@@ -468,13 +437,6 @@ impl Runner {
                 self.dispatch(Message::Database(
                     extensions::database::Message::DraftCancel,
                 ));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 表单内无原生选择器,失焦即关闭(同 settings overlay)。
-                if overlay.handle_focus(*focused) {
-                    self.dispatch(Message::Database(
-                        extensions::database::Message::DraftCancel,
-                    ));
-                }
             } else {
                 for message in overlay.handle_input(app, event) {
                     self.dispatch(message);
@@ -608,12 +570,6 @@ impl Runner {
                 self.dispatch(Message::Project(
                     crate::extensions::project::Message::DeleteProjectCancel,
                 ));
-            } else if let WindowEvent::Focused(focused) = event {
-                if overlay.handle_focus(*focused) {
-                    self.dispatch(Message::Project(
-                        crate::extensions::project::Message::DeleteProjectCancel,
-                    ));
-                }
             } else {
                 for message in overlay.handle_input(app, event) {
                     self.dispatch(message);
@@ -655,11 +611,6 @@ impl Runner {
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Ssh(extensions::ssh::Message::DraftCancel));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 表单内无原生选择器,失焦即关闭(同 settings overlay)。
-                if overlay.handle_focus(*focused) {
-                    self.dispatch(Message::Ssh(extensions::ssh::Message::DraftCancel));
-                }
             } else {
                 for message in overlay.handle_input(app, event) {
                     self.dispatch(message);
@@ -780,14 +731,6 @@ impl Runner {
                 );
             } else if matches!(event, WindowEvent::CloseRequested) {
                 self.dispatch(Message::Todo(crate::extensions::todo::Message::DetailClose));
-            } else if let WindowEvent::Focused(focused) = event {
-                // 日历窗口开着时详情失焦是日历经原生窗口抢走焦点造成,不关闭详情;
-                // 其余失焦即关闭(同 settings overlay)。
-                if *focused {
-                    let _ = overlay.handle_focus(true);
-                } else if !overlay.calendar_is_open() && overlay.handle_focus(false) {
-                    self.dispatch(Message::Todo(crate::extensions::todo::Message::DetailClose));
-                }
             } else {
                 for message in overlay.handle_input(app, event, event_loop) {
                     self.dispatch(message);

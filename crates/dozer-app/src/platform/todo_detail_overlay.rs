@@ -1,6 +1,6 @@
 //! Todo 任务详情弹窗的独立原生窗口宿主。设计见
 //! `docs/superpowers/specs/2026-09-23-standard-dialog-overlay-design.md`。
-//! 简单失焦即关闭 + IME + 原生右键粘贴菜单——结构同 `settings_overlay.rs`,
+//! IME + 原生右键粘贴菜单——结构同 `settings_overlay.rs`,
 //! 无需 `suppress_next_blur`。
 
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{
     backdrop_card, open_overlay, popup_card_size, reposition_overlay,
 };
-use bytehost_desktop::{FocusTracker, centered_card_offset};
+use bytehost_desktop::centered_card_offset;
 
 dozer_core::scope!(LOG, module, "platform");
 
@@ -72,7 +72,6 @@ pub(crate) fn sync_action(open: bool, overlay_present: bool) -> SyncAction {
 pub(crate) struct TodoDetailOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
-    focus: FocusTracker,
     cursor: mouse::Cursor,
     modifiers: ModifiersState,
     proxy: winit::event_loop::EventLoopProxy<Message>,
@@ -140,7 +139,6 @@ impl TodoDetailOverlay {
         TodoDetailOverlay {
             window,
             gpu,
-            focus: FocusTracker::default(),
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
             proxy,
@@ -255,9 +253,8 @@ impl TodoDetailOverlay {
         if closed {
             let detail_focused = self.window.has_focus();
             self.close_calendar(false);
-            if lost_focus && !detail_focused {
-                out.push(Message::Todo(todo::Message::DetailClose));
-            } else {
+            // 切到别的程序时只收起日历,详情留着,也不去抢焦点。
+            if !lost_focus || detail_focused {
                 self.window.focus_window();
             }
         }
@@ -420,10 +417,6 @@ impl TodoDetailOverlay {
             main_inner_size,
             scale,
         );
-    }
-
-    pub(crate) fn handle_focus(&mut self, focused: bool) -> bool {
-        self.focus.handle_focus(focused)
     }
 
     pub(crate) fn redraw(&mut self, app: &mut App) {

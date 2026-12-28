@@ -16,11 +16,10 @@ use winit::window::Window;
 use crate::app::{App, Message};
 use crate::extensions::project;
 use crate::platform::overlay_gpu::OverlayGpu;
-use crate::platform::overlay_host::{FocusClosable, OverlayHost, OverlayParts};
+use crate::platform::overlay_host::{OverlayHost, OverlayParts};
 use crate::platform::overlay_window::{backdrop_card, open_overlay, popup_card_size};
 
 pub(crate) use crate::platform::overlay_host::{SyncAction, sync_action};
-use bytehost_desktop::FocusTracker;
 
 fn card_logical_size(window: &Window) -> LogicalSize<f32> {
     popup_card_size(window, 260.0)
@@ -29,7 +28,6 @@ fn card_logical_size(window: &Window) -> LogicalSize<f32> {
 pub(crate) struct ProjectDeleteOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
-    focus: FocusTracker,
     cursor: mouse::Cursor,
     modifiers: ModifiersState,
 }
@@ -46,12 +44,6 @@ impl OverlayHost for ProjectDeleteOverlay {
             cursor: &mut self.cursor,
             modifiers: &mut self.modifiers,
         }
-    }
-}
-
-impl FocusClosable for ProjectDeleteOverlay {
-    fn focus_tracker(&mut self) -> &mut FocusTracker {
-        &mut self.focus
     }
 }
 
@@ -86,7 +78,6 @@ impl ProjectDeleteOverlay {
         ProjectDeleteOverlay {
             window,
             gpu,
-            focus: FocusTracker::default(),
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
         }

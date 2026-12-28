@@ -16,9 +16,8 @@ use winit::window::Window;
 
 use crate::app::Message;
 use crate::platform::overlay_gpu::OverlayGpu;
-use crate::platform::overlay_host::{FocusClosable, OverlayHost, OverlayParts};
+use crate::platform::overlay_host::{OverlayHost, OverlayParts};
 use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, popup_card_size};
-use bytehost_desktop::FocusTracker;
 use byteui::feedback::dialog;
 use byteui::interaction::icons::{self, IconKind};
 use iced_widget::core::Length;
@@ -48,7 +47,6 @@ fn card_logical_width(window: &Window) -> f32 {
 pub(crate) struct ConfirmOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
-    focus: FocusTracker,
     trigger: ConfirmTrigger,
     spec: dialog::ConfirmDialog<Message>,
     /// 同 `ssh_host_overlay` 等所有会接收鼠标输入的宿主——没有这个字段
@@ -78,18 +76,12 @@ impl OverlayHost for ConfirmOverlay {
     }
 }
 
-impl FocusClosable for ConfirmOverlay {
-    fn focus_tracker(&mut self) -> &mut FocusTracker {
-        &mut self.focus
-    }
-}
-
 impl ConfirmOverlay {
     pub(crate) fn trigger(&self) -> ConfirmTrigger {
         self.trigger
     }
 
-    /// Esc/失焦/原生关闭按钮统一走这条关闭路径——发 `spec.cancel_msg`,
+    /// Esc/原生关闭按钮统一走这条关闭路径——发 `spec.cancel_msg`,
     /// 五个消费方共用,不需要逐个判断"这是哪个弹窗、该发哪条 Cancel 消息"。
     pub(crate) fn cancel_message(&self) -> Message {
         self.spec.cancel_msg.clone()
@@ -113,7 +105,6 @@ impl ConfirmOverlay {
         ConfirmOverlay {
             window,
             gpu,
-            focus: FocusTracker::default(),
             trigger,
             spec,
             cursor: mouse::Cursor::Unavailable,
@@ -134,7 +125,7 @@ impl ConfirmOverlay {
         self.gpu.redraw(&self.window, self.cursor, card);
     }
 
-    /// Esc 与失焦统一发送 `spec.cancel_msg`——五个消费方共用同一条关闭
+    /// Esc 发送 `spec.cancel_msg`——五个消费方共用同一条关闭
     /// 路径,不需要逐个判断"这是哪个弹窗、该发哪条 Cancel 消息"。除此之外
     /// 的输入(鼠标移动/点击)要真正喂给 iced,`Confirm`/`Cancel` 按钮才能
     /// 点得动——同其余 7 个定制宿主共用的 `OverlayGpu::track_and_convert`/

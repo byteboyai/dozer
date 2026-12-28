@@ -25,7 +25,6 @@ use winit::window::{Window, WindowId};
 use crate::app::Message;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::reposition_overlay;
-use bytehost_desktop::FocusTracker;
 
 /// 弹窗卡片的元素类型(与 `OverlayGpu::redraw`/`dispatch` 的入参一致)。
 pub(crate) type OverlayElement<'a> =
@@ -95,15 +94,6 @@ pub(crate) trait OverlayHost {
             return Vec::new();
         };
         gpu.dispatch(window, *cursor, card, iced_event)
-    }
-}
-
-/// 只有部分弹窗接"失焦即关闭"(会弹原生文件选择器的宿主刻意不接)。
-pub(crate) trait FocusClosable {
-    fn focus_tracker(&mut self) -> &mut FocusTracker;
-
-    fn handle_focus(&mut self, focused: bool) -> bool {
-        self.focus_tracker().handle_focus(focused)
     }
 }
 

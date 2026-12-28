@@ -21,10 +21,45 @@ use winit::window::Window;
 
 // 渲染器无关的建窗/定位机制 + wgpu 管线类型,均来自宿主(C10 方案 C)。
 pub(crate) use bytehost_desktop::overlay::{
-    POPUP_WIDTH_FRACTION, centered_card_offset, full_window_overlay_bounds, open_child_window,
+    POPUP_WIDTH_FRACTION, centered_card_offset, full_window_overlay_bounds,
     open_child_window_unfocused, popup_card_size,
 };
 pub(crate) use bytehost_desktop::overlay_gpu::OverlayGpu;
+
+/// winit 给无边框窗口默认带上"可改大小",用户拖边缘就能把遮罩和主窗口拖散。
+/// 大小只跟主窗口走(见 [`reposition_overlay`],程序改大小不受影响)。
+fn pinned(window: Arc<Window>) -> Arc<Window> {
+    window.set_resizable(false);
+    window
+}
+
+/// 宿主的建窗,加上不许单独改大小。
+pub(crate) fn open_child_window(
+    main_window: &Window,
+    pos: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    title: &str,
+    el: &ActiveEventLoop,
+) -> Arc<Window> {
+    pinned(bytehost_desktop::overlay::open_child_window(
+        main_window,
+        pos,
+        size,
+        title,
+        el,
+    ))
+}
+
+/// 同 [`open_child_window`],建窗失败返回错误。
+pub(crate) fn try_open_child_window(
+    main_window: &Window,
+    pos: PhysicalPosition<i32>,
+    size: PhysicalSize<u32>,
+    title: &str,
+    el: &ActiveEventLoop,
+) -> Result<Arc<Window>, String> {
+    bytehost_desktop::overlay::try_open_child_window(main_window, pos, size, title, el).map(pinned)
+}
 
 /// 产品侧的遮罩色:放大态浮层同款 token(不是另起一个硬编码颜色)。
 fn scrim() -> Color {
@@ -71,9 +106,11 @@ pub(crate) fn open_overlay(
     tag: &str,
     el: &ActiveEventLoop,
 ) -> (Arc<Window>, OverlayGpu) {
-    bytehost_desktop::overlay::open_overlay(main_window, tag, el, |window, size, scale| {
-        OverlayGpu::open(window, instance, adapter, device, queue, size, scale)
-    })
+    let (window, gpu) =
+        bytehost_desktop::overlay::open_overlay(main_window, tag, el, |window, size, scale| {
+            OverlayGpu::open(window, instance, adapter, device, queue, size, scale)
+        });
+    (pinned(window), gpu)
 }
 
 /// `reposition` 方法体在多个模态卡片宿主之间逐字重复的部分——主窗口移动
@@ -95,4 +132,32 @@ pub(crate) fn reposition_overlay(
         |size, scale| gpu.reconfigure(device, size, scale),
         scale,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    /// 切到别的程序再切回来,弹窗要还在:任何弹窗都不因窗口失焦而关闭。
+    /// 事件分发要真实窗口才跑得起来,所以直接扫源码。
+    #[test]
+    fn dialogs_stay_open_when_dozer_loses_focus() {
+        let dispatch = include_str!("window_events/overlay_windows.rs");
+        assert_eq!(dispatch.matches(".handle_focus(").count(), 0);
+        // 日历是弹出层,失焦收起自己,但不能连带关掉任务详情。
+        let detail = include_str!("todo_detail_overlay.rs");
+        assert_eq!(detail.matches("lost_focus && !detail_focused").count(), 0);
+    }
+
+    /// 弹窗窗口一律经本文件建,统一关掉"可改大小"。
+    #[test]
+    fn dialog_windows_cannot_be_resized_on_their_own() {
+        let settings = include_str!("settings_overlay.rs");
+        assert_eq!(
+            settings
+                .matches("bytehost_desktop::overlay::try_open_child_window")
+                .count(),
+            0
+        );
+        let here = include_str!("overlay_window.rs");
+        assert!(here.contains(concat!("window.set_", "resizable(false);")));
+    }
 }

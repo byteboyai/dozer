@@ -26,7 +26,6 @@ use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{
     backdrop_card, full_window_overlay_bounds, open_child_window,
 };
-use bytehost_desktop::FocusTracker;
 
 /// overlay 卡片的固定逻辑高度,对应现状 `search_modal` 的
 /// `max_height(640.0)`。宽度不固定,随主窗口宽度变化(整窗 40%,见
@@ -67,7 +66,6 @@ pub(crate) fn sync_action(search_open: bool, overlay_present: bool) -> SyncActio
 pub(crate) struct SearchOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
-    focus: FocusTracker,
     cursor: mouse::Cursor,
     modifiers: ModifiersState,
     /// 这扇窗口里最近一次右键按下的逻辑坐标——`TextInputMenuOpen` 的原生
@@ -127,16 +125,10 @@ impl SearchOverlay {
         SearchOverlay {
             window,
             gpu,
-            focus: FocusTracker::default(),
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
             last_right_click: (0.0, 0.0),
         }
-    }
-
-    /// 记录焦点事件,返回"是否该因失焦而关闭"。
-    pub(crate) fn handle_focus(&mut self, focused: bool) -> bool {
-        self.focus.handle_focus(focused)
     }
 
     /// 主窗口 resize 后重新居中 + 重配置 surface(`with_parent_window` 的

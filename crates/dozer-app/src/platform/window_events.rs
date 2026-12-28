@@ -54,7 +54,7 @@ use crate::platform::edit_history_overlay;
 use crate::platform::file_history_overlay;
 use crate::platform::files_move_overlay;
 use crate::platform::group_create_overlay;
-use crate::platform::overlay_host::{FocusClosable, OverlayHost};
+use crate::platform::overlay_host::OverlayHost;
 use crate::platform::project_create_overlay;
 use crate::platform::project_delete_overlay;
 use crate::platform::project_scaffold_overlay;
@@ -337,7 +337,7 @@ pub(crate) enum Runner {
         database_drivers_overlay: Option<database_drivers_overlay::DatabaseDriversOverlay>,
         /// 数据库「新增/编辑数据源」表单的独立窗口宿主,生命周期由
         /// `sync_database_source_overlay` 按当前工作区
-        /// `database.editing()` 单向驱动。需 IME + 失焦即关闭。
+        /// `database.editing()` 单向驱动。需 IME。
         database_source_overlay: Option<database_source_overlay::DatabaseSourceOverlay>,
         /// 文件树"拖拽移动"确认弹窗的独立窗口宿主,生命周期由
         /// `sync_files_move_overlay` 按当前工作区 `files.pending_move_is_some()`
@@ -350,15 +350,15 @@ pub(crate) enum Runner {
         project_scaffold_overlay: Option<project_scaffold_overlay::ProjectScaffoldOverlay>,
         /// Project「删除项目」三选一确认的独立窗口宿主,生命周期由
         /// `sync_project_delete_overlay` 按当前工作区
-        /// `project_panel.delete_pending` 单向驱动。失焦即关闭。
+        /// `project_panel.delete_pending` 单向驱动。失焦不关。
         project_delete_overlay: Option<project_delete_overlay::ProjectDeleteOverlay>,
         /// SSH「添加/编辑主机」表单的独立窗口宿主,生命周期由
         /// `sync_ssh_host_overlay` 按当前工作区 `ssh.editing()` 单向驱动。
-        /// 需 IME + 失焦即关闭。
+        /// 需 IME。
         ssh_host_overlay: Option<ssh_host_overlay::SshHostOverlay>,
         /// Todo 任务详情弹窗的独立窗口宿主,生命周期由
         /// `sync_todo_detail_overlay` 按当前工作区 `todo.detail_popup_open()`
-        /// 单向驱动。需 IME + 失焦即关闭。
+        /// 单向驱动。需 IME。
         todo_detail_overlay: Option<todo_detail_overlay::TodoDetailOverlay>,
         /// 群聊「新建群聊」表单的独立窗口宿主,生命周期由
         /// `sync_group_chat_create_overlay` 按当前工作区

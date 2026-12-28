@@ -25,7 +25,6 @@ use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{
     backdrop_card, centered_card_offset, full_window_overlay_bounds, open_child_window,
 };
-use bytehost_desktop::FocusTracker;
 
 dozer_core::scope!(LOG, module, "platform");
 
@@ -87,7 +86,6 @@ pub(crate) fn sync_action(open: bool, overlay_present: bool) -> SyncAction {
 pub(crate) struct FileHistoryOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
-    focus: FocusTracker,
     cursor: mouse::Cursor,
     modifiers: ModifiersState,
     /// diff webview 单槽位(不是池——这个弹窗任意时刻最多展示一个 diff)。
@@ -135,16 +133,11 @@ impl FileHistoryOverlay {
         FileHistoryOverlay {
             window,
             gpu,
-            focus: FocusTracker::default(),
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
             diff_webview: None,
             diff_webview_bounds: None,
         }
-    }
-
-    pub(crate) fn handle_focus(&mut self, focused: bool) -> bool {
-        self.focus.handle_focus(focused)
     }
 
     pub(crate) fn reposition(

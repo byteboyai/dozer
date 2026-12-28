@@ -19,7 +19,6 @@ use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{
     backdrop_card, open_overlay, popup_card_size, reposition_overlay,
 };
-use bytehost_desktop::FocusTracker;
 
 /// 卡片逻辑尺寸——固定值,不随主窗口宽高缩放(设置/驱动列表内容量有限,
 /// 取舍同 `settings_overlay`/`search_overlay`)。
@@ -46,7 +45,6 @@ pub(crate) fn sync_action(open: bool, overlay_present: bool) -> SyncAction {
 pub(crate) struct DatabaseDriversOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
-    focus: FocusTracker,
     cursor: mouse::Cursor,
     modifiers: ModifiersState,
 }
@@ -91,7 +89,6 @@ impl DatabaseDriversOverlay {
         DatabaseDriversOverlay {
             window,
             gpu,
-            focus: FocusTracker::default(),
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
         }
@@ -112,10 +109,6 @@ impl DatabaseDriversOverlay {
             main_inner_size,
             scale,
         );
-    }
-
-    pub(crate) fn handle_focus(&mut self, focused: bool) -> bool {
-        self.focus.handle_focus(focused)
     }
 
     pub(crate) fn redraw(&mut self, app: &mut App) {
