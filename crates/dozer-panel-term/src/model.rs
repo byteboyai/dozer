@@ -449,6 +449,29 @@ impl TerminalModel {
         (point.column.0, point.line.0 as usize)
     }
 
+    /// 是否在备用屏幕（vim、top、less 等全屏程序）。
+    pub fn alt_screen(&self) -> bool {
+        self.term.mode().contains(TermMode::ALT_SCREEN)
+    }
+
+    /// 活动屏幕光标行的（光标前文本, 光标起到行尾去掉尾部空白的文本）。
+    /// 按活动区取行，不受回滚视图影响。
+    pub fn cursor_line(&self) -> (String, String) {
+        let grid = self.term.grid();
+        let cursor = grid.cursor.point;
+        let row = &grid[cursor.line];
+        let text = |columns: std::ops::Range<usize>| -> String {
+            columns
+                .map(|column| &row[Column(column)])
+                .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
+                .map(|cell| cell.c)
+                .collect()
+        };
+        let before = text(0..cursor.column.0);
+        let after = text(cursor.column.0..grid.columns());
+        (before, after.trim_end().to_owned())
+    }
+
     /// 真实终端光标是否可见（DECTCEM，`CSI ?25h` 开 / `CSI ?25l` 关）。
     /// 全屏重绘型 TUI（实测 CodeBuddy CLI 2.132.0）经常整段会话只在启动
     /// 时发一次 `?25l`、此后再也不发 `?25h`——它们自己在文本内容里用反相
@@ -518,6 +541,18 @@ pub(crate) fn lock_scheme() -> std::sync::MutexGuard<'static, ()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cursor_line_and_alt_screen() {
+        let mut t = TerminalModel::new(40, 5);
+        let _ = t.feed(b"host$ ls\x1b[2D");
+        assert_eq!(t.cursor_line(), ("host$ ".into(), "ls".into()));
+        assert!(!t.alt_screen());
+        let _ = t.feed("\r\n中文$ ".as_bytes());
+        assert_eq!(t.cursor_line(), ("中文$ ".into(), String::new()));
+        let _ = t.feed(b"\x1b[?1049h");
+        assert!(t.alt_screen());
+    }
+
     use super::*;
 
     fn line_text(cells: &[Cell]) -> String {

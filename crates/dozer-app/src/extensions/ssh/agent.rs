@@ -12,6 +12,7 @@ mod local;
 #[cfg(test)]
 mod local_swap_tests;
 mod lookup;
+mod terminal_guard;
 #[cfg(test)]
 mod test_support;
 
