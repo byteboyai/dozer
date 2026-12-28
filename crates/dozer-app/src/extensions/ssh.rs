@@ -120,8 +120,6 @@ mod sftp_ops;
 pub(crate) mod agent;
 /// 用户已打开的连接登记,agent 工具只借用这些。
 pub(crate) mod live;
-#[cfg(test)]
-mod shared_terminal_tests;
 
 /// 私钥文件的解析、加载与「是否在项目内」判断。
 mod key_file;
@@ -2763,14 +2761,14 @@ mod tests {
         assert_ne!(epoch(), before, "saving a host");
     }
 
-    fn exec_request(host: &str) -> dozer_core::protocol::CapabilityRequest {
-        dozer_core::protocol::CapabilityRequest {
+    fn exec_request(host: &str) -> dozer_model::CapabilityRequest {
+        dozer_model::CapabilityRequest {
             request_id: "r".into(),
             project_id: 1,
             capability: "ssh_exec".into(),
             args: serde_json::json!({ "host": host, "command": "id" }),
             deadline_ms: u64::MAX,
-            concurrency: dozer_core::protocol::CapabilityConcurrency::Parallel,
+            concurrency: dozer_model::CapabilityConcurrency::Parallel,
             mutating: true,
             actor: None,
         }

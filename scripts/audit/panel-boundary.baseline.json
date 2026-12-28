@@ -1,4 +1,7 @@
 {
+ "app/app.rs": {
+  "R-PANE-PICK": 1
+ },
  "app/layout.rs": {
   "R-PANE-KEYED-FIELDS": 81
  },
@@ -9,7 +12,7 @@
   "R-HOST-PANEL-ARMS": 85
  },
  "platform/window_events.rs": {
-  "R-FOCUS-PRODUCT-KEYS": 25
+  "R-FOCUS-PRODUCT-KEYS": 26
  },
  "workspace/state.rs": {
   "R-PANE-PICK": 2

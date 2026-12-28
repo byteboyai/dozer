@@ -9,10 +9,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
-use dozer_core::protocol::{
-    CapabilityErrorClass, CapabilityRequest, CapabilityResult, CapabilityStatus,
-};
 use dozer_core::sync::LockRecover;
+use dozer_model::{CapabilityErrorClass, CapabilityRequest, CapabilityResult, CapabilityStatus};
 use dozer_panel_ssh::PER_HOST_INFLIGHT;
 use futures::FutureExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};

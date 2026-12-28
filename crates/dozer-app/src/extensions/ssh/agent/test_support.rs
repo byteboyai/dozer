@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use dozer_core::protocol::{CapabilityConcurrency, CapabilityRequest};
+use dozer_model::{CapabilityConcurrency, CapabilityRequest};
 
 use super::gate::decide_for;
 use super::local::LocalScope;

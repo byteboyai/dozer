@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::path::Path;
 
-use dozer_core::protocol::CapabilityRequest;
+use dozer_model::CapabilityRequest;
 use dozer_panel_ssh::{
     ExecParams, SFTP_READ_DEFAULT_BYTES, SFTP_READ_MAX_BYTES, SFTP_WRITE_MAX_BYTES, SftpListParams,
     SftpReadParams, SftpRemoveParams, SftpTransferParams, SftpWriteParams, TerminalWaitParams,

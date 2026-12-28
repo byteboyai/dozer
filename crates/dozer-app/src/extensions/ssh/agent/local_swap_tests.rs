@@ -3,9 +3,7 @@
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use dozer_core::protocol::{
-    CapabilityErrorClass, CapabilityRequest, CapabilityResult, CapabilityStatus,
-};
+use dozer_model::{CapabilityErrorClass, CapabilityRequest, CapabilityResult, CapabilityStatus};
 
 use super::action::run_action;
 use super::dispatch::{HostLimiter, Job, prepare_job, run_job};

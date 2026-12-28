@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use dozer_core::protocol::CapabilityRequest;
+use dozer_model::CapabilityRequest;
 
 use crate::extensions::ssh::SshHost;
 use crate::extensions::ssh::key_file::{contains, is_inside};

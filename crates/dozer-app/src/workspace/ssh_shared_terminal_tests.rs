@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use dozer_core::protocol::{AgentKind, AgentState, SessionInfo};
+use dozer_model::{AgentKind, AgentState, SessionInfo};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::osc::OscScanner;

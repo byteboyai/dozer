@@ -31,6 +31,8 @@
 
 mod hook;
 mod preview_panel;
+#[cfg(test)]
+mod ssh_shared_terminal_tests;
 mod state;
 #[cfg(test)]
 mod tests;

@@ -1,6 +1,6 @@
 //! 审批门禁:这次请求要不要问用户、审批框里展示什么、免确认放行时的提示。
 
-use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest};
+use dozer_model::{CapabilityErrorClass, CapabilityRequest};
 
 use super::action::{self, Action};
 use super::dispatch::{NO_COMMAND, NOT_CONNECTED};

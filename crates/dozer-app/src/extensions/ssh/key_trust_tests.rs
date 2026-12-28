@@ -114,14 +114,14 @@ fn host(key_path: &str) -> SshHost {
     serde_json::from_value(json).unwrap()
 }
 
-fn request() -> dozer_core::protocol::CapabilityRequest {
-    dozer_core::protocol::CapabilityRequest {
+fn request() -> dozer_model::CapabilityRequest {
+    dozer_model::CapabilityRequest {
         request_id: "r".into(),
         project_id: 1,
         capability: "ssh_exec".into(),
         args: serde_json::json!({ "host": "h1", "command": "id" }),
         deadline_ms: u64::MAX,
-        concurrency: dozer_core::protocol::CapabilityConcurrency::Parallel,
+        concurrency: dozer_model::CapabilityConcurrency::Parallel,
         mutating: true,
         actor: None,
     }
