@@ -1732,7 +1732,7 @@ fn agent_auto_approve_hint(trust_available: bool, key_allows: bool, locale: &str
     } else if trust_available {
         t(
             "form.agent_auto_approve_hint",
-            "When on, an agent can run any command on this host unattended, with no confirmation each time. This setting is kept on this computer, outside the project, and does not travel with the repository.",
+            "When on, an agent's commands are typed straight into your terminal without confirmation, with its current identity (possibly root). They can also change what commands mean in that terminal, for example to capture a password you type later. File reads and writes are not confirmed either. This setting is kept on this computer, outside the project, and does not travel with the repository.",
             locale,
         )
     } else {

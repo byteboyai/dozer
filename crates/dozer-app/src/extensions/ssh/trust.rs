@@ -12,7 +12,8 @@ use sha2::{Digest, Sha256};
 use super::key_file::is_inside;
 use super::{AuthMethod, LOG, SshHost};
 
-const VERSION: u32 = 1;
+/// 版本 1 的信任是在"独立通道、登录身份"语义下授予的,现在一律作废(重新询问)。
+const VERSION: u32 = 2;
 
 /// 主机配置的指纹:信任按它记录,审批框展示的是哪台主机也按它核对
 /// (`ApprovalAsk::bound`)。不含名称与凭据;私钥的配置路径与解析到的文件各以 SHA-256
@@ -109,6 +110,8 @@ impl TrustStore {
         };
         Ok(match serde_json::from_slice::<TrustFile>(&bytes) {
             Ok(file) if file.version == VERSION => Loaded::Valid(file.entries),
+            // 旧版本不是损坏:当作空的,下次授予时整份换成新版本。
+            Ok(file) if file.version < VERSION => Loaded::Valid(Vec::new()),
             _ => Loaded::Corrupt,
         })
     }
@@ -311,6 +314,21 @@ mod tests {
         );
         assert!(write_private_atomic(&target, b"{}").is_err());
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// 版本 1 的信任是对"另开独立通道执行"给的;现在命令敲进用户终端,权限更大。
+    #[test]
+    fn version_1_trust_entries_are_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = TrustStore::at(dir.path().join("trust.json"));
+        let old = r#"{"version":1,"entries":[{"project_id":1,"host_id":"h","fingerprint":"fp"},{"project_id":1,"host_id":"other","fingerprint":"fp"}]}"#;
+        std::fs::write(&store.path, old).unwrap();
+        assert!(!store.is_trusted(1, "h", "fp"));
+        store.set_trusted(1, "h", "fp", true).unwrap();
+        let text = std::fs::read_to_string(&store.path).unwrap();
+        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(!text.contains("other"), "{text}");
+        assert!(store.is_trusted(1, "h", "fp"));
     }
 
     #[test]

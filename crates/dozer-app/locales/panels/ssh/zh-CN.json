@@ -57,7 +57,7 @@
   "sftp.download": "下载",
   "card.agent_auto_badge": "agent 自动",
   "form.agent_auto_approve": "允许 agent 自动执行(不再逐次询问)",
-  "form.agent_auto_approve_hint": "开启后,agent 可以在这台主机上无人值守地执行任意命令,不再逐次确认。仅对你信任的主机开启。该设置保存在本机用户目录,不在项目里,也不随仓库传播。",
+  "form.agent_auto_approve_hint": "开启后,agent 的命令会不经确认直接敲进你的终端,沿用当前身份(可能是 root);它也能改变你终端里的命令含义,例如截获之后输入的密码。文件读写也不再确认。该设置保存在本机用户目录,不在项目里,也不随仓库传播。",
   "form.agent_auto_approve_unavailable": "这个项目不能使用:它的目录包含 Dozer 自己的数据目录(或无法确认其位置),在项目里工作的 agent 可以给自己授权。",
   "form.agent_auto_approve_key_unavailable": "这把私钥不能使用:密钥文件在这个项目里,或者路径找不到文件(必须是绝对路径,不展开 ~)。在项目里工作的 agent 可以把钥匙换掉。",
   "agent.exec_title": "在 {host} 上执行命令",
