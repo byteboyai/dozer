@@ -67,11 +67,7 @@ impl TodoStore {
             bail!("要点要有 1 到 {MAX_ITEMS} 条");
         }
         let items = items.iter().map(checked).collect::<Result<Vec<_>>>()?;
-        let self_review = is_own_session(
-            reviewer.session_id,
-            reviewer.conversation_id,
-            &self.work_intervals(todo_id)?,
-        );
+        let intervals = self.work_intervals(todo_id)?;
         let created_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis() as u64);
@@ -90,6 +86,16 @@ impl TodoStore {
             }
             _ => reviewer.agent.to_owned(),
         };
+        // 面板派发的会话在开跑前就记了时段,"做过这条任务"对它恒成立:别的 agent
+        // 在这条任务上干过活时,按他人复核算。
+        let dispatched_after_others = reviewer
+            .session_id
+            .is_some_and(dozer_core::protocol::is_dispatch_session)
+            && intervals
+                .iter()
+                .any(|i| i.agent.as_deref().is_some_and(|other| other != agent));
+        let self_review = !dispatched_after_others
+            && is_own_session(reviewer.session_id, reviewer.conversation_id, &intervals);
         let review = RequirementReview {
             todo_id,
             self_review,
@@ -276,6 +282,66 @@ mod tests {
             ..item(&"长".repeat(200))
         };
         assert!(save(&store, id, "s2", "c2", &vec![limit; 30]).is_ok());
+    }
+
+    /// 面板派发的会话在开跑前就记了工作时段,光看"会话是否做过这条任务"分不出复核者。
+    #[test]
+    fn a_dispatched_review_after_another_agents_work_counts_as_others() {
+        let (_dir, store, id) = store();
+        save(&store, id, "s1", "c1", &[item("自")]).unwrap();
+        let sid = format!("task-{id}-1");
+        store.set_dispatch_session(id, &sid).unwrap();
+        store
+            .open_interval(id, Some(&sid), Some("codex"), Some(&sid), 2)
+            .unwrap();
+        assert!(
+            !save(&store, id, &sid, &sid, &[item("他")])
+                .unwrap()
+                .self_review
+        );
+        assert_eq!(
+            summary(&store, id),
+            [(false, "他".into()), (true, "自".into())]
+        );
+    }
+
+    /// 派发会话号换了指派的 agent 后会复用。
+    #[test]
+    fn a_reused_dispatch_session_is_judged_by_its_latest_agent() {
+        let (_dir, store, id) = store();
+        let sid = format!("task-{id}-1");
+        store.set_dispatch_session(id, &sid).unwrap();
+        store
+            .open_interval(id, Some(&sid), Some("claude"), Some(&sid), 2)
+            .unwrap();
+        // 只有 claude 做过:派发的 claude 复核自己,算自评。
+        assert!(
+            save(&store, id, &sid, &sid, &[item("一")])
+                .unwrap()
+                .self_review
+        );
+        store.close_intervals(id, 3);
+        store
+            .open_interval(id, Some(&sid), Some("codex"), Some(&sid), 4)
+            .unwrap();
+        assert!(
+            !save(&store, id, &sid, &sid, &[item("二")])
+                .unwrap()
+                .self_review
+        );
+    }
+
+    #[test]
+    fn a_terminal_session_that_worked_on_the_task_stays_self() {
+        let (_dir, store, id) = store();
+        store
+            .open_interval(id, Some("s2"), Some("codex"), Some("c2"), 2)
+            .unwrap();
+        assert!(
+            save(&store, id, "s2", "c2", &[item("x")])
+                .unwrap()
+                .self_review
+        );
     }
 
     #[test]
