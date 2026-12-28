@@ -1008,7 +1008,7 @@ fn terminal_content_width(zone_w: f32, state: &ShellState) -> f32 {
 }
 
 /// SSH 终端算行列用的像素大小:画过就用实测值,还没画过(首次建会话)才用
-/// 公式估算。估算不知道面板放大态和底栏,曾导致过早换行、末行看不见。
+/// 公式估算。估算没扣窗口底栏,曾导致末行看不见。
 pub(crate) fn ssh_pane_px(measured: Option<(f32, f32)>, estimate: (f32, f32)) -> (f32, f32) {
     measured.unwrap_or(estimate)
 }
