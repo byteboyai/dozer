@@ -1264,7 +1264,11 @@ impl Workspace {
                         project_id,
                         host_id.clone(),
                         fingerprint.clone(),
-                        key_bytes,
+                        ssh::UnknownKey {
+host: host.host.clone(),
+port: host.port,
+key: key_bytes,
+},
                     )));
                     let _ = proxy.send_event(Message::Ssh(ssh::Message::TerminalConnectFailed(
                         project_id,
@@ -1467,7 +1471,11 @@ impl Workspace {
                             project_id,
                             host_id_for_task.clone(),
                             fingerprint.clone(),
-                            key_bytes.clone(),
+                            ssh::UnknownKey {
+                                host: host.host.clone(),
+                                port: host.port,
+                                key: key_bytes.clone(),
+                            },
                         )),
                         ssh::SshError::KeyChanged { fingerprint } => {
                             Some(ssh::Message::KeyChanged(

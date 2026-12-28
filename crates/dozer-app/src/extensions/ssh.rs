@@ -291,7 +291,7 @@ pub struct WorkspaceState {
     local_scope: agent::LocalScope,
     editing: Option<SshHostDraft>,
     test_status: HashMap<String, TestStatus>,
-    pending_unknown_keys: HashMap<String, Vec<u8>>,
+    pending_unknown_keys: HashMap<String, UnknownKey>,
     /// 添加/编辑弹窗里「测试连接」的状态:按表单当前填写的内容测试,不要求先
     /// 保存;与卡片上按已保存主机测试的 `test_status` 分开存。
     draft_test_status: TestStatus,
@@ -299,7 +299,7 @@ pub struct WorkspaceState {
     /// 序号对不上就丢弃,避免把上一次测试的结果盖到改过的表单上。
     draft_test_seq: u64,
     /// 弹窗内测试撞到未知 host key 时的公钥字节(供「信任并重试」使用)。
-    draft_unknown_key: Option<Vec<u8>>,
+    draft_unknown_key: Option<UnknownKey>,
     /// 弹窗右上角关闭按钮当前是否悬停(图标由 dim 过渡到 gold)。
     draft_close_hover: bool,
     /// 信任 host key 后要不要自动重开终端(而不是阶段 1 默认的"重新测试
@@ -421,6 +421,50 @@ impl WorkspaceState {
 /// `reopen_after_trust`(上次点终端撞未知 key 的那台)才重开终端并清槽位,
 /// 否则落回测试连接。拆出来是为了能被无网络单测直接测,不碰
 /// `known_hosts`。
+/// 一次连接里见到的未知公钥,连同它出现的地址:信任只对这个地址有效。
+#[derive(Debug, Clone, PartialEq)]
+pub struct UnknownKey {
+    pub host: String,
+    pub port: u16,
+    pub key: Vec<u8>,
+}
+
+/// 把见到的公钥记进 `known_hosts`。`address` 是现在要连的地址,和当时不一样就
+/// 什么都不写——用户确认的是那台机器的指纹,不是新地址的。
+fn trust_key(
+    seen: &UnknownKey,
+    address: (&str, u16),
+    known_hosts: &Path,
+) -> Result<(), dozer_model::LocalizedText> {
+    if (seen.host.as_str(), seen.port) != address {
+        return Err(crate::i18n::panel_keyed(
+            SSH_OWNER,
+            "trust.address_changed",
+            "The address changed since it was tested; nothing was trusted. Test again.",
+        ));
+    }
+    let failed = |e: String| {
+        crate::i18n::panel_keyed_args(
+            SSH_OWNER,
+            "trust.save_failed",
+            "Could not save the host key: {e}",
+            &[("e", &e)],
+        )
+    };
+    let key = russh::keys::ssh_key::PublicKey::from_bytes(&seen.key)
+        .map_err(|e| failed(e.to_string()))?;
+    russh::keys::known_hosts::learn_known_hosts_path(&seen.host, seen.port, &key, known_hosts)
+        .map_err(|e| failed(e.to_string()))
+}
+
+/// 握手校验读的那份文件(与 russh 的默认位置一致)。
+fn known_hosts_file() -> std::path::PathBuf {
+    std::env::home_dir()
+        .unwrap_or_default()
+        .join(".ssh")
+        .join("known_hosts")
+}
+
 pub(crate) fn pick_retry_message(reopen: &mut Option<(String, SshTabKind)>, id: &str) -> Message {
     match reopen.take() {
         Some((host, kind)) if host == id => Message::OpenSshTab(host, kind),
@@ -919,7 +963,7 @@ pub enum Message {
     /// 弹窗内测试的异步结果(带 `project_id` 与发起时的序号 `seq`)。
     TestDraftConnectionResult(i64, u64, Result<(), dozer_model::LocalizedText>),
     /// 弹窗内测试撞到未知 host key(带 `project_id` 与序号 `seq`)。
-    DraftUnknownKeyDetected(i64, u64, String, Vec<u8>),
+    DraftUnknownKeyDetected(i64, u64, String, UnknownKey),
     /// 弹窗内测试发现 host key 变了(带 `project_id` 与序号 `seq`)。
     DraftKeyChanged(i64, u64, String),
     /// 弹窗内「信任并重试」:把刚看到的公钥写进 known_hosts,再用表单当前值
@@ -934,7 +978,7 @@ pub enum Message {
     TestConnectionResult(i64, String, Result<(), dozer_model::LocalizedText>),
     /// 测试过程中遇到未知 host key,携带指纹文案(给 UI 显示)+ 公钥原始
     /// 字节(存进 `pending_unknown_keys`,点"信任并重试"时要用)。
-    UnknownKeyDetected(i64, String, String, Vec<u8>),
+    UnknownKeyDetected(i64, String, String, UnknownKey),
     /// 测试过程中发现 host key 变了(known_hosts 里有同算法但公钥不同的
     /// 记录,可能中间人攻击)——直接拒绝,没有"信任并继续"这个选项。
     /// 携带 `project_id`、`host_id`、指纹文案。
@@ -1178,6 +1222,7 @@ pub fn update(
                     .and_then(|id| keyring_password(project_id, id))
             };
             ws_state.draft_test_status = TestStatus::Testing;
+            let address = (host.host.clone(), host.port);
             handle.spawn(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(5),
@@ -1196,7 +1241,11 @@ pub fn update(
                             project_id,
                             seq,
                             fingerprint.clone(),
-                            key_bytes,
+                            UnknownKey {
+host: address.0,
+port: address.1,
+key: key_bytes,
+},
                         ));
                         emit(Message::TestDraftConnectionResult(
                             project_id,
@@ -1265,12 +1314,12 @@ pub fn update(
             };
             ws_state.draft_test_status = status;
         }
-        Message::DraftUnknownKeyDetected(_project_id, seq, fingerprint, key_bytes) => {
+        Message::DraftUnknownKeyDetected(_project_id, seq, fingerprint, seen) => {
             if ws_state.draft_test_seq != seq {
                 return;
             }
             ws_state.draft_test_status = TestStatus::UnknownHostKey { fingerprint };
-            ws_state.draft_unknown_key = Some(key_bytes);
+            ws_state.draft_unknown_key = Some(seen);
         }
         Message::DraftKeyChanged(_project_id, seq, fingerprint) => {
             if ws_state.draft_test_seq != seq {
@@ -1279,7 +1328,7 @@ pub fn update(
             ws_state.draft_test_status = TestStatus::KeyChanged { fingerprint };
         }
         Message::TrustDraftHostKey => {
-            let Some(key_bytes) = ws_state.draft_unknown_key.take() else {
+            let Some(seen) = ws_state.draft_unknown_key.take() else {
                 return;
             };
             let Some((host, port)) = ws_state.editing.as_ref().map(|d| {
@@ -1290,8 +1339,10 @@ pub fn update(
             }) else {
                 return;
             };
-            if let Ok(key) = russh::keys::ssh_key::PublicKey::from_bytes(&key_bytes) {
-                let _ = russh::keys::known_hosts::learn_known_hosts(&host, port, &key);
+            if let Err(e) = trust_key(&seen, (&host, port), &known_hosts_file()) {
+                ws_state.draft_test_status = TestStatus::Idle;
+                ws_state.notify_failure(e);
+                return;
             }
             update(
                 ws_state,
@@ -1308,6 +1359,7 @@ pub fn update(
             };
             ws_state.test_status.insert(id.clone(), TestStatus::Testing);
             let password = keyring_password(project_id, &id);
+            let address = (host.host.clone(), host.port);
             handle.spawn(async move {
                 let result = tokio::time::timeout(
                     std::time::Duration::from_secs(5),
@@ -1329,7 +1381,11 @@ pub fn update(
                             project_id,
                             id.clone(),
                             fingerprint.clone(),
-                            key_bytes,
+                            UnknownKey {
+host: address.0,
+port: address.1,
+key: key_bytes,
+},
                         ));
                         emit(Message::TestConnectionResult(
                             project_id,
@@ -1404,11 +1460,11 @@ pub fn update(
             };
             ws_state.test_status.insert(id, status);
         }
-        Message::UnknownKeyDetected(_project_id, id, fingerprint, key_bytes) => {
+        Message::UnknownKeyDetected(_project_id, id, fingerprint, seen) => {
             ws_state
                 .test_status
                 .insert(id.clone(), TestStatus::UnknownHostKey { fingerprint });
-            ws_state.pending_unknown_keys.insert(id, key_bytes);
+            ws_state.pending_unknown_keys.insert(id, seen);
         }
         Message::KeyChanged(_project_id, id, fingerprint) => {
             ws_state
@@ -1416,14 +1472,16 @@ pub fn update(
                 .insert(id, TestStatus::KeyChanged { fingerprint });
         }
         Message::TrustHostKey(id) => {
-            let Some(key_bytes) = ws_state.pending_unknown_keys.remove(&id) else {
+            let Some(seen) = ws_state.pending_unknown_keys.remove(&id) else {
                 return;
             };
             let Some(host) = ws_state.hosts.iter().find(|h| h.id == id).cloned() else {
                 return;
             };
-            if let Ok(key) = russh::keys::ssh_key::PublicKey::from_bytes(&key_bytes) {
-                let _ = russh::keys::known_hosts::learn_known_hosts(&host.host, host.port, &key);
+            if let Err(e) = trust_key(&seen, (&host.host, host.port), &known_hosts_file()) {
+                ws_state.test_status.remove(&id);
+                ws_state.notify_failure(e);
+                return;
             }
             // 旧的"未知主机"状态已经过时;重开终端/文件传输的路径不会自己清。
             ws_state.test_status.remove(&id);
@@ -2416,13 +2474,62 @@ fn ssh_footer_bar(
 mod tests {
     use super::*;
 
+    const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+
+    fn seen(host: &str, port: u16) -> UnknownKey {
+        let key = russh::keys::parse_public_key_base64(KEY).unwrap();
+        UnknownKey {
+            host: host.into(),
+            port,
+            key: key.to_bytes().unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_key_is_only_recorded_for_the_address_it_was_seen_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("known_hosts");
+        for (host, port) in [("other", 22), ("example.com", 2222)] {
+            assert!(trust_key(&seen("example.com", 22), (host, port), &file).is_err());
+        }
+        assert!(!file.exists());
+        trust_key(&seen("example.com", 22), ("example.com", 22), &file).unwrap();
+        assert!(std::fs::read_to_string(&file).unwrap().contains(KEY));
+    }
+
+    #[test]
+    fn failing_to_record_a_key_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        // 目录当文件写,必然失败。
+        assert!(trust_key(&seen("h", 22), ("h", 22), dir.path()).is_err());
+    }
+
+    #[test]
+    fn trusting_after_the_address_changed_records_nothing_and_says_so() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState {
+            hosts: vec![host("A")],
+            ..Default::default()
+        };
+        run(
+            &mut ws,
+            Message::UnknownKeyDetected(1, "A".into(), "SHA256:x".into(), seen("old.host", 22)),
+            1,
+            repo.path(),
+        );
+        ws.take_outbox();
+        run(&mut ws, Message::TrustHostKey("A".into()), 1, repo.path());
+        assert_eq!(ws.test_status("A"), &TestStatus::Idle);
+        assert_eq!(ws.take_outbox().len(), 1);
+    }
+
     #[test]
     fn a_failed_terminal_connection_raises_a_toast_even_for_an_unknown_host() {
         let repo = tempfile::tempdir().unwrap();
         let mut ws = WorkspaceState::default();
         run(
             &mut ws,
-            Message::UnknownKeyDetected(1, "A".into(), "SHA256:x".into(), vec![1]),
+            Message::UnknownKeyDetected(1, "A".into(), "SHA256:x".into(), seen("h", 22)),
             1,
             repo.path(),
         );
@@ -3268,7 +3375,7 @@ mod tests {
         ws_state.draft_test_seq = 5;
         update(
             &mut ws_state,
-            Message::DraftUnknownKeyDetected(1, 5, "SHA256:abc".into(), vec![7]),
+            Message::DraftUnknownKeyDetected(1, 5, "SHA256:abc".into(), seen("h", 22)),
             1,
             repo,
             &handle,
@@ -3278,7 +3385,7 @@ mod tests {
             ws_state.draft_test_status(),
             TestStatus::UnknownHostKey { fingerprint } if fingerprint == "SHA256:abc"
         ));
-        assert_eq!(ws_state.draft_unknown_key, Some(vec![7]));
+        assert_eq!(ws_state.draft_unknown_key, Some(seen("h", 22)));
         // 旧序号的泛化结果不能覆盖未知 host key 状态。
         update(
             &mut ws_state,

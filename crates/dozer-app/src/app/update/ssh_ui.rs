@@ -71,8 +71,8 @@ impl App {
                     ssh::update(&mut ws.ssh, msg, project_id, &repo_path, &handle, |_| {});
                 });
             }
-            ssh::Message::UnknownKeyDetected(project_id, host_id, fingerprint, key_bytes) => {
-                self.ssh_unknown_key_detected(project_id, host_id, fingerprint, key_bytes)
+            ssh::Message::UnknownKeyDetected(project_id, host_id, fingerprint, seen) => {
+                self.ssh_unknown_key_detected(project_id, host_id, fingerprint, seen)
             }
             ssh::Message::KeyChanged(project_id, host_id, fingerprint) => {
                 self.ssh_key_changed(project_id, host_id, fingerprint)

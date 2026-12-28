@@ -109,5 +109,7 @@
   "sftp.overwrite_title": "覆盖“{name}”?",
   "sftp.overwrite_description": "目标位置已存在。同名文件会被替换。",
   "sftp.overwrite_confirm": "覆盖",
-  "sftp.done_skipped": "传输完成,跳过了 {n} 项(指向目录的链接或特殊文件)"
+  "sftp.done_skipped": "传输完成,跳过了 {n} 项(指向目录的链接或特殊文件)",
+  "trust.address_changed": "测试之后地址改过了,没有信任任何公钥。请重新测试。",
+  "trust.save_failed": "无法保存主机公钥:{e}"
 }

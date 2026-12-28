@@ -109,5 +109,7 @@
   "sftp.overwrite_title": "Overwrite \"{name}\"?",
   "sftp.overwrite_description": "It already exists at the destination. Files with the same name will be replaced.",
   "sftp.overwrite_confirm": "Overwrite",
-  "sftp.done_skipped": "Transfer complete, {n} items skipped (links to folders or special files)"
+  "sftp.done_skipped": "Transfer complete, {n} items skipped (links to folders or special files)",
+  "trust.address_changed": "The address changed since it was tested; nothing was trusted. Test again.",
+  "trust.save_failed": "Could not save the host key: {e}"
 }

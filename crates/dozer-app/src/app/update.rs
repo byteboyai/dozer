@@ -1397,7 +1397,7 @@ impl App {
         project_id: i64,
         host_id: String,
         fingerprint: String,
-        key_bytes: Vec<u8>,
+        seen: ssh::UnknownKey,
     ) {
         self.with_project(project_id, move |ws, io| {
             let handle = io.handle.clone();
@@ -1412,7 +1412,7 @@ impl App {
                 .unwrap_or_default();
             ssh::update(
                 &mut ws.ssh,
-                ssh::Message::UnknownKeyDetected(project_id, host_id, fingerprint, key_bytes),
+                ssh::Message::UnknownKeyDetected(project_id, host_id, fingerprint, seen),
                 project_id,
                 &repo_path,
                 &handle,
