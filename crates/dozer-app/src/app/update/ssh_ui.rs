@@ -105,7 +105,8 @@ impl App {
                     if already_open {
                         ws.select_ssh_tab(host_id, ssh::SshTabKind::Terminal);
                     } else {
-                        ws.ssh.record_reopen_after_trust(host_id.clone());
+                        ws.ssh
+                            .record_reopen_after_trust(host_id.clone(), ssh::SshTabKind::Terminal);
                         ws.spawn_ssh_tab(io, host_id, ssh_cols, ssh_rows);
                     }
                 });
@@ -113,9 +114,12 @@ impl App {
             // Sftp 阶段 3:真实打开一个 SFTP tab(独立连接 + 命令通道)。
             ssh::Message::OpenSshTab(host_id, ssh::SshTabKind::Sftp) => {
                 self.with_focused_project(|ws, io| {
-                    if ws.sftp_tabs.contains_key(&host_id) {
+                    // 没连上或已经断掉的页签重新建连,而不是切过去看旧错误。
+                    if ws.sftp_tabs.get(&host_id).is_some_and(|t| t.connected()) {
                         ws.select_ssh_tab(host_id, ssh::SshTabKind::Sftp);
                     } else {
+                        ws.ssh
+                            .record_reopen_after_trust(host_id.clone(), ssh::SshTabKind::Sftp);
                         ws.spawn_sftp_tab(io, host_id.clone());
                         ws.select_ssh_tab(host_id, ssh::SshTabKind::Sftp);
                     }
@@ -276,6 +280,9 @@ impl App {
             }
             ssh::Message::Sftp(msg) => {
                 self.with_focused_project(|ws, io| {
+                    if let ssh::sftp::Message::Connected(_, Err(e)) = &msg {
+                        ws.ssh.notify_failure(e.clone());
+                    }
                     ssh::sftp::route(&mut ws.sftp_tabs, io, msg);
                 });
             }

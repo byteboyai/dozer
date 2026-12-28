@@ -209,6 +209,11 @@ pub(crate) enum SftpCmd {
 }
 
 impl SftpTabState {
+    /// 后台任务还在(正在建连或已连上)。
+    pub(crate) fn connected(&self) -> bool {
+        self.cmd_tx.as_ref().is_some_and(|tx| !tx.is_closed())
+    }
+
     pub fn new(host_id: String, local_root: std::path::PathBuf, remote_root: String) -> Self {
         let mut remote_tree = RemoteTree::new(remote_root.clone());
         remote_tree.toggle(&remote_root);

@@ -1458,6 +1458,29 @@ impl Workspace {
             let (handle, sftp) = match handshake_result {
                 Ok(Ok(pair)) => pair,
                 Ok(Err(e)) => {
+                    // host key 的问题同时记到主机卡片上,那里能看指纹、点信任。
+                    let card = match &e {
+                        ssh::SshError::UnknownHostKey {
+                            fingerprint,
+                            key_bytes,
+                        } => Some(ssh::Message::UnknownKeyDetected(
+                            project_id,
+                            host_id_for_task.clone(),
+                            fingerprint.clone(),
+                            key_bytes.clone(),
+                        )),
+                        ssh::SshError::KeyChanged { fingerprint } => {
+                            Some(ssh::Message::KeyChanged(
+                                project_id,
+                                host_id_for_task.clone(),
+                                fingerprint.clone(),
+                            ))
+                        }
+                        _ => None,
+                    };
+                    if let Some(card) = card {
+                        let _ = proxy.send_event(Message::Ssh(card));
+                    }
                     let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
                         ssh::sftp::Message::Connected(
                             host_id_for_task,

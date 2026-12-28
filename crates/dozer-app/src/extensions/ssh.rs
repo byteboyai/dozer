@@ -309,7 +309,7 @@ pub struct WorkspaceState {
     /// 主机同时未知 key、按点终端的顺序信任"场景下,后点的会覆盖先点的
     /// 意图,顶多导致"该开终端却重新测试连接"这种安全的降级,不会误开
     /// 错主机的终端或者崩溃(设计文档 §6 的论证)。
-    reopen_after_trust: Option<String>,
+    reopen_after_trust: Option<(String, SshTabKind)>,
     /// 主机卡片上当前鼠标悬停的图标按钮——`(host_id, 按钮位)`。按钮位
     /// 约定:`0`=文件传输、`1`=终端、`2`=设置、`3`=删除(见 `host_card`)。悬停
     /// 状态存这里而不是 `App::hover_anims`,因为 `host_card` 是挂在
@@ -379,6 +379,12 @@ impl WorkspaceState {
     pub fn draft_close_hover(&self) -> bool {
         self.draft_close_hover
     }
+    /// 连接没建起来时的一次性提示(同时原因也留在主机卡片上)。
+    pub(crate) fn notify_failure(&mut self, text: dozer_model::LocalizedText) {
+        self.outbox
+            .push(LOG, crate::extensions::toast::Level::Error, text);
+    }
+
     /// 主机卡片当前悬停的图标按钮(`(host_id, 按钮位)`),给 `view()` 传进
     /// `host_card` 算每颗按钮的高亮。
     pub(crate) fn hover_action(&self) -> &Option<(String, u8)> {
@@ -387,8 +393,8 @@ impl WorkspaceState {
     /// 记"点了终端按钮的这台主机,如果接下来撞上未知 host key,信任后要
     /// 自动重开终端"(内核 `App::update` 的 `OpenSshTab` 拦截分支调用;
     /// 字段本身私有,不能让内核直接赋值)。
-    pub(crate) fn record_reopen_after_trust(&mut self, host_id: String) {
-        self.reopen_after_trust = Some(host_id);
+    pub(crate) fn record_reopen_after_trust(&mut self, host_id: String, kind: SshTabKind) {
+        self.reopen_after_trust = Some((host_id, kind));
     }
     /// 主机登录后采集到的操作系统(发行版)信息。`None` = 还没登录过
     /// (或登录后采集失败),卡片不展示 OS 段。
@@ -415,12 +421,13 @@ impl WorkspaceState {
 /// `reopen_after_trust`(上次点终端撞未知 key 的那台)才重开终端并清槽位,
 /// 否则落回测试连接。拆出来是为了能被无网络单测直接测,不碰
 /// `known_hosts`。
-pub(crate) fn pick_retry_message(reopen: &mut Option<String>, id: &str) -> Message {
-    if reopen.as_deref() == Some(id) {
-        *reopen = None;
-        Message::OpenSshTab(id.to_string(), SshTabKind::Terminal)
-    } else {
-        Message::TestConnection(id.to_string())
+pub(crate) fn pick_retry_message(reopen: &mut Option<(String, SshTabKind)>, id: &str) -> Message {
+    match reopen.take() {
+        Some((host, kind)) if host == id => Message::OpenSshTab(host, kind),
+        other => {
+            *reopen = other;
+            Message::TestConnection(id.to_string())
+        }
     }
 }
 
@@ -1418,6 +1425,8 @@ pub fn update(
             if let Ok(key) = russh::keys::ssh_key::PublicKey::from_bytes(&key_bytes) {
                 let _ = russh::keys::known_hosts::learn_known_hosts(&host.host, host.port, &key);
             }
+            // 旧的"未知主机"状态已经过时;重开终端/文件传输的路径不会自己清。
+            ws_state.test_status.remove(&id);
             // 写完 known_hosts,按"是不是上次点终端撞未知 key 的那台主机"
             // 决定重开终端还是重新测试连接(设计文档 §6)。
             //
@@ -1448,6 +1457,8 @@ pub fn update(
             // 这里理论上到不了;写出来只是为了 `match` 穷尽。
         }
         Message::TerminalConnectFailed(_project_id, host_id, _tab_id, err) => {
+            // 页签没开起来,用户未必正看着这张主机卡片。
+            ws_state.notify_failure(err.clone());
             // 内核已经在转发之前清过 pending/ssh_out_pending,这里只需要
             // 落卡片状态——与 TestConnectionResult 的 Err 分支同一套过期
             // 防线(不得覆盖 UnknownHostKey/KeyChanged)。
@@ -1528,6 +1539,54 @@ fn set_draft_target(
             draft.agent_auto_approve = false;
         }
     });
+}
+
+/// 一条连接状态在界面上怎么说(主机卡片与编辑弹窗共用);`Idle` 是空串。
+fn status_line(status: &TestStatus, locale: &str) -> (String, iced_widget::core::Color) {
+    match status {
+        TestStatus::Idle => (String::new(), byteui::theme::color::current().dim),
+        TestStatus::Testing => (
+            t("status.testing", "Testing…", locale),
+            byteui::theme::color::current().dim,
+        ),
+        TestStatus::Ok => (
+            t("status.ok", "✓ Connected", locale),
+            byteui::theme::color::current().green,
+        ),
+        TestStatus::UnknownHostKey { fingerprint } => (
+            crate::i18n::panel_text_args(
+                SSH_OWNER,
+                "status.unknown_host_key",
+                "⚠ Unknown host, fingerprint {fingerprint}",
+                locale,
+                &[("fingerprint", fingerprint)],
+            ),
+            byteui::theme::color::current().gold,
+        ),
+        TestStatus::KeyChanged { fingerprint } => (
+            crate::i18n::panel_text_args(
+                SSH_OWNER,
+                "status.key_changed",
+                "✗ Host key changed ({fingerprint}), refusing to connect",
+                locale,
+                &[("fingerprint", fingerprint)],
+            ),
+            byteui::theme::color::current().red,
+        ),
+        TestStatus::Err(e) => {
+            let inner = crate::i18n::render_localized(e, locale);
+            (
+                crate::i18n::panel_text_args(
+                    SSH_OWNER,
+                    "status.err",
+                    "✗ {err}",
+                    locale,
+                    &[("err", &inner)],
+                ),
+                byteui::theme::color::current().red,
+            )
+        }
+    }
 }
 
 fn host_card<'a>(
@@ -1638,28 +1697,39 @@ fn host_card<'a>(
     } else {
         name_row
     };
-    let card = container(
-        column![
-            name_row,
-            text(format!("{}@{}:{}", host.username, host.host, host.port))
+    let mut body = column![
+        name_row,
+        text(format!("{}@{}:{}", host.username, host.host, host.port))
+            .size(byteui::theme::font::caption_sm())
+            .color(byteui::theme::color::current().dim),
+    ]
+    .spacing(6)
+    .align_x(iced_widget::core::alignment::Horizontal::Left);
+    // 连接状态(含未知主机的指纹)要在卡片上看得见,否则「信任并重试」无从判断。
+    let (status_text, status_color) = status_line(status, locale);
+    if !status_text.is_empty() {
+        body = body.push(
+            text(status_text)
                 .size(byteui::theme::font::caption_sm())
-                .color(byteui::theme::color::current().dim),
-            container(actions)
-                .width(iced_widget::core::Length::Fill)
-                .align_x(iced_widget::core::alignment::Horizontal::Right),
-        ]
-        .spacing(6)
-        .align_x(iced_widget::core::alignment::Horizontal::Left),
-    )
-    .padding(10)
-    .width(iced_widget::core::Length::Fill)
-    .style(move |_t: &iced_widget::Theme| {
-        byteui::interaction::cards::container_card(
-            false,
-            hovered,
-            byteui::theme::color::current().card,
-        )
-    });
+                .color(status_color)
+                .shaping(iced_widget::text::Shaping::Advanced),
+        );
+    }
+    body = body.push(
+        container(actions)
+            .width(iced_widget::core::Length::Fill)
+            .align_x(iced_widget::core::alignment::Horizontal::Right),
+    );
+    let card = container(body)
+        .padding(10)
+        .width(iced_widget::core::Length::Fill)
+        .style(move |_t: &iced_widget::Theme| {
+            byteui::interaction::cards::container_card(
+                false,
+                hovered,
+                byteui::theme::color::current().card,
+            )
+        });
     MouseArea::new(card)
         .on_enter(Message::Hover(
             HoverId::row(PanelKind::Ssh, ssh_tab_hover_key(&host.id)),
@@ -2118,50 +2188,7 @@ pub fn ssh_host_card<'a>(
     .align_y(iced_widget::core::alignment::Vertical::Center);
     col = col.push(buttons);
 
-    let (status_text, status_color) = match status {
-        TestStatus::Idle => (String::new(), byteui::theme::color::current().dim),
-        TestStatus::Testing => (
-            t("status.testing", "Testing…", locale),
-            byteui::theme::color::current().dim,
-        ),
-        TestStatus::Ok => (
-            t("status.ok", "✓ Connected", locale),
-            byteui::theme::color::current().green,
-        ),
-        TestStatus::UnknownHostKey { fingerprint } => (
-            crate::i18n::panel_text_args(
-                SSH_OWNER,
-                "status.unknown_host_key",
-                "⚠ Unknown host, fingerprint {fingerprint}",
-                locale,
-                &[("fingerprint", fingerprint)],
-            ),
-            byteui::theme::color::current().gold,
-        ),
-        TestStatus::KeyChanged { fingerprint } => (
-            crate::i18n::panel_text_args(
-                SSH_OWNER,
-                "status.key_changed",
-                "✗ Host key changed ({fingerprint}), refusing to connect",
-                locale,
-                &[("fingerprint", fingerprint)],
-            ),
-            byteui::theme::color::current().red,
-        ),
-        TestStatus::Err(e) => {
-            let inner = crate::i18n::render_localized(e, locale);
-            (
-                crate::i18n::panel_text_args(
-                    SSH_OWNER,
-                    "status.err",
-                    "✗ {err}",
-                    locale,
-                    &[("err", &inner)],
-                ),
-                byteui::theme::color::current().red,
-            )
-        }
-    };
+    let (status_text, status_color) = status_line(status, locale);
     if !status_text.is_empty() {
         col = col.push(
             text(status_text)
@@ -2388,6 +2415,37 @@ fn ssh_footer_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_terminal_connection_raises_a_toast_even_for_an_unknown_host() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState::default();
+        run(
+            &mut ws,
+            Message::UnknownKeyDetected(1, "A".into(), "SHA256:x".into(), vec![1]),
+            1,
+            repo.path(),
+        );
+        ws.take_outbox();
+        let err = terminal_error_unknown_host("SHA256:x");
+        run(
+            &mut ws,
+            Message::TerminalConnectFailed(1, "A".into(), 1, err),
+            1,
+            repo.path(),
+        );
+        assert_eq!(ws.take_outbox().len(), 1);
+    }
+
+    #[test]
+    fn retrying_after_trust_reopens_the_kind_of_tab_that_failed() {
+        let mut reopen = Some(("A".to_string(), SshTabKind::Sftp));
+        assert!(matches!(
+            pick_retry_message(&mut reopen, "A"),
+            Message::OpenSshTab(id, SshTabKind::Sftp) if id == "A"
+        ));
+        assert!(reopen.is_none());
+    }
 
     fn host(id: &str) -> SshHost {
         SshHost {
@@ -3265,7 +3323,7 @@ mod tests {
 
     #[test]
     fn trust_host_key_reopens_terminal_only_when_ids_match() {
-        let mut reopen = Some("A".to_string());
+        let mut reopen = Some(("A".to_string(), SshTabKind::Terminal));
         // id 命中 → 重开终端并清槽位。
         assert!(matches!(
             pick_retry_message(&mut reopen, "A"),
@@ -3273,12 +3331,12 @@ mod tests {
         ));
         assert_eq!(reopen, None);
         // 槽位清空后(id 不再匹配),信任别的/同一台都应落回测试连接。
-        let mut reopen2 = Some("B".to_string());
+        let mut reopen2 = Some(("B".to_string(), SshTabKind::Terminal));
         assert!(matches!(
             pick_retry_message(&mut reopen2, "A"),
             Message::TestConnection(_)
         ));
-        assert_eq!(reopen2.as_deref(), Some("B"));
+        assert_eq!(reopen2, Some(("B".to_string(), SshTabKind::Terminal)));
         // 与 reopen_after_trust 无关的直接测试连接路径。
         assert!(matches!(
             pick_retry_message(&mut None, "A"),
