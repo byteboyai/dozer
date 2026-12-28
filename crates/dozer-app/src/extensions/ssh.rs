@@ -1191,7 +1191,13 @@ pub fn update(
             ws_state.reset_draft_test();
             ws_state.draft_close_hover = false;
         }
-        Message::DeleteHostRequest(id) => ws_state.request_delete(id),
+        Message::DeleteHostRequest(id) => {
+            // 确认框和编辑弹窗不能同时开;表单留着的话,删完再点保存会把主机建回来。
+            ws_state.editing = None;
+            ws_state.reset_draft_test();
+            ws_state.draft_close_hover = false;
+            ws_state.request_delete(id);
+        }
         Message::DeleteHostCancel => ws_state.cancel_delete(),
         Message::DeleteHost(id) => {
             remove_host(ws_state, project_id, &id);
@@ -2224,7 +2230,7 @@ pub fn ssh_host_card<'a>(
         right = right.push(text_btn(
             t("form.delete", "Delete", locale),
             byteui::theme::color::current().red,
-            Message::DeleteHost(id.clone()),
+            Message::DeleteHostRequest(id.clone()),
         ));
     }
     right = right.push(text_btn(
@@ -2473,6 +2479,28 @@ fn ssh_footer_bar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asking_to_delete_from_the_editor_closes_it_and_waits_for_confirmation() {
+        let repo = tempfile::tempdir().unwrap();
+        let mut ws = WorkspaceState {
+            hosts: vec![host("A")],
+            ..Default::default()
+        };
+        run(&mut ws, Message::EditHostStart("A".into()), 1, repo.path());
+        run(
+            &mut ws,
+            Message::DeleteHostRequest("A".into()),
+            1,
+            repo.path(),
+        );
+        assert!(
+            ws.editing().is_none(),
+            "saving it again would bring the host back"
+        );
+        assert_eq!(ws.delete_confirm(), Some("A"));
+        assert_eq!(ws.hosts().len(), 1);
+    }
 
     const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
 
