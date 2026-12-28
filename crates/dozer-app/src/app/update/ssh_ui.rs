@@ -126,6 +126,7 @@ impl App {
                     ssh::SshTabKind::Terminal => ws.close_ssh_tab(io, &host_id, kind),
                     ssh::SshTabKind::Sftp => {
                         ws.sftp_tabs.remove(&host_id);
+                        ws.ssh_live.remove(&host_id, kind);
                         if ws.ssh_active.as_ref().map(|(h, k)| (h.as_str(), *k))
                             == Some((host_id.as_str(), ssh::SshTabKind::Sftp))
                         {

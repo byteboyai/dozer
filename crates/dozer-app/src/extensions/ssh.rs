@@ -116,8 +116,9 @@ pub mod sftp;
 /// agent 的 SFTP 工具:列目录、读、写单个文件。
 mod sftp_ops;
 
-/// 外部 agent 操作 SSH 主机:审批门禁与执行调度(主机查找、限流、输出截断等)。
 pub(crate) mod agent;
+/// 外部 agent 操作 SSH 主机:审批门禁与执行调度(主机查找、限流、输出截断等)。
+pub(crate) mod live;
 
 /// 私钥文件的解析、加载与「是否在项目内」判断。
 mod key_file;

@@ -282,6 +282,8 @@ pub struct Workspace {
     /// SSH 面板当前显示哪个 tab——身份寻址(不是下标),因为 tab 会被
     /// 用户关闭导致下标漂移。`None` = 没有任何 SSH 终端 tab 打开。
     pub(crate) ssh_active: Option<(String, ssh::SshTabKind)>,
+    /// 已经连上的 SSH 连接,agent 的 `ssh_*` 工具只能借用这里的。
+    pub(crate) ssh_live: ssh::live::LiveConns,
     /// SFTP tab 状态(阶段 3),按 host_id 去重——同一主机同时只有一个
     /// SFTP tab 有意义(见 spec 的既有论证)。
     pub(crate) sftp_tabs: HashMap<String, ssh::sftp::SftpTabState>,
@@ -617,6 +619,7 @@ impl Workspace {
             ssh_out_pending: HashMap::new(),
             ssh_tabs: Vec::new(),
             ssh_active: None,
+            ssh_live: Default::default(),
             sftp_tabs: HashMap::new(),
             ssh_tab_overflow_anchor: None,
             preview: crate::preview::new_preview_pane(),
@@ -911,6 +914,7 @@ impl Workspace {
         };
         let tab = self.ssh_tabs.remove(idx);
         tab.forwarder.abort();
+        self.ssh_live.remove(host_id, kind);
         // SSH 后端不需要 kill——drop `out`(tx)后 spawn_ssh_tab 的泵循环
         // `rx_out.recv() => None` 分支自然退出,同 close_tab 现有对
         // TabBackend::Custom 的既有处理口径(见 close_tab_skips_daemon_
@@ -1062,6 +1066,11 @@ impl Workspace {
         let password = ssh::keyring_password(project_id, &host_id);
         let (tx_out, mut rx_out) = mpsc::unbounded_channel::<SshOut>();
         let proxy = io.proxy.clone();
+        let live = self.ssh_live.open(
+            &host_id,
+            ssh::SshTabKind::Terminal,
+            ssh::trust::host_fingerprint(&host),
+        );
 
         let jh = io.handle.spawn(async move {
             let handshake_result = tokio::time::timeout(
@@ -1119,6 +1128,7 @@ impl Workspace {
                     return;
                 }
             };
+            let handle = StdArc::new(handle);
             // `handle` 必须留在作用域内到函数结尾(泵循环退出前),不能被
             // 提前丢弃——见设计文档"背景"末尾与本计划 Global Constraints。
             let channel = match handle.channel_open_session().await {
@@ -1169,6 +1179,8 @@ impl Workspace {
             {
                 return;
             }
+            // shell 就绪、页签已交给界面,这条连接才可借用。
+            live.connected(&handle);
 
             // 主机已登录:在同一个连接上开一个临时 session channel 采集
             // 操作系统信息(`cat /etc/os-release`),结果经 `FetchOsResult`
@@ -1252,6 +1264,11 @@ impl Workspace {
         );
 
         let host_id_for_task = host_id.clone();
+        let live = self.ssh_live.open(
+            &host_id,
+            ssh::SshTabKind::Sftp,
+            ssh::trust::host_fingerprint(&host),
+        );
         io.handle.spawn(async move {
             let handshake_result = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
@@ -1293,7 +1310,8 @@ impl Workspace {
             )));
             // `handle` 必须留在这个任务作用域内到循环结束——同阶段 2
             // 终端连接的既有约束,理由一样(不能提前析构掉 SSH 连接本身)。
-            let _handle_keepalive = handle;
+            let handle = StdArc::new(handle);
+            live.connected(&handle);
             while let Some(cmd) = cmd_rx.recv().await {
                 match cmd {
                     ssh::sftp::SftpCmd::ReadDir(dir) => {
