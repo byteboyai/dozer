@@ -792,6 +792,24 @@ impl Workspace {
         })
     }
 
+    /// 此刻能不能往这台主机的终端里敲命令(门禁和真正敲之前用同一套判定)。
+    pub(crate) fn ssh_may_type(&self, host_id: &str) -> Result<(), String> {
+        let tab = self
+            .ssh_terminal_tab(host_id)
+            .ok_or_else(|| ssh::agent::NOT_CONNECTED.to_string())?;
+        ssh::agent::may_type(&ssh::agent::TypeCheck {
+            alive: tab.alive,
+            alt: tab.model.alt_screen(),
+            dirty: self.ssh_line_dirty.get(host_id).copied().unwrap_or(false),
+            screen: tab.model.cursor_line(),
+            awaited: self
+                .ssh_runs
+                .get(host_id)
+                .is_some_and(|active| active.run.try_lock().is_err()),
+            pending: self.ssh_awaiting.contains(host_id),
+        })
+    }
+
     /// 把 agent 的命令敲进用户的终端;`instance` 来自 [`Self::ssh_terminal_instance`]。检查与写入在这一个调用里完成,中间不处理用户
     /// 输入;返回的守卫在收集完之前一直占着这个终端。
     pub(crate) fn ssh_agent_type(
@@ -813,17 +831,7 @@ impl Workspace {
             );
         }
         let tab_id = tab.tab_id;
-        ssh::agent::may_type(&ssh::agent::TypeCheck {
-            alive: tab.alive,
-            alt: tab.model.alt_screen(),
-            dirty: self.ssh_line_dirty.get(host_id).copied().unwrap_or(false),
-            screen: tab.model.cursor_line(),
-            awaited: self
-                .ssh_runs
-                .get(host_id)
-                .is_some_and(|active| active.run.try_lock().is_err()),
-            pending: self.ssh_awaiting.contains(host_id),
-        })?;
+        self.ssh_may_type(host_id)?;
         let (events, run) = ssh::agent::run_channel();
         let run = StdArc::new(tokio::sync::Mutex::new(run));
         let guard = run.clone().try_lock_owned().map_err(|_| not_connected())?;

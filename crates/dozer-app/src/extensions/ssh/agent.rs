@@ -22,7 +22,7 @@ pub(crate) use action::run_action;
 pub(crate) use dispatch::{
     Job, OPEN_TIMEOUT, TerminalJob, host_limiter, note_config_changed, prepare_job, run_job,
 };
-pub(crate) use dispatch::{NOT_CONNECTED, collect_terminal};
+pub(crate) use dispatch::{NOT_CONNECTED, check_liveness, collect_terminal, config_changed};
 #[cfg(test)]
 pub(super) use gate::decide_for;
 pub(crate) use gate::{auto_run_notice, decide};

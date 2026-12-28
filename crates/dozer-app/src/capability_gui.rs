@@ -433,14 +433,54 @@ async fn send_report(client: Client, result: CapabilityResult) {
 /// 在后台收集终端里那条命令的输出,结束后回报。
 fn spawn_terminal_collect(
     io: &ShellIo,
+    project_id: i64,
     call: ssh::agent::TerminalJob,
     run: tokio::sync::OwnedMutexGuard<ssh::agent::TerminalRun>,
 ) {
     let client = io.client.clone();
     io.handle.spawn(async move {
         let result =
-            ssh::agent::collect_terminal(&call.request_id, call.closed, run, call.timeout).await;
-        send_report(client, result).await;
+            ssh::agent::collect_terminal(&call.request_id, call.closed, run, call.timeout, || {
+                client.query_capability(project_id, &call.request_id)
+            })
+            .await;
+        if let Some(result) = result {
+            send_report(client.clone(), result).await;
+        }
+    });
+}
+
+/// 一条等着敲进终端的命令:先问守护进程调用方还在不在,回到界面线程再敲。
+#[derive(Debug, Clone)]
+pub(crate) struct PendingType {
+    pub project_id: i64,
+    pub request: CapabilityRequest,
+    pub bound: Option<String>,
+    /// 放行那一刻的配置与信任版本。
+    pub epoch: u64,
+}
+
+/// 用户点批准时 agent 可能刚取消(确认框最多 2 秒后才撤掉),所以敲之前再查一次。
+fn spawn_type_confirmation(io: &ShellIo, pending: PendingType) {
+    let client = io.client.clone();
+    let proxy = io.proxy.clone();
+    io.handle.spawn(async move {
+        let request_id = pending.request.request_id.clone();
+        let answer = client
+            .query_capability(pending.project_id, &request_id)
+            .await;
+        match ssh::agent::check_liveness(&request_id, answer) {
+            std::ops::ControlFlow::Continue(()) => {
+                let _ = proxy.send_event(Message::SshTypeConfirmed(Box::new(pending)));
+            }
+            std::ops::ControlFlow::Break(Some(result)) => send_report(client, result).await,
+            std::ops::ControlFlow::Break(None) => dozer_core::log_info!(
+                APPROVAL_LOG,
+                panel = "ssh",
+                request_id = request_id.as_str(),
+                "请求已不在等待,命令没有发进终端"
+            ),
+        }
     });
 }
 
@@ -626,7 +666,7 @@ impl App {
                 };
                 CapabilityResult::ok(&request.request_id, json!(selection))
             }
-            Plan::Ssh => return self.run_ssh_capability(io, project_id, &request, bound),
+            Plan::Ssh => return self.run_ssh_capability(io, project_id, &request, bound, None),
             Plan::Browser(request) => {
                 browser.push(*request);
                 return None;
@@ -654,14 +694,30 @@ impl App {
         }
     }
 
+    /// 调用方还在等:重新核对一遍再敲。
+    pub(crate) fn ssh_type_confirmed(&mut self, pending: PendingType) {
+        let io = self.shell_io();
+        if let Some(result) = self.run_ssh_capability(
+            &io,
+            pending.project_id,
+            &pending.request,
+            pending.bound.as_deref(),
+            Some(pending.epoch),
+        ) {
+            report_capability(&io, result);
+        }
+    }
+
     /// Serve one `ssh_*` capability from the project's loaded workspace.
-    /// `None` when a spawned task will report the result.
+    /// `None` when a spawned task will report the result. `confirmed`: the
+    /// config epoch of the first pass, once the caller was seen still waiting.
     fn run_ssh_capability(
         &mut self,
         io: &ShellIo,
         project_id: i64,
         request: &CapabilityRequest,
         bound: Option<&str>,
+        confirmed: Option<u64>,
     ) -> Option<CapabilityResult> {
         // 经审批等了一会儿再执行的请求,也要对着磁盘上最新的主机与信任来核对。
         self.refresh_ssh_authorization(project_id, request);
@@ -687,6 +743,28 @@ impl App {
                 match ssh::agent::prepare_job(request, hosts, scope, bound, epoch, live) {
                     Ok(job) => match job.into_terminal() {
                         Ok(call) => {
+                            if call.command.is_some() {
+                                match confirmed {
+                                    None => {
+                                        spawn_type_confirmation(
+                                            io,
+                                            PendingType {
+                                                project_id,
+                                                request: request.clone(),
+                                                bound: bound.map(str::to_owned),
+                                                epoch,
+                                            },
+                                        );
+                                        return None;
+                                    }
+                                    Some(granted) if granted != epoch => {
+                                        return Some(ssh::agent::config_changed(
+                                            &request.request_id,
+                                        ));
+                                    }
+                                    Some(_) => {}
+                                }
+                            }
                             // 检查与写入都在这一次调用里,不让出 GUI 线程。
                             let instance = ws.ssh_terminal_instance(&call.host_id);
                             let run = match &call.command {
@@ -700,7 +778,7 @@ impl App {
                             };
                             match run {
                                 Ok(run) => {
-                                    spawn_terminal_collect(io, call, run);
+                                    spawn_terminal_collect(io, project_id, call, run);
                                     None
                                 }
                                 Err(message) => Some(CapabilityResult::failed(

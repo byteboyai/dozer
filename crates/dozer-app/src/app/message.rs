@@ -369,6 +369,8 @@ pub enum Message {
     ApprovalDecide(crate::approval::ApprovalId, crate::approval::ApprovalChoice),
     /// 审批对应的请求已被别处终结(例如 daemon 侧已取消),撤掉队列项。
     ApprovalGone(crate::approval::ApprovalId),
+    /// `ssh_exec` 的调用方确认还在等,可以敲进终端了。
+    SshTypeConfirmed(Box<crate::capability_gui::PendingType>),
     /// UI 整体放大(Ctrl +)：放大/还原的全局 scale 乘一个步近因子,下一帧
     /// 按新 scale 重排全部图标/字号/间距/骨架。
     ZoomIn,

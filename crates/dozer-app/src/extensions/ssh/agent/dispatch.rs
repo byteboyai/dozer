@@ -211,17 +211,39 @@ impl<H> Job<H> {
     }
 }
 
-/// 收集终端里那条命令的输出。页签关掉或连接断开时立即结束。
-pub(crate) async fn collect_terminal(
+/// 收集途中多久问一次守护进程:调用方还在不在等。
+const STILL_WAITING_EVERY: Duration = Duration::from_secs(2);
+
+/// 收集终端里那条命令的输出。页签关掉或连接断开时立即结束。调用方不等了就放手
+/// (返回 `None`,没有结果可报):终端随即空出来,已到的输出留给 `ssh_terminal_wait`。
+pub(crate) async fn collect_terminal<Q, QF, QE>(
     request_id: &str,
     mut closed: watch::Receiver<()>,
     mut run: tokio::sync::OwnedMutexGuard<TerminalRun>,
     timeout: Duration,
-) -> CapabilityResult {
+    query: Q,
+) -> Option<CapabilityResult>
+where
+    Q: Fn() -> QF,
+    QF: Future<Output = Result<CapabilityResult, QE>>,
+{
+    let abandoned = async {
+        loop {
+            tokio::time::sleep(STILL_WAITING_EVERY).await;
+            // 问不到不算放弃。
+            if query()
+                .await
+                .is_ok_and(|answer| answer.status != CapabilityStatus::Running)
+            {
+                break;
+            }
+        }
+    };
     let outcome = tokio::select! {
         biased;
         _ = closed.changed() => Err(JobError::ConnectionClosed),
         report = run.collect(timeout) => report.map_err(|_| JobError::ConnectionClosed),
+        _ = abandoned => return None,
     };
     let value = outcome.map(|report| {
         serde_json::json!({
@@ -233,7 +255,7 @@ pub(crate) async fn collect_terminal(
             "exit_code": null,
         })
     });
-    job_result(request_id, value)
+    Some(job_result(request_id, value))
 }
 
 /// 执行一次已放行的调用:排到名额 → 核对请求仍在等待 → 在借来的连接上执行。
@@ -285,7 +307,7 @@ where
     Some(job_result(&request_id, outcome))
 }
 
-fn config_changed(request_id: &str) -> CapabilityResult {
+pub(crate) fn config_changed(request_id: &str) -> CapabilityResult {
     CapabilityResult::failed(
         request_id,
         CapabilityErrorClass::InvalidParams,
@@ -293,8 +315,8 @@ fn config_changed(request_id: &str) -> CapabilityResult {
     )
 }
 
-/// 请求还有人等就继续;`Break` 里是 [`run_job`] 该返回的值。
-fn check_liveness<E>(
+/// 请求还有人等就继续;`Break` 里是该返回的值(`None`:没人等,也没结果可报)。
+pub(crate) fn check_liveness<E>(
     request_id: &str,
     answer: Result<CapabilityResult, E>,
 ) -> ControlFlow<Option<CapabilityResult>> {
@@ -675,11 +697,37 @@ mod tests {
         drop(alive);
         let result = tokio::time::timeout(
             Duration::from_secs(2),
-            collect_terminal("r", closed, run, Duration::from_secs(60)),
+            collect_terminal("r", closed, run, Duration::from_secs(60), || async {
+                Ok::<_, ()>(CapabilityResult::running("r"))
+            }),
         )
         .await
-        .expect("must not hang");
+        .expect("must not hang")
+        .expect("still awaited");
         assert_eq!(result.error.unwrap().message, CONNECTION_CLOSED);
+    }
+
+    /// agent 取消了调用:别再替它占着终端。
+    #[tokio::test(start_paused = true)]
+    async fn an_abandoned_terminal_wait_releases_the_terminal() {
+        let (_sink, run) = super::super::terminal_run::run_channel();
+        let run = Arc::new(tokio::sync::Mutex::new(run));
+        let guard = run.clone().try_lock_owned().expect("free");
+        let (_alive, closed) = tokio::sync::watch::channel(());
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            collect_terminal("r", closed, guard, Duration::from_secs(600), || async {
+                Ok::<_, ()>(CapabilityResult::failed(
+                    "r",
+                    CapabilityErrorClass::Cancelled,
+                    "Cancelled",
+                ))
+            }),
+        )
+        .await
+        .expect("released early");
+        assert!(result.is_none());
+        assert!(run.try_lock().is_ok());
     }
 
     /// 页签一关,正在跑的调用立即结束。

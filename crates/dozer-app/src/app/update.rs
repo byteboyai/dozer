@@ -302,6 +302,7 @@ impl App {
                     self.approval_resolved(resolved);
                 }
             }
+            Message::SshTypeConfirmed(pending) => self.ssh_type_confirmed(*pending),
             Message::UnsavedExit(choice) => self.unsaved_choice(choice),
             Message::Toast(msg) => {
                 // 单变体枚举,模式不可反驳;先写日志再入队(与 `emit_toast` 同一个

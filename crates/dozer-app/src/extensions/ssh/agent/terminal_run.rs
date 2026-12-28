@@ -192,11 +192,13 @@ impl TerminalRun {
     }
 }
 
-/// 去掉控制序列与控制字符(保留换行和 Tab);退格删掉前一个字符。
+/// 去掉控制序列与控制字符(保留换行和 Tab);退格删掉前一个字符,单独的回车之后
+/// 写的内容盖掉这一行(进度条)。
 pub(crate) fn strip_control(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     let mut chars = text.chars();
     let mut out = String::with_capacity(text.len());
+    let mut returned = false;
     while let Some(c) = chars.next() {
         match c {
             '\x1b' => match chars.next() {
@@ -221,9 +223,18 @@ pub(crate) fn strip_control(bytes: &[u8]) -> String {
             '\x08' => {
                 out.pop();
             }
-            '\n' | '\t' => out.push(c),
-            c if c.is_control() => {}
-            c => out.push(c),
+            '\r' => returned = true,
+            '\n' => {
+                returned = false;
+                out.push(c);
+            }
+            c if c.is_control() && c != '\t' => {}
+            c => {
+                if std::mem::take(&mut returned) {
+                    out.truncate(out.rfind('\n').map_or(0, |at| at + 1));
+                }
+                out.push(c);
+            }
         }
     }
     out
@@ -250,6 +261,13 @@ mod tests {
 
     const LONG: Duration = Duration::from_secs(60);
     const SHORT: Duration = Duration::from_secs(3);
+
+    #[test]
+    fn a_carriage_return_overwrites_the_line() {
+        assert_eq!(strip_control(b"10%\r55%\r100%\r\ndone\r\n"), "100%\ndone\n");
+        assert_eq!(strip_control(b"a\r\r\nb\r"), "a\nb");
+        assert_eq!(strip_control(b"old line\r\x1b[Knew\n"), "new\n");
+    }
 
     #[tokio::test(start_paused = true)]
     async fn completes_after_quiet_at_a_prompt() {

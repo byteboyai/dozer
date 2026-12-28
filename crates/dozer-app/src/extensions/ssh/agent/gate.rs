@@ -59,19 +59,37 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
     ) {
         add_project_field(&mut ask.summary.fields, &project.name, ctx.locale);
     }
+    let terminal = ctx
+        .workspace
+        .filter(|_| ctx.request.capability == "ssh_exec")
+        .and_then(|ws| {
+            let key = host_key(ctx.request)?;
+            let host = target_host(ws.ssh.hosts(), key, ctx.bound).ok()?;
+            Some((ws, host.id.clone()))
+        });
+    if let Some((ws, host_id)) = &terminal {
+        decision = refuse_unusable_terminal(decision, ws.ssh_may_type(host_id));
+    }
     // 命令类:让用户看到它会接在哪个提示符后面。
-    if ctx.request.capability == "ssh_exec"
-        && let Decision::Ask(ask) = &mut decision
-        && let Some(ws) = ctx.workspace
-        && let Some(host) =
-            host_key(ctx.request).and_then(|key| target_host(ws.ssh.hosts(), key, ctx.bound).ok())
-        && let Some(line) = ws.ssh_prompt_line(&host.id)
+    if let Decision::Ask(ask) = &mut decision
+        && let Some((ws, host_id)) = &terminal
+        && let Some(line) = ws.ssh_prompt_line(host_id)
     {
         add_prompt_field(&mut ask.summary.fields, &line, ctx.locale);
         // 批准的是看到的这个提示符:执行时它变了(换了目录、身份)就不敲。
         ask.bound = ask.bound.as_deref().map(|bound| bind_prompt(bound, &line));
     }
     decision
+}
+
+/// 终端此刻敲不进去就直接回绝,别让用户白批一次。敲之前还会再查一遍。
+fn refuse_unusable_terminal(decision: Decision, usable: Result<(), String>) -> Decision {
+    match (decision, usable) {
+        (Decision::Ask(_) | Decision::Auto, Err(message)) => {
+            Decision::Fail(CapabilityErrorClass::InvalidParams, message)
+        }
+        (decision, _) => decision,
+    }
 }
 
 /// 提示符行来自远端,按单行过滤后显示。
@@ -1252,5 +1270,20 @@ mod tests {
         hosts[0].agent_auto_approve = true; // `AgentAutoApprove` 的效果
         assert_eq!(released(&queue, &hosts), [ids[2]]);
         assert!(queue.iter().any(|pending| pending.id == ids[1]));
+    }
+
+    #[test]
+    fn an_unusable_terminal_is_refused_before_asking() {
+        let busy = || Err("[terminal_busy] 忙".to_string());
+        let refused = refuse_unusable_terminal(Decision::Auto, busy());
+        assert!(matches!(refused, Decision::Fail(_, message) if message.contains("忙")));
+        assert!(matches!(
+            refuse_unusable_terminal(Decision::Auto, Ok(())),
+            Decision::Auto
+        ));
+        // 原本就失败的,保留原来的原因。
+        let other = Decision::Fail(CapabilityErrorClass::Internal, "原因".into());
+        let kept = refuse_unusable_terminal(other, busy());
+        assert!(matches!(kept, Decision::Fail(_, message) if message == "原因"));
     }
 }
