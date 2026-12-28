@@ -2954,12 +2954,11 @@ impl DozerMcpServer {
         let count = items.len();
         let dir = self.project_dir(project_id).await?;
         let task = self.task_commits(project_id, todo).await?;
-        // 不是仓库或还没有提交:复核照存,只是记不下提交号。
         let commits =
             tokio::task::spawn_blocking(move || crate::todo_review::owned_commits(&dir, task))
                 .await
                 .map_err(|e| McpError::internal_error(format!("{e}"), None))?
-                .unwrap_or_default();
+                .map_err(|e| McpError::internal_error(e, None))?;
         let (_, actor) = self
             .resolve_project_and_actor()
             .await

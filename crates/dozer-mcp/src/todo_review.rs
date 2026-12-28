@@ -51,8 +51,12 @@ pub(crate) struct TaskCommits {
     pub now_ms: u64,
 }
 
-/// 现在算作本任务的提交号:说明里写了编号的,和复核认为属于的。
+/// 现在算作本任务的提交号:说明里写了编号的,和复核认为属于的。项目不是 git 仓库时
+/// 没有提交;其它读取失败要报给调用方,不能当成"没有提交"。
 pub(crate) fn owned_commits(dir: &Path, task: TaskCommits) -> Result<Vec<String>, String> {
+    if Repo::discover_workdir(dir).is_err_and(|e| e.kind() == GitErrorKind::NotARepo) {
+        return Ok(Vec::new());
+    }
     let grouped = group(&task, &candidates(dir, task.created_ms)?);
     Ok(grouped
         .confirmed

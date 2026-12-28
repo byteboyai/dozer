@@ -888,6 +888,45 @@ async fn submit_requirement_review_records_current_commits() {
     assert_eq!(reviews[0].items[1].requirement, "要点二");
 }
 
+/// 读仓库出错时不能当"没有提交"存下去,否则详情里所有提交都被标成复核后新增。
+#[tokio::test]
+async fn requirement_review_is_refused_when_the_repository_cannot_be_read() {
+    let f = review_fixture().await;
+    std::fs::remove_dir_all(f.repo.path().join(".git/objects")).unwrap();
+    std::fs::create_dir(f.repo.path().join(".git/objects")).unwrap();
+    let error = f
+        .server
+        .submit_todo_requirement_review(Parameters(SubmitTodoRequirementReviewParams {
+            id: f.todo_id,
+            items: vec![requirement("要点", VerdictInput::Met)],
+        }))
+        .await;
+    assert!(error.is_err());
+    assert!(
+        f.client
+            .list_requirement_reviews(f.todo_id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+/// 项目不是 git 仓库是正常情况:照存,只是没有提交号。
+#[tokio::test]
+async fn requirement_review_without_a_repository_records_no_commits() {
+    let f = review_fixture().await;
+    std::fs::remove_dir_all(f.repo.path().join(".git")).unwrap();
+    f.server
+        .submit_todo_requirement_review(Parameters(SubmitTodoRequirementReviewParams {
+            id: f.todo_id,
+            items: vec![requirement("要点", VerdictInput::Met)],
+        }))
+        .await
+        .unwrap();
+    let reviews = f.client.list_requirement_reviews(f.todo_id).await.unwrap();
+    assert!(reviews[0].commits.is_empty());
+}
+
 #[tokio::test]
 async fn requirement_review_of_another_projects_task_is_rejected() {
     let f = review_fixture().await;
