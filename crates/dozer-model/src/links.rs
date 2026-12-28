@@ -180,11 +180,44 @@ pub fn apply_reviews(
 
 /// 复核会话就是做过这条任务的会话。
 pub fn is_self_review(review: &CommitReview, intervals: &[WorkInterval]) -> bool {
-    is_own_session(
-        review.session_id.as_deref(),
-        review.conversation_id.as_deref(),
+    is_self_reviewer(
+        &Reviewing {
+            agent: &review.agent,
+            session_id: review.session_id.as_deref(),
+            conversation_id: review.conversation_id.as_deref(),
+            at_ms: review.created_ms,
+        },
         intervals,
     )
+}
+
+/// 判断自评要看的复核者身份。
+pub struct Reviewing<'a> {
+    pub agent: &'a str,
+    pub session_id: Option<&'a str>,
+    pub conversation_id: Option<&'a str>,
+    /// 复核的时间:之后才开始的时段不参与判断"别人干过"。
+    pub at_ms: u64,
+}
+
+/// 提交复核与要求复核共用的自评规则:复核会话做过这条任务就算自评;但面板派发的
+/// 会话在开跑前就记了时段(会话号换 agent 后还会复用),所以它复核时,只要别的
+/// agent 在这条任务上干过活,就按他人算。
+pub fn is_self_reviewer(reviewer: &Reviewing<'_>, intervals: &[WorkInterval]) -> bool {
+    let dispatched_after_others = reviewer.session_id.is_some_and(is_dispatch_session)
+        && intervals.iter().any(|i| {
+            i.started_ms <= reviewer.at_ms
+                && i.agent.as_deref().is_some_and(|a| a != reviewer.agent)
+        });
+    !dispatched_after_others
+        && is_own_session(reviewer.session_id, reviewer.conversation_id, intervals)
+}
+
+/// 面板派发会话 id 的前缀。
+pub const DISPATCH_SESSION_PREFIX: &str = "task-";
+
+pub fn is_dispatch_session(session_id: &str) -> bool {
+    session_id.starts_with(DISPATCH_SESSION_PREFIX)
 }
 
 /// 这个会话(或对话)出现在任务的工作时段里。
@@ -375,6 +408,33 @@ mod tests {
             conversation_id: Some("c".into()),
             created_ms: 1,
         }
+    }
+
+    /// 面板派发的会话在开跑前就记了时段,光看"会话做没做过"分不出复核者。
+    #[test]
+    fn a_dispatched_review_after_another_agents_work_is_not_self() {
+        let worked = |session: &str, agent: &str, started_ms| WorkInterval {
+            session_id: Some(session.into()),
+            agent: Some(agent.into()),
+            ..interval(started_ms, None)
+        };
+        let mine = CommitReview {
+            session_id: Some("task-1-9".into()),
+            conversation_id: Some("task-1-9".into()),
+            created_ms: 10,
+            ..review("a", true)
+        };
+        let dispatched = worked("task-1-9", "codex", 5);
+        assert!(is_self_review(&mine, std::slice::from_ref(&dispatched)));
+        assert!(!is_self_review(
+            &mine,
+            &[worked("s1", "claude", 1), dispatched.clone()]
+        ));
+        // 复核之后别的 agent 才接手,不改变这次复核的身份。
+        assert!(is_self_review(
+            &mine,
+            &[dispatched, worked("s2", "claude", 11)]
+        ));
     }
 
     fn reviewed(commits: &[ReviewedCommit]) -> Vec<&str> {

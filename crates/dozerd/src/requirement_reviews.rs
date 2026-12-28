@@ -4,7 +4,7 @@
 use anyhow::{Result, bail};
 use dozer_core::protocol::{RequirementItem, RequirementReview};
 use dozer_core::sync::LockRecover;
-use dozer_model::links::is_own_session;
+use dozer_model::links::{Reviewing, is_self_reviewer};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::commit_reviews::{Reviewer, dispatch_agent};
@@ -86,16 +86,15 @@ impl TodoStore {
             }
             _ => reviewer.agent.to_owned(),
         };
-        // 面板派发的会话在开跑前就记了时段,"做过这条任务"对它恒成立:别的 agent
-        // 在这条任务上干过活时,按他人复核算。
-        let dispatched_after_others = reviewer
-            .session_id
-            .is_some_and(dozer_core::protocol::is_dispatch_session)
-            && intervals
-                .iter()
-                .any(|i| i.agent.as_deref().is_some_and(|other| other != agent));
-        let self_review = !dispatched_after_others
-            && is_own_session(reviewer.session_id, reviewer.conversation_id, &intervals);
+        let self_review = is_self_reviewer(
+            &Reviewing {
+                agent: &agent,
+                session_id: reviewer.session_id,
+                conversation_id: reviewer.conversation_id,
+                at_ms: created_ms,
+            },
+            &intervals,
+        );
         let review = RequirementReview {
             todo_id,
             self_review,

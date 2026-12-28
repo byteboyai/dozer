@@ -1167,15 +1167,15 @@ pub fn decode_line<T: DeserializeOwned>(line: &str) -> anyhow::Result<T> {
     Ok(serde_json::from_str(line)?)
 }
 
+use dozer_model::links::DISPATCH_SESSION_PREFIX;
+
 /// 面板派发的无头执行用的会话 id。它不是终端会话(不在会话列表里),同时也是
 /// 这次执行的对话 id。
 pub fn dispatch_session_id(todo_id: i64, now_ms: u64) -> String {
     format!("{DISPATCH_SESSION_PREFIX}{todo_id}-{now_ms}")
 }
 
-pub fn is_dispatch_session(session_id: &str) -> bool {
-    session_id.starts_with(DISPATCH_SESSION_PREFIX)
-}
+pub use dozer_model::links::is_dispatch_session;
 
 /// 派发执行的会话 id 里带的任务号;不是派发会话时返回 `None`。
 pub fn dispatch_todo_id(session_id: &str) -> Option<i64> {
@@ -1186,8 +1186,6 @@ pub fn dispatch_todo_id(session_id: &str) -> Option<i64> {
         .parse()
         .ok()
 }
-
-const DISPATCH_SESSION_PREFIX: &str = "task-";
 
 #[cfg(test)]
 mod tests {
