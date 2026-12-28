@@ -39,6 +39,7 @@ pub const HANDLED: &[&str] = &[
     "git_log_selection",
     "ssh_list_hosts",
     "ssh_exec",
+    "ssh_terminal_wait",
     "ssh_sftp_list",
     "ssh_sftp_read",
     "ssh_sftp_write",
@@ -157,8 +158,8 @@ pub(crate) fn plan(request: &CapabilityRequest, project_loaded: bool) -> Plan {
                 }))
             }
         }
-        "ssh_list_hosts" | "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write"
-        | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
+        "ssh_list_hosts" | "ssh_exec" | "ssh_terminal_wait" | "ssh_sftp_list" | "ssh_sftp_read"
+        | "ssh_sftp_write" | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
             if project_loaded {
                 Plan::Ssh
             } else {
@@ -217,10 +218,14 @@ pub(crate) fn browser_result_report(
 /// The `ssh_list_hosts` result: what an agent may know about the configured
 /// hosts. Deliberately a whitelist of fields — never the key path, a password
 /// or anything from the keychain.
-pub(crate) fn list_hosts_value(hosts: &[SshHost]) -> serde_json::Value {
+pub(crate) fn list_hosts_value<H>(
+    hosts: &[SshHost],
+    live: &ssh::live::LiveConns<H>,
+) -> serde_json::Value {
     let hosts: Vec<_> = hosts
         .iter()
         .map(|host| {
+            let fingerprint = ssh::trust::host_fingerprint(host);
             json!({
                 "id": host.id,
                 "name": host.name,
@@ -232,6 +237,8 @@ pub(crate) fn list_hosts_value(hosts: &[SshHost]) -> serde_json::Value {
                     AuthMethod::PrivateKey { .. } => "private_key",
                 },
                 "agent_auto_approve": host.agent_auto_approve,
+                "connected": live.connection(&host.id, &fingerprint).is_some(),
+                "has_terminal": live.terminal_instance(&host.id, &fingerprint).is_some(),
             })
         })
         .collect();
@@ -421,6 +428,20 @@ async fn send_report(client: Client, result: CapabilityResult) {
         }
     })
     .await;
+}
+
+/// 在后台收集终端里那条命令的输出,结束后回报。
+fn spawn_terminal_collect(
+    io: &ShellIo,
+    call: ssh::agent::TerminalJob,
+    run: tokio::sync::OwnedMutexGuard<ssh::agent::TerminalRun>,
+) {
+    let client = io.client.clone();
+    io.handle.spawn(async move {
+        let result =
+            ssh::agent::collect_terminal(&call.request_id, call.closed, run, call.timeout).await;
+        send_report(client, result).await;
+    });
 }
 
 /// Run a cleared `ssh_*` call in the background; the task reports its own result,
@@ -654,20 +675,43 @@ impl App {
         match request.capability.as_str() {
             "ssh_list_hosts" => Some(CapabilityResult::ok(
                 &request.request_id,
-                list_hosts_value(ws.ssh.hosts()),
+                list_hosts_value(ws.ssh.hosts(), &ws.ssh_live),
             )),
-            "ssh_exec" | "ssh_sftp_list" | "ssh_sftp_read" | "ssh_sftp_write"
-            | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
+            "ssh_exec" | "ssh_terminal_wait" | "ssh_sftp_list" | "ssh_sftp_read"
+            | "ssh_sftp_write" | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
                 let (hosts, scope) = (ws.ssh.hosts(), ws.ssh.local_scope());
                 // 授权是对此刻的主机配置与信任给的:先记版本再取快照(同在 UI 线程),
                 // 之后任何等待里它们变了,job 都不会执行。
                 let epoch = ssh::agent::host_limiter().config_epoch();
                 let live = &ws.ssh_live;
                 match ssh::agent::prepare_job(request, hosts, scope, bound, epoch, live) {
-                    Ok(job) => {
-                        spawn_ssh_job(io, project_id, job);
-                        None
-                    }
+                    Ok(job) => match job.into_terminal() {
+                        Ok(call) => {
+                            // 检查与写入都在这一次调用里,不让出 GUI 线程。
+                            let instance = ws.ssh_terminal_instance(&call.host_id);
+                            let run = match &call.command {
+                                Some(command) => {
+                                    ws.ssh_agent_type(&call.host_id, instance, command)
+                                }
+                                None => ws.ssh_agent_wait(&call.host_id, instance),
+                            };
+                            match run {
+                                Ok(run) => {
+                                    spawn_terminal_collect(io, call, run);
+                                    None
+                                }
+                                Err(message) => Some(CapabilityResult::failed(
+                                    &request.request_id,
+                                    CapabilityErrorClass::InvalidParams,
+                                    message,
+                                )),
+                            }
+                        }
+                        Err(job) => {
+                            spawn_ssh_job(io, project_id, *job);
+                            None
+                        }
+                    },
                     Err(message) => Some(CapabilityResult::failed(
                         &request.request_id,
                         CapabilityErrorClass::InvalidParams,
@@ -992,10 +1036,39 @@ mod tests {
             ),
             host("b", AuthMethod::Password, true),
         ];
-        let text = serde_json::to_string(&list_hosts_value(&hosts)).unwrap();
+        let text = serde_json::to_string(&list_hosts_value(
+            &hosts,
+            &ssh::live::LiveConns::<()>::default(),
+        ))
+        .unwrap();
         assert!(!text.contains("key_path"), "{text}");
         assert!(!text.contains("id_secret"), "{text}");
         assert!(!text.contains("password\":"), "{text}");
+    }
+
+    #[test]
+    fn list_hosts_reports_connection_state() {
+        let host = host("a1", AuthMethod::Password, false);
+        let mut live = ssh::live::LiveConns::<()>::default();
+        let state = |live: &ssh::live::LiveConns<()>| {
+            let value = list_hosts_value(std::slice::from_ref(&host), live);
+            (
+                value["hosts"][0]["connected"].clone(),
+                value["hosts"][0]["has_terminal"].clone(),
+                value.to_string(),
+            )
+        };
+        assert_eq!(state(&live).0, false);
+        let writer = live.open(
+            "a1",
+            ssh::SshTabKind::Terminal,
+            ssh::trust::host_fingerprint(&host),
+        );
+        let handle = std::sync::Arc::new(());
+        writer.connected(&handle);
+        let (connected, has_terminal, text) = state(&live);
+        assert_eq!((connected, has_terminal), (true.into(), true.into()));
+        assert!(!text.contains("key_path") && !text.contains("\"password\":"));
     }
 
     #[test]
@@ -1010,14 +1083,16 @@ mod tests {
             ),
             host("b", AuthMethod::Password, true),
         ];
-        let value = list_hosts_value(&hosts);
+        let value = list_hosts_value(&hosts, &ssh::live::LiveConns::<()>::default());
         assert_eq!(
             value,
             json!({"hosts": [
                 {"id": "a", "name": "name-a", "host": "example.com", "port": 2222,
-                 "username": "deploy", "auth": "private_key", "agent_auto_approve": false},
+                 "username": "deploy", "auth": "private_key", "agent_auto_approve": false,
+                 "connected": false, "has_terminal": false},
                 {"id": "b", "name": "name-b", "host": "example.com", "port": 2222,
-                 "username": "deploy", "auth": "password", "agent_auto_approve": true},
+                 "username": "deploy", "auth": "password", "agent_auto_approve": true,
+                 "connected": false, "has_terminal": false},
             ]})
         );
     }
@@ -1064,6 +1139,7 @@ mod tests {
             "git_log_selection",
             "ssh_list_hosts",
             "ssh_exec",
+            "ssh_terminal_wait",
             "ssh_sftp_list",
             "ssh_sftp_read",
             "ssh_sftp_write",

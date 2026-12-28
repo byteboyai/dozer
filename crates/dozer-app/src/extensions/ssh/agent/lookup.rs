@@ -118,9 +118,14 @@ pub(super) fn target_host<'a>(
     }
 }
 
+/// 请求里的 `host` 参数原文。
+pub(super) fn host_key(request: &CapabilityRequest) -> Option<&str> {
+    request.args.get("host")?.as_str()
+}
+
 /// 请求指向的主机 id(审计日志用);解析不到为 `None`。
 pub(crate) fn request_host_id(request: &CapabilityRequest, hosts: &[SshHost]) -> Option<String> {
-    let key = request.args.get("host")?.as_str()?;
+    let key = host_key(request)?;
     resolve_host(hosts, key).ok().map(|host| host.id.clone())
 }
 

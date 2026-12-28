@@ -105,6 +105,7 @@ fn each_feature_group_removes_exactly_its_tools() {
             &[
                 "ssh_list_hosts",
                 "ssh_exec",
+                "ssh_terminal_wait",
                 "ssh_sftp_list",
                 "ssh_sftp_read",
                 "ssh_sftp_write",
@@ -217,6 +218,7 @@ fn ssh_group_tools_appear_only_when_the_feature_is_on() {
     for name in [
         "ssh_list_hosts",
         "ssh_exec",
+        "ssh_terminal_wait",
         "ssh_sftp_list",
         "ssh_sftp_read",
         "ssh_sftp_write",

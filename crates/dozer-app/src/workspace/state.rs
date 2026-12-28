@@ -284,6 +284,10 @@ pub struct Workspace {
     pub(crate) ssh_active: Option<(String, ssh::SshTabKind)>,
     /// 已经连上的 SSH 连接,agent 的 `ssh_*` 工具只能借用这里的。
     pub(crate) ssh_live: ssh::live::LiveConns,
+    /// 用户在某台主机的终端里是否有敲了还没提交的输入(按主机 id)。
+    pub(crate) ssh_line_dirty: HashMap<String, bool>,
+    /// 每台主机最近一条 agent 敲进终端的命令。
+    pub(crate) ssh_runs: HashMap<String, ssh::agent::ActiveRun>,
     /// SFTP tab 状态(阶段 3),按 host_id 去重——同一主机同时只有一个
     /// SFTP tab 有意义(见 spec 的既有论证)。
     pub(crate) sftp_tabs: HashMap<String, ssh::sftp::SftpTabState>,
@@ -620,6 +624,8 @@ impl Workspace {
             ssh_tabs: Vec::new(),
             ssh_active: None,
             ssh_live: Default::default(),
+            ssh_line_dirty: Default::default(),
+            ssh_runs: Default::default(),
             sftp_tabs: HashMap::new(),
             ssh_tab_overflow_anchor: None,
             preview: crate::preview::new_preview_pane(),
@@ -725,12 +731,13 @@ impl Workspace {
 
     /// 把字节写进 SSH 面板当前显示的 tab。镜像 `send_input`,操作对象
     /// 换成 `ssh_tabs`/`ssh_active`。
-    pub(crate) fn ssh_send_input(&self, io: &ShellIo, bytes: Vec<u8>) {
+    pub(crate) fn ssh_send_input(&mut self, io: &ShellIo, bytes: Vec<u8>) {
         let _ = io; // ssh_tabs 里只会是 TabBackend::Custom,不需要 io.client/handle,
         // 保留参数是为了和 send_input 签名对齐、调用方不用分叉判断
-        let Some((host_id, _kind)) = self.ssh_active.as_ref() else {
+        let Some((host_id, _kind)) = self.ssh_active.clone() else {
             return;
         };
+        self.ssh_user_typed(&host_id, &bytes);
         let Some(tab) = self
             .ssh_tabs
             .iter()
@@ -740,6 +747,138 @@ impl Workspace {
         };
         let svc: StdArc<dyn SessionService> = StdArc::new(io.client.clone());
         dozer_panel_agent::tabs::send_to_tab(tab, &svc, &io.handle, bytes);
+    }
+
+    /// 用户往这台主机的终端里发了字节(按键或粘贴;终端自动应答不走这里)。
+    pub(crate) fn ssh_user_typed(&mut self, host_id: &str, bytes: &[u8]) {
+        let dirty = self.ssh_line_dirty.entry(host_id.to_string()).or_default();
+        *dirty = ssh::agent::line_dirty_after(*dirty, bytes);
+        if let Some(run) = self.ssh_runs.get(host_id) {
+            run.events.send(ssh::agent::RunEvent::UserInput);
+        }
+    }
+
+    fn ssh_terminal_tab(&self, host_id: &str) -> Option<&SessionTab> {
+        self.ssh_tabs
+            .iter()
+            .find(|t| t.info.id.strip_prefix("ssh:") == Some(host_id))
+    }
+
+    /// 这台主机当前的终端页签实例号(主机配置须与建连时一致)。
+    pub(crate) fn ssh_terminal_instance(&self, host_id: &str) -> Option<u64> {
+        let host = self.ssh.hosts().iter().find(|h| h.id == host_id)?;
+        self.ssh_live
+            .terminal_instance(host_id, &ssh::trust::host_fingerprint(host))
+    }
+
+    /// 终端光标所在行,给确认框看。
+    pub(crate) fn ssh_prompt_line(&self, host_id: &str) -> Option<String> {
+        let (before, after) = self.ssh_terminal_tab(host_id)?.model.cursor_line();
+        Some(format!("{before}{after}"))
+    }
+
+    /// 同一个终端页签上有没有还没结束的 agent 命令。
+    pub(crate) fn ssh_agent_run_in_flight(&self, host_id: &str, current: Option<u64>) -> bool {
+        self.ssh_runs.get(host_id).is_some_and(|active| {
+            Some(active.instance) == current
+                && active.run.try_lock().map_or(true, |run| !run.finished())
+        })
+    }
+
+    /// 把 agent 的命令敲进用户的终端;`instance` 来自 [`Self::ssh_terminal_instance`]。检查与写入在这一个调用里完成,中间不处理用户
+    /// 输入;返回的守卫在收集完之前一直占着这个终端。
+    pub(crate) fn ssh_agent_type(
+        &mut self,
+        host_id: &str,
+        instance: Option<u64>,
+        command: &str,
+    ) -> Result<tokio::sync::OwnedMutexGuard<ssh::agent::TerminalRun>, String> {
+        let not_connected = || ssh::agent::NOT_CONNECTED.to_string();
+        let instance = instance.ok_or_else(not_connected)?;
+        let tab = self.ssh_terminal_tab(host_id).ok_or_else(not_connected)?;
+        ssh::agent::may_type(&ssh::agent::TypeCheck {
+            alive: tab.alive,
+            alt: tab.model.alt_screen(),
+            dirty: self.ssh_line_dirty.get(host_id).copied().unwrap_or(false),
+            screen: tab.model.cursor_line(),
+            awaited: self
+                .ssh_runs
+                .get(host_id)
+                .is_some_and(|active| active.run.try_lock().is_err()),
+        })?;
+        let (events, run) = ssh::agent::run_channel();
+        let run = StdArc::new(tokio::sync::Mutex::new(run));
+        let guard = run.clone().try_lock_owned().map_err(|_| not_connected())?;
+        let tab = self
+            .ssh_tabs
+            .iter_mut()
+            .find(|t| t.info.id.strip_prefix("ssh:") == Some(host_id))
+            .ok_or_else(not_connected)?;
+        tab.model.scroll_to_bottom();
+        tab.model.selection_clear();
+        let TabBackend::Custom(out) = &tab.backend else {
+            return Err(not_connected());
+        };
+        out.send(SshOut::Data(format!("{command}\r").into_bytes()))
+            .map_err(|_| not_connected())?;
+        self.ssh_runs.insert(
+            host_id.to_string(),
+            ssh::agent::ActiveRun {
+                events,
+                run,
+                instance,
+            },
+        );
+        Ok(guard)
+    }
+
+    /// 继续等上一条命令;不发送任何字节。
+    pub(crate) fn ssh_agent_wait(
+        &self,
+        host_id: &str,
+        current: Option<u64>,
+    ) -> Result<tokio::sync::OwnedMutexGuard<ssh::agent::TerminalRun>, String> {
+        let active = self
+            .ssh_runs
+            .get(host_id)
+            .filter(|active| Some(active.instance) == current)
+            .ok_or("[no_command] 这台主机上没有在进行的 agent 命令,先用 ssh_exec")?;
+        let guard = active
+            .run
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| "[terminal_busy] 已经有一个调用在等这条命令")?;
+        Ok(guard)
+    }
+
+    /// 终端页签收到输出(已喂进终端模型之后)。
+    pub(crate) fn ssh_terminal_output(&self, tab_id: usize, bytes: &[u8]) {
+        let Some(tab) = self.ssh_tabs.iter().find(|t| t.tab_id == tab_id) else {
+            return;
+        };
+        let Some(active) = tab
+            .info
+            .id
+            .strip_prefix("ssh:")
+            .and_then(|host_id| self.ssh_runs.get(host_id))
+        else {
+            return;
+        };
+        let (before, after) = tab.model.cursor_line();
+        active.events.send(ssh::agent::RunEvent::Output {
+            bytes: bytes.to_vec(),
+            screen: ssh::agent::Screen {
+                before,
+                after,
+                alt: tab.model.alt_screen(),
+            },
+        });
+    }
+
+    /// 页签新开或关掉:之前的行状态与在途命令都作废。
+    pub(crate) fn ssh_forget_terminal(&mut self, host_id: &str) {
+        self.ssh_line_dirty.remove(host_id);
+        self.ssh_runs.remove(host_id);
     }
 
     /// 加载(或刷新)当前项目的会话列表(联查总结，标题+摘要预览)
@@ -915,6 +1054,9 @@ impl Workspace {
         let tab = self.ssh_tabs.remove(idx);
         tab.forwarder.abort();
         self.ssh_live.remove(host_id, kind);
+        if kind == ssh::SshTabKind::Terminal {
+            self.ssh_forget_terminal(host_id);
+        }
         // SSH 后端不需要 kill——drop `out`(tx)后 spawn_ssh_tab 的泵循环
         // `rx_out.recv() => None` 分支自然退出,同 close_tab 现有对
         // TabBackend::Custom 的既有处理口径(见 close_tab_skips_daemon_
@@ -1062,6 +1204,7 @@ impl Workspace {
         let project_id = project.id;
         let tab_id = self.next_tab_id;
         self.next_tab_id += 1;
+        self.ssh_forget_terminal(&host_id);
 
         let password = ssh::keyring_password(project_id, &host_id);
         let (tx_out, mut rx_out) = mpsc::unbounded_channel::<SshOut>();

@@ -16,14 +16,19 @@ mod terminal_guard;
 mod terminal_run;
 #[cfg(test)]
 mod test_support;
+mod typing;
 
 pub(crate) use action::run_action;
 pub(crate) use dispatch::{
-    Job, OPEN_TIMEOUT, host_limiter, note_config_changed, prepare_job, run_job,
+    Job, OPEN_TIMEOUT, TerminalJob, host_limiter, note_config_changed, prepare_job, run_job,
 };
+pub(crate) use dispatch::{NOT_CONNECTED, collect_terminal};
 #[cfg(test)]
 pub(super) use gate::decide_for;
 pub(crate) use gate::{auto_run_notice, decide};
 pub(crate) use local::LocalScope;
 pub(super) use local::{Destination, PartialFile};
 pub(crate) use lookup::request_host_id;
+pub(crate) use terminal_guard::line_dirty_after;
+pub(crate) use terminal_run::{RunEvent, Screen, TerminalRun, run_channel};
+pub(crate) use typing::{ActiveRun, TypeCheck, may_type};

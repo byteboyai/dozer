@@ -119,6 +119,8 @@ mod sftp_ops;
 pub(crate) mod agent;
 /// 外部 agent 操作 SSH 主机:审批门禁与执行调度(主机查找、限流、输出截断等)。
 pub(crate) mod live;
+#[cfg(test)]
+mod shared_terminal_tests;
 
 /// 私钥文件的解析、加载与「是否在项目内」判断。
 mod key_file;

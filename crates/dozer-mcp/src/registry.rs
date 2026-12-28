@@ -72,6 +72,7 @@ pub const DECLS: &[CapabilityDecl] = &[
     // ssh:外部 agent 操作用户配置的 SSH 主机(声明在 dozer-panel-ssh)。
     dozer_panel_ssh::LIST_HOSTS.decl,
     dozer_panel_ssh::EXEC.decl,
+    dozer_panel_ssh::TERMINAL_WAIT.decl,
     dozer_panel_ssh::SFTP_LIST.decl,
     dozer_panel_ssh::SFTP_READ.decl,
     dozer_panel_ssh::SFTP_WRITE.decl,

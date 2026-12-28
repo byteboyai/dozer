@@ -1,0 +1,168 @@
+//! agent 敲进用户终端这条路在 `Workspace` 上的行为。
+
+use std::time::Duration;
+
+use dozer_core::protocol::{AgentKind, AgentState, SessionInfo};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+use crate::osc::OscScanner;
+use crate::term::term_model::TerminalModel;
+use crate::workspace::{SessionTab, SshOut, TabBackend, Workspace};
+
+/// 一个停在 `h$ ` 提示符的终端页签;返回值收到的就是发往远端的字节。
+fn terminal(rt: &tokio::runtime::Runtime) -> (Workspace, UnboundedReceiver<SshOut>) {
+    let (tx, rx) = unbounded_channel();
+    let mut model = TerminalModel::new(80, 24);
+    let _ = model.feed(b"h$ ");
+    let tab = SessionTab {
+        info: SessionInfo {
+            id: "ssh:a1".into(),
+            name: "web".into(),
+            command: "ssh".into(),
+            cwd: "/tmp".into(),
+            alive: true,
+            created_ms: 0,
+            agent_state: AgentState::Idle,
+            transcript_path: None,
+            project_id: None,
+            agent: AgentKind::Unknown,
+        },
+        model,
+        alive: true,
+        agent_state: AgentState::Idle,
+        agent: AgentKind::Unknown,
+        transcript_path: None,
+        osc: OscScanner::new(),
+        cwd: None,
+        last_exit: None,
+        command_phase: Default::default(),
+        llm_model: None,
+        permission_mode: None,
+        last_activity: None,
+        workspace_override: None,
+        tab_id: 7,
+        forwarder: rt.spawn(async {}),
+        backend: TabBackend::Custom(tx),
+    };
+    let mut ws = Workspace::empty_for_project_placeholder();
+    ws.ssh_tabs.push(tab);
+    (ws, rx)
+}
+
+fn sent(rx: &mut UnboundedReceiver<SshOut>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while let Ok(SshOut::Data(data)) = rx.try_recv() {
+        bytes.extend(data);
+    }
+    bytes
+}
+
+fn output(ws: &mut Workspace, bytes: &[u8]) {
+    let _ = ws.ssh_tabs[0].model.feed(bytes);
+    ws.ssh_terminal_output(7, bytes);
+}
+
+fn refused<T>(outcome: Result<T, String>) -> String {
+    match outcome {
+        Ok(_) => panic!("accepted"),
+        Err(message) => message,
+    }
+}
+
+#[test]
+fn agent_type_writes_command_and_carriage_return() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, mut rx) = terminal(&rt);
+    let _guard = ws.ssh_agent_type("a1", Some(1), "ls -la").expect("typed");
+    assert_eq!(sent(&mut rx), b"ls -la\r");
+    // 这条还在等:第二条不发任何字节。
+    let error = refused(ws.ssh_agent_type("a1", Some(1), "pwd"));
+    assert!(error.starts_with("[terminal_busy]"), "{error}");
+    assert!(sent(&mut rx).is_empty());
+}
+
+#[test]
+fn a_refused_command_sends_nothing() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, mut rx) = terminal(&rt);
+    // 敲了又退格,行上什么都不剩,仍按脏行处理。
+    ws.ssh_user_typed("a1", b"r");
+    ws.ssh_user_typed("a1", b"\x7f");
+    let error = refused(ws.ssh_agent_type("a1", Some(1), "ls"));
+    assert!(error.contains("Ctrl-U"), "{error}");
+    let error = refused(ws.ssh_agent_type("a1", None, "ls"));
+    assert!(error.starts_with("[not_connected]"), "{error}");
+    assert!(sent(&mut rx).is_empty());
+    ws.ssh_user_typed("a1", b"\x15");
+    assert!(ws.ssh_agent_type("a1", Some(1), "ls").is_ok());
+}
+
+/// 命令停在读输入上:不算完成,下一条命令被拒。
+#[test]
+fn a_command_blocked_on_input_refuses_the_next_one() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, _rx) = terminal(&rt);
+    drop(ws.ssh_agent_type("a1", Some(1), "read x").expect("typed"));
+    output(&mut ws, b"read x\r\n");
+    let error = refused(ws.ssh_agent_type("a1", Some(1), "ls"));
+    assert!(error.starts_with("[terminal_busy]"), "{error}");
+}
+
+#[test]
+fn user_keys_mark_the_line_dirty_and_notify_the_run() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, _rx) = terminal(&rt);
+    let mut guard = ws.ssh_agent_type("a1", Some(1), "ls").expect("typed");
+    ws.ssh_user_typed("a1", b"x");
+    assert_eq!(ws.ssh_line_dirty.get("a1"), Some(&true));
+    let report = rt
+        .block_on(guard.collect(Duration::from_millis(10)))
+        .unwrap();
+    assert!(report.user_interfered);
+}
+
+/// 终端自动应答(设备查询)走输出路径,不算用户输入。
+#[test]
+fn terminal_replies_do_not_mark_dirty() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, _rx) = terminal(&rt);
+    output(&mut ws, b"\x1b[6n");
+    assert!(!ws.ssh_line_dirty.get("a1").copied().unwrap_or(false));
+}
+
+#[test]
+fn output_reaches_the_waiting_run_and_wait_continues_it() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, mut rx) = terminal(&rt);
+    assert!(refused(ws.ssh_agent_wait("a1", Some(1))).starts_with("[no_command]"));
+    assert!(!ws.ssh_agent_run_in_flight("a1", Some(1)));
+    let mut guard = ws.ssh_agent_type("a1", Some(1), "make").expect("typed");
+    sent(&mut rx);
+    assert!(refused(ws.ssh_agent_wait("a1", Some(1))).starts_with("[terminal_busy]"));
+    output(&mut ws, b"make\r\none\r\n");
+    let report = rt
+        .block_on(guard.collect(Duration::from_millis(10)))
+        .unwrap();
+    assert!(report.output.contains("one") && !report.completed);
+    drop(guard);
+    assert!(ws.ssh_agent_run_in_flight("a1", Some(1)));
+    assert!(!ws.ssh_agent_run_in_flight("a1", Some(2)));
+    let mut guard = ws.ssh_agent_wait("a1", Some(1)).expect("still running");
+    assert!(sent(&mut rx).is_empty(), "waiting sends nothing");
+    output(&mut ws, b"two\r\nh$ ");
+    let report = rt.block_on(guard.collect(Duration::from_secs(5))).unwrap();
+    assert!(report.completed, "{report:?}");
+    drop(guard);
+    assert!(!ws.ssh_agent_run_in_flight("a1", Some(1)));
+}
+
+#[test]
+fn forgetting_the_terminal_ends_the_run() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, _rx) = terminal(&rt);
+    let mut guard = ws
+        .ssh_agent_type("a1", Some(1), "tail -f log")
+        .expect("typed");
+    ws.ssh_forget_terminal("a1");
+    assert!(rt.block_on(guard.collect(Duration::from_secs(60))).is_err());
+}

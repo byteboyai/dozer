@@ -1747,6 +1747,11 @@ impl App {
             // ——atuin/claude 等 TUI 依赖它（此前丢弃导致探测超时）。
             tab.ingest_osc(&bytes);
             let responses = tab.model.feed(&bytes);
+            // 借用在这里断一下:推给在途的 agent 命令要读整个 workspace。
+            ws.ssh_terminal_output(tab_id, &bytes);
+            let Some(tab) = ws.tab_by_id_mut(tab_id) else {
+                return;
+            };
             if responses.is_empty() || !tab.alive {
                 return;
             }

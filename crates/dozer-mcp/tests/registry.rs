@@ -20,7 +20,7 @@ fn golden_names() -> Vec<String> {
 #[test]
 fn registry_names_equal_the_golden_tools_list() {
     let mut names: Vec<&str> = dozer_mcp::registry::DECLS.iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 59, "注册表应恰好声明 59 条能力");
+    assert_eq!(names.len(), 60, "注册表应恰好声明 60 条能力");
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
@@ -97,6 +97,7 @@ fn registry_groups_match_the_feature_groups() {
             &[
                 "ssh_list_hosts",
                 "ssh_exec",
+                "ssh_terminal_wait",
                 "ssh_sftp_list",
                 "ssh_sftp_read",
                 "ssh_sftp_write",
@@ -114,7 +115,7 @@ fn registry_groups_match_the_feature_groups() {
         );
     }
     let total: usize = expected.iter().map(|(_, names)| names.len()).sum();
-    assert_eq!(total, 59);
+    assert_eq!(total, 60);
 }
 
 #[test]
@@ -243,6 +244,7 @@ const DECLARATIONS: &[&str] = &[
     "git_log_selection git_log/git_log ReadOnly Gui(Parallel,5000ms,read,uncancellable)",
     "ssh_list_hosts ssh/ssh ReadOnly Gui(Parallel,1020000ms,read,cancellable)",
     "ssh_exec ssh/ssh NeedsApproval Gui(Parallel,1020000ms,mutating,cancellable)",
+    "ssh_terminal_wait ssh/ssh NeedsApproval Gui(Parallel,1020000ms,read,cancellable)",
     "ssh_sftp_list ssh/ssh NeedsApproval Gui(Parallel,1020000ms,read,cancellable)",
     "ssh_sftp_read ssh/ssh NeedsApproval Gui(Parallel,1020000ms,read,cancellable)",
     "ssh_sftp_write ssh/ssh NeedsApproval Gui(Parallel,1020000ms,mutating,cancellable)",

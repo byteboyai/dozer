@@ -1,6 +1,6 @@
 //! SSH 面板给外部 agent 的能力声明(spec `2026-12-22-ssh-agent-tools-design.md`)。
 //!
-//! 八个工具:`ssh_list_hosts` 只读;其余(执行命令与 SFTP 读写)都走 GUI 总线,
+//! 九个工具:`ssh_list_hosts` 只读;其余(执行命令与 SFTP 读写)都走 GUI 总线,
 //! 且必须经用户审批后才执行(该主机设为自动批准时除外)。这里只有"是什么":
 //! 名称、说明、参数 schema、策略、执行位置与常量;处理器在别处。
 //! 刻意不依赖 GUI / dozerd / SSH 库。
@@ -46,6 +46,16 @@ pub struct ExecParams {
     pub host: String,
     /// 要在远端执行的命令。
     pub command: String,
+    /// 超时秒数,默认 60,上限 600。
+    #[serde(default)]
+    pub timeout_secs: Option<u32>,
+}
+
+/// `ssh_terminal_wait` 的参数。
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct TerminalWaitParams {
+    /// 主机的 `id` 或精确 `name`。
+    pub host: String,
     /// 超时秒数,默认 60,上限 600。
     #[serde(default)]
     pub timeout_secs: Option<u32>,
@@ -131,6 +141,9 @@ fn no_params_schema() -> serde_json::Value {
 fn exec_schema() -> serde_json::Value {
     dozer_capability::schema_of::<ExecParams>()
 }
+fn wait_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<TerminalWaitParams>()
+}
 fn list_schema() -> serde_json::Value {
     dozer_capability::schema_of::<SftpListParams>()
 }
@@ -154,11 +167,18 @@ pub const LIST_HOSTS: CapabilityToolSpec = CapabilityToolSpec {
     params_schema: no_params_schema,
 };
 
-/// `ssh_exec`:在远端主机上执行一条命令。
+/// `ssh_exec`:把一条命令敲进用户的终端。
 pub const EXEC: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_exec", CapabilityPolicy::NeedsApproval, true),
-    description: "在用户配置的 SSH 主机上执行一条命令,返回退出码与输出(stdout/stderr)。host 是主机的 id 或精确 name(见 ssh_list_hosts)。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。timeout_secs 是 Dozer 等待命令结束的最长秒数,默认 60、上限 600;timed_out 为 true 只表示 Dozer 不再等待,远端命令可能仍在运行,重试前先检查。输出超过 65536 字节时保留开头 16384 字节与结尾,截断中间并标记。同一主机最多同时进行 3 个请求。exit_code 为 null 表示退出状态未知(例如连接中断或超时),不代表成功;命令若在后台留下仍占用输出的子进程会一直等到超时,请把后台进程的输出重定向。",
+    description: "把一条单行命令敲进用户的终端(Dozer SSH 面板里这台主机的终端页签)并返回之后的输出,用户全程看得到;沿用终端当前的身份、目录与环境。要求用户已经连着这台主机,agent 不能自己连接。host 是主机的 id 或精确 name(见 ssh_list_hosts)。必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。终端在全屏程序里、用户当前行有没提交的输入、光标不在 shell 提示符上、或还有一条 agent 命令在进行时直接拒绝([terminal_busy])。没有退出码(exit_code 固定为 null),输出里 stdout 与错误输出合在一起;需要退出码时在命令后接 `; echo $?`。completed 为 true 表示输出静默后回到了提示符(这是推断);为 false 时命令可能仍在运行,用 ssh_terminal_wait 继续等,timeout_secs 默认 60、上限 600。waiting_for_input 表示终端在要口令或确认,只能由用户在终端里处理。user_interfered 表示期间用户敲过键。输出超过 65536 字节时保留开头与结尾,截断中间。",
     params_schema: exec_schema,
+};
+
+/// `ssh_terminal_wait`:继续等同一条命令。
+pub const TERMINAL_WAIT: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_terminal_wait", CapabilityPolicy::NeedsApproval, false),
+    description: "继续等待上一条 ssh_exec 敲进用户终端的命令,返回上次之后的新输出;不发送任何字节;命令发送前已经过审批,不需要再次确认。返回字段同 ssh_exec。没有在进行的 agent 命令时报错([no_command])。要停止命令只能由用户在终端里按 Ctrl-C。host 是主机的 id 或精确 name,timeout_secs 默认 60、上限 600。",
+    params_schema: wait_schema,
 };
 
 /// `ssh_sftp_list`:列出远端目录。
@@ -203,10 +223,11 @@ pub const SFTP_DOWNLOAD: CapabilityToolSpec = CapabilityToolSpec {
     params_schema: transfer_schema,
 };
 
-/// 全部八个工具,顺序即对外展示顺序。
+/// 全部九个工具,顺序即对外展示顺序。
 pub const SPECS: &[&CapabilityToolSpec] = &[
     &LIST_HOSTS,
     &EXEC,
+    &TERMINAL_WAIT,
     &SFTP_LIST,
     &SFTP_READ,
     &SFTP_WRITE,
@@ -228,6 +249,7 @@ mod tests {
             [
                 "ssh_list_hosts",
                 "ssh_exec",
+                "ssh_terminal_wait",
                 "ssh_sftp_list",
                 "ssh_sftp_read",
                 "ssh_sftp_write",
@@ -299,22 +321,18 @@ mod tests {
     }
 
     #[test]
-    fn exec_description_says_null_exit_code_means_unknown() {
+    fn exec_description_says_it_types_into_the_users_terminal() {
         let d = EXEC.description;
-        assert!(
-            d.contains("exit_code 为 null 表示退出状态未知") && d.contains("不代表成功"),
-            "{d}"
-        );
-        // 留在后台、仍占着输出的子进程会让调用一直等到超时。
-        assert!(d.contains("后台") && d.contains("重定向"), "{d}");
-    }
-
-    #[test]
-    fn exec_description_warns_that_a_timeout_does_not_stop_the_command() {
-        let d = EXEC.description;
-        for part in ["timed_out", "不再等待", "可能仍在运行", "重试前先检查"] {
+        for part in [
+            "用户的终端",
+            "没有退出码",
+            "; echo $?",
+            "completed",
+            "waiting_for_input",
+        ] {
             assert!(d.contains(part), "missing {part}: {d}");
         }
+        assert!(!d.contains("stderr"), "{d}");
     }
 
     #[test]

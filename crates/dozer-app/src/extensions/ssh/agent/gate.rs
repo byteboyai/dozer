@@ -3,9 +3,9 @@
 use dozer_core::protocol::{CapabilityErrorClass, CapabilityRequest};
 
 use super::action::{self, Action};
-use super::dispatch::NOT_CONNECTED;
+use super::dispatch::{NO_COMMAND, NOT_CONNECTED};
 use super::local::LocalScope;
-use super::lookup::{bind_terminal, join_bound, split_terminal, target_host};
+use super::lookup::{bind_terminal, host_key, join_bound, split_terminal, target_host};
 use crate::approval::{
     ApprovalAsk, ApprovalSummary, Decision, GateContext, RememberOffer, sanitize_line,
 };
@@ -22,6 +22,15 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
         .workspace
         .is_some_and(|ws| ws.ssh.agent_trust_available());
     let scope = ctx.workspace.map(|ws| ws.ssh.local_scope().clone());
+    if ctx.request.capability == "ssh_terminal_wait" {
+        let running = |host: &SshHost| {
+            ctx.workspace.is_some_and(|ws| {
+                ws.ssh_agent_run_in_flight(&host.id, ws.ssh_terminal_instance(&host.id))
+            })
+        };
+        let hosts = ctx.workspace.map(|ws| ws.ssh.hosts());
+        return wait_decision(ctx.request, hosts, &running);
+    }
     // 只有用户已连着的主机能用;命令类还要求是终端页签。
     let connected = |host: &SshHost| {
         let live = &ctx.workspace?.ssh_live;
@@ -48,7 +57,48 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
     ) {
         add_project_field(&mut ask.summary.fields, &project.name, ctx.locale);
     }
+    // 命令类:让用户看到它会接在哪个提示符后面。
+    if ctx.request.capability == "ssh_exec"
+        && let Decision::Ask(ask) = &mut decision
+        && let Some(ws) = ctx.workspace
+        && let Some(host) =
+            host_key(ctx.request).and_then(|key| target_host(ws.ssh.hosts(), key, ctx.bound).ok())
+        && let Some(line) = ws.ssh_prompt_line(&host.id)
+    {
+        add_prompt_field(&mut ask.summary.fields, &line, ctx.locale);
+    }
     decision
+}
+
+/// 提示符行来自远端,按单行过滤后显示。
+fn add_prompt_field(fields: &mut Vec<(String, String)>, line: &str, locale: &str) {
+    let at = fields.len().saturating_sub(1);
+    let label = t("agent.field_prompt", "Current prompt", locale);
+    fields.insert(at, (label, sanitize_line(line)));
+}
+
+/// `ssh_terminal_wait` 不发送任何字节:有在途命令就放行(那条命令已经问过了),
+/// 否则直接失败。
+fn wait_decision(
+    request: &CapabilityRequest,
+    hosts: Option<&[SshHost]>,
+    in_flight: &dyn Fn(&SshHost) -> bool,
+) -> Decision {
+    let found = hosts.zip(host_key(request));
+    let host = match found.map(|(hosts, key)| target_host(hosts, key, None)) {
+        Some(Ok(host)) => host,
+        Some(Err(message)) => {
+            return Decision::Fail(CapabilityErrorClass::InvalidParams, message);
+        }
+        None => {
+            return Decision::Fail(CapabilityErrorClass::InvalidParams, NO_COMMAND.to_string());
+        }
+    };
+    if in_flight(host) {
+        Decision::Auto
+    } else {
+        Decision::Fail(CapabilityErrorClass::InvalidParams, NO_COMMAND.to_string())
+    }
 }
 
 /// 放在「发起 agent」之前:谁在哪个项目里要什么,读起来连在一起。
@@ -209,6 +259,14 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
             ),
             fields: vec![
                 (
+                    t("agent.field_terminal", "Runs in", locale),
+                    t(
+                        "agent.shared_terminal",
+                        "Typed into your terminal, with its current identity and directory",
+                        locale,
+                    ),
+                ),
+                (
                     t("agent.field_command_size", "Command size", locale),
                     args(
                         "agent.command_size",
@@ -229,6 +287,12 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
                 ),
             ],
             detail: Some(command),
+        },
+        // 从不询问(见 `wait_decision`)。
+        Action::Wait { .. } => ActionSummary {
+            title: String::new(),
+            fields: Vec::new(),
+            detail: None,
         },
         Action::List { path } => ActionSummary {
             title: args(
@@ -482,6 +546,54 @@ mod tests {
     }
 
     #[test]
+    fn wait_gate_is_auto_only_with_a_run() {
+        let hosts = [host("a1", "web")];
+        let mut request = exec_request("web");
+        request.capability = "ssh_terminal_wait".into();
+        let decide = |running: bool| wait_decision(&request, Some(&hosts), &|_| running);
+        assert!(matches!(decide(true), Decision::Auto));
+        assert!(matches!(
+            decide(false),
+            Decision::Fail(CapabilityErrorClass::InvalidParams, m) if m.starts_with("[no_command]")
+        ));
+    }
+
+    #[test]
+    fn exec_dialog_shows_prompt_line_and_shared_terminal_note() {
+        let mut fields = expect_ask(decide_with(&host("a1", "web"), Some(1), None))
+            .summary
+            .fields;
+        add_prompt_field(&mut fields, "root@web:/srv# ", "zh-CN");
+        let value = |label: &str| {
+            fields
+                .iter()
+                .find(|(name, _)| name == label)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(value("当前提示符"), Some("root@web:/srv# "));
+        assert!(value("执行位置").expect("note").contains("你的终端"));
+    }
+
+    #[test]
+    fn a_multi_line_command_is_refused_before_asking() {
+        let mut request = exec_request("web");
+        request.args["command"] = "ls\nrm x".into();
+        let decision = decide_for(
+            &request,
+            Some(&[host("a1", "web")]),
+            true,
+            &LocalScope::default(),
+            "zh-CN",
+            None,
+            &online,
+        );
+        assert!(matches!(
+            decision,
+            Decision::Fail(CapabilityErrorClass::InvalidParams, m) if m.contains("单行")
+        ));
+    }
+
+    #[test]
     fn dialog_no_longer_shows_key_file_fields() {
         let ask = expect_ask(decide_with(&key_host("/keys/deploy"), Some(1), None));
         for (_, value) in ask.summary.fields {
@@ -588,7 +700,7 @@ mod tests {
 
     #[test]
     fn ask_summary_shows_the_whole_command_and_the_host() {
-        let long = format!("{COMMAND}\n{}", "x".repeat(5_000));
+        let long = format!("{COMMAND} {}", "x".repeat(5_000));
         let mut request = exec_request("web");
         request.args["command"] = long.clone().into();
         let hosts = [host("a1", "web")];
@@ -607,7 +719,7 @@ mod tests {
         // 主机、地址在前,命令大小与超时居中,发起方在最后。
         assert_eq!(values[..2], ["web", "u@h:22"]);
         assert_eq!(values.last(), Some(&"Claude"));
-        assert_eq!(values.len(), 5, "{values:?}");
+        assert_eq!(values.len(), 6, "{values:?}");
         assert_eq!(ask.summary.detail.as_deref(), Some(long.as_str()));
 
         request.actor = None;
@@ -1036,8 +1148,8 @@ mod tests {
         let hosts = [host("a1", &name)];
         let mut requests = sftp_requests().to_vec();
         requests.push(exec_request("a1"));
-        // `ssh_list_hosts` 不审批,没有标题;其余工具一个不漏。
-        assert_eq!(requests.len(), dozer_panel_ssh::SPECS.len() - 1);
+        // `ssh_list_hosts` 与 `ssh_terminal_wait` 从不询问,没有标题;其余一个不漏。
+        assert_eq!(requests.len(), dozer_panel_ssh::SPECS.len() - 2);
         for mut request in requests {
             request.args["host"] = "a1".into();
             let has_path = ["path", "remote_path"].into_iter().any(|key| {

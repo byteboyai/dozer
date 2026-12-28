@@ -47,6 +47,8 @@ struct Shared {
     saw_newline: bool,
     interfered: bool,
     closed: bool,
+    /// 命令结束后用户又敲了键:之后的输出不属于这条命令。
+    sealed: bool,
     last_event: Option<Instant>,
 }
 
@@ -70,7 +72,11 @@ impl RunSink {
     pub(crate) fn send(&self, event: RunEvent) {
         self.0.update(|shared| {
             match event {
-                RunEvent::UserInput => shared.interfered = true,
+                RunEvent::UserInput => {
+                    shared.interfered = true;
+                    shared.sealed |= matches!(quiet_state(shared), State::Completed);
+                }
+                RunEvent::Output { .. } if shared.sealed => {}
                 RunEvent::Output { bytes, screen } => {
                     shared.saw_newline |= bytes.contains(&b'\n');
                     shared.buffer.push(&bytes);
@@ -317,6 +323,30 @@ mod tests {
         drop(sink);
         assert!(matches!(waiting.await.unwrap(), Err(RunClosed)));
         assert!(start.elapsed() < LONG);
+    }
+
+    /// 命令结束后用户接着用终端:那些输出不属于 agent 的命令。
+    #[tokio::test(start_paused = true)]
+    async fn user_typing_after_the_prompt_seals_the_run() {
+        let (sink, mut run) = run_channel();
+        sink.send(out("ls\r\na\r\nh$ ", "h$ "));
+        sink.send(RunEvent::UserInput);
+        sink.send(out("cat secret\r\nTOKEN\r\nh$ ", "h$ "));
+        let report = run.collect(LONG).await.unwrap();
+        assert!(report.completed);
+        assert_eq!(report.output, "ls\na\nh$ ");
+    }
+
+    /// 命令还没结束时的输入(比如回答它的提问)不截断输出。
+    #[tokio::test(start_paused = true)]
+    async fn user_answering_a_running_command_keeps_collecting() {
+        let (sink, mut run) = run_channel();
+        sink.send(out("sudo x\r\nPassword: ", "Password: "));
+        sink.send(RunEvent::UserInput);
+        sink.send(out("\r\ndone\r\nh$ ", "h$ "));
+        let report = run.collect(LONG).await.unwrap();
+        assert!(report.completed && report.user_interfered);
+        assert!(report.output.contains("done"));
     }
 
     #[test]

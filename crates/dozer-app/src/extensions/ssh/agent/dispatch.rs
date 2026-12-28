@@ -20,9 +20,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use super::action::{self, Action};
 use super::local::LocalScope;
 use super::lookup::{split_terminal, target_host};
+use super::terminal_run::TerminalRun;
+use crate::extensions::ssh::SshHost;
 use crate::extensions::ssh::live::{Conn, LiveConns, PanelHandle};
 use crate::extensions::ssh::trust::host_fingerprint;
-use crate::extensions::ssh::{SshError, SshHost};
+use tokio::sync::watch;
 
 /// 在现有连接上开通道、起 SFTP 子系统的上限。
 pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -34,13 +36,9 @@ pub(crate) enum JobError {
     ConnectionClosed,
     /// 在现有连接上开通道超时。
     OpenTimeout,
-    /// 打开 channel 失败;命令没有发出。
-    Ssh(SshError),
-    /// 执行请求发出之后才失败;命令可能已在主机上执行。
-    AfterExec(SshError),
-    /// 执行途中 panic(多半来自 SSH/SFTP 库)。
+    /// 执行过程中 panic。
     Panicked,
-    /// 已连上但文件操作没成功;文案直接给 agent。
+    /// SFTP 操作失败,文案已经可以直接给 agent。
     Sftp(String),
 }
 
@@ -100,6 +98,8 @@ pub(crate) fn host_limiter() -> &'static HostLimiter {
 pub(crate) const NOT_CONNECTED: &str =
     "[not_connected] 这台主机没有打开的连接:请让用户在 Dozer 的 SSH 面板里连接后再试";
 
+pub(crate) const NO_COMMAND: &str = "[no_command] 这台主机上没有在进行的 agent 命令,先用 ssh_exec";
+
 pub(crate) const CONNECTION_CLOSED: &str = "[not_connected] 连接已关闭,操作中止";
 
 /// 排队等名额期间主机配置或信任设置变了。
@@ -152,7 +152,10 @@ pub(crate) fn prepare_job<H>(
     let host = target_host(hosts, &host_key, bound)?.clone();
     let fingerprint = host_fingerprint(&host);
     // 命令类要敲进终端页签;且必须还是批准时的那一个。
-    if request.capability == "ssh_exec" {
+    if matches!(
+        request.capability.as_str(),
+        "ssh_exec" | "ssh_terminal_wait"
+    ) {
         let current = live.terminal_instance(&host.id, &fingerprint);
         if current.is_none() || approved_terminal.is_some_and(|n| Some(n) != current) {
             return Err(NOT_CONNECTED.into());
@@ -169,6 +172,62 @@ pub(crate) fn prepare_job<H>(
         action,
         pinned_epoch: config_epoch,
     })
+}
+
+/// 要在用户终端里完成的调用;不持有连接句柄。
+pub(crate) struct TerminalJob {
+    pub request_id: String,
+    pub host_id: String,
+    /// `None` 表示只是继续等上一条命令。
+    pub command: Option<String>,
+    pub timeout: Duration,
+    pub closed: watch::Receiver<()>,
+}
+
+impl<H> Job<H> {
+    /// 命令类交给终端;SFTP 类原样退回。
+    pub(crate) fn into_terminal(self) -> Result<TerminalJob, Box<Self>> {
+        let (command, timeout_secs) = match &self.action {
+            Action::Exec {
+                command,
+                timeout_secs,
+            } => (Some(command.clone()), *timeout_secs),
+            Action::Wait { timeout_secs } => (None, *timeout_secs),
+            _ => return Err(Box::new(self)),
+        };
+        Ok(TerminalJob {
+            request_id: self.request_id,
+            host_id: self.host.id,
+            command,
+            timeout: Duration::from_secs(timeout_secs.into()),
+            closed: self.conn.closed,
+        })
+    }
+}
+
+/// 收集终端里那条命令的输出。页签关掉或连接断开时立即结束。
+pub(crate) async fn collect_terminal(
+    request_id: &str,
+    mut closed: watch::Receiver<()>,
+    mut run: tokio::sync::OwnedMutexGuard<TerminalRun>,
+    timeout: Duration,
+) -> CapabilityResult {
+    let outcome = tokio::select! {
+        biased;
+        _ = closed.changed() => Err(JobError::ConnectionClosed),
+        report = run.collect(timeout) => report.map_err(|_| JobError::ConnectionClosed),
+    };
+    let value = outcome.map(|report| {
+        serde_json::json!({
+            "completed": report.completed,
+            "waiting_for_input": report.waiting_for_input,
+            "user_interfered": report.user_interfered,
+            "output": report.output,
+            "truncated": report.truncated,
+            "exit_code": null,
+        })
+    });
+    job_result(request_id, value)
 }
 
 /// 执行一次已放行的调用:排到名额 → 核对请求仍在等待 → 在借来的连接上执行。
@@ -264,36 +323,8 @@ pub(in crate::extensions::ssh) fn job_result(
             "Dozer 内部错误,这次调用中止;操作可能已部分执行".to_string(),
         ),
         Err(JobError::Sftp(message)) => (CapabilityErrorClass::Internal, message),
-        Err(JobError::Ssh(error)) => {
-            let message = host_key_message(&error).unwrap_or_else(|| match error {
-                SshError::AuthFailed => {
-                    "认证失败:请让用户在 Dozer 的 SSH 面板里检查这台主机的密码或私钥".to_string()
-                }
-                other => format!("SSH 连接出错({other}),这次操作没有执行"),
-            });
-            (CapabilityErrorClass::Internal, message)
-        }
-        Err(JobError::AfterExec(error)) => (
-            CapabilityErrorClass::Internal,
-            format!("SSH 执行出错({error});命令若已发出,可能已在主机上执行"),
-        ),
     };
     CapabilityResult::failed(request_id, class, message)
-}
-
-/// 主机密钥未确认/已变更时给 agent 的固定文案(带机器可读前缀);其余错误返回 `None`。
-pub(crate) fn host_key_message(err: &SshError) -> Option<String> {
-    match err {
-        SshError::UnknownHostKey { fingerprint, .. } => Some(format!(
-            "host_key_unverified: 这台主机的密钥尚未被用户确认(指纹 {fingerprint})。\
-             agent 不能自行接受主机密钥;请让用户先在 Dozer 的 SSH 面板里手动连接一次并确认指纹,然后重试。"
-        )),
-        SshError::KeyChanged { fingerprint } => Some(format!(
-            "host_key_changed: 这台主机的密钥与已记录的不一致(当前指纹 {fingerprint}),可能存在中间人风险。\
-             agent 不能自行接受主机密钥;请让用户先在 Dozer 的 SSH 面板里手动连接一次并核对、确认指纹,然后重试。"
-        )),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -305,26 +336,6 @@ mod tests {
     use crate::extensions::ssh::test_server::start_with;
     use crate::extensions::ssh::test_sftp_server::Quirks;
     use std::cell::Cell;
-
-    #[test]
-    fn host_key_messages_have_the_expected_prefixes() {
-        let unknown = SshError::UnknownHostKey {
-            fingerprint: "SHA256:abc".into(),
-            key_bytes: vec![1, 2, 3],
-        };
-        let m = host_key_message(&unknown).unwrap();
-        assert!(m.starts_with("host_key_unverified: "));
-        assert!(m.contains("SHA256:abc"));
-        let changed = SshError::KeyChanged {
-            fingerprint: "SHA256:def".into(),
-        };
-        assert!(
-            host_key_message(&changed)
-                .unwrap()
-                .starts_with("host_key_changed: ")
-        );
-        assert!(host_key_message(&SshError::AuthFailed).is_none());
-    }
 
     // ---- 执行绑定展示过的主机 ----
 
@@ -608,43 +619,6 @@ mod tests {
         }
     }
 
-    /// 只有命令可能已经发出时才提醒「可能已执行」。
-    #[tokio::test]
-    async fn only_failures_after_the_exec_request_say_the_command_may_have_run() {
-        const SUFFIX: &str = "可能已在主机上执行";
-        let message = |error| job_result("r", Err(error)).error.expect("error").message;
-        let exec = |command: &str| Action::Exec {
-            command: command.into(),
-            timeout_secs: 5,
-        };
-
-        let before = [
-            JobError::ConnectionClosed,
-            JobError::OpenTimeout,
-            JobError::Ssh(SshError::AuthFailed),
-            JobError::Ssh(SshError::UnknownHostKey {
-                fingerprint: "SHA256:abc".into(),
-                key_bytes: vec![1],
-            }),
-            JobError::Ssh(SshError::KeyChanged {
-                fingerprint: "SHA256:def".into(),
-            }),
-        ];
-        for error in before {
-            let message = message(error);
-            assert!(!message.contains(SUFFIX), "{message}");
-        }
-
-        let (_port, handle) = start_with(Quirks::default()).await;
-        let lost = run_action(&handle, exec("drop")).await;
-        let lost = message(lost.expect_err("the connection drops mid-command"));
-        assert!(lost.contains(SUFFIX), "{lost}");
-        // 连接已断,连 channel 都打不开:这一条没有发出。
-        let unsent = run_action(&handle, exec("echo hi")).await;
-        let unsent = message(unsent.expect_err("the connection is gone"));
-        assert!(!unsent.contains(SUFFIX), "{unsent}");
-    }
-
     #[tokio::test]
     async fn exec_clamps_the_timeout_before_running() {
         for (requested, expected) in [(Some(0), 1), (None, 60), (Some(9999), 600)] {
@@ -670,35 +644,36 @@ mod tests {
     }
 
     #[test]
-    fn ssh_errors_map_to_prefixed_messages() {
-        let mapped = |error: JobError| {
-            let result = job_result("r1", Err(error));
-            assert_eq!(result.request_id, "r1");
-            let error = result.error.expect("error");
-            (error.class, error.message)
-        };
-        let (_, m) = mapped(JobError::Ssh(SshError::UnknownHostKey {
-            fingerprint: "SHA256:abc".into(),
-            key_bytes: vec![1],
-        }));
-        assert!(m.starts_with("host_key_unverified"), "{m}");
-        let (_, m) = mapped(JobError::Ssh(SshError::KeyChanged {
-            fingerprint: "SHA256:def".into(),
-        }));
-        assert!(m.starts_with("host_key_changed"), "{m}");
-        let (class, m) = mapped(JobError::Ssh(SshError::AuthFailed));
-        assert_eq!(class, CapabilityErrorClass::Internal);
-        assert!(m.starts_with("认证失败"), "{m}");
+    fn job_errors_map_to_their_classes() {
+        let class = |error| job_result("r", Err(error)).error.expect("error").class;
         assert_eq!(
-            mapped(JobError::OpenTimeout),
-            (
-                CapabilityErrorClass::Timeout,
-                "在现有连接上打开通道超时".to_string()
-            )
+            class(JobError::ConnectionClosed),
+            CapabilityErrorClass::InvalidParams
         );
-        let (class, m) = mapped(JobError::Ssh(russh::Error::Disconnect.into()));
-        assert_eq!(class, CapabilityErrorClass::Internal);
-        assert!(m.contains(&russh::Error::Disconnect.to_string()), "{m}");
+        assert_eq!(class(JobError::OpenTimeout), CapabilityErrorClass::Timeout);
+        assert_eq!(class(JobError::Panicked), CapabilityErrorClass::Internal);
+        assert_eq!(
+            class(JobError::Sftp("x".into())),
+            CapabilityErrorClass::Internal
+        );
+    }
+
+    /// 连接断了,正在等终端输出的调用立即结束。
+    #[tokio::test]
+    async fn a_closed_connection_ends_the_terminal_wait() {
+        let (_sink, run) = super::super::terminal_run::run_channel();
+        let run = Arc::new(tokio::sync::Mutex::new(run))
+            .try_lock_owned()
+            .expect("free");
+        let (alive, closed) = tokio::sync::watch::channel(());
+        drop(alive);
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            collect_terminal("r", closed, run, Duration::from_secs(60)),
+        )
+        .await
+        .expect("must not hang");
+        assert_eq!(result.error.unwrap().message, CONNECTION_CLOSED);
     }
 
     /// 页签一关,正在跑的调用立即结束。

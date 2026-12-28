@@ -6,16 +6,17 @@ use std::path::Path;
 use dozer_core::protocol::CapabilityRequest;
 use dozer_panel_ssh::{
     ExecParams, SFTP_READ_DEFAULT_BYTES, SFTP_READ_MAX_BYTES, SFTP_WRITE_MAX_BYTES, SftpListParams,
-    SftpReadParams, SftpRemoveParams, SftpTransferParams, SftpWriteParams,
+    SftpReadParams, SftpRemoveParams, SftpTransferParams, SftpWriteParams, TerminalWaitParams,
 };
 use russh::client::{Handle, Handler};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::dispatch::{JobError, OPEN_TIMEOUT};
-use super::exec::{clamp_timeout_secs, run_exec};
+use super::exec::clamp_timeout_secs;
 use super::local::{LocalScope, ResolvedDestination, ResolvedSource};
 use super::lookup::{LOCAL_CHANGED, split_bound};
+use super::terminal_guard::check_command;
 use crate::extensions::ssh::SshError;
 use crate::extensions::ssh::sftp::{open_raw_sftp_on, open_sftp_on};
 use crate::extensions::ssh::sftp_ops::{
@@ -28,6 +29,10 @@ use crate::extensions::ssh::sftp_ops::{
 pub(crate) enum Action {
     Exec {
         command: String,
+        timeout_secs: u32,
+    },
+    /// 继续等同一条命令,不发送任何字节。
+    Wait {
         timeout_secs: u32,
     },
     List {
@@ -95,11 +100,20 @@ fn parse(request: &CapabilityRequest, scope: &LocalScope) -> Result<(String, Act
                 request,
                 "ssh_exec 参数无法解析:需要字符串 host 与 command,可选整数 timeout_secs",
             )?;
+            check_command(&p.command)?;
             let action = Action::Exec {
                 command: p.command,
                 timeout_secs: clamp_timeout_secs(p.timeout_secs),
             };
             Ok((p.host, action))
+        }
+        "ssh_terminal_wait" => {
+            let p: TerminalWaitParams = params(
+                request,
+                "ssh_terminal_wait 参数无法解析:需要字符串 host,可选整数 timeout_secs",
+            )?;
+            let timeout_secs = clamp_timeout_secs(p.timeout_secs);
+            Ok((p.host, Action::Wait { timeout_secs }))
         }
         "ssh_sftp_list" => {
             let p: SftpListParams = params(
@@ -200,10 +214,9 @@ pub(crate) async fn run_action<H: Handler>(
     action: Action,
 ) -> Result<serde_json::Value, JobError> {
     match action {
-        Action::Exec {
-            command,
-            timeout_secs,
-        } => run_exec(handle, &command, timeout_secs).await.map(to_value),
+        Action::Exec { .. } | Action::Wait { .. } => {
+            Err(JobError::Sftp("这个动作只能在终端里执行".to_string()))
+        }
         Action::List { path } => {
             let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
             sftp_result(list_dir(&sftp, &path).await)
