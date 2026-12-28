@@ -113,7 +113,7 @@ pub(crate) fn terminal_error_channel(e: impl std::fmt::Display) -> dozer_model::
 /// 阶段 3:SFTP 文件传输(数据模型 + 连接生命周期 + 消息路由 + 渲染)。
 /// 独立子模块避免 `ssh.rs` 继续膨胀(镜像 `extensions/project/links.rs`)。
 pub mod sftp;
-/// agent 的 SFTP 工具:列目录、读、写单个文件。
+/// 一条 SFTP 会话上的操作:agent 工具的列、读、写,以及两边各自的上传下载。
 mod sftp_ops;
 
 /// 外部 agent 操作 SSH 主机:审批门禁与执行调度(主机查找、限流、输出截断等)。

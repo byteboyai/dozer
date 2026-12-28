@@ -295,6 +295,16 @@ impl russh_sftp::server::Handler for SftpServer {
         Ok(ok(id))
     }
 
+    async fn mkdir(
+        &mut self,
+        id: u32,
+        path: String,
+        _attrs: FileAttributes,
+    ) -> Result<Status, StatusCode> {
+        std::fs::create_dir(path).map_err(code)?;
+        Ok(ok(id))
+    }
+
     async fn rmdir(&mut self, id: u32, path: String) -> Result<Status, StatusCode> {
         std::fs::remove_dir(path).map_err(code)?;
         Ok(ok(id))

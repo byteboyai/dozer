@@ -4,6 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::sftp_ops::{Outcome, TransferError, download_path, upload_path};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteEntry {
     pub path: String,
@@ -193,20 +195,17 @@ pub struct SftpTabState {
     /// `SftpCmd`,真正的 IO 在 `Workspace::spawn_sftp_tab` 起的异步
     /// 任务里跑。
     pub(crate) cmd_tx: Option<tokio::sync::mpsc::UnboundedSender<SftpCmd>>,
+    /// 等用户确认覆盖的那次传输。
+    pub overwrite: Option<PendingOverwrite>,
+    /// 随页签一起丢弃,进行中的传输据此中止。
+    pub(crate) cancel: Option<tokio::sync::watch::Sender<()>>,
 }
 
 /// SFTP 任务内部的命令(UI 侧通过这个通道请求 IO,不直接持有
 /// `SftpSession`)。
 pub(crate) enum SftpCmd {
     ReadDir(String /* dir */),
-    Upload {
-        local: std::path::PathBuf,
-        remote_dir: String,
-    },
-    Download {
-        remote: String,
-        local_dir: std::path::PathBuf,
-    },
+    Transfer { transfer: Transfer, overwrite: bool },
 }
 
 impl SftpTabState {
@@ -222,6 +221,8 @@ impl SftpTabState {
             selected_remote: None,
             status: None,
             cmd_tx: None,
+            overwrite: None,
+            cancel: None,
         }
     }
 }
@@ -252,13 +253,30 @@ pub enum Message {
     RemoteSelect(String /* host_id */, String /* remote path */),
     Upload(String /* host_id */),
     Download(String /* host_id */),
-    TransferResult(String /* host_id */, Result<(), String>),
+    TransferResult(
+        String, /* host_id */
+        Transfer,
+        Result<Outcome, dozer_model::LocalizedText>,
+    ),
+    OverwriteConfirm(String /* host_id */),
+    OverwriteCancel(String /* host_id */),
     ContextMenuOpen {
         host_id: String,
         is_local: bool,
         path: String,
     },
     ContextMenuClose,
+}
+
+fn start_transfer(state: &mut SftpTabState, transfer: Transfer, overwrite: bool) {
+    let Some(tx) = &state.cmd_tx else {
+        return;
+    };
+    state.status = Some((transfer.progress_text(), false));
+    let _ = tx.send(SftpCmd::Transfer {
+        transfer,
+        overwrite,
+    });
 }
 
 /// 每个 `sftp::Message` 变体都带 `host_id`,`route()` 里每个分支都是
@@ -269,6 +287,10 @@ pub(crate) fn route(
     _io: &crate::workspace::ShellIo,
     msg: Message,
 ) {
+    apply(sftp_tabs, msg)
+}
+
+fn apply(sftp_tabs: &mut HashMap<String, SftpTabState>, msg: Message) {
     match msg {
         Message::Connected(host_id, result) => {
             let Some(state) = sftp_tabs.get_mut(&host_id) else {
@@ -331,14 +353,7 @@ pub(crate) fn route(
             // 当前展开的子目录"——右键菜单本身触发在本地行上,不天然
             // 带一个"目标是哪个远程目录"的选择)。
             let remote_dir = state.remote_tree.root().to_string();
-            let Some(tx) = &state.cmd_tx else {
-                return;
-            };
-            let _ = tx.send(SftpCmd::Upload { local, remote_dir });
-            state.status = Some((
-                crate::i18n::panel_keyed(super::SSH_OWNER, "sftp.uploading", "Uploading…"),
-                false,
-            ));
+            start_transfer(state, Transfer::Upload { local, remote_dir }, false);
         }
         Message::Download(host_id) => {
             let Some(state) = sftp_tabs.get_mut(&host_id) else {
@@ -348,43 +363,58 @@ pub(crate) fn route(
                 return;
             };
             let local_dir = state.local_tree.root().to_path_buf();
-            let Some(tx) = &state.cmd_tx else {
-                return;
-            };
-            let _ = tx.send(SftpCmd::Download { remote, local_dir });
-            state.status = Some((
-                crate::i18n::panel_keyed(super::SSH_OWNER, "sftp.downloading", "Downloading…"),
-                false,
-            ));
+            start_transfer(state, Transfer::Download { remote, local_dir }, false);
         }
-        Message::TransferResult(host_id, result) => {
+        Message::OverwriteConfirm(host_id) => {
             let Some(state) = sftp_tabs.get_mut(&host_id) else {
                 return;
             };
-            state.status = Some(match &result {
-                Ok(()) => (
+            if let Some(pending) = state.overwrite.take() {
+                start_transfer(state, pending.transfer, true);
+            }
+        }
+        Message::OverwriteCancel(host_id) => {
+            if let Some(state) = sftp_tabs.get_mut(&host_id) {
+                state.overwrite = None;
+                state.status = None;
+            }
+        }
+        Message::TransferResult(host_id, transfer, result) => {
+            let Some(state) = sftp_tabs.get_mut(&host_id) else {
+                return;
+            };
+            let status = match result {
+                Ok(Outcome::Conflict { name }) => {
+                    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                    state.status = None;
+                    state.overwrite = Some(PendingOverwrite {
+                        seq: SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                        name,
+                        transfer,
+                    });
+                    return;
+                }
+                Ok(Outcome::Done { skipped: 0 }) => (
                     crate::i18n::panel_keyed(super::SSH_OWNER, "sftp.done", "Transfer complete"),
                     false,
                 ),
-                Err(e) => (
+                Ok(Outcome::Done { skipped }) => (
                     crate::i18n::panel_keyed_args(
                         super::SSH_OWNER,
-                        "sftp.failed",
-                        "Transfer failed: {e}",
-                        &[("e", e.as_str())],
+                        "sftp.done_skipped",
+                        "Transfer complete, {n} items skipped (links to folders or special files)",
+                        &[("n", &skipped.to_string())],
                     ),
-                    true,
+                    false,
                 ),
-            });
-            // 上传成功后重新拉一次远程根目录,让新文件出现在远程树里;
-            // 下载成功后本地树重读根目录,让新文件出现在本地树里。
-            // 两边都只刷新根目录这一层。
-            if result.is_ok() {
-                if let Some(tx) = &state.cmd_tx {
-                    let _ = tx.send(SftpCmd::ReadDir(state.remote_tree.root().to_string()));
-                }
-                state.local_tree.reload_from_disk();
+                Err(e) => (e, true),
+            };
+            state.status = Some(status);
+            // 目录传到一半失败也可能已经落了文件,两边根目录都重读一层。
+            if let Some(tx) = &state.cmd_tx {
+                let _ = tx.send(SftpCmd::ReadDir(state.remote_tree.root().to_string()));
             }
+            state.local_tree.reload_from_disk();
         }
         Message::ContextMenuOpen {
             host_id,
@@ -417,67 +447,131 @@ pub(crate) fn route(
     }
 }
 
-/// 拼远程路径:`{remote_dir}/{name}`,处理 `remote_dir` 尾部有无 `/`。
-/// 抽成纯函数给单测测字符串拼接边界。
-fn remote_join(base: &str, name: &str) -> String {
-    format!("{}/{}", base.trim_end_matches('/'), name)
+/// 用户发起的一次传输(文件或整个目录)。
+#[derive(Debug, Clone, PartialEq)]
+pub enum Transfer {
+    Upload {
+        local: std::path::PathBuf,
+        remote_dir: String,
+    },
+    Download {
+        remote: String,
+        local_dir: std::path::PathBuf,
+    },
 }
 
-/// 上传本地文件到远程目录。目录上传:递归遍历本地目录逐个文件调用,
-/// 远程侧对应子目录不存在时先 `create_dir`(按需创建目标路径,不是
-/// 独立的 mkdir 入口——见 Global Constraints 的既有界限)。
-pub(crate) async fn upload(
-    sftp: &russh_sftp::client::SftpSession,
-    local: &std::path::Path,
-    remote_dir: &str,
-) -> Result<(), String> {
-    if local.is_dir() {
-        let name = local
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .ok_or_else(|| "Invalid local path".to_string())?;
-        let target_dir = remote_join(remote_dir, &name);
-        sftp.create_dir(&target_dir)
-            .await
-            .map_err(|e| e.to_string())?;
-        let entries = std::fs::read_dir(local).map_err(|e| e.to_string())?;
-        for entry in entries {
-            let entry = entry.map_err(|e| e.to_string())?;
-            Box::pin(upload(sftp, &entry.path(), &target_dir)).await?;
-        }
-        Ok(())
-    } else {
-        let name = local
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .ok_or_else(|| "Invalid local path".to_string())?;
-        let target = remote_join(remote_dir, &name);
-        let bytes = std::fs::read(local).map_err(|e| e.to_string())?;
-        sftp.write(target, &bytes).await.map_err(|e| e.to_string())
+impl Transfer {
+    fn progress_text(&self) -> dozer_model::LocalizedText {
+        let (key, fallback) = match self {
+            Transfer::Upload { .. } => ("sftp.uploading", "Uploading…"),
+            Transfer::Download { .. } => ("sftp.downloading", "Downloading…"),
+        };
+        crate::i18n::panel_keyed(super::SSH_OWNER, key, fallback)
     }
 }
 
-/// 下载远程文件到本地目录(目标目录必须已存在——本地一侧不做隐式
-/// mkdir,`local_dir` 来自 `FileTree.root()`,恒存在)。目录下载走
-/// `read_dir` 递归,逻辑与 `upload` 对称。
-pub(crate) async fn download(
+/// 目标位置已有同名项,正在等用户确认要不要覆盖。
+#[derive(Debug, Clone)]
+pub struct PendingOverwrite {
+    /// 每次冲突都不同,确认框靠它区分要不要换内容。
+    pub seq: u64,
+    pub name: String,
+    transfer: Transfer,
+}
+
+/// 在页签的连接上做一次传输。`cancel` 的发送端丢弃(页签关了)即中止。
+pub(crate) async fn run_transfer<H: russh::client::Handler>(
+    handle: &russh::client::Handle<H>,
     sftp: &russh_sftp::client::SftpSession,
-    remote: &str,
-    local_dir: &std::path::Path,
-) -> Result<(), String> {
-    let name = remote.rsplit('/').next().unwrap_or(remote);
-    let metadata = sftp.metadata(remote).await.map_err(|e| e.to_string())?;
-    if metadata.is_dir() {
-        let target_dir = local_dir.join(name);
-        std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
-        let entries = sftp.read_dir(remote).await.map_err(|e| e.to_string())?;
-        for entry in entries {
-            Box::pin(download(sftp, &entry.path(), &target_dir)).await?;
+    transfer: &Transfer,
+    overwrite: bool,
+    cancel: &mut tokio::sync::watch::Receiver<()>,
+) -> Result<Outcome, dozer_model::LocalizedText> {
+    let result = match transfer {
+        Transfer::Upload { local, remote_dir } => {
+            upload_path(handle, sftp, local, remote_dir, overwrite, cancel).await
         }
-        Ok(())
-    } else {
-        let bytes = sftp.read(remote).await.map_err(|e| e.to_string())?;
-        std::fs::write(local_dir.join(name), bytes).map_err(|e| e.to_string())
+        Transfer::Download { remote, local_dir } => {
+            let open = open_raw_sftp_on(handle);
+            match tokio::time::timeout(super::agent::OPEN_TIMEOUT, open).await {
+                Ok(Ok((raw, _))) => {
+                    download_path(sftp, &raw, remote, local_dir, overwrite, cancel).await
+                }
+                Ok(Err(e)) => Err(TransferError::Remote(e.to_string())),
+                Err(_) => Err(TransferError::Remote("timeout".to_string())),
+            }
+        }
+    };
+    result.map_err(transfer_error_text)
+}
+
+fn transfer_error_text(error: TransferError) -> dozer_model::LocalizedText {
+    use crate::i18n::{panel_keyed, panel_keyed_args};
+    let owner = super::SSH_OWNER;
+    match error {
+        TransferError::UnsafeName(name) => panel_keyed_args(
+            owner,
+            "sftp.unsafe_name",
+            "\"{name}\" is not a usable file name",
+            &[("name", &name)],
+        ),
+        TransferError::Exists(name) => panel_keyed_args(
+            owner,
+            "sftp.exists",
+            "\"{name}\" already exists and cannot be replaced",
+            &[("name", &name)],
+        ),
+        TransferError::TooDeep => {
+            panel_keyed(owner, "sftp.too_deep", "Folders are nested too deeply")
+        }
+        TransferError::Cancelled => panel_keyed(owner, "sftp.cancelled", "Transfer cancelled"),
+        TransferError::KeepOwnership => panel_keyed(
+            owner,
+            "sftp.keep_ownership",
+            "Cannot keep the original file's permissions or owner; it was not replaced",
+        ),
+        TransferError::Local(e) => panel_keyed_args(
+            owner,
+            "sftp.local_error",
+            "Local file error: {e}",
+            &[("e", &e)],
+        ),
+        TransferError::Remote(e) => panel_keyed_args(
+            owner,
+            "sftp.remote_error",
+            "Remote error: {e}",
+            &[("e", &e)],
+        ),
+    }
+}
+
+/// 覆盖确认框的内容。
+pub(crate) fn overwrite_confirm_spec(
+    host_id: &str,
+    pending: &PendingOverwrite,
+    locale: &str,
+) -> byteui::feedback::dialog::ConfirmDialog<super::Message> {
+    byteui::feedback::dialog::ConfirmDialog {
+        icon: None,
+        title: crate::i18n::panel_text_args(
+            super::SSH_OWNER,
+            "sftp.overwrite_title",
+            "Overwrite \"{name}\"?",
+            locale,
+            &[("name", &pending.name)],
+        ),
+        description: super::t(
+            "sftp.overwrite_description",
+            "It already exists at the destination. Files with the same name will be replaced.",
+            locale,
+        ),
+        cancel_label: super::t("confirm.cancel", "Cancel", locale),
+        cancel_msg: super::Message::Sftp(Message::OverwriteCancel(host_id.to_string())),
+        confirm_label: super::t("sftp.overwrite_confirm", "Overwrite", locale),
+        confirm_msg: super::Message::Sftp(Message::OverwriteConfirm(host_id.to_string())),
+        close_msg: None,
+        confirm_color: byteui::theme::color::current().red,
+        content_spacing: 8.0,
     }
 }
 
@@ -742,6 +836,40 @@ pub(crate) fn context_menu_items(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_conflict_waits_for_confirmation_before_overwriting() {
+        let mut state = SftpTabState::new("h".into(), "/tmp".into(), "/r".into());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.cmd_tx = Some(tx);
+        let transfer = Transfer::Upload {
+            local: "/tmp/f".into(),
+            remote_dir: "/r".into(),
+        };
+        let mut tabs = HashMap::from([("h".to_string(), state)]);
+        let conflict = Ok(Outcome::Conflict { name: "f".into() });
+        apply(
+            &mut tabs,
+            Message::TransferResult("h".into(), transfer.clone(), conflict.clone()),
+        );
+        assert_eq!(tabs["h"].overwrite.as_ref().unwrap().name, "f");
+        assert!(
+            rx.try_recv().is_err(),
+            "nothing is sent before the user answers"
+        );
+        apply(&mut tabs, Message::OverwriteCancel("h".into()));
+        assert!(tabs["h"].overwrite.is_none() && rx.try_recv().is_err());
+
+        apply(
+            &mut tabs,
+            Message::TransferResult("h".into(), transfer.clone(), conflict),
+        );
+        apply(&mut tabs, Message::OverwriteConfirm("h".into()));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(SftpCmd::Transfer { overwrite: true, transfer: sent }) if sent == transfer
+        ));
+    }
+
     fn entry(path: &str, name: &str, is_dir: bool) -> RemoteEntry {
         RemoteEntry {
             path: path.to_string(),
@@ -848,24 +976,6 @@ mod tests {
         let rows = tree.visible_rows();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "sub");
-    }
-
-    #[test]
-    fn remote_join_no_trailing_slash() {
-        assert_eq!(remote_join("/home/user", "file.txt"), "/home/user/file.txt");
-    }
-
-    #[test]
-    fn remote_join_trailing_slash() {
-        assert_eq!(
-            remote_join("/home/user/", "file.txt"),
-            "/home/user/file.txt"
-        );
-    }
-
-    #[test]
-    fn remote_join_name_with_spaces() {
-        assert_eq!(remote_join("/root", "my file.txt"), "/root/my file.txt");
     }
 
     #[cfg(target_os = "macos")]

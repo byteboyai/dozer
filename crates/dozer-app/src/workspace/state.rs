@@ -1430,6 +1430,7 @@ impl Workspace {
         let password = ssh::keyring_password(project_id, &host_id);
         let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<ssh::sftp::SftpCmd>();
         let proxy = io.proxy.clone();
+        let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(());
 
         // 先在本地(同步)插入一个占位 tab 状态,连接结果异步回填——
         // 这样"点文件传输图标"能立刻看到一个 tab 出现(带 loading 态),
@@ -1518,20 +1519,22 @@ impl Workspace {
                                 ),
                             )));
                         }
-                        ssh::sftp::SftpCmd::Upload { local, remote_dir } => {
-                            let result = ssh::sftp::upload(&sftp, &local, &remote_dir).await;
+                        ssh::sftp::SftpCmd::Transfer {
+                            transfer,
+                            overwrite,
+                        } => {
+                            let result = ssh::sftp::run_transfer(
+                                &handle,
+                                &sftp,
+                                &transfer,
+                                overwrite,
+                                &mut cancel_rx,
+                            )
+                            .await;
                             let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
                                 ssh::sftp::Message::TransferResult(
                                     host_id_for_task.clone(),
-                                    result,
-                                ),
-                            )));
-                        }
-                        ssh::sftp::SftpCmd::Download { remote, local_dir } => {
-                            let result = ssh::sftp::download(&sftp, &remote, &local_dir).await;
-                            let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
-                                ssh::sftp::Message::TransferResult(
-                                    host_id_for_task.clone(),
+                                    transfer,
                                     result,
                                 ),
                             )));
@@ -1549,6 +1552,7 @@ impl Workspace {
 
         if let Some(state) = self.sftp_tabs.get_mut(&host_id) {
             state.cmd_tx = Some(cmd_tx);
+            state.cancel = Some(cancel_tx);
         }
     }
 

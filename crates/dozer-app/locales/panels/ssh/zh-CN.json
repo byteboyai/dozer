@@ -49,7 +49,6 @@
   "sftp.uploading": "正在上传…",
   "sftp.downloading": "正在下载…",
   "sftp.done": "传输完成",
-  "sftp.failed": "传输失败: {e}",
   "sftp.invalid_local_path": "无效的本地路径",
   "sftp.local_tree": "本地机器项目文件树",
   "sftp.remote_tree": "远程主机文件树",
@@ -99,5 +98,16 @@
   "agent.overwrite_no": "否,文件已存在则失败",
   "agent.field_preview": "预览",
   "agent.preview_cut": "下面只显示开头 {shown} 字节,共 {total} 字节",
-  "agent.auto_files": "已自动放行 {agent} 在 {host} 上的一次文件操作"
+  "agent.auto_files": "已自动放行 {agent} 在 {host} 上的一次文件操作",
+  "sftp.unsafe_name": "“{name}”不能用作文件名",
+  "sftp.exists": "“{name}”已存在,且无法替换",
+  "sftp.too_deep": "目录嵌套层数过多",
+  "sftp.cancelled": "传输已取消",
+  "sftp.keep_ownership": "无法保留原文件的权限或属主,没有替换它",
+  "sftp.local_error": "本地文件错误:{e}",
+  "sftp.remote_error": "远端错误:{e}",
+  "sftp.overwrite_title": "覆盖“{name}”?",
+  "sftp.overwrite_description": "目标位置已存在。同名文件会被替换。",
+  "sftp.overwrite_confirm": "覆盖",
+  "sftp.done_skipped": "传输完成,跳过了 {n} 项(指向目录的链接或特殊文件)"
 }

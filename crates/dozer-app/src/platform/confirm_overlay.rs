@@ -31,6 +31,8 @@ pub(crate) enum ConfirmTrigger {
     FilesDelete,
     DatabaseDelete,
     SshDelete,
+    /// 带冲突序号:换了一次冲突就要换确认框内容。
+    SftpOverwrite(u64),
     AgentTabClose,
     TodoClear,
     UnsavedClose,
@@ -255,6 +257,17 @@ pub(crate) fn desired_confirm(
         && let Some(spec) = crate::extensions::ssh::delete_confirm_spec(&ws.ssh, host_id, locale)
     {
         return Some((ConfirmTrigger::SshDelete, map_ssh_spec(spec)));
+    }
+    if let Some((host_id, pending)) = ws
+        .sftp_tabs
+        .iter()
+        .find_map(|(host_id, tab)| Some((host_id, tab.overwrite.as_ref()?)))
+    {
+        let spec = crate::extensions::ssh::sftp::overwrite_confirm_spec(host_id, pending, locale);
+        return Some((
+            ConfirmTrigger::SftpOverwrite(pending.seq),
+            map_ssh_spec(spec),
+        ));
     }
     if let Some(spec) = crate::workspace::agent_close_confirm_spec(ws, locale) {
         return Some((ConfirmTrigger::AgentTabClose, spec));

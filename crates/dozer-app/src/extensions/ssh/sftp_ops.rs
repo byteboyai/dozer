@@ -18,7 +18,10 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 use super::sftp::open_raw_sftp_on;
 
+mod panel;
 mod transfer;
+pub(crate) use panel::Outcome;
+pub(super) use panel::{TransferError, download_path, upload_path};
 pub(super) use transfer::{TransferLimits, download_file, upload_file};
 
 /// 一次列目录、读或写内容的总时限;库只限制单个请求(10 秒),慢速或故意拖延的服务端
@@ -587,6 +590,10 @@ mod tests {
             )
             .await
             .map(|outcome| outcome.bytes_written)
+        }
+
+        pub(super) fn handle(&self) -> &russh::client::Handle<PermissiveHandler> {
+            &self.handle
         }
 
         pub(super) fn names(&self) -> Vec<String> {
