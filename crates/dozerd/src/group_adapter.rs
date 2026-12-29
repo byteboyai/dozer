@@ -201,11 +201,16 @@ pub trait GroupAgentRunner: Send + Sync {
     ) -> BoxFuture<'a, Result<String, TurnError>>;
 }
 
-/// 群聊 MCP 进程的可执行文件:优先当前可执行文件同目录的 `dozer-mcp`(打包后
+/// 群聊 MCP 进程的可执行文件:优先当前可执行文件同目录的 `<产品>-mcp`(Dozer 打包后
 /// `Contents/MacOS/dozer-mcp` / 开发态 `target/debug/dozer-mcp`),测试二进制在
 /// `deps/` 下时向上找一层;都没有则退回裸命令名由 PATH 解析。
 fn group_mcp_exe() -> String {
-    sibling_exe(&dozer_core::paths::ProductId::dozer().mcp_bin())
+    sibling_exe(&dozer_core::paths::product().mcp_bin())
+}
+
+/// Codebuddy 读取限制钩子的可执行文件,查找规则同上。
+fn confine_hook_exe() -> String {
+    sibling_exe(dozer_core::paths::product().hook_bin)
 }
 
 /// 当前可执行文件旁的同名二进制;没有则返回裸名交给 PATH。
@@ -411,7 +416,7 @@ pub(crate) fn build_turn_command(
                 .arg("-c")
                 .arg(format!(
                     "mcp_servers={{ {GROUP_MCP_SERVER} = {{ command = {exe}, args = [{args}], default_tools_approval_mode = \"approve\" }} }}",
-                    exe = serde_json::to_string(&mcp_exe).unwrap_or_else(|_| "\"dozer-mcp\"".into()),
+                    exe = serde_json::Value::from(mcp_exe.as_str()),
                     args = mcp_args
                         .iter()
                         .map(|a| serde_json::to_string(a).unwrap_or_default())
@@ -536,10 +541,11 @@ impl GroupAgentRunner for HeadlessGroupRunner {
                 _ => ClaudeUserConfig::default(),
             };
             let codebuddy_hook = if req.agent == AgentKind::Codebuddy {
-                let exe = sibling_exe(dozer_core::paths::ProductId::dozer().hook_bin);
+                let exe = confine_hook_exe();
                 if !probe_confine_hook(Path::new(&exe)).await {
                     return Err(TurnError::Confinement(format!(
-                        "{exe} 不存在或版本过旧,请重装或重新构建 dozer-hook"
+                        "{exe} 不存在或版本过旧,请重装或重新构建 {}",
+                        dozer_core::paths::product().hook_bin
                     )));
                 }
                 Some(codebuddy_hook_command(Path::new(&exe), &req.project_dir))
@@ -587,6 +593,42 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// 产品身份是进程级全局,装 Digger 身份要在单独的子进程里做。
+    #[test]
+    fn group_chat_binaries_follow_the_installed_product() {
+        const CHILD: &str = "DOZERD_TEST_DIGGER_PRODUCT";
+        if std::env::var_os(CHILD).is_some() {
+            dozer_core::paths::install(dozer_core::paths::ProductId::custom(
+                "digger",
+                "DIGGER_SESSION_ID",
+                "digger-hook",
+                "diggerd.sock",
+                "digger.db",
+                dozer_core::paths::ProductDirs::Fixed {
+                    config: "/nonexistent/config".into(),
+                    state: "/nonexistent/state".into(),
+                },
+            ))
+            .unwrap();
+            // 同目录有没有现成二进制决定返回全路径还是裸名,这里只认文件名。
+            let name = |exe: String| Path::new(&exe).file_name().unwrap().to_owned();
+            assert_eq!(name(group_mcp_exe()), "digger-mcp");
+            assert_eq!(name(confine_hook_exe()), "digger-hook");
+            return;
+        }
+        let test = "group_adapter::tests::group_chat_binaries_follow_the_installed_product";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([test, "--exact"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}"
+        );
     }
 
     fn scope() -> GroupTurnScope {
