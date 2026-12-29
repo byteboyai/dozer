@@ -30,7 +30,7 @@ export function TraceToggle({ v }: { v: AiTurnData }) {
         {hasThinking ? (
           <div class="trace-item thinking">
             <div class="item-title">{t('trace.thought_process', 'Thought process')}</div>
-            <div class="thinking-text">{renderMarkdown(v.thinking_text as string)}</div>
+            <div class="thinking-text md" dangerouslySetInnerHTML={{ __html: renderMarkdown(v.thinking_text as string) }} />
           </div>
         ) : null}
         {pairs.map((pair, i) => (

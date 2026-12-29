@@ -13,7 +13,7 @@ function VersionView({ version, heading }: { version: Version; heading?: string 
       <div class="sub">
         [{version.category}] {version.description}
       </div>
-      <div class="md">{renderMarkdown(version.body)}</div>
+      <div class="md" dangerouslySetInnerHTML={{ __html: renderMarkdown(version.body) }} />
     </section>
   );
 }
