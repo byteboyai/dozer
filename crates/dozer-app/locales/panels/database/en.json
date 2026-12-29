@@ -18,6 +18,7 @@
   "export.copy": "Copy",
   "export.save": "Export",
   "export.scope": "{n} rows on this page",
+  "export.unreadable": "Some values could not be read and export as placeholders",
   "toast.export_failed": "Failed to save the export: {error}",
   "cell.title": "{column} (row {row})",
   "cell.copy": "Copy",

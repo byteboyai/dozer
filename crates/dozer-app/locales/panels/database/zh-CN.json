@@ -18,6 +18,7 @@
   "export.copy": "复制",
   "export.save": "导出",
   "export.scope": "本页 {n} 行",
+  "export.unreadable": "有读不出的值,导出里是占位文字",
   "toast.export_failed": "导出文件保存失败:{error}",
   "cell.title": "{column}(第 {row} 行)",
   "cell.copy": "复制",

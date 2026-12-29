@@ -249,7 +249,8 @@ fn source_card<'a>(
         );
     }
     body = body.push(
-        container(actions)
+        // 整排按钮不透明:灰掉的按钮不接点击,否则会落到卡片上变成展开/收起。
+        container(iced_widget::opaque(actions))
             .width(Length::Fill)
             .align_x(iced_widget::core::alignment::Horizontal::Right),
     );
@@ -1306,13 +1307,31 @@ fn pager_button<'a>(
         )
 }
 
-/// “复制 ▾”“导出 ▾”两个下拉和它们的范围说明。`insert` 只对关系型表页签开放。
+/// “复制 ▾”“导出 ▾”两个下拉和它们的范围说明。`insert` 只对关系型表页签开放,
+/// 且结果里有读不出的值时不给。
 fn export_bar<'a>(
     tab_id: usize,
-    rows: usize,
+    result: &QueryResult,
     insert: bool,
     locale: &str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let rows = result.rows.len();
+    let unreadable = has_unreadable(result);
+    let insert = insert && !unreadable;
+    let mut scope = t_args(
+        "export.scope",
+        "{n} rows on this page",
+        locale,
+        &[("n", &rows.to_string())],
+    );
+    if unreadable {
+        scope.push_str(" · ");
+        scope.push_str(&t(
+            "export.unreadable",
+            "Some values could not be read and export as placeholders",
+            locale,
+        ));
+    }
     let formats = move || {
         let mut formats = vec![
             ExportFormat::Csv,
@@ -1347,14 +1366,9 @@ fn export_bar<'a>(
     row![
         pick(t("export.copy", "Copy", locale), Message::CopyResult),
         pick(t("export.save", "Export", locale), Message::ExportResult),
-        text(t_args(
-            "export.scope",
-            "{n} rows on this page",
-            locale,
-            &[("n", &rows.to_string())],
-        ))
-        .size(byteui::theme::font::caption_sm())
-        .color(byteui::theme::color::current().dim),
+        text(scope)
+            .size(byteui::theme::font::caption_sm())
+            .color(byteui::theme::color::current().dim),
     ]
     .spacing(8)
     .align_y(iced_widget::core::Alignment::Center)
@@ -1474,12 +1488,7 @@ pub(crate) fn browse_view<'a>(
             );
         }
         Some(result) => {
-            col = col.push(export_bar(
-                tab_id,
-                result.rows.len(),
-                sort_kind.is_some(),
-                locale,
-            ));
+            col = col.push(export_bar(tab_id, result, sort_kind.is_some(), locale));
             col = col.push(view_grid(
                 tab_id,
                 result,
@@ -1695,7 +1704,7 @@ pub(crate) fn query_view<'a>(
             );
         }
         Some(QueryOutcome::Rows(result)) => {
-            col = col.push(export_bar(tab_id, result.rows.len(), false, locale));
+            col = col.push(export_bar(tab_id, result, false, locale));
             col = col.push(view_grid(tab_id, result, &q.grid, None));
             if let Some(detail) = view_detail(tab_id, result, &q.grid, locale) {
                 col = col.push(detail);
@@ -2075,6 +2084,8 @@ pub enum TabContent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellValue {
+    /// 读不出真实值(二进制、不认识的类型);里面是给人看的占位文字,不是数据。
+    Unreadable(String),
     Text(String),
     Null,
 }
@@ -2337,6 +2348,17 @@ where
     }
 }
 
+/// 二进制列只报长度,并且标成“读不出”:这串文字不能当数据导出。
+macro_rules! return_unreadable_bytes {
+    ($row:ident, $i:ident, $out:ident) => {{
+        if let Ok(bytes) = $row.try_get::<Vec<u8>, _>($i) {
+            $out.push(CellValue::Unreadable(format!("<{} bytes>", bytes.len())));
+            continue;
+        }
+        None
+    }};
+}
+
 /// Postgres 行转字符串。常见标量类型直接 match `TypeInfo::name()`;
 /// UUID/时间/JSON(B)/NUMERIC 走 Step 1 新加的 sqlx feature 解码;解不出的
 /// 生僻类型(数组、自定义枚举、复合类型…)显示占位,不 panic、不让整行
@@ -2362,10 +2384,7 @@ pub(crate) fn stringify_pg_row(row: &sqlx::postgres::PgRow) -> Vec<CellValue> {
             "FLOAT4" => row.try_get::<f32, _>(i).ok().map(|v| v.to_string()),
             "FLOAT8" => row.try_get::<f64, _>(i).ok().map(|v| v.to_string()),
             "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" | "CITEXT" => row.try_get::<String, _>(i).ok(),
-            "BYTEA" => row
-                .try_get::<Vec<u8>, _>(i)
-                .ok()
-                .map(|b| format!("<{} bytes>", b.len())),
+            "BYTEA" => return_unreadable_bytes!(row, i, out),
             "UUID" => row
                 .try_get::<sqlx::types::Uuid, _>(i)
                 .ok()
@@ -2394,7 +2413,7 @@ pub(crate) fn stringify_pg_row(row: &sqlx::postgres::PgRow) -> Vec<CellValue> {
         };
         out.push(match decoded {
             Some(s) => CellValue::Text(s),
-            None => CellValue::Text(format!("<unsupported type: {type_name}>")),
+            None => CellValue::Unreadable(format!("<unsupported type: {type_name}>")),
         });
     }
     out
@@ -2419,14 +2438,28 @@ pub(crate) fn stringify_mysql_row(row: &sqlx::mysql::MySqlRow) -> Vec<CellValue>
             "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "INTEGER" => {
                 row.try_get::<i64, _>(i).ok().map(|v| v.to_string())
             }
+            // 驱动把 TINYINT(1) 叫 BOOLEAN,但里面可以是任意小整数。
+            "BOOLEAN" => row
+                .try_get_unchecked::<i64, _>(i)
+                .ok()
+                .map(|v| v.to_string()),
+            "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED"
+            | "BIGINT UNSIGNED" | "YEAR" | "BIT" => row
+                .try_get_unchecked::<u64, _>(i)
+                .ok()
+                .map(|v| v.to_string()),
+            "TIME" => row
+                .try_get::<sqlx::mysql::types::MySqlTime, _>(i)
+                .ok()
+                .map(|v| v.to_string()),
             "BIGINT" => row.try_get::<i64, _>(i).ok().map(|v| v.to_string()),
             "FLOAT" => row.try_get::<f32, _>(i).ok().map(|v| v.to_string()),
             "DOUBLE" => row.try_get::<f64, _>(i).ok().map(|v| v.to_string()),
-            "VARCHAR" | "CHAR" | "TEXT" | "ENUM" => row.try_get::<String, _>(i).ok(),
-            "BLOB" | "VARBINARY" | "BINARY" => row
-                .try_get::<Vec<u8>, _>(i)
-                .ok()
-                .map(|b| format!("<{} bytes>", b.len())),
+            "VARCHAR" | "CHAR" | "TINYTEXT" | "TEXT" | "MEDIUMTEXT" | "LONGTEXT" | "ENUM"
+            | "SET" => row.try_get_unchecked::<String, _>(i).ok(),
+            "TINYBLOB" | "BLOB" | "MEDIUMBLOB" | "LONGBLOB" | "VARBINARY" | "BINARY" => {
+                return_unreadable_bytes!(row, i, out)
+            }
             "DATE" => row
                 .try_get::<sqlx::types::chrono::NaiveDate, _>(i)
                 .ok()
@@ -2447,7 +2480,7 @@ pub(crate) fn stringify_mysql_row(row: &sqlx::mysql::MySqlRow) -> Vec<CellValue>
         };
         out.push(match decoded {
             Some(s) => CellValue::Text(s),
-            None => CellValue::Text(format!("<unsupported type: {type_name}>")),
+            None => CellValue::Unreadable(format!("<unsupported type: {type_name}>")),
         });
     }
     out
@@ -2473,15 +2506,12 @@ pub(crate) fn stringify_sqlite_row(row: &sqlx::sqlite::SqliteRow) -> Vec<CellVal
             "INTEGER" | "BOOLEAN" => row.try_get::<i64, _>(i).ok().map(|v| v.to_string()),
             "REAL" => row.try_get::<f64, _>(i).ok().map(|v| v.to_string()),
             "TEXT" => row.try_get::<String, _>(i).ok(),
-            "BLOB" => row
-                .try_get::<Vec<u8>, _>(i)
-                .ok()
-                .map(|b| format!("<{} bytes>", b.len())),
+            "BLOB" => return_unreadable_bytes!(row, i, out),
             _ => row.try_get::<String, _>(i).ok(), // SQLite 动态类型,兜底当文本试一次
         };
         out.push(match decoded {
             Some(s) => CellValue::Text(s),
-            None => CellValue::Text(format!("<unsupported type: {type_name}>")),
+            None => CellValue::Unreadable(format!("<unsupported type: {type_name}>")),
         });
     }
     out
@@ -2822,6 +2852,110 @@ mod limit_tests {
         };
         assert_eq!((r.rows.len(), r.truncated), (1000, true));
         assert_eq!(r.columns, ["n"]);
+    }
+
+    async fn rows_of(kind: DriverKind, url: &str, sql: &str) -> QueryResult {
+        match run_query(kind, url, sql).await {
+            Ok(QueryOutcome::Rows(r)) => r,
+            other => panic!("expected rows: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn values_that_cannot_be_read_are_not_passed_off_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+        let r = rows_of(
+            DriverKind::Sqlite,
+            &url,
+            "SELECT x'0001' AS b, '<2 bytes>' AS t",
+        )
+        .await;
+        assert!(matches!(r.rows[0][0], CellValue::Unreadable(_)), "{r:?}");
+        assert!(matches!(r.rows[0][1], CellValue::Text(_)));
+        assert!(has_unreadable(&r));
+    }
+
+    /// 需要真实服务:`DOZER_TEST_MYSQL_URL=mysql://… cargo test -p dozer-app -- --ignored real_mysql`。
+    #[tokio::test]
+    #[ignore = "needs a MySQL server"]
+    async fn real_mysql_common_column_types_are_readable() {
+        let url = std::env::var("DOZER_TEST_MYSQL_URL").unwrap();
+        for sql in [
+            "DROP TABLE IF EXISTS dozer_types",
+            "CREATE TABLE dozer_types (b BOOLEAN, t1 TINYINT UNSIGNED, t2 SMALLINT UNSIGNED, \
+             t3 MEDIUMINT UNSIGNED, t4 INT UNSIGNED, t5 BIGINT UNSIGNED, s1 TINYTEXT, \
+             s2 MEDIUMTEXT, s3 LONGTEXT, y YEAR, tm TIME, st SET('a','b'), bi BIT(8), \
+             bl LONGBLOB)",
+            "INSERT INTO dozer_types VALUES (1, 200, 60000, 16000000, 4000000000, \
+             18000000000000000000, 'a', 'b', 'c', 2026, '-25:00:01', 'a,b', b'101', x'0001')",
+        ] {
+            run_query(DriverKind::MySQL, &url, sql).await.unwrap();
+        }
+        let r = rows_of(DriverKind::MySQL, &url, "SELECT * FROM dozer_types").await;
+        let got: Vec<(&str, &CellValue)> = r
+            .columns
+            .iter()
+            .map(String::as_str)
+            .zip(&r.rows[0])
+            .collect();
+        let want = [
+            ("b", "1"),
+            ("t1", "200"),
+            ("t2", "60000"),
+            ("t3", "16000000"),
+            ("t4", "4000000000"),
+            ("t5", "18000000000000000000"),
+            ("s1", "a"),
+            ("s2", "b"),
+            ("s3", "c"),
+            ("y", "2026"),
+            ("tm", "-25:00:01"),
+            ("st", "a,b"),
+            ("bi", "5"),
+        ];
+        for ((name, cell), (want_name, value)) in got.iter().zip(want) {
+            assert_eq!(*name, want_name);
+            assert_eq!(**cell, CellValue::Text(value.into()), "{name}");
+        }
+        assert!(matches!(r.rows[0][13], CellValue::Unreadable(_)));
+    }
+
+    async fn first_rows_arrive_without_waiting_for_the_rest(
+        kind: DriverKind,
+        url: &str,
+        sql: &str,
+    ) {
+        let started = std::time::Instant::now();
+        let r = rows_of(kind, url, sql).await;
+        assert_eq!((r.rows.len(), r.truncated), (QUERY_ROW_LIMIT, true));
+        let took = started.elapsed();
+        assert!(took.as_secs() < 5, "took {took:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a PostgreSQL server"]
+    async fn real_postgres_truncated_results_do_not_wait_for_every_row() {
+        let url = std::env::var("DOZER_TEST_PG_URL").unwrap();
+        first_rows_arrive_without_waiting_for_the_rest(
+            DriverKind::Postgres,
+            &url,
+            "SELECT repeat('x', 1000) FROM generate_series(1, 5000000)",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a MySQL server"]
+    async fn real_mysql_truncated_results_do_not_wait_for_every_row() {
+        let url = std::env::var("DOZER_TEST_MYSQL_URL").unwrap();
+        first_rows_arrive_without_waiting_for_the_rest(
+            DriverKind::MySQL,
+            &url,
+            "SELECT repeat('x', 1000) FROM information_schema.columns a, \
+             information_schema.columns b LIMIT 5000000",
+        )
+        .await;
     }
 
     #[test]

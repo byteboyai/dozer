@@ -61,6 +61,16 @@ impl GridState {
 }
 
 /// 详情里显示的全文:JSON 对象/数组缩进,其余原样。
+/// 画图时实际采用的纵向滚动量:不超过当前视口下能滚的最大值。内容整个放得下时
+/// 滚动区不会再发滚动消息,记着的旧值要靠这里归零。`viewport_h` 未知时原样返回。
+pub(crate) fn effective_offset(offset_y: f32, rows: usize, viewport_h: f32) -> f32 {
+    if viewport_h <= 0.0 {
+        return offset_y;
+    }
+    let content_h = (rows + 1) as f32 * ROW_HEIGHT;
+    offset_y.min((content_h - viewport_h).max(0.0))
+}
+
 pub(crate) fn detail_text(cell: &CellValue) -> String {
     let raw = cell_text(cell);
     if raw.trim_start().starts_with(['{', '['])
@@ -93,6 +103,7 @@ pub(crate) fn cell_text(cell: &CellValue) -> &str {
     match cell {
         CellValue::Text(s) => s,
         CellValue::Null => "NULL",
+        CellValue::Unreadable(s) => s,
     }
 }
 
@@ -233,7 +244,8 @@ pub(crate) fn view_grid<'a>(
     }
 
     let total = result.rows.len();
-    let range = visible_range(grid.offset_y, grid.viewport_h, total, OVERSCAN);
+    let offset_y = effective_offset(grid.offset_y, total, grid.viewport_h);
+    let range = visible_range(offset_y, grid.viewport_h, total, OVERSCAN);
     let mut body = column![
         Space::new().height(Length::Fixed(ROW_HEIGHT)),
         Space::new().height(Length::Fixed(range.start as f32 * ROW_HEIGHT)),
@@ -243,7 +255,7 @@ pub(crate) fn view_grid<'a>(
         for (c, (value, width)) in result.rows[r].iter().zip(&widths).enumerate() {
             let color = match value {
                 CellValue::Text(_) => colors.body,
-                CellValue::Null => colors.dim,
+                CellValue::Null | CellValue::Unreadable(_) => colors.dim,
             };
             let mut content = cell(fit_cell(cell_text(value), *width, now), *width, color);
             if grid.selected == Some((r, c)) {
@@ -277,7 +289,7 @@ pub(crate) fn view_grid<'a>(
 
     // 表头叠在内容上、按纵向滚动量下移:横向随内容走,纵向固定在视口顶部。
     let pinned = column![
-        Space::new().height(Length::Fixed(grid.offset_y)),
+        Space::new().height(Length::Fixed(offset_y)),
         // 不透明:否则滚动后点表头会点到压在下面、看不见的单元格。
         iced_widget::opaque(container(header).style(filled(colors.bg))),
     ];
@@ -297,9 +309,13 @@ pub(crate) fn view_grid<'a>(
         })
         .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
     // 按(页签, 第几份结果)换 key,新结果从头开始滚。
-    iced_widget::keyed_column([((tab_id, grid.generation), Element::from(scroll))])
+    let keyed = iced_widget::keyed_column([((tab_id, grid.generation), Element::from(scroll))])
         .width(Length::Fill)
-        .height(Length::Fill)
+        .height(Length::Fill);
+    // 视口高度变化(关掉详情条、拉大窗口)不一定触发滚动消息,单独量。
+    iced_widget::sensor(keyed)
+        .on_show(move |size| Message::GridShown(tab_id, size.height))
+        .on_resize(move |size| Message::GridResized(tab_id, size.height))
         .into()
 }
 
@@ -486,6 +502,17 @@ mod tests {
     }
 
     #[test]
+    fn a_remembered_scroll_never_exceeds_what_can_be_scrolled() {
+        // 3 行加表头只有 96 高,放得进 200 的视口:不该还记着滚下去的量。
+        assert_eq!(effective_offset(40.0, 3, 200.0), 0.0);
+        assert_eq!(effective_offset(40.0, 100, 240.0), 40.0);
+        assert_eq!(
+            effective_offset(10_000.0, 10, 120.0),
+            11.0 * ROW_HEIGHT - 120.0
+        );
+    }
+
+    #[test]
     fn detail_shows_json_indented_and_everything_else_verbatim() {
         let text = |s: &str| detail_text(&CellValue::Text(s.into()));
         assert_eq!(text("{\"a\":1}"), "{\n  \"a\": 1\n}");
@@ -496,8 +523,10 @@ mod tests {
 
     #[test]
     fn only_a_new_result_changes_the_scroll_key() {
-        let mut grid = GridState::default();
-        grid.offset_y = 500.0;
+        let mut grid = GridState {
+            offset_y: 500.0,
+            ..GridState::default()
+        };
         let before = grid.generation;
         grid.reset(None);
         assert_ne!(grid.generation, before);

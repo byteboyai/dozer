@@ -716,7 +716,14 @@ impl Runner {
                 *cache = interface.into_cache();
 
                 for message in frame_messages {
-                    if matches!(message, Message::SshTerminalMeasured(..)) {
+                    if matches!(
+                        message,
+                        Message::SshTerminalMeasured(..)
+                            | Message::Database(
+                                crate::extensions::database::Message::GridShown(..)
+                                    | crate::extensions::database::Message::GridResized(..)
+                            )
+                    ) {
                         app.update(message);
                         window.request_redraw();
                     }

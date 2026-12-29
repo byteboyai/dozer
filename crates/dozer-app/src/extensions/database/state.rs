@@ -629,6 +629,10 @@ pub enum Message {
     BrowseSort(usize, String),
     /// 网格滚动:页签、纵向偏移、视口高度。
     GridScrolled(usize, f32, f32),
+    /// 网格视口高度变了:(页签, 高度)。
+    GridResized(usize, f32),
+    /// 网格控件刚出现(首次,或被重建),滚动位置是 0:(页签, 视口高度)。
+    GridShown(usize, f32),
     /// 选中单元格:页签、行、列。
     CellSelected(usize, usize, usize),
     CellDetailAction(usize, iced_widget::text_editor::Action),

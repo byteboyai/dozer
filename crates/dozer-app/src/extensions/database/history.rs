@@ -64,14 +64,14 @@ fn write_history(path: &Path, entries: &[HistoryEntry]) -> std::io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
-/// 记一条,最新的在最前;敏感语句和与上一条相同的语句不记。
+/// 记一条,最新的在最前;敏感语句不记,与上一条相同的语句用新记录替换它。
 pub(crate) fn push_history(path: &Path, entry: HistoryEntry) -> std::io::Result<()> {
     if is_sensitive(&entry.sql) {
         return Ok(());
     }
     let mut entries = load_history(path);
     if entries.first().is_some_and(|last| last.sql == entry.sql) {
-        return Ok(());
+        entries.remove(0);
     }
     entries.insert(0, entry);
     entries.truncate(HISTORY_LIMIT);
@@ -137,6 +137,20 @@ mod tests {
         assert_eq!(history.len(), HISTORY_LIMIT);
         assert_eq!(history[0].sql, "select 204");
         assert_eq!(history[1].sql, "select 203");
+    }
+
+    #[test]
+    fn rerunning_the_same_statement_keeps_the_newest_outcome() {
+        let (_dir, path) = path();
+        let mut failed = entry("select 1");
+        failed.ok = false;
+        push_history(&path, failed).unwrap();
+        let mut again = entry("select 1");
+        again.at_ms = 2;
+        push_history(&path, again).unwrap();
+        let history = load_history(&path);
+        assert_eq!(history.len(), 1);
+        assert_eq!((history[0].ok, history[0].at_ms), (true, 2));
     }
 
     #[test]

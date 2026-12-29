@@ -509,6 +509,17 @@ pub fn update(
                 grid.viewport_h = viewport_h;
             }
         }
+        Message::GridResized(tab_id, viewport_h) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.viewport_h = viewport_h;
+            }
+        }
+        Message::GridShown(tab_id, viewport_h) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.offset_y = 0.0;
+                grid.viewport_h = viewport_h;
+            }
+        }
         Message::CellSelected(tab_id, row, column) => {
             select_cell(ws_state, tab_id, row, column);
         }

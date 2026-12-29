@@ -1186,6 +1186,7 @@ mod sqlite_browse_and_query {
             match cell {
                 CellValue::Text(s) => assert!(!s.is_empty()),
                 CellValue::Null => panic!("行里所有列都插了值,不应有 NULL"),
+                CellValue::Unreadable(s) => panic!("列应可读: {s}"),
             }
         }
         assert_eq!(page.result.rows[0].len(), 3);
@@ -1333,6 +1334,35 @@ mod content_message_tests {
         assert_eq!(browse(&ws, tab_id).grid.detail.text().trim_end(), "hello");
         update_with(&mut ws, Message::CellDetailClose(tab_id));
         assert_eq!(browse(&ws, tab_id).grid.selected, None);
+    }
+
+    #[test]
+    fn resizing_the_grid_updates_the_viewport_height() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        update_with(&mut ws, Message::GridResized(tab_id, 320.0));
+        assert_eq!(browse(&ws, tab_id).grid.viewport_h, 320.0);
+    }
+
+    #[test]
+    fn a_grid_that_reappears_starts_from_the_top() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        update_with(&mut ws, Message::GridScrolled(tab_id, 120.0, 300.0));
+        // 切面板、开历史等会让控件重建,控件的滚动位置回到 0。
+        update_with(&mut ws, Message::GridShown(tab_id, 320.0));
+        let grid = &browse(&ws, tab_id).grid;
+        assert_eq!((grid.offset_y, grid.viewport_h), (0.0, 320.0));
+    }
+
+    #[test]
+    fn the_draw_frame_lets_grid_measurements_through() {
+        // 传感器只在绘制帧上报,那一帧的控件消息默认全丢。
+        let redraw = include_str!("../../platform/window_events/redraw.rs");
+        assert!(redraw.contains("database::Message::GridShown(..)"));
+        assert!(redraw.contains("database::Message::GridResized(..)"));
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub(crate) fn to_csv(result: &QueryResult) -> String {
             .map(|cell| match cell {
                 CellValue::Text(s) => csv_field(s),
                 CellValue::Null => String::new(),
+                CellValue::Unreadable(s) => csv_field(s),
             })
             .collect();
         let _ = write!(out, "{}\r\n", line.join(","));
@@ -90,6 +91,7 @@ pub(crate) fn to_json(result: &QueryResult) -> String {
                     let value = match cell {
                         CellValue::Text(s) => serde_json::Value::String(s.clone()),
                         CellValue::Null => serde_json::Value::Null,
+                        CellValue::Unreadable(s) => serde_json::Value::String(s.clone()),
                     };
                     (key.clone(), value)
                 })
@@ -118,6 +120,7 @@ pub(crate) fn to_markdown(result: &QueryResult) -> String {
                 .map(|cell| match cell {
                     CellValue::Text(s) => escape(s),
                     CellValue::Null => "NULL".to_string(),
+                    CellValue::Unreadable(s) => escape(s),
                 })
                 .collect(),
         ));
@@ -162,6 +165,15 @@ pub(crate) fn to_insert(
     out
 }
 
+/// 结果里有没有读不出真实值的单元格。
+pub(crate) fn has_unreadable(result: &QueryResult) -> bool {
+    result
+        .rows
+        .iter()
+        .flatten()
+        .any(|cell| matches!(cell, CellValue::Unreadable(_)))
+}
+
 /// 页签当前显示的结果。
 pub(crate) fn tab_result(ws_state: &WorkspaceState, tab_id: usize) -> Option<&QueryResult> {
     match ws_state.content().content(tab_id)? {
@@ -191,6 +203,10 @@ pub(crate) fn export_payload(
         ExportFormat::Json => to_json(result),
         ExportFormat::Markdown => to_markdown(result),
         ExportFormat::Insert => {
+            // 占位文字写进 INSERT,执行了就是错数据。
+            if has_unreadable(result) {
+                return None;
+            }
             let DatabaseTabKind::Table {
                 source_id,
                 schema,
@@ -276,6 +292,28 @@ mod tests {
             ),
             "INSERT INTO \"s\".\"t\" (\"name\") VALUES (NULL);\n"
         );
+    }
+
+    #[test]
+    fn insert_is_refused_when_a_value_could_not_be_read() {
+        let mut ws = WorkspaceState::default();
+        ws.sources.push(super::super::DataSource {
+            id: "s1".into(),
+            name: "n".into(),
+            driver: DriverKind::Sqlite,
+            host: None,
+            port: None,
+            database: Some("x.db".into()),
+            username: None,
+            uri: None,
+        });
+        let tab_id = ws.content.open_table("s1".into(), None, "t".into());
+        let Some(TabContent::Browse(b)) = ws.content.content_mut(tab_id) else {
+            panic!("browse tab");
+        };
+        b.result = Some(single("blob", CellValue::Unreadable("<2 bytes>".into())));
+        assert!(export_payload(&ws, tab_id, ExportFormat::Insert).is_none());
+        assert!(export_payload(&ws, tab_id, ExportFormat::Csv).is_some());
     }
 
     #[test]
