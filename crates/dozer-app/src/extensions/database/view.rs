@@ -1037,19 +1037,29 @@ pub(crate) fn form_field_id(component: &'static str) -> iced_widget::core::widge
     }
 }
 
-/// `form_field_id` 全部合法 component 名字,`CaptureFormFocus` 用它逐个比对
-/// 当前遍历到的 focusable id 是不是新增/编辑表单的某个字段——不用挨个字段
-/// 单独开一个 `HoverId` 式的 static,一次遍历顺带查完这张表单所有字段。
-const DB_FORM_FIELD_COMPONENTS: &[&str] = &[
-    "name",
-    "sqlite-database",
-    "uri",
-    "host",
-    "port",
-    "database",
-    "username",
-    "password",
+/// 面板里全部文本输入框的 `widget::Id`。任一真聚焦,按键就不能再转发给终端
+/// (漏一个,在那个框里打字会同时写进终端,回车会提交给 agent 会话)。
+pub(crate) const DB_INPUT_IDS: &[&str] = &[
+    "db-form-name",
+    "db-form-sqlite-database",
+    "db-form-uri",
+    "db-form-host",
+    "db-form-port",
+    "db-form-database",
+    "db-form-username",
+    "db-form-password",
+    "db-query",
+    "db-browse-where",
+    "db-browse-order",
+    "db-tree-filter",
+    "db-cell-detail",
 ];
+
+pub(crate) fn is_database_input_id(id: &iced_widget::core::widget::Id) -> bool {
+    DB_INPUT_IDS
+        .iter()
+        .any(|name| *id == iced_widget::core::widget::Id::new(name))
+}
 
 static DB_FORM_FOCUSED: std::sync::LazyLock<std::sync::Mutex<bool>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(false));
@@ -1065,8 +1075,8 @@ pub(crate) fn take_form_focused() -> bool {
     std::mem::replace(&mut *DB_FORM_FOCUSED.lock().unwrap(), false)
 }
 
-/// 每帧 `interface.operate()` 跑一遍:命中 `DB_FORM_FIELD_COMPONENTS` 里任一
-/// 字段且该字段真聚焦,就把 `DB_FORM_FOCUSED` 置真。只在找到"真聚焦"时才
+/// 每帧 `interface.operate()` 跑一遍:命中 [`DB_INPUT_IDS`] 里任一
+/// 输入框且该字段真聚焦,就把 `DB_FORM_FOCUSED` 置真。只在找到"真聚焦"时才
 /// 写 `true`,不在遇到未聚焦的匹配字段时写回 `false`——由 `take_form_focused`
 /// 消费式复位负责清零(同一帧内至多一个 widget 持有真焦点,不会有两个匹配
 /// 字段互相覆盖出错误结果)。`traverse` 必须调用传入的 `operate` 闭包才能
@@ -1079,12 +1089,8 @@ impl iced_widget::core::widget::Operation<()> for CaptureFormFocus {
         _bounds: iced_widget::core::Rectangle,
         state: &mut dyn iced_widget::core::widget::operation::Focusable,
     ) {
-        let Some(id) = id else { return };
-        for component in DB_FORM_FIELD_COMPONENTS {
-            if *id == form_field_id(component) && state.is_focused() {
-                *DB_FORM_FOCUSED.lock().unwrap() = true;
-                return;
-            }
+        if id.is_some_and(is_database_input_id) && state.is_focused() {
+            *DB_FORM_FOCUSED.lock().unwrap() = true;
         }
     }
 
@@ -2368,5 +2374,30 @@ pub(crate) async fn run_query(
     match tokio::time::timeout(std::time::Duration::from_secs(30), work).await {
         Ok(r) => r,
         Err(_) => Err(keyed("error.query_timeout_30s", "Query timed out (30s)")),
+    }
+}
+
+#[cfg(test)]
+mod input_id_tests {
+    use super::is_database_input_id;
+
+    #[test]
+    fn every_database_input_blocks_terminal_forwarding() {
+        for id in [
+            "db-query",
+            "db-browse-where",
+            "db-browse-order",
+            "db-tree-filter",
+            "db-cell-detail",
+            "db-form-password",
+        ] {
+            assert!(
+                is_database_input_id(&iced_widget::core::widget::Id::new(id)),
+                "{id}"
+            );
+        }
+        assert!(!is_database_input_id(&iced_widget::core::widget::Id::new(
+            "db-unknown"
+        )));
     }
 }
