@@ -735,9 +735,12 @@ pub fn update(
     }
 }
 
-/// 异步重建 Git Log 快照,`max_count` 由调用方决定(通常是
-/// `DEFAULT_MAX_COMMITS`)。现有 `App::spawn_git_log_refresh` 的搬家版本,
-/// 行为不变。
+/// 同一项目内重建 Git Log 快照。只换提交列表:选中的提交、打开着的详情、
+/// 展开的文件都保持原样(agent 在同一仓库里提交时详情不能被关掉)。换项目走
+/// [`request_project_refresh`]。
+///
+/// `max_count` 由调用方决定(通常是
+/// `DEFAULT_MAX_COMMITS`)。
 pub fn request_refresh(
     state: &mut State,
     repo_path: PathBuf,
@@ -745,13 +748,6 @@ pub fn request_refresh(
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + 'static,
 ) {
-    state.selected = None;
-    state.detail = None;
-    state.selected_file = None;
-    state.file_limit = INITIAL_FILE_CARDS;
-    state.expanded_files.clear();
-    state.expand_errors.clear();
-    state.file_view = None;
     state.next_generation = state.next_generation.wrapping_add(1);
     let generation = state.next_generation;
     state.pending = Some(PendingSnapshot {
@@ -797,9 +793,15 @@ pub(crate) fn request_project_refresh(
     emit: impl Fn(Message) + Send + 'static,
 ) {
     // 旧项目的一切痕迹都不带走:快照(`cache`)清掉让面板进"加载中…",
-    // `request_refresh` 顺带清掉选中提交/详情/展开/全文视图等状态。
     state.cache = None;
     state.task_badges.clear();
+    state.selected = None;
+    state.detail = None;
+    state.selected_file = None;
+    state.file_limit = INITIAL_FILE_CARDS;
+    state.expanded_files.clear();
+    state.expand_errors.clear();
+    state.file_view = None;
     request_refresh(state, repo_path, max_count, handle, emit);
 }
 
@@ -1615,7 +1617,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn request_refresh_clears_detail_and_pending() {
+    async fn request_refresh_keeps_the_open_detail() {
         let repo = PathBuf::from("/tmp/repo");
         let mut state = State {
             selected: Some(test_oid(8)),
@@ -1637,9 +1639,9 @@ mod tests {
         };
         let handle = tokio::runtime::Handle::current();
         request_refresh(&mut state, repo.clone(), 50, &handle, |_| {});
-        assert!(state.selected.is_none());
-        assert!(state.detail.is_none());
-        assert!(state.selected_file.is_none());
+        assert_eq!(state.selected, Some(test_oid(8)));
+        assert!(state.detail.is_some());
+        assert_eq!(state.selected_file.as_deref(), Some("a.txt"));
         assert!(
             state
                 .pending
