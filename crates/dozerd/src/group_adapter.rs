@@ -3,7 +3,7 @@
 //! - 不用分隔符 JSON 协议,直接取最终文本作为回复;
 //! - 子进程 `kill_on_drop(true)`,超时/取消时真正杀掉,不留孤儿;
 //! - 检查退出码,stderr 尾部进入失败原因;
-//! - **只读文件/命令 + 可联网 + 可建任务**:Codex `--sandbox read-only`,
+//! - **只读项目目录 + 可联网 + 可建任务**:Codex 用只读权限配置,
 //!   Claude/Codebuddy/Qodercn 限定内置工具集为读/搜/联网,禁止写与执行;
 //!   每家只接入本产品 `dozer-mcp --profile group-chat`(仅 `add_todo` /
 //!   `list_todos` / `read_group_messages`,按项目工作目录归属)。Opencode 没有经实测验证的只读模式,
@@ -71,6 +71,29 @@ const CODEBUDDY_DISALLOWED_TOOLS: &str =
 const QODERCN_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch";
 const QODERCN_DENIED_TOOLS: [&str; 4] = ["Bash", "Edit", "Write", "NotebookEdit"];
 const QODERCN_ALLOWED_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos,mcp__dozer__read_group_messages";
+
+/// Codex 的读取范围:`--sandbox read-only` 能读全盘,改用权限配置——只读项目
+/// 目录(与运行时必需的系统路径)、命令不联网、不弹审批。网页搜索不受影响。
+const CODEX_CONFINEMENT: &[&str] = &[
+    r#"default_permissions="dozer-group""#,
+    r#"permissions.dozer-group.filesystem={ ":minimal" = "read", ":workspace_roots" = { "." = "read" } }"#,
+    r#"permissions.dozer-group.network={ enabled = false }"#,
+    r#"approval_policy="never""#,
+];
+
+/// 先带回用户的模型/服务商设置,再压上读取范围(后写的 `-c` 生效)。
+fn push_codex_config(
+    cmd: &mut tokio::process::Command,
+    user: crate::codex_user_config::CodexOverrides,
+) {
+    for entry in user.config {
+        cmd.arg("-c").arg(entry);
+    }
+    cmd.envs(user.env);
+    for entry in CODEX_CONFINEMENT {
+        cmd.arg("-c").arg(entry);
+    }
+}
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -305,12 +328,13 @@ pub(crate) fn build_turn_command(
                 .arg("--search")
                 .arg("exec")
                 .arg("--ephemeral")
-                .arg("--sandbox")
-                .arg("read-only")
                 .arg("--skip-git-repo-check")
+                // 账号级连接器(GitHub、Figma 等)能改外部数据,群聊不带。
+                .arg("--disable")
+                .arg("apps")
                 // 忽略用户配置:只带群聊这一条 MCP(不加载用户其它 MCP/hooks/插件),
                 // 并对该 MCP 的工具默认放行(非交互模式下审批不可用)。用户配置里的
-                // 模型与服务商设置由下面单独带回;文件与命令仍受只读沙箱和默认审批
+                // 模型与服务商设置由下面单独带回;文件与命令受 `CODEX_CONFINEMENT`
                 // 约束。
                 .arg("--ignore-user-config")
                 // 上一项不管 execpolicy `.rules`:用户规则里 `allow` 的命令会
@@ -326,11 +350,7 @@ pub(crate) fn build_turn_command(
                         .collect::<Vec<_>>()
                         .join(", "),
                 ));
-            let user = crate::codex_user_config::load();
-            for entry in user.config {
-                cmd.arg("-c").arg(entry);
-            }
-            cmd.envs(user.env);
+            push_codex_config(&mut cmd, crate::codex_user_config::load());
             if let Some(path) = last_message_file {
                 cmd.arg("--output-last-message").arg(path);
             }
@@ -591,6 +611,27 @@ mod tests {
         assert_eq!(settings, serde_json::json!({"apiKeyHelper": "/bin/key"}));
     }
 
+    fn config_values(args: &[String]) -> Vec<&str> {
+        args.windows(2)
+            .filter(|w| w[0] == "-c")
+            .map(|w| w[1].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn user_config_cannot_override_confinement() {
+        let user = crate::codex_user_config::CodexOverrides {
+            config: vec!["model=\"m\"".into()],
+            env: Vec::new(),
+        };
+        let mut cmd = tokio::process::Command::new("codex");
+        push_codex_config(&mut cmd, user);
+        let args = args_of(&cmd);
+        let values = config_values(&args);
+        assert_eq!(values.first(), Some(&"model=\"m\""));
+        assert_eq!(&values[1..], CODEX_CONFINEMENT);
+    }
+
     fn expected_mcp_args() -> serde_json::Value {
         serde_json::json!([
             "serve",
@@ -671,7 +712,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_command_is_read_only_sandbox_with_search_and_group_mcp() {
+    fn codex_command_confines_reads_to_the_project() {
         let (cmd, stdin) = build(
             AgentKind::Codex,
             "codex",
@@ -682,15 +723,27 @@ mod tests {
         )
         .unwrap();
         let args = args_of(&cmd);
-        assert_eq!(args[0], "--search");
-        assert_eq!(
-            &args[1..5],
-            ["exec", "--ephemeral", "--sandbox", "read-only"]
-        );
+        assert_eq!(&args[..3], ["--search", "exec", "--ephemeral"]);
+        // `--sandbox read-only` 能读全盘,换成只读项目目录的权限配置。
+        assert!(!args.contains(&"--sandbox".to_string()));
         assert!(args.contains(&"--skip-git-repo-check".to_string()));
         assert!(args.contains(&"--ignore-user-config".to_string()));
         // 用户 `.rules` 里放行的命令会跑在沙箱外,必须一并忽略。
         assert!(args.contains(&"--ignore-rules".to_string()));
+        // 账号级连接器(GitHub、Figma 等)能改外部数据。
+        assert_eq!(after(&args, "--disable"), "apps");
+        let values = config_values(&args);
+        for entry in CODEX_CONFINEMENT {
+            assert!(values.contains(&entry), "缺 {entry}: {values:?}");
+        }
+        for entry in [
+            r#"default_permissions="dozer-group""#,
+            r#"permissions.dozer-group.filesystem={ ":minimal" = "read", ":workspace_roots" = { "." = "read" } }"#,
+            r#"permissions.dozer-group.network={ enabled = false }"#,
+            r#"approval_policy="never""#,
+        ] {
+            assert!(values.contains(&entry), "缺 {entry}: {values:?}");
+        }
         let c = args.iter().position(|a| a == "-c").unwrap();
         assert!(args[c + 1].contains("mcp_servers"), "{}", args[c + 1]);
         assert!(args[c + 1].contains("group-chat"), "{}", args[c + 1]);
