@@ -3640,7 +3640,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     app.any_hover_anim_active(),
                     crate::event::HOVER_ANIM_INTERVAL,
                 ),
-                (app.todo_panel_visible(), TODO_POLL_INTERVAL),
+                (app.todo_poll_wanted(), TODO_POLL_INTERVAL),
                 (
                     app.group_chat_poll_wanted(),
                     crate::extensions::group_chat::POLL_INTERVAL,

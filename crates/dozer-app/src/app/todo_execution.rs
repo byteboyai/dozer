@@ -51,9 +51,9 @@ impl App {
         self.todo_detail_fetch();
     }
 
-    /// 从别的面板打开某任务的详情(Git Log 点提交所属的任务)。
+    /// 从别的面板打开某任务的详情(Git Log、会话详情点关联任务)。弹窗是独立
+    /// 窗口,原地弹出,不切面板。
     pub(crate) fn todo_detail_open_by_id(&mut self, todo_id: i64) {
-        self.show_panel(PanelKind::Todo);
         let found = self
             .active_workspace()
             .and_then(|ws| ws.todo.items().iter().position(|t| t.id == todo_id));
