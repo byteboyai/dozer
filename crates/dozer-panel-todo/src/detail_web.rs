@@ -77,7 +77,11 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "back": t("detail.file.back", "Back to task"),
                 "openInPreview": t("detail.file.open_in_preview", "Open in preview"),
                 "truncated": t("detail.file.truncated", "Only part of the file is shown"),
-                "links": t("detail.links.title", "Related work"),
+                "tabTask": t("detail.tab.task", "Details"),
+                "tabRequirements": t("detail.tab.requirements", "Requirement review"),
+                "tabSessions": t("detail.tab.sessions", "Related sessions"),
+                "tabCommits": t("detail.tab.commits", "Related commits"),
+                "tabEmpty": t("detail.tab.empty", "Nothing here yet"),
                 "linksConfirmed": t("detail.links.confirmed", "Commits"),
                 "linksPossible": t("detail.links.possible", "Same time window, may be unrelated"),
                 "linksReviewed": t("detail.links.reviewed", "Agent review"),
@@ -88,7 +92,6 @@ pub fn payload_json(todo: &WorkspaceState, locale: &str) -> Option<String> {
                 "linksFiles": keep_count("detail.links.files", "{count} files"),
                 "linksRunning": t("detail.links.running", "now"),
                 "linksOpen": t("detail.links.open", "Open"),
-                "requirementsTitle": t("detail.requirements.title", "Requirement review"),
                 "requirementsOther": t("detail.requirements.other", "Reviewed by another agent"),
                 "requirementsNewChanges": t("detail.requirements.new_changes", "New commits since this review"),
                 "requirementsTextChanged": t("detail.requirements.text_changed", "Task text changed since this review"),
@@ -285,7 +288,7 @@ mod tests {
         let block = &payload["links"]["requirement_reviews"][0];
         assert_eq!(block["items"][0]["verdict"], "unmet");
         assert_eq!(block["new_changes"], true);
-        assert_eq!(payload["labels"]["requirementsTitle"], "要求复核");
+        assert_eq!(payload["labels"]["tabRequirements"], "复核要求");
         assert_eq!(payload["labels"]["requirementsOther"], "他人复核");
         assert!(
             payload["colors"]["green"]
