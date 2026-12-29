@@ -17,7 +17,9 @@ use winit::window::Window;
 use crate::app::Message;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_host::{OverlayHost, OverlayParts};
-use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, popup_card_size};
+use crate::platform::overlay_window::{
+    PopupWidth, backdrop_card_shrink, open_overlay, popup_width,
+};
 use byteui::feedback::dialog;
 use byteui::interaction::icons::{self, IconKind};
 use iced_widget::core::Length;
@@ -41,12 +43,12 @@ pub(crate) enum ConfirmTrigger {
     FileUpdated(crate::app::file_updated::UpdatedTab),
 }
 
-/// 卡片宽度:随主窗口走 `POPUP_WIDTH_FRACTION`(整窗 40%,见 `overlay_window`)。
+/// 卡片宽度:小档(见 `overlay_window/popup_size.rs`)。
 /// 高度不再写死——`redraw`/`handle_input` 改用 `backdrop_card_shrink`,由 iced
 /// 按内容真实排版结果自适应,多文件删除确认列出长文件名也不会被裁切(见
 /// `backdrop_card_shrink` 文档)。这里只收敛宽度占比这一项。
 fn card_logical_width(window: &Window) -> f32 {
-    popup_card_size(window, 0.0).width
+    popup_width(window, PopupWidth::Small)
 }
 
 pub(crate) struct ConfirmOverlay {

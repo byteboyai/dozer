@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use iced_wgpu::wgpu;
 use iced_winit::core::mouse;
-use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
@@ -17,11 +17,11 @@ use crate::app::{App, Message};
 use crate::extensions::ssh;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{
-    backdrop_card, open_overlay, popup_card_size, reposition_overlay,
+    PopupWidth, backdrop_card_shrink, open_overlay, popup_width, reposition_overlay,
 };
 
-fn card_logical_size(window: &Window) -> LogicalSize<f32> {
-    popup_card_size(window, 480.0)
+fn card_logical_width(window: &Window) -> f32 {
+    popup_width(window, PopupWidth::Medium)
 }
 
 /// 开关决策拆成纯函数,便于单测(同 `settings_overlay::sync_action`)。
@@ -137,7 +137,7 @@ impl SshHostOverlay {
         self.gpu.redraw(
             &self.window,
             self.cursor,
-            backdrop_card(card.map(Message::Ssh), card_logical_size(&self.window)),
+            backdrop_card_shrink(card.map(Message::Ssh), card_logical_width(&self.window)),
         );
     }
 
@@ -168,7 +168,7 @@ impl SshHostOverlay {
         self.gpu.dispatch(
             &self.window,
             self.cursor,
-            backdrop_card(card.map(Message::Ssh), card_logical_size(&self.window)),
+            backdrop_card_shrink(card.map(Message::Ssh), card_logical_width(&self.window)),
             iced_event,
         )
     }

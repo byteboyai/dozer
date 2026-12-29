@@ -74,7 +74,7 @@ pub fn database_drivers_card<'a>(
     )
     .padding(16)
     .width(Length::Fill)
-    .height(Length::Fill)
+    .height(Length::Shrink)
     .style(byteui::feedback::dialog::card_style)
     .into()
 }
@@ -681,7 +681,7 @@ pub fn database_source_card<'a>(
 
     container(dialog)
         .width(iced_widget::core::Length::Fill)
-        .height(iced_widget::core::Length::Fill)
+        .height(iced_widget::core::Length::Shrink)
         .align_x(iced_widget::core::alignment::Horizontal::Center)
         .align_y(iced_widget::core::alignment::Vertical::Center)
         .into()

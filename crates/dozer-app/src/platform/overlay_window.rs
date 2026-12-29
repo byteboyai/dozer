@@ -21,10 +21,12 @@ use winit::window::Window;
 
 // 渲染器无关的建窗/定位机制 + wgpu 管线类型,均来自宿主(C10 方案 C)。
 pub(crate) use bytehost_desktop::overlay::{
-    POPUP_WIDTH_FRACTION, centered_card_offset, full_window_overlay_bounds,
-    open_child_window_unfocused, popup_card_size,
+    centered_card_offset, full_window_overlay_bounds, open_child_window_unfocused,
 };
 pub(crate) use bytehost_desktop::overlay_gpu::OverlayGpu;
+
+mod popup_size;
+pub(crate) use popup_size::{PopupWidth, popup_width, tall_card_size};
 
 /// winit 给无边框窗口默认带上"可改大小",用户拖边缘就能把遮罩和主窗口拖散。
 /// 大小只跟主窗口走(见 [`reposition_overlay`],程序改大小不受影响)。
@@ -81,16 +83,18 @@ pub(crate) fn backdrop_card<'a, Message: 'a>(
     )
 }
 
-/// 同 `backdrop_card`,但卡片**高度自适应内容**(`Length::Shrink`)——内容
-/// 行数不定时不会被裁切(例:多文件删除确认要把所有文件名逐行列出来,项数
-/// 不固定)。宽度仍由 `card_width` 固定(沿用 `POPUP_WIDTH_FRACTION`),避免
-/// 卡片过宽;高度交给 iced 按真实排版结果撑开。overlay 窗口覆盖整扇主窗口
-/// 客户区,足够大,居中后不会溢出可视范围。
+/// 同 `backdrop_card`,但卡片**高度随内容**,限制在 [`popup_size`] 的下限与上限之间;
+/// 内容超过上限时整张卡片可滚动(底部按钮不会被裁掉)。卡片根容器的高度必须是
+/// `Shrink`,写成 `Fill` 会恒定撑到上限。
 pub(crate) fn backdrop_card_shrink<'a, Message: 'a>(
     card: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
     card_width: f32,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    bytehost_desktop::overlay_gpu::backdrop_card_shrink(card, card_width, scrim())
+    bytehost_desktop::overlay_gpu::backdrop_card_shrink(
+        popup_size::bounded_height(card),
+        card_width,
+        scrim(),
+    )
 }
 
 /// `open` 方法体里"建覆盖主窗口的子窗口 + 建这扇窗口自己的 wgpu 渲染管线"

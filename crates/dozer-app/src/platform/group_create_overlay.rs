@@ -23,10 +23,9 @@ use winit::window::{Window, WindowId};
 use crate::app::{App, Message};
 use crate::extensions::group_chat::Message as GroupChatMessage;
 use crate::platform::overlay_gpu::OverlayGpu;
-use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, reposition_overlay};
-
-/// 卡片固定宽度(高度随内容/agent 行数自适应,用 `backdrop_card_shrink`)。
-const CARD_WIDTH: f32 = 420.0;
+use crate::platform::overlay_window::{
+    PopupWidth, backdrop_card_shrink, open_overlay, popup_width, reposition_overlay,
+};
 
 /// 开关决策拆成纯函数,便于单测(同 `ssh_host_overlay::sync_action`)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,7 +131,10 @@ impl GroupChatCreateOverlay {
         self.gpu.redraw(
             &self.window,
             self.cursor,
-            backdrop_card_shrink(card.map(Message::GroupChat), CARD_WIDTH),
+            backdrop_card_shrink(
+                card.map(Message::GroupChat),
+                popup_width(&self.window, PopupWidth::Small),
+            ),
         );
     }
 
@@ -167,7 +169,10 @@ impl GroupChatCreateOverlay {
         self.gpu.dispatch(
             &self.window,
             self.cursor,
-            backdrop_card_shrink(card.map(Message::GroupChat), CARD_WIDTH),
+            backdrop_card_shrink(
+                card.map(Message::GroupChat),
+                popup_width(&self.window, PopupWidth::Small),
+            ),
             iced_event,
         )
     }

@@ -27,17 +27,12 @@ use crate::platform::overlay_window::{
     backdrop_card, full_window_overlay_bounds, open_child_window,
 };
 
-/// overlay 卡片的固定逻辑高度,对应现状 `search_modal` 的
-/// `max_height(640.0)`。宽度不固定,随主窗口宽度变化(整窗 40%,见
-/// `POPUP_WIDTH_FRACTION`)。
-const CARD_HEIGHT: f32 = 640.0;
-
-/// 卡片逻辑尺寸:宽度 = 主窗口宽度的 `POPUP_WIDTH_FRACTION`(整窗 40%),
-/// 高度固定 `CARD_HEIGHT`。
-fn card_logical_size(window_width: f32) -> LogicalSize<f32> {
-    LogicalSize::new(
-        window_width * crate::platform::overlay_window::POPUP_WIDTH_FRACTION,
-        CARD_HEIGHT,
+/// 卡片逻辑尺寸:中档宽度,高度用上限(结果列表自己滚动)。
+fn card_logical_size(window: (f32, f32)) -> LogicalSize<f32> {
+    crate::platform::overlay_window::tall_card_size(
+        window.0,
+        window.1,
+        crate::platform::overlay_window::PopupWidth::Medium,
     )
 }
 
@@ -154,7 +149,7 @@ impl SearchOverlay {
     pub(crate) fn redraw(&mut self, app: &mut App) {
         // 借 `ws` 之前先取窗宽——`active_workspace_mut()` 整体可变借用
         // `app`,借出后就够不着 `app.window_size` 了。
-        let window_width = app.window_size.0;
+        let window_size = app.window_size;
         let locale = app.locale.active_locale().to_owned();
         let Some(ws) = app.active_workspace_mut() else {
             return;
@@ -171,7 +166,7 @@ impl SearchOverlay {
             backdrop_card(
                 search::search_card(&ws.search, project_root.as_deref(), &locale)
                     .map(Message::Search),
-                card_logical_size(window_width),
+                card_logical_size(window_size),
             ),
             self.gpu.viewport.logical_size(),
             std::mem::take(&mut self.gpu.cache),
@@ -284,7 +279,7 @@ impl SearchOverlay {
             return Vec::new();
         };
         let events: [Event; 1] = [iced_event];
-        let window_width = app.window_size.0;
+        let window_size = app.window_size;
         let locale = app.locale.active_locale().to_owned();
         let Some(ws) = app.active_workspace_mut() else {
             return Vec::new();
@@ -297,7 +292,7 @@ impl SearchOverlay {
             backdrop_card(
                 search::search_card(&ws.search, project_root.as_deref(), &locale)
                     .map(Message::Search),
-                card_logical_size(window_width),
+                card_logical_size(window_size),
             ),
             self.gpu.viewport.logical_size(),
             std::mem::take(&mut self.gpu.cache),
@@ -346,7 +341,7 @@ impl SearchOverlay {
         let Some((ch, target_id)) = app.take_pending_native_menu_edit_key() else {
             return;
         };
-        let window_width = app.window_size.0;
+        let window_size = app.window_size;
         let locale = app.locale.active_locale().to_owned();
         let Some(ws) = app.active_workspace_mut() else {
             return;
@@ -359,7 +354,7 @@ impl SearchOverlay {
             backdrop_card(
                 search::search_card(&ws.search, project_root.as_deref(), &locale)
                     .map(Message::Search),
-                card_logical_size(window_width),
+                card_logical_size(window_size),
             ),
             self.gpu.viewport.logical_size(),
             std::mem::take(&mut self.gpu.cache),

@@ -28,13 +28,12 @@ use crate::platform::overlay_window::{
 
 dozer_core::scope!(LOG, module, "platform");
 
-/// 卡片逻辑尺寸:宽 = 主窗口宽度的 40%(整窗 `POPUP_WIDTH_FRACTION`),高 =
-/// 主窗口高度的 80%——所有模态弹窗宽度统一占整窗 40%,高度仍按本弹窗
-/// 自身需要随窗高伸缩。
+/// 卡片逻辑尺寸:大档宽度,高度用上限(内容是列表与对比视图,自己滚动)。
 fn card_logical_size(window_width: f32, window_height: f32) -> LogicalSize<f32> {
-    LogicalSize::new(
-        window_width * crate::platform::overlay_window::POPUP_WIDTH_FRACTION,
-        window_height * 0.8,
+    crate::platform::overlay_window::tall_card_size(
+        window_width,
+        window_height,
+        crate::platform::overlay_window::PopupWidth::Large,
     )
 }
 

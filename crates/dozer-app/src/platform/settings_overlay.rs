@@ -22,9 +22,7 @@ use crate::extensions::settings;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{backdrop_card, full_window_overlay_bounds};
 
-/// 卡片逻辑尺寸——与"新建项目"弹窗(`project_create::card_logical_size`)
-/// 完全一致:宽度 = 主窗口宽度 40%(下限 560),高度 = 主窗口高度 75%(下限
-/// 520),保证两类弹窗窗口大小统一(2026-09-27 用户要求样式对齐创建项目弹窗)。
+/// 卡片逻辑尺寸——与"新建项目"弹窗完全一致。
 fn card_logical_size(window: &Window) -> LogicalSize<f32> {
     let logical: LogicalSize<f32> = window.inner_size().to_logical(window.scale_factor());
     let size = crate::extensions::project_create::card_logical_size(logical.width, logical.height);
