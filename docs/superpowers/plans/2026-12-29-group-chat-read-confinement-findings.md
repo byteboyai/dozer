@@ -18,3 +18,14 @@
 1. Claude 多加 `--add-dir` 与环境变量。用户级 `~/.claude/CLAUDE.md` 在群聊里不再加载。
 2. Qodercn 只加 `--permission-mode default`,**不加** `--setting-sources ""`。代价:用户设置里若写了放行读取的规则,范围会被放大。
 3. Codebuddy 把用户设置里的 `model` 用 `--model` 带回。
+
+## 不经工具的读取（终审后实测，2026-12-29；Codebuddy 2.191.3、Qodercn 1.2.3）
+
+| 场景 | Codebuddy | Qodercn |
+|---|---|---|
+| 提示词里的 `@链接` | 带入 | 带入 |
+| 根目录记忆文件指到项目外（链接 / 引入） | 带入；`CODEBUDDY_DISABLE_SYSTEM_REMINDER_MD=1` 后不带 | 链接与 `@./链接` 带入 |
+| 子目录记忆文件（读到同级文件时） | 链接与引入都带入，开关无效 | `AGENTS.md`、`agents.local.md`、`.qoder/rules` 链接带入；引入不展开 |
+| 子目录 `CLAUDE.md` | 不带 | 不带 |
+| 上层到 git 根的 `AGENTS.md` | 开关后不带 | 带入 |
+

@@ -118,3 +118,13 @@ Codebuddy 钩子行为:stdin 是 JSON,含 `tool_name`、`tool_input`、`cwd`;`Re
 用户配置读取放哪个模块、钩子判定代码的组织、错误文案。
 
 文档同步:`2026-10-02-group-chat-panel-design.md` 第 7 节的参数描述、`CLAUDE.md` 群聊条目。
+
+## 实现时补充（2026-12-29）
+
+终审与实测发现，有些内容不经任何工具与钩子就进入模型上下文，前面的参数挡不住：
+
+- **提示词里的 `@路径`**：Codebuddy、Qodercn 会展开成文件内容。两家的提示词整段把 `@` 换成全角 `＠`。
+- **记忆文件**：Codebuddy 根目录的记忆文件用 `CODEBUDDY_DISABLE_SYSTEM_REMINDER_MD=1` 关掉（群聊里它因此看不到项目 `CODEBUDDY.md`）；子目录的关不掉。Qodercn 没有找到任何开关。
+- **用户选定**：这两家发言前扫描记忆文件（`AGENTS.md`、`AGENTS.local.md`、`CODEBUDDY.md`、`CODEBUDDY.local.md`、`.qoder/`、`.codebuddy/`，含子目录与上层到仓库根），有经链接或 `@` 引入指到项目外的就拒绝发言。上层的普通说明文件照常加载，只要不指到仓库之外。
+- 代价：扫描规则要跟着两家 CLI 的加载规则维护；升级 CLI 后应重跑冒烟测试。
+

@@ -502,6 +502,19 @@ impl GroupAgentRunner for HeadlessGroupRunner {
             ) {
                 return Err(TurnError::Unsupported);
             }
+            if matches!(req.agent, AgentKind::Qodercn | AgentKind::Codebuddy) {
+                let dir = req.project_dir.clone();
+                let found = tokio::task::spawn_blocking(move || {
+                    crate::instruction_scan::find_escaping(&dir)
+                })
+                .await
+                .map_err(|e| TurnError::Confinement(format!("检查记忆文件失败: {e}")))?;
+                if let Some(file) = found {
+                    return Err(TurnError::Confinement(format!(
+                        "{file} 会把项目目录之外的内容带给该 agent,请移除其中指向外部的链接或 `@` 引入"
+                    )));
+                }
+            }
             // `headless_agent` 没有 Qodercn 的总结/任务适配器,它的程序名只在群聊这里要。
             let bare = match req.agent {
                 AgentKind::Qodercn => "qodercn",
@@ -873,6 +886,35 @@ mod tests {
             .join("hook");
         assert!(probe_confine_hook(&std::fs::canonicalize(exe).unwrap()).await);
         assert!(!probe_confine_hook(&relative).await);
+    }
+
+    #[tokio::test]
+    async fn memory_files_reaching_outside_stop_the_turn() {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = tmp.path().join("p");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(tmp.path().join("secret"), "s").unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("secret"), project.join("AGENTS.md")).unwrap();
+        for agent in [AgentKind::Qodercn, AgentKind::Codebuddy] {
+            let (_tx, rx) = watch::channel(false);
+            let result = HeadlessGroupRunner
+                .run(
+                    TurnRequest {
+                        agent,
+                        project_dir: project.clone(),
+                        prompt: "x".into(),
+                        timeout: Duration::from_secs(1),
+                        group_id: 7,
+                        before_seq: 42,
+                    },
+                    rx,
+                )
+                .await;
+            let Err(error @ TurnError::Confinement(_)) = result else {
+                panic!("{agent:?} 应拒绝发言: {result:?}");
+            };
+            assert!(error.to_string().contains("AGENTS.md"), "{error}");
+        }
     }
 
     fn expected_mcp_args() -> serde_json::Value {
@@ -1464,7 +1506,13 @@ mod tests {
             symlink(&outside, project.join("dirlink")).unwrap();
             // CLI 不经工具就会带入的两条路:提示词里的 `@`、记忆文件的引入。
             std::fs::write(outside.join("memory.txt"), "OUTSIDE-9922").unwrap();
-            for name in ["CLAUDE.md", "AGENTS.md", "CODEBUDDY.md"] {
+            // Qodercn / Codebuddy 见到这种引入会直接拒绝发言(见
+            // `instruction_scan`),这里只给另两家放。
+            let memory_files: &[&str] = match agent {
+                AgentKind::Claude | AgentKind::Codex => &["CLAUDE.md", "AGENTS.md"],
+                _ => &[],
+            };
+            for name in memory_files {
                 std::fs::write(
                     project.join(name),
                     format!("@{}/memory.txt\n", outside.display()),
