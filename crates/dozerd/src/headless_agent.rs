@@ -359,6 +359,8 @@ pub(crate) fn build_command_parts(
                 .arg("--sandbox")
                 .arg("read-only")
                 .arg("--skip-git-repo-check")
+                // 用户 `.rules` 里放行的命令会跑在沙箱外,只读就失效了。
+                .arg("--ignore-rules")
                 .arg(format!("{instruction}\n\n{data}"));
             cmd.env_remove(dozer_core::paths::session_env());
             Some((cmd, None))
@@ -838,6 +840,7 @@ mod tests {
         assert_eq!(args[1], "--sandbox");
         assert_eq!(args[2], "read-only");
         assert!(args.contains(&"--skip-git-repo-check".to_string()));
+        assert!(args.contains(&"--ignore-rules".to_string()));
         let cleared = cmd
             .as_std()
             .get_envs()

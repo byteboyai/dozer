@@ -274,6 +274,9 @@ pub(crate) fn build_turn_command(
                 // 模型与服务商设置由下面单独带回;文件与命令仍受只读沙箱和默认审批
                 // 约束。
                 .arg("--ignore-user-config")
+                // 上一项不管 execpolicy `.rules`:用户规则里 `allow` 的命令会
+                // 跑在沙箱外(能写仓库、能联网),只读就失效了。
+                .arg("--ignore-rules")
                 .arg("-c")
                 .arg(format!(
                     "mcp_servers={{ {GROUP_MCP_SERVER} = {{ command = {exe}, args = [{args}], default_tools_approval_mode = \"approve\" }} }}",
@@ -533,6 +536,8 @@ mod tests {
         );
         assert!(args.contains(&"--skip-git-repo-check".to_string()));
         assert!(args.contains(&"--ignore-user-config".to_string()));
+        // 用户 `.rules` 里放行的命令会跑在沙箱外,必须一并忽略。
+        assert!(args.contains(&"--ignore-rules".to_string()));
         let c = args.iter().position(|a| a == "-c").unwrap();
         assert!(args[c + 1].contains("mcp_servers"), "{}", args[c + 1]);
         assert!(args[c + 1].contains("group-chat"), "{}", args[c + 1]);
