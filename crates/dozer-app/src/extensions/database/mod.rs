@@ -6,11 +6,13 @@
 //! 阶段,见
 //! `docs/superpowers/specs/2026-08-08-database-panel-phase1-design.md`。
 
+mod grid;
 mod load;
 mod state;
 mod update;
 mod view;
 
+pub(crate) use grid::*;
 pub(crate) use load::*;
 pub(crate) use state::*;
 pub(crate) use update::*;
@@ -1283,6 +1285,20 @@ mod content_message_tests {
         };
         b.loading = false;
         b.page = page;
+    }
+
+    #[test]
+    fn sorting_requeries_from_first_page() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        set_loading_done(&mut ws, tab_id, 2);
+        update_with(&mut ws, Message::BrowseSort(tab_id, "title".into()));
+        let b = browse(&ws, tab_id);
+        assert_eq!(
+            (b.page, b.loading, b.order_by.as_str()),
+            (0, true, "`title` ASC")
+        );
     }
 
     #[test]

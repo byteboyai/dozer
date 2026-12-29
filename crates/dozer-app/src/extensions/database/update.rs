@@ -501,6 +501,27 @@ pub fn update(
                 ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
             );
         }
+        Message::BrowseSort(tab_id, column) => {
+            let Some(kind) = ws_state
+                .content
+                .tabs()
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| match &t.kind {
+                    DatabaseTabKind::Table { source_id, .. } => driver_of(ws_state, source_id),
+                    _ => None,
+                })
+            else {
+                return; // 只有关系型表页签能按列排序
+            };
+            if let Some(TabContent::Browse(b)) = ws_state.content.content_mut(tab_id) {
+                b.order_by = next_order_by(kind, &b.order_by, &column);
+                b.page = 0;
+            }
+            dispatch_browse_run(
+                ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
+            );
+        }
         Message::BrowsePrev(tab_id) => {
             if let Some(TabContent::Browse(b)) = ws_state.content.content_mut(tab_id)
                 && b.page > 0

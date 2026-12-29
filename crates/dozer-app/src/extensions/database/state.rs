@@ -612,6 +612,7 @@ pub enum Message {
     // ---- 浏览页(WHERE/ORDER BY/分页) ----
     BrowseWhereChanged(usize, String),
     BrowseOrderByChanged(usize, String),
+    BrowseSort(usize, String),
     BrowsePageSizeChanged(usize, u32),
     BrowsePrev(usize),
     BrowseNext(usize),

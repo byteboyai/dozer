@@ -887,7 +887,14 @@ pub fn content_pane<'a>(
         Some(tab) => {
             let tab_id = tab.id;
             match content.content(tab_id) {
-                Some(TabContent::Browse(b)) => col = col.push(browse_view(tab_id, b, locale)),
+                Some(TabContent::Browse(b)) => {
+                    // 只有关系型表页签能按列排序。
+                    let sort_kind = match &tab.kind {
+                        DatabaseTabKind::Table { source_id, .. } => driver_of(ws_state, source_id),
+                        _ => None,
+                    };
+                    col = col.push(browse_view(tab_id, b, sort_kind, locale))
+                }
                 Some(TabContent::Query(q)) => col = col.push(query_view(tab_id, q, locale)),
                 None => {}
             }
@@ -1141,6 +1148,7 @@ where
 pub(crate) fn browse_view<'a>(
     tab_id: usize,
     b: &'a BrowseState,
+    sort_kind: Option<DriverKind>,
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let toolbar = row![
@@ -1238,35 +1246,39 @@ pub(crate) fn browse_view<'a>(
             );
         }
         Some(result) => {
-            col = col.push(result_table(tab_id, result, true));
+            col = col.push(result_table(
+                tab_id,
+                result,
+                sort_kind.map(|k| (k, b.order_by.as_str())),
+            ));
         }
     }
 
     col.into()
 }
 
-/// 结果网格。`sortable` 为 `true` 时(浏览页)列头可点写排序;查询控制台
-/// 的结果(`sortable=false`)纯展示,不接排序点击(设计文档"架构与数据流
-/// §6":查询结果不支持再排序)。
+/// 结果网格。`sort` 为 `Some((驱动, 当前 ORDER BY))` 时列头可点排序;
+/// 查询结果与 Mongo 传 `None`。
 pub(crate) fn result_table<'a>(
     tab_id: usize,
     result: &'a QueryResult,
-    sortable: bool,
+    sort: Option<(DriverKind, &'a str)>,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    // 点列头 = 把 `"{列名} ASC"` 写进 ORDER BY 框(设计文档"架构与数据流
-    // §5":同列再点一次不做两态切换,DESC 由用户在框里手动追加——原始片段
-    // 输入框的既定口径下,点击只是个"快速起手")。
     let header = row(result
         .columns
         .iter()
         .map(|c| {
-            let label = text(c.clone())
+            let arrow = match sort.and_then(|(kind, order_by)| sort_of(kind, order_by, c)) {
+                Some(SortDir::Asc) => " ↑",
+                Some(SortDir::Desc) => " ↓",
+                None => "",
+            };
+            let label = text(format!("{c}{arrow}"))
                 .size(byteui::theme::font::caption_sm())
                 .color(byteui::theme::color::current().cream);
-            if sortable {
-                let asc = format!("{c} ASC");
+            if sort.is_some() {
                 button(label)
-                    .on_press(Message::BrowseOrderByChanged(tab_id, asc))
+                    .on_press(Message::BrowseSort(tab_id, c.clone()))
                     .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
                         background: None,
                         ..iced_widget::button::Style::default()
@@ -1399,7 +1411,7 @@ pub(crate) fn query_view<'a>(
             );
         }
         Some(QueryOutcome::Rows(result)) => {
-            col = col.push(result_table(tab_id, result, false));
+            col = col.push(result_table(tab_id, result, None));
         }
         Some(QueryOutcome::Affected(n)) => {
             col = col.push(
