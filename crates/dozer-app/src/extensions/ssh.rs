@@ -1663,7 +1663,7 @@ fn host_card<'a>(
     locale: &str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     // 卡片上三个图标按钮的悬停高亮:只有"正在 hover 的那颗"是满 GOLD,
-    // 其余 DIM。按钮位约定:0=文件传输、1=终端、2=设置、3=删除。
+    // 其余 DIM。按钮位约定:0=文件传输、1=终端、2=设置。删除在编辑弹窗里。
     let is_hover = |idx: u8| {
         hover_action
             .as_ref()
@@ -1710,12 +1710,6 @@ fn host_card<'a>(
             Message::EditHostStart(host.id.clone()),
             t("card.settings", "Settings", locale),
             2,
-        ),
-        icon_btn(
-            byteui::interaction::icons::IconKind::Trash,
-            Message::DeleteHostRequest(host.id.clone()),
-            t("card.delete", "Delete", locale),
-            3,
         ),
     ]
     .spacing(6);

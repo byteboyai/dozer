@@ -4,7 +4,6 @@
   "card.transfer": "文件传输",
   "card.terminal": "终端",
   "card.settings": "设置",
-  "card.delete": "删除",
   "card.trust_retry": "信任并重试",
   "footer.add_host": "添加主机",
   "form.edit_title": "编辑主机",
