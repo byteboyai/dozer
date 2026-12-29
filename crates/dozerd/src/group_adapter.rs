@@ -49,13 +49,11 @@ const CLAUDE_DISALLOWED_TOOLS: &str = "Bash,Edit,Write,NotebookEdit";
 const CLAUDE_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch";
 
 /// Codebuddy:不能用 `--tools` 白名单(那会把 MCP 工具从模型请求里滤掉),
-/// 改为 `--allowedTools` 逐项放行读/搜/联网/任务 MCP(含它包一层 MCP 调用的
-/// `DeferExecuteTool`),`--disallowedTools` 拒绝写文件与执行;非白名单工具
-/// 在非交互模式下也拿不到审批。MCP 只加载群聊最小面并忽略用户配置。
-const CODEBUDDY_ALLOWED_TOOLS: [&str; 9] = [
-    "Read",
-    "Grep",
-    "Glob",
+/// 改为 `--allowedTools` 逐项放行联网与任务 MCP(含它包一层 MCP 调用的
+/// `DeferExecuteTool`),`--disallowedTools` 拒绝写文件与执行。读/搜工具**不**
+/// 预先放行:工作目录内本来就可读,放行等于项目外也可读;经项目内符号链接越界
+/// 的读取由 `dozer-hook confine-read` 钩子拦。
+const CODEBUDDY_ALLOWED_TOOLS: [&str; 6] = [
     "WebSearch",
     "WebFetch",
     "DeferExecuteTool",
@@ -95,6 +93,36 @@ fn push_codex_config(
     }
 }
 
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
+}
+
+/// Codebuddy `PreToolUse` 钩子的 shell 命令(两个路径都可能含空格)。
+fn codebuddy_hook_command(hook_exe: &Path, project_dir: &Path) -> String {
+    format!(
+        "{} confine-read {}",
+        shell_quote(hook_exe),
+        shell_quote(project_dir)
+    )
+}
+
+/// 旧版 `dozer-hook` 不认识 `confine-read`,会以退出码 0 放行一切,所以启动前
+/// 要它亲口答应。
+async fn probe_confine_hook(hook_exe: &Path) -> bool {
+    let mut cmd = tokio::process::Command::new(hook_exe);
+    cmd.args(["confine-read", "--probe"])
+        .env_remove(dozer_core::paths::session_env())
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true);
+    matches!(
+        tokio::time::timeout(HOOK_PROBE_TIMEOUT, cmd.output()).await,
+        Ok(Ok(out)) if out.status.success()
+            && String::from_utf8_lossy(&out.stdout).trim() == "confine-read"
+    )
+}
+
+const HOOK_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// 这次发言所属的群与 MCP 可见范围上界。两个都是 `i64`,打包成结构体避免
@@ -126,6 +154,8 @@ pub enum TurnError {
     },
     Empty,
     Unsupported,
+    /// 起不了受限的 agent。
+    Confinement(String),
 }
 
 impl std::fmt::Display for TurnError {
@@ -144,6 +174,7 @@ impl std::fmt::Display for TurnError {
             }
             TurnError::Empty => write!(f, "agent 没有返回内容(空输出)"),
             TurnError::Unsupported => write!(f, "该 agent 暂不支持群聊发言"),
+            TurnError::Confinement(e) => write!(f, "无法限制读取范围:{e}"),
         }
     }
 }
@@ -161,7 +192,11 @@ pub trait GroupAgentRunner: Send + Sync {
 /// `Contents/MacOS/dozer-mcp` / 开发态 `target/debug/dozer-mcp`),测试二进制在
 /// `deps/` 下时向上找一层;都没有则退回裸命令名由 PATH 解析。
 fn group_mcp_exe() -> String {
-    let name = dozer_core::paths::ProductId::dozer().mcp_bin();
+    sibling_exe(&dozer_core::paths::ProductId::dozer().mcp_bin())
+}
+
+/// 当前可执行文件旁的同名二进制;没有则返回裸名交给 PATH。
+fn sibling_exe(name: &str) -> String {
     let mut candidates = Vec::new();
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -169,15 +204,15 @@ fn group_mcp_exe() -> String {
         if dir.file_name().is_some_and(|n| n == "deps")
             && let Some(parent) = dir.parent()
         {
-            candidates.push(parent.join(&name));
+            candidates.push(parent.join(name));
         }
-        candidates.push(dir.join(&name));
+        candidates.push(dir.join(name));
     }
     candidates
         .into_iter()
         .find(|p| p.is_file())
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or(name)
+        .unwrap_or_else(|| name.to_string())
 }
 
 /// 群聊 MCP 的启动参数(JSON 配置与 Codex 的 TOML 串共用这一份)。
@@ -215,8 +250,8 @@ pub(crate) struct TurnCommandInput<'a> {
     pub prompt: &'a str,
     pub scope: GroupTurnScope,
     pub last_message_file: Option<&'a Path>,
-    /// 只有 Claude 用。
-    pub claude_user: &'a ClaudeUserConfig,
+    /// Claude 与 Codebuddy 用:屏蔽用户 settings 后要带回的部分。
+    pub user_settings: &'a ClaudeUserConfig,
     /// 只有 Codebuddy 用:完整的钩子 shell 命令。
     pub codebuddy_hook: Option<&'a str>,
 }
@@ -231,8 +266,8 @@ pub(crate) fn build_turn_command(
         prompt,
         scope,
         last_message_file,
-        claude_user,
-        codebuddy_hook: _,
+        user_settings,
+        codebuddy_hook,
     } = input;
     let mcp_exe = group_mcp_exe();
     let mcp_args = group_mcp_args(scope);
@@ -264,14 +299,14 @@ pub(crate) fn build_turn_command(
                 // 受限模式不加载项目 CLAUDE.md,把项目目录点名加回来。
                 .arg("--add-dir")
                 .arg(project_dir);
-            if let Some(model) = &claude_user.model {
+            if let Some(model) = &user_settings.model {
                 cmd.arg("--model").arg(model);
             }
-            if let Some(helper) = &claude_user.api_key_helper {
+            if let Some(helper) = &user_settings.api_key_helper {
                 cmd.arg("--settings")
                     .arg(serde_json::json!({ "apiKeyHelper": helper }).to_string());
             }
-            cmd.envs(claude_user.env.iter().map(|(k, v)| (k, v)))
+            cmd.envs(user_settings.env.iter().map(|(k, v)| (k, v)))
                 .env("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1")
                 .env_remove(dozer_core::paths::session_env());
             Some((cmd, Some(prompt.as_bytes().to_vec())))
@@ -283,6 +318,8 @@ pub(crate) fn build_turn_command(
                 .arg("-p")
                 .arg(QODERCN_POINTER)
                 .arg("--no-session-persistence")
+                .arg("--permission-mode")
+                .arg("default")
                 .arg("--tools")
                 .arg(QODERCN_TOOLS);
             for tool in QODERCN_DENIED_TOOLS {
@@ -298,6 +335,12 @@ pub(crate) fn build_turn_command(
             Some((cmd, Some(prompt.as_bytes().to_vec())))
         }
         AgentKind::Codebuddy => {
+            // 没有钩子就没法拦符号链接越界,宁可不发言。
+            let hook = codebuddy_hook?;
+            let gate = serde_json::json!({ "hooks": { "PreToolUse": [{
+                "matcher": "*",
+                "hooks": [{ "type": "command", "command": hook }],
+            }] } });
             let mut cmd = tokio::process::Command::new(program);
             cmd.current_dir(project_dir)
                 .env_remove(dozer_core::paths::session_env())
@@ -317,7 +360,17 @@ pub(crate) fn build_turn_command(
             }
             cmd.arg("--mcp-config")
                 .arg(&mcp_config)
-                .arg("--strict-mcp-config");
+                .arg("--strict-mcp-config")
+                // 用户/项目 settings 里的放行规则会扩大读取范围。
+                .arg("--setting-sources")
+                .arg("")
+                .arg("--settings")
+                .arg(gate.to_string());
+            if let Some(model) = &user_settings.model {
+                cmd.arg("--model").arg(model);
+            }
+            cmd.envs(user_settings.env.iter().map(|(k, v)| (k, v)))
+                .env_remove(dozer_core::paths::session_env());
             Some((cmd, Some(prompt.as_bytes().to_vec())))
         }
         AgentKind::Codex => {
@@ -449,9 +502,21 @@ impl GroupAgentRunner for HeadlessGroupRunner {
             } else {
                 None
             };
-            let claude_user = match req.agent {
+            let user_settings = match req.agent {
                 AgentKind::Claude => crate::claude_user_config::load(),
+                AgentKind::Codebuddy => crate::claude_user_config::load_codebuddy(),
                 _ => ClaudeUserConfig::default(),
+            };
+            let codebuddy_hook = if req.agent == AgentKind::Codebuddy {
+                let exe = sibling_exe(dozer_core::paths::ProductId::dozer().hook_bin);
+                if !probe_confine_hook(Path::new(&exe)).await {
+                    return Err(TurnError::Confinement(format!(
+                        "{exe} 不存在或版本过旧,请重装或重新构建 dozer-hook"
+                    )));
+                }
+                Some(codebuddy_hook_command(Path::new(&exe), &req.project_dir))
+            } else {
+                None
             };
             let (cmd, stdin) = build_turn_command(TurnCommandInput {
                 agent: req.agent,
@@ -463,8 +528,8 @@ impl GroupAgentRunner for HeadlessGroupRunner {
                     before_seq: req.before_seq,
                 },
                 last_message_file: last_file.as_ref().map(|f| f.path()),
-                claude_user: &claude_user,
-                codebuddy_hook: None,
+                user_settings: &user_settings,
+                codebuddy_hook: codebuddy_hook.as_deref(),
             })
             .ok_or(TurnError::Unsupported)?;
 
@@ -529,7 +594,7 @@ mod tests {
         prompt: &str,
         scope: GroupTurnScope,
         last_message_file: Option<&Path>,
-        claude_user: &ClaudeUserConfig,
+        user_settings: &ClaudeUserConfig,
     ) -> Option<(tokio::process::Command, Option<Vec<u8>>)> {
         build_turn_command(TurnCommandInput {
             agent,
@@ -538,8 +603,8 @@ mod tests {
             prompt,
             scope,
             last_message_file,
-            claude_user,
-            codebuddy_hook: None,
+            user_settings,
+            codebuddy_hook: (agent == AgentKind::Codebuddy).then_some("hook-cmd"),
         })
     }
 
@@ -630,6 +695,115 @@ mod tests {
         let values = config_values(&args);
         assert_eq!(values.first(), Some(&"model=\"m\""));
         assert_eq!(&values[1..], CODEX_CONFINEMENT);
+    }
+
+    #[test]
+    fn codebuddy_reads_are_not_preapproved_and_go_through_the_hook() {
+        let user = ClaudeUserConfig {
+            model: Some("m-1".into()),
+            env: vec![("A".into(), "b".into())],
+            api_key_helper: None,
+        };
+        let (cmd, _) = build_with(
+            AgentKind::Codebuddy,
+            "codebuddy",
+            Path::new("/proj"),
+            "x",
+            scope(),
+            None,
+            &user,
+        )
+        .unwrap();
+        let args = args_of(&cmd);
+        // 预先放行 = 项目外也能读。
+        for tool in ["Read", "Grep", "Glob"] {
+            assert!(!args.iter().any(|a| a == tool), "{tool}: {args:?}");
+        }
+        assert_eq!(after(&args, "--setting-sources"), "");
+        assert_eq!(after(&args, "--model"), "m-1");
+        assert!(
+            cmd.as_std()
+                .get_envs()
+                .any(|(k, v)| k == "A" && v.is_some_and(|v| v == "b"))
+        );
+        let settings: serde_json::Value = serde_json::from_str(after(&args, "--settings")).unwrap();
+        let gate = &settings["hooks"]["PreToolUse"][0];
+        assert_eq!(gate["matcher"], "*");
+        assert_eq!(gate["hooks"][0]["type"], "command");
+        assert_eq!(gate["hooks"][0]["command"], "hook-cmd");
+    }
+
+    #[test]
+    fn codebuddy_without_a_hook_has_no_command() {
+        let none = build_turn_command(TurnCommandInput {
+            agent: AgentKind::Codebuddy,
+            program: "codebuddy",
+            project_dir: Path::new("/proj"),
+            prompt: "x",
+            scope: scope(),
+            last_message_file: None,
+            user_settings: &ClaudeUserConfig::default(),
+            codebuddy_hook: None,
+        });
+        assert!(none.is_none());
+    }
+
+    /// 写一个可执行替身脚本。
+    fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn hook_command_survives_spaces_and_quotes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = script(
+            &tmp.path().join("A B/it's"),
+            "dozer-hook",
+            r#"printf '%s\n' "$@""#,
+        );
+        let project = Path::new("/项 目/a'b $HOME");
+        let out = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(codebuddy_hook_command(&exe, project))
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            "confine-read\n/项 目/a'b $HOME\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_old_hook_binary_fails_the_probe() {
+        let tmp = tempfile::tempdir().unwrap();
+        // 旧版把 `confine-read` 当 agent 名,静默退出 0,等于全部放行。
+        let old = script(tmp.path(), "old", "exit 0");
+        let new = script(tmp.path(), "new", "echo confine-read");
+        assert!(!probe_confine_hook(&old).await);
+        assert!(probe_confine_hook(&new).await);
+        assert!(!probe_confine_hook(&tmp.path().join("missing")).await);
+    }
+
+    #[test]
+    fn qodercn_runs_in_default_permission_mode() {
+        let (cmd, _) = build(
+            AgentKind::Qodercn,
+            "qodercn",
+            Path::new("/proj"),
+            "x",
+            scope(),
+            None,
+        )
+        .unwrap();
+        let args = args_of(&cmd);
+        assert_eq!(after(&args, "--permission-mode"), "default");
+        // 不屏蔽 settings:那样会丢掉项目 AGENTS.md 与用户的服务商配置。
+        assert!(!args.contains(&"--setting-sources".to_string()));
     }
 
     fn expected_mcp_args() -> serde_json::Value {
@@ -734,7 +908,7 @@ mod tests {
         assert_eq!(after(&args, "--disable"), "apps");
         let values = config_values(&args);
         for entry in CODEX_CONFINEMENT {
-            assert!(values.contains(&entry), "缺 {entry}: {values:?}");
+            assert!(values.contains(entry), "缺 {entry}: {values:?}");
         }
         for entry in [
             r#"default_permissions="dozer-group""#,
@@ -872,9 +1046,6 @@ mod tests {
         let a = args.iter().position(|a| a == "--allowedTools").unwrap();
         let allowed: Vec<&str> = args[a + 1..k].iter().map(String::as_str).collect();
         for t in [
-            "Read",
-            "Grep",
-            "Glob",
             "WebSearch",
             "WebFetch",
             "DeferExecuteTool",

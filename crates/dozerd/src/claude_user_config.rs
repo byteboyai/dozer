@@ -24,6 +24,18 @@ pub(crate) fn load() -> ClaudeUserConfig {
         .unwrap_or_default()
 }
 
+/// Codebuddy 的 `~/.codebuddy/settings.json` 同形,同样只带回模型与 `env`。
+pub(crate) fn load_codebuddy() -> ClaudeUserConfig {
+    std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join(".codebuddy/settings.json"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .map(|text| ClaudeUserConfig {
+            api_key_helper: None,
+            ..parse(&text)
+        })
+        .unwrap_or_default()
+}
+
 pub(crate) fn parse(json: &str) -> ClaudeUserConfig {
     let Ok(root) = serde_json::from_str::<Value>(json) else {
         return ClaudeUserConfig::default();
