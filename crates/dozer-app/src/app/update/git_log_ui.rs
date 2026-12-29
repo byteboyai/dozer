@@ -281,7 +281,10 @@ impl App {
         let (project_id, repo_path) = (project.id, std::path::PathBuf::from(&project.path));
         let relative = crate::extensions::diff_content::open_project_repo(&repo_path)
             .ok()
-            .and_then(|repo| repo.from_repo(std::path::Path::new(path)).map(Into::into));
+            .and_then(|repo| {
+                repo.project_relative(std::path::Path::new(path))
+                    .map(Into::into)
+            });
         let Some(file_path) = relative else {
             self.push_toast(
                 git_log::LOG,

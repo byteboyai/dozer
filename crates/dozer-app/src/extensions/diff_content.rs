@@ -57,7 +57,7 @@ impl ProjectRepo {
     }
 
     /// 仓库内路径 → 项目内路径;文件在项目目录之外时为 `None`。
-    pub fn from_repo<'a>(&self, repo_relative: &'a Path) -> Option<&'a Path> {
+    pub fn project_relative<'a>(&self, repo_relative: &'a Path) -> Option<&'a Path> {
         repo_relative.strip_prefix(&self.prefix).ok()
     }
 }

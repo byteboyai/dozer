@@ -626,20 +626,42 @@ pub(crate) fn overwrite_confirm_spec(
     }
 }
 
+/// [`tree_column`] 的输入。
+struct TreeColumn<'s, E, T, S, C> {
+    title: String,
+    /// 标题右侧的“回到主目录”:文字与点击消息。
+    home: Option<(String, Message)>,
+    rows: Vec<crate::project::TreeRow>,
+    selected: Option<&'s std::path::Path>,
+    error_for: E,
+    on_toggle: T,
+    on_select: S,
+    on_context: C,
+}
+
 /// 精简版行渲染:展开箭头 + 文件夹/文件图标 + 名称。不带 git 状态染色/
 /// 重命名编辑态/右键菜单(那些是 Files 面板自己的功能),本地/远程两侧
 /// 共用同一份实现。`on_toggle`(仅目录行触发)/`on_select` 由调用方
 /// 传入,决定发的是 `Local*` 还是 `Remote*` 消息。
-fn tree_column<'a>(
-    title: String,
-    home: Option<(String, Message)>,
-    rows: Vec<crate::project::TreeRow>,
-    selected: Option<&std::path::Path>,
-    error_for: impl Fn(&str) -> Option<String> + 'a,
-    on_toggle: impl Fn(std::path::PathBuf) -> Message + 'a,
-    on_select: impl Fn(std::path::PathBuf) -> Message + 'a,
-    on_context: impl Fn(String) -> Message + 'a,
-) -> iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+fn tree_column<'a, E, T, S, C>(
+    column_spec: TreeColumn<'_, E, T, S, C>,
+) -> iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>
+where
+    E: Fn(&str) -> Option<String> + 'a,
+    T: Fn(std::path::PathBuf) -> Message + 'a,
+    S: Fn(std::path::PathBuf) -> Message + 'a,
+    C: Fn(String) -> Message + 'a,
+{
+    let TreeColumn {
+        title,
+        home,
+        rows,
+        selected,
+        error_for,
+        on_toggle,
+        on_select,
+        on_context,
+    } = column_spec;
     use iced_widget::{MouseArea, Scrollable, column, container, row, scrollable, text};
     // 标题固定在上,只有条目滚动;两棵树各有自己的滚动位置。
     let title = text(title)
@@ -768,46 +790,50 @@ pub fn sftp_pane_view<'a>(
         iced_widget::Theme,
         iced_renderer::Renderer,
     > = row![
-        tree_column(
-            super::t("sftp.local_tree", "Local project files", locale),
-            None,
-            local_rows,
-            state.selected_local.as_deref(),
-            |_p| None,
-            move |p| Message::LocalToggle(host_id.clone(), p),
-            move |p| Message::LocalSelect(host_id2.clone(), p),
-            {
+        tree_column(TreeColumn {
+            title: super::t("sftp.local_tree", "Local project files", locale),
+            home: None,
+            rows: local_rows,
+            selected: state.selected_local.as_deref(),
+            error_for: |_p: &str| None,
+            on_toggle: move |p: std::path::PathBuf| Message::LocalToggle(host_id.clone(), p),
+            on_select: move |p: std::path::PathBuf| Message::LocalSelect(host_id2.clone(), p),
+            on_context: {
                 let h = state.host_id.clone();
-                move |path| Message::ContextMenuOpen {
+                move |path: String| Message::ContextMenuOpen {
                     host_id: h.clone(),
                     is_local: true,
                     path,
                 }
             },
-        ),
-        tree_column(
-            remote_title,
-            home_button,
-            remote_rows,
-            state.selected_remote.as_deref().map(std::path::Path::new),
-            |p| state.remote_tree.error_for(p).map(str::to_string),
-            {
+        }),
+        tree_column(TreeColumn {
+            title: remote_title,
+            home: home_button,
+            rows: remote_rows,
+            selected: state.selected_remote.as_deref().map(std::path::Path::new),
+            error_for: |p: &str| state.remote_tree.error_for(p).map(str::to_string),
+            on_toggle: {
                 let h = state.host_id.clone();
-                move |p| Message::RemoteToggle(h.clone(), p.to_string_lossy().into_owned())
+                move |p: std::path::PathBuf| {
+                    Message::RemoteToggle(h.clone(), p.to_string_lossy().into_owned())
+                }
             },
-            {
+            on_select: {
                 let h = state.host_id.clone();
-                move |p| Message::RemoteSelect(h.clone(), p.to_string_lossy().into_owned())
+                move |p: std::path::PathBuf| {
+                    Message::RemoteSelect(h.clone(), p.to_string_lossy().into_owned())
+                }
             },
-            {
+            on_context: {
                 let h = state.host_id.clone();
-                move |path| Message::ContextMenuOpen {
+                move |path: String| Message::ContextMenuOpen {
                     host_id: h.clone(),
                     is_local: false,
                     path,
                 }
             },
-        ),
+        }),
     ]
     .height(iced_widget::core::Length::Fill)
     .into();
