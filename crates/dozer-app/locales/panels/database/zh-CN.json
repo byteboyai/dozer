@@ -1,4 +1,9 @@
 {
+  "cell.title": "{column}(第 {row} 行)",
+  "cell.copy": "复制",
+  "cell.copy_value": "复制单元格",
+  "cell.copy_column": "复制列名",
+  "toast.copy_failed": "复制到剪贴板失败:{error}",
   "browse.empty_table": "该表当前没有数据(或筛选条件不匹配任何行)",
   "browse.next": "下一页",
   "browse.no_data": "暂无数据",

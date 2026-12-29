@@ -1302,6 +1302,32 @@ mod content_message_tests {
     }
 
     #[test]
+    fn selecting_a_cell_opens_a_read_only_detail() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        let Some(TabContent::Browse(b)) = ws.content.content_mut(tab_id) else {
+            panic!("应为 Browse");
+        };
+        b.result = Some(QueryResult {
+            columns: vec!["a".into()],
+            rows: vec![vec![CellValue::Text("hello".into())]],
+            truncated: false,
+        });
+        update_with(&mut ws, Message::CellSelected(tab_id, 0, 0));
+        update_with(
+            &mut ws,
+            Message::CellDetailAction(
+                tab_id,
+                iced_widget::text_editor::Action::Edit(iced_widget::text_editor::Edit::Insert('x')),
+            ),
+        );
+        assert_eq!(browse(&ws, tab_id).grid.detail.text().trim_end(), "hello");
+        update_with(&mut ws, Message::CellDetailClose(tab_id));
+        assert_eq!(browse(&ws, tab_id).grid.selected, None);
+    }
+
+    #[test]
     fn opening_a_table_starts_loading() {
         let (mut ws, open) = with_source();
         update_with(&mut ws, open);

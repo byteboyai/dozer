@@ -508,10 +508,26 @@ pub fn update(
             }
         }
         Message::CellSelected(tab_id, row, column) => {
-            if let Some(grid) = grid_mut(ws_state, tab_id) {
-                grid.selected = Some((row, column));
+            select_cell(ws_state, tab_id, row, column);
+        }
+        Message::CellDetailAction(tab_id, action) => {
+            // 详情只读:移动光标、选择、滚动照常,编辑一律丢弃。
+            if !action.is_edit()
+                && let Some(grid) = grid_mut(ws_state, tab_id)
+            {
+                grid.detail.perform(action);
             }
         }
+        Message::CellDetailClose(tab_id) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.selected = None;
+            }
+        }
+        // 原生菜单要 `App`,由内核拦截;其它平台右键只选中单元格。
+        Message::CellContextMenu(tab_id, row, column) => {
+            select_cell(ws_state, tab_id, row, column);
+        }
+        Message::CopyText(content) => copy_text(ws_state, content),
         Message::BrowseSort(tab_id, column) => {
             let Some(kind) = ws_state
                 .content
@@ -639,6 +655,37 @@ fn grid_mut(ws_state: &mut WorkspaceState, tab_id: usize) -> Option<&mut GridSta
     match ws_state.content.content_mut(tab_id)? {
         TabContent::Browse(b) => Some(&mut b.grid),
         TabContent::Query(q) => Some(&mut q.grid),
+    }
+}
+
+fn select_cell(ws_state: &mut WorkspaceState, tab_id: usize, row: usize, column: usize) {
+    match ws_state.content.content_mut(tab_id) {
+        Some(TabContent::Browse(b)) => {
+            if let Some(result) = &b.result {
+                b.grid.select(result, row, column);
+            }
+        }
+        Some(TabContent::Query(q)) => {
+            if let Some(QueryOutcome::Rows(result)) = &q.result {
+                q.grid.select(result, row, column);
+            }
+        }
+        None => {}
+    }
+}
+
+/// 写系统剪贴板;失败推 Toast(内容不进日志)。
+fn copy_text(ws_state: &mut WorkspaceState, content: String) {
+    if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(content)) {
+        ws_state.outbox.push(
+            LOG,
+            crate::extensions::toast::Level::Error,
+            keyed_args(
+                "toast.copy_failed",
+                "Failed to copy to the clipboard: {error}",
+                &[("error", &e.to_string())],
+            ),
+        );
     }
 }
 

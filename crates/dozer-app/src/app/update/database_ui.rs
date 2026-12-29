@@ -58,6 +58,23 @@ impl App {
             database::Message::QueryResult(project_id, tab_id, run_seq, result) => {
                 self.database_query_result(project_id, tab_id, run_seq, result)
             }
+            database::Message::CellContextMenu(tab_id, row, column) => {
+                self.database_message(database::Message::CellSelected(tab_id, row, column));
+                #[cfg(target_os = "macos")]
+                {
+                    let locale = self.locale.active_locale();
+                    let items = self
+                        .active_workspace()
+                        .map(|ws| {
+                            database::cell_menu_items(&ws.database, tab_id, row, column, locale)
+                        })
+                        .unwrap_or_default();
+                    let at = self.files.last_right_click();
+                    if let Some(msg) = self.menu_show(items, at) {
+                        self.update(Message::Database(msg));
+                    }
+                }
+            }
             database::Message::SourceContextMenu(source_id) => {
                 self.database_source_context_menu(source_id);
             }

@@ -617,6 +617,11 @@ pub enum Message {
     GridScrolled(usize, f32, f32),
     /// 选中单元格:页签、行、列。
     CellSelected(usize, usize, usize),
+    CellDetailAction(usize, iced_widget::text_editor::Action),
+    CellDetailClose(usize),
+    CellContextMenu(usize, usize, usize),
+    /// 把这段文字写进系统剪贴板。
+    CopyText(String),
     BrowsePageSizeChanged(usize, u32),
     BrowsePrev(usize),
     BrowseNext(usize),

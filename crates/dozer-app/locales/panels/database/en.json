@@ -1,4 +1,9 @@
 {
+  "cell.title": "{column} (row {row})",
+  "cell.copy": "Copy",
+  "cell.copy_value": "Copy Cell",
+  "cell.copy_column": "Copy Column Name",
+  "toast.copy_failed": "Failed to copy to the clipboard: {error}",
   "browse.empty_table": "This table currently has no data (or no rows match the filter)",
   "browse.next": "Next",
   "browse.no_data": "No data",

@@ -1,7 +1,9 @@
 //! 结果网格:排序、列宽、可见行。
 
 use iced_widget::core::{Background, Border, Element, Length};
-use iced_widget::{MouseArea, Space, button, column, container, row, scrollable, stack, text};
+use iced_widget::{
+    MouseArea, Space, button, column, container, row, scrollable, stack, text, text_editor,
+};
 
 use super::{CellValue, DriverKind, Message, QueryResult, quote_ident};
 
@@ -28,6 +30,8 @@ pub(crate) struct GridState {
     pub offset_y: f32,
     pub viewport_h: f32,
     pub selected: Option<(usize, usize)>,
+    /// 选中格的全文,只读。
+    pub detail: text_editor::Content,
 }
 
 impl GridState {
@@ -39,7 +43,29 @@ impl GridState {
             .unwrap_or_default();
         self.offset_y = 0.0;
         self.selected = None;
+        self.detail = text_editor::Content::new();
     }
+
+    /// 选中一个单元格并装入它的全文;越界则什么都不做。
+    pub fn select(&mut self, result: &QueryResult, row: usize, column: usize) {
+        let Some(value) = result.rows.get(row).and_then(|r| r.get(column)) else {
+            return;
+        };
+        self.selected = Some((row, column));
+        self.detail = text_editor::Content::with_text(&detail_text(value));
+    }
+}
+
+/// 详情里显示的全文:JSON 对象/数组缩进,其余原样。
+pub(crate) fn detail_text(cell: &CellValue) -> String {
+    let raw = cell_text(cell);
+    if raw.trim_start().starts_with(['{', '['])
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(raw)
+        && let Ok(pretty) = serde_json::to_string_pretty(&value)
+    {
+        return pretty;
+    }
+    raw.to_string()
 }
 
 /// 网格用等宽代码字体,字宽约 0.6 em。
@@ -59,7 +85,7 @@ fn first_line(s: &str) -> &str {
     s.split(['\n', '\r']).next().unwrap_or_default()
 }
 
-fn cell_text(cell: &CellValue) -> &str {
+pub(crate) fn cell_text(cell: &CellValue) -> &str {
     match cell {
         CellValue::Text(s) => s,
         CellValue::Null => "NULL",
@@ -228,7 +254,11 @@ pub(crate) fn view_grid<'a>(
                     ..container::Style::default()
                 });
             }
-            line = line.push(MouseArea::new(content).on_press(Message::CellSelected(tab_id, r, c)));
+            line = line.push(
+                MouseArea::new(content)
+                    .on_press(Message::CellSelected(tab_id, r, c))
+                    .on_right_press(Message::CellContextMenu(tab_id, r, c)),
+            );
         }
         body = body.push(if r % 2 == 1 {
             let stripe = iced_widget::core::Color {
@@ -267,6 +297,103 @@ pub(crate) fn view_grid<'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
+}
+
+/// 单元格右键菜单。
+#[cfg(target_os = "macos")]
+pub(crate) fn cell_menu_items(
+    ws_state: &super::WorkspaceState,
+    tab_id: usize,
+    row: usize,
+    column: usize,
+    locale: &str,
+) -> Vec<crate::chrome::native_menu::Item<Message>> {
+    use crate::chrome::native_menu::Item;
+    let result = match ws_state.content().content(tab_id) {
+        Some(super::TabContent::Browse(b)) => b.result.as_ref(),
+        Some(super::TabContent::Query(q)) => match &q.result {
+            Some(super::QueryOutcome::Rows(result)) => Some(result),
+            _ => None,
+        },
+        None => None,
+    };
+    let Some(result) = result else {
+        return Vec::new();
+    };
+    let (Some(name), Some(value)) = (
+        result.columns.get(column),
+        result.rows.get(row).and_then(|r| r.get(column)),
+    ) else {
+        return Vec::new();
+    };
+    vec![
+        Item::entry(
+            None,
+            super::t("cell.copy_value", "Copy Cell", locale),
+            Message::CopyText(cell_text(value).to_string()),
+        ),
+        Item::entry(
+            None,
+            super::t("cell.copy_column", "Copy Column Name", locale),
+            Message::CopyText(name.clone()),
+        ),
+    ]
+}
+
+/// 网格下方的单元格详情条;没有选中格时为 `None`。
+pub(crate) fn view_detail<'a>(
+    tab_id: usize,
+    result: &'a QueryResult,
+    grid: &'a GridState,
+    locale: &str,
+) -> Option<Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>> {
+    let (r, c) = grid.selected?;
+    let name = result.columns.get(c)?;
+    let value = result.rows.get(r)?.get(c)?;
+    let colors = byteui::theme::color::current();
+    let link = |label: String, message: Message| {
+        button(text(label).size(byteui::theme::font::caption_sm()))
+            .padding([2.0, 8.0])
+            .on_press(message)
+            .style(move |_t: &iced_widget::Theme, _s| button::Style {
+                background: None,
+                text_color: colors.cyan,
+                ..button::Style::default()
+            })
+    };
+    let title = super::t_args(
+        "cell.title",
+        "{column} (row {row})",
+        locale,
+        &[("column", name), ("row", &(r + 1).to_string())],
+    );
+    let head = row![
+        container(
+            text(title)
+                .size(byteui::theme::font::caption_sm())
+                .color(colors.cream)
+        )
+        .width(Length::Fill),
+        link(
+            super::t("cell.copy", "Copy", locale),
+            Message::CopyText(cell_text(value).to_string()),
+        ),
+        link("×".into(), Message::CellDetailClose(tab_id)),
+    ]
+    .align_y(iced_widget::core::Alignment::Center);
+    let id = iced_widget::core::widget::Id::new("db-cell-detail");
+    let body = text_editor(&grid.detail)
+        .id(id.clone())
+        .font(crate::assets::fonts::code_font())
+        .size(byteui::theme::font::caption_sm())
+        .height(Length::Fill)
+        .on_action(move |action| Message::CellDetailAction(tab_id, action));
+    Some(
+        column![head, super::wrap_form_input(body, id, false)]
+            .spacing(4)
+            .height(Length::Fixed(140.0))
+            .into(),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,6 +470,15 @@ mod tests {
         assert_eq!(visible_range(0.0, 0.0, 500, 5), 0..100);
         assert_eq!(visible_range(0.0, 240.0, 0, 5), 0..0);
         assert_eq!(visible_range(2400.0, 240.0, 500, 5), 95..115);
+    }
+
+    #[test]
+    fn detail_shows_json_indented_and_everything_else_verbatim() {
+        let text = |s: &str| detail_text(&CellValue::Text(s.into()));
+        assert_eq!(text("{\"a\":1}"), "{\n  \"a\": 1\n}");
+        assert_eq!(text("42"), "42");
+        assert_eq!(text("{oops"), "{oops");
+        assert_eq!(detail_text(&CellValue::Null), "NULL");
     }
 
     #[test]
