@@ -171,6 +171,17 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 .file-diff-head { display: flex; align-items: center; gap: 10px; padding: 4px 8px; }
 .file-diff-head .mode-toggle { margin-left: auto; }
 .file-diff-note { font-size: 11px; opacity: .7; }
+/* 文件历史:卡片与网页矩形同宽同高(即和弹窗里上方的对比说明条对齐),
+   整页不滚,竖向滚动条在卡片里的代码区。 */
+.git-commit-root.is-file-diff { padding: 0; overflow: hidden; }
+.is-file-diff .file-diff-card {
+  height: 100%; display: flex; flex-direction: column;
+  content-visibility: visible; box-shadow: none;
+}
+.is-file-diff .file-diff-head { flex: none; }
+.is-file-diff .diff-body { flex: 1; min-height: 0; overflow: hidden auto; }
+/* 长文件里横向滚动条也要一直够得着。 */
+.is-file-diff .hscroll-bar { position: sticky; bottom: 0; background: var(--code-bg); }
 .file-card {
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   overflow: clip; box-shadow: var(--shadow);

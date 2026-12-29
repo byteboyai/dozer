@@ -269,6 +269,7 @@ const fileDiffPage = (mode: 'split' | 'inline') =>
 
 test('file history: side by side shows only the changed parts', () => {
   const html = fileDiffPage('split');
+  assert.match(html, /class="git-commit-root is-file-diff"/);
   assert.match(html, /class="file-card file-diff-card"/);
   assert.match(html, /class="additions">\+1</);
   assert.match(html, /class="deletions">-1</);

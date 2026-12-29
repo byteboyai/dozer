@@ -57,7 +57,7 @@ export function App({
   }
 
   return (
-    <div class="git-commit-root">
+    <div class={payload.view.kind === 'file_diff' ? 'git-commit-root is-file-diff' : 'git-commit-root'}>
       {content}
     </div>
   );
