@@ -7,8 +7,13 @@ use crate::extensions::{git_log, toast, todo};
 /// 弹窗开着时多久重算一次关联区。要读仓库,所以比任务列表的轮询慢。
 const DETAIL_LINKS_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
 
-fn detail_links_due(open_id: Option<i64>, since_last: std::time::Duration) -> bool {
-    open_id.is_some() && since_last >= DETAIL_LINKS_REFRESH
+/// `computing` 是还没算完的那条任务:同一条不叠着算(换了任务照常算)。
+fn detail_links_due(
+    open_id: Option<i64>,
+    computing: Option<i64>,
+    since_last: std::time::Duration,
+) -> bool {
+    open_id.is_some() && open_id != computing && since_last >= DETAIL_LINKS_REFRESH
 }
 
 impl App {
@@ -17,7 +22,12 @@ impl App {
         let open_id = self
             .active_workspace()
             .and_then(|ws| ws.todo.detail_open_id());
-        if detail_links_due(open_id, self.last_detail_links_fetch.elapsed()) {
+        let computing = self
+            .detail_links_task
+            .as_ref()
+            .filter(|(_, task)| !task.is_finished())
+            .map(|(id, _)| *id);
+        if detail_links_due(open_id, computing, self.last_detail_links_fetch.elapsed()) {
             self.todo_detail_fetch_links();
         }
     }
@@ -104,7 +114,7 @@ impl App {
         let service = crate::host_adapters::services::services_for(&self.client).todo;
         let proxy = self.proxy.clone();
         self.last_detail_links_fetch = std::time::Instant::now();
-        self.handle.spawn(async move {
+        let task = self.handle.spawn(async move {
             // 旧 dozerd 不认识这个请求:按没有时段处理,提交说明里的编号照样能认。
             let intervals = service
                 .list_work_intervals(todo_id)
@@ -144,6 +154,7 @@ impl App {
                 project_id, todo_id, links,
             )));
         });
+        self.detail_links_task = Some((todo_id, task));
     }
 
     /// 点击关联区的提交:关弹窗、切到 Git Log 并选中它。只认当前关联区里列出的提交。
@@ -515,9 +526,11 @@ mod pending_open_tests {
     #[test]
     fn open_detail_links_are_refetched_after_the_interval() {
         use std::time::Duration;
-        assert!(!detail_links_due(Some(1), Duration::from_secs(4)));
-        assert!(detail_links_due(Some(1), Duration::from_secs(5)));
-        assert!(!detail_links_due(None, Duration::from_secs(60)));
+        assert!(!detail_links_due(Some(1), None, Duration::from_secs(4)));
+        assert!(detail_links_due(Some(1), None, Duration::from_secs(5)));
+        assert!(!detail_links_due(None, None, Duration::from_secs(60)));
+        assert!(!detail_links_due(Some(1), Some(1), Duration::from_secs(60)));
+        assert!(detail_links_due(Some(2), Some(1), Duration::from_secs(60)));
     }
 
     #[test]

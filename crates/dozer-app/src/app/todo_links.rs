@@ -1,9 +1,11 @@
 //! 任务详情"关联"区的数据:读仓库、按工作时段与提交说明认定归属。阻塞调用,在后台线程跑。
 
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
 
-use bytegit::{GitErrorKind, Repo, StatusOptions};
+use bytegit::{CommitId, GitErrorKind, Repo, StatusOptions};
 use dozer_model::links::{
     CommitFacts, MAX_COMMITS, ReviewedCommit, apply_reviews, classify, floor_to_second,
     is_self_review,
@@ -12,6 +14,22 @@ use dozer_model::{CommitReview, RequirementReview, WorkInterval};
 use dozer_panel_todo::links::{
     DetailLinks, LinkedCommit, LinkedSession, RequirementBlock, ReviewMark,
 };
+
+/// 提交改了几个文件。提交号决定内容,算过就记着;读失败不记。
+fn file_count(repo: &Repo, id: CommitId, sha: &str) -> usize {
+    static COUNTS: LazyLock<Mutex<HashMap<String, usize>>> = LazyLock::new(Default::default);
+    let cached = COUNTS.lock().ok().and_then(|c| c.get(sha).copied());
+    if let Some(count) = cached {
+        return count;
+    }
+    let Ok(files) = repo.commit_files(id) else {
+        return 0;
+    };
+    if let Ok(mut counts) = COUNTS.lock() {
+        counts.insert(sha.to_string(), files.len());
+    }
+    files.len()
+}
 
 pub(crate) struct LinkQuery {
     pub todo_id: i64,
@@ -117,7 +135,7 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
                 let id = commit.sha.parse().ok()?;
                 Some(LinkedCommit {
                     short: commit.sha.chars().take(7).collect(),
-                    files: repo.commit_files(id).map_or(0, |files| files.len()),
+                    files: file_count(&repo, id, &commit.sha),
                     sha: commit.sha,
                     summary: commit.summary,
                     review: review.map(|review| ReviewMark {
