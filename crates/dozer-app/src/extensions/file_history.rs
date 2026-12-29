@@ -576,18 +576,6 @@ pub fn discard_changes(repo_path: &Path, file_path: &Path) -> Result<(), String>
         .map_err(|e| e.message().to_string())
 }
 
-/// 取文件「上一版本」对应的提交——供文件树右键菜单「回滚」一键还原用。定义:最近一次
-/// 修改该文件的提交(HEAD 版本)之前的那个版本;若该文件在整个仓库历史里只有一次提交
-/// (没有更早的版本),回落到那唯一一次提交(等价于把工作区还原到最近一次提交、丢弃
-/// 未提交改动);文件不在 git 跟踪内(历史为空)则返回 `None`。
-pub fn previous_commit(repo_path: &Path, file_path: &Path) -> Result<Option<CommitId>, String> {
-    let project = open_project_repo(repo_path)?;
-    project
-        .repo
-        .previous_version(&project.in_repo(file_path))
-        .map_err(|e| e.message().to_string())
-}
-
 /// 弹窗卡片本体(标题 + 左侧提交列表 + 右侧 diff 区),无外层居中容器——
 /// 这次拆分是为了让独立 overlay 窗口(`platform/file_history_overlay.rs`)
 /// 能直接复用同一份视图逻辑,只是换一个宿主(独立窗口取代 `App::view()`
@@ -1298,16 +1286,13 @@ mod tests {
     }
 
     #[test]
-    fn rollback_and_previous_commit_in_a_repo_subdirectory_use_project_relative_paths() {
+    fn rollback_in_a_repo_subdirectory_use_project_relative_paths() {
         let (_d, repo) = mkrepo();
         commit_bytes(&repo, "sub/s.txt", b"s1\n", "add s");
         commit_bytes(&repo, "sub/s.txt", b"s2\n", "change s");
         let project = repo.join("sub");
         let snapshot = build(&project, Path::new("s.txt"), 10).unwrap();
         let first = snapshot.entries[1].oid;
-
-        let prev = previous_commit(&project, Path::new("s.txt")).unwrap();
-        assert_eq!(prev, Some(first));
 
         rollback_to(&project, Path::new("s.txt"), first, "zh-CN").unwrap();
         assert_eq!(
@@ -1416,34 +1401,6 @@ mod tests {
         let snapshot = build(&repo, Path::new("sub/a.txt"), 10).unwrap();
         let c = snapshot.entries[0].oid;
         assert!(rollback_to(&repo, Path::new("sub"), c, "zh-CN").is_err());
-    }
-
-    #[test]
-    fn previous_commit_is_the_version_before_the_latest_change() {
-        let (_d, repo) = mkrepo();
-        let snapshot = build(&repo, Path::new("a.txt"), 10).unwrap();
-        let c1 = snapshot.entries[1].oid;
-        assert_eq!(
-            previous_commit(&repo, Path::new("a.txt")).unwrap(),
-            Some(c1)
-        );
-    }
-
-    #[test]
-    fn previous_commit_falls_back_to_the_only_commit() {
-        let (_d, repo) = mkrepo();
-        let snapshot = build(&repo, Path::new("b.txt"), 10).unwrap();
-        let c2 = snapshot.entries[0].oid;
-        assert_eq!(
-            previous_commit(&repo, Path::new("b.txt")).unwrap(),
-            Some(c2)
-        );
-    }
-
-    #[test]
-    fn previous_commit_of_an_untracked_file_is_none() {
-        let (_d, repo) = mkrepo();
-        assert_eq!(previous_commit(&repo, Path::new("nope.txt")).unwrap(), None);
     }
 
     #[tokio::test]

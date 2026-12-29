@@ -36,6 +36,7 @@ pub(crate) enum ConfirmTrigger {
     AgentTabClose,
     TodoClear,
     UnsavedClose,
+    FileDiscard,
     /// 打开中的文件在磁盘上变了;换了页签就要换确认框内容。
     FileUpdated(crate::app::file_updated::UpdatedTab),
 }

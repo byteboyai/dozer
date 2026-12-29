@@ -304,6 +304,8 @@ pub struct App {
     /// 最近一次关联区计算:(任务编号, 任务)。切页签时靠它避免叠着算。
     /// 点过"暂不"的文件页签,离开它之后清掉。
     pub(crate) file_updated_dismissed: Option<crate::app::file_updated::UpdatedTab>,
+    /// 右键「丢弃改动」等待确认的 (项目, 文件绝对路径)。
+    pub(crate) file_discard_pending: Option<(ProjectId, PathBuf)>,
     pub(crate) detail_links_task: Option<(i64, tokio::task::JoinHandle<()>)>,
     /// 全局窗口尺寸;启动时 `layout::load()` 读盘作起始值,退出前写盘。
     /// 只存窗口尺寸——左右面板区的宽度/分割比例(**每个项目各自**的偏好)
@@ -979,6 +981,7 @@ impl App {
             last_todo_poll_at: std::time::Instant::now(),
             last_selection: crate::last_selection::Store::load(),
             file_updated_dismissed: None,
+            file_discard_pending: None,
             detail_links_task: None,
             left_view: PanelLayout::default().left_view,
             right_view: PanelLayout::default().right_view,

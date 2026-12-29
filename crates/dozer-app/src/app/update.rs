@@ -36,6 +36,7 @@ use super::*;
 mod browser_events;
 mod codehealth_ui;
 mod database_ui;
+mod file_discard;
 pub(crate) mod file_updated;
 mod files_ui;
 mod unsaved;
@@ -535,6 +536,8 @@ impl App {
                 );
             }
             Message::DismissFileUpdated(tab) => self.file_updated_dismissed = Some(tab),
+            Message::ConfirmFileDiscard => self.run_file_discard(),
+            Message::CancelFileDiscard => self.file_discard_pending = None,
             Message::AgentContext(project_id, msg) => self.agent_context_message(project_id, msg),
             m @ (Message::ProjectCreateOpen | Message::ProjectCreate(..)) => {
                 self.update_project_lifecycle(m)

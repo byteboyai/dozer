@@ -476,6 +476,9 @@ pub enum Message {
     PreviewResult(ProjectId, PanelKind, dozer_panel_preview::Message),
     /// "文件已更新"确认框点了"暂不"。
     DismissFileUpdated(crate::app::file_updated::UpdatedTab),
+    /// 「丢弃改动」确认框的确定/取消;对象记在 `App::file_discard_pending`。
+    ConfirmFileDiscard,
+    CancelFileDiscard,
     /// 通用能力总线:后台轮询取回的待处理能力请求(project_id, 请求列表)。
     /// 逐条执行并把终态回报给 dozerd。
     CapabilityRequestsFetched(i64, Vec<dozer_core::protocol::CapabilityRequest>),

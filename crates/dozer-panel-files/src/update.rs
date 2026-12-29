@@ -10,7 +10,7 @@ use crate::Message;
 use crate::adapter::{FilesCapabilities, FilesRequest};
 use crate::external_apps;
 use crate::menu::FileContextMenuParams;
-use crate::menu::{context_menu_items, tab_context_menu_items};
+use crate::menu::{TabMenuGit, context_menu_items, tab_context_menu_items};
 use crate::state::{AppState, GitInfo, PendingMove, TreeEdit, TreeEditMode, WorkspaceState};
 use crate::tree::{TreeDragPhase, is_valid_move_target};
 use crate::{fs, i18n};
@@ -97,6 +97,7 @@ pub fn update(
                     is_root,
                     has_clipboard,
                     is_git_repo: ws_state.git_is_repo,
+                    can_discard: git_status::can_discard(ws_state.git_statuses.get(&path)),
                     external_apps,
                 },
                 caps,
@@ -139,9 +140,11 @@ pub fn update(
             ws_state.branch_picker_open = false;
             app_state.close_context_menu();
             let (x, y) = app_state.last_right_click;
-            let is_git_repo = ws_state.git_is_repo;
-            let items =
-                tab_context_menu_items(kind, &path, is_git_repo, external_apps, caps, locale);
+            let git = TabMenuGit {
+                is_git_repo: ws_state.git_is_repo,
+                can_discard: git_status::can_discard(ws_state.git_statuses.get(&path)),
+            };
+            let items = tab_context_menu_items(kind, &path, git, external_apps, caps, locale);
             app_state.tab_context_menu_entries = items.clone();
             ws_state
                 .requests
@@ -224,9 +227,9 @@ pub fn update(
                 ),
             ),
         },
-        Message::FileHistoryRollbackDone(_project_id, abs_path, result) => match result {
+        Message::FileDiscardDone(_project_id, abs_path, result) => match result {
             Ok(()) => {
-                // 还原成功:刷新被回滚文件所在的父目录,让树里该文件的状态
+                // 丢弃成功:刷新该文件所在的父目录,让树里该文件的状态
                 // (大小/可能的新增标记)重新读盘。
                 if let (Some(tree), Some(parent)) = (&mut ws_state.file_tree, abs_path.parent()) {
                     tree.refresh(parent);
@@ -235,8 +238,8 @@ pub fn update(
             Err(e) => ws_state.outbox.push(
                 dozer_panel_host::NoticeLevel::Error,
                 i18n::keyed_args(
-                    "toast.rollback_failed",
-                    "Restore file failed: {e}",
+                    "toast.discard_failed",
+                    "Discard changes failed: {e}",
                     &[("e", e.as_str())],
                 ),
             ),
@@ -513,8 +516,8 @@ pub fn update(
                 .host
                 .push(HostRequest::Command(PanelCommand::ShowFileHistory { path }));
         }
-        Message::FileHistoryRollbackPrevious(_) => {
-            unreachable!("由 app 拦截处理,见 files::Message::FileHistoryRollbackPrevious 文档")
+        Message::FileDiscardRequest(_) => {
+            unreachable!("由 app 拦截处理,见 files::Message::FileDiscardRequest 文档")
         }
         // 工具行 icon 按钮的 hover 由内核 `Message::Files` 分支转发到
         // `HoverId`(文件树面板不挂 App 的 hover 动画表),`update` 吃不到
