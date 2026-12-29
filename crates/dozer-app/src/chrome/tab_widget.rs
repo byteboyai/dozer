@@ -11,11 +11,43 @@
 #[cfg(target_os = "macos")]
 pub(crate) use byteui::interaction::panel_tabs::tab_overflow_items;
 pub(crate) use byteui::interaction::panel_tabs::{
-    TabOverflowEntry, TabOverflowMenuArgs, tab_overflow_button, tab_overflow_menu,
+    TabOverflowEntry, TabOverflowMenuArgs, tab_overflow_menu,
 };
 
 use byteui::interaction::icons;
 use iced_widget::core::Element;
+
+/// 页签栏的下拉按钮。byteui 版本在页签数为 0 时不画;Dozer 要它一直在
+/// (todo #494),所以只有"空白"页时也按 1 个算。返回值仍是 `Option`,
+/// 调用点与面板 host trait 不用跟着改。
+pub(crate) fn tab_overflow_button<'a, M: Clone + 'a>(
+    tab_count: usize,
+    hover_t: f32,
+    on_press: M,
+    on_hover: impl Fn(bool) -> M + 'a,
+) -> Option<Element<'a, M, iced_widget::Theme, iced_renderer::Renderer>> {
+    byteui::interaction::panel_tabs::tab_overflow_button(
+        shown_tab_count(tab_count),
+        hover_t,
+        on_press,
+        on_hover,
+    )
+}
+
+fn shown_tab_count(tab_count: usize) -> usize {
+    tab_count.max(1)
+}
+
+/// 下拉没有任何真实页签时列出"空白"页(下标 0),免得点开什么都没有。
+pub(crate) fn or_blank_entry(
+    mut entries: Vec<(usize, String, bool)>,
+    blank_title: String,
+) -> Vec<(usize, String, bool)> {
+    if entries.is_empty() {
+        entries.push((0, blank_title, true));
+    }
+    entries
+}
 
 /// 预览/代码模式切换按钮:tab 组非空且当前选中 tab 满足
 /// `preview::wry_toggle_eligible` 时才画一个(调用方判断,这里只管渲染,见
@@ -124,4 +156,25 @@ pub(crate) fn tab_json_mode_button<'a, M: Clone + 'a>(
         on_hover,
         tooltip,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropdown_button_counts_the_blank_page() {
+        assert_eq!(shown_tab_count(0), 1);
+        assert_eq!(shown_tab_count(3), 3);
+    }
+
+    #[test]
+    fn blank_entry_only_when_there_is_no_real_tab() {
+        assert_eq!(
+            or_blank_entry(Vec::new(), "Blank".into()),
+            vec![(0, "Blank".to_string(), true)]
+        );
+        let real = vec![(1, "a".to_string(), true)];
+        assert_eq!(or_blank_entry(real.clone(), "Blank".into()), real);
+    }
 }

@@ -2728,12 +2728,27 @@ impl App {
                         .collect(),
                     None => Vec::new(),
                 };
-            let items = tab_widget::tab_overflow_items(&entries, move |i| {
+            // 终端页签栏没有"空白"页:一个页签都没有时给一项灰掉的"空白"。
+            let mut items = tab_widget::tab_overflow_items(&entries, move |i| {
                 Message::Agent(
                     project_id,
                     dozer_panel_agent::update::Message::SelectTabNoDrag(i),
                 )
             });
+            if items.is_empty() {
+                items.push(crate::chrome::native_menu::Item::Entry {
+                    icon: None,
+                    icon_color: None,
+                    label: crate::i18n::host_text(
+                        "ssh.blank_tab",
+                        "Blank",
+                        self.locale.active_locale(),
+                    ),
+                    color: byteui::theme::color::current().dim,
+                    enabled: false,
+                    msg: Message::Noop,
+                });
+            }
             if let Some(msg) = self.menu_show(items, cursor) {
                 self.update(msg);
             }
