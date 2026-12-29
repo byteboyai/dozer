@@ -352,10 +352,11 @@ impl App {
             Message::Todo(msg) => {
                 // 异步结果包在 `AsyncResult` 里,带着它所属的项目。
                 let result_project = msg.result_project();
-                let reloads_tasks = msg.reloads_tasks();
+                // Git Log 的任务标记只在提交快照或任务数据变了时重算。列表是定时
+                // 轮询的,所以要比内容,读到一样的不算。
+                let tasks_before = msg.reloads_tasks().then(|| self.active_tasks());
                 self.update_todo_ui(msg);
-                // Git Log 的任务标记只在提交快照或任务数据变了时重算。
-                if reloads_tasks {
+                if tasks_before.is_some_and(|before| before != self.active_tasks()) {
                     self.refresh_task_badges();
                 }
                 if let Some(project_id) = result_project {
@@ -1876,6 +1877,12 @@ impl App {
                 ws.resize_all(&io, cols, rows, ssh_cols, ssh_rows);
             }
         }
+    }
+
+    fn active_tasks(&self) -> Vec<dozer_model::TodoInfo> {
+        self.active_workspace()
+            .map(|ws| ws.todo.items().to_vec())
+            .unwrap_or_default()
     }
 
     /// 面板专属的"切入时动作"(刷新/重载/标记过期等)。图标栏点击(`panel_select`)
