@@ -1,4 +1,12 @@
 {
+  "query.history": "历史",
+  "history.empty": "还没有历史记录",
+  "history.clear": "清空历史",
+  "history.just_now": "刚刚",
+  "history.minutes_ago": "{n} 分钟前",
+  "history.hours_ago": "{n} 小时前",
+  "history.days_ago": "{n} 天前",
+  "toast.history_failed": "查询历史保存失败:{error}",
   "cell.copy_row": "复制整行(JSON)",
   "export.copy": "复制",
   "export.save": "导出",

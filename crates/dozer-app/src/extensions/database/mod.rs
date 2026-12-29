@@ -9,6 +9,7 @@
 mod export;
 mod grid;
 mod highlight;
+mod history;
 mod load;
 mod state;
 mod update;
@@ -17,6 +18,7 @@ mod view;
 pub(crate) use export::*;
 pub(crate) use grid::*;
 pub(crate) use highlight::*;
+pub(crate) use history::*;
 pub(crate) use load::*;
 pub(crate) use state::*;
 pub(crate) use update::*;

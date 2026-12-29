@@ -622,6 +622,10 @@ pub enum Message {
     CellContextMenu(usize, usize, usize),
     /// 把这段文字写进系统剪贴板。
     CopyText(String),
+    HistoryToggle(usize),
+    /// 页签与历史条目下标:填回编辑器,不执行。
+    HistoryPick(usize, usize),
+    HistoryClear(usize),
     CopyResult(usize, ExportFormat),
     ExportResult(usize, ExportFormat),
     ExportFailed(dozer_model::LocalizedText),

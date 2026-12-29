@@ -1,4 +1,12 @@
 {
+  "query.history": "History",
+  "history.empty": "No history yet",
+  "history.clear": "Clear History",
+  "history.just_now": "Just now",
+  "history.minutes_ago": "{n} min ago",
+  "history.hours_ago": "{n} h ago",
+  "history.days_ago": "{n} d ago",
+  "toast.history_failed": "Failed to save query history: {error}",
   "cell.copy_row": "Copy Row (JSON)",
   "export.copy": "Copy",
   "export.save": "Export",

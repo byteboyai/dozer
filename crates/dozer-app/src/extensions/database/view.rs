@@ -1407,6 +1407,74 @@ fn sql_editor<'a>(
         .into()
 }
 
+/// 查询历史列表;点一条填回编辑器,不执行。
+fn history_view<'a>(
+    tab_id: usize,
+    entries: &'a [HistoryEntry],
+    locale: &str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
+    if entries.is_empty() {
+        return text(t("history.empty", "No history yet", locale))
+            .size(byteui::theme::font::body())
+            .color(colors.dim)
+            .into();
+    }
+    let now = now_ms();
+    let mut list = column![].spacing(6).width(Length::Fill);
+    for (index, entry) in entries.iter().enumerate() {
+        let mark = if entry.ok { "✓" } else { "✗" };
+        let head = text(format!(
+            "{mark} {} · {}",
+            entry.source_name,
+            age_label(entry.at_ms, now, locale)
+        ))
+        .size(byteui::theme::font::caption_sm())
+        .color(if entry.ok { colors.dim } else { colors.red });
+        let preview: String = entry
+            .sql
+            .lines()
+            .take(2)
+            .map(|l| l.chars().take(200).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let body = text(preview)
+            .size(byteui::theme::font::caption_sm())
+            .font(crate::assets::fonts::code_font())
+            .shaping(iced_widget::core::text::Shaping::Advanced)
+            .color(colors.body);
+        list = list.push(
+            button(column![head, body].spacing(2))
+                .width(Length::Fill)
+                .padding([4.0, 8.0])
+                .on_press(Message::HistoryPick(tab_id, index))
+                .style(
+                    move |_t: &iced_widget::Theme, status| iced_widget::button::Style {
+                        background: matches!(status, iced_widget::button::Status::Hovered)
+                            .then(|| colors.card.into()),
+                        text_color: colors.body,
+                        ..iced_widget::button::Style::default()
+                    },
+                ),
+        );
+    }
+    column![
+        pager_button(
+            t("history.clear", "Clear History", locale),
+            Some(Message::HistoryClear(tab_id)),
+        ),
+        scrollable(list)
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Vertical(
+                byteui::interaction::scrollbar::scrollbar(),
+            ))
+            .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style()),
+    ]
+    .spacing(6)
+    .height(Length::Fill)
+    .into()
+}
+
 /// SQL 查询控制台 tab。`text_editor` 多行输入 + "执行"按钮 + 结果区;
 /// `QueryOutcome` 三态(行集 / 受影响行数 / DDL)分别渲染。
 pub(crate) fn query_view<'a>(
@@ -1421,6 +1489,10 @@ pub(crate) fn query_view<'a>(
             busy: q.running,
             on_press: Some(Message::QueryRun(tab_id)),
         }),
+        pager_button(
+            t("query.history", "History", locale),
+            Some(Message::HistoryToggle(tab_id)),
+        ),
         text(t("query.shortcut", "Cmd+Enter to run", locale))
             .size(byteui::theme::font::caption_sm())
             .color(byteui::theme::color::current().dim),
@@ -1435,6 +1507,11 @@ pub(crate) fn query_view<'a>(
     );
 
     let mut col = column![toolbar, editor].spacing(8);
+
+    if q.history_open {
+        col = col.push(history_view(tab_id, &q.history, locale));
+        return col.into();
+    }
 
     if let Some(e) = &q.error {
         col = col.push(
@@ -1815,6 +1892,11 @@ pub struct QueryState {
     /// 这一轮开始的时刻与上一轮耗时。
     pub started: Option<std::time::Instant>,
     pub elapsed: Option<std::time::Duration>,
+    /// 正在跑的语句,结果落地时记进历史。
+    pub(crate) ran_sql: Option<String>,
+    /// 历史列表开着时占住结果区;条目在打开时读一次。
+    pub(crate) history_open: bool,
+    pub(crate) history: Vec<HistoryEntry>,
     pub(crate) grid: GridState,
     pub(crate) run_seq: u64,
 }
@@ -1828,6 +1910,9 @@ impl Default for QueryState {
             result: None,
             started: None,
             elapsed: None,
+            ran_sql: None,
+            history_open: false,
+            history: Vec::new(),
             grid: GridState::default(),
             run_seq: 0,
         }

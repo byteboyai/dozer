@@ -528,6 +528,29 @@ pub fn update(
             select_cell(ws_state, tab_id, row, column);
         }
         Message::CopyText(content) => copy_text(ws_state, content),
+        Message::HistoryToggle(tab_id) => {
+            if let Some(TabContent::Query(q)) = ws_state.content.content_mut(tab_id) {
+                q.history_open = !q.history_open;
+                if q.history_open {
+                    q.history = load_history(&history_path(project_id));
+                }
+            }
+        }
+        Message::HistoryPick(tab_id, index) => {
+            if let Some(TabContent::Query(q)) = ws_state.content.content_mut(tab_id)
+                && let Some(entry) = q.history.get(index)
+            {
+                q.sql = iced_widget::text_editor::Content::with_text(&entry.sql);
+                q.history_open = false;
+            }
+        }
+        Message::HistoryClear(tab_id) => {
+            if let Err(e) = clear_history(&history_path(project_id)) {
+                history_failed(ws_state, &e);
+            } else if let Some(TabContent::Query(q)) = ws_state.content.content_mut(tab_id) {
+                q.history.clear();
+            }
+        }
         Message::CopyResult(tab_id, format) => {
             if let Some((_, content)) = export_payload(ws_state, tab_id, format) {
                 copy_text(ws_state, content);
@@ -636,6 +659,8 @@ pub fn update(
                     if q.running || text.trim().is_empty() {
                         return;
                     }
+                    q.ran_sql = Some(text.clone());
+                    q.history_open = false;
                     (q.begin_run(), text)
                 }
                 _ => return,
@@ -651,14 +676,36 @@ pub fn update(
                 emit(Message::QueryResult(project_id, tab_id, seq, result));
             });
         }
-        Message::QueryResult(_project_id, tab_id, seq, result) => {
+        Message::QueryResult(result_project, tab_id, seq, result) => {
+            let source_name = ws_state
+                .content
+                .tabs()
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| match &t.kind {
+                    DatabaseTabKind::Query { source_id, .. } => {
+                        ws_state.sources.iter().find(|s| &s.id == source_id)
+                    }
+                    _ => None,
+                })
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
             let Some(TabContent::Query(q)) = ws_state.content.content_mut(tab_id) else {
                 return;
             };
             if !q.is_current_run(seq) {
                 return; // 过期结果:同一 tab 内已经又执行了一次更新的查询
             }
+            let entry = q.ran_sql.take().map(|sql| HistoryEntry {
+                at_ms: now_ms(),
+                source_name,
+                ok: result.is_ok(),
+                sql,
+            });
             apply_query_result(q, result);
+            if let Some(entry) = entry {
+                record_history(ws_state, &history_path(result_project), entry);
+            }
         }
         Message::TabBar(..) => {
             // 页签栏交互由内核 `App::update_database_ui` 拦截(要写拖拽标志),吃不到这里。
@@ -702,6 +749,25 @@ fn copy_text(ws_state: &mut WorkspaceState, content: String) {
             ),
         );
     }
+}
+
+/// 记一条历史;日志与提示都不带语句内容。
+fn record_history(ws_state: &mut WorkspaceState, path: &Path, entry: HistoryEntry) {
+    if let Err(e) = push_history(path, entry) {
+        history_failed(ws_state, &e);
+    }
+}
+
+fn history_failed(ws_state: &mut WorkspaceState, error: &std::io::Error) {
+    ws_state.outbox.push(
+        LOG,
+        crate::extensions::toast::Level::Warning,
+        keyed_args(
+            "toast.history_failed",
+            "Failed to save query history: {error}",
+            &[("error", &error.to_string())],
+        ),
+    );
 }
 
 pub(crate) fn dispatch_browse_run(
