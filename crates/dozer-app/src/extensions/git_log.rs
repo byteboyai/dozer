@@ -293,13 +293,6 @@ pub enum Message {
         String,
         Result<ExpandedDiff, dozer_model::LocalizedText>,
     ),
-    /// 网页请求"查看文件 @短号"后,该提交时的文件内容异步加载完成。
-    FileLoaded(
-        PathBuf,
-        CommitId,
-        String,
-        Result<FileViewDto, dozer_model::LocalizedText>,
-    ),
     /// 展开左侧面板底部的分支切换下拉(首次展开时内核顺带异步查一次
     /// `bytegit::Repo::local_branches`)。
     BranchPickerOpen,
@@ -394,8 +387,6 @@ pub struct State {
     expanded_files: BTreeMap<String, ExpandedDiff>,
     /// 展开失败的文件路径 → 原因(下次重试清除)。
     expand_errors: BTreeMap<String, LocalizedText>,
-    /// 网页里"查看文件 @短号"的只读全文视图状态。
-    file_view: Option<FileViewSlot>,
     /// 最近一次派发的 `build` 请求——落地时核对 generation 还对不对得上
     /// "现在真正需要的",不对就丢弃。相同 path/max_count 的重复请求也各有
     /// 唯一 generation,旧结果不能清掉最新 pending。
@@ -588,7 +579,6 @@ pub fn update(
             state.file_limit = INITIAL_FILE_CARDS;
             state.expanded_files.clear();
             state.expand_errors.clear();
-            state.file_view = None;
             let repo_path = state.cache.as_ref().map(|c| c.repo_path().to_path_buf())?;
             handle.spawn(async move {
                 let repo_path2 = repo_path.clone();
@@ -617,10 +607,6 @@ pub fn update(
         }
         Message::FileExpanded(repo_path, oid, path, result) => {
             update_expanded_file(state, repo_path, oid, path, result);
-            None
-        }
-        Message::FileLoaded(repo_path, oid, path, result) => {
-            update_loaded_file(state, repo_path, oid, path, result);
             None
         }
         Message::DetailLoaded(repo_path, oid, result) => {
@@ -793,7 +779,6 @@ pub(crate) fn request_project_refresh(
     state.file_limit = INITIAL_FILE_CARDS;
     state.expanded_files.clear();
     state.expand_errors.clear();
-    state.file_view = None;
     request_refresh(state, repo_path, max_count, handle, emit);
 }
 
@@ -1540,10 +1525,6 @@ mod tests {
                     deletions: 0,
                 },
             )]),
-            file_view: Some(FileViewSlot {
-                path: "a.txt".into(),
-                result: None,
-            }),
             ..State::default()
         };
         let oid = test_oid(1);
@@ -1555,7 +1536,6 @@ mod tests {
         assert!(state.selected_file.is_none());
         assert_eq!(state.file_limit, INITIAL_FILE_CARDS);
         assert!(state.expanded_files.is_empty());
-        assert!(state.file_view.is_none());
     }
 
     #[tokio::test]
@@ -2183,10 +2163,6 @@ mod tests {
                     deletions: 0,
                 },
             )]),
-            file_view: Some(FileViewSlot {
-                path: "a.rs".into(),
-                result: None,
-            }),
             ..State::default()
         };
         let handle = tokio::runtime::Handle::current();
@@ -2196,7 +2172,6 @@ mod tests {
         assert!(state.selected.is_none());
         assert!(state.detail.is_none());
         assert!(state.expanded_files.is_empty());
-        assert!(state.file_view.is_none());
         assert!(
             state
                 .pending

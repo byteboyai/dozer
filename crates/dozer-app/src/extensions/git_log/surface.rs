@@ -92,7 +92,6 @@ mod tests {
                 mode: GitDiffMode::Split,
                 selected_file: None,
                 view: CommitViewDto::Empty,
-                full_file: None,
             },
         )
     }

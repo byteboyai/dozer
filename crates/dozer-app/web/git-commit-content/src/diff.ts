@@ -54,11 +54,3 @@ export function pairHunkLines(lines: DiffLine[]): SplitRow[] {
   }
   return rows;
 }
-
-/** 全文只读视图的文本按行拆分:与 Rust 侧 `lines().count()` 对齐(去掉末尾换行产生的空行)。 */
-export function splitFileLines(text: string): string[] {
-  if (text === '') return [];
-  const lines = text.split('\n');
-  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
-  return lines;
-}

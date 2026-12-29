@@ -7,7 +7,6 @@ export function FileCard({
   index,
   mode,
   selected,
-  shortId,
   expanding,
   onSelect,
   onExpand,
@@ -17,7 +16,6 @@ export function FileCard({
   index: number;
   mode: DiffMode;
   selected: boolean;
-  shortId: string;
   expanding: boolean;
   onSelect: () => void;
   onExpand: () => void;
@@ -48,20 +46,17 @@ export function FileCard({
           <span class="additions">+{file.additions}</span>
           <span class="deletions">-{file.deletions}</span>
         </span>
-        {/* 删掉的文件在这个提交里没有内容可看。 */}
-        {file.status === 'deleted' ? null : (
-          <button
-            type="button"
-            class="btn small"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect();
-              onOpenFile();
-            }}
-          >
-            {t('detail.view_file', 'View file @{short}', { short: shortId })}
-          </button>
-        )}
+        <button
+          type="button"
+          class="btn small"
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelect();
+            onOpenFile();
+          }}
+        >
+          {t('detail.file_history', 'File history')}
+        </button>
       </header>
       <DiffView
         body={file.body}

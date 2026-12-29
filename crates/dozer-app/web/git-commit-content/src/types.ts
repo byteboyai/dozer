@@ -79,23 +79,6 @@ export interface CommitDetail {
   tasks: CommitTask[];
 }
 
-export type FileView =
-  | { kind: 'loading'; path: string }
-  | {
-      kind: 'text';
-      path: string;
-      text: string;
-      truncated: boolean;
-      shown_lines: number;
-      total_lines: number;
-    }
-  | { kind: 'binary'; path: string }
-  | { kind: 'too_large'; path: string; bytes: number }
-  | { kind: 'not_utf8'; path: string }
-  | { kind: 'not_a_file'; path: string }
-  | { kind: 'missing'; path: string }
-  | { kind: 'error'; path: string; message: string };
-
 export type CommitView =
   | { kind: 'empty' }
   | { kind: 'loading'; commit: string; short_id: string }
@@ -107,7 +90,6 @@ export interface Payload {
   mode: DiffMode;
   selected_file: string | null;
   view: CommitView;
-  full_file: FileView | null;
 }
 
 export type OutEvent =

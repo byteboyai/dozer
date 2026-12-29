@@ -286,7 +286,6 @@ export function CommitDetailView({
               index={index}
               mode={mode}
               selected={selectedPath === file.path}
-              shortId={detail.short_id}
               expanding={expanding.has(file.path)}
               key={`${file.path}-${index}`}
               onSelect={() => selectFile(file.path)}

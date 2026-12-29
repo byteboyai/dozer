@@ -55,6 +55,11 @@ impl ProjectRepo {
     pub fn in_repo(&self, project_relative: &Path) -> std::path::PathBuf {
         self.prefix.join(project_relative)
     }
+
+    /// 仓库内路径 → 项目内路径;文件在项目目录之外时为 `None`。
+    pub fn from_repo<'a>(&self, repo_relative: &'a Path) -> Option<&'a Path> {
+        repo_relative.strip_prefix(&self.prefix).ok()
+    }
 }
 
 pub(crate) fn open_project_repo(project: &Path) -> Result<ProjectRepo, String> {

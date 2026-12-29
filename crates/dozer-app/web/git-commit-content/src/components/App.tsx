@@ -1,16 +1,8 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Payload } from '../types.ts';
 import { t } from '../i18n.ts';
 import { send } from '../ipc.ts';
 import { CommitDetailView } from './CommitDetailView.tsx';
-import { FileView } from './FileView.tsx';
 import { DiffView } from './DiffView.tsx';
-
-interface FileRequest {
-  commit: string;
-  path: string;
-  shortId: string;
-}
 
 export function App({
   payload,
@@ -19,42 +11,13 @@ export function App({
   payload: Payload;
   revision?: number;
 }) {
-  const [fileRequest, setFileRequest] = useState<FileRequest | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const savedScrollRef = useRef(0);
-  const activeCommitId =
-    payload.view.kind === 'ready' ? payload.view.detail.id : null;
-
-  useEffect(() => {
-    setFileRequest(null);
-  }, [activeCommitId]);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    if (fileRequest) el.scrollTop = 0;
-    else el.scrollTop = savedScrollRef.current;
-  }, [fileRequest]);
-
   const openFile = (path: string) => {
     if (payload.view.kind !== 'ready') return;
-    const detail = payload.view.detail;
-    savedScrollRef.current = scrollRef.current?.scrollTop ?? 0;
-    setFileRequest({ commit: detail.id, path, shortId: detail.short_id });
-    send({ kind: 'open_file', commit: detail.id, path });
+    send({ kind: 'open_file', commit: payload.view.detail.id, path });
   };
 
   let content;
-  if (fileRequest) {
-    content = (
-      <FileView
-        view={payload.full_file}
-        path={fileRequest.path}
-        shortId={fileRequest.shortId}
-        onBack={() => setFileRequest(null)}
-      />
-    );
-  } else if (payload.view.kind === 'empty') {
+  if (payload.view.kind === 'empty') {
     content = (
       <div class="placeholder">
         {t('detail.empty', 'Select a commit to view changes')}
@@ -100,7 +63,7 @@ export function App({
   }
 
   return (
-    <div class="git-commit-root" ref={scrollRef}>
+    <div class="git-commit-root">
       {content}
     </div>
   );

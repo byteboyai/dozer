@@ -212,7 +212,7 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
   transform: translateX(calc(var(--hl-x, 0px) * -1));
 }
 .diff-lines { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; }
-.diff-line.inline, .split-row, .split-no-newline, .file-line {
+.diff-line.inline, .split-row, .split-no-newline {
   display: grid; align-items: stretch;
 }
 .diff-line.inline { grid-template-columns: 48px 48px 20px 1fr; }
@@ -259,15 +259,6 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
   background: color-mix(in srgb, var(--gold) 10%, transparent);
   color: var(--gold);
 }
-
-/* 查看文件 @短号:全文只读 */
-.fileview { display: flex; flex-direction: column; gap: 10px; }
-.fileview-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.fileview-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--cream); user-select: text; cursor: text; overflow-wrap: anywhere; }
-.fileview-body { border: 1px solid var(--border); border-radius: 10px; overflow: clip; background: var(--code-bg); }
-.file-lines { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.55; }
-.file-line { grid-template-columns: 52px 1fr; }
-.file-line .line-text { padding: 0 10px 0 6px; }
 
 /* 每个文件一份的横向滚动条:只在有超长行时出现,固定在文件块底部,不悬浮盖住代码。 */
 .hscroll-bar {

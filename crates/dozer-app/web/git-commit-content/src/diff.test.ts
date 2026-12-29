@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pairHunkLines, splitFileLines } from './diff.ts';
+import { pairHunkLines } from './diff.ts';
 import type { DiffLine } from './types.ts';
 
 const line = (
@@ -43,10 +43,4 @@ test('keeps no-newline markers as their own row', () => {
   assert.equal(rows.length, 2);
   assert.equal(rows[1].noNewline, true);
   assert.equal(rows[1].text, '\\ No newline at end of file');
-});
-
-test('splits file lines consistently with Rust line counts', () => {
-  assert.deepEqual(splitFileLines(''), []);
-  assert.deepEqual(splitFileLines('a\nb\n'), ['a', 'b']);
-  assert.deepEqual(splitFileLines('a\nb'), ['a', 'b']);
 });

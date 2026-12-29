@@ -245,8 +245,35 @@ impl App {
             }
             Some(git_log::ContentAction::OpenTask(id)) => self.todo_detail_open_by_id(id),
             Some(git_log::ContentAction::SetMode(mode)) => self.apply_git_diff_mode(mode),
+            Some(git_log::ContentAction::OpenHistory { commit, path }) => {
+                self.git_commit_open_history(commit, &path);
+            }
             None => {}
         }
+    }
+
+    /// 提交详情里的路径相对仓库根,文件历史要相对项目根的。
+    fn git_commit_open_history(&mut self, commit: bytegit::CommitId, path: &str) {
+        let Some(project) = self.active_workspace().and_then(|ws| ws.project.as_ref()) else {
+            return;
+        };
+        let (project_id, repo_path) = (project.id, std::path::PathBuf::from(&project.path));
+        let relative = crate::extensions::diff_content::open_project_repo(&repo_path)
+            .ok()
+            .and_then(|repo| repo.from_repo(std::path::Path::new(path)).map(Into::into));
+        let Some(file_path) = relative else {
+            self.push_toast(
+                git_log::LOG,
+                toast::Level::Warning,
+                crate::i18n::panel_keyed(
+                    git_log::GIT_LOG_OWNER,
+                    "error.history_outside_project",
+                    "This file is outside the project folder",
+                ),
+            );
+            return;
+        };
+        self.open_file_history(project_id, repo_path, file_path, Some(commit));
     }
 
     fn apply_git_diff_mode(&mut self, mode: GitDiffMode) {

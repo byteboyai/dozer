@@ -162,12 +162,23 @@ impl App {
         let Ok(file_path) = path.strip_prefix(&repo_path).map(|p| p.to_path_buf()) else {
             return;
         };
+        self.open_file_history(project_id, repo_path, file_path, None);
+    }
+
+    /// 弹出文件历史窗口。`file_path` 相对项目根;`commit` 是想默认选中的版本。
+    pub(crate) fn open_file_history(
+        &mut self,
+        project_id: i64,
+        repo_path: PathBuf,
+        file_path: PathBuf,
+        commit: Option<bytegit::CommitId>,
+    ) {
         let target = file_history::FileHistoryTarget {
             project_id,
             repo_path: repo_path.clone(),
             file_path: file_path.clone(),
         };
-        self.file_history = Some(file_history::State::new(target));
+        self.file_history = Some(file_history::State::new(target).selecting(commit));
         let handle = self.handle.clone();
         let proxy = self.proxy.clone();
         handle.spawn(async move {

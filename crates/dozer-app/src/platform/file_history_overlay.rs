@@ -319,7 +319,6 @@ impl FileHistoryOverlay {
                     short_id: loaded.oid.short(7),
                     body: loaded.body.clone().into(),
                 },
-                full_file: None,
             };
             let envelope = crate::extensions::git_log::encode_git_commit_push(
                 s.diff_content_generation(),
