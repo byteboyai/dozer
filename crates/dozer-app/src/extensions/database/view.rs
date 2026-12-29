@@ -1482,7 +1482,6 @@ pub(crate) fn browse_view<'a>(
             ));
             col = col.push(view_grid(
                 tab_id,
-                b.run_seq,
                 result,
                 &b.grid,
                 sort_kind.map(|k| (k, b.order_by.as_str())),
@@ -1697,7 +1696,7 @@ pub(crate) fn query_view<'a>(
         }
         Some(QueryOutcome::Rows(result)) => {
             col = col.push(export_bar(tab_id, result.rows.len(), false, locale));
-            col = col.push(view_grid(tab_id, q.run_seq, result, &q.grid, None));
+            col = col.push(view_grid(tab_id, result, &q.grid, None));
             if let Some(detail) = view_detail(tab_id, result, &q.grid, locale) {
                 col = col.push(detail);
             }

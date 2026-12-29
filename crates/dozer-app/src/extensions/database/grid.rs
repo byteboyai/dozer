@@ -27,6 +27,9 @@ pub(crate) struct GridState {
     pub widths: Vec<f32>,
     /// 算列宽时用的字符像素宽;字号缩放后按比例换算。
     pub char_px: f32,
+    /// 换一次结果加一,用来给滚动控件换 key:与 `offset_y` 归零同步,查询
+    /// 进行中或失败时旧结果的滚动位置不变。
+    pub generation: u64,
     pub offset_y: f32,
     pub viewport_h: f32,
     pub selected: Option<(usize, usize)>,
@@ -42,6 +45,7 @@ impl GridState {
             .map(|r| column_widths(r, self.char_px))
             .unwrap_or_default();
         self.offset_y = 0.0;
+        self.generation += 1;
         self.selected = None;
         self.detail = text_editor::Content::new();
     }
@@ -189,7 +193,6 @@ fn filled(color: iced_widget::core::Color) -> impl Fn(&iced_widget::Theme) -> co
 /// 查询结果与 Mongo 传 `None`。
 pub(crate) fn view_grid<'a>(
     tab_id: usize,
-    run_seq: u64,
     result: &'a QueryResult,
     grid: &'a GridState,
     sort: Option<(DriverKind, &'a str)>,
@@ -275,7 +278,8 @@ pub(crate) fn view_grid<'a>(
     // 表头叠在内容上、按纵向滚动量下移:横向随内容走,纵向固定在视口顶部。
     let pinned = column![
         Space::new().height(Length::Fixed(grid.offset_y)),
-        container(header).style(filled(colors.bg)),
+        // 不透明:否则滚动后点表头会点到压在下面、看不见的单元格。
+        iced_widget::opaque(container(header).style(filled(colors.bg))),
     ];
     let scroll = scrollable(stack![body, pinned])
         .width(Length::Fill)
@@ -292,8 +296,8 @@ pub(crate) fn view_grid<'a>(
             )
         })
         .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
-    // 按(页签, 第几轮查询)换 key,新结果从头开始滚。
-    iced_widget::keyed_column([((tab_id, run_seq), Element::from(scroll))])
+    // 按(页签, 第几份结果)换 key,新结果从头开始滚。
+    iced_widget::keyed_column([((tab_id, grid.generation), Element::from(scroll))])
         .width(Length::Fill)
         .height(Length::Fill)
         .into()
@@ -488,6 +492,16 @@ mod tests {
         assert_eq!(text("42"), "42");
         assert_eq!(text("{oops"), "{oops");
         assert_eq!(detail_text(&CellValue::Null), "NULL");
+    }
+
+    #[test]
+    fn only_a_new_result_changes_the_scroll_key() {
+        let mut grid = GridState::default();
+        grid.offset_y = 500.0;
+        let before = grid.generation;
+        grid.reset(None);
+        assert_ne!(grid.generation, before);
+        assert_eq!(grid.offset_y, 0.0);
     }
 
     #[test]
