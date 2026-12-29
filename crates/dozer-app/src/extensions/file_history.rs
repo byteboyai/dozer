@@ -655,6 +655,10 @@ pub fn discard_changes(repo_path: &Path, file_path: &Path) -> Result<(), String>
 pub(crate) const CARD_PADDING: f32 = 16.0;
 pub(crate) const LIST_WIDTH: f32 = 240.0;
 pub(crate) const ROW_SPACING: f32 = 12.0;
+/// 提交列表与右侧详情之间的竖分割线宽度。
+pub(crate) const DIVIDER_WIDTH: f32 = 1.0;
+/// 详情区首行(对比说明 + 操作按钮)带圆角背景,上下各留的空。
+const DETAIL_HEADER_INSET: f32 = 4.0;
 pub(crate) const SECTION_SPACING: f32 = 8.0;
 
 /// 标题行固定高度(含关闭按钮的默认内边距)。
@@ -665,6 +669,11 @@ pub(crate) fn title_row_height() -> f32 {
 /// 文件信息行与「对比说明 + 操作按钮」行共用的固定高度(含按钮上下内边距)。
 pub(crate) fn header_row_height() -> f32 {
     byteui::theme::font::label() as f32 * 1.2 + 12.0
+}
+
+/// 详情区首行的高度(网页矩形的几何也用它)。
+pub(crate) fn detail_header_height() -> f32 {
+    header_row_height() + DETAIL_HEADER_INSET * 2.0
 }
 
 pub fn file_history_card<'a>(
@@ -707,6 +716,13 @@ pub fn file_history_card<'a>(
         container(commit_list_view(state, locale))
             .width(Length::Fixed(LIST_WIDTH))
             .height(Length::Fill),
+        container(iced_widget::Space::new())
+            .width(Length::Fixed(DIVIDER_WIDTH))
+            .height(Length::Fill)
+            .style(|_: &iced_widget::Theme| container::Style {
+                background: Some(byteui::theme::color::current().border.into()),
+                ..container::Style::default()
+            }),
         diff_area_view(state, locale),
     ]
     .spacing(ROW_SPACING)
@@ -962,6 +978,19 @@ fn diff_area_view<'a>(
     .spacing(8)
     .align_y(iced_widget::core::Alignment::Center)
     .height(Length::Fixed(header_row_height()));
+    let header = container(header)
+        .width(Length::Fill)
+        .height(Length::Fixed(detail_header_height()))
+        .padding([DETAIL_HEADER_INSET, 10.0])
+        .style(|_: &iced_widget::Theme| container::Style {
+            background: Some(byteui::theme::color::current().card.into()),
+            border: iced_widget::core::Border {
+                color: byteui::theme::color::current().border,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..container::Style::default()
+        });
 
     let note = |message: String, color: iced_widget::core::Color| {
         container(

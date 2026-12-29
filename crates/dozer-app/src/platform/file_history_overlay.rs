@@ -43,9 +43,9 @@ fn card_logical_size(window_width: f32, window_height: f32) -> LogicalSize<f32> 
 /// 偏移,才是这扇窗口客户区坐标系里 `view.set_bounds` 要的矩形(见
 /// `sync_diff_webview` 调用点)。跟 `file_history_card` 的实际布局逐项对应:外层
 /// `padding(16)`;`title` 一行(`font::subtitle()`,`spacing(12)` 在其后);
-/// 其后是一行文件信息(`header_row_height()`);`body` 是 `row![list(固定 240 宽), spacing(12), diff_area]`;
+/// 其后是一行文件信息(`header_row_height()`);`body` 是 `row![list(固定 240 宽), 分割线, diff_area].spacing(12)`;
 /// `diff_area_view` 内部是 `column![header, content].spacing(8)`,`header`
-/// 一行(`font::label()`)。跟 `git_log` 那份计划的 diff pane 几何算法同一种
+/// 一行(`detail_header_height()`,带圆角背景)。跟 `git_log` 那份计划的 diff pane 几何算法同一种
 /// "近似值,人工验收阶段微调"精度承诺——`rollback_error` 有值时会在
 /// `content` 之后再压一行文案,那种情况下这个矩形会比实际渲染区域略高,
 /// 已知的已接受偏差,不在这个函数里处理。
@@ -59,9 +59,16 @@ fn diff_area_bounds(card_logical: LogicalSize<f32>) -> (f32, f32, f32, f32) {
     let row_spacing = file_history::ROW_SPACING;
     let col_spacing = file_history::SECTION_SPACING;
 
-    let x = pad + file_history::LIST_WIDTH + row_spacing;
+    // 列表、分割线、详情区之间各有一个 `row_spacing`。
+    let x = pad + file_history::LIST_WIDTH + file_history::DIVIDER_WIDTH + row_spacing * 2.0;
     // 标题行、文件信息行、diff 区的操作行,依次向下。
-    let y = pad + title_h + row_spacing + header_h + row_spacing + header_h + col_spacing;
+    let y = pad
+        + title_h
+        + row_spacing
+        + header_h
+        + row_spacing
+        + file_history::detail_header_height()
+        + col_spacing;
     let w = (card_logical.width - x - pad).max(0.0);
     let h = (card_logical.height - y - pad).max(0.0);
     (x, y, w, h)
