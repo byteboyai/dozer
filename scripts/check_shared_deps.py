@@ -32,7 +32,7 @@ except ModuleNotFoundError:  # pragma: no cover
 
 # 正本所在仓库与 vendor 来源 tag。vendor 时把 SOURCE_TAG 改成来源 tag。
 CANONICAL_REPO = "bytehost"
-SOURCE_TAG = "v0.4.4"
+SOURCE_TAG = "v0.4.42"
 
 SKIP_DIRS = {"target", ".git", "node_modules", ".dozer", ".digger", ".cargo"}
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
