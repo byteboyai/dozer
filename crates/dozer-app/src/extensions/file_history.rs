@@ -34,7 +34,10 @@ pub struct FileHistoryEntry {
 
 #[derive(Debug, Clone)]
 pub struct FileHistorySnapshot {
+    /// 内容与当前文件不同的历史版本(相同的没有可看可恢复的,不列出)。
     pub entries: Vec<FileHistoryEntry>,
+    /// 有版本因为与当前内容相同而没列出(列表空时用来区分提示文案)。
+    pub same_hidden: bool,
     /// 这个文件有未提交改动时为 `Some`。
     pub working: Option<Working>,
 }
@@ -395,10 +398,11 @@ fn spawn_snapshot<E>(
     handle.spawn(async move {
         let repo_path2 = repo_path.clone();
         let file_path2 = file_path.clone();
-        let result =
-            tokio::task::spawn_blocking(move || build(&repo_path2, &file_path2, DEFAULT_MAX_COUNT))
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()));
+        let result = tokio::task::spawn_blocking(move || {
+            load_snapshot(&repo_path2, &file_path2, DEFAULT_MAX_COUNT)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
         emit(Message::SnapshotLoaded(repo_path, file_path, result));
     });
 }
@@ -478,7 +482,52 @@ pub fn build(
         })
         .collect();
     let working = working_state(&project, file_path)?;
-    Ok(FileHistorySnapshot { entries, working })
+    Ok(FileHistorySnapshot {
+        entries,
+        same_hidden: false,
+        working,
+    })
+}
+
+/// 给弹窗用的列表:在 [`build`] 之上去掉内容与当前文件相同的版本——没有差异可看,也
+/// 没有东西可恢复。
+fn load_snapshot(
+    repo_path: &Path,
+    file_path: &Path,
+    max_count: usize,
+) -> Result<FileHistorySnapshot, String> {
+    let mut snapshot = build(repo_path, file_path, max_count)?;
+    let project = open_project_repo(repo_path)?;
+    let in_repo = project.in_repo(file_path);
+    let current = current_bytes(&project.repo.root().join(&in_repo))?;
+    let found = snapshot.entries.len();
+    // 读不出来(如那时是目录/子模块)的版本照常列出。
+    snapshot.entries.retain(|entry| {
+        project
+            .repo
+            .file_bytes_at(entry.oid, &in_repo)
+            .map_or(true, |then| then != current)
+    });
+    snapshot.same_hidden = snapshot.entries.len() < found;
+    Ok(snapshot)
+}
+
+/// 工作区里这个文件现在的字节,按 git 存 blob 的口径(符号链接存链接目标);不存在为 `None`。
+fn current_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let read = || -> std::io::Result<Vec<u8>> {
+        if std::fs::symlink_metadata(path)?.is_symlink() {
+            Ok(std::fs::read_link(path)?
+                .into_os_string()
+                .into_encoded_bytes())
+        } else {
+            std::fs::read(path)
+        }
+    };
+    match read() {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn working_state(
@@ -754,14 +803,18 @@ fn commit_list_view<'a>(
     };
     let working = state.ok_snapshot().and_then(|s| s.working);
     if entries.is_empty() && working.is_none() {
+        let (key, fallback) = if state.ok_snapshot().is_some_and(|s| s.same_hidden) {
+            (
+                "file_history.no_different_version",
+                "No version differs from the current file",
+            )
+        } else {
+            ("file_history.no_commits", "No commits for this file")
+        };
         return container(
-            text(crate::i18n::host_text(
-                "file_history.no_commits",
-                "No commits for this file",
-                locale,
-            ))
-            .size(byteui::theme::font::caption())
-            .color(byteui::theme::color::current().dim),
+            text(crate::i18n::host_text(key, fallback, locale))
+                .size(byteui::theme::font::caption())
+                .color(byteui::theme::color::current().dim),
         )
         .padding(8)
         .into();
@@ -1129,6 +1182,25 @@ mod tests {
     }
 
     #[test]
+    fn versions_identical_to_the_current_file_are_not_listed() {
+        let (_dir, repo) = mkrepo();
+        let summaries = || {
+            let snapshot = load_snapshot(&repo, Path::new("a.txt"), 10).unwrap();
+            let names: Vec<String> = snapshot.entries.into_iter().map(|e| e.summary).collect();
+            (names, snapshot.same_hidden)
+        };
+        // 干净工作区:最新提交与当前一致。
+        assert_eq!(summaries(), (vec!["c1: add a.txt".to_string()], true));
+        // 改过之后两个版本都有差异。
+        std::fs::write(repo.join("a.txt"), "three\n").unwrap();
+        assert_eq!(summaries().0.len(), 2);
+        assert!(!summaries().1);
+        // 改回最早的内容:反过来是最早那条被去掉。
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        assert_eq!(summaries().0, ["c3: change a.txt"]);
+    }
+
+    #[test]
     fn workdir_content_reads_historical_and_current() {
         let (_dir, repo) = mkrepo();
         let git_repo = Repo::discover(&repo).unwrap();
@@ -1191,6 +1263,7 @@ mod tests {
 
     fn snapshot_with(entries: Vec<FileHistoryEntry>) -> FileHistorySnapshot {
         FileHistorySnapshot {
+            same_hidden: false,
             entries,
             working: None,
         }
@@ -1556,6 +1629,7 @@ mod tests {
     fn loaded_state(working: Option<Working>) -> Option<State> {
         let mut state = State::new(target());
         state.snapshot = Some(Ok(FileHistorySnapshot {
+            same_hidden: false,
             entries: vec![fake_entry(fake_oid(1), "c1")],
             working,
         }));

@@ -86,6 +86,7 @@
   "file_history.diff_content_task_failed": "diff 内容加载任务失败: {error}",
   "file_history.diff_task_failed": "diff 加载任务失败: {error}",
   "file_history.load_failed": "加载失败: {error}",
+  "file_history.no_different_version": "没有与当前内容不同的版本",
   "file_history.no_commits": "该文件没有提交记录",
   "file_history.no_file_in_version": "该历史版本里没有文件 {path}",
   "file_history.no_selected_version": "未选中版本",
