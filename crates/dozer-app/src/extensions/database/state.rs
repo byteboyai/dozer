@@ -185,7 +185,7 @@ pub fn tree_rows(state: &SchemaState, driver: DriverKind) -> Vec<SchemaRow<'_>> 
     out
 }
 
-fn push_table_rows<'a>(
+pub(crate) fn push_table_rows<'a>(
     out: &mut Vec<SchemaRow<'a>>,
     state: &'a SchemaState,
     tables: &[&'a TableRef],
@@ -371,6 +371,10 @@ pub struct WorkspaceState {
     pub(crate) draft_test_status: TestStatus,
     /// 新增/编辑弹窗右上角关闭按钮当前是否悬停。
     pub(crate) draft_close_hover: bool,
+    /// 已展开数据源的表名过滤词。
+    pub(crate) tree_filter: String,
+    /// 悬停中的卡片按钮:(数据源 id, 按钮位)。
+    pub(crate) hover_action: Option<(String, u8)>,
 }
 
 impl std::fmt::Debug for WorkspaceState {
@@ -418,6 +422,14 @@ impl WorkspaceState {
     /// 表单里"测试连接"按钮的测试状态,见 `draft_test_status` 字段文档。
     pub fn draft_test_status(&self) -> &TestStatus {
         &self.draft_test_status
+    }
+
+    pub fn tree_filter(&self) -> &str {
+        &self.tree_filter
+    }
+
+    pub fn any_expanded(&self) -> bool {
+        !self.expanded_sources.is_empty()
     }
 
     pub fn draft_close_hover(&self) -> bool {
@@ -508,6 +520,8 @@ pub enum Message {
     DraftCancel,
     /// 弹窗右上角关闭按钮悬停进入/离开。
     DraftCloseHover(bool),
+    TreeFilterChanged(String),
+    SourceHoverAction(Option<(String, u8)>),
     /// 表单里的"测试连接"按钮:直接拿当前草稿里的字段值去连,不要求先
     /// 保存——跟 `TestConnection` 的区别是后者只能测已保存的数据源(按
     /// id 查 `ws_state.sources`),新增数据源这时候还没有 id,编辑数据源
@@ -612,6 +626,27 @@ pub enum Message {
     // ---- 浏览页(WHERE/ORDER BY/分页) ----
     BrowseWhereChanged(usize, String),
     BrowseOrderByChanged(usize, String),
+    BrowseSort(usize, String),
+    /// 网格滚动:页签、纵向偏移、视口高度。
+    GridScrolled(usize, f32, f32),
+    /// 网格视口高度变了:(页签, 高度)。
+    GridResized(usize, f32),
+    /// 网格控件刚出现(首次,或被重建),滚动位置是 0:(页签, 视口高度)。
+    GridShown(usize, f32),
+    /// 选中单元格:页签、行、列。
+    CellSelected(usize, usize, usize),
+    CellDetailAction(usize, iced_widget::text_editor::Action),
+    CellDetailClose(usize),
+    CellContextMenu(usize, usize, usize),
+    /// 把这段文字写进系统剪贴板。
+    CopyText(String),
+    HistoryToggle(usize),
+    /// 页签与历史条目下标:填回编辑器,不执行。
+    HistoryPick(usize, usize),
+    HistoryClear(usize),
+    CopyResult(usize, ExportFormat),
+    ExportResult(usize, ExportFormat),
+    ExportFailed(dozer_model::LocalizedText),
     BrowsePageSizeChanged(usize, u32),
     BrowsePrev(usize),
     BrowseNext(usize),

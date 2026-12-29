@@ -6,11 +6,21 @@
 //! 阶段,见
 //! `docs/superpowers/specs/2026-08-08-database-panel-phase1-design.md`。
 
+mod cards;
+mod export;
+mod grid;
+mod highlight;
+mod history;
 mod load;
 mod state;
 mod update;
 mod view;
 
+pub(crate) use cards::*;
+pub(crate) use export::*;
+pub(crate) use grid::*;
+pub(crate) use highlight::*;
+pub(crate) use history::*;
 pub(crate) use load::*;
 pub(crate) use state::*;
 pub(crate) use update::*;
@@ -1176,6 +1186,7 @@ mod sqlite_browse_and_query {
             match cell {
                 CellValue::Text(s) => assert!(!s.is_empty()),
                 CellValue::Null => panic!("行里所有列都插了值,不应有 NULL"),
+                CellValue::Unreadable(s) => panic!("列应可读: {s}"),
             }
         }
         assert_eq!(page.result.rows[0].len(), 3);
@@ -1259,6 +1270,143 @@ mod content_message_tests {
         });
     }
 
+    fn with_source() -> (WorkspaceState, Message) {
+        let mut ws = WorkspaceState::default();
+        ws.sources.push(sqlite_source("s1"));
+        let open = Message::OpenTableTab {
+            source_id: "s1".into(),
+            schema: None,
+            table: "users".into(),
+        };
+        (ws, open)
+    }
+
+    fn browse(ws: &WorkspaceState, tab_id: usize) -> &BrowseState {
+        let Some(TabContent::Browse(b)) = ws.content().content(tab_id) else {
+            panic!("应为 Browse");
+        };
+        b
+    }
+
+    fn set_loading_done(ws: &mut WorkspaceState, tab_id: usize, page: u32) {
+        let Some(TabContent::Browse(b)) = ws.content.content_mut(tab_id) else {
+            panic!("应为 Browse");
+        };
+        b.loading = false;
+        b.page = page;
+    }
+
+    #[test]
+    fn sorting_requeries_from_first_page() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        set_loading_done(&mut ws, tab_id, 2);
+        update_with(&mut ws, Message::BrowseSort(tab_id, "title".into()));
+        let b = browse(&ws, tab_id);
+        assert_eq!(
+            (b.page, b.loading, b.order_by.as_str()),
+            (0, true, "`title` ASC")
+        );
+    }
+
+    #[test]
+    fn selecting_a_cell_opens_a_read_only_detail() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        let Some(TabContent::Browse(b)) = ws.content.content_mut(tab_id) else {
+            panic!("应为 Browse");
+        };
+        b.result = Some(QueryResult {
+            columns: vec!["a".into()],
+            rows: vec![vec![CellValue::Text("hello".into())]],
+            truncated: false,
+        });
+        update_with(&mut ws, Message::CellSelected(tab_id, 0, 0));
+        update_with(
+            &mut ws,
+            Message::CellDetailAction(
+                tab_id,
+                iced_widget::text_editor::Action::Edit(iced_widget::text_editor::Edit::Insert('x')),
+            ),
+        );
+        assert_eq!(browse(&ws, tab_id).grid.detail.text().trim_end(), "hello");
+        update_with(&mut ws, Message::CellDetailClose(tab_id));
+        assert_eq!(browse(&ws, tab_id).grid.selected, None);
+    }
+
+    #[test]
+    fn resizing_the_grid_updates_the_viewport_height() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        update_with(&mut ws, Message::GridResized(tab_id, 320.0));
+        assert_eq!(browse(&ws, tab_id).grid.viewport_h, 320.0);
+    }
+
+    #[test]
+    fn a_grid_that_reappears_starts_from_the_top() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        update_with(&mut ws, Message::GridScrolled(tab_id, 120.0, 300.0));
+        // 切面板、开历史等会让控件重建,控件的滚动位置回到 0。
+        update_with(&mut ws, Message::GridShown(tab_id, 320.0));
+        let grid = &browse(&ws, tab_id).grid;
+        assert_eq!((grid.offset_y, grid.viewport_h), (0.0, 320.0));
+    }
+
+    #[test]
+    fn the_draw_frame_lets_grid_measurements_through() {
+        // 传感器只在绘制帧上报,那一帧的控件消息默认全丢。
+        let redraw = include_str!("../../platform/window_events/redraw.rs");
+        assert!(redraw.contains("database::Message::GridShown(..)"));
+        assert!(redraw.contains("database::Message::GridResized(..)"));
+    }
+
+    #[test]
+    fn an_empty_query_does_not_run() {
+        let mut ws = WorkspaceState::default();
+        ws.sources.push(sqlite_source("s1"));
+        update_with(&mut ws, Message::OpenQueryTab("s1".into()));
+        let tab_id = ws.content().tabs()[0].id;
+        update_with(&mut ws, Message::QueryRun(tab_id));
+        let Some(TabContent::Query(q)) = ws.content().content(tab_id) else {
+            panic!("应为 Query");
+        };
+        assert!(!q.running);
+    }
+
+    #[test]
+    fn opening_a_table_starts_loading() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        assert!(browse(&ws, tab_id).loading);
+    }
+
+    #[test]
+    fn refocusing_an_open_tab_does_not_requery() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open.clone());
+        let tab_id = ws.content().tabs()[0].id;
+        set_loading_done(&mut ws, tab_id, 0);
+        update_with(&mut ws, open);
+        assert!(!browse(&ws, tab_id).loading);
+    }
+
+    #[test]
+    fn changing_page_size_requeries_from_first_page() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        set_loading_done(&mut ws, tab_id, 3);
+        update_with(&mut ws, Message::BrowsePageSizeChanged(tab_id, 100));
+        let b = browse(&ws, tab_id);
+        assert_eq!((b.page, b.page_size, b.loading), (0, 100, true));
+    }
+
     #[test]
     fn open_table_tab_message_creates_tab() {
         let mut ws = WorkspaceState::default();
@@ -1335,6 +1483,7 @@ mod content_message_tests {
             &mut b,
             Ok(BrowsePage {
                 result: QueryResult {
+                    truncated: false,
                     columns: vec!["id".into()],
                     rows: vec![vec![CellValue::Text("1".into())]],
                 },
@@ -1370,6 +1519,7 @@ mod content_message_tests {
         // tab 打开后还没有任何 run:`loading=false`,seq 进来对不上 → 弃。
         let page = BrowsePage {
             result: QueryResult {
+                truncated: false,
                 columns: vec!["id".into()],
                 rows: vec![vec![CellValue::Text("1".into())]],
             },

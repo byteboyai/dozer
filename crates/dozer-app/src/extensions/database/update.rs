@@ -91,6 +91,8 @@ pub fn update(
             ws_state.draft_close_hover = false;
         }
         Message::DraftCloseHover(v) => ws_state.draft_close_hover = v,
+        Message::TreeFilterChanged(filter) => ws_state.tree_filter = filter,
+        Message::SourceHoverAction(action) => ws_state.hover_action = action,
         Message::EditSourceStart(id) => {
             ws_state.draft_test_status = TestStatus::Idle;
             ws_state.draft_close_hover = false;
@@ -454,10 +456,23 @@ pub fn update(
             schema,
             table,
         } => {
-            ws_state.content.open_table(source_id, schema, table);
+            let before = ws_state.content.tabs().len();
+            let tab_id = ws_state.content.open_table(source_id, schema, table);
+            // 只有新开的页签才查:聚焦已开的那个不该丢掉用户看着的结果。
+            if ws_state.content.tabs().len() > before {
+                dispatch_browse_run(
+                    ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
+                );
+            }
         }
         Message::OpenCollectionTab { source_id, name } => {
-            ws_state.content.open_collection(source_id, name);
+            let before = ws_state.content.tabs().len();
+            let tab_id = ws_state.content.open_collection(source_id, name);
+            if ws_state.content.tabs().len() > before {
+                dispatch_browse_run(
+                    ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
+                );
+            }
         }
         Message::OpenQueryTab(source_id) => {
             ws_state.content.open_query(source_id);
@@ -484,6 +499,103 @@ pub fn update(
                 b.page_size = size;
                 b.page = 0; // 换页大小回第一页,避免 offset 算错位置
             }
+            dispatch_browse_run(
+                ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
+            );
+        }
+        Message::GridScrolled(tab_id, offset_y, viewport_h) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.offset_y = offset_y;
+                grid.viewport_h = viewport_h;
+            }
+        }
+        Message::GridResized(tab_id, viewport_h) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.viewport_h = viewport_h;
+            }
+        }
+        Message::GridShown(tab_id, viewport_h) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.offset_y = 0.0;
+                grid.viewport_h = viewport_h;
+            }
+        }
+        Message::CellSelected(tab_id, row, column) => {
+            select_cell(ws_state, tab_id, row, column);
+        }
+        Message::CellDetailAction(tab_id, action) => {
+            // 详情只读:移动光标、选择、滚动照常,编辑一律丢弃。
+            if !action.is_edit()
+                && let Some(grid) = grid_mut(ws_state, tab_id)
+            {
+                grid.detail.perform(action);
+            }
+        }
+        Message::CellDetailClose(tab_id) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.selected = None;
+            }
+        }
+        // 原生菜单要 `App`,由内核拦截;其它平台右键只选中单元格。
+        Message::CellContextMenu(tab_id, row, column) => {
+            select_cell(ws_state, tab_id, row, column);
+        }
+        Message::CopyText(content) => copy_text(ws_state, content),
+        Message::HistoryToggle(tab_id) => {
+            if let Some(TabContent::Query(q)) = ws_state.content.content_mut(tab_id) {
+                q.history_open = !q.history_open;
+                if q.history_open {
+                    q.history = load_history(&history_path(project_id));
+                }
+            }
+        }
+        Message::HistoryPick(tab_id, index) => {
+            if let Some(TabContent::Query(q)) = ws_state.content.content_mut(tab_id)
+                && let Some(entry) = q.history.get(index)
+            {
+                q.sql = iced_widget::text_editor::Content::with_text(&entry.sql);
+                q.history_open = false;
+            }
+        }
+        Message::HistoryClear(tab_id) => {
+            if let Err(e) = clear_history(&history_path(project_id)) {
+                history_failed(ws_state, &e);
+            } else if let Some(TabContent::Query(q)) = ws_state.content.content_mut(tab_id) {
+                q.history.clear();
+            }
+        }
+        Message::CopyResult(tab_id, format) => {
+            if let Some((_, content)) = export_payload(ws_state, tab_id, format) {
+                copy_text(ws_state, content);
+            }
+        }
+        // 系统保存框要在窗口事件层弹,见 `platform/window_events.rs`。
+        Message::ExportResult(..) => {}
+        Message::ExportFailed(message) => {
+            ws_state
+                .outbox
+                .push(LOG, crate::extensions::toast::Level::Error, message);
+        }
+        Message::BrowseSort(tab_id, column) => {
+            let Some(kind) = ws_state
+                .content
+                .tabs()
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| match &t.kind {
+                    DatabaseTabKind::Table { source_id, .. } => driver_of(ws_state, source_id),
+                    _ => None,
+                })
+            else {
+                return; // 只有关系型表页签能按列排序
+            };
+            if let Some(TabContent::Browse(b)) = ws_state.content.content_mut(tab_id) {
+                b.order_by = next_order_by(kind, &b.order_by, &column);
+                b.page = 0;
+            }
+            dispatch_browse_run(
+                ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
+            );
         }
         Message::BrowsePrev(tab_id) => {
             if let Some(TabContent::Browse(b)) = ws_state.content.content_mut(tab_id)
@@ -555,9 +667,14 @@ pub fn update(
             };
             let sql = match ws_state.content.content_mut(tab_id) {
                 Some(TabContent::Query(q)) => {
-                    let seq = q.begin_run();
-                    let text = q.sql.text();
-                    (seq, text)
+                    // 快捷键不经过按钮的禁用态,这里自己挡空语句和重复执行。
+                    let text = sql_to_run(&q.sql);
+                    if q.running || text.trim().is_empty() {
+                        return;
+                    }
+                    q.ran_sql = Some(text.clone());
+                    q.history_open = false;
+                    (q.begin_run(), text)
                 }
                 _ => return,
             };
@@ -572,19 +689,98 @@ pub fn update(
                 emit(Message::QueryResult(project_id, tab_id, seq, result));
             });
         }
-        Message::QueryResult(_project_id, tab_id, seq, result) => {
+        Message::QueryResult(result_project, tab_id, seq, result) => {
+            let source_name = ws_state
+                .content
+                .tabs()
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| match &t.kind {
+                    DatabaseTabKind::Query { source_id, .. } => {
+                        ws_state.sources.iter().find(|s| &s.id == source_id)
+                    }
+                    _ => None,
+                })
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
             let Some(TabContent::Query(q)) = ws_state.content.content_mut(tab_id) else {
                 return;
             };
             if !q.is_current_run(seq) {
                 return; // 过期结果:同一 tab 内已经又执行了一次更新的查询
             }
+            let entry = q.ran_sql.take().map(|sql| HistoryEntry {
+                at_ms: now_ms(),
+                source_name,
+                ok: result.is_ok(),
+                sql,
+            });
             apply_query_result(q, result);
+            if let Some(entry) = entry {
+                record_history(ws_state, &history_path(result_project), entry);
+            }
         }
         Message::TabBar(..) => {
             // 页签栏交互由内核 `App::update_database_ui` 拦截(要写拖拽标志),吃不到这里。
         }
     }
+}
+
+fn grid_mut(ws_state: &mut WorkspaceState, tab_id: usize) -> Option<&mut GridState> {
+    match ws_state.content.content_mut(tab_id)? {
+        TabContent::Browse(b) => Some(&mut b.grid),
+        TabContent::Query(q) => Some(&mut q.grid),
+    }
+}
+
+fn select_cell(ws_state: &mut WorkspaceState, tab_id: usize, row: usize, column: usize) {
+    match ws_state.content.content_mut(tab_id) {
+        Some(TabContent::Browse(b)) => {
+            if let Some(result) = &b.result {
+                b.grid.select(result, row, column);
+            }
+        }
+        Some(TabContent::Query(q)) => {
+            if let Some(QueryOutcome::Rows(result)) = &q.result {
+                q.grid.select(result, row, column);
+            }
+        }
+        None => {}
+    }
+}
+
+/// 写系统剪贴板;失败推 Toast(内容不进日志)。
+fn copy_text(ws_state: &mut WorkspaceState, content: String) {
+    if let Err(e) = arboard::Clipboard::new().and_then(|mut c| c.set_text(content)) {
+        ws_state.outbox.push(
+            LOG,
+            crate::extensions::toast::Level::Error,
+            keyed_args(
+                "toast.copy_failed",
+                "Failed to copy to the clipboard: {error}",
+                &[("error", &e.to_string())],
+            ),
+        );
+    }
+}
+
+/// 记一条历史;日志与提示都不带语句内容。
+fn record_history(ws_state: &mut WorkspaceState, path: &Path, entry: HistoryEntry) {
+    if let Err(e) = push_history(path, entry) {
+        history_failed(ws_state, &e);
+    }
+}
+
+fn history_failed(ws_state: &mut WorkspaceState, error: &std::io::Error) {
+    ws_state.outbox.push(
+        LOG,
+        crate::extensions::toast::Level::Warning,
+        keyed_args(
+            "toast.history_failed",
+            "Failed to save query history: {error}",
+            &[("error", &error.to_string())],
+        ),
+    );
 }
 
 pub(crate) fn dispatch_browse_run(
@@ -670,6 +866,7 @@ pub(crate) fn apply_browse_result(
     match result {
         Ok(page) => {
             b.error = None;
+            b.grid.reset(Some(&page.result));
             b.result = Some(page.result);
             b.has_more = page.has_more;
         }
@@ -683,9 +880,14 @@ pub(crate) fn apply_query_result(
     result: Result<QueryOutcome, dozer_model::LocalizedText>,
 ) {
     q.running = false;
+    q.elapsed = q.started.take().map(|at| at.elapsed());
     match result {
         Ok(outcome) => {
             q.error = None;
+            q.grid.reset(match &outcome {
+                QueryOutcome::Rows(result) => Some(result),
+                _ => None,
+            });
             q.result = Some(outcome);
         }
         Err(e) => q.error = Some(e),

@@ -109,64 +109,127 @@ pub(crate) fn indented_line<'a>(
     .into()
 }
 
-/// 数据源树的一个根节点:header 行(chevron + 驱动图标 + 名字,左键展开/
-/// 收起、右键弹测试连接/编辑/删除/刷新菜单,见 `app.rs` 的
-/// `database_source_context_menu_popup`)+ 展开时的 schema/表子树。子树
-/// 结构复用阶段 2 现成的 `SchemaState`/`tree_rows`/`schema_tree_row`——此前
-/// 是切到独立整页 `schema_tree_view`,这次改成内联挂在同一个可滚动列表里。
-pub(crate) fn source_tree_node<'a>(
-    source: &'a DataSource,
-    status: &'a TestStatus,
-    expanded: bool,
-    st: Option<&'a SchemaState>,
-    locale: &'a str,
+/// `source_tree_node` 的输入。
+pub(crate) struct SourceNode<'a> {
+    pub source: &'a DataSource,
+    pub status: &'a TestStatus,
+    pub expanded: bool,
+    pub schema: Option<&'a SchemaState>,
+    pub hover_action: Option<&'a (String, u8)>,
+    pub hovered: bool,
+    pub filter: &'a str,
+}
+
+/// 数据源卡片:名称与驱动、连接地址、状态、操作按钮;点卡片空白处展开/收起,
+/// 右键弹菜单(见 `app.rs` 的 `database_source_context_menu`)。
+fn source_card<'a>(
+    node: &SourceNode<'a>,
+    locale: &str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let SourceNode {
+        source,
+        status,
+        expanded,
+        hover_action,
+        hovered,
+        ..
+    } = *node;
+    let colors = byteui::theme::color::current();
+    let icon_btn =
+        |kind: icons::IconKind, on_select: Message, tooltip: String, index: u8, enabled: bool| {
+            let id = source.id.clone();
+            let lit = hover_action.is_some_and(|(h, i)| h == &source.id && *i == index);
+            byteui::interaction::icons::icon_button_entry(
+                kind,
+                byteui::theme::icon_size::row(),
+                false,
+                !enabled,
+                if lit && enabled { 1.0 } else { 0.0 },
+                true,
+                byteui::theme::icon_size::row() + 10.0,
+                enabled,
+                on_select,
+                move |over| Message::SourceHoverAction(over.then(|| (id.clone(), index))),
+                tooltip,
+            )
+        };
+    let id = &source.id;
+    let mut actions = row![].spacing(6);
+    if source.driver != DriverKind::MongoDB {
+        actions = actions.push(icon_btn(
+            icons::IconKind::SquarePlus,
+            Message::OpenQueryTab(id.clone()),
+            t("card.new_query", "New Query", locale),
+            0,
+            true,
+        ));
+    }
+    actions = actions
+        .push(icon_btn(
+            icons::IconKind::RefreshCw,
+            Message::TestConnection(id.clone()),
+            t("card.test", "Test Connection", locale),
+            1,
+            true,
+        ))
+        .push(icon_btn(
+            icons::IconKind::RotateCw,
+            Message::SchemaRefresh(id.clone()),
+            t("card.refresh", "Refresh", locale),
+            2,
+            expanded,
+        ))
+        .push(icon_btn(
+            icons::IconKind::Settings,
+            Message::EditSourceStart(id.clone()),
+            t("card.edit", "Edit", locale),
+            3,
+            true,
+        ))
+        .push(icon_btn(
+            icons::IconKind::Trash,
+            Message::DeleteSourceRequest(id.clone()),
+            t("card.delete", "Delete", locale),
+            4,
+            true,
+        ));
+
     let chevron = if expanded {
         icons::IconKind::ChevronDown
     } else {
         icons::IconKind::ChevronRight
     };
-    let header = MouseArea::new(
-        button(
-            row![
-                icons::view(
-                    chevron,
-                    byteui::theme::icon_size::chevron(),
-                    byteui::theme::color::current().dim
-                ),
-                icons::view(
-                    driver_icon(source.driver),
-                    byteui::theme::icon_size::row(),
-                    byteui::theme::color::current().dim
-                ),
-                text(source.name.clone())
-                    .size(byteui::theme::font::body())
-                    .color(byteui::theme::color::current().cream),
-            ]
-            .spacing(byteui::theme::icon_size::tree_row_gap())
-            .align_y(iced_widget::core::Alignment::Center),
-        )
-        .on_press(Message::ToggleSourceExpanded(source.id.clone()))
-        .width(Length::Fill)
-        .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-            background: None,
-            ..iced_widget::button::Style::default()
-        }),
-    )
-    .on_right_press(Message::SourceContextMenu(source.id.clone()));
-
-    let mut col = column![header].spacing(2);
+    let name = row![
+        icons::view(chevron, byteui::theme::icon_size::chevron(), colors.dim),
+        icons::view(
+            driver_icon(source.driver),
+            byteui::theme::icon_size::row(),
+            colors.dim
+        ),
+        text(source.name.clone())
+            .size(byteui::theme::font::body())
+            .color(colors.cream)
+            .shaping(iced_widget::core::text::Shaping::Advanced),
+        iced_widget::space::Space::new().width(Length::Fill),
+        text(source.driver.label())
+            .size(byteui::theme::font::caption_sm())
+            .color(colors.dim),
+    ]
+    .spacing(byteui::theme::icon_size::tree_row_gap())
+    .align_y(iced_widget::core::Alignment::Center);
+    let mut body = column![
+        name,
+        text(source_address(source))
+            .size(byteui::theme::font::caption_sm())
+            .color(colors.dim)
+            .shaping(iced_widget::core::text::Shaping::Advanced),
+    ]
+    .spacing(6);
 
     let status_line = match status {
         TestStatus::Idle => None,
-        TestStatus::Testing => Some((
-            t("source.testing", "Testing…", locale),
-            byteui::theme::color::current().dim,
-        )),
-        TestStatus::Ok => Some((
-            t("source.test_ok", "✓ Connected", locale),
-            byteui::theme::color::current().green,
-        )),
+        TestStatus::Testing => Some((t("source.testing", "Testing…", locale), colors.dim)),
+        TestStatus::Ok => Some((t("source.test_ok", "✓ Connected", locale), colors.green)),
         TestStatus::Err(e) => Some((
             t_args(
                 "source.test_err",
@@ -174,31 +237,62 @@ pub(crate) fn source_tree_node<'a>(
                 locale,
                 &[("error", &crate::i18n::render_localized(e, locale))],
             ),
-            byteui::theme::color::current().red,
+            colors.red,
         )),
     };
     if let Some((line, color)) = status_line {
-        col = col.push(indented_line(line, color));
+        body = body.push(
+            text(line)
+                .size(byteui::theme::font::caption_sm())
+                .color(color)
+                .shaping(iced_widget::core::text::Shaping::Advanced),
+        );
     }
+    body = body.push(
+        // 整排按钮不透明:灰掉的按钮不接点击,否则会落到卡片上变成展开/收起。
+        container(iced_widget::opaque(actions))
+            .width(Length::Fill)
+            .align_x(iced_widget::core::alignment::Horizontal::Right),
+    );
+    let card =
+        container(body)
+            .padding(10)
+            .width(Length::Fill)
+            .style(move |_t: &iced_widget::Theme| {
+                byteui::interaction::cards::container_card(
+                    false,
+                    hovered,
+                    byteui::theme::color::current().card,
+                )
+            });
+    let hover_id = crate::app::HoverId::row(
+        crate::app::PanelKind::Database,
+        crate::app::ssh_tab_hover_key(&source.id),
+    );
+    MouseArea::new(card)
+        .on_press(Message::ToggleSourceExpanded(source.id.clone()))
+        .on_right_press(Message::SourceContextMenu(source.id.clone()))
+        .on_enter(Message::Hover(hover_id, true))
+        .on_exit(Message::Hover(hover_id, false))
+        .into()
+}
+
+/// 数据源卡片 + 展开时的 schema/表子树(复用 `SchemaState`/`schema_tree_row`)。
+pub(crate) fn source_tree_node<'a>(
+    node: SourceNode<'a>,
+    locale: &'a str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let mut col = column![source_card(&node, locale)].spacing(2);
+    let SourceNode {
+        source,
+        expanded,
+        schema: st,
+        filter,
+        ..
+    } = node;
 
     if !expanded {
         return col.into();
-    }
-
-    if source.driver != DriverKind::MongoDB {
-        col = col.push(row![
-            iced_widget::space::Space::new().width(source_tree_indent()),
-            button(
-                text(t("source.new_query", "+ New Query", locale))
-                    .size(byteui::theme::font::caption_sm())
-                    .color(byteui::theme::color::current().dim)
-            )
-            .on_press(Message::OpenQueryTab(source.id.clone()))
-            .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                background: None,
-                ..iced_widget::button::Style::default()
-            }),
-        ]);
     }
 
     let dim = byteui::theme::color::current().dim;
@@ -256,7 +350,14 @@ pub(crate) fn source_tree_node<'a>(
             .into()
         }
     } else {
-        for r in tree_rows(st, source.driver) {
+        let rows = filtered_rows(st, source.driver, filter);
+        if rows.is_empty() && !filter.trim().is_empty() {
+            col = col.push(indented_line(
+                t("source.no_match", "No matching tables", locale),
+                dim,
+            ));
+        }
+        for r in rows {
             col = col.push(row![
                 iced_widget::space::Space::new().width(source_tree_indent()),
                 schema_tree_row(&source.id, source.driver, r, locale),
@@ -590,6 +691,7 @@ pub fn database_source_card<'a>(
 /// 已改为窗口级 overlay(见 `app.rs` 的 `popped` 分支),不再需要
 /// `AppState` 参数。
 pub fn view<'a>(
+    app: &'a crate::app::App,
     ws_state: &'a WorkspaceState,
     width: Length,
     outer: Border,
@@ -616,15 +718,43 @@ pub fn view<'a>(
     } else {
         for source in ws_state.sources() {
             let expanded = ws_state.is_expanded(&source.id);
+            let hovered = app.hover_progress(crate::app::HoverId::row(
+                crate::app::PanelKind::Database,
+                crate::app::ssh_tab_hover_key(&source.id),
+            )) > 0.0;
             list = list.push(source_tree_node(
-                source,
-                ws_state.test_status(&source.id),
-                expanded,
-                ws_state.schema_state(&source.id),
+                SourceNode {
+                    source,
+                    status: ws_state.test_status(&source.id),
+                    expanded,
+                    schema: ws_state.schema_state(&source.id),
+                    hover_action: ws_state.hover_action.as_ref(),
+                    hovered,
+                    filter: ws_state.tree_filter(),
+                },
                 locale,
             ));
         }
     }
+
+    let filter = ws_state.any_expanded().then(|| {
+        let id = iced_widget::core::widget::Id::new("db-tree-filter");
+        container(wrap_form_input(
+            byteui::form::input_text::view_on_bg(
+                &t("list.filter", "Filter tables", locale),
+                ws_state.tree_filter(),
+                false,
+                Some(id.clone()),
+                false,
+                None,
+                false,
+                Message::TreeFilterChanged,
+            ),
+            id,
+            false,
+        ))
+        .padding([0, 20])
+    });
 
     let scroll = Scrollable::new(list)
         .width(Length::Fill)
@@ -634,7 +764,11 @@ pub fn view<'a>(
         ))
         .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
 
-    let body = column![head, scroll, database_footer_bar(locale)].spacing(0);
+    let mut body = column![head].spacing(0);
+    if let Some(filter) = filter {
+        body = body.push(filter);
+    }
+    let body = body.push(scroll).push(database_footer_bar(locale));
 
     let base = container(body)
         .width(width)
@@ -887,7 +1021,14 @@ pub fn content_pane<'a>(
         Some(tab) => {
             let tab_id = tab.id;
             match content.content(tab_id) {
-                Some(TabContent::Browse(b)) => col = col.push(browse_view(tab_id, b, locale)),
+                Some(TabContent::Browse(b)) => {
+                    // 只有关系型表页签能按列排序。
+                    let sort_kind = match &tab.kind {
+                        DatabaseTabKind::Table { source_id, .. } => driver_of(ws_state, source_id),
+                        _ => None,
+                    };
+                    col = col.push(browse_view(tab_id, b, sort_kind, locale))
+                }
                 Some(TabContent::Query(q)) => col = col.push(query_view(tab_id, q, locale)),
                 None => {}
             }
@@ -1037,19 +1178,29 @@ pub(crate) fn form_field_id(component: &'static str) -> iced_widget::core::widge
     }
 }
 
-/// `form_field_id` 全部合法 component 名字,`CaptureFormFocus` 用它逐个比对
-/// 当前遍历到的 focusable id 是不是新增/编辑表单的某个字段——不用挨个字段
-/// 单独开一个 `HoverId` 式的 static,一次遍历顺带查完这张表单所有字段。
-const DB_FORM_FIELD_COMPONENTS: &[&str] = &[
-    "name",
-    "sqlite-database",
-    "uri",
-    "host",
-    "port",
-    "database",
-    "username",
-    "password",
+/// 面板里全部文本输入框的 `widget::Id`。任一真聚焦,按键就不能再转发给终端
+/// (漏一个,在那个框里打字会同时写进终端,回车会提交给 agent 会话)。
+pub(crate) const DB_INPUT_IDS: &[&str] = &[
+    "db-form-name",
+    "db-form-sqlite-database",
+    "db-form-uri",
+    "db-form-host",
+    "db-form-port",
+    "db-form-database",
+    "db-form-username",
+    "db-form-password",
+    "db-query",
+    "db-browse-where",
+    "db-browse-order",
+    "db-tree-filter",
+    "db-cell-detail",
 ];
+
+pub(crate) fn is_database_input_id(id: &iced_widget::core::widget::Id) -> bool {
+    DB_INPUT_IDS
+        .iter()
+        .any(|name| *id == iced_widget::core::widget::Id::new(name))
+}
 
 static DB_FORM_FOCUSED: std::sync::LazyLock<std::sync::Mutex<bool>> =
     std::sync::LazyLock::new(|| std::sync::Mutex::new(false));
@@ -1065,8 +1216,8 @@ pub(crate) fn take_form_focused() -> bool {
     std::mem::replace(&mut *DB_FORM_FOCUSED.lock().unwrap(), false)
 }
 
-/// 每帧 `interface.operate()` 跑一遍:命中 `DB_FORM_FIELD_COMPONENTS` 里任一
-/// 字段且该字段真聚焦,就把 `DB_FORM_FOCUSED` 置真。只在找到"真聚焦"时才
+/// 每帧 `interface.operate()` 跑一遍:命中 [`DB_INPUT_IDS`] 里任一
+/// 输入框且该字段真聚焦,就把 `DB_FORM_FOCUSED` 置真。只在找到"真聚焦"时才
 /// 写 `true`,不在遇到未聚焦的匹配字段时写回 `false`——由 `take_form_focused`
 /// 消费式复位负责清零(同一帧内至多一个 widget 持有真焦点,不会有两个匹配
 /// 字段互相覆盖出错误结果)。`traverse` 必须调用传入的 `operate` 闭包才能
@@ -1079,12 +1230,8 @@ impl iced_widget::core::widget::Operation<()> for CaptureFormFocus {
         _bounds: iced_widget::core::Rectangle,
         state: &mut dyn iced_widget::core::widget::operation::Focusable,
     ) {
-        let Some(id) = id else { return };
-        for component in DB_FORM_FIELD_COMPONENTS {
-            if *id == form_field_id(component) && state.is_focused() {
-                *DB_FORM_FOCUSED.lock().unwrap() = true;
-                return;
-            }
+        if id.is_some_and(is_database_input_id) && state.is_focused() {
+            *DB_FORM_FOCUSED.lock().unwrap() = true;
         }
     }
 
@@ -1132,9 +1279,106 @@ where
     )
 }
 
+/// 带描边的小按钮;`message` 为 `None` 时置灰不可点。
+fn pager_button<'a>(
+    label: String,
+    message: Option<Message>,
+) -> iced_widget::Button<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
+    let color = if message.is_some() {
+        colors.cream
+    } else {
+        colors.dim
+    };
+    button(text(label).size(byteui::theme::font::caption_sm()))
+        .padding([3.0, 10.0])
+        .on_press_maybe(message)
+        .style(
+            move |_t: &iced_widget::Theme, _s| iced_widget::button::Style {
+                background: None,
+                text_color: color,
+                border: iced_widget::core::Border {
+                    color: iced_widget::core::Color { a: 0.4, ..color },
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..iced_widget::button::Style::default()
+            },
+        )
+}
+
+/// “复制 ▾”“导出 ▾”两个下拉和它们的范围说明。`insert` 只对关系型表页签开放,
+/// 且结果里有读不出的值时不给。
+fn export_bar<'a>(
+    tab_id: usize,
+    result: &QueryResult,
+    insert: bool,
+    locale: &str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let rows = result.rows.len();
+    let unreadable = has_unreadable(result);
+    let insert = insert && !unreadable;
+    let mut scope = t_args(
+        "export.scope",
+        "{n} rows on this page",
+        locale,
+        &[("n", &rows.to_string())],
+    );
+    if unreadable {
+        scope.push_str(" · ");
+        scope.push_str(&t(
+            "export.unreadable",
+            "Some values could not be read and export as placeholders",
+            locale,
+        ));
+    }
+    let formats = move || {
+        let mut formats = vec![
+            ExportFormat::Csv,
+            ExportFormat::Json,
+            ExportFormat::Markdown,
+        ];
+        if insert {
+            formats.push(ExportFormat::Insert);
+        }
+        formats
+    };
+    let pick = |label: String, message: fn(usize, ExportFormat) -> Message| {
+        let colors = byteui::theme::color::current();
+        iced_widget::pick_list(formats(), None::<ExportFormat>, move |f| message(tab_id, f))
+            .placeholder(label)
+            .padding([3.0, 8.0])
+            .text_size(byteui::theme::font::caption_sm())
+            .style(
+                move |_t: &iced_widget::Theme, _s| iced_widget::pick_list::Style {
+                    text_color: colors.cream,
+                    placeholder_color: colors.cream,
+                    handle_color: colors.dim,
+                    background: colors.card.into(),
+                    border: iced_widget::core::Border {
+                        color: colors.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                },
+            )
+    };
+    row![
+        pick(t("export.copy", "Copy", locale), Message::CopyResult),
+        pick(t("export.save", "Export", locale), Message::ExportResult),
+        text(scope)
+            .size(byteui::theme::font::caption_sm())
+            .color(byteui::theme::color::current().dim),
+    ]
+    .spacing(8)
+    .align_y(iced_widget::core::Alignment::Center)
+    .into()
+}
+
 pub(crate) fn browse_view<'a>(
     tab_id: usize,
     b: &'a BrowseState,
+    sort_kind: Option<DriverKind>,
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let toolbar = row![
@@ -1177,10 +1421,22 @@ pub(crate) fn browse_view<'a>(
         byteui::form::select::view(&PAGE_SIZES[..], Some(&b.page_size), move |v| {
             Message::BrowsePageSizeChanged(tab_id, v)
         }),
-        button(text(t("browse.prev", "Previous", locale)))
-            .on_press_maybe((b.page > 0).then_some(Message::BrowsePrev(tab_id))),
-        button(text(t("browse.next", "Next", locale)))
-            .on_press_maybe(b.has_more.then_some(Message::BrowseNext(tab_id))),
+        pager_button(
+            t("browse.prev", "Previous", locale),
+            (b.page > 0).then_some(Message::BrowsePrev(tab_id)),
+        ),
+        text(t_args(
+            "browse.page",
+            "Page {n}",
+            locale,
+            &[("n", &(b.page + 1).to_string())],
+        ))
+        .size(byteui::theme::font::caption_sm())
+        .color(byteui::theme::color::current().dim),
+        pager_button(
+            t("browse.next", "Next", locale),
+            b.has_more.then_some(Message::BrowseNext(tab_id)),
+        ),
     ]
     .spacing(8)
     .align_y(iced_widget::core::Alignment::Center);
@@ -1232,79 +1488,132 @@ pub(crate) fn browse_view<'a>(
             );
         }
         Some(result) => {
-            col = col.push(result_table(tab_id, result, true));
+            col = col.push(export_bar(tab_id, result, sort_kind.is_some(), locale));
+            col = col.push(view_grid(
+                tab_id,
+                result,
+                &b.grid,
+                sort_kind.map(|k| (k, b.order_by.as_str())),
+            ));
+            if let Some(detail) = view_detail(tab_id, result, &b.grid, locale) {
+                col = col.push(detail);
+            }
         }
     }
 
     col.into()
 }
 
-/// 结果网格。`sortable` 为 `true` 时(浏览页)列头可点写排序;查询控制台
-/// 的结果(`sortable=false`)纯展示,不接排序点击(设计文档"架构与数据流
-/// §6":查询结果不支持再排序)。
-pub(crate) fn result_table<'a>(
+/// SQL 编辑器:代码字体、关键字高亮,`⌘+Enter`(非 mac 为 `Ctrl`)执行。
+fn sql_editor<'a>(
     tab_id: usize,
-    result: &'a QueryResult,
-    sortable: bool,
+    sql: &'a iced_widget::text_editor::Content,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    // 点列头 = 把 `"{列名} ASC"` 写进 ORDER BY 框(设计文档"架构与数据流
-    // §5":同列再点一次不做两态切换,DESC 由用户在框里手动追加——原始片段
-    // 输入框的既定口径下,点击只是个"快速起手")。
-    let header = row(result
-        .columns
-        .iter()
-        .map(|c| {
-            let label = text(c.clone())
-                .size(byteui::theme::font::caption_sm())
-                .color(byteui::theme::color::current().cream);
-            if sortable {
-                let asc = format!("{c} ASC");
-                button(label)
-                    .on_press(Message::BrowseOrderByChanged(tab_id, asc))
-                    .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                        background: None,
-                        ..iced_widget::button::Style::default()
-                    })
-                    .into()
-            } else {
-                container(label).into()
+    use iced_widget::text_editor::{self, Binding, KeyPress, Status};
+    iced_widget::text_editor(sql)
+        .placeholder("SELECT * FROM ...")
+        .id(new_tab_field_id("query", tab_id))
+        .font(crate::assets::fonts::code_font())
+        .size(byteui::theme::font::body())
+        .padding(8)
+        .height(Length::Fixed(200.0))
+        .on_action(move |action| Message::QueryTextAction(tab_id, action))
+        .key_binding(move |press: KeyPress| {
+            let enter = press.key
+                == iced_widget::core::keyboard::Key::Named(
+                    iced_widget::core::keyboard::key::Named::Enter,
+                );
+            if enter && press.modifiers.command() && matches!(press.status, Status::Focused { .. })
+            {
+                return Some(Binding::Custom(Message::QueryRun(tab_id)));
+            }
+            Binding::from_key_press(press)
+        })
+        .highlight_with::<SqlHighlighter>((), token_format)
+        .style(|_theme: &iced_widget::Theme, status: Status| {
+            let colors = byteui::theme::color::current();
+            let lit = matches!(status, Status::Hovered | Status::Focused { .. });
+            text_editor::Style {
+                background: colors.card.into(),
+                border: iced_widget::core::Border {
+                    color: if lit { colors.gold } else { colors.border },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                placeholder: colors.dim,
+                value: colors.cream,
+                selection: byteui::theme::color::mix(colors.gold, colors.card, 0.6),
             }
         })
-        .collect::<Vec<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>>>())
-    .spacing(12);
-
-    let rows_col = column(
-        result
-            .rows
-            .iter()
-            .map(|r| {
-                row(r
-                    .iter()
-                    .map(|cell| match cell {
-                        CellValue::Text(s) => text(s.clone())
-                            .size(byteui::theme::font::caption_sm())
-                            .color(byteui::theme::color::current().body)
-                            .into(),
-                        CellValue::Null => text("NULL")
-                            .size(byteui::theme::font::caption_sm())
-                            .color(byteui::theme::color::current().dim)
-                            .into(),
-                    })
-                    .collect::<Vec<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>>>())
-                .spacing(12)
-                .into()
-            })
-            .collect::<Vec<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>>>(),
-    )
-    .spacing(4);
-
-    scrollable(column![header, rows_col].spacing(6))
-        .direction(scrollable::Direction::Both {
-            vertical: byteui::interaction::scrollbar::scrollbar(),
-            horizontal: byteui::interaction::scrollbar::scrollbar(),
-        })
-        .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style())
         .into()
+}
+
+/// 查询历史列表;点一条填回编辑器,不执行。
+fn history_view<'a>(
+    tab_id: usize,
+    entries: &'a [HistoryEntry],
+    locale: &str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
+    if entries.is_empty() {
+        return text(t("history.empty", "No history yet", locale))
+            .size(byteui::theme::font::body())
+            .color(colors.dim)
+            .into();
+    }
+    let now = now_ms();
+    let mut list = column![].spacing(6).width(Length::Fill);
+    for (index, entry) in entries.iter().enumerate() {
+        let mark = if entry.ok { "✓" } else { "✗" };
+        let head = text(format!(
+            "{mark} {} · {}",
+            entry.source_name,
+            age_label(entry.at_ms, now, locale)
+        ))
+        .size(byteui::theme::font::caption_sm())
+        .color(if entry.ok { colors.dim } else { colors.red });
+        let preview: String = entry
+            .sql
+            .lines()
+            .take(2)
+            .map(|l| l.chars().take(200).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let body = text(preview)
+            .size(byteui::theme::font::caption_sm())
+            .font(crate::assets::fonts::code_font())
+            .shaping(iced_widget::core::text::Shaping::Advanced)
+            .color(colors.body);
+        list = list.push(
+            button(column![head, body].spacing(2))
+                .width(Length::Fill)
+                .padding([4.0, 8.0])
+                .on_press(Message::HistoryPick(tab_id, index))
+                .style(
+                    move |_t: &iced_widget::Theme, status| iced_widget::button::Style {
+                        background: matches!(status, iced_widget::button::Status::Hovered)
+                            .then(|| colors.card.into()),
+                        text_color: colors.body,
+                        ..iced_widget::button::Style::default()
+                    },
+                ),
+        );
+    }
+    column![
+        pager_button(
+            t("history.clear", "Clear History", locale),
+            Some(Message::HistoryClear(tab_id)),
+        ),
+        scrollable(list)
+            .height(Length::Fill)
+            .direction(scrollable::Direction::Vertical(
+                byteui::interaction::scrollbar::scrollbar(),
+            ))
+            .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style()),
+    ]
+    .spacing(6)
+    .height(Length::Fill)
+    .into()
 }
 
 /// SQL 查询控制台 tab。`text_editor` 多行输入 + "执行"按钮 + 结果区;
@@ -1315,12 +1624,16 @@ pub(crate) fn query_view<'a>(
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let toolbar = row![
-        button(text(if q.running {
-            t("query.running", "Running…", locale)
-        } else {
-            t("query.run", "Run", locale)
-        }))
-        .on_press_maybe((!q.running).then_some(Message::QueryRun(tab_id))),
+        dozer_ui::action_button::action_button(dozer_ui::action_button::ActionButton {
+            icon: include_bytes!("../icons/play.svg"),
+            label: t("query.run", "Run", locale),
+            busy: q.running,
+            on_press: Some(Message::QueryRun(tab_id)),
+        }),
+        pager_button(
+            t("query.history", "History", locale),
+            Some(Message::HistoryToggle(tab_id)),
+        ),
         text(t("query.shortcut", "Cmd+Enter to run", locale))
             .size(byteui::theme::font::caption_sm())
             .color(byteui::theme::color::current().dim),
@@ -1329,19 +1642,17 @@ pub(crate) fn query_view<'a>(
     .align_y(iced_widget::core::Alignment::Center);
 
     let editor = wrap_form_input(
-        byteui::form::text_area::view(
-            &q.sql,
-            "SELECT * FROM ...",
-            Some(new_tab_field_id("query", tab_id)),
-            false,
-            Some(160.0),
-            move |action| Message::QueryTextAction(tab_id, action),
-        ),
+        sql_editor(tab_id, &q.sql),
         new_tab_field_id("query", tab_id),
         false,
     );
 
     let mut col = column![toolbar, editor].spacing(8);
+
+    if q.history_open {
+        col = col.push(history_view(tab_id, &q.history, locale));
+        return col.into();
+    }
 
     if let Some(e) = &q.error {
         col = col.push(
@@ -1356,6 +1667,33 @@ pub(crate) fn query_view<'a>(
         );
     }
 
+    let mut notes = Vec::new();
+    if let Some(elapsed) = q.elapsed {
+        notes.push(t_args(
+            "query.elapsed",
+            "{ms} ms",
+            locale,
+            &[("ms", &elapsed.as_millis().to_string())],
+        ));
+    }
+    if let Some(QueryOutcome::Rows(result)) = &q.result
+        && result.truncated
+    {
+        notes.push(t_args(
+            "query.truncated",
+            "Only the first {n} rows are shown",
+            locale,
+            &[("n", &result.rows.len().to_string())],
+        ));
+    }
+    if !notes.is_empty() {
+        col = col.push(
+            text(notes.join(" · "))
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+        );
+    }
+
     match &q.result {
         None => {}
         Some(QueryOutcome::Rows(result)) if result.rows.is_empty() => {
@@ -1366,7 +1704,11 @@ pub(crate) fn query_view<'a>(
             );
         }
         Some(QueryOutcome::Rows(result)) => {
-            col = col.push(result_table(tab_id, result, false));
+            col = col.push(export_bar(tab_id, result, false, locale));
+            col = col.push(view_grid(tab_id, result, &q.grid, None));
+            if let Some(detail) = view_detail(tab_id, result, &q.grid, locale) {
+                col = col.push(detail);
+            }
         }
         Some(QueryOutcome::Affected(n)) => {
             col = col.push(
@@ -1394,6 +1736,18 @@ pub(crate) fn query_view<'a>(
 
 /// 单行渲染。source_id 用于构造 `ToggleTable`/`OpenTableTab`/`OpenCollectionTab`,driver
 /// 决定 MongoDB 集合行(无 chevron、点文字开集合 tab)与关系型表/视图行的差异。
+/// 树行按钮:悬停时给底色。
+fn tree_row_style(
+    _theme: &iced_widget::Theme,
+    status: iced_widget::button::Status,
+) -> iced_widget::button::Style {
+    iced_widget::button::Style {
+        background: matches!(status, iced_widget::button::Status::Hovered)
+            .then(|| byteui::theme::color::current().card.into()),
+        ..iced_widget::button::Style::default()
+    }
+}
+
 pub(crate) fn schema_tree_row<'a>(
     source_id: &str,
     driver: DriverKind,
@@ -1438,10 +1792,7 @@ pub(crate) fn schema_tree_row<'a>(
                 name.to_string(),
             ))
             .width(Length::Fill)
-            .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                background: None,
-                ..iced_widget::button::Style::default()
-            })
+            .style(tree_row_style)
             .into()
         }
         SchemaRowKind::Table(t) => {
@@ -1477,10 +1828,7 @@ pub(crate) fn schema_tree_row<'a>(
             )
             .on_press(open_msg)
             .width(Length::Fill)
-            .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                background: None,
-                ..iced_widget::button::Style::default()
-            });
+            .style(tree_row_style);
 
             let mut row_el = row![indent].spacing(byteui::theme::icon_size::tree_row_gap());
             if driver == DriverKind::MongoDB {
@@ -1505,10 +1853,7 @@ pub(crate) fn schema_tree_row<'a>(
                     schema: t.schema.clone(),
                     table: t.name.clone(),
                 })
-                .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                    background: None,
-                    ..iced_widget::button::Style::default()
-                });
+                .style(tree_row_style);
                 row_el = row_el.push(chevron_btn);
             }
             row_el
@@ -1644,6 +1989,7 @@ pub struct BrowseState {
     pub loading: bool,
     pub error: Option<dozer_model::LocalizedText>,
     pub result: Option<QueryResult>,
+    pub(crate) grid: GridState,
     pub(crate) run_seq: u64,
 }
 
@@ -1658,6 +2004,7 @@ impl Default for BrowseState {
             loading: false,
             error: None,
             result: None,
+            grid: GridState::default(),
             run_seq: 0,
         }
     }
@@ -1686,6 +2033,15 @@ pub struct QueryState {
     pub running: bool,
     pub error: Option<dozer_model::LocalizedText>,
     pub result: Option<QueryOutcome>,
+    /// 这一轮开始的时刻与上一轮耗时。
+    pub started: Option<std::time::Instant>,
+    pub elapsed: Option<std::time::Duration>,
+    /// 正在跑的语句,结果落地时记进历史。
+    pub(crate) ran_sql: Option<String>,
+    /// 历史列表开着时占住结果区;条目在打开时读一次。
+    pub(crate) history_open: bool,
+    pub(crate) history: Vec<HistoryEntry>,
+    pub(crate) grid: GridState,
     pub(crate) run_seq: u64,
 }
 
@@ -1696,6 +2052,12 @@ impl Default for QueryState {
             running: false,
             error: None,
             result: None,
+            started: None,
+            elapsed: None,
+            ran_sql: None,
+            history_open: false,
+            history: Vec::new(),
+            grid: GridState::default(),
             run_seq: 0,
         }
     }
@@ -1705,6 +2067,8 @@ impl QueryState {
     pub fn begin_run(&mut self) -> u64 {
         self.run_seq += 1;
         self.running = true;
+        self.started = Some(std::time::Instant::now());
+        self.elapsed = None;
         self.run_seq
     }
 
@@ -1720,6 +2084,8 @@ pub enum TabContent {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CellValue {
+    /// 读不出真实值(二进制、不认识的类型);里面是给人看的占位文字,不是数据。
+    Unreadable(String),
     Text(String),
     Null,
 }
@@ -1728,7 +2094,12 @@ pub enum CellValue {
 pub struct QueryResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<CellValue>>,
+    /// 只取了前 [`QUERY_ROW_LIMIT`] 行。
+    pub truncated: bool,
 }
+
+/// 查询控制台一次最多取这么多行。
+pub(crate) const QUERY_ROW_LIMIT: usize = 1000;
 
 #[derive(Debug, Clone)]
 pub enum QueryOutcome {
@@ -1855,7 +2226,18 @@ impl DatabaseContentState {
         )
     }
 
+    /// 切换页签后滚动控件从顶部重建,记着的滚动量要一起清掉。
+    fn rewind_scroll(&mut self) {
+        for content in self.contents.values_mut() {
+            match content {
+                TabContent::Browse(b) => b.grid.offset_y = 0.0,
+                TabContent::Query(q) => q.grid.offset_y = 0.0,
+            }
+        }
+    }
+
     pub fn select(&mut self, idx: usize) {
+        self.rewind_scroll();
         if idx < self.tabs.len() {
             self.active = Some(idx);
         }
@@ -1877,6 +2259,7 @@ impl DatabaseContentState {
     /// `active == None`(正显示"空白"占位 tab)时关掉某个后台 tab 不改变
     /// 选中态,仍留在空白 tab 上。
     pub fn close(&mut self, idx: usize) {
+        self.rewind_scroll();
         if idx >= self.tabs.len() {
             return;
         }
@@ -1958,7 +2341,22 @@ where
         .map(|r| r.columns().iter().map(|c| c.name().to_string()).collect())
         .unwrap_or_default();
     let rows = rows.iter().map(&stringify).collect();
-    QueryResult { columns, rows }
+    QueryResult {
+        columns,
+        rows,
+        truncated: false,
+    }
+}
+
+/// 二进制列只报长度,并且标成“读不出”:这串文字不能当数据导出。
+macro_rules! return_unreadable_bytes {
+    ($row:ident, $i:ident, $out:ident) => {{
+        if let Ok(bytes) = $row.try_get::<Vec<u8>, _>($i) {
+            $out.push(CellValue::Unreadable(format!("<{} bytes>", bytes.len())));
+            continue;
+        }
+        None
+    }};
 }
 
 /// Postgres 行转字符串。常见标量类型直接 match `TypeInfo::name()`;
@@ -1986,10 +2384,7 @@ pub(crate) fn stringify_pg_row(row: &sqlx::postgres::PgRow) -> Vec<CellValue> {
             "FLOAT4" => row.try_get::<f32, _>(i).ok().map(|v| v.to_string()),
             "FLOAT8" => row.try_get::<f64, _>(i).ok().map(|v| v.to_string()),
             "TEXT" | "VARCHAR" | "BPCHAR" | "NAME" | "CITEXT" => row.try_get::<String, _>(i).ok(),
-            "BYTEA" => row
-                .try_get::<Vec<u8>, _>(i)
-                .ok()
-                .map(|b| format!("<{} bytes>", b.len())),
+            "BYTEA" => return_unreadable_bytes!(row, i, out),
             "UUID" => row
                 .try_get::<sqlx::types::Uuid, _>(i)
                 .ok()
@@ -2018,7 +2413,7 @@ pub(crate) fn stringify_pg_row(row: &sqlx::postgres::PgRow) -> Vec<CellValue> {
         };
         out.push(match decoded {
             Some(s) => CellValue::Text(s),
-            None => CellValue::Text(format!("<unsupported type: {type_name}>")),
+            None => CellValue::Unreadable(format!("<unsupported type: {type_name}>")),
         });
     }
     out
@@ -2043,14 +2438,28 @@ pub(crate) fn stringify_mysql_row(row: &sqlx::mysql::MySqlRow) -> Vec<CellValue>
             "TINYINT" | "SMALLINT" | "MEDIUMINT" | "INT" | "INTEGER" => {
                 row.try_get::<i64, _>(i).ok().map(|v| v.to_string())
             }
+            // 驱动把 TINYINT(1) 叫 BOOLEAN,但里面可以是任意小整数。
+            "BOOLEAN" => row
+                .try_get_unchecked::<i64, _>(i)
+                .ok()
+                .map(|v| v.to_string()),
+            "TINYINT UNSIGNED" | "SMALLINT UNSIGNED" | "MEDIUMINT UNSIGNED" | "INT UNSIGNED"
+            | "BIGINT UNSIGNED" | "YEAR" | "BIT" => row
+                .try_get_unchecked::<u64, _>(i)
+                .ok()
+                .map(|v| v.to_string()),
+            "TIME" => row
+                .try_get::<sqlx::mysql::types::MySqlTime, _>(i)
+                .ok()
+                .map(|v| v.to_string()),
             "BIGINT" => row.try_get::<i64, _>(i).ok().map(|v| v.to_string()),
             "FLOAT" => row.try_get::<f32, _>(i).ok().map(|v| v.to_string()),
             "DOUBLE" => row.try_get::<f64, _>(i).ok().map(|v| v.to_string()),
-            "VARCHAR" | "CHAR" | "TEXT" | "ENUM" => row.try_get::<String, _>(i).ok(),
-            "BLOB" | "VARBINARY" | "BINARY" => row
-                .try_get::<Vec<u8>, _>(i)
-                .ok()
-                .map(|b| format!("<{} bytes>", b.len())),
+            "VARCHAR" | "CHAR" | "TINYTEXT" | "TEXT" | "MEDIUMTEXT" | "LONGTEXT" | "ENUM"
+            | "SET" => row.try_get_unchecked::<String, _>(i).ok(),
+            "TINYBLOB" | "BLOB" | "MEDIUMBLOB" | "LONGBLOB" | "VARBINARY" | "BINARY" => {
+                return_unreadable_bytes!(row, i, out)
+            }
             "DATE" => row
                 .try_get::<sqlx::types::chrono::NaiveDate, _>(i)
                 .ok()
@@ -2071,7 +2480,7 @@ pub(crate) fn stringify_mysql_row(row: &sqlx::mysql::MySqlRow) -> Vec<CellValue>
         };
         out.push(match decoded {
             Some(s) => CellValue::Text(s),
-            None => CellValue::Text(format!("<unsupported type: {type_name}>")),
+            None => CellValue::Unreadable(format!("<unsupported type: {type_name}>")),
         });
     }
     out
@@ -2097,28 +2506,34 @@ pub(crate) fn stringify_sqlite_row(row: &sqlx::sqlite::SqliteRow) -> Vec<CellVal
             "INTEGER" | "BOOLEAN" => row.try_get::<i64, _>(i).ok().map(|v| v.to_string()),
             "REAL" => row.try_get::<f64, _>(i).ok().map(|v| v.to_string()),
             "TEXT" => row.try_get::<String, _>(i).ok(),
-            "BLOB" => row
-                .try_get::<Vec<u8>, _>(i)
-                .ok()
-                .map(|b| format!("<{} bytes>", b.len())),
+            "BLOB" => return_unreadable_bytes!(row, i, out),
             _ => row.try_get::<String, _>(i).ok(), // SQLite 动态类型,兜底当文本试一次
         };
         out.push(match decoded {
             Some(s) => CellValue::Text(s),
-            None => CellValue::Text(format!("<unsupported type: {type_name}>")),
+            None => CellValue::Unreadable(format!("<unsupported type: {type_name}>")),
         });
     }
     out
 }
 
+/// 按驱动给标识符加引号,内部的同种引号翻倍。
+pub(crate) fn quote_ident(kind: DriverKind, name: &str) -> String {
+    let quote = match kind {
+        DriverKind::Postgres => '"',
+        DriverKind::MySQL | DriverKind::Sqlite => '`',
+        DriverKind::MongoDB => unreachable!("quote_ident 不处理 MongoDB"),
+    };
+    let doubled = name.replace(quote, &format!("{quote}{quote}"));
+    format!("{quote}{doubled}{quote}")
+}
+
 pub(crate) fn quote_table(kind: DriverKind, schema: Option<&str>, table: &str) -> String {
-    match kind {
-        DriverKind::Postgres => match schema {
-            Some(s) => format!("\"{s}\".\"{table}\""),
-            None => format!("\"{table}\""),
-        },
-        DriverKind::MySQL | DriverKind::Sqlite => format!("`{table}`"),
-        DriverKind::MongoDB => unreachable!("quote_table 不处理 MongoDB"),
+    match schema {
+        Some(s) if kind == DriverKind::Postgres => {
+            format!("{}.{}", quote_ident(kind, s), quote_ident(kind, table))
+        }
+        _ => quote_ident(kind, table),
     }
 }
 
@@ -2297,6 +2712,7 @@ pub(crate) async fn browse_collection(
             .collect();
         Ok::<_, dozer_model::LocalizedText>(BrowsePage {
             result: QueryResult {
+                truncated: false,
                 columns: vec!["document".to_string()],
                 rows,
             },
@@ -2312,6 +2728,29 @@ pub(crate) async fn browse_collection(
 /// 任意 SQL 执行入口。语句分流见 `classify_statement`(设计文档"架构与
 /// 数据流 §6");超时比被动加载的 5 秒更宽(30秒)——用户主动点"执行"、
 /// 愿意等,且任意 SQL 可能是有意的慢查询。
+/// 流式取结果,读到上限的下一行就停:无论表多大,内存里最多这么多行。
+async fn capped<R: sqlx::Row>(
+    mut stream: impl futures::Stream<Item = Result<R, sqlx::Error>> + Unpin,
+    stringify: impl Fn(&R) -> Vec<CellValue>,
+) -> Result<QueryResult, dozer_model::LocalizedText>
+where
+    <R::Database as sqlx::Database>::Column: sqlx::Column,
+{
+    use futures::TryStreamExt;
+    let mut rows = Vec::new();
+    let mut truncated = false;
+    while let Some(row) = stream.try_next().await.map_err(db_error)? {
+        if rows.len() == QUERY_ROW_LIMIT {
+            truncated = true;
+            break;
+        }
+        rows.push(row);
+    }
+    let mut result = rows_to_result(&rows, stringify);
+    result.truncated = truncated;
+    Ok(result)
+}
+
 pub(crate) async fn run_query(
     kind: DriverKind,
     url: &str,
@@ -2322,18 +2761,15 @@ pub(crate) async fn run_query(
         let outcome = match classify_statement(sql) {
             StatementKind::Rows => {
                 let result = match &pool {
-                    NativePool::Pg(p) => rows_to_result(
-                        &sqlx::query(sql).fetch_all(p).await.map_err(db_error)?,
-                        stringify_pg_row,
-                    ),
-                    NativePool::MySql(p) => rows_to_result(
-                        &sqlx::query(sql).fetch_all(p).await.map_err(db_error)?,
-                        stringify_mysql_row,
-                    ),
-                    NativePool::Sqlite(p) => rows_to_result(
-                        &sqlx::query(sql).fetch_all(p).await.map_err(db_error)?,
-                        stringify_sqlite_row,
-                    ),
+                    NativePool::Pg(p) => {
+                        capped(sqlx::query(sql).fetch(p), stringify_pg_row).await?
+                    }
+                    NativePool::MySql(p) => {
+                        capped(sqlx::query(sql).fetch(p), stringify_mysql_row).await?
+                    }
+                    NativePool::Sqlite(p) => {
+                        capped(sqlx::query(sql).fetch(p), stringify_sqlite_row).await?
+                    }
                 };
                 QueryOutcome::Rows(result)
             }
@@ -2368,5 +2804,167 @@ pub(crate) async fn run_query(
     match tokio::time::timeout(std::time::Duration::from_secs(30), work).await {
         Ok(r) => r,
         Err(_) => Err(keyed("error.query_timeout_30s", "Query timed out (30s)")),
+    }
+}
+
+#[cfg(test)]
+mod input_id_tests {
+    use super::is_database_input_id;
+
+    #[test]
+    fn every_database_input_blocks_terminal_forwarding() {
+        for id in [
+            "db-query",
+            "db-browse-where",
+            "db-browse-order",
+            "db-tree-filter",
+            "db-cell-detail",
+            "db-form-password",
+        ] {
+            assert!(
+                is_database_input_id(&iced_widget::core::widget::Id::new(id)),
+                "{id}"
+            );
+        }
+        assert!(!is_database_input_id(&iced_widget::core::widget::Id::new(
+            "db-unknown"
+        )));
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn run_query_stops_at_row_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+        let outcome = run_query(
+            DriverKind::Sqlite,
+            &url,
+            "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t WHERE n<1500) SELECT n FROM t",
+        )
+        .await
+        .unwrap();
+        let QueryOutcome::Rows(r) = outcome else {
+            panic!("expected rows")
+        };
+        assert_eq!((r.rows.len(), r.truncated), (1000, true));
+        assert_eq!(r.columns, ["n"]);
+    }
+
+    async fn rows_of(kind: DriverKind, url: &str, sql: &str) -> QueryResult {
+        match run_query(kind, url, sql).await {
+            Ok(QueryOutcome::Rows(r)) => r,
+            other => panic!("expected rows: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn values_that_cannot_be_read_are_not_passed_off_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+        let r = rows_of(
+            DriverKind::Sqlite,
+            &url,
+            "SELECT x'0001' AS b, '<2 bytes>' AS t",
+        )
+        .await;
+        assert!(matches!(r.rows[0][0], CellValue::Unreadable(_)), "{r:?}");
+        assert!(matches!(r.rows[0][1], CellValue::Text(_)));
+        assert!(has_unreadable(&r));
+    }
+
+    /// 需要真实服务:`DOZER_TEST_MYSQL_URL=mysql://… cargo test -p dozer-app -- --ignored real_mysql`。
+    #[tokio::test]
+    #[ignore = "needs a MySQL server"]
+    async fn real_mysql_common_column_types_are_readable() {
+        let url = std::env::var("DOZER_TEST_MYSQL_URL").unwrap();
+        for sql in [
+            "DROP TABLE IF EXISTS dozer_types",
+            "CREATE TABLE dozer_types (b BOOLEAN, t1 TINYINT UNSIGNED, t2 SMALLINT UNSIGNED, \
+             t3 MEDIUMINT UNSIGNED, t4 INT UNSIGNED, t5 BIGINT UNSIGNED, s1 TINYTEXT, \
+             s2 MEDIUMTEXT, s3 LONGTEXT, y YEAR, tm TIME, st SET('a','b'), bi BIT(8), \
+             bl LONGBLOB)",
+            "INSERT INTO dozer_types VALUES (1, 200, 60000, 16000000, 4000000000, \
+             18000000000000000000, 'a', 'b', 'c', 2026, '-25:00:01', 'a,b', b'101', x'0001')",
+        ] {
+            run_query(DriverKind::MySQL, &url, sql).await.unwrap();
+        }
+        let r = rows_of(DriverKind::MySQL, &url, "SELECT * FROM dozer_types").await;
+        let got: Vec<(&str, &CellValue)> = r
+            .columns
+            .iter()
+            .map(String::as_str)
+            .zip(&r.rows[0])
+            .collect();
+        let want = [
+            ("b", "1"),
+            ("t1", "200"),
+            ("t2", "60000"),
+            ("t3", "16000000"),
+            ("t4", "4000000000"),
+            ("t5", "18000000000000000000"),
+            ("s1", "a"),
+            ("s2", "b"),
+            ("s3", "c"),
+            ("y", "2026"),
+            ("tm", "-25:00:01"),
+            ("st", "a,b"),
+            ("bi", "5"),
+        ];
+        for ((name, cell), (want_name, value)) in got.iter().zip(want) {
+            assert_eq!(*name, want_name);
+            assert_eq!(**cell, CellValue::Text(value.into()), "{name}");
+        }
+        assert!(matches!(r.rows[0][13], CellValue::Unreadable(_)));
+    }
+
+    async fn first_rows_arrive_without_waiting_for_the_rest(
+        kind: DriverKind,
+        url: &str,
+        sql: &str,
+    ) {
+        let started = std::time::Instant::now();
+        let r = rows_of(kind, url, sql).await;
+        assert_eq!((r.rows.len(), r.truncated), (QUERY_ROW_LIMIT, true));
+        let took = started.elapsed();
+        assert!(took.as_secs() < 5, "took {took:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a PostgreSQL server"]
+    async fn real_postgres_truncated_results_do_not_wait_for_every_row() {
+        let url = std::env::var("DOZER_TEST_PG_URL").unwrap();
+        first_rows_arrive_without_waiting_for_the_rest(
+            DriverKind::Postgres,
+            &url,
+            "SELECT repeat('x', 1000) FROM generate_series(1, 5000000)",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a MySQL server"]
+    async fn real_mysql_truncated_results_do_not_wait_for_every_row() {
+        let url = std::env::var("DOZER_TEST_MYSQL_URL").unwrap();
+        first_rows_arrive_without_waiting_for_the_rest(
+            DriverKind::MySQL,
+            &url,
+            "SELECT repeat('x', 1000) FROM information_schema.columns a, \
+             information_schema.columns b LIMIT 5000000",
+        )
+        .await;
+    }
+
+    #[test]
+    fn quote_ident_escapes_embedded_quotes() {
+        assert_eq!(quote_ident(DriverKind::Postgres, "a\"b"), "\"a\"\"b\"");
+        assert_eq!(quote_ident(DriverKind::MySQL, "a`b"), "`a``b`");
+        assert_eq!(
+            quote_table(DriverKind::Postgres, Some("s\"x"), "t"),
+            "\"s\"\"x\".\"t\""
+        );
     }
 }

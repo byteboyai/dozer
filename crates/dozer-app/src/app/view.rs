@@ -844,6 +844,7 @@ pub(crate) fn panel_body<'a>(
             }
             let (list_portion, content_portion) = split_portions(app.dims.database_split);
             let list_pane = database::view(
+                app,
                 &ws.database,
                 Length::FillPortion(list_portion),
                 zone_pane_border(zone, lc),

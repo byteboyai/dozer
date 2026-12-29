@@ -2967,6 +2967,26 @@ impl Runner {
                     window.request_redraw();
                 }
             }
+            Message::Database(crate::extensions::database::Message::ExportResult(
+                tab_id,
+                format,
+            )) => {
+                if let Some((file, content)) = app.database_export_payload(tab_id, format)
+                    && let Some(path) = rfd::FileDialog::new().set_file_name(&file).save_file()
+                    && let Err(e) = std::fs::write(&path, content)
+                {
+                    app.update(Message::Database(
+                        crate::extensions::database::Message::ExportFailed(
+                            crate::extensions::database::keyed_args(
+                                "toast.export_failed",
+                                "Failed to save the export: {error}",
+                                &[("error", &e.to_string())],
+                            ),
+                        ),
+                    ));
+                }
+                window.request_redraw();
+            }
             Message::Files(crate::extensions::files::Message::CopyPath(path, kind)) => {
                 let root = app.active_project_path().unwrap_or_else(|| path.clone());
                 let s = crate::project::path_string(kind, &path, &root);
