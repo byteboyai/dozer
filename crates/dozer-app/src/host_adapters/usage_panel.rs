@@ -170,7 +170,8 @@ impl GitStatsProvider for DoGitStats {
         let Ok(repo) = bytegit::Repo::discover(project_path) else {
             return std::collections::BTreeMap::new();
         };
-        repo.commit_count_by_day().unwrap_or_default()
+        repo.commit_count_by_day_with(dozer_panel_usage::day_index_from_secs)
+            .unwrap_or_default()
     }
 
     /// 一次日桶遍历后求和;非 git/空仓库/后端错误仍按旧语义回落 0。
@@ -196,7 +197,9 @@ impl GitStatsProvider for DoGitStats {
                 by_day: cached.by_day,
             });
         }
-        let by_day = repo.commit_count_by_day().unwrap_or_default();
+        let by_day = repo
+            .commit_count_by_day_with(dozer_panel_usage::day_index_from_secs)
+            .unwrap_or_default();
         let total = by_day.values().sum();
         let stats = dozer_git_runtime::CommitStats {
             total,
@@ -267,6 +270,22 @@ mod tests {
             std::sync::Arc::ptr_eq(&a, &b),
             "Usage 激活必须共用一个 provider/cache"
         );
+    }
+
+    #[test]
+    fn do_git_stats_buckets_commits_by_the_local_day() {
+        // 本地第 20000 天的 00:30 与 23:30:非 UTC 时区下至少有一个跨了 UTC 日界。
+        let local = |hour: i64| {
+            let wall = 20_000 * 86_400 + hour * 3_600 + 1_800;
+            wall - (dozer_panel_host::local_time::to_local_secs(wall) - wall)
+        };
+        let t = TempRepo::new();
+        t.commit_file_at("a.txt", "1\n", "early", local(0));
+        t.commit_file_at("a.txt", "2\n", "late", local(23));
+        let expected = std::collections::BTreeMap::from([(20_000, 2)]);
+        let git = DoGitStats::new();
+        assert_eq!(git.commits_by_day(t.path()), expected);
+        assert_eq!(git.summary(t.path()).unwrap().by_day, expected);
     }
 
     #[test]

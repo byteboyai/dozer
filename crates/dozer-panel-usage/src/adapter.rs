@@ -32,7 +32,8 @@ pub struct GitSummary {
 pub trait GitStatsProvider: Send + Sync {
     /// 项目仓库 HEAD 可达的提交总数;非 git 仓库/任何错误记 0。
     fn commit_count(&self, project_path: &Path) -> u64;
-    /// HEAD 可达提交按 UTC 提交日的逐日计数;非 git 仓库/任何错误返回空。
+    /// HEAD 可达提交按提交时间逐日计数,日索引用
+    /// [`crate::day_index_from_secs`](本机时区,与会话分桶同口径);非 git 仓库/任何错误返回空。
     fn commits_by_day(&self, project_path: &Path) -> BTreeMap<i64, u64>;
 
     /// 一次拿到总数与日桶。默认实现调用两次旧方法(兼容第三方 provider);

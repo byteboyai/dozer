@@ -32,8 +32,8 @@ pub use aggregate::{
     ConversationUsage, DayAgentTotals, DaySeries, ProjectUsageTotals, agent_cache_token_share,
     agent_io_token_share, agent_metric_share, agent_session_share, agent_token_share,
     agent_turn_share, agents_present, aggregate, behavior_series, civil_from_days,
-    daily_totals_by_agent, filter_rows_by_agent, session_round_trend, today_day_index,
-    trend_series,
+    daily_totals_by_agent, day_index_from_ms, day_index_from_secs, filter_rows_by_agent,
+    session_round_trend, today_day_index, trend_series,
 };
 pub use protocol::{
     AgentMetrics, AgentShare, DailyUsageChart, DailyUsageDay, ProjectSummary, TokenTrendSection,

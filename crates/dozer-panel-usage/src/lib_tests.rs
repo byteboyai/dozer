@@ -94,6 +94,19 @@ fn meta_at(agent: AgentKind, ms: u64) -> ConversationMeta {
     }
 }
 
+/// 本机时区里第 `day` 天 `hour:30` 对应的 epoch 毫秒,让分桶断言与运行机器的时区无关。
+fn local_ms(day: i64, hour: i64) -> u64 {
+    let wall = day * 86_400 + hour * 3_600 + 1_800;
+    let offset = dozer_panel_host::local_time::to_local_secs(wall) - wall;
+    ((wall - offset) * 1_000) as u64
+}
+
+#[test]
+fn day_index_follows_the_local_calendar_day() {
+    assert_eq!(day_index_from_ms(local_ms(20_672, 0)), 20_672);
+    assert_eq!(day_index_from_ms(local_ms(20_672, 23)), 20_672);
+}
+
 fn usage_with_tokens(input: u64) -> ConversationUsage {
     ConversationUsage {
         tokens_in: input,
@@ -118,7 +131,7 @@ fn total_for(day: &DayAgentTotals, agent: AgentKind) -> u64 {
 
 #[test]
 fn daily_totals_by_agent_buckets_by_day_and_sums_per_agent() {
-    let day0_ms = 20_672u64 * 86_400_000;
+    let day0_ms = local_ms(20_672, 12);
     let rows = vec![
         (meta_at(AgentKind::Claude, day0_ms), usage_with_tokens(10)),
         (
@@ -193,7 +206,7 @@ fn daily_totals_by_agent_keeps_only_most_recent_7_days() {
     let rows: Vec<_> = (0..20)
         .map(|i| {
             (
-                meta_at(AgentKind::Claude, (20_668 + i) as u64 * 86_400_000),
+                meta_at(AgentKind::Claude, local_ms(20_668 + i, 12)),
                 usage_with_tokens(1),
             )
         })
@@ -359,14 +372,14 @@ fn behavior_series_counts_files_touched_and_git_commits_per_day() {
     let day = today - 2;
     let rows = vec![
         (
-            meta_at(AgentKind::Claude, day as u64 * 86_400_000),
+            meta_at(AgentKind::Claude, local_ms(day, 12)),
             ConversationUsage {
                 files_touched: ["a.rs", "b.rs"].iter().map(|s| s.to_string()).collect(),
                 ..Default::default()
             },
         ),
         (
-            meta_at(AgentKind::Claude, today as u64 * 86_400_000),
+            meta_at(AgentKind::Claude, local_ms(today, 12)),
             ConversationUsage {
                 files_touched: ["a.rs", "c.rs"].iter().map(|s| s.to_string()).collect(),
                 ..Default::default()
@@ -389,7 +402,7 @@ fn behavior_series_counts_files_touched_and_git_commits_per_day() {
 #[test]
 fn session_round_trend_zero_fills_full_window_only_target_agent() {
     let today = 20_672i64;
-    let ms = |day: i64| (day as u64) * 86_400_000;
+    let ms = |day: i64| local_ms(day, 12);
     let rows = vec![
         (
             meta_at(AgentKind::Claude, ms(today)),
@@ -428,7 +441,7 @@ fn session_round_trend_zero_fills_full_window_only_target_agent() {
 #[test]
 fn io_and_cache_trend_share_window_but_split_fields() {
     let today = 20_672i64;
-    let ms = |day: i64| (day as u64) * 86_400_000;
+    let ms = |day: i64| local_ms(day, 12);
     let rows = vec![(meta_at(AgentKind::Claude, ms(today)), sample_usage(&[]))];
     let io = io_trend(&rows, AgentKind::Claude, today);
     let cache = cache_trend(&rows, AgentKind::Claude, today);
@@ -441,7 +454,7 @@ fn io_and_cache_trend_share_window_but_split_fields() {
 #[test]
 fn window_axis_is_self_contained_when_recent_days_idle() {
     let today = 20_672i64;
-    let ms = |day: i64| (day as u64) * 86_400_000;
+    let ms = |day: i64| local_ms(day, 12);
     let rows = vec![(
         meta_at(AgentKind::Claude, ms(today - 14)),
         ConversationUsage {

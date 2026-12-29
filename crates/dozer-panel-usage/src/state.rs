@@ -27,8 +27,8 @@ pub struct WorkspaceState {
     /// 与 agent 筛选无关——它是项目级统计,不随 `agent_filter` 收缩;非
     /// git 仓库记 0。
     git_commits: u64,
-    /// HEAD 可达提交按 UTC 提交日的逐日计数,供"每日行为统计"折线图用。
-    /// 键是 `day_index_from_ms` 同口径的 UTC 日索引;窗口外/非 git 仓库为空。
+    /// HEAD 可达提交按本地提交日的逐日计数,供"每日行为统计"折线图用。
+    /// 键是 `day_index_from_ms` 同口径的本地日索引;窗口外/非 git 仓库为空。
     git_commits_by_day: BTreeMap<i64, u64>,
     /// 已发出的最新一次刷新的代数(每次 `begin_refresh` 加一)。`Loaded` 带着发起时的代数回来,
     /// 代数比这个小的就是被更新的刷新取代了的过期结果,`update` 直接丢弃——同一项目快速切入两次会
@@ -57,7 +57,7 @@ impl WorkspaceState {
         self.git_commits
     }
 
-    /// 每日 git 提交计数(UTC 日索引 → 次数),见 [`WorkspaceState::git_commits_by_day`]。
+    /// 每日 git 提交计数(本地日索引 → 次数),见 [`WorkspaceState::git_commits_by_day`]。
     pub fn git_commits_by_day(&self) -> &BTreeMap<i64, u64> {
         &self.git_commits_by_day
     }

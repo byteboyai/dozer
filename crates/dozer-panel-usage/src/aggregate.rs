@@ -70,16 +70,18 @@ pub fn aggregate(rows: &[ConversationUsage]) -> ProjectUsageTotals {
 /// 15→7,产品改回看近一周的紧凑窗口)。
 pub const DAILY_CHART_WINDOW_DAYS: usize = 7;
 
-/// epoch 毫秒 → 该毫秒所在的 UTC 日索引(自 1970-01-01 起的第几天)。用于
-/// 按天分桶;**不做本地时区换算**——纯 std 没有时区能力,引入 `chrono`/`time`
-/// 属于新增依赖(spec 明确不新增)，UTC 分桶对"看近 7 天趋势形状"这个用途
-/// 足够，不追求跟用户本地墙上时钟严格对齐。
-pub fn day_index_from_ms(ms: u64) -> i64 {
-    (ms / 86_400_000) as i64
+/// Unix 秒 → 它在**本机时区**里所在的日索引(自 1970-01-01 起的第几天)。会话与
+/// git 提交两路分桶都必须走这里,否则同一张图里两条序列会错开一天。
+pub fn day_index_from_secs(unix_secs: i64) -> i64 {
+    dozer_panel_host::local_time::to_local_secs(unix_secs).div_euclid(86_400)
 }
 
-/// 当前时刻对应的 UTC 日索引，供趋势图当时间轴的右端点（“最近 N 天”）。同上
-/// 不做时区换算，与 `day_index_from_ms`/`daily_totals_by_agent` 的分桶口径一致。
+/// epoch 毫秒版的 [`day_index_from_secs`]。
+pub fn day_index_from_ms(ms: u64) -> i64 {
+    day_index_from_secs((ms / 1_000) as i64)
+}
+
+/// 今天(本机时区)的日索引,供趋势图当时间轴的右端点(“最近 N 天”)。
 pub fn today_day_index() -> i64 {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -88,7 +90,7 @@ pub fn today_day_index() -> i64 {
     day_index_from_ms(ms)
 }
 
-/// UTC 日索引 → (year, month, day)。Howard Hinnant 的公开 civil_from_days
+/// 日索引 → (year, month, day)。Howard Hinnant 的公开 civil_from_days
 /// 算法(纯数学换算，不依赖任何日期库)。
 pub fn civil_from_days(z: i64) -> (i32, u32, u32) {
     let z = z + 719_468;
@@ -349,11 +351,11 @@ pub fn agent_cache_token_share(
 pub const BEHAVIOR_TREND_WINDOW: i64 = 7;
 
 /// 每天 `[触达文件数, Git提交数]` 两序列,连续 `BEHAVIOR_TREND_WINDOW` 天轴。
-/// 触达文件按会话的 `modified_ms` 落到 UTC 日、当天所有会话的 `files_touched`
+/// 触达文件按会话的 `modified_ms` 落到本地日、当天所有会话的 `files_touched`
 /// 并集去重计数——跟 `daily_totals_by_agent` 同一套"以会话修改日为其所属天"的
 /// 近似口径(会话跨天则整体算在最后修改那天);不追求把单个会话拆到多天。
 /// Git提交数直接吃 `git_commits_by_day`(刷新时在 `spawn_refresh` 里用 revwalk
-/// 按提交时间 UTC 日分桶算好的),窗口外的天一律 0。
+/// 按提交时间的本地日分桶算好的),窗口外的天一律 0。
 pub fn behavior_series(
     rows: &[(ConversationMeta, ConversationUsage)],
     git_commits_by_day: &BTreeMap<i64, u64>,
