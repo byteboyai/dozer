@@ -1362,6 +1362,33 @@ pub(crate) fn query_view<'a>(
         );
     }
 
+    let mut notes = Vec::new();
+    if let Some(elapsed) = q.elapsed {
+        notes.push(t_args(
+            "query.elapsed",
+            "{ms} ms",
+            locale,
+            &[("ms", &elapsed.as_millis().to_string())],
+        ));
+    }
+    if let Some(QueryOutcome::Rows(result)) = &q.result
+        && result.truncated
+    {
+        notes.push(t_args(
+            "query.truncated",
+            "Only the first {n} rows are shown",
+            locale,
+            &[("n", &result.rows.len().to_string())],
+        ));
+    }
+    if !notes.is_empty() {
+        col = col.push(
+            text(notes.join(" · "))
+                .size(byteui::theme::font::caption_sm())
+                .color(byteui::theme::color::current().dim),
+        );
+    }
+
     match &q.result {
         None => {}
         Some(QueryOutcome::Rows(result)) if result.rows.is_empty() => {
@@ -1692,6 +1719,9 @@ pub struct QueryState {
     pub running: bool,
     pub error: Option<dozer_model::LocalizedText>,
     pub result: Option<QueryOutcome>,
+    /// 这一轮开始的时刻与上一轮耗时。
+    pub started: Option<std::time::Instant>,
+    pub elapsed: Option<std::time::Duration>,
     pub(crate) run_seq: u64,
 }
 
@@ -1702,6 +1732,8 @@ impl Default for QueryState {
             running: false,
             error: None,
             result: None,
+            started: None,
+            elapsed: None,
             run_seq: 0,
         }
     }
@@ -1711,6 +1743,8 @@ impl QueryState {
     pub fn begin_run(&mut self) -> u64 {
         self.run_seq += 1;
         self.running = true;
+        self.started = Some(std::time::Instant::now());
+        self.elapsed = None;
         self.run_seq
     }
 
@@ -1734,7 +1768,12 @@ pub enum CellValue {
 pub struct QueryResult {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<CellValue>>,
+    /// 只取了前 [`QUERY_ROW_LIMIT`] 行。
+    pub truncated: bool,
 }
+
+/// 查询控制台一次最多取这么多行。
+pub(crate) const QUERY_ROW_LIMIT: usize = 1000;
 
 #[derive(Debug, Clone)]
 pub enum QueryOutcome {
@@ -1964,7 +2003,11 @@ where
         .map(|r| r.columns().iter().map(|c| c.name().to_string()).collect())
         .unwrap_or_default();
     let rows = rows.iter().map(&stringify).collect();
-    QueryResult { columns, rows }
+    QueryResult {
+        columns,
+        rows,
+        truncated: false,
+    }
 }
 
 /// Postgres 行转字符串。常见标量类型直接 match `TypeInfo::name()`;
@@ -2117,14 +2160,23 @@ pub(crate) fn stringify_sqlite_row(row: &sqlx::sqlite::SqliteRow) -> Vec<CellVal
     out
 }
 
+/// 按驱动给标识符加引号,内部的同种引号翻倍。
+pub(crate) fn quote_ident(kind: DriverKind, name: &str) -> String {
+    let quote = match kind {
+        DriverKind::Postgres => '"',
+        DriverKind::MySQL | DriverKind::Sqlite => '`',
+        DriverKind::MongoDB => unreachable!("quote_ident 不处理 MongoDB"),
+    };
+    let doubled = name.replace(quote, &format!("{quote}{quote}"));
+    format!("{quote}{doubled}{quote}")
+}
+
 pub(crate) fn quote_table(kind: DriverKind, schema: Option<&str>, table: &str) -> String {
-    match kind {
-        DriverKind::Postgres => match schema {
-            Some(s) => format!("\"{s}\".\"{table}\""),
-            None => format!("\"{table}\""),
-        },
-        DriverKind::MySQL | DriverKind::Sqlite => format!("`{table}`"),
-        DriverKind::MongoDB => unreachable!("quote_table 不处理 MongoDB"),
+    match schema {
+        Some(s) if kind == DriverKind::Postgres => {
+            format!("{}.{}", quote_ident(kind, s), quote_ident(kind, table))
+        }
+        _ => quote_ident(kind, table),
     }
 }
 
@@ -2303,6 +2355,7 @@ pub(crate) async fn browse_collection(
             .collect();
         Ok::<_, dozer_model::LocalizedText>(BrowsePage {
             result: QueryResult {
+                truncated: false,
                 columns: vec!["document".to_string()],
                 rows,
             },
@@ -2318,6 +2371,29 @@ pub(crate) async fn browse_collection(
 /// 任意 SQL 执行入口。语句分流见 `classify_statement`(设计文档"架构与
 /// 数据流 §6");超时比被动加载的 5 秒更宽(30秒)——用户主动点"执行"、
 /// 愿意等,且任意 SQL 可能是有意的慢查询。
+/// 流式取结果,读到上限的下一行就停:无论表多大,内存里最多这么多行。
+async fn capped<R: sqlx::Row>(
+    mut stream: impl futures::Stream<Item = Result<R, sqlx::Error>> + Unpin,
+    stringify: impl Fn(&R) -> Vec<CellValue>,
+) -> Result<QueryResult, dozer_model::LocalizedText>
+where
+    <R::Database as sqlx::Database>::Column: sqlx::Column,
+{
+    use futures::TryStreamExt;
+    let mut rows = Vec::new();
+    let mut truncated = false;
+    while let Some(row) = stream.try_next().await.map_err(db_error)? {
+        if rows.len() == QUERY_ROW_LIMIT {
+            truncated = true;
+            break;
+        }
+        rows.push(row);
+    }
+    let mut result = rows_to_result(&rows, stringify);
+    result.truncated = truncated;
+    Ok(result)
+}
+
 pub(crate) async fn run_query(
     kind: DriverKind,
     url: &str,
@@ -2328,18 +2404,15 @@ pub(crate) async fn run_query(
         let outcome = match classify_statement(sql) {
             StatementKind::Rows => {
                 let result = match &pool {
-                    NativePool::Pg(p) => rows_to_result(
-                        &sqlx::query(sql).fetch_all(p).await.map_err(db_error)?,
-                        stringify_pg_row,
-                    ),
-                    NativePool::MySql(p) => rows_to_result(
-                        &sqlx::query(sql).fetch_all(p).await.map_err(db_error)?,
-                        stringify_mysql_row,
-                    ),
-                    NativePool::Sqlite(p) => rows_to_result(
-                        &sqlx::query(sql).fetch_all(p).await.map_err(db_error)?,
-                        stringify_sqlite_row,
-                    ),
+                    NativePool::Pg(p) => {
+                        capped(sqlx::query(sql).fetch(p), stringify_pg_row).await?
+                    }
+                    NativePool::MySql(p) => {
+                        capped(sqlx::query(sql).fetch(p), stringify_mysql_row).await?
+                    }
+                    NativePool::Sqlite(p) => {
+                        capped(sqlx::query(sql).fetch(p), stringify_sqlite_row).await?
+                    }
                 };
                 QueryOutcome::Rows(result)
             }
@@ -2399,5 +2472,38 @@ mod input_id_tests {
         assert!(!is_database_input_id(&iced_widget::core::widget::Id::new(
             "db-unknown"
         )));
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn run_query_stops_at_row_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+        let outcome = run_query(
+            DriverKind::Sqlite,
+            &url,
+            "WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM t WHERE n<1500) SELECT n FROM t",
+        )
+        .await
+        .unwrap();
+        let QueryOutcome::Rows(r) = outcome else {
+            panic!("expected rows")
+        };
+        assert_eq!((r.rows.len(), r.truncated), (1000, true));
+        assert_eq!(r.columns, ["n"]);
+    }
+
+    #[test]
+    fn quote_ident_escapes_embedded_quotes() {
+        assert_eq!(quote_ident(DriverKind::Postgres, "a\"b"), "\"a\"\"b\"");
+        assert_eq!(quote_ident(DriverKind::MySQL, "a`b"), "`a``b`");
+        assert_eq!(
+            quote_table(DriverKind::Postgres, Some("s\"x"), "t"),
+            "\"s\"\"x\".\"t\""
+        );
     }
 }

@@ -45,6 +45,8 @@
   "list.expand": "Expand list",
   "panel.title": "Database",
   "query.affected": "{n} rows affected",
+  "query.elapsed": "{ms} ms",
+  "query.truncated": "Only the first {n} rows are shown",
   "query.no_rows": "Query returned no rows",
   "query.run": "Run",
   "query.running": "Running…",

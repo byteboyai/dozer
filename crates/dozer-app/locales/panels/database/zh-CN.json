@@ -45,6 +45,8 @@
   "list.expand": "展开列表",
   "panel.title": "数据库",
   "query.affected": "{n} 行受影响",
+  "query.elapsed": "{ms} ms",
+  "query.truncated": "仅显示前 {n} 行",
   "query.no_rows": "查询未返回任何行",
   "query.run": "执行",
   "query.running": "执行中…",

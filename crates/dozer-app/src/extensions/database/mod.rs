@@ -1390,6 +1390,7 @@ mod content_message_tests {
             &mut b,
             Ok(BrowsePage {
                 result: QueryResult {
+                    truncated: false,
                     columns: vec!["id".into()],
                     rows: vec![vec![CellValue::Text("1".into())]],
                 },
@@ -1425,6 +1426,7 @@ mod content_message_tests {
         // tab 打开后还没有任何 run:`loading=false`,seq 进来对不上 → 弃。
         let page = BrowsePage {
             result: QueryResult {
+                truncated: false,
                 columns: vec!["id".into()],
                 rows: vec![vec![CellValue::Text("1".into())]],
             },

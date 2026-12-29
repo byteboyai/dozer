@@ -699,6 +699,7 @@ pub(crate) fn apply_query_result(
     result: Result<QueryOutcome, dozer_model::LocalizedText>,
 ) {
     q.running = false;
+    q.elapsed = q.started.take().map(|at| at.elapsed());
     match result {
         Ok(outcome) => {
             q.error = None;
