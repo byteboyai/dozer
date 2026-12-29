@@ -1363,6 +1363,50 @@ pub(crate) fn browse_view<'a>(
     col.into()
 }
 
+/// SQL 编辑器:代码字体、关键字高亮,`⌘+Enter`(非 mac 为 `Ctrl`)执行。
+fn sql_editor<'a>(
+    tab_id: usize,
+    sql: &'a iced_widget::text_editor::Content,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    use iced_widget::text_editor::{self, Binding, KeyPress, Status};
+    iced_widget::text_editor(sql)
+        .placeholder("SELECT * FROM ...")
+        .id(new_tab_field_id("query", tab_id))
+        .font(crate::assets::fonts::code_font())
+        .size(byteui::theme::font::body())
+        .padding(8)
+        .height(Length::Fixed(200.0))
+        .on_action(move |action| Message::QueryTextAction(tab_id, action))
+        .key_binding(move |press: KeyPress| {
+            let enter = press.key
+                == iced_widget::core::keyboard::Key::Named(
+                    iced_widget::core::keyboard::key::Named::Enter,
+                );
+            if enter && press.modifiers.command() && matches!(press.status, Status::Focused { .. })
+            {
+                return Some(Binding::Custom(Message::QueryRun(tab_id)));
+            }
+            Binding::from_key_press(press)
+        })
+        .highlight_with::<SqlHighlighter>((), token_format)
+        .style(|_theme: &iced_widget::Theme, status: Status| {
+            let colors = byteui::theme::color::current();
+            let lit = matches!(status, Status::Hovered | Status::Focused { .. });
+            text_editor::Style {
+                background: colors.card.into(),
+                border: iced_widget::core::Border {
+                    color: if lit { colors.gold } else { colors.border },
+                    width: 1.0,
+                    radius: 6.0.into(),
+                },
+                placeholder: colors.dim,
+                value: colors.cream,
+                selection: byteui::theme::color::mix(colors.gold, colors.card, 0.6),
+            }
+        })
+        .into()
+}
+
 /// SQL 查询控制台 tab。`text_editor` 多行输入 + "执行"按钮 + 结果区;
 /// `QueryOutcome` 三态(行集 / 受影响行数 / DDL)分别渲染。
 pub(crate) fn query_view<'a>(
@@ -1371,12 +1415,12 @@ pub(crate) fn query_view<'a>(
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let toolbar = row![
-        button(text(if q.running {
-            t("query.running", "Running…", locale)
-        } else {
-            t("query.run", "Run", locale)
-        }))
-        .on_press_maybe((!q.running).then_some(Message::QueryRun(tab_id))),
+        dozer_ui::action_button::action_button(dozer_ui::action_button::ActionButton {
+            icon: include_bytes!("../icons/play.svg"),
+            label: t("query.run", "Run", locale),
+            busy: q.running,
+            on_press: Some(Message::QueryRun(tab_id)),
+        }),
         text(t("query.shortcut", "Cmd+Enter to run", locale))
             .size(byteui::theme::font::caption_sm())
             .color(byteui::theme::color::current().dim),
@@ -1385,14 +1429,7 @@ pub(crate) fn query_view<'a>(
     .align_y(iced_widget::core::Alignment::Center);
 
     let editor = wrap_form_input(
-        byteui::form::text_area::view(
-            &q.sql,
-            "SELECT * FROM ...",
-            Some(new_tab_field_id("query", tab_id)),
-            false,
-            Some(160.0),
-            move |action| Message::QueryTextAction(tab_id, action),
-        ),
+        sql_editor(tab_id, &q.sql),
         new_tab_field_id("query", tab_id),
         false,
     );

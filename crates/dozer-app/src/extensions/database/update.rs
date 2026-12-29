@@ -631,9 +631,12 @@ pub fn update(
             };
             let sql = match ws_state.content.content_mut(tab_id) {
                 Some(TabContent::Query(q)) => {
-                    let seq = q.begin_run();
-                    let text = q.sql.text();
-                    (seq, text)
+                    // 快捷键不经过按钮的禁用态,这里自己挡空语句和重复执行。
+                    let text = sql_to_run(&q.sql);
+                    if q.running || text.trim().is_empty() {
+                        return;
+                    }
+                    (q.begin_run(), text)
                 }
                 _ => return,
             };

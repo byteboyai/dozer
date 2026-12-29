@@ -8,6 +8,7 @@
 
 mod export;
 mod grid;
+mod highlight;
 mod load;
 mod state;
 mod update;
@@ -15,6 +16,7 @@ mod view;
 
 pub(crate) use export::*;
 pub(crate) use grid::*;
+pub(crate) use highlight::*;
 pub(crate) use load::*;
 pub(crate) use state::*;
 pub(crate) use update::*;
@@ -1327,6 +1329,19 @@ mod content_message_tests {
         assert_eq!(browse(&ws, tab_id).grid.detail.text().trim_end(), "hello");
         update_with(&mut ws, Message::CellDetailClose(tab_id));
         assert_eq!(browse(&ws, tab_id).grid.selected, None);
+    }
+
+    #[test]
+    fn an_empty_query_does_not_run() {
+        let mut ws = WorkspaceState::default();
+        ws.sources.push(sqlite_source("s1"));
+        update_with(&mut ws, Message::OpenQueryTab("s1".into()));
+        let tab_id = ws.content().tabs()[0].id;
+        update_with(&mut ws, Message::QueryRun(tab_id));
+        let Some(TabContent::Query(q)) = ws.content().content(tab_id) else {
+            panic!("应为 Query");
+        };
+        assert!(!q.running);
     }
 
     #[test]
