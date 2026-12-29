@@ -12,6 +12,7 @@ pub mod aider_launcher;
 pub mod cli;
 mod codebuddy;
 mod codex;
+mod confine_read;
 pub mod forward;
 mod goose;
 pub mod goose_install;

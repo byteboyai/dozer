@@ -78,6 +78,10 @@ fn dispatch() -> i32 {
             crate::aider_launcher::handle_stop();
             std::process::exit(0);
         }
+        Some("confine-read") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            std::process::exit(crate::confine_read::run(&args));
+        }
         Some(agent_arg) => {
             let agent = parse_agent(agent_arg);
             let event_arg = std::env::args().nth(2);
