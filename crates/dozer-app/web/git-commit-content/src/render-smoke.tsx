@@ -226,11 +226,11 @@ test('long lines wrap line text in scrollable inner spans with a per-file scroll
   }
 });
 
-test('file history view renders a single split diff with the shared diff styles', () => {
-  const html = render(
+const fileDiffPage = (mode: 'split' | 'inline') =>
+  render(
     <App
       payload={payload({
-        mode: 'split',
+        mode,
         view: {
           kind: 'file_diff',
           path: 'src/main.rs',
@@ -266,13 +266,22 @@ test('file history view renders a single split diff with the shared diff styles'
      
     />,
   );
+
+test('file history: side by side shows only the changed parts', () => {
+  const html = fileDiffPage('split');
   assert.match(html, /class="file-card file-diff-card"/);
   assert.match(html, /class="additions">\+1</);
   assert.match(html, /class="deletions">-1</);
   assert.match(html, /class="mode-toggle"/);
-  assert.match(html, /unchanged tail/);
   assert.match(html, /class="split-row"/);
   assert.match(html, /new\(\)/);
+  assert.doesNotMatch(html, /unchanged tail/);
+});
+
+test('file history: inline shows the whole file', () => {
+  const html = fileDiffPage('inline');
+  assert.match(html, /diff-line inline is-added/);
+  assert.match(html, /unchanged tail/);
 });
 
 test('empty/loading/error placeholder states', () => {
