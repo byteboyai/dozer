@@ -110,7 +110,10 @@ pub(crate) fn home_page<'a>(
     // 列、与三栏面板同行,左右图标栏作为本 row 的兄弟节点一起吃到 Fill 高度。
     // 「＋新增项目」按钮已移到"项目列表"面板的 panel footbar(见
     // `home_project_list_view`),这里只保留全局状态 footbar。
-    let footbar = row![crate::extensions::footbar::view(footbar_state).map(Message::Footbar),];
+    let footbar = row![
+        crate::extensions::footbar::view(footbar_state, app.notifications.unread_count())
+            .map(Message::Footbar),
+    ];
     let body = row![
         home_left_icon_rail(app),
         column![

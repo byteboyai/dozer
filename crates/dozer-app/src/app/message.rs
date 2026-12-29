@@ -365,6 +365,8 @@ pub enum Message {
     /// 路由比其它 extension 简单:不带 `project_id`,不需要
     /// `with_project`/`with_focused_project`,直接 `footbar::update`。
     Footbar(footbar::Message),
+    /// 底栏通知列表。
+    Notifications(crate::extensions::notifications::Message),
     /// 统一 Toast 的消息(全局,不 per-project),内核直接处理,见
     /// `extensions::toast`。extension 想弹 Toast 时构造这条消息发给内核。
     Toast(toast::Message),

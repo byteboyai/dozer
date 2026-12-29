@@ -46,6 +46,8 @@ pub struct Sample {
 #[derive(Debug, Clone)]
 pub enum Message {
     Sampled(Sample),
+    /// 点了消息图标。通知记录归 App,由 `App::update` 处理。
+    ToggleNotifications,
 }
 
 /// 处理消息——本模块不接触终端会话域、不写盘、不 `handle`/`emit`,
@@ -53,6 +55,7 @@ pub enum Message {
 pub fn update(state: &mut AppState, msg: Message) {
     match msg {
         Message::Sampled(s) => state.sample = s,
+        Message::ToggleNotifications => {}
     }
 }
 
@@ -61,7 +64,10 @@ pub fn update(state: &mut AppState, msg: Message) {
 /// `theme::region::status_bar()`,但字号用更小的 `caption_sm()`、高度用
 /// 独立的 `byteui::theme::geometry::footbar_height()`(比 in-pane status_bar 更矮更紧凑,
 /// 不与 `status_bar_height()` 共用,避免改 footbar 时连坐 in-pane status bar)。
-pub fn view(state: &AppState) -> Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> {
+pub fn view(
+    state: &AppState,
+    unread: usize,
+) -> Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let region = theme::region::status_bar();
     let s = &state.sample;
 
@@ -171,7 +177,7 @@ pub fn view(state: &AppState) -> Element<'_, Message, iced_widget::Theme, iced_r
     let app_version = text(format!("v{}", env!("CARGO_PKG_VERSION")))
         .size(byteui::theme::font::caption_sm())
         .color(byteui::theme::color::current().red);
-    let right = row![app_icon, app_name, app_version]
+    let right = row![app_icon, app_name, app_version, notification_button(unread)]
         .spacing(6)
         .align_y(Alignment::Center);
 
@@ -188,6 +194,45 @@ pub fn view(state: &AppState) -> Element<'_, Message, iced_widget::Theme, iced_r
             background: Some(theme::region::background().into()),
             ..container::Style::default()
         })
+        .into()
+}
+
+/// 版本号后的消息图标 + 未读数。用透明底 `button` 而不是 `icon_button_entry`:
+/// 后者的 dim→金配色在奶油色底栏上看不清。
+fn notification_button(
+    unread: usize,
+) -> Element<'static, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
+    let mut content = row![icons::view(
+        icons::IconKind::MessageSquare,
+        byteui::theme::icon_size::row(),
+        colors.bg,
+    )]
+    .spacing(2)
+    .align_y(Alignment::Center);
+    if let Some(n) = crate::extensions::notifications::badge_text(unread) {
+        let red = colors.red;
+        content = content.push(
+            container(
+                text(n)
+                    .size(byteui::theme::font::caption_sm())
+                    .color(colors.cream),
+            )
+            .padding([0, 4])
+            .style(move |_t: &iced_widget::Theme| container::Style {
+                background: Some(red.into()),
+                border: iced_widget::core::Border {
+                    radius: 7.0.into(),
+                    ..Default::default()
+                },
+                ..container::Style::default()
+            }),
+        );
+    }
+    iced_widget::button(content)
+        .padding(0)
+        .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style::default())
+        .on_press(Message::ToggleNotifications)
         .into()
 }
 

@@ -113,7 +113,10 @@ impl App {
                     ]
                     .height(Length::Fill),
                 )
-                .push(footbar::view(&self.footbar).map(Message::Footbar))
+                .push(
+                    footbar::view(&self.footbar, self.notifications.unread_count())
+                        .map(Message::Footbar)
+                )
                 .width(Length::Fill),
             rail::icon_rail(self, Side::Right),
         ];

@@ -544,6 +544,14 @@ impl App {
             Message::Files(msg) => self.update_files_ui(msg),
             Message::Project(msg) => self.update_project_ui(msg),
             Message::Ssh(msg) => self.update_ssh_ui(msg),
+            Message::Notifications(msg) => {
+                crate::extensions::notifications::update(&mut self.notifications, msg);
+            }
+            Message::Footbar(footbar::Message::ToggleNotifications) => {
+                self.update(Message::Notifications(
+                    crate::extensions::notifications::Message::Toggle,
+                ));
+            }
             Message::Footbar(msg) => {
                 // App 级 + 纯展示,不带 project_id,不需要
                 // `with_project`/`with_focused_project`,直接更新。
