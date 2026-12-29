@@ -966,7 +966,7 @@ mod tests {
         assert_eq!(p.category, CategoryKey::Overview);
         assert_eq!(
             p.scan.scanned_at.as_deref(),
-            Some("1970-01-01 00:00:00 UTC")
+            Some(view_model::format_ms(0).as_str())
         );
         match p.body {
             Body::Overview(o) => {

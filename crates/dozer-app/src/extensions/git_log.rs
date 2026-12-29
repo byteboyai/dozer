@@ -971,9 +971,11 @@ fn commit_list_view<'a>(
         let summary_line = text(row.summary.clone())
             .size(byteui::theme::font::body())
             .color(byteui::theme::color::current().cream);
-        let time_line = text(format_commit_time(row.time))
-            .size(byteui::theme::font::caption_sm())
-            .color(byteui::theme::color::current().dim);
+        let time_line = text(format_commit_time(
+            dozer_panel_host::local_time::to_local_secs(row.time),
+        ))
+        .size(byteui::theme::font::caption_sm())
+        .color(byteui::theme::color::current().dim);
         let branch_color = if row.refs.is_empty() {
             byteui::theme::color::current().dim
         } else {
@@ -1455,8 +1457,8 @@ fn branch_picker_view<'a>(
 
 /// commit 时间戳格式化,`YYYY-MM-DD HH:MM:SS`。不引入 `chrono`——用标准库
 /// 手工做民用历换算(Howard Hinnant 的 `civil_from_days`,与 `todo.rs` 里
-/// 那份同源)。展示的是 UTC(不依赖本地时区,也不引入时区库——commit 列表
-/// 的时间戳是纯展示态,UTC 足够)。
+/// 那份同源)。这里只做换算,展示前由调用方用 `local_time::to_local_secs`
+/// 平移到本机时区。
 fn format_commit_time(unix_secs: i64) -> String {
     let secs = unix_secs.max(0) as u64;
     let days = (secs / 86_400) as i64;

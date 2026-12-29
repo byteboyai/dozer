@@ -2595,6 +2595,7 @@ dependencies = [
  "bytehost-desktop",
  "dozer-model",
  "dozer-services",
+ "libc",
  "tokio",
 ]
 

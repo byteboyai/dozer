@@ -18,4 +18,5 @@ bytehost-core.workspace = true
 bytehost-desktop = { workspace = true, optional = true }
 dozer-model = { path = "../dozer-model" }
 dozer-services = { path = "../dozer-services" }
+libc.workspace = true
 tokio.workspace = true

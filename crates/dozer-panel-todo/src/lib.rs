@@ -160,16 +160,24 @@ mod tests {
         assert_eq!((y, m, d), (2026, 12, 21));
     }
 
+    fn local_day(ms: u64) -> (i64, u32, u32) {
+        let secs = dozer_panel_host::local_time::to_local_secs((ms / 1000) as i64);
+        civil_from_days(secs.div_euclid(86_400))
+    }
+
     #[test]
     fn format_date_from_ms_includes_the_year() {
-        assert_eq!(format_todo_date(0), "1970-01-01");
-        assert_eq!(format_todo_date(1_766_275_200_000), "2025-12-21");
+        // 按本机时区换算,期望值由时区偏移算出。
+        let ms = 1_766_318_400_000;
+        let (y, m, d) = local_day(ms);
+        assert_eq!(format_todo_date(ms), format!("{y:04}-{m:02}-{d:02}"));
     }
 
     #[test]
     fn format_month_day_from_ms() {
-        // 1970-01-01 的毫秒。
-        assert_eq!(format_todo_month_day(0), "01-01");
+        let ms = 1_766_318_400_000;
+        let (_, m, d) = local_day(ms);
+        assert_eq!(format_todo_month_day(ms), format!("{m:02}-{d:02}"));
     }
 
     #[test]

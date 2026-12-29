@@ -380,9 +380,15 @@ pub(super) fn change_label(c: FindingChange) -> &'static str {
     }
 }
 
-/// 同 `git_log.rs::format_commit_time`:展示 UTC,不引入时区库。
+/// 毫秒时间戳 → 本机时区的 `YYYY-MM-DD HH:MM:SS`。
 pub(super) fn format_ms(ms: u64) -> String {
-    let secs = (ms / 1000) as i64;
+    format_civil_secs(dozer_panel_host::local_time::to_local_secs(
+        (ms / 1000) as i64,
+    ))
+}
+
+fn format_civil_secs(secs: i64) -> String {
+    let secs = secs.max(0);
     let days = secs / 86_400;
     let secs_of_day = secs % 86_400;
     let (h, m, s) = (
@@ -391,7 +397,7 @@ pub(super) fn format_ms(ms: u64) -> String {
         secs_of_day % 60,
     );
     let (y, mo, d) = civil_from_days(days);
-    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02}")
 }
 
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
@@ -574,8 +580,8 @@ mod tests {
 
     #[test]
     fn format_ms_matches_expected_layout() {
-        assert_eq!(format_ms(1_789_891_086_991), "2026-09-20 07:58:06 UTC");
-        assert_eq!(format_ms(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(format_civil_secs(1_789_891_086), "2026-09-20 07:58:06");
+        assert_eq!(format_civil_secs(0), "1970-01-01 00:00:00");
     }
 
     #[test]

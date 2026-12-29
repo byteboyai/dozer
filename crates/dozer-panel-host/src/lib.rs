@@ -5,6 +5,7 @@
 //! 重新导出;依赖 `App` 的 `PanelHost` 视图契约 trait 仍留在 Dozer。
 
 mod drag;
+pub mod local_time;
 mod notice;
 #[cfg(feature = "surface")]
 mod single_slot_surface;

@@ -54,6 +54,8 @@ pub struct Working {
     pub state: TreeState,
     /// 合并冲突中:不给丢弃(那等于替用户决定冲突怎么解)。
     pub conflicted: bool,
+    /// 工作区文件最后改动时间(Unix 秒);文件已删除或读不到时为 `None`。
+    pub modified: Option<i64>,
 }
 
 /// 列表里能选中的一项。
@@ -570,7 +572,12 @@ fn working_state(
         .get(&root.join(&in_repo))
         .copied()
         .map_or(TreeState::Modified, TreeState::from);
+    let modified = std::fs::symlink_metadata(root.join(&in_repo))
+        .and_then(|m| m.modified())
+        .ok()
+        .map(unix_secs);
     Ok(Some(Working {
+        modified,
         state,
         base,
         conflicted: entry.state.conflicted,
@@ -855,8 +862,8 @@ fn commit_list_view<'a>(
     // 间距 8、内边距 10、button_card 三态;首行图标 + 作者(缺省回退短号)、
     // 摘要、时间三行左缘对齐。
     let mut col = column![].spacing(8);
-    if working.is_some() {
-        let label = row![
+    if let Some(working) = working {
+        let name_line = row![
             icons::view(
                 icons::IconKind::FileText,
                 byteui::theme::icon_size::row(),
@@ -872,6 +879,14 @@ fn commit_list_view<'a>(
         ]
         .spacing(8)
         .align_y(iced_widget::core::Alignment::Center);
+        let mut label = column![name_line].spacing(4);
+        if let Some(modified) = working.modified {
+            label = label.push(
+                text(format_local_time(modified))
+                    .size(byteui::theme::font::caption_sm())
+                    .color(byteui::theme::color::current().dim),
+            );
+        }
         col = col.push(
             button(label)
                 .padding(10)
@@ -905,7 +920,7 @@ fn commit_list_view<'a>(
         let summary_line = text(entry.summary.clone())
             .size(byteui::theme::font::body())
             .color(byteui::theme::color::current().cream);
-        let time_line = text(format_commit_time(entry.time))
+        let time_line = text(format_local_time(entry.time))
             .size(byteui::theme::font::caption_sm())
             .color(byteui::theme::color::current().dim);
         let label = column![line1, summary_line, time_line].spacing(4);
@@ -1146,6 +1161,11 @@ pub(crate) fn agent_reference_text(path: &str, commit: Option<&str>, locale: &st
             &[("path", path)],
         ),
     }
+}
+
+/// 按本机时区显示一个 Unix 秒时间戳。
+fn format_local_time(unix_secs: i64) -> String {
+    format_commit_time(dozer_panel_host::local_time::to_local_secs(unix_secs))
 }
 
 /// commit 时间戳格式化,`YYYY-MM-DD HH:MM:SS`,UTC。跟
@@ -1730,6 +1750,7 @@ mod tests {
             base: Some(fake_oid(1)),
             state: TreeState::Modified,
             conflicted: false,
+            modified: None,
         });
         let mut state = Some(State::new(target()));
         let snapshot = loaded_state(working).unwrap().snapshot.unwrap();
@@ -1756,6 +1777,7 @@ mod tests {
             base: Some(fake_oid(1)),
             state: TreeState::Modified,
             conflicted: false,
+            modified: None,
         };
         let mut state = loaded_state(Some(clean_index));
         send(&mut state, Message::DiscardConfirm);

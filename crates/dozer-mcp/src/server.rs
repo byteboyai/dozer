@@ -180,19 +180,6 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146097 + doe - 719468
 }
 
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719468;
-    let era = if z >= 0 { z } else { z - 146096 } / 146097;
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m as u32, d as u32)
-}
-
 fn days_in_month(y: i64, m: u32) -> u32 {
     let (ny, nm) = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
     (days_from_civil(ny, nm, 1) - days_from_civil(y, m, 1)) as u32
@@ -215,12 +202,8 @@ fn parse_plan_date_parts(s: &str) -> Option<(i64, u32, u32)> {
     Some((y, m, d))
 }
 
-fn current_year_utc() -> i64 {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    civil_from_days((secs / 86_400) as i64).0
+fn current_year_local() -> i64 {
+    i64::from(dozer_panel_todo::today_ymd().0)
 }
 
 /// 接受完整 `YYYY-MM-DD` 或 `MM-DD`(后者指今年),规范化为存储格式。
@@ -237,7 +220,7 @@ fn normalize_plan_date_filter(raw: &str) -> Option<String> {
     }
     let m: u32 = mm.parse().ok()?;
     let d: u32 = dd.parse().ok()?;
-    let y = current_year_utc();
+    let y = current_year_local();
     if !(1..=12).contains(&m) || d == 0 || d > days_in_month(y, m) {
         return None;
     }
@@ -3726,7 +3709,7 @@ mod tests {
             ..ListTodosParams::default()
         };
         assert_eq!(ids(&by_day, &todos).0, [3]);
-        let current_year = current_year_utc();
+        let current_year = current_year_local();
         todos[2].plan_date = Some(format!("{current_year:04}-12-23"));
         let by_month_day = ListTodosParams {
             plan_date: Some("12-23".into()),

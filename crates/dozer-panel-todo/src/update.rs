@@ -7,23 +7,19 @@ use std::sync::Arc;
 
 use super::*;
 
-/// 本地时区无关的"今天" (年, 月, 日),用 `SystemTime::now()` 的 UTC 秒数
-/// 经 `civil_from_days` 换算。只用于日历默认停在当前月,时区偏差一天内无感。
+/// 本机时区的"今天" (年, 月, 日)。
 pub fn today_ymd() -> (i32, u32, u32) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let days = (secs / 86400) as i64;
-    let (y, m, d) = civil_from_days(days);
+    let (y, m, d) = local_date(secs);
     (y as i32, m, d)
 }
 
 /// 完成时间(毫秒) → "MM-DD"(SUCCESS 徽章用,只取月日)。
 pub fn format_todo_month_day(ms: u64) -> String {
-    let secs = ms / 1000;
-    let days = (secs / 86400) as i64;
-    let (_y, m, d) = civil_from_days(days);
+    let (_y, m, d) = local_date(ms / 1000);
     format!("{m:02}-{d:02}")
 }
 
@@ -50,37 +46,25 @@ pub fn days_in_month(y: i32, m: u32) -> u32 {
 
 /// 毫秒时间戳 → "YYYY-MM-DD"(详情弹窗的创建日期)。
 pub fn format_todo_date(ms: u64) -> String {
-    let days = (ms / 1000 / 86400) as i64;
-    let (y, m, d) = civil_from_days(days);
+    let (y, m, d) = local_date(ms / 1000);
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+/// Unix 秒 → 本机时区的 (年, 月, 日)。
+fn local_date(secs: u64) -> (i64, u32, u32) {
+    let local = dozer_panel_host::local_time::to_local_secs(secs as i64);
+    civil_from_days(local.div_euclid(86400))
+}
+
 /// 毫秒时间戳 → 本地时区的 "YYYY-MM-DD HH:MM"(详情弹窗的创建时间)。
-/// 取不到本地时区时按 UTC。
 pub fn format_todo_datetime(ms: u64) -> String {
-    let t = (ms / 1000) as libc::time_t;
-    // SAFETY: `localtime_r` 只写入我们传入的、已零初始化的 `tm`,线程安全。
-    let tm = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&t, &mut tm).is_null() {
-            let secs = ms / 1000;
-            let (y, m, d) = civil_from_days((secs / 86400) as i64);
-            let rem = secs % 86400;
-            return format!(
-                "{y:04}-{m:02}-{d:02} {:02}:{:02}",
-                rem / 3600,
-                rem % 3600 / 60
-            );
-        }
-        tm
-    };
+    let local = dozer_panel_host::local_time::to_local_secs((ms / 1000) as i64);
+    let (y, m, d) = civil_from_days(local.div_euclid(86400));
+    let rem = local.rem_euclid(86400);
     format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+        rem / 3600,
+        rem % 3600 / 60
     )
 }
 

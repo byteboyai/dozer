@@ -69,7 +69,12 @@ pub fn format_human_size(bytes: u64) -> String {
 /// 1970 之前)时回退 `"未知"` / `"Unknown"`。
 pub fn format_time(t: std::time::SystemTime, locale: &str) -> String {
     let dur = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-    let total_secs = dur.as_secs();
+    let local = dozer_panel_host::local_time::to_local_secs(dur.as_secs() as i64);
+    format_civil_time(local.max(0) as u64, locale)
+}
+
+/// 已经平移到目标时区的秒数 → 本地化日期串。
+fn format_civil_time(total_secs: u64, locale: &str) -> String {
     let days = (total_secs / 86_400) as i64;
     let secs_of_day = total_secs % 86_400;
     let (h, m, _) = (
@@ -515,8 +520,8 @@ mod tests {
     #[test]
     fn format_time_is_localized_for_zh_and_en_and_survives_epoch_and_future() {
         // 2024-01-01 00:00:00 UTC 是星期一。
-        let en = format_time(at(1_704_067_200), "en");
-        let zh = format_time(at(1_704_067_200), "zh-CN");
+        let en = format_civil_time(1_704_067_200, "en");
+        let zh = format_civil_time(1_704_067_200, "zh-CN");
         assert!(en.contains("Mon") || en.contains("Monday"), "{en}");
         assert!(
             en.contains("Jan") && en.contains("2024") && en.contains("00:00"),
@@ -525,11 +530,11 @@ mod tests {
         assert!(zh.contains("2024") && zh.contains("00:00"), "{zh}");
         assert_ne!(en, zh);
         // 纪元时间(1970-01-01 是星期四)。
-        let epoch = format_time(at(0), "en");
+        let epoch = format_civil_time(0, "en");
         assert!(epoch.contains("1970") && epoch.contains("00:00"), "{epoch}");
         // 1970 之前(`duration_since` 失败)按纪元处理,不 panic。
         let before = format_time(UNIX_EPOCH - Duration::from_secs(10), "en");
-        assert_eq!(before, epoch);
+        assert_eq!(before, format_time(at(0), "en"));
         // 很远的未来不 panic。
         let _ = format_time(at(u64::MAX / 4), "en");
     }
@@ -608,7 +613,8 @@ mod tests {
             path: PathBuf::from("/Users/a/dozer"),
             size_bytes: 12_582_912,
             file_count: 23_456,
-            created: Some(at(1_704_067_200)),
+            // 正午,任何时区换算后都还在 2024 年。
+            created: Some(at(1_704_110_400)),
             modified: None,
         };
         let en = blank_info_model(Some(&p), Some(&info), "en").stats.unwrap();
