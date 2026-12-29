@@ -70,6 +70,8 @@ pub enum Message {
     },
 }
 
+/// 只供单测驱动 `ToastCenter`;生产路径一律经 `App::emit_toast`(同时记入通知列表)。
+#[cfg(test)]
 pub fn update(state: &mut ToastCenter, msg: Message, now: Instant) {
     match msg {
         Message::Push {
@@ -243,7 +245,7 @@ pub(crate) fn normalize(text: &str) -> String {
 /// Toast 的空判定/去重用的稳定值:无 key 的裸字符串(literal)若 fallback
 /// 为空白,视为"没有内容"返回空——避免经 `host_render_stable` 被安全兜底文案
 /// (`Something went wrong`)顶替成一条有内容的提示。有 key 的文案仍走完整解析。
-fn stable_value(text: &LocalizedText) -> String {
+pub(crate) fn stable_value(text: &LocalizedText) -> String {
     if text.key.is_none() && text.fallback.trim().is_empty() {
         return String::new();
     }

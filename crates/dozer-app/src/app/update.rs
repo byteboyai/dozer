@@ -322,18 +322,12 @@ impl App {
             }
             Message::SshTypeConfirmed(pending) => self.ssh_type_confirmed(*pending),
             Message::UnsavedExit(choice) => self.unsaved_choice(choice),
-            Message::Toast(msg) => {
-                // 单变体枚举,模式不可反驳;先写日志再入队(与 `emit_toast` 同一个
-                // `log_toast`)。
-                let toast::Message::Push {
-                    scope,
-                    level,
-                    ref text,
-                    ..
-                } = msg;
-                toast::log_toast(scope, level, text.clone());
-                toast::update(&mut self.toast, msg, std::time::Instant::now());
-            }
+            Message::Toast(toast::Message::Push {
+                scope,
+                level,
+                text,
+                key,
+            }) => self.emit_toast(scope, level, &text, key),
             Message::CodeHealth(msg) => self.update_codehealth_ui(msg),
             m @ (Message::TermTabCloseConfirm
             | Message::TermTabCloseCancel

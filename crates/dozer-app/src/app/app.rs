@@ -542,6 +542,8 @@ pub struct App {
     /// 统一 Toast 状态——App 级,跨所有项目页签共享(见 `extensions::toast`)。
     /// 渲染由 `platform::toast_overlay` 的独立原生窗口承担。
     pub(crate) toast: toast::ToastCenter,
+    /// 本次运行期间的通知记录(底栏消息图标)。
+    pub(crate) notifications: crate::extensions::notifications::History,
     /// 等待用户批准的 agent 操作队列(App 级;确认框只显示队首)。
     pub(crate) approvals: crate::approval::ApprovalQueue,
     /// "扩展名 -> 外部 App"配置表(预览窗口工具栏"外部打开"按钮用),启动时
@@ -1068,6 +1070,7 @@ impl App {
             database: database::AppState::load(),
             footbar: footbar::AppState::default(),
             toast: toast::ToastCenter::default(),
+            notifications: Default::default(),
             approvals: Default::default(),
             external_apps: external_apps::load(),
         };
@@ -3053,7 +3056,7 @@ impl App {
 
     /// 直接推一条 Toast 并写日志(`toast::log_toast` 是唯一写 Toast 日志的函数;
     /// `Message::Toast` 分支走同一个函数)。`scope` 是调用方的日志来源。
-    fn emit_toast(
+    pub(crate) fn emit_toast(
         &mut self,
         scope: dozer_core::log::Scope,
         level: toast::Level,
@@ -3061,6 +3064,12 @@ impl App {
         key: Option<String>,
     ) {
         toast::log_toast(scope, level, text.clone());
+        let now_secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        self.notifications
+            .record(scope, level, text, key.as_deref(), now_secs);
         self.toast
             .push(level, text.clone(), key, std::time::Instant::now());
     }

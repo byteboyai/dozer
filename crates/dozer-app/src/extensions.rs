@@ -17,6 +17,7 @@ pub mod files;
 pub mod footbar;
 pub mod git_log;
 pub mod group_chat;
+pub mod notifications;
 pub mod project;
 pub mod project_create;
 pub mod search;
