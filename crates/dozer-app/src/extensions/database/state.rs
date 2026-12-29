@@ -613,6 +613,10 @@ pub enum Message {
     BrowseWhereChanged(usize, String),
     BrowseOrderByChanged(usize, String),
     BrowseSort(usize, String),
+    /// 网格滚动:页签、纵向偏移、视口高度。
+    GridScrolled(usize, f32, f32),
+    /// 选中单元格:页签、行、列。
+    CellSelected(usize, usize, usize),
     BrowsePageSizeChanged(usize, u32),
     BrowsePrev(usize),
     BrowseNext(usize),

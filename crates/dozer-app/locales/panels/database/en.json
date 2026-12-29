@@ -3,6 +3,7 @@
   "browse.next": "Next",
   "browse.no_data": "No data",
   "browse.order_by": "ORDER BY (raw SQL fragment, e.g. title DESC)",
+  "browse.page": "Page {n}",
   "browse.prev": "Previous",
   "browse.querying": "Querying…",
   "browse.where": "WHERE (raw SQL fragment, e.g. id > 100)",

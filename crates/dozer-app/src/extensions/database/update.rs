@@ -501,6 +501,17 @@ pub fn update(
                 ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
             );
         }
+        Message::GridScrolled(tab_id, offset_y, viewport_h) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.offset_y = offset_y;
+                grid.viewport_h = viewport_h;
+            }
+        }
+        Message::CellSelected(tab_id, row, column) => {
+            if let Some(grid) = grid_mut(ws_state, tab_id) {
+                grid.selected = Some((row, column));
+            }
+        }
         Message::BrowseSort(tab_id, column) => {
             let Some(kind) = ws_state
                 .content
@@ -624,6 +635,13 @@ pub fn update(
     }
 }
 
+fn grid_mut(ws_state: &mut WorkspaceState, tab_id: usize) -> Option<&mut GridState> {
+    match ws_state.content.content_mut(tab_id)? {
+        TabContent::Browse(b) => Some(&mut b.grid),
+        TabContent::Query(q) => Some(&mut q.grid),
+    }
+}
+
 pub(crate) fn dispatch_browse_run(
     ws_state: &mut WorkspaceState,
     _app_state: &AppState,
@@ -707,6 +725,7 @@ pub(crate) fn apply_browse_result(
     match result {
         Ok(page) => {
             b.error = None;
+            b.grid.reset(Some(&page.result));
             b.result = Some(page.result);
             b.has_more = page.has_more;
         }
@@ -724,6 +743,10 @@ pub(crate) fn apply_query_result(
     match result {
         Ok(outcome) => {
             q.error = None;
+            q.grid.reset(match &outcome {
+                QueryOutcome::Rows(result) => Some(result),
+                _ => None,
+            });
             q.result = Some(outcome);
         }
         Err(e) => q.error = Some(e),

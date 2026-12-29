@@ -3,6 +3,7 @@
   "browse.next": "下一页",
   "browse.no_data": "暂无数据",
   "browse.order_by": "ORDER BY(原始 SQL 片段,例如 title DESC)",
+  "browse.page": "第 {n} 页",
   "browse.prev": "上一页",
   "browse.querying": "查询中…",
   "browse.where": "WHERE(原始 SQL 片段,例如 id > 100)",

@@ -1145,6 +1145,34 @@ where
     )
 }
 
+/// 带描边的小按钮;`message` 为 `None` 时置灰不可点。
+fn pager_button<'a>(
+    label: String,
+    message: Option<Message>,
+) -> iced_widget::Button<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let colors = byteui::theme::color::current();
+    let color = if message.is_some() {
+        colors.cream
+    } else {
+        colors.dim
+    };
+    button(text(label).size(byteui::theme::font::caption_sm()))
+        .padding([3.0, 10.0])
+        .on_press_maybe(message)
+        .style(
+            move |_t: &iced_widget::Theme, _s| iced_widget::button::Style {
+                background: None,
+                text_color: color,
+                border: iced_widget::core::Border {
+                    color: iced_widget::core::Color { a: 0.4, ..color },
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..iced_widget::button::Style::default()
+            },
+        )
+}
+
 pub(crate) fn browse_view<'a>(
     tab_id: usize,
     b: &'a BrowseState,
@@ -1191,10 +1219,22 @@ pub(crate) fn browse_view<'a>(
         byteui::form::select::view(&PAGE_SIZES[..], Some(&b.page_size), move |v| {
             Message::BrowsePageSizeChanged(tab_id, v)
         }),
-        button(text(t("browse.prev", "Previous", locale)))
-            .on_press_maybe((b.page > 0).then_some(Message::BrowsePrev(tab_id))),
-        button(text(t("browse.next", "Next", locale)))
-            .on_press_maybe(b.has_more.then_some(Message::BrowseNext(tab_id))),
+        pager_button(
+            t("browse.prev", "Previous", locale),
+            (b.page > 0).then_some(Message::BrowsePrev(tab_id)),
+        ),
+        text(t_args(
+            "browse.page",
+            "Page {n}",
+            locale,
+            &[("n", &(b.page + 1).to_string())],
+        ))
+        .size(byteui::theme::font::caption_sm())
+        .color(byteui::theme::color::current().dim),
+        pager_button(
+            t("browse.next", "Next", locale),
+            b.has_more.then_some(Message::BrowseNext(tab_id)),
+        ),
     ]
     .spacing(8)
     .align_y(iced_widget::core::Alignment::Center);
@@ -1246,83 +1286,17 @@ pub(crate) fn browse_view<'a>(
             );
         }
         Some(result) => {
-            col = col.push(result_table(
+            col = col.push(view_grid(
                 tab_id,
+                b.run_seq,
                 result,
+                &b.grid,
                 sort_kind.map(|k| (k, b.order_by.as_str())),
             ));
         }
     }
 
     col.into()
-}
-
-/// 结果网格。`sort` 为 `Some((驱动, 当前 ORDER BY))` 时列头可点排序;
-/// 查询结果与 Mongo 传 `None`。
-pub(crate) fn result_table<'a>(
-    tab_id: usize,
-    result: &'a QueryResult,
-    sort: Option<(DriverKind, &'a str)>,
-) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let header = row(result
-        .columns
-        .iter()
-        .map(|c| {
-            let arrow = match sort.and_then(|(kind, order_by)| sort_of(kind, order_by, c)) {
-                Some(SortDir::Asc) => " ↑",
-                Some(SortDir::Desc) => " ↓",
-                None => "",
-            };
-            let label = text(format!("{c}{arrow}"))
-                .size(byteui::theme::font::caption_sm())
-                .color(byteui::theme::color::current().cream);
-            if sort.is_some() {
-                button(label)
-                    .on_press(Message::BrowseSort(tab_id, c.clone()))
-                    .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                        background: None,
-                        ..iced_widget::button::Style::default()
-                    })
-                    .into()
-            } else {
-                container(label).into()
-            }
-        })
-        .collect::<Vec<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>>>())
-    .spacing(12);
-
-    let rows_col = column(
-        result
-            .rows
-            .iter()
-            .map(|r| {
-                row(r
-                    .iter()
-                    .map(|cell| match cell {
-                        CellValue::Text(s) => text(s.clone())
-                            .size(byteui::theme::font::caption_sm())
-                            .color(byteui::theme::color::current().body)
-                            .into(),
-                        CellValue::Null => text("NULL")
-                            .size(byteui::theme::font::caption_sm())
-                            .color(byteui::theme::color::current().dim)
-                            .into(),
-                    })
-                    .collect::<Vec<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>>>())
-                .spacing(12)
-                .into()
-            })
-            .collect::<Vec<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>>>(),
-    )
-    .spacing(4);
-
-    scrollable(column![header, rows_col].spacing(6))
-        .direction(scrollable::Direction::Both {
-            vertical: byteui::interaction::scrollbar::scrollbar(),
-            horizontal: byteui::interaction::scrollbar::scrollbar(),
-        })
-        .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style())
-        .into()
 }
 
 /// SQL 查询控制台 tab。`text_editor` 多行输入 + "执行"按钮 + 结果区;
@@ -1411,7 +1385,7 @@ pub(crate) fn query_view<'a>(
             );
         }
         Some(QueryOutcome::Rows(result)) => {
-            col = col.push(result_table(tab_id, result, None));
+            col = col.push(view_grid(tab_id, q.run_seq, result, &q.grid, None));
         }
         Some(QueryOutcome::Affected(n)) => {
             col = col.push(
@@ -1689,6 +1663,7 @@ pub struct BrowseState {
     pub loading: bool,
     pub error: Option<dozer_model::LocalizedText>,
     pub result: Option<QueryResult>,
+    pub(crate) grid: GridState,
     pub(crate) run_seq: u64,
 }
 
@@ -1703,6 +1678,7 @@ impl Default for BrowseState {
             loading: false,
             error: None,
             result: None,
+            grid: GridState::default(),
             run_seq: 0,
         }
     }
@@ -1734,6 +1710,7 @@ pub struct QueryState {
     /// 这一轮开始的时刻与上一轮耗时。
     pub started: Option<std::time::Instant>,
     pub elapsed: Option<std::time::Duration>,
+    pub(crate) grid: GridState,
     pub(crate) run_seq: u64,
 }
 
@@ -1746,6 +1723,7 @@ impl Default for QueryState {
             result: None,
             started: None,
             elapsed: None,
+            grid: GridState::default(),
             run_seq: 0,
         }
     }
@@ -1912,7 +1890,18 @@ impl DatabaseContentState {
         )
     }
 
+    /// 切换页签后滚动控件从顶部重建,记着的滚动量要一起清掉。
+    fn rewind_scroll(&mut self) {
+        for content in self.contents.values_mut() {
+            match content {
+                TabContent::Browse(b) => b.grid.offset_y = 0.0,
+                TabContent::Query(q) => q.grid.offset_y = 0.0,
+            }
+        }
+    }
+
     pub fn select(&mut self, idx: usize) {
+        self.rewind_scroll();
         if idx < self.tabs.len() {
             self.active = Some(idx);
         }
@@ -1934,6 +1923,7 @@ impl DatabaseContentState {
     /// `active == None`(正显示"空白"占位 tab)时关掉某个后台 tab 不改变
     /// 选中态,仍留在空白 tab 上。
     pub fn close(&mut self, idx: usize) {
+        self.rewind_scroll();
         if idx >= self.tabs.len() {
             return;
         }
