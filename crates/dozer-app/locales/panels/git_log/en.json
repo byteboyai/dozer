@@ -75,6 +75,8 @@
   "send.to_agent": "Send to agent",
   "send.reference": "Use git commit {id} as context (fetch it with git_log_files via the dozer MCP).",
   "send.no_terminal": "No visible agent terminal to send the commit to",
+  "detail.tab.commit": "Commit",
+  "detail.tasks.empty": "No related tasks",
   "detail.tasks.title": "Related tasks",
   "detail.tasks.reviewed": "Agent review",
   "detail.tasks.verdict_unrelated": "Review: unrelated",

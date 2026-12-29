@@ -291,7 +291,12 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 ::-webkit-scrollbar-corner { background: transparent; }
 
 .related-tasks { margin: 12px 0; display: flex; flex-direction: column; gap: 4px; }
-.related-tasks h2, .related-tasks h3 { margin: 4px 0; font-size: inherit; }
+.detail-tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+.detail-tab { background: transparent; border: 1px solid var(--border); border-radius: 6px; font: inherit;
+  color: var(--cream); padding: 2px 12px; cursor: pointer; }
+.detail-tab:hover, .detail-tab.active { color: var(--gold); }
+.detail-tab.active { border-color: var(--gold); }
+.related-tasks h3 { margin: 4px 0; font-size: inherit; }
 .related-tasks h3 { color: var(--dim); font-weight: normal; }
 .task-row {
   appearance: none; display: flex; align-items: center; gap: 8px; text-align: left;

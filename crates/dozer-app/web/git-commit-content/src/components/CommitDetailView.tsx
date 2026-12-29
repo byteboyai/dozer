@@ -42,6 +42,7 @@ export function CommitDetailView({
   const [fileListOpen, setFileListOpen] = useState(false);
   const [expanding, setExpanding] = useState<Set<string>>(new Set());
   const [loadMoreBusy, setLoadMoreBusy] = useState(false);
+  const [tab, setTab] = useState<'detail' | 'tasks'>('detail');
 
   useEffect(() => {
     setSelectedPath(selectedFile);
@@ -53,6 +54,7 @@ export function CommitDetailView({
 
   useEffect(() => {
     setFileListOpen(false);
+    setTab('detail');
   }, [detail.id]);
 
   useEffect(() => {
@@ -125,6 +127,29 @@ export function CommitDetailView({
 
   return (
     <article class="commit-detail">
+      <nav class="detail-tabs">
+        {(
+          [
+            ['detail', t('detail.tab.commit', 'Commit')],
+            ['tasks', t('detail.tasks.title', 'Related tasks')],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            type="button"
+            class={tab === key ? 'detail-tab active' : 'detail-tab'}
+            aria-pressed={tab === key}
+            key={key}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
+      <div hidden={tab !== 'tasks'}>
+        <RelatedTasks commit={detail.id} tasks={detail.tasks} />
+      </div>
+      {/* 藏起来而不是卸载:切回来时展开过的文件和滚动条还在。 */}
+      <div class="detail-body" hidden={tab !== 'detail'}>
       <h1 class="commit-title">{detail.title}</h1>
       {detail.body.trim() !== '' ? (
         <pre class="commit-message">{detail.body}</pre>
@@ -173,8 +198,6 @@ export function CommitDetailView({
           )}
         </div>
       ) : null}
-
-      <RelatedTasks commit={detail.id} tasks={detail.tasks} />
 
       <div class="stats-row">
         <div class="stats-text">
@@ -286,6 +309,7 @@ export function CommitDetailView({
             : t('detail.load_more', 'Load more files')}
         </button>
       ) : null}
+      </div>
     </article>
   );
 }

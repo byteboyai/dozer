@@ -408,7 +408,8 @@ test('a task is plain text when the app cannot open it', () => {
   assert.doesNotMatch(html, /<button[^>]*task-row/);
 });
 
-test('no related tasks means no section', () => {
+test('the related tasks tab says so when there are none', () => {
   const html = render(<App payload={payload()} />);
-  assert.doesNotMatch(html, /关联任务/);
+  assert.match(html, /class="detail-tab active"[^>]*>提交详情/);
+  assert.match(html, /暂无关联任务/);
 });

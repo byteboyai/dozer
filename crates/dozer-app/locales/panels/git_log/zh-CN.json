@@ -75,6 +75,8 @@
   "send.to_agent": "发送给 agent",
   "send.reference": "以 git 提交 {id} 为上下文(通过 dozer mcp 的 git_log_files 获取)。",
   "send.no_terminal": "没有可见的 agent 终端,无法发送提交",
+  "detail.tab.commit": "提交详情",
+  "detail.tasks.empty": "暂无关联任务",
   "detail.tasks.title": "关联任务",
   "detail.tasks.reviewed": "agent 复核",
   "detail.tasks.verdict_unrelated": "复核：无关",
