@@ -146,12 +146,11 @@ impl App {
                 let emit = move |m| {
                     let _ = proxy.send_event(Message::GitLog(m));
                 };
-                // 快照换了或用户换了提交时重算任务标记(任务状态可能变过)。
+                // 快照换了时重算任务标记。任务数据的变化在 `Message::Todo` 那边
+                // 触发,重新切进面板时也会补算;点选提交不重算(要读 500 条提交)。
                 let refresh_badges = matches!(
                     &msg,
-                    git_log::Message::SnapshotLoaded(..)
-                        | git_log::Message::SelectCommit(_)
-                        | git_log::Message::RefreshTaskBadges
+                    git_log::Message::SnapshotLoaded(..) | git_log::Message::RefreshTaskBadges
                 );
                 if let Some(next) = git_log::update(&mut self.git_log, msg, &handle, emit.clone()) {
                     self.update(Message::GitLog(next));

@@ -341,7 +341,12 @@ impl App {
             Message::Todo(msg) => {
                 // 异步结果包在 `AsyncResult` 里,带着它所属的项目。
                 let result_project = msg.result_project();
+                let reloads_tasks = msg.reloads_tasks();
                 self.update_todo_ui(msg);
+                // Git Log 的任务标记只在提交快照或任务数据变了时重算。
+                if reloads_tasks {
+                    self.refresh_task_badges();
+                }
                 if let Some(project_id) = result_project {
                     self.todo_detail_open_pending(project_id);
                 }
