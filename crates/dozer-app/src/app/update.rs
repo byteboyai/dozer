@@ -1627,6 +1627,7 @@ impl App {
             Some(todo::Routed::CloseFile) => self.todo_message(todo::Message::DetailCloseFile),
             Some(todo::Routed::CheckPaths { paths }) => self.todo_detail_check_paths(paths),
             Some(todo::Routed::OpenInPreview) => self.todo_detail_open_in_preview(),
+            Some(todo::Routed::RefreshLinks) => self.todo_detail_refresh_links(),
             Some(todo::Routed::OpenCommit { sha }) => self.todo_detail_open_commit(&sha),
             Some(todo::Routed::OpenSession {
                 conversation_id,

@@ -300,10 +300,8 @@ pub struct App {
     /// 让"周期性函数自己对被更快唤醒节奏带跑免疫"这条约定对周期性关注点
     /// (悬停动画/Todo 轮询)都显式成立,不留一个"靠巧合安全"的例外。
     pub(crate) last_todo_poll_at: std::time::Instant,
-    /// 上次重算任务详情关联区的时间。
-    pub(crate) last_detail_links_fetch: std::time::Instant,
     pub(crate) last_selection: crate::last_selection::Store,
-    /// 最近一次关联区计算:(任务编号, 任务)。定时刷新靠它避免叠着算。
+    /// 最近一次关联区计算:(任务编号, 任务)。切页签时靠它避免叠着算。
     pub(crate) detail_links_task: Option<(i64, tokio::task::JoinHandle<()>)>,
     /// 全局窗口尺寸;启动时 `layout::load()` 读盘作起始值,退出前写盘。
     /// 只存窗口尺寸——左右面板区的宽度/分割比例(**每个项目各自**的偏好)
@@ -977,7 +975,6 @@ impl App {
             term_ime_preedit: None,
             daemon_unavailable,
             last_todo_poll_at: std::time::Instant::now(),
-            last_detail_links_fetch: std::time::Instant::now(),
             last_selection: crate::last_selection::Store::load(),
             detail_links_task: None,
             left_view: PanelLayout::default().left_view,
@@ -1867,7 +1864,6 @@ impl App {
             return;
         }
         self.last_todo_poll_at = now;
-        self.todo_detail_refresh_links_if_due();
         let Some(project_id) = self.active_project_id else {
             return;
         };
