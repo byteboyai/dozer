@@ -2,6 +2,18 @@ import type { DiffMode, FileCard as FileCardData } from '../types.ts';
 import { statusLabel, t } from '../i18n.ts';
 import { DiffView } from './DiffView.tsx';
 
+/** 与文件树右键「历史」项同一个图标(lucide file-clock)。 */
+function FileClockIcon() {
+  return (
+    <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M16 22h2a2 2 0 0 0 2-2V7l-5-5H6a2 2 0 0 0-2 2v3" />
+      <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+      <circle cx="8" cy="16" r="6" />
+      <path d="M9.5 17.5 8 16.25V14" />
+    </svg>
+  );
+}
+
 export function FileCard({
   file,
   index,
@@ -55,6 +67,7 @@ export function FileCard({
             onOpenFile();
           }}
         >
+          <FileClockIcon />
           {t('detail.file_history', 'File history')}
         </button>
       </header>

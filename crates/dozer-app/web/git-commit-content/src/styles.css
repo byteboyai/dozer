@@ -75,6 +75,10 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 .btn:active { transform: translateY(1px); }
 .btn:disabled { opacity: .55; cursor: default; }
 .btn.small { font-size: 11px; padding: 2px 8px; }
+.btn-icon {
+  width: 12px; height: 12px; margin-right: 4px; vertical-align: -2px;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
 .btn.load-more { display: block; margin: 12px auto 0; }
 
 .link-btn {
