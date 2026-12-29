@@ -103,22 +103,27 @@ button { appearance: none; font: inherit; cursor: pointer; color: inherit; }
 .gc-msg.is-human .gc-bubble { border-color: var(--gold); }
 .gc-body { color: #9AB4C4; overflow-wrap: anywhere; }
 .gc-msg.is-human .gc-body { color: var(--cream); }
-.gc-body p { white-space: pre-wrap; margin: 0 0 10px; }
+.gc-body p { margin: 0 0 10px; }
 .gc-body p:last-child { margin-bottom: 0; }
 .gc-body ul, .gc-body ol { margin: 0 0 10px; padding-left: 20px; }
 .gc-body ul:last-child, .gc-body ol:last-child { margin-bottom: 0; }
 .gc-body li { margin-bottom: 3px; }
-.gc-body h3, .gc-body h4, .gc-body h5 { font-weight: 700; font-size: 14px; margin: 12px 0 6px; color: var(--cream); }
-.gc-body h3:first-child, .gc-body h4:first-child, .gc-body h5:first-child { margin-top: 0; }
+/* 正文标题不论级别一个样式。 */
+.gc-body :is(h1, h2, h3, h4, h5, h6) { font-weight: 700; font-size: 14px; margin: 12px 0 6px; color: var(--cream); }
+.gc-body :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
 .gc-body code { background: #10151f; border: 1px solid var(--border); border-radius: 3px; padding: 1px 4px;
   font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
 .gc-body pre { margin: 0 0 10px; background: #10151f; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; overflow-x: auto; }
 .gc-body pre:last-child { margin-bottom: 0; }
 .gc-body pre code { background: none; border: none; padding: 0; font-size: 12px; white-space: pre; }
 .gc-progress { display: flex; align-items: center; gap: 6px; color: var(--cyan); font-size: 12px; margin: 0; }
-.gc-body .gc-table-wrap { overflow-x: auto; margin: 0 0 10px; }
-.gc-body .gc-table-wrap:last-child { margin-bottom: 0; }
-.gc-body table { border-collapse: collapse; font-size: 12px; max-width: 100%; }
+.gc-body table { display: block; width: max-content; max-width: 100%; overflow-x: auto;
+  margin: 0 0 10px; border-collapse: collapse; font-size: 12px; }
+.gc-body table:last-child { margin-bottom: 0; }
+.gc-body :is(th, td)[align='right'] { text-align: right !important; }
+.gc-body :is(th, td)[align='center'] { text-align: center !important; }
+.gc-body blockquote { margin: 0 0 10px; padding-left: 10px; border-left: 3px solid var(--border); }
+.gc-body hr { border: none; border-top: 1px solid var(--border); margin: 12px 0; }
 .gc-body th, .gc-body td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
 .gc-body th { background: #10151f; font-weight: 600; color: var(--cream); }
 .gc-body td { color: var(--cream); overflow-wrap: anywhere; }

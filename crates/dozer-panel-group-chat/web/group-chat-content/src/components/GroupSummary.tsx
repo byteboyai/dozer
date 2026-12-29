@@ -25,7 +25,7 @@ export function GroupSummary({ topic, summary }: { topic: string; summary: Summa
     <section class={expanded ? 'gc-summary is-expanded' : 'gc-summary'}>
       <h1 class="gc-summary-title">{topic}</h1>
       {summary.text && (
-        // renderMarkdown 先整体转义再拼标签,同消息正文。
+        // renderMarkdown 输出已消毒,同消息正文。
         <div
           ref={body}
           class="gc-summary-body gc-body"
