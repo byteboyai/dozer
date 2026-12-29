@@ -4,6 +4,7 @@ pub mod bookmarks;
 pub mod briefing;
 mod browser_data;
 pub mod capability_bus;
+mod claude_user_config;
 pub mod code_health;
 mod codex_user_config;
 mod commit_reviews;

@@ -10,6 +10,7 @@
 //!   保持不支持。**严禁**加 `--dangerously-skip-permissions`/`-y`(Todo 任务处理
 //!   里有,群聊不能抄)。
 
+use crate::claude_user_config::ClaudeUserConfig;
 use crate::headless_agent::{bare_program_name, resolve_binary_path};
 use crate::process_runner::{ExecutionFailure, ExecutionSpec};
 use dozer_core::protocol::AgentKind;
@@ -44,6 +45,8 @@ const GROUP_MCP_SERVER: &str = "dozer";
 /// Claude 工具白/黑名单。
 const CLAUDE_ALLOWED_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch,mcp__dozer__add_todo,mcp__dozer__list_todos,mcp__dozer__read_group_messages";
 const CLAUDE_DISALLOWED_TOOLS: &str = "Bash,Edit,Write,NotebookEdit";
+/// 受限模式下的内置工具集;`WebFetch` 默认被去掉,必须点名。
+const CLAUDE_TOOLS: &str = "Read,Grep,Glob,WebSearch,WebFetch";
 
 /// Codebuddy:不能用 `--tools` 白名单(那会把 MCP 工具从模型请求里滤掉),
 /// 改为 `--allowedTools` 逐项放行读/搜/联网/任务 MCP(含它包一层 MCP 调用的
@@ -182,14 +185,32 @@ fn group_mcp_config_json(exe: &str, args: &[String]) -> String {
     .to_string()
 }
 
+pub(crate) struct TurnCommandInput<'a> {
+    pub agent: AgentKind,
+    pub program: &'a str,
+    pub project_dir: &'a Path,
+    pub prompt: &'a str,
+    pub scope: GroupTurnScope,
+    pub last_message_file: Option<&'a Path>,
+    /// 只有 Claude 用。
+    pub claude_user: &'a ClaudeUserConfig,
+    /// 只有 Codebuddy 用:完整的钩子 shell 命令。
+    pub codebuddy_hook: Option<&'a str>,
+}
+
 pub(crate) fn build_turn_command(
-    agent: AgentKind,
-    program: &str,
-    project_dir: &Path,
-    prompt: &str,
-    scope: GroupTurnScope,
-    last_message_file: Option<&Path>,
+    input: TurnCommandInput<'_>,
 ) -> Option<(tokio::process::Command, Option<Vec<u8>>)> {
+    let TurnCommandInput {
+        agent,
+        program,
+        project_dir,
+        prompt,
+        scope,
+        last_message_file,
+        claude_user,
+        codebuddy_hook: _,
+    } = input;
     let mcp_exe = group_mcp_exe();
     let mcp_args = group_mcp_args(scope);
     let mcp_config = group_mcp_config_json(&mcp_exe, &mcp_args);
@@ -211,7 +232,25 @@ pub(crate) fn build_turn_command(
                 .arg(CLAUDE_DISALLOWED_TOOLS)
                 .arg("--mcp-config")
                 .arg(&mcp_config)
-                .arg("--strict-mcp-config");
+                .arg("--strict-mcp-config")
+                // 文件工具限定在工作目录(按解析符号链接后的路径),并忽略用户与
+                // 项目 settings;旧版 CLI 不认识它会报错退出,不会退回宽松。
+                .arg("--restricted")
+                .arg("--tools")
+                .arg(CLAUDE_TOOLS)
+                // 受限模式不加载项目 CLAUDE.md,把项目目录点名加回来。
+                .arg("--add-dir")
+                .arg(project_dir);
+            if let Some(model) = &claude_user.model {
+                cmd.arg("--model").arg(model);
+            }
+            if let Some(helper) = &claude_user.api_key_helper {
+                cmd.arg("--settings")
+                    .arg(serde_json::json!({ "apiKeyHelper": helper }).to_string());
+            }
+            cmd.envs(claude_user.env.iter().map(|(k, v)| (k, v)))
+                .env("CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD", "1")
+                .env_remove(dozer_core::paths::session_env());
             Some((cmd, Some(prompt.as_bytes().to_vec())))
         }
         AgentKind::Qodercn => {
@@ -390,17 +429,23 @@ impl GroupAgentRunner for HeadlessGroupRunner {
             } else {
                 None
             };
-            let (cmd, stdin) = build_turn_command(
-                req.agent,
-                &program,
-                &req.project_dir,
-                &req.prompt,
-                GroupTurnScope {
+            let claude_user = match req.agent {
+                AgentKind::Claude => crate::claude_user_config::load(),
+                _ => ClaudeUserConfig::default(),
+            };
+            let (cmd, stdin) = build_turn_command(TurnCommandInput {
+                agent: req.agent,
+                program: &program,
+                project_dir: &req.project_dir,
+                prompt: &req.prompt,
+                scope: GroupTurnScope {
                     group_id: req.group_id,
                     before_seq: req.before_seq,
                 },
-                last_file.as_ref().map(|f| f.path()),
-            )
+                last_message_file: last_file.as_ref().map(|f| f.path()),
+                claude_user: &claude_user,
+                codebuddy_hook: None,
+            })
             .ok_or(TurnError::Unsupported)?;
 
             let out = run_child(cmd, stdin, req.timeout, cancel).await?;
@@ -438,6 +483,114 @@ mod tests {
         }
     }
 
+    fn build(
+        agent: AgentKind,
+        program: &str,
+        project_dir: &Path,
+        prompt: &str,
+        scope: GroupTurnScope,
+        last_message_file: Option<&Path>,
+    ) -> Option<(tokio::process::Command, Option<Vec<u8>>)> {
+        build_with(
+            agent,
+            program,
+            project_dir,
+            prompt,
+            scope,
+            last_message_file,
+            &ClaudeUserConfig::default(),
+        )
+    }
+
+    fn build_with(
+        agent: AgentKind,
+        program: &str,
+        project_dir: &Path,
+        prompt: &str,
+        scope: GroupTurnScope,
+        last_message_file: Option<&Path>,
+        claude_user: &ClaudeUserConfig,
+    ) -> Option<(tokio::process::Command, Option<Vec<u8>>)> {
+        build_turn_command(TurnCommandInput {
+            agent,
+            program,
+            project_dir,
+            prompt,
+            scope,
+            last_message_file,
+            claude_user,
+            codebuddy_hook: None,
+        })
+    }
+
+    fn after<'a>(args: &'a [String], flag: &str) -> &'a str {
+        &args[args.iter().position(|a| a == flag).unwrap() + 1]
+    }
+
+    #[test]
+    fn claude_runs_restricted_with_named_tools() {
+        let (cmd, _) = build(
+            AgentKind::Claude,
+            "claude",
+            Path::new("/proj"),
+            "x",
+            scope(),
+            None,
+        )
+        .unwrap();
+        let args = args_of(&cmd);
+        assert!(args.contains(&"--restricted".to_string()));
+        assert_eq!(after(&args, "--tools"), "Read,Grep,Glob,WebSearch,WebFetch");
+        for flag in ["--allowedTools", "--disallowedTools", "--strict-mcp-config"] {
+            assert!(args.contains(&flag.to_string()), "{flag}");
+        }
+        assert_eq!(after(&args, "--permission-mode"), "default");
+        // 受限模式不加载项目 CLAUDE.md,要把项目目录点名加回来。
+        assert_eq!(after(&args, "--add-dir"), "/proj");
+        assert!(cmd.as_std().get_envs().any(|(k, v)| {
+            k == "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD" && v.is_some_and(|v| v == "1")
+        }));
+    }
+
+    #[test]
+    fn claude_user_settings_return_through_env_not_argv() {
+        let session = dozer_core::paths::session_env();
+        let user = ClaudeUserConfig {
+            env: vec![
+                ("ANTHROPIC_AUTH_TOKEN".into(), "sk-secret".into()),
+                (session.to_string(), "stale".into()),
+            ],
+            model: Some("m-1".into()),
+            api_key_helper: Some("/bin/key".into()),
+        };
+        let (cmd, _) = build_with(
+            AgentKind::Claude,
+            "claude",
+            Path::new("/proj"),
+            "x",
+            scope(),
+            None,
+            &user,
+        )
+        .unwrap();
+        let args = args_of(&cmd);
+        assert!(!args.iter().any(|a| a.contains("sk-secret")), "{args:?}");
+        assert!(
+            cmd.as_std().get_envs().any(|(k, v)| {
+                k == "ANTHROPIC_AUTH_TOKEN" && v.is_some_and(|v| v == "sk-secret")
+            })
+        );
+        assert!(
+            cmd.as_std()
+                .get_envs()
+                .any(|(k, v)| k.to_str() == Some(session) && v.is_none()),
+            "用户 env 不能把会话变量塞回来"
+        );
+        assert_eq!(after(&args, "--model"), "m-1");
+        let settings: serde_json::Value = serde_json::from_str(after(&args, "--settings")).unwrap();
+        assert_eq!(settings, serde_json::json!({"apiKeyHelper": "/bin/key"}));
+    }
+
     fn expected_mcp_args() -> serde_json::Value {
         serde_json::json!([
             "serve",
@@ -452,7 +605,7 @@ mod tests {
 
     #[test]
     fn claude_command_is_readonly_and_prompt_goes_through_stdin() {
-        let (cmd, stdin) = build_turn_command(
+        let (cmd, stdin) = build(
             AgentKind::Claude,
             "claude",
             Path::new("/proj"),
@@ -481,7 +634,7 @@ mod tests {
 
     #[test]
     fn claude_allows_web_and_todo_mcp_but_not_writes_or_shell() {
-        let (cmd, _) = build_turn_command(
+        let (cmd, _) = build(
             AgentKind::Claude,
             "claude",
             Path::new("/p"),
@@ -519,7 +672,7 @@ mod tests {
 
     #[test]
     fn codex_command_is_read_only_sandbox_with_search_and_group_mcp() {
-        let (cmd, stdin) = build_turn_command(
+        let (cmd, stdin) = build(
             AgentKind::Codex,
             "codex",
             Path::new("/proj"),
@@ -568,7 +721,7 @@ mod tests {
 
     #[test]
     fn qodercn_command_is_readonly_with_web_and_group_mcp() {
-        let (cmd, stdin) = build_turn_command(
+        let (cmd, stdin) = build(
             AgentKind::Qodercn,
             "qodercn",
             Path::new("/proj"),
@@ -626,7 +779,7 @@ mod tests {
 
     #[test]
     fn codebuddy_command_is_readonly_with_web_and_group_mcp() {
-        let (cmd, stdin) = build_turn_command(
+        let (cmd, stdin) = build(
             AgentKind::Codebuddy,
             "codebuddy",
             Path::new("/proj"),
@@ -704,7 +857,7 @@ mod tests {
     #[test]
     fn agents_without_a_verified_readonly_mode_stay_unsupported() {
         assert!(
-            build_turn_command(
+            build(
                 AgentKind::Opencode,
                 "x",
                 Path::new("/p"),
@@ -720,7 +873,7 @@ mod tests {
     #[test]
     fn unsupported_agents_have_no_command() {
         for a in [AgentKind::Goose, AgentKind::Aider, AgentKind::Unknown] {
-            assert!(build_turn_command(a, "x", Path::new("/p"), "p", scope(), None).is_none());
+            assert!(build(a, "x", Path::new("/p"), "p", scope(), None).is_none());
         }
     }
 
