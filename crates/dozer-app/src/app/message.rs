@@ -474,6 +474,8 @@ pub enum Message {
     /// 预览面板的后台任务结果(画像 / 加载超时 / 行索引 / recovery / 表格 / PlantUML / 大文件搜索 /
     /// 空白信息卡):按 `project_id` 路由到发起它的项目,即使用户已切到别的项目。
     PreviewResult(ProjectId, PanelKind, dozer_panel_preview::Message),
+    /// "文件已更新"确认框点了"暂不"。
+    DismissFileUpdated(crate::app::file_updated::UpdatedTab),
     /// 通用能力总线:后台轮询取回的待处理能力请求(project_id, 请求列表)。
     /// 逐条执行并把终态回报给 dozerd。
     CapabilityRequestsFetched(i64, Vec<dozer_core::protocol::CapabilityRequest>),

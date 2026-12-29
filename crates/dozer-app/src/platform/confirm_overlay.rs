@@ -36,6 +36,8 @@ pub(crate) enum ConfirmTrigger {
     AgentTabClose,
     TodoClear,
     UnsavedClose,
+    /// 打开中的文件在磁盘上变了;换了页签就要换确认框内容。
+    FileUpdated(crate::app::file_updated::UpdatedTab),
 }
 
 /// 卡片宽度:随主窗口走 `POPUP_WIDTH_FRACTION`(整窗 40%,见 `overlay_window`)。

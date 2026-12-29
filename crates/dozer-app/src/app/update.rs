@@ -36,6 +36,7 @@ use super::*;
 mod browser_events;
 mod codehealth_ui;
 mod database_ui;
+pub(crate) mod file_updated;
 mod files_ui;
 mod unsaved;
 pub use unsaved::UnsavedChoice;
@@ -533,6 +534,7 @@ impl App {
                     emit,
                 );
             }
+            Message::DismissFileUpdated(tab) => self.file_updated_dismissed = Some(tab),
             Message::AgentContext(project_id, msg) => self.agent_context_message(project_id, msg),
             m @ (Message::ProjectCreateOpen | Message::ProjectCreate(..)) => {
                 self.update_project_lifecycle(m)
@@ -914,7 +916,11 @@ impl App {
                 if let Some(request) = ws.files.begin_tree_refresh(&paths, false) {
                     spawn_tree_refresh(project_id, request, io);
                 }
-                ws.preview.reload_webviews_for(&paths, &locale);
+                ws.preview.apply_external_changes(
+                    &paths,
+                    dozer_panel_preview::ExternalChange::Prompt,
+                    &locale,
+                );
                 ws.project_preview.reload_webviews_for(&paths, &locale);
                 ws.spawn_pending_plantuml_reloads(PanelKind::Files, io);
                 ws.spawn_pending_plantuml_reloads(PanelKind::Project, io);
@@ -981,7 +987,11 @@ impl App {
                 if let Some(request) = ws.files.begin_tree_refresh(&paths, full) {
                     spawn_tree_refresh(project_id, request, io);
                 }
-                ws.preview.reload_webviews_for(&paths, &locale);
+                ws.preview.apply_external_changes(
+                    &paths,
+                    dozer_panel_preview::ExternalChange::Prompt,
+                    &locale,
+                );
                 ws.project_preview.reload_webviews_for(&paths, &locale);
                 ws.spawn_pending_plantuml_reloads(PanelKind::Files, io);
                 ws.spawn_pending_plantuml_reloads(PanelKind::Project, io);
