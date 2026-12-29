@@ -2304,7 +2304,13 @@ pub fn view<'a>(
     ))
     .padding(crate::theme::region::project_pane().padding);
 
-    let mut list = column![].spacing(12).padding([0, 20]);
+    // 卡片左右留白与会话列表卡片同一个取值。
+    let inset = crate::theme::region::conversation_list_pane().padding;
+    let mut list = column![].spacing(12).padding(iced_widget::core::Padding {
+        left: inset.left,
+        right: inset.right,
+        ..Default::default()
+    });
 
     if ws_state.hosts().is_empty() {
         list = list.push(
