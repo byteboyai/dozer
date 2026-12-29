@@ -59,6 +59,7 @@
   "file.expanding": "Loading diff…",
   "file.still_too_large": "This file's diff still exceeds the display limit",
   "file.expand_error": "Failed to expand: {message}",
+  "file.full_too_long": "File too long, showing changed parts only",
   "mode.inline": "Inline",
   "mode.split": "Side by side",
   "send.to_agent": "Send to agent",

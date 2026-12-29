@@ -59,6 +59,7 @@
   "file.expanding": "正在加载差异…",
   "file.still_too_large": "该文件差异仍超过显示上限",
   "file.expand_error": "展开失败：{message}",
+  "file.full_too_long": "文件过长,仅显示改动部分",
   "mode.inline": "内嵌",
   "mode.split": "并排",
   "send.to_agent": "发送给 agent",

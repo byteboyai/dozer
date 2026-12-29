@@ -164,6 +164,9 @@ button, .link-btn, .stats-toggle { cursor: pointer; }
 /* 文件卡片 */
 .file-cards { display: flex; flex-direction: column; gap: 12px; }
 .file-diff-card { margin: 0; }
+.file-diff-head { display: flex; align-items: center; gap: 10px; padding: 4px 8px; }
+.file-diff-head .mode-toggle { margin-left: auto; }
+.file-diff-note { font-size: 11px; opacity: .7; }
 .file-card {
   background: var(--card); border: 1px solid var(--border); border-radius: 12px;
   overflow: clip; box-shadow: var(--shadow);

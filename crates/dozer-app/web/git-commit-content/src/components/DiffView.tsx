@@ -157,9 +157,11 @@ export function DiffView({
     <div class={`diff-body is-${mode}`} ref={hs.rootRef} onWheel={hs.onWheel}>
       {body.hunks.map((hunk, hunkIndex) => (
         <div class="hunk" key={hunkIndex}>
-          <div class="hunk-header">
-            <span class="hunk-header-inner">{hunk.header}</span>
-          </div>
+          {hunk.header ? (
+            <div class="hunk-header">
+              <span class="hunk-header-inner">{hunk.header}</span>
+            </div>
+          ) : null}
           {mode === 'inline' ? (
             <div class="diff-lines inline">
               {hunk.lines.map((line, lineIndex) => (

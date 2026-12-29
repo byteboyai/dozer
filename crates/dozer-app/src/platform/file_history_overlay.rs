@@ -6,7 +6,6 @@
 
 use std::sync::Arc;
 
-use bytegit::CommitId;
 use iced_wgpu::wgpu;
 use iced_winit::conversion;
 use iced_winit::core::time::Instant;
@@ -45,7 +44,7 @@ fn card_logical_size(window_width: f32, window_height: f32) -> LogicalSize<f32> 
 /// 偏移,才是这扇窗口客户区坐标系里 `view.set_bounds` 要的矩形(见
 /// `sync_diff_webview` 调用点)。跟 `file_history_card` 的实际布局逐项对应:外层
 /// `padding(16)`;`title` 一行(`font::subtitle()`,`spacing(12)` 在其后);
-/// `body` 是 `row![list(固定 240 宽), spacing(12), diff_area]`;
+/// 其后是一行文件信息(`header_row_height()`);`body` 是 `row![list(固定 240 宽), spacing(12), diff_area]`;
 /// `diff_area_view` 内部是 `column![header, content].spacing(8)`,`header`
 /// 一行(`font::label()`)。跟 `git_log` 那份计划的 diff pane 几何算法同一种
 /// "近似值,人工验收阶段微调"精度承诺——`rollback_error` 有值时会在
@@ -62,7 +61,8 @@ fn diff_area_bounds(card_logical: LogicalSize<f32>) -> (f32, f32, f32, f32) {
     let col_spacing = file_history::SECTION_SPACING;
 
     let x = pad + file_history::LIST_WIDTH + row_spacing;
-    let y = pad + title_h + row_spacing + header_h + col_spacing;
+    // 标题行、文件信息行、diff 区的操作行,依次向下。
+    let y = pad + title_h + row_spacing + header_h + row_spacing + header_h + col_spacing;
     let w = (card_logical.width - x - pad).max(0.0);
     let h = (card_logical.height - y - pad).max(0.0);
     (x, y, w, h)
@@ -285,6 +285,7 @@ impl FileHistoryOverlay {
                 );
                 match built {
                     Ok(view) => {
+                        let _ = view.set_visible(false);
                         self.diff_webview = Some((view, url));
                         self.diff_webview_bounds = Some((x, y, w, h));
                     }
@@ -297,13 +298,13 @@ impl FileHistoryOverlay {
         // 内部的早退 `return None` 只跳出这段计算,不会意外跳出整个
         // `sync_diff_webview`(万一以后有人在这段之后追加清理/日志代码)。
         let locale = app.locale_stamp();
-        let push: Option<(CommitId, String)> = (|| {
+        let push: Option<(u64, String)> = (|| {
             let s = app.file_history.as_ref()?;
             if !s.diff_webview_ready() {
                 return None;
             }
             let loaded = s.loaded_diff()?;
-            if s.diff_sent_for() == Some(loaded.oid) {
+            if s.diff_sent_for() == Some(s.loaded_generation()) {
                 return None;
             }
             let crate::extensions::diff_content::DiffBlobContent::Text { .. } = &loaded.content
@@ -316,24 +317,30 @@ impl FileHistoryOverlay {
                 selected_file: None,
                 view: crate::extensions::git_log::CommitViewDto::FileDiff {
                     path: target.file_path.display().to_string(),
-                    short_id: loaded.oid.short(7),
+                    short_id: match loaded.version {
+                        file_history::Version::Commit(id) => id.short(7),
+                        file_history::Version::Uncommitted => String::new(),
+                    },
                     body: loaded.body.clone().into(),
+                    full: loaded.full.clone().into(),
                 },
             };
             let envelope = crate::extensions::git_log::encode_git_commit_push(
-                s.diff_content_generation(),
+                s.loaded_generation(),
                 Some(locale),
                 payload,
             );
             let script = crate::preview::dispatch_script(&envelope);
-            Some((loaded.oid, script))
+            Some((s.loaded_generation(), script))
         })();
-        if let Some((oid, script)) = push
+        if let Some((generation, script)) = push
             && let Some((view, _)) = &self.diff_webview
         {
             let _ = view.evaluate_script(&script);
+            // 页面画出内容前不露面,免得闪一下空白底。
+            let _ = view.set_visible(true);
             if let Some(s) = app.file_history.as_mut() {
-                s.set_diff_sent_for(oid);
+                s.set_diff_sent_for(generation);
             }
         }
     }

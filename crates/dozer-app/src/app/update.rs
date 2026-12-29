@@ -516,6 +516,9 @@ impl App {
             | Message::PlainFsChanged(..)
             | Message::FilesTreeRefresh(..)) => self.update_project_tabs(m),
             Message::GitLog(msg) => self.update_git_log_ui(msg),
+            Message::FileHistory(file_history::Message::SendToAgent) => {
+                self.file_history_send_to_agent();
+            }
             Message::FileHistory(msg) => {
                 let handle = self.handle.clone();
                 let proxy = self.proxy.clone();
@@ -1541,6 +1544,32 @@ impl App {
             return;
         }
         let text = git_log::agent_reference_text(commit, self.locale.active_locale());
+        self.term_paste(terminal::TermTarget::Shared, text);
+    }
+
+    /// 把文件历史里的文件(和选中的版本)引用粘进当前可见的 agent 终端。
+    pub(crate) fn file_history_send_to_agent(&mut self) {
+        let Some((path, commit)) = self.file_history.as_ref().and_then(|s| s.agent_reference())
+        else {
+            return;
+        };
+        let has_terminal = self.terminal_visible()
+            && self
+                .active_workspace()
+                .is_some_and(|ws| ws.tabs.get(ws.active).is_some());
+        if !has_terminal {
+            self.push_toast(
+                LOG,
+                crate::extensions::toast::Level::Warning,
+                git_log::no_terminal_notice(),
+            );
+            return;
+        }
+        let text = file_history::agent_reference_text(
+            &path,
+            commit.as_deref(),
+            self.locale.active_locale(),
+        );
         self.term_paste(terminal::TermTarget::Shared, text);
     }
 

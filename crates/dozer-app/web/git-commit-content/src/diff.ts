@@ -1,3 +1,4 @@
+import type { DiffBody } from './types.ts';
 import type { DiffLine } from './types.ts';
 
 export interface SplitSide {
@@ -53,4 +54,19 @@ export function pairHunkLines(lines: DiffLine[]): SplitRow[] {
     }
   }
   return rows;
+}
+
+/** 一份 diff 里新增与删除的行数。 */
+export function countChanges(body: DiffBody): { additions: number; deletions: number } {
+  let additions = 0;
+  let deletions = 0;
+  if (body.kind === 'hunks') {
+    for (const hunk of body.hunks) {
+      for (const line of hunk.lines) {
+        if (line.kind === 'added') additions += 1;
+        else if (line.kind === 'removed') deletions += 1;
+      }
+    }
+  }
+  return { additions, deletions };
 }

@@ -2,7 +2,7 @@ import type { Payload } from '../types.ts';
 import { t } from '../i18n.ts';
 import { send } from '../ipc.ts';
 import { CommitDetailView } from './CommitDetailView.tsx';
-import { DiffView } from './DiffView.tsx';
+import { FileDiffView } from './FileDiffView.tsx';
 
 export function App({
   payload,
@@ -36,19 +36,13 @@ export function App({
       <div class="placeholder error">{payload.view.message}</div>
     );
   } else if (payload.view.kind === 'file_diff') {
-    // 文件历史弹窗:只显示单个文件的「当前 vs 选中版本」diff,复用提交详情
-    // 的 DiffView/样式(并排、+/− 着色、@@ 分段、行号、横向滚动条)。
+    // 文件历史弹窗:单个文件的 diff,复用提交详情的 DiffView/样式。
     content = (
-      <section class="file-card file-diff-card">
-        <DiffView
-          body={payload.view.body}
-          mode={payload.mode}
-          expanding={false}
-          expandable={false}
-          expandError={null}
-          onExpand={() => {}}
-        />
-      </section>
+      <FileDiffView
+        body={payload.view.body}
+        full={payload.view.full}
+        initialMode={payload.mode}
+      />
     );
   } else {
     content = (

@@ -4,14 +4,13 @@
 //! commit 的父提交比较"。见
 //! `docs/superpowers/specs/2026-09-17-file-history-popup-design.md`。
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytegit::{CommitId, LogOptions};
 
 use crate::extensions::diff_content::{
-    DiffBlobContent, WorkdirDiff, open_project_repo, workdir_diff,
+    DiffBlobContent, WorkdirDiff, full_body, open_project_repo, uncommitted_diff, workdir_diff,
 };
 use byteui::interaction::icons;
 use iced_widget::core::{Element, Length};
@@ -36,16 +35,45 @@ pub struct FileHistoryEntry {
 #[derive(Debug, Clone)]
 pub struct FileHistorySnapshot {
     pub entries: Vec<FileHistoryEntry>,
+    /// 这个文件有未提交改动时为 `Some`。
+    pub working: Option<Working>,
+}
+
+/// 文件当前未提交状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Working {
+    /// HEAD 提交,仅当它里面有这个文件;从未提交过的新文件为 `None`。
+    pub base: Option<CommitId>,
+    /// 有已暂存(或冲突中)的改动。只写工作区文件清不掉它们。
+    pub staged: bool,
+}
+
+/// 列表里能选中的一项。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Version {
+    Uncommitted,
+    Commit(CommitId),
+}
+
+impl FileHistorySnapshot {
+    fn contains(&self, version: Version) -> bool {
+        match version {
+            Version::Uncommitted => self.working.is_some(),
+            Version::Commit(id) => self.entries.iter().any(|e| e.oid == id),
+        }
+    }
+
+    fn default_version(&self) -> Option<Version> {
+        if self.working.is_some() {
+            return Some(Version::Uncommitted);
+        }
+        self.entries.first().map(|e| Version::Commit(e.oid))
+    }
 }
 
 /// `build()` 没有显式指定 `max_count` 时的默认窗口,同
 /// `git_log::DEFAULT_MAX_COMMITS` 的量级(见该常量文档)。
 pub const DEFAULT_MAX_COUNT: usize = 200;
-
-/// `diff_against_current()` patch 文本的字符数上限,超过就截断——同
-/// `git_log.rs::MAX_PATCH_CHARS` 的理由(大 diff 一次性喂给 `text()` widget
-/// 排版,布局开销肉眼可见),量级也保持一致。
-const MAX_PATCH_CHARS: usize = 20_000;
 
 /// 一次「查看此文件历史」的目标——右键哪个文件、属于哪个项目/仓库。
 #[derive(Debug, Clone)]
@@ -59,18 +87,15 @@ pub struct FileHistoryTarget {
     pub file_path: PathBuf,
 }
 
-/// 当前已加载、给 CodeMirror diff webview 用的内容——`oid` 是加载时的选中
-/// 版本快照,新结果落地前先核对还对不对得上"现在真正选中的",不对就丢弃
-/// (同 `DiffLoaded` 的 target 核对手法,但这里额外要核对 `oid` 本身,因为
-/// `DiffLoaded`/`DiffContentLoaded` 都只按 `(repo_path, file_path)` 核对
-/// 目标,不看 `oid`——两条并行的加载各自要自己的 oid 匹配)。
+/// 当前已加载、给网页 diff 用的内容。
 #[derive(Debug, Clone)]
 pub struct LoadedDiff {
-    pub oid: CommitId,
+    pub version: Version,
     pub content: DiffBlobContent,
-    /// 网页 diff(git-commit-content)直接消费的结构化 hunk:当前工作区文件
-    /// vs 选中版本的旧/新行号与增删标记。
+    /// 只含改动片段(内嵌模式)。
     pub body: bytegit::DiffBody,
+    /// 整份文件(并排模式)。
+    pub full: bytegit::DiffBody,
 }
 
 /// 弹窗全部状态。整体以 `Option<State>` 挂在顶层 `App`(同
@@ -79,31 +104,23 @@ pub struct LoadedDiff {
 pub struct State {
     target: Option<FileHistoryTarget>,
     snapshot: Option<Result<FileHistorySnapshot, String>>,
-    selected: Option<CommitId>,
-    /// 已经查过的 commit 各自的 diff 结果,按 oid 缓存,来回切换选中项不用
-    /// 重复计算。
-    diff_cache: HashMap<CommitId, Result<String, String>>,
-    rollback_pending: Option<CommitId>,
+    selected: Option<Version>,
+    rollback_pending: bool,
     rollback_error: Option<String>,
-    /// 当前选中版本已加载的 diff 内容(CodeMirror webview 用),与
-    /// `diff_cache`(patch 文本,给 `colored_diff_lines` 用)并存。
+    /// 点过「丢弃改动」,等用户确认。
+    confirm_discard: bool,
+    /// 最近一次装好的内容。换选中时**保留**旧的直到新结果到达,网页不重建、
+    /// 不闪。
     loaded_diff: Option<LoadedDiff>,
-    /// 当前挂载的 diff webview 是否已确认 `ready`。`loaded_diff` 被清空时
-    /// (换选中 / 回滚成功)连带置回 false——webview 即将因内容不可渲染或
-    /// 即将重新加载而可能被摘掉/换绑,旧的 ready 状态不能带到下一份内容。
+    diff_error: Option<String>,
     diff_webview_ready: bool,
-    /// 最近一次**确认送达** webview 的内容对应的 `oid`。跟 `loaded_diff`
-    /// 的 `oid` 不一致就还需要再推一次。
-    diff_sent_for: Option<CommitId>,
-    /// 每次发出 `spawn_diff_content` 就自增一代。`DiffContentLoaded` 携带
-    /// 发起时的这个值,落地前核对是否仍是最新一代——只按 `(repo_path,
-    /// file_path, oid)` 核对不够:`SelectCommit` 选中提交 X 后又快速
-    /// `RollbackDone` 成功,两条加载都是对同一个 `oid` X 发起的,各自独立
-    /// `spawn_blocking`,完成顺序不保证跟发起顺序一致——回滚前发起的那条
-    /// 可能在回滚后发起的那条落地之后才回来,若只看 `oid` 匹配就会用回滚前
-    /// (磁盘内容已变)的过期结果覆盖刚落地的新结果。
+    /// 最近一次确认送达网页的内容代次。
+    diff_sent_for: Option<u64>,
+    /// 每次发出加载就自增一代,结果落地前核对,丢弃过期结果。
     diff_content_generation: u64,
-    /// 打开时想直接选中的提交(从提交详情打开);不在列表里就选第一条。
+    /// `loaded_diff` 对应的代次。
+    loaded_generation: u64,
+    /// 打开时想直接选中的提交(从提交详情打开)。
     preferred: Option<CommitId>,
 }
 
@@ -120,8 +137,6 @@ impl State {
         self
     }
 
-    /// 目标只读访问器:作为 `State` 的公开接口被 plan 定义,当前 view/update
-    /// 内部直接读私有字段。
     pub fn target(&self) -> Option<&FileHistoryTarget> {
         self.target.as_ref()
     }
@@ -130,12 +145,12 @@ impl State {
         self.snapshot.as_ref()
     }
 
-    pub fn selected(&self) -> Option<CommitId> {
-        self.selected
+    fn ok_snapshot(&self) -> Option<&FileHistorySnapshot> {
+        self.snapshot.as_ref()?.as_ref().ok()
     }
 
-    pub fn diff_for(&self, oid: CommitId) -> Option<&Result<String, String>> {
-        self.diff_cache.get(&oid)
+    pub fn selected(&self) -> Option<Version> {
+        self.selected
     }
 
     pub fn loaded_diff(&self) -> Option<&LoadedDiff> {
@@ -146,17 +161,17 @@ impl State {
         self.diff_webview_ready
     }
 
-    pub fn diff_sent_for(&self) -> Option<CommitId> {
+    pub fn diff_sent_for(&self) -> Option<u64> {
         self.diff_sent_for
     }
 
-    /// 当前加载代次(也作为网页载荷的单调 revision)。
-    pub fn diff_content_generation(&self) -> u64 {
-        self.diff_content_generation
+    /// 已装好内容的代次(也作为网页载荷的单调 revision)。
+    pub fn loaded_generation(&self) -> u64 {
+        self.loaded_generation
     }
 
-    pub(crate) fn set_diff_sent_for(&mut self, oid: CommitId) {
-        self.diff_sent_for = Some(oid);
+    pub(crate) fn set_diff_sent_for(&mut self, generation: u64) {
+        self.diff_sent_for = Some(generation);
     }
 
     pub(crate) fn set_diff_webview_ready(&mut self, ready: bool) {
@@ -166,12 +181,38 @@ impl State {
         }
     }
 
-    pub fn rollback_pending(&self) -> Option<CommitId> {
+    /// 网页被摘掉时调用:旧的 ready / 已送达不能带到下一个实例。
+    fn forget_webview(&mut self) {
+        self.diff_webview_ready = false;
+        self.diff_sent_for = None;
+    }
+
+    pub fn rollback_pending(&self) -> bool {
         self.rollback_pending
     }
 
     pub fn rollback_error(&self) -> Option<&str> {
         self.rollback_error.as_deref()
+    }
+
+    /// 文件「当前版本」:有未提交改动时为 `None`(界面写"未提交"),否则是
+    /// 最后一次改到它的提交短号。列表没载入时两者都没有。
+    pub(crate) fn current_version(&self) -> Option<Option<&str>> {
+        let snapshot = self.ok_snapshot()?;
+        if snapshot.working.is_some() {
+            return Some(None);
+        }
+        snapshot.entries.first().map(|e| Some(e.short_sha.as_str()))
+    }
+
+    /// 「发送给 Agent」用:相对路径 + 选中历史版本时的短提交号。
+    pub(crate) fn agent_reference(&self) -> Option<(String, Option<String>)> {
+        let path = self.target.as_ref()?.file_path.display().to_string();
+        let sha = match self.selected {
+            Some(Version::Commit(id)) => Some(id.short(7)),
+            _ => None,
+        };
+        Some((path, sha))
     }
 }
 
@@ -181,23 +222,20 @@ pub enum Message {
     /// `(repo_path, file_path)` 用于核对结果落地时是不是仍是当前目标
     /// (弹窗打开期间项目被切走/关闭时,过期结果直接丢弃)。
     SnapshotLoaded(PathBuf, PathBuf, Result<FileHistorySnapshot, String>),
-    SelectCommit(CommitId),
-    /// `(repo_path, file_path)` 同 `SnapshotLoaded`——目标已切换(弹窗关了
-    /// 又对另一个文件重开)时丢弃过期结果,不能只按 `oid` 判断:两个不同
-    /// 文件的历史列表完全可能包含同一个 commit(比如一次全仓格式化提交),
-    /// 若不核对目标,晚到达的旧文件 diff 会被错插进新文件的缓存里。
-    DiffLoaded(PathBuf, PathBuf, CommitId, Result<String, String>),
-    /// 选中版本的 blob/磁盘内容异步加载完成(CodeMirror 用,跟
-    /// `DiffLoaded`——patch 文本、给 `colored_diff_lines` 用——并行、各自
-    /// 独立缓存)。`(PathBuf, PathBuf)` 同 `DiffLoaded` 的目标核对手法;
-    /// 第四个 `u64` 是发起时的 `diff_content_generation` 快照,见该字段
-    /// 文档——同一个 `oid` 可能被两条不同代的加载各自请求过一次(选中后
-    /// 又快速回滚),只有跟当前代匹配的结果才落地。
-    DiffContentLoaded(PathBuf, PathBuf, CommitId, u64, Result<WorkdirDiff, String>),
+    SelectVersion(Version),
+    /// 选中版本的内容异步加载完成。末尾的 `u64` 是发起时的代次。
+    DiffContentLoaded(PathBuf, PathBuf, u64, Result<WorkdirDiff, String>),
     /// 网页 diff(git-commit-content 页面)初始化完成,可以推送内容了。
     DiffWebviewReady,
+    /// 「恢复此版本」:把该提交里的内容写回工作区。
     RollbackRequest(CommitId),
-    RollbackDone(CommitId, Result<(), String>),
+    RollbackDone(Result<(), String>),
+    /// 「丢弃改动」→ 二次确认。
+    DiscardRequest,
+    DiscardCancel,
+    DiscardConfirm,
+    /// 「发送给 Agent」:要写终端,由内核拦截处理。
+    SendToAgent,
 }
 
 /// 弹窗状态机。`state` 是 `&mut Option<State>`(不是 `&mut State`)——
@@ -210,160 +248,143 @@ pub fn update(
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + Sync + 'static,
 ) {
-    // 一个消息可能同时触发"patch 文本"和"CodeMirror 内容"两条异步加载,
-    // 各要一份 `emit`;`emit` 本身不是 `Clone`,包一层 `Arc` 让两条
-    // `spawn_blocking` 各自的 async 块都能持有一份引用计数。
     let emit = std::sync::Arc::new(emit);
+    if matches!(msg, Message::Close) {
+        *state = None;
+        return;
+    }
+    let Some(s) = state else { return };
+    let Some(target) = s.target.clone() else {
+        return;
+    };
+    let is_current =
+        |repo: &Path, file: &Path| target.repo_path == repo && target.file_path == file;
     match msg {
-        Message::Close => {
-            *state = None;
-        }
+        // 上面已处理 / 由内核处理。
+        Message::Close | Message::SendToAgent => {}
         Message::SnapshotLoaded(repo_path, file_path, result) => {
-            let Some(s) = state else { return };
-            let Some(target) = &s.target else { return };
-            if target.repo_path != repo_path || target.file_path != file_path {
+            if !is_current(&repo_path, &file_path) {
                 return; // 已经不是当前目标(项目已切换/弹窗已重开),丢弃。
             }
-            let preferred = s.preferred.take();
-            let first_oid = match &result {
-                Ok(snapshot) => snapshot
-                    .entries
-                    .iter()
-                    .find(|e| Some(e.oid) == preferred)
-                    .or_else(|| snapshot.entries.first())
-                    .map(|e| e.oid),
-                Err(_) => None,
-            };
+            let wanted = s.preferred.take().map(Version::Commit).or(s.selected);
+            s.selected = result.as_ref().ok().and_then(|snapshot| {
+                wanted
+                    .filter(|v| snapshot.contains(*v))
+                    .or_else(|| snapshot.default_version())
+            });
             s.snapshot = Some(result);
-            if let Some(oid) = first_oid {
-                s.selected = Some(oid);
-                s.diff_content_generation += 1;
-                let generation = s.diff_content_generation;
-                let target = s.target.as_ref().expect("刚核对过 target 非空");
-                spawn_diff(target, oid, locale, handle, &emit);
-                spawn_diff_content(target, oid, generation, locale, handle, &emit);
+            s.confirm_discard = false;
+            match s.selected {
+                Some(version) => load_diff(s, &target, version, locale, handle, &emit),
+                None => {
+                    s.loaded_diff = None;
+                    s.forget_webview();
+                }
             }
         }
-        Message::SelectCommit(oid) => {
-            let Some(s) = state else { return };
-            s.selected = Some(oid);
-            s.loaded_diff = None;
-            s.diff_webview_ready = false;
-            s.diff_sent_for = None;
-            s.diff_content_generation += 1;
-            let generation = s.diff_content_generation;
-            if !s.diff_cache.contains_key(&oid)
-                && let Some(target) = &s.target
-            {
-                spawn_diff(target, oid, locale, handle, &emit);
-            }
-            if let Some(target) = &s.target {
-                spawn_diff_content(target, oid, generation, locale, handle, &emit);
-            }
+        Message::SelectVersion(version) => {
+            s.selected = Some(version);
+            s.confirm_discard = false;
+            s.rollback_error = None;
+            load_diff(s, &target, version, locale, handle, &emit);
         }
-        Message::DiffLoaded(repo_path, file_path, oid, result) => {
-            let Some(s) = state else { return };
-            let Some(target) = &s.target else { return };
-            if target.repo_path != repo_path || target.file_path != file_path {
-                return; // 已经不是当前目标,丢弃(见上面 `DiffLoaded` 文档)。
+        Message::DiffContentLoaded(repo_path, file_path, generation, result) => {
+            if !is_current(&repo_path, &file_path) || generation != s.diff_content_generation {
+                return;
             }
-            s.diff_cache.insert(oid, result);
-        }
-        Message::DiffContentLoaded(repo_path, file_path, oid, generation, result) => {
-            let Some(s) = state else { return };
-            let Some(target) = &s.target else { return };
-            if target.repo_path != repo_path || target.file_path != file_path {
-                return; // 目标已切换,丢弃(同 DiffLoaded)。
-            }
-            if s.selected != Some(oid) {
-                return; // 用户已经切到别的版本,这是一条迟到的结果。
-            }
-            if generation != s.diff_content_generation {
-                return; // 有更新一代的加载已经发出(比如快速回滚),这条结果已经过期。
-            }
+            let Some(version) = s.selected else { return };
             match result {
                 Ok(diff) => {
+                    let full = match &diff.content {
+                        DiffBlobContent::Text { new_text, .. } => full_body(&diff.body, new_text),
+                        DiffBlobContent::NotRenderable { .. } => diff.body.clone(),
+                    };
+                    if !matches!(diff.content, DiffBlobContent::Text { .. }) {
+                        s.forget_webview();
+                    }
+                    s.diff_error = None;
+                    s.loaded_generation = generation;
                     s.loaded_diff = Some(LoadedDiff {
-                        oid,
+                        version,
                         content: diff.content,
                         body: diff.body,
+                        full,
                     });
                 }
-                Err(_) => {
-                    s.loaded_diff = None;
-                    // 同 git_log 的等价分支:内容不可用意味着 webview 即将
-                    // 被判定为不需要而摘掉,旧的"已 ready"/"已送达"状态
-                    // 不能带到下一次成功加载后重新挂载的新实例上。
-                    s.diff_webview_ready = false;
-                    s.diff_sent_for = None;
-                }
-            }
-        }
-        Message::DiffWebviewReady => {
-            if let Some(s) = state {
-                s.set_diff_webview_ready(true);
-            }
-        }
-        Message::RollbackRequest(oid) => {
-            let Some(s) = state else { return };
-            let Some(target) = &s.target else { return };
-            s.rollback_pending = Some(oid);
-            s.rollback_error = None;
-            let repo_path = target.repo_path.clone();
-            let file_path = target.file_path.clone();
-            let locale = locale.to_owned();
-            handle.spawn(async move {
-                let repo_path2 = repo_path.clone();
-                let file_path2 = file_path.clone();
-                let locale_task = locale.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    rollback_to(&repo_path2, &file_path2, oid, &locale_task)
-                })
-                .await
-                .unwrap_or_else(|e| {
-                    Err(crate::i18n::host_text_args(
-                        "file_history.rollback_task_failed",
-                        "Rollback task failed: {error}",
-                        &locale,
-                        &[("error", &e.to_string())],
-                    ))
-                });
-                emit(Message::RollbackDone(oid, result));
-            });
-        }
-        Message::RollbackDone(_oid, result) => {
-            let Some(s) = state else { return };
-            s.rollback_pending = None;
-            match result {
-                Ok(()) => {
-                    // 回滚改的是整个工作区文件的实时内容,之前缓存的所有
-                    // diff(都是"某提交 vs 回滚前的工作区内容")全部失效,
-                    // 不能只清掉被回滚到的这一个 oid。
-                    s.diff_cache.clear();
-                    s.loaded_diff = None;
-                    s.diff_webview_ready = false;
-                    s.diff_sent_for = None;
-                    s.diff_content_generation += 1;
-                    let generation = s.diff_content_generation;
-                    if let Some(target) = &s.target
-                        && let Some(selected) = s.selected
-                    {
-                        spawn_diff(target, selected, locale, handle, &emit);
-                        spawn_diff_content(target, selected, generation, locale, handle, &emit);
-                    }
-                }
                 Err(err) => {
-                    s.rollback_error = Some(err);
+                    s.diff_error = Some(err);
+                    s.loaded_diff = None;
+                    s.forget_webview();
                 }
+            }
+        }
+        Message::DiffWebviewReady => s.set_diff_webview_ready(true),
+        Message::RollbackRequest(oid) => restore(s, &target, oid, locale, handle, &emit),
+        Message::DiscardRequest => s.confirm_discard = true,
+        Message::DiscardCancel => s.confirm_discard = false,
+        Message::DiscardConfirm => {
+            let base = s
+                .ok_snapshot()
+                .and_then(|snapshot| snapshot.working)
+                .filter(|w| !w.staged)
+                .and_then(|w| w.base);
+            if std::mem::take(&mut s.confirm_discard)
+                && let Some(base) = base
+            {
+                restore(s, &target, base, locale, handle, &emit);
+            }
+        }
+        Message::RollbackDone(result) => {
+            s.rollback_pending = false;
+            match result {
+                // 工作区内容变了:重建列表(未提交状态随之变化),选中项保持。
+                Ok(()) => spawn_snapshot(&target, handle, &emit),
+                Err(err) => s.rollback_error = Some(err),
             }
         }
     }
 }
 
-fn spawn_diff<E>(
+/// 把 `oid` 里的文件内容写回工作区(「恢复此版本」与「丢弃改动」共用)。
+fn restore<E>(
+    s: &mut State,
     target: &FileHistoryTarget,
     oid: CommitId,
     locale: &str,
+    handle: &tokio::runtime::Handle,
+    emit: &std::sync::Arc<E>,
+) where
+    E: Fn(Message) + Send + Sync + 'static,
+{
+    if s.rollback_pending {
+        return;
+    }
+    s.rollback_pending = true;
+    s.rollback_error = None;
+    let repo_path = target.repo_path.clone();
+    let file_path = target.file_path.clone();
+    let locale = locale.to_owned();
+    let emit = emit.clone();
+    handle.spawn(async move {
+        let locale_task = locale.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            rollback_to(&repo_path, &file_path, oid, &locale_task)
+        })
+        .await
+        .unwrap_or_else(|e| {
+            Err(crate::i18n::host_text_args(
+                "file_history.rollback_task_failed",
+                "Restore task failed: {error}",
+                &locale,
+                &[("error", &e.to_string())],
+            ))
+        });
+        emit(Message::RollbackDone(result));
+    });
+}
+
+fn spawn_snapshot<E>(
+    target: &FileHistoryTarget,
     handle: &tokio::runtime::Handle,
     emit: &std::sync::Arc<E>,
 ) where
@@ -371,37 +392,35 @@ fn spawn_diff<E>(
 {
     let repo_path = target.repo_path.clone();
     let file_path = target.file_path.clone();
-    let locale = locale.to_owned();
     let emit = emit.clone();
     handle.spawn(async move {
         let repo_path2 = repo_path.clone();
         let file_path2 = file_path.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            diff_against_current(&repo_path2, &file_path2, oid)
-        })
-        .await
-        .unwrap_or_else(|e| {
-            Err(crate::i18n::host_text_args(
-                "file_history.diff_task_failed",
-                "Diff load task failed: {error}",
-                &locale,
-                &[("error", &e.to_string())],
-            ))
-        });
-        emit(Message::DiffLoaded(repo_path, file_path, oid, result));
+        let result =
+            tokio::task::spawn_blocking(move || build(&repo_path2, &file_path2, DEFAULT_MAX_COUNT))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+        emit(Message::SnapshotLoaded(repo_path, file_path, result));
     });
 }
 
-fn spawn_diff_content<E>(
+fn load_diff<E>(
+    s: &mut State,
     target: &FileHistoryTarget,
-    oid: CommitId,
-    generation: u64,
+    version: Version,
     locale: &str,
     handle: &tokio::runtime::Handle,
     emit: &std::sync::Arc<E>,
 ) where
     E: Fn(Message) + Send + Sync + 'static,
 {
+    s.diff_content_generation += 1;
+    let generation = s.diff_content_generation;
+    s.diff_error = None;
+    let base = s
+        .ok_snapshot()
+        .and_then(|snapshot| snapshot.working)
+        .and_then(|w| w.base);
     let repo_path = target.repo_path.clone();
     let file_path = target.file_path.clone();
     let locale = locale.to_owned();
@@ -411,7 +430,11 @@ fn spawn_diff_content<E>(
         let file_path2 = file_path.clone();
         let result = tokio::task::spawn_blocking(move || {
             let project = open_project_repo(&repo_path2)?;
-            workdir_diff(&project.repo, oid, &project.in_repo(&file_path2))
+            let in_repo = project.in_repo(&file_path2);
+            match version {
+                Version::Commit(oid) => workdir_diff(&project.repo, oid, &in_repo),
+                Version::Uncommitted => uncommitted_diff(&project.repo, base, &in_repo),
+            }
         })
         .await
         .unwrap_or_else(|e| {
@@ -423,7 +446,7 @@ fn spawn_diff_content<E>(
             ))
         });
         emit(Message::DiffContentLoaded(
-            repo_path, file_path, oid, generation, result,
+            repo_path, file_path, generation, result,
         ));
     });
 }
@@ -455,7 +478,39 @@ pub fn build(
             time: unix_secs(c.time),
         })
         .collect();
-    Ok(FileHistorySnapshot { entries })
+    let working = working_state(&project, file_path)?;
+    Ok(FileHistorySnapshot { entries, working })
+}
+
+fn working_state(
+    project: &crate::extensions::diff_content::ProjectRepo,
+    file_path: &Path,
+) -> Result<Option<Working>, String> {
+    let in_repo = project.in_repo(file_path);
+    let status = project
+        .repo
+        .status(bytegit::StatusOptions::default())
+        .map_err(|e| e.message().to_string())?;
+    let Some(entry) = status.into_iter().find(|e| e.path == in_repo) else {
+        return Ok(None);
+    };
+    let head = project
+        .repo
+        .head()
+        .map_err(|e| e.message().to_string())?
+        .commit;
+    let base = match head {
+        Some(head) => project
+            .repo
+            .file_bytes_at(head, &in_repo)
+            .map_err(|e| e.message().to_string())?
+            .map(|_| head),
+        None => None,
+    };
+    Ok(Some(Working {
+        base,
+        staged: entry.state.index.is_some() || entry.state.conflicted,
+    }))
 }
 
 /// `SystemTime` → Unix 秒;早于 1970 的时间戳为负数。
@@ -464,35 +519,6 @@ fn unix_secs(t: SystemTime) -> i64 {
         Ok(d) => d.as_secs() as i64,
         Err(e) => -(e.duration().as_secs() as i64),
     }
-}
-
-/// `id` 对应提交的树 vs *当前工作目录*的这一个文件的 unified patch(含未提交改动)。
-/// 两边内容相同时返回空字符串;超过 [`MAX_PATCH_CHARS`] 截断并追加一行提示。
-pub fn diff_against_current(
-    repo_path: &Path,
-    file_path: &Path,
-    id: CommitId,
-) -> Result<String, String> {
-    let project = open_project_repo(repo_path)?;
-    let patch = project
-        .repo
-        .workdir_patch_limited(
-            id,
-            &project.in_repo(file_path),
-            &bytegit::PatchOptions {
-                max_output_bytes: MAX_PATCH_CHARS,
-                ..bytegit::PatchOptions::default()
-            },
-        )
-        .map_err(|e| e.message().to_string())?;
-    if patch.input_limited {
-        return Ok("… 文件过大,未生成 diff\n".to_string());
-    }
-    let mut text = patch.text;
-    if patch.truncated {
-        text.push_str("\n… diff 过长,已截断显示\n");
-    }
-    Ok(text)
 }
 
 /// 取 `id` 对应提交里 `file_path` 的原始字节,写入 `repo_path.join(file_path)`。
@@ -575,7 +601,7 @@ pub(crate) fn title_row_height() -> f32 {
     (byteui::theme::font::subtitle() as f32 * 1.2).max(byteui::theme::icon_size::row()) + 10.0
 }
 
-/// 「当前 vs 版本 + 回滚按钮」这一行的固定高度(含按钮上下内边距)。
+/// 文件信息行与「对比说明 + 操作按钮」行共用的固定高度(含按钮上下内边距)。
 pub(crate) fn header_row_height() -> f32 {
     byteui::theme::font::label() as f32 * 1.2 + 12.0
 }
@@ -614,6 +640,8 @@ pub fn file_history_card<'a>(
     .align_y(iced_widget::core::Alignment::Center)
     .height(Length::Fixed(title_row_height()));
 
+    let info = file_info_row(state, locale);
+
     let body = row![
         container(commit_list_view(state, locale))
             .width(Length::Fixed(LIST_WIDTH))
@@ -623,12 +651,67 @@ pub fn file_history_card<'a>(
     .spacing(ROW_SPACING)
     .height(Length::Fill);
 
-    container(column![title, body].spacing(ROW_SPACING))
+    container(column![title, info, body].spacing(ROW_SPACING))
         .width(Length::Fill)
         .height(Length::Fill)
         .padding(CARD_PADDING)
         .style(byteui::feedback::dialog::card_style)
         .into()
+}
+
+/// 窗口顶部的文件信息:相对路径、当前版本、发送给 Agent。
+fn file_info_row<'a>(
+    state: &'a State,
+    locale: &'a str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let path = state
+        .target()
+        .map(|t| t.file_path.display().to_string())
+        .unwrap_or_default();
+    let version = match state.current_version() {
+        Some(Some(sha)) => sha.to_string(),
+        Some(None) => crate::i18n::host_text("file_history.uncommitted", "Uncommitted", locale),
+        None => String::new(),
+    };
+    row![
+        container(
+            text(path)
+                .size(byteui::theme::font::body())
+                .color(byteui::theme::color::current().cream)
+                .wrapping(iced_widget::core::text::Wrapping::None),
+        )
+        .width(Length::Shrink)
+        .clip(true),
+        text(version)
+            .size(byteui::theme::font::label())
+            .color(byteui::theme::color::current().gold),
+        iced_widget::space::horizontal(),
+        action_button(
+            crate::i18n::host_text("file_history.send_to_agent", "Send to Agent", locale),
+            Some(Message::SendToAgent),
+        ),
+    ]
+    .spacing(10)
+    .align_y(iced_widget::core::Alignment::Center)
+    .height(Length::Fixed(header_row_height()))
+    .into()
+}
+
+fn action_button<'a>(
+    label: String,
+    on_press: Option<Message>,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    button(
+        text(label)
+            .size(byteui::theme::font::label())
+            .color(byteui::theme::color::current().cream),
+    )
+    .on_press_maybe(on_press)
+    .padding([4, 10])
+    .style(byteui::feedback::dialog::action_button_style(
+        byteui::theme::color::current().cream,
+    ))
+    .into()
 }
 
 fn commit_list_view<'a>(
@@ -673,7 +756,8 @@ fn commit_list_view<'a>(
             .into();
         }
     };
-    if entries.is_empty() {
+    let working = state.ok_snapshot().and_then(|s| s.working);
+    if entries.is_empty() && working.is_none() {
         return container(
             text(crate::i18n::host_text(
                 "file_history.no_commits",
@@ -690,8 +774,36 @@ fn commit_list_view<'a>(
     // 间距 8、内边距 10、button_card 三态;首行图标 + 作者(缺省回退短号)、
     // 摘要、时间三行左缘对齐。
     let mut col = column![].spacing(8);
+    if working.is_some() {
+        let label = row![
+            icons::view(
+                icons::IconKind::FileText,
+                byteui::theme::icon_size::row(),
+                byteui::theme::color::current().gold
+            ),
+            text(crate::i18n::host_text(
+                "file_history.uncommitted",
+                "Uncommitted",
+                locale
+            ))
+            .size(byteui::theme::font::body())
+            .color(byteui::theme::color::current().cream),
+        ]
+        .spacing(8)
+        .align_y(iced_widget::core::Alignment::Center);
+        col = col.push(
+            button(label)
+                .padding(10)
+                .on_press(Message::SelectVersion(Version::Uncommitted))
+                .width(Length::Fill)
+                .style(byteui::interaction::cards::button_card(
+                    state.selected() == Some(Version::Uncommitted),
+                    byteui::theme::color::current().card,
+                )),
+        );
+    }
     for entry in entries {
-        let is_selected = state.selected() == Some(entry.oid);
+        let is_selected = state.selected() == Some(Version::Commit(entry.oid));
         let author_or_id = entry
             .author
             .clone()
@@ -718,7 +830,7 @@ fn commit_list_view<'a>(
         let label = column![line1, summary_line, time_line].spacing(4);
         let row_btn = button(label)
             .padding(10)
-            .on_press(Message::SelectCommit(entry.oid))
+            .on_press(Message::SelectVersion(Version::Commit(entry.oid)))
             .width(Length::Fill)
             .style(byteui::interaction::cards::button_card(
                 is_selected,
@@ -740,7 +852,7 @@ fn diff_area_view<'a>(
     state: &'a State,
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let Some(oid) = state.selected() else {
+    let Some(version) = state.selected() else {
         return container(
             text(crate::i18n::host_text(
                 "file_history.no_selected_version",
@@ -756,51 +868,59 @@ fn diff_area_view<'a>(
         .into();
     };
 
-    let header = row![
-        text(crate::i18n::host_text_args(
+    let caption = match version {
+        Version::Commit(id) => crate::i18n::host_text_args(
             "file_history.current_vs",
             "Current vs {sha}",
             locale,
-            &[("sha", &short_sha_of(state, oid))],
-        ))
-        .size(byteui::theme::font::label())
-        .color(byteui::theme::color::current().cream),
+            &[("sha", &id.short(7))],
+        ),
+        Version::Uncommitted => crate::i18n::host_text(
+            "file_history.uncommitted_vs",
+            "Uncommitted changes vs last commit",
+            locale,
+        ),
+    };
+    let header = row![
+        text(caption)
+            .size(byteui::theme::font::label())
+            .color(byteui::theme::color::current().cream),
         iced_widget::space::horizontal(),
-        rollback_button(state, oid, locale),
+        header_actions(state, version, locale),
     ]
     .spacing(8)
     .align_y(iced_widget::core::Alignment::Center)
     .height(Length::Fixed(header_row_height()));
 
-    let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = match state
-        .loaded_diff()
-    {
-        Some(loaded)
-            if loaded.oid == oid && matches!(loaded.content, DiffBlobContent::Text { .. }) =>
-        {
-            // CodeMirror 常开:留一块空区域给 Task 3 挂的 webview 合成
-            // (同 git-log-diff 计划 Task 7 的手法)。
-            container(iced_widget::Space::new())
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
-        }
-        Some(loaded) if loaded.oid == oid => {
-            // 已加载但判定不可渲染(二进制/超限/磁盘文件缺失)。
-            container(
-                    text(crate::i18n::host_text(
-                        "file_history.unrenderable",
-                        "(Binary file, over the size limit, or the on-disk file is missing; preview unavailable)",
-                        locale,
-                    ))
-                    .size(byteui::theme::font::caption())
-                        .color(byteui::theme::color::current().dim),
-                )
-                .padding(8)
-                .into()
-        }
-        _ => match state.diff_for(oid) {
-            None => container(
+    let note = |message: String, color: iced_widget::core::Color| {
+        container(
+            text(message)
+                .size(byteui::theme::font::caption())
+                .color(color),
+        )
+        .padding(8)
+    };
+    let dim = byteui::theme::color::current().dim;
+    let content: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
+        match (state.loaded_diff(), &state.diff_error) {
+            // 网页盖在这块空区域上。换版本时旧内容留着,直到新内容到达。
+            (Some(loaded), _) if matches!(loaded.content, DiffBlobContent::Text { .. }) => {
+                container(iced_widget::Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            }
+            (Some(loaded), _) if loaded.version == version => note(
+                crate::i18n::host_text(
+                    "file_history.unrenderable",
+                    "(Binary file, over the size limit, or the on-disk file is missing; preview unavailable)",
+                    locale,
+                ),
+                dim,
+            )
+            .into(),
+            (None, Some(err)) => note(err.clone(), byteui::theme::color::current().red).into(),
+            _ => container(
                 column![
                     byteui::feedback::math_curve::view_animated::<Message>(
                         byteui::feedback::math_curve::Curve::RoseThree,
@@ -812,43 +932,14 @@ fn diff_area_view<'a>(
                         locale,
                     ))
                     .size(byteui::theme::font::caption())
-                    .color(byteui::theme::color::current().dim),
+                    .color(dim),
                 ]
                 .spacing(6)
                 .align_x(iced_widget::core::Alignment::Center),
             )
             .padding(8)
             .into(),
-            Some(Err(err)) => container(
-                text(err.clone())
-                    .size(byteui::theme::font::caption())
-                    .color(byteui::theme::color::current().red),
-            )
-            .padding(8)
-            .into(),
-            Some(Ok(patch)) if patch.is_empty() => container(
-                text(crate::i18n::host_text(
-                    "file_history.content_same",
-                    "Identical content",
-                    locale,
-                ))
-                .size(byteui::theme::font::caption())
-                .color(byteui::theme::color::current().dim),
-            )
-            .padding(8)
-            .into(),
-            Some(Ok(patch)) => {
-                scrollable(crate::extensions::diff_render::colored_diff_lines(patch))
-                    .direction(scrollable::Direction::Vertical(
-                        byteui::interaction::scrollbar::scrollbar(),
-                    ))
-                    .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style())
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into()
-            }
-        },
-    };
+        };
 
     let mut col = column![header, content]
         .spacing(SECTION_SPACING)
@@ -858,7 +949,7 @@ fn diff_area_view<'a>(
         col = col.push(
             text(crate::i18n::host_text_args(
                 "file_history.rollback_failed",
-                "Rollback failed: {error}",
+                "Restore failed: {error}",
                 locale,
                 &[("error", err)],
             ))
@@ -869,36 +960,92 @@ fn diff_area_view<'a>(
     col.into()
 }
 
-fn rollback_button<'a>(
+/// 右上角操作:历史版本「恢复此版本」;未提交记录「丢弃改动」(带二次确认)。
+fn header_actions<'a>(
     state: &'a State,
-    oid: CommitId,
+    version: Version,
     locale: &'a str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let disabled = state.rollback_pending().is_some();
-    button(
-        text(crate::i18n::host_text(
-            "file_history.rollback",
-            "Roll back",
-            locale,
-        ))
-        .size(byteui::theme::font::label())
-        .color(byteui::theme::color::current().cream),
-    )
-    .on_press_maybe((!disabled).then_some(Message::RollbackRequest(oid)))
-    .padding([4, 10])
-    .style(byteui::feedback::dialog::action_button_style(
-        byteui::theme::color::current().cream,
-    ))
-    .into()
+    let idle = !state.rollback_pending();
+    let hint = |message: String, color| {
+        text(message)
+            .size(byteui::theme::font::caption())
+            .color(color)
+    };
+    match version {
+        Version::Commit(oid) => action_button(
+            crate::i18n::host_text("file_history.rollback", "Restore this version", locale),
+            idle.then_some(Message::RollbackRequest(oid)),
+        ),
+        Version::Uncommitted => {
+            let Some(working) = state.ok_snapshot().and_then(|s| s.working) else {
+                return iced_widget::Space::new().into();
+            };
+            // 从未提交过的文件没有可还原的版本。
+            if working.base.is_none() {
+                return iced_widget::Space::new().into();
+            }
+            let discard = crate::i18n::host_text("file_history.discard", "Discard changes", locale);
+            if working.staged {
+                return row![
+                    hint(
+                        crate::i18n::host_text(
+                            "file_history.discard_staged",
+                            "Has staged changes; discarding is not supported yet",
+                            locale,
+                        ),
+                        byteui::theme::color::current().dim,
+                    ),
+                    action_button(discard, None),
+                ]
+                .spacing(8)
+                .align_y(iced_widget::core::Alignment::Center)
+                .into();
+            }
+            if !state.confirm_discard {
+                return action_button(discard, idle.then_some(Message::DiscardRequest));
+            }
+            row![
+                hint(
+                    crate::i18n::host_text(
+                        "file_history.discard_confirm",
+                        "Discarded changes cannot be recovered",
+                        locale,
+                    ),
+                    byteui::theme::color::current().red,
+                ),
+                action_button(
+                    crate::i18n::host_text("file_history.discard_yes", "Discard", locale),
+                    idle.then_some(Message::DiscardConfirm),
+                ),
+                action_button(
+                    crate::i18n::host_text("file_history.discard_cancel", "Cancel", locale),
+                    Some(Message::DiscardCancel),
+                ),
+            ]
+            .spacing(8)
+            .align_y(iced_widget::core::Alignment::Center)
+            .into()
+        }
+    }
 }
 
-fn short_sha_of(state: &State, oid: CommitId) -> String {
-    state
-        .snapshot()
-        .and_then(|r| r.as_ref().ok())
-        .and_then(|s| s.entries.iter().find(|e| e.oid == oid))
-        .map(|e| e.short_sha.clone())
-        .unwrap_or_else(|| oid.short(7))
+/// 「发送给 Agent」粘进终端的文字。
+pub(crate) fn agent_reference_text(path: &str, commit: Option<&str>, locale: &str) -> String {
+    match commit {
+        Some(commit) => crate::i18n::host_text_args(
+            "file_history.agent_reference_at",
+            "File {path} at commit {commit}: ",
+            locale,
+            &[("path", path), ("commit", commit)],
+        ),
+        None => crate::i18n::host_text_args(
+            "file_history.agent_reference",
+            "File {path}: ",
+            locale,
+            &[("path", path)],
+        ),
+    }
 }
 
 /// commit 时间戳格式化,`YYYY-MM-DD HH:MM:SS`,UTC。跟
@@ -1046,19 +1193,11 @@ mod tests {
         }
     }
 
-    fn fake_loaded_diff(oid: CommitId, old: &str, new: &str) -> LoadedDiff {
-        LoadedDiff {
-            oid,
-            content: DiffBlobContent::Text {
-                old_text: old.into(),
-                new_text: new.into(),
-            },
-            body: bytegit::DiffBody::Hunks(Vec::new()),
-        }
-    }
-
     fn snapshot_with(entries: Vec<FileHistoryEntry>) -> FileHistorySnapshot {
-        FileHistorySnapshot { entries }
+        FileHistorySnapshot {
+            entries,
+            working: None,
+        }
     }
 
     fn fake_entry(oid: CommitId, summary: &str) -> FileHistoryEntry {
@@ -1098,53 +1237,6 @@ mod tests {
         assert!(snapshot.entries.is_empty());
     }
 
-    #[test]
-    fn diff_against_current_empty_when_content_matches_historical_version() {
-        let (_d, repo) = mkrepo();
-        let snapshot = build(&repo, Path::new("a.txt"), 10).unwrap();
-        let c1_oid = snapshot.entries[1].oid; // c1: a.txt == "one\n"
-        // 手动把磁盘内容改回 c1 时的样子,不提交——`diff_against_current`
-        // 读的是磁盘实时内容,不是 HEAD。
-        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
-        let patch = diff_against_current(&repo, Path::new("a.txt"), c1_oid).unwrap();
-        assert!(patch.is_empty(), "内容相同应返回空 patch: {patch:?}");
-    }
-
-    #[test]
-    fn diff_against_current_shows_changes_when_content_differs() {
-        let (_d, repo) = mkrepo();
-        let snapshot = build(&repo, Path::new("a.txt"), 10).unwrap();
-        let c1_oid = snapshot.entries[1].oid; // c1: a.txt == "one\n"
-        // 当前磁盘内容是 c3 之后的 "two\n",跟 c1 的 "one\n" 不同。
-        let patch = diff_against_current(&repo, Path::new("a.txt"), c1_oid).unwrap();
-        assert!(patch.contains("-one"), "应包含删除旧行: {patch:?}");
-        assert!(patch.contains("+two"), "应包含新增行: {patch:?}");
-    }
-
-    #[test]
-    fn rollback_to_writes_historical_bytes_to_disk() {
-        let (_d, repo) = mkrepo();
-        let snapshot = build(&repo, Path::new("a.txt"), 10).unwrap();
-        let c1_oid = snapshot.entries[1].oid; // c1: a.txt == "one\n"
-        rollback_to(&repo, Path::new("a.txt"), c1_oid, "zh-CN").expect("回滚应成功");
-        let content = std::fs::read_to_string(repo.join("a.txt")).unwrap();
-        assert_eq!(content, "one\n", "回滚后磁盘内容应变回 c1 时的字节");
-    }
-
-    #[test]
-    fn rollback_to_then_diff_against_current_is_empty() {
-        let (_d, repo) = mkrepo();
-        let snapshot = build(&repo, Path::new("a.txt"), 10).unwrap();
-        let c1_oid = snapshot.entries[1].oid;
-        rollback_to(&repo, Path::new("a.txt"), c1_oid, "zh-CN").unwrap();
-        let patch = diff_against_current(&repo, Path::new("a.txt"), c1_oid).unwrap();
-        assert!(
-            patch.is_empty(),
-            "回滚后跟同一版本对比应是内容相同: {patch:?}"
-        );
-    }
-
-    /// 在 `repo` 里写入 `rel`(任意字节)并提交。
     fn commit_bytes(repo: &Path, rel: &str, bytes: &[u8], msg: &str) {
         let full = repo.join(rel);
         if let Some(parent) = full.parent() {
@@ -1198,16 +1290,13 @@ mod tests {
     }
 
     #[test]
-    fn diff_rollback_and_previous_commit_in_a_repo_subdirectory_use_project_relative_paths() {
+    fn rollback_and_previous_commit_in_a_repo_subdirectory_use_project_relative_paths() {
         let (_d, repo) = mkrepo();
         commit_bytes(&repo, "sub/s.txt", b"s1\n", "add s");
         commit_bytes(&repo, "sub/s.txt", b"s2\n", "change s");
         let project = repo.join("sub");
         let snapshot = build(&project, Path::new("s.txt"), 10).unwrap();
         let first = snapshot.entries[1].oid;
-
-        let patch = diff_against_current(&project, Path::new("s.txt"), first).unwrap();
-        assert!(patch.contains("-s1") && patch.contains("+s2"), "{patch}");
 
         let prev = previous_commit(&project, Path::new("s.txt")).unwrap();
         assert_eq!(prev, Some(first));
@@ -1349,27 +1438,6 @@ mod tests {
         assert_eq!(previous_commit(&repo, Path::new("nope.txt")).unwrap(), None);
     }
 
-    #[test]
-    fn diff_against_current_truncates_and_appends_the_notice() {
-        let dir = tempfile::tempdir().unwrap();
-        let repo = dir.path().to_path_buf();
-        git(&repo, &["init", "-q"]);
-        let many: String = (0..5000).map(|i| format!("line {i}\n")).collect();
-        commit_bytes(&repo, "big.txt", many.as_bytes(), "big");
-        let changed: String = (0..5000).map(|i| format!("changed {i}\n")).collect();
-        std::fs::write(repo.join("big.txt"), &changed).unwrap();
-        let c1 = build(&repo, Path::new("big.txt"), 10).unwrap().entries[0].oid;
-        let patch = diff_against_current(&repo, Path::new("big.txt"), c1).unwrap();
-        assert!(
-            patch.ends_with("\n… diff 过长,已截断显示\n"),
-            "{}",
-            &patch[patch.len() - 40..]
-        );
-        assert!(patch.len() >= MAX_PATCH_CHARS);
-        assert!(patch.len() < MAX_PATCH_CHARS + 500);
-    }
-
-    /// 从提交详情打开时默认选中那条提交;它不在列表里就退回第一条。
     #[tokio::test]
     async fn the_requested_commit_is_selected_when_listed() {
         let handle = tokio::runtime::Handle::current();
@@ -1390,7 +1458,10 @@ mod tests {
                 &handle,
                 |_| {},
             );
-            assert_eq!(state.unwrap().selected(), Some(fake_oid(expected)));
+            assert_eq!(
+                state.unwrap().selected(),
+                Some(Version::Commit(fake_oid(expected)))
+            );
         }
     }
 
@@ -1464,352 +1535,185 @@ mod tests {
             &handle,
             |_| {},
         );
-        assert_eq!(state.unwrap().selected(), Some(oid1));
+        assert_eq!(state.unwrap().selected(), Some(Version::Commit(oid1)));
     }
 
-    #[tokio::test]
-    async fn select_commit_with_cached_diff_does_not_respawn() {
-        let mut state = Some(State::new(target()));
-        let oid = fake_oid(3);
-        {
-            let s = state.as_mut().unwrap();
-            s.diff_cache.insert(oid, Ok("cached".to_string()));
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::SelectCommit(oid),
-            "zh-CN",
-            &handle,
-            |_| panic!("已缓存的 diff 不该重新触发查询"),
+    #[test]
+    fn uncommitted_state_tracks_staged_and_untracked_files() {
+        let (_dir, repo) = mkrepo();
+        let working = |file: &str| build(&repo, Path::new(file), 10).unwrap().working;
+        assert_eq!(working("a.txt"), None, "干净的文件没有未提交记录");
+
+        std::fs::write(repo.join("a.txt"), "three\n").unwrap();
+        let dirty = working("a.txt").unwrap();
+        assert!(dirty.base.is_some() && !dirty.staged);
+
+        git(&repo, &["add", "a.txt"]);
+        assert!(working("a.txt").unwrap().staged);
+
+        std::fs::write(repo.join("new.txt"), "n\n").unwrap();
+        assert_eq!(
+            working("new.txt").unwrap().base,
+            None,
+            "新文件没有可还原的版本"
         );
-        assert_eq!(state.unwrap().selected(), Some(oid));
+    }
+
+    #[test]
+    fn uncommitted_diff_lists_a_new_file_as_all_added_and_full_body_fills_context() {
+        use crate::extensions::diff_content::{full_body, uncommitted_diff};
+        let (_dir, repo) = mkrepo();
+        let git_repo = Repo::discover(&repo).unwrap();
+        std::fs::write(repo.join("new.txt"), "x\ny\n").unwrap();
+        let diff = uncommitted_diff(&git_repo, None, Path::new("new.txt")).unwrap();
+        let bytegit::DiffBody::Hunks(hunks) = diff.body else {
+            panic!("文本应给出分段");
+        };
+        assert_eq!(hunks[0].lines.len(), 2);
+
+        let lines: String = (1..=40).map(|n| format!("l{n}\n")).collect();
+        commit_bytes(&repo, "long.txt", lines.as_bytes(), "long");
+        let changed = lines.replace("l5\n", "five\nextra\n").replace("l30\n", "");
+        std::fs::write(repo.join("long.txt"), &changed).unwrap();
+        let base = git_repo.head().unwrap().commit;
+        let diff = uncommitted_diff(&git_repo, base, Path::new("long.txt")).unwrap();
+        let bytegit::DiffBody::Hunks(full) = full_body(&diff.body, &changed) else {
+            panic!("文本应给出分段");
+        };
+        assert_eq!(full.len(), 1);
+        let side = |pick: fn(&bytegit::DiffLine) -> Option<u32>| {
+            full[0].lines.iter().filter_map(pick).collect::<Vec<_>>()
+        };
+        assert_eq!(side(|l| l.new_no), (1..=40).collect::<Vec<_>>());
+        assert_eq!(side(|l| l.old_no), (1..=40).collect::<Vec<_>>());
+    }
+
+    fn loaded_state(working: Option<Working>) -> Option<State> {
+        let mut state = State::new(target());
+        state.snapshot = Some(Ok(FileHistorySnapshot {
+            entries: vec![fake_entry(fake_oid(1), "c1")],
+            working,
+        }));
+        Some(state)
+    }
+
+    fn send(state: &mut Option<State>, msg: Message) {
+        let handle = tokio::runtime::Handle::current();
+        update(state, msg, "en", &handle, |_| {});
     }
 
     #[tokio::test]
-    async fn diff_loaded_caches_result() {
+    async fn uncommitted_is_selected_first_and_referenced_without_a_commit() {
+        let working = Some(Working {
+            base: Some(fake_oid(1)),
+            staged: false,
+        });
         let mut state = Some(State::new(target()));
-        let oid = fake_oid(4);
-        let handle = tokio::runtime::Handle::current();
-        update(
+        let snapshot = loaded_state(working).unwrap().snapshot.unwrap();
+        send(
             &mut state,
-            Message::DiffLoaded(
+            Message::SnapshotLoaded(target().repo_path, target().file_path, snapshot),
+        );
+        let s = state.as_ref().unwrap();
+        assert_eq!(s.selected(), Some(Version::Uncommitted));
+        assert_eq!(s.current_version(), Some(None));
+        assert_eq!(s.agent_reference(), Some(("a.txt".to_string(), None)));
+
+        send(
+            &mut state,
+            Message::SelectVersion(Version::Commit(fake_oid(1))),
+        );
+        let (_, sha) = state.unwrap().agent_reference().unwrap();
+        assert_eq!(sha, Some(fake_oid(1).short(7)));
+    }
+
+    #[tokio::test]
+    async fn discard_needs_a_confirmation_and_refuses_staged_files() {
+        let clean_index = Working {
+            base: Some(fake_oid(1)),
+            staged: false,
+        };
+        let mut state = loaded_state(Some(clean_index));
+        send(&mut state, Message::DiscardConfirm);
+        assert!(
+            !state.as_ref().unwrap().rollback_pending(),
+            "没点过丢弃就确认不生效"
+        );
+        send(&mut state, Message::DiscardRequest);
+        send(&mut state, Message::DiscardCancel);
+        send(&mut state, Message::DiscardConfirm);
+        assert!(!state.as_ref().unwrap().rollback_pending());
+        send(&mut state, Message::DiscardRequest);
+        send(&mut state, Message::DiscardConfirm);
+        assert!(state.as_ref().unwrap().rollback_pending());
+
+        let mut staged = loaded_state(Some(Working {
+            staged: true,
+            ..clean_index
+        }));
+        send(&mut staged, Message::DiscardRequest);
+        send(&mut staged, Message::DiscardConfirm);
+        assert!(!staged.unwrap().rollback_pending());
+    }
+
+    #[tokio::test]
+    async fn switching_versions_keeps_the_previous_diff_until_the_new_one_arrives() {
+        let mut state = loaded_state(None);
+        send(
+            &mut state,
+            Message::SelectVersion(Version::Commit(fake_oid(1))),
+        );
+        let generation = state.as_ref().unwrap().diff_content_generation;
+        send(
+            &mut state,
+            Message::DiffContentLoaded(
                 target().repo_path,
                 target().file_path,
-                oid,
-                Ok("patch text".to_string()),
+                generation,
+                Ok(workdir_text("a\n", "b\n")),
             ),
-            "zh-CN",
-            &handle,
-            |_| {},
         );
-        assert_eq!(
-            state.unwrap().diff_for(oid),
-            Some(&Ok("patch text".to_string()))
-        );
-    }
-
-    #[tokio::test]
-    async fn diff_loaded_ignores_result_for_different_target() {
-        // 弹窗对文件 A 打开时发出的 diff 查询,晚到达时弹窗已经关了又对
-        // 另一个文件 B 重开——不能把 A 的 diff 插进 B 的缓存里(即便两者
-        // 恰好用了同一个 oid,比如一次全仓格式化提交)。
-        let mut state = Some(State::new(target()));
-        let oid = fake_oid(8);
-        let other_file = PathBuf::from("b.txt");
-        let handle = tokio::runtime::Handle::current();
-        update(
+        state.as_mut().unwrap().set_diff_webview_ready(true);
+        send(
             &mut state,
-            Message::DiffLoaded(
+            Message::SelectVersion(Version::Commit(fake_oid(2))),
+        );
+        let s = state.as_ref().unwrap();
+        assert!(s.loaded_diff().is_some(), "旧内容留着,网页才不会被拆掉");
+        assert!(s.diff_webview_ready());
+
+        // 过期代次的结果丢弃。
+        send(
+            &mut state,
+            Message::DiffContentLoaded(
                 target().repo_path,
-                other_file,
-                oid,
-                Ok("diff for a different file".to_string()),
+                target().file_path,
+                generation,
+                Err("stale".to_string()),
             ),
-            "zh-CN",
-            &handle,
-            |_| {},
         );
-        assert!(
-            state.unwrap().diff_for(oid).is_none(),
-            "file_path 不匹配,结果应被丢弃"
-        );
+        assert!(state.unwrap().loaded_diff().is_some());
     }
 
     #[tokio::test]
-    async fn rollback_request_sets_pending_and_clears_previous_error() {
-        let mut state = Some(State::new(target()));
-        {
-            let s = state.as_mut().unwrap();
-            s.rollback_error = Some("上一次失败".to_string());
-        }
-        let oid = fake_oid(5);
-        let handle = tokio::runtime::Handle::current();
-        update(
+    async fn restore_done_err_is_shown_and_clears_pending() {
+        let mut state = loaded_state(None);
+        send(&mut state, Message::RollbackRequest(fake_oid(1)));
+        send(
             &mut state,
-            Message::RollbackRequest(oid),
-            "zh-CN",
-            &handle,
-            |_| {},
+            Message::RollbackDone(Err("写入失败".to_string())),
         );
         let s = state.unwrap();
-        assert_eq!(s.rollback_pending(), Some(oid));
-        assert!(s.rollback_error().is_none());
-    }
-
-    #[tokio::test]
-    async fn rollback_done_err_sets_error_and_clears_pending() {
-        let mut state = Some(State::new(target()));
-        let oid = fake_oid(6);
-        {
-            let s = state.as_mut().unwrap();
-            s.rollback_pending = Some(oid);
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::RollbackDone(oid, Err("写入失败".to_string())),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        let s = state.unwrap();
-        assert!(s.rollback_pending().is_none());
+        assert!(!s.rollback_pending());
         assert_eq!(s.rollback_error(), Some("写入失败"));
     }
 
-    #[tokio::test]
-    async fn rollback_done_ok_clears_entire_diff_cache() {
-        // 回滚改的是整个工作区文件的实时内容,不能只清掉被回滚到的这一个
-        // oid——之前为其它提交缓存的 diff(都是"某提交 vs 回滚前的工作区
-        // 内容")全部失效,必须整体清空。
-        let mut state = Some(State::new(target()));
-        let rolled_back_oid = fake_oid(7);
-        let other_oid = fake_oid(8);
-        {
-            let s = state.as_mut().unwrap();
-            s.rollback_pending = Some(rolled_back_oid);
-            s.selected = Some(other_oid);
-            s.diff_cache.insert(rolled_back_oid, Ok("a".to_string()));
-            s.diff_cache.insert(other_oid, Ok("b".to_string()));
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::RollbackDone(rolled_back_oid, Ok(())),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        let s = state.unwrap();
-        assert!(s.rollback_pending().is_none());
-        assert!(s.diff_for(rolled_back_oid).is_none());
-        assert!(
-            s.diff_for(other_oid).is_none(),
-            "回滚后其它提交的旧缓存也该失效,不能只清被回滚到的那一个"
-        );
-    }
-
-    #[tokio::test]
-    async fn diff_content_loaded_ignored_when_target_no_longer_matches() {
-        let mut state = Some(State::new(target()));
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DiffContentLoaded(
-                PathBuf::from("/tmp/some-other-repo"),
-                target().file_path,
-                fake_oid(1),
-                0,
-                Ok(workdir_text("a", "b")),
-            ),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        assert!(
-            state.as_ref().unwrap().loaded_diff().is_none(),
-            "repo_path 对不上目标,结果应被丢弃"
-        );
-    }
-
-    #[tokio::test]
-    async fn diff_content_loaded_applied_when_target_matches() {
-        let mut state = Some(State::new(target()));
-        if let Some(s) = &mut state {
-            s.selected = Some(fake_oid(1)); // 迟到结果核对:必须是当前选中项。
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DiffContentLoaded(
-                target().repo_path,
-                target().file_path,
-                fake_oid(1),
-                0,
-                Ok(workdir_text("a", "b")),
-            ),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        let loaded = state
-            .as_ref()
-            .unwrap()
-            .loaded_diff()
-            .expect("目标匹配的结果应该落地");
-        assert_eq!(loaded.oid, fake_oid(1));
-        assert!(matches!(loaded.content, DiffBlobContent::Text { .. }));
-    }
-
-    #[tokio::test]
-    async fn diff_content_loaded_ignored_when_oid_no_longer_selected() {
-        let mut state = Some(State::new(target()));
-        if let Some(s) = &mut state {
-            s.selected = Some(fake_oid(2)); // 用户已切到别的版本。
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DiffContentLoaded(
-                target().repo_path,
-                target().file_path,
-                fake_oid(1),
-                0,
-                Ok(workdir_text("a", "b")),
-            ),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        assert!(
-            state.as_ref().unwrap().loaded_diff().is_none(),
-            "oid 已不是当前选中项,迟到的结果应丢弃"
-        );
-    }
-
-    #[tokio::test]
-    async fn diff_content_loaded_ignored_when_generation_is_stale() {
-        // 回归测试:模拟"选中提交 X 后又快速回滚"——两条独立的 content 加载
-        // 都是对同一个 oid 发起的,`selected` 核对不出区别,只有代次核对能
-        // 挡住回滚前发起、回滚后才落地的过期结果。
-        let mut state = Some(State::new(target()));
-        if let Some(s) = &mut state {
-            s.selected = Some(fake_oid(1));
-            s.diff_content_generation = 2; // 已经又发出一次新的加载(第 2 代)。
-            s.loaded_diff = Some(fake_loaded_diff(
-                fake_oid(1),
-                "post-rollback",
-                "post-rollback",
-            ));
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DiffContentLoaded(
-                target().repo_path,
-                target().file_path,
-                fake_oid(1),
-                1, // 第 1 代(回滚前发起)的结果,迟到。
-                Ok(workdir_text("pre-rollback", "pre-rollback")),
-            ),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        let loaded = state.as_ref().unwrap().loaded_diff().expect("不该被清空");
-        assert_eq!(loaded.oid, fake_oid(1));
-        let DiffBlobContent::Text { old_text, .. } = &loaded.content else {
-            panic!("应保留 post-rollback 那份内容");
-        };
+    #[test]
+    fn agent_reference_text_includes_the_commit_only_for_historical_versions() {
         assert_eq!(
-            old_text, "post-rollback",
-            "过期一代的结果不该覆盖当前一代已经落地的内容"
+            agent_reference_text("src/a.rs", None, "en"),
+            "File src/a.rs: "
         );
-    }
-
-    #[tokio::test]
-    async fn select_commit_clears_stale_loaded_diff() {
-        let mut state = Some(State::new(target()));
-        if let Some(s) = &mut state {
-            s.loaded_diff = Some(fake_loaded_diff(fake_oid(9), "old", "old"));
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::SelectCommit(fake_oid(2)),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        assert!(
-            state.as_ref().unwrap().loaded_diff().is_none(),
-            "换选中提交后必须先清空旧内容"
-        );
-    }
-
-    #[tokio::test]
-    async fn rollback_done_success_clears_loaded_diff() {
-        let mut state = Some(State::new(target()));
-        if let Some(s) = &mut state {
-            s.selected = Some(fake_oid(3));
-            s.loaded_diff = Some(fake_loaded_diff(fake_oid(3), "old", "old"));
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::RollbackDone(fake_oid(3), Ok(())),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        assert!(
-            state.as_ref().unwrap().loaded_diff().is_none(),
-            "回滚成功后磁盘内容已变,旧的 CodeMirror 内容必须清空、等待重新加载"
-        );
-    }
-
-    #[tokio::test]
-    async fn diff_content_loaded_err_resets_ready_and_sent_for() {
-        // 同 git_log.rs 的等价分支:失败结果落地后,旧的"已 ready"/"已
-        // 送达"状态不能带到下一次成功加载后重新挂载的新 webview 实例上。
-        let mut state = Some(State::new(target()));
-        if let Some(s) = &mut state {
-            s.selected = Some(fake_oid(1));
-            s.set_diff_webview_ready(true);
-            s.set_diff_sent_for(fake_oid(1));
-        }
-        let handle = tokio::runtime::Handle::current();
-        update(
-            &mut state,
-            Message::DiffContentLoaded(
-                target().repo_path,
-                target().file_path,
-                fake_oid(1),
-                0,
-                Err("磁盘文件已不存在".to_string()),
-            ),
-            "zh-CN",
-            &handle,
-            |_| {},
-        );
-        let s = state.as_ref().unwrap();
-        assert!(s.loaded_diff().is_none(), "失败后旧内容必须清空");
-        assert!(!s.diff_webview_ready(), "失败后旧的 ready 状态不能带过来");
-        assert!(s.diff_sent_for().is_none(), "失败后旧的送达记录不能带过来");
-    }
-
-    #[tokio::test]
-    async fn set_diff_webview_ready_resets_sent_oid() {
-        let mut state = Some(State::new(target()));
-        let s = state.as_mut().unwrap();
-        s.set_diff_sent_for(fake_oid(1));
-        assert_eq!(s.diff_sent_for(), Some(fake_oid(1)));
-        s.set_diff_webview_ready(true);
-        assert!(s.diff_webview_ready());
-        assert!(
-            s.diff_sent_for().is_none(),
-            "webview 确认 ready 后要强制下一帧重发一次当前内容"
-        );
+        assert!(agent_reference_text("src/a.rs", Some("abc1234"), "en").contains("abc1234"));
     }
 }
