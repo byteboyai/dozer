@@ -214,6 +214,27 @@ fn browser_playbook_is_shipped_only_when_browser_tools_are() {
 }
 
 #[test]
+fn ssh_playbook_is_shipped_only_when_ssh_tools_are() {
+    let client = || Client::new(PathBuf::from("/nonexistent/dozerd.sock"));
+    let instructions = |server: DozerMcpServer| server.get_info().instructions.unwrap_or_default();
+
+    let with_ssh = instructions(DozerMcpServer::new(client(), "x".into()));
+    assert!(with_ssh.contains("ssh_list_hosts"));
+    assert!(with_ssh.contains("not_connected"));
+
+    let without = instructions(DozerMcpServer::with_options(
+        client(),
+        None,
+        McpFeatures {
+            ssh: false,
+            ..McpFeatures::all()
+        },
+        "no-ssh".into(),
+    ));
+    assert!(!without.contains("ssh_"), "{without:?}");
+}
+
+#[test]
 fn ssh_group_tools_appear_only_when_the_feature_is_on() {
     for name in [
         "ssh_list_hosts",

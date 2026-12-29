@@ -17,5 +17,15 @@ pub const BROWSER_PLAYBOOK: &str = "\
 8. 面板真的不可用时错误类别是 project_unavailable / target_unavailable，按提示让用户处理，不要假设操作已生效。
 ";
 
+/// SSH 工具启用时下发。有些客户端(如 opencode)不直接把 MCP 工具列给模型,
+/// 没有这段说明,模型不会想到去搜,只会自己敲 `ssh`。
+pub const SSH_PLAYBOOK: &str = "\
+SSH 主机操作指引（用户在 Dozer 里配置的远程主机，ssh_* 是唯一接口）：
+1. 用户提到 Dozer 里的主机、SSH 主机或某台主机的名字时，先 ssh_list_hosts 拿到主机，再用其余 ssh_* 工具。
+2. 不要自己在命令行里敲 ssh / scp / sftp，也不要翻 ~/.ssh/config 或 Dozer 的配置文件找主机和凭据。
+3. 连接只能由用户在 SSH 面板里打开；返回 not_connected 时请用户连接该主机，不要换别的办法连。
+4. 在远端执行命令用 ssh_exec（敲进用户的终端，用户看得到），读写文件用 ssh_sftp_*。
+";
+
 /// 任务面板与项目记忆的指引,正文在 `dozer_core::guidance`(只维护一处)。
 pub use dozer_core::guidance::{MEMORY_PLAYBOOK, TODO_PLAYBOOK};
