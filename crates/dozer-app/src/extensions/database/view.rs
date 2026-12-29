@@ -1173,6 +1173,61 @@ fn pager_button<'a>(
         )
 }
 
+/// “复制 ▾”“导出 ▾”两个下拉和它们的范围说明。`insert` 只对关系型表页签开放。
+fn export_bar<'a>(
+    tab_id: usize,
+    rows: usize,
+    insert: bool,
+    locale: &str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let formats = move || {
+        let mut formats = vec![
+            ExportFormat::Csv,
+            ExportFormat::Json,
+            ExportFormat::Markdown,
+        ];
+        if insert {
+            formats.push(ExportFormat::Insert);
+        }
+        formats
+    };
+    let pick = |label: String, message: fn(usize, ExportFormat) -> Message| {
+        let colors = byteui::theme::color::current();
+        iced_widget::pick_list(formats(), None::<ExportFormat>, move |f| message(tab_id, f))
+            .placeholder(label)
+            .padding([3.0, 8.0])
+            .text_size(byteui::theme::font::caption_sm())
+            .style(
+                move |_t: &iced_widget::Theme, _s| iced_widget::pick_list::Style {
+                    text_color: colors.cream,
+                    placeholder_color: colors.cream,
+                    handle_color: colors.dim,
+                    background: colors.card.into(),
+                    border: iced_widget::core::Border {
+                        color: colors.border,
+                        width: 1.0,
+                        radius: 4.0.into(),
+                    },
+                },
+            )
+    };
+    row![
+        pick(t("export.copy", "Copy", locale), Message::CopyResult),
+        pick(t("export.save", "Export", locale), Message::ExportResult),
+        text(t_args(
+            "export.scope",
+            "{n} rows on this page",
+            locale,
+            &[("n", &rows.to_string())],
+        ))
+        .size(byteui::theme::font::caption_sm())
+        .color(byteui::theme::color::current().dim),
+    ]
+    .spacing(8)
+    .align_y(iced_widget::core::Alignment::Center)
+    .into()
+}
+
 pub(crate) fn browse_view<'a>(
     tab_id: usize,
     b: &'a BrowseState,
@@ -1286,6 +1341,12 @@ pub(crate) fn browse_view<'a>(
             );
         }
         Some(result) => {
+            col = col.push(export_bar(
+                tab_id,
+                result.rows.len(),
+                sort_kind.is_some(),
+                locale,
+            ));
             col = col.push(view_grid(
                 tab_id,
                 b.run_seq,
@@ -1388,6 +1449,7 @@ pub(crate) fn query_view<'a>(
             );
         }
         Some(QueryOutcome::Rows(result)) => {
+            col = col.push(export_bar(tab_id, result.rows.len(), false, locale));
             col = col.push(view_grid(tab_id, q.run_seq, result, &q.grid, None));
             if let Some(detail) = view_detail(tab_id, result, &q.grid, locale) {
                 col = col.push(detail);

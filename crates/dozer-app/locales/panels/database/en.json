@@ -1,4 +1,9 @@
 {
+  "cell.copy_row": "Copy Row (JSON)",
+  "export.copy": "Copy",
+  "export.save": "Export",
+  "export.scope": "{n} rows on this page",
+  "toast.export_failed": "Failed to save the export: {error}",
   "cell.title": "{column} (row {row})",
   "cell.copy": "Copy",
   "cell.copy_value": "Copy Cell",

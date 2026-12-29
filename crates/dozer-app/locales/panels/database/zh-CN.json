@@ -1,4 +1,9 @@
 {
+  "cell.copy_row": "复制整行(JSON)",
+  "export.copy": "复制",
+  "export.save": "导出",
+  "export.scope": "本页 {n} 行",
+  "toast.export_failed": "导出文件保存失败:{error}",
   "cell.title": "{column}(第 {row} 行)",
   "cell.copy": "复制",
   "cell.copy_value": "复制单元格",

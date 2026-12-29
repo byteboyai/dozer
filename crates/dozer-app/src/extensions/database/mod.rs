@@ -6,12 +6,14 @@
 //! 阶段,见
 //! `docs/superpowers/specs/2026-08-08-database-panel-phase1-design.md`。
 
+mod export;
 mod grid;
 mod load;
 mod state;
 mod update;
 mod view;
 
+pub(crate) use export::*;
 pub(crate) use grid::*;
 pub(crate) use load::*;
 pub(crate) use state::*;

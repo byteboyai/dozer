@@ -622,6 +622,9 @@ pub enum Message {
     CellContextMenu(usize, usize, usize),
     /// 把这段文字写进系统剪贴板。
     CopyText(String),
+    CopyResult(usize, ExportFormat),
+    ExportResult(usize, ExportFormat),
+    ExportFailed(dozer_model::LocalizedText),
     BrowsePageSizeChanged(usize, u32),
     BrowsePrev(usize),
     BrowseNext(usize),

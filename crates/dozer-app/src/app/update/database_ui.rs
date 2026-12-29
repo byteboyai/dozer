@@ -34,6 +34,15 @@ pub(super) fn database_tab_action(
 }
 
 impl App {
+    /// 当前项目某个数据库页签的导出内容,见 `database::export_payload`。
+    pub(crate) fn database_export_payload(
+        &self,
+        tab_id: usize,
+        format: database::ExportFormat,
+    ) -> Option<(String, String)> {
+        database::export_payload(&self.active_workspace()?.database, tab_id, format)
+    }
+
     pub(super) fn update_database_ui(&mut self, msg: database::Message) {
         match msg {
             database::Message::TestConnectionResult(project_id, source_id, result) => {

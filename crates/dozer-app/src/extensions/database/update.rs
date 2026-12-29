@@ -528,6 +528,18 @@ pub fn update(
             select_cell(ws_state, tab_id, row, column);
         }
         Message::CopyText(content) => copy_text(ws_state, content),
+        Message::CopyResult(tab_id, format) => {
+            if let Some((_, content)) = export_payload(ws_state, tab_id, format) {
+                copy_text(ws_state, content);
+            }
+        }
+        // 系统保存框要在窗口事件层弹,见 `platform/window_events.rs`。
+        Message::ExportResult(..) => {}
+        Message::ExportFailed(message) => {
+            ws_state
+                .outbox
+                .push(LOG, crate::extensions::toast::Level::Error, message);
+        }
         Message::BrowseSort(tab_id, column) => {
             let Some(kind) = ws_state
                 .content

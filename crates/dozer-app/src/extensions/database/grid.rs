@@ -334,6 +334,15 @@ pub(crate) fn cell_menu_items(
         ),
         Item::entry(
             None,
+            super::t("cell.copy_row", "Copy Row (JSON)", locale),
+            Message::CopyText(super::to_json(&QueryResult {
+                columns: result.columns.clone(),
+                rows: vec![result.rows[row].clone()],
+                truncated: false,
+            })),
+        ),
+        Item::entry(
+            None,
             super::t("cell.copy_column", "Copy Column Name", locale),
             Message::CopyText(name.clone()),
         ),
