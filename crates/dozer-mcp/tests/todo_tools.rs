@@ -706,6 +706,45 @@ async fn get_todo_commits_lists_tagged_and_possible_commits() {
     drop(f.repo);
 }
 
+/// 长时间段的任务能命中很多提交:条数和说明长度有上限并标明;没复核过的排前面,
+/// 复核后再取就能看到剩下的。
+#[tokio::test]
+async fn get_todo_commits_is_capped_and_says_so() {
+    let f = review_fixture().await;
+    let long = format!("long (todo #{})\n\n{}", f.todo_id, "长".repeat(3000));
+    f.repo.commit_file_at("long.txt", "l", &long, now_secs());
+    for n in 0..50 {
+        let message = format!("more {n} (todo #{})", f.todo_id);
+        f.repo
+            .commit_file_at(&format!("{n}.txt"), "x", &message, now_secs());
+    }
+    let value = f.commits().await;
+    assert_eq!(value["total_commits"], 53);
+    assert_eq!(value["truncated"], true);
+    let listed = value["commits"].as_array().unwrap().clone();
+    assert_eq!(listed.len(), 50);
+    let cut = listed
+        .iter()
+        .find(|c| c["summary"].as_str().unwrap().starts_with("long"))
+        .expect("长说明的提交在列表里");
+    assert_eq!(cut["message_truncated"], true);
+    assert_eq!(cut["message"].as_str().unwrap().chars().count(), 2000);
+
+    let first = listed[0]["commit"].as_str().unwrap().to_string();
+    f.submit(f.todo_id, &[(&first, true, "对得上")])
+        .await
+        .unwrap();
+    let again = f.commits().await;
+    assert!(
+        again["commits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["commit"] != first.as_str()),
+        "复核过的排到后面,给没复核的让位"
+    );
+}
+
 #[tokio::test]
 async fn submitted_reviews_show_up_on_the_next_read() {
     let f = review_fixture().await;

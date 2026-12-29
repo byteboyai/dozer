@@ -4,12 +4,17 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use bytegit::{GitErrorKind, Repo};
-use dozer_model::links::{CommitFacts, MAX_COMMITS, apply_reviews, classify, floor_to_second};
+use dozer_model::links::{
+    CommitFacts, MAX_COMMITS, ReviewedCommit, apply_reviews, classify, floor_to_second,
+};
 use dozer_model::{CommitReview, WorkInterval};
 use serde_json::{Value, json};
 
 /// 每个提交最多列出多少个改动文件。
 const MAX_FILES: usize = 50;
+/// 一次最多列多少条提交、每条说明最多多少字:长时间段的任务能命中几百条。
+const MAX_LISTED: usize = 50;
+const MAX_MESSAGE_CHARS: usize = 2000;
 
 /// 可以被复核的提交:本地分支、非合并、任务创建之后的最新 [`MAX_COMMITS`] 条。
 pub(crate) fn candidates(dir: &Path, created_ms: u64) -> Result<Vec<CommitFacts>, String> {
@@ -71,38 +76,53 @@ pub(crate) fn read(dir: &Path, task: TaskCommits) -> Result<Value, String> {
     let commits = candidates(dir, task.created_ms)?;
     let repo = open(dir)?;
     let grouped = group(&task, &commits);
-    let mut listed = Vec::new();
-    for (group, entries) in [
+    let mut entries: Vec<(&str, ReviewedCommit)> = [
         ("confirmed", grouped.confirmed),
         ("reviewed", grouped.reviewed),
         ("possible", grouped.possible),
         ("rejected", grouped.rejected),
-    ] {
-        for entry in entries {
-            let files: Vec<String> = entry
-                .commit
-                .sha
-                .parse()
-                .ok()
-                .and_then(|id| repo.commit_files(id).ok())
-                .unwrap_or_default()
-                .iter()
-                .take(MAX_FILES)
-                .map(|f| f.path.to_string_lossy().into_owned())
-                .collect();
-            let review = entry
-                .review
-                .map(|r| json!({"belongs": r.belongs, "reason": r.reason, "agent": r.agent}));
-            listed.push(json!({
-                "commit": entry.commit.sha,
-                "summary": entry.commit.summary,
-                "message": entry.commit.message,
-                "time_ms": entry.commit.time_ms,
-                "files": files,
-                "group": group,
-                "review": review,
-            }));
-        }
+    ]
+    .into_iter()
+    .flat_map(|(group, entries)| entries.into_iter().map(move |entry| (group, entry)))
+    .collect();
+    // 没复核过的排前面:超出上限时,写回复核后再取一次就能看到剩下的。
+    entries.sort_by_key(|(_, entry)| entry.review.is_some());
+    let total = entries.len();
+    entries.truncate(MAX_LISTED);
+    let mut listed = Vec::new();
+    for (group, entry) in entries {
+        let files: Vec<String> = entry
+            .commit
+            .sha
+            .parse()
+            .ok()
+            .and_then(|id| repo.commit_files(id).ok())
+            .unwrap_or_default()
+            .iter()
+            .take(MAX_FILES)
+            .map(|f| f.path.to_string_lossy().into_owned())
+            .collect();
+        let review = entry
+            .review
+            .map(|r| json!({"belongs": r.belongs, "reason": r.reason, "agent": r.agent}));
+        let mut message = entry.commit.message;
+        let message_truncated = match message.char_indices().nth(MAX_MESSAGE_CHARS) {
+            Some((at, _)) => {
+                message.truncate(at);
+                true
+            }
+            None => false,
+        };
+        listed.push(json!({
+            "commit": entry.commit.sha,
+            "summary": entry.commit.summary,
+            "message": message,
+            "message_truncated": message_truncated,
+            "time_ms": entry.commit.time_ms,
+            "files": files,
+            "group": group,
+            "review": review,
+        }));
     }
     let intervals: Vec<Value> = task
         .intervals
@@ -112,6 +132,8 @@ pub(crate) fn read(dir: &Path, task: TaskCommits) -> Result<Value, String> {
     Ok(json!({
         "task": {"id": task.todo_id, "text": task.text},
         "intervals": intervals,
+        "total_commits": total,
+        "truncated": total > listed.len(),
         "commits": listed,
     }))
 }

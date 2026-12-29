@@ -2246,7 +2246,7 @@
   },
   {
     "name": "get_todo_commits",
-    "description": "审核一条任务的实现时用:返回任务正文、做过它的工作时段和相关提交(提交号、说明、改动文件、分组 group:confirmed 说明里写了本任务编号 / possible 只是时间落在时段内 / reviewed 复核认为属于 / rejected 复核认为无关,以及已有的复核结论)。只看本地分支上任务创建之后的最新提交。",
+    "description": "审核一条任务的实现时用:返回任务正文、做过它的工作时段和相关提交(提交号、说明、改动文件、分组 group:confirmed 说明里写了本任务编号 / possible 只是时间落在时段内 / reviewed 复核认为属于 / rejected 复核认为无关,以及已有的复核结论)。只看本地分支上任务创建之后的最新提交。一次最多返回 50 条(没复核过的在前),超出时 truncated 为真、total_commits 是总数;过长的提交说明会截断(message_truncated)。",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "properties": {
