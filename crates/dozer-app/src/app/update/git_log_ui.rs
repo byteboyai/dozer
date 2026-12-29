@@ -155,6 +155,7 @@ impl App {
                 if let Some(next) = git_log::update(&mut self.git_log, msg, &handle, emit.clone()) {
                     self.update(Message::GitLog(next));
                 }
+                self.restore_and_remember_commit();
                 if refresh_badges {
                     self.refresh_task_badges();
                 }
@@ -173,6 +174,26 @@ impl App {
                     );
                 }
             }
+        }
+    }
+
+    /// 没有选中时选回上次打开的提交(或第一条),并记下现在选中的。
+    fn restore_and_remember_commit(&mut self) {
+        let Some(project) = self.active_workspace().and_then(|ws| ws.project.as_ref()) else {
+            return;
+        };
+        let (project_id, repo) = (project.id, std::path::PathBuf::from(&project.path));
+        if self.git_log.cache_repo_path() != Some(repo.as_path()) {
+            return;
+        }
+        let remembered = self.last_selection.get(project_id).git_commit;
+        if let Some(oid) = self.git_log.default_selection(remembered.as_deref()) {
+            self.update(Message::GitLog(git_log::Message::SelectCommit(oid)));
+            return;
+        }
+        if let Some(oid) = self.git_log.selected() {
+            self.last_selection
+                .update(project_id, |s| s.git_commit = Some(oid.to_hex()));
         }
     }
 

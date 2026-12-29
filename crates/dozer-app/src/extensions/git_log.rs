@@ -440,6 +440,23 @@ impl State {
     }
 
     /// 要开始一次任务标记计算就返回它的代数;已经有一个在算则记下、返回 `None`。
+    pub fn selected(&self) -> Option<CommitId> {
+        self.selected
+    }
+
+    /// 快照到了而还没选中任何提交时该选哪条:上次那条,它不在列表里就第一条。
+    pub fn default_selection(&self, remembered: Option<&str>) -> Option<CommitId> {
+        if self.selected.is_some() {
+            return None;
+        }
+        let rows = &self.cache.as_ref()?.rows;
+        let remembered: Option<CommitId> = remembered.and_then(|sha| sha.parse().ok());
+        rows.iter()
+            .find(|row| Some(row.oid) == remembered)
+            .or_else(|| rows.first())
+            .map(|row| row.oid)
+    }
+
     pub fn begin_badge_request(&mut self) -> Option<u64> {
         if self.badge_running {
             self.badge_queued = true;

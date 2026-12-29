@@ -372,7 +372,12 @@ impl App {
             Message::AppStoreRemoval(id, outcome) => self.app_store_removal(&id, outcome),
             Message::GroupChat(msg) => {
                 let project_id = msg.project_id();
+                let remembered = self.last_selection.get(project_id).group_chat;
+                let mut selected = None;
                 self.with_project(project_id, |ws, io| {
+                    if let Some(group_id) = remembered {
+                        ws.group_chat.prefer(group_id);
+                    }
                     let pio = io.panel_io(Message::GroupChat);
                     for effect in crate::extensions::group_chat::update(&mut ws.group_chat, msg) {
                         crate::extensions::group_chat::run_effect(
@@ -382,7 +387,12 @@ impl App {
                             &pio,
                         );
                     }
+                    selected = ws.group_chat.selected();
                 });
+                if let Some(group_id) = selected {
+                    self.last_selection
+                        .update(project_id, |s| s.group_chat = Some(group_id));
+                }
             }
             m @ (Message::TodoDetailLoaded(..) | Message::TodoExecutionLoaded(..)) => {
                 self.update_todo_results(m)

@@ -302,6 +302,7 @@ pub struct App {
     pub(crate) last_todo_poll_at: std::time::Instant,
     /// 上次重算任务详情关联区的时间。
     pub(crate) last_detail_links_fetch: std::time::Instant,
+    pub(crate) last_selection: crate::last_selection::Store,
     /// 最近一次关联区计算:(任务编号, 任务)。定时刷新靠它避免叠着算。
     pub(crate) detail_links_task: Option<(i64, tokio::task::JoinHandle<()>)>,
     /// 全局窗口尺寸;启动时 `layout::load()` 读盘作起始值,退出前写盘。
@@ -977,6 +978,7 @@ impl App {
             daemon_unavailable,
             last_todo_poll_at: std::time::Instant::now(),
             last_detail_links_fetch: std::time::Instant::now(),
+            last_selection: crate::last_selection::Store::load(),
             detail_links_task: None,
             left_view: PanelLayout::default().left_view,
             right_view: PanelLayout::default().right_view,
