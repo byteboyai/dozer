@@ -1,6 +1,6 @@
 # 底栏通知列表设计
 
-状态:待批准。补上 `2026-09-30-unified-toast-design.md` 未决项里的"通知历史"。
+状态:已实施(分支 `notification-center`),图形界面人工验收未做。补上 `2026-09-30-unified-toast-design.md` 未决项里的"通知历史"。
 
 ## 目的与目标
 
