@@ -331,16 +331,8 @@ struct PendingSnapshot {
     generation: u64,
 }
 
-/// 提交所属任务的状态(面板自己的类型,不引用 Todo 面板库)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskState {
-    Suggested,
-    Pending,
-    InProgress,
-    Review,
-    Blocked,
-    Done,
-}
+/// 提交所属任务的状态(定义在 `dozer-model`,不引用 Todo 面板库)。
+pub use dozer_model::links::TaskState;
 
 /// 一个提交所属的一条任务;由宿主现算后交给面板。
 #[derive(Debug, Clone, PartialEq, Eq)]

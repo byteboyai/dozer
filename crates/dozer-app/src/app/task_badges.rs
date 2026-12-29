@@ -7,27 +7,11 @@ use std::time::UNIX_EPOCH;
 
 use bytegit::{CommitId, Repo};
 use dozer_model::links::{
-    CommitFacts, MAX_COMMITS, TaskFacts, floor_to_second, task_title, tasks_by_commit,
+    CommitFacts, MAX_COMMITS, TaskFacts, TaskState, floor_to_second, task_title, tasks_by_commit,
 };
-use dozer_model::{CommitReview, ProjectWorkInterval, TodoInfo, TodoWorkState, WorkInterval};
+use dozer_model::{CommitReview, ProjectWorkInterval, TodoInfo, WorkInterval};
 
-use super::todo_links::millis;
-use crate::extensions::git_log::{CommitTask, TaskBadges, TaskState};
-
-fn task_state(todo: &TodoInfo) -> TaskState {
-    if todo.done {
-        TaskState::Done
-    } else if todo.paused {
-        TaskState::Suggested
-    } else {
-        match todo.work_state {
-            Some(TodoWorkState::InProgress) => TaskState::InProgress,
-            Some(TodoWorkState::Review) => TaskState::Review,
-            Some(TodoWorkState::Blocked) => TaskState::Blocked,
-            None => TaskState::Pending,
-        }
-    }
-}
+use crate::extensions::git_log::{CommitTask, TaskBadges};
 
 /// 提交 → 任务。不是仓库、没有提交或读取失败时为空(面板照常显示提交)。
 pub(crate) fn collect(
@@ -50,25 +34,20 @@ pub(crate) fn collect(
     };
     let facts: Vec<CommitFacts> = commits
         .iter()
-        .map(|c| CommitFacts {
-            sha: c.id.to_hex(),
-            summary: c.summary.clone(),
-            message: c.message.clone(),
-            time_ms: millis(c.time),
-        })
+        .map(|c| CommitFacts::new(c.id.to_hex(), c.summary.clone(), c.message.clone(), c.time))
         .collect();
     let mut by_task: HashMap<i64, Vec<WorkInterval>> = HashMap::new();
     for item in intervals {
-        by_task.entry(item.todo_id).or_default().push(WorkInterval {
-            started_ms: floor_to_second(item.interval.started_ms),
-            ..item.interval.clone()
-        });
+        by_task
+            .entry(item.todo_id)
+            .or_default()
+            .push(item.interval.clone());
     }
     let tasks: Vec<TaskFacts> = todos
         .iter()
         .map(|t| TaskFacts {
             todo_id: t.id,
-            created_ms: floor_to_second(t.created_ms),
+            created_ms: t.created_ms,
             intervals: by_task.remove(&t.id).unwrap_or_default(),
         })
         .collect();
@@ -79,7 +58,7 @@ pub(crate) fn collect(
         Some(CommitTask {
             todo_id,
             title: task_title(&todo.text),
-            state: task_state(todo),
+            state: TaskState::of(todo),
             possible,
             verdict,
             by_review_only,
@@ -226,7 +205,7 @@ mod tests {
 
     #[test]
     fn state_follows_done_suggested_and_work_state() {
-        let of = |extra| task_state(&todo(1, extra));
+        let of = |extra| TaskState::of(&todo(1, extra));
         assert_eq!(
             of(serde_json::json!({"done": true, "paused": true})),
             TaskState::Done

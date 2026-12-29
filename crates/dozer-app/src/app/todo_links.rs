@@ -1,7 +1,7 @@
 //! 任务详情"关联"区的数据:读仓库、按工作时段与提交说明认定归属。阻塞调用,在后台线程跑。
 
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use bytegit::{GitErrorKind, Repo, StatusOptions};
 use dozer_model::links::{
@@ -12,11 +12,6 @@ use dozer_model::{CommitReview, RequirementReview, WorkInterval};
 use dozer_panel_todo::links::{
     DetailLinks, LinkedCommit, LinkedSession, RequirementBlock, ReviewMark,
 };
-
-pub(super) fn millis(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
-}
 
 pub(crate) struct LinkQuery {
     pub todo_id: i64,
@@ -103,26 +98,13 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
     };
     let facts: Vec<CommitFacts> = commits
         .iter()
-        .map(|c| CommitFacts {
-            sha: c.id.to_hex(),
-            summary: c.summary.clone(),
-            message: c.message.clone(),
-            time_ms: millis(c.time),
-        })
+        .map(|c| CommitFacts::new(c.id.to_hex(), c.summary.clone(), c.message.clone(), c.time))
         .filter(|c| c.time_ms >= created_ms)
-        .collect();
-    let intervals: Vec<WorkInterval> = query
-        .intervals
-        .iter()
-        .map(|i| WorkInterval {
-            started_ms: floor_to_second(i.started_ms),
-            ..i.clone()
-        })
         .collect();
     let found = classify(
         query.todo_id,
         created_ms,
-        &intervals,
+        &query.intervals,
         query.now_ms,
         facts.clone(),
     );
@@ -139,7 +121,7 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
                     sha: commit.sha,
                     summary: commit.summary,
                     review: review.map(|review| ReviewMark {
-                        self_review: is_self_review(&review, &intervals),
+                        self_review: is_self_review(&review, &query.intervals),
                         belongs: review.belongs,
                         reason: review.reason,
                         agent: review.agent,

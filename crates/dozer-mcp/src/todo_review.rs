@@ -1,7 +1,7 @@
 //! `get_todo_commits` / `submit_todo_commit_review` 读仓库的部分。阻塞调用,放后台线程。
 
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 use bytegit::{GitErrorKind, Repo};
 use dozer_model::links::{CommitFacts, MAX_COMMITS, apply_reviews, classify, floor_to_second};
@@ -23,23 +23,13 @@ pub(crate) fn candidates(dir: &Path, created_ms: u64) -> Result<Vec<CommitFacts>
     };
     Ok(commits
         .into_iter()
-        .map(|c| CommitFacts {
-            sha: c.id.to_hex(),
-            summary: c.summary,
-            message: c.message,
-            time_ms: millis(c.time),
-        })
+        .map(|c| CommitFacts::new(c.id.to_hex(), c.summary, c.message, c.time))
         .filter(|c| c.time_ms >= floor_to_second(created_ms))
         .collect())
 }
 
 fn open(dir: &Path) -> Result<Repo, String> {
     Repo::discover_workdir(dir).map_err(|e| format!("打不开项目仓库: {}", e.message()))
-}
-
-fn millis(time: SystemTime) -> u64 {
-    time.duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
 }
 
 pub(crate) struct TaskCommits {
@@ -67,19 +57,10 @@ pub(crate) fn owned_commits(dir: &Path, task: TaskCommits) -> Result<Vec<String>
 }
 
 fn group(task: &TaskCommits, commits: &[CommitFacts]) -> dozer_model::links::Reviewed {
-    // 与任务详情一样按整秒比较。
-    let intervals: Vec<WorkInterval> = task
-        .intervals
-        .iter()
-        .map(|i| WorkInterval {
-            started_ms: floor_to_second(i.started_ms),
-            ..i.clone()
-        })
-        .collect();
     let found = classify(
         task.todo_id,
-        floor_to_second(task.created_ms),
-        &intervals,
+        task.created_ms,
+        &task.intervals,
         task.now_ms,
         commits.to_vec(),
     );
