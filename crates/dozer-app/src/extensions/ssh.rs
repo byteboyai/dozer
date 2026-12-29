@@ -1029,6 +1029,8 @@ pub enum Message {
     /// 要么需要直接改 `ws.sftp_tabs`,`ssh::update` 只有 `&mut ws.ssh`
     /// 够不到)。
     Sftp(sftp::Message),
+    /// 文件传输后台任务的结果,带 `project_id`:用户可能已经切到别的项目。
+    SftpEvent(i64, sftp::Message),
     /// 主机卡片的鼠标悬停进/出:内核 `App::update` 里拦截,转成
     /// `Message::Hover(HoverId, bool)` 驱动统一的卡片悬停动画,不会
     /// 转发到 `update`。
@@ -1514,6 +1516,7 @@ key: key_bytes,
         | Message::TabOverflowToggle
         | Message::TabOverflowDismiss
         | Message::Sftp(..)
+        | Message::SftpEvent(..)
         | Message::TextInputMenuOpen(_) => {
             // 内核 `App::update` 在通配 `Message::Ssh(msg)` 之前拦截,
             // 这里理论上到不了;写出来只是为了 `match` 穷尽。

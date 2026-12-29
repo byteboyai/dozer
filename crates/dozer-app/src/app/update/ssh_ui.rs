@@ -4,6 +4,7 @@
 //! 语义整体搬进来,外层只留一行路由。
 
 use super::*;
+use std::collections::HashMap;
 
 /// 页签栏交互对宿主的效果。
 pub(super) enum TabAction<M> {
@@ -272,11 +273,11 @@ impl App {
             }
             ssh::Message::Sftp(msg) => {
                 self.with_focused_project(|ws, io| {
-                    if let ssh::sftp::Message::Connected(_, Err(e)) = &msg {
-                        ws.ssh.notify_failure(e.clone());
-                    }
                     ssh::sftp::route(&mut ws.sftp_tabs, io, msg);
                 });
+            }
+            ssh::Message::SftpEvent(project_id, msg) => {
+                deliver_sftp_event(&mut self.projects, project_id, msg)
             }
             // 终端连接失败:先做内核层面的清理(pending/ssh_out_pending
             // 两处暂存——这次连接没能走到 `TabAttached`,不清理会一直占着
@@ -313,6 +314,21 @@ impl App {
             }
         }
     }
+}
+
+/// 文件传输后台任务的结果:交给发起它的项目,与用户此刻停在哪个项目无关。
+fn deliver_sftp_event(
+    projects: &mut HashMap<i64, WorkspaceSlot>,
+    project_id: i64,
+    msg: ssh::sftp::Message,
+) {
+    let Some(ws) = loaded_workspace_mut(projects, project_id) else {
+        return;
+    };
+    if let ssh::sftp::Message::Connected(_, Err(e)) = &msg {
+        ws.ssh.notify_failure(e.clone());
+    }
+    ssh::sftp::apply(&mut ws.sftp_tabs, msg);
 }
 
 #[cfg(test)]
@@ -367,5 +383,32 @@ mod tests {
             }),
             TabAction::Ignore
         ));
+    }
+
+    #[test]
+    fn a_transfer_result_reaches_the_project_that_started_it() {
+        let loaded = || {
+            let mut ws = Workspace::empty_for_project_placeholder();
+            ws.sftp_tabs.insert(
+                "h".into(),
+                ssh::sftp::SftpTabState::new("h".into(), "/tmp".into(), "/r".into()),
+            );
+            WorkspaceSlot::Loaded(Box::new(ws))
+        };
+        let mut projects = HashMap::from([(1, loaded()), (2, loaded())]);
+        let transfer = ssh::sftp::Transfer::Upload {
+            local: "/tmp/f".into(),
+            remote_dir: "/r".into(),
+        };
+        let conflict = Ok(ssh::sftp::Outcome::Conflict { name: "f".into() });
+        let result = ssh::sftp::Message::TransferResult("h".into(), transfer, conflict);
+        deliver_sftp_event(&mut projects, 2, result);
+        let waiting = |id| {
+            let WorkspaceSlot::Loaded(ws) = &projects[&id] else {
+                unreachable!()
+            };
+            ws.sftp_tabs["h"].overwrite.len()
+        };
+        assert_eq!((waiting(1), waiting(2)), (0, 1));
     }
 }

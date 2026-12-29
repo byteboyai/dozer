@@ -4,7 +4,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use super::sftp_ops::{Outcome, TransferError, download_path, upload_path};
+pub(crate) use super::sftp_ops::Outcome;
+use super::sftp_ops::{TransferError, download_path, upload_path};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RemoteEntry {
@@ -299,7 +300,7 @@ pub(crate) fn route(
     apply(sftp_tabs, msg)
 }
 
-fn apply(sftp_tabs: &mut HashMap<String, SftpTabState>, msg: Message) {
+pub(crate) fn apply(sftp_tabs: &mut HashMap<String, SftpTabState>, msg: Message) {
     match msg {
         Message::Connected(host_id, result) => {
             let Some(state) = sftp_tabs.get_mut(&host_id) else {

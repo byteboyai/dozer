@@ -1518,7 +1518,8 @@ key: key_bytes,
                     if let Some(card) = card {
                         let _ = proxy.send_event(Message::Ssh(card));
                     }
-                    let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
+                    let _ = proxy.send_event(Message::Ssh(ssh::Message::SftpEvent(
+                        project_id,
                         ssh::sftp::Message::Connected(
                             host_id_for_task,
                             Err(ssh::sftp_connect_failed(&e)),
@@ -1527,7 +1528,8 @@ key: key_bytes,
                     return;
                 }
                 Err(_) => {
-                    let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
+                    let _ = proxy.send_event(Message::Ssh(ssh::Message::SftpEvent(
+                        project_id,
                         ssh::sftp::Message::Connected(
                             host_id_for_task,
                             Err(ssh::terminal_error_timeout()),
@@ -1545,7 +1547,8 @@ key: key_bytes,
                 .canonicalize(".")
                 .await
                 .map_err(|e| ssh::sftp_connect_failed(&e));
-            let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
+            let _ = proxy.send_event(Message::Ssh(ssh::Message::SftpEvent(
+                project_id,
                 ssh::sftp::Message::Connected(host_id_for_task.clone(), root_result),
             )));
             // `handle` 必须留在这个任务作用域内到循环结束——同阶段 2
@@ -1571,7 +1574,8 @@ key: key_bytes,
                                         .collect::<Vec<_>>()
                                 })
                                 .map_err(|e| e.to_string());
-                            let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
+                            let _ = proxy.send_event(Message::Ssh(ssh::Message::SftpEvent(
+                                project_id,
                                 ssh::sftp::Message::RemoteDirLoaded(
                                     host_id_for_task.clone(),
                                     dir,
@@ -1591,7 +1595,8 @@ key: key_bytes,
                                 &mut cancel_rx,
                             )
                             .await;
-                            let _ = proxy.send_event(Message::Ssh(ssh::Message::Sftp(
+                            let _ = proxy.send_event(Message::Ssh(ssh::Message::SftpEvent(
+                                project_id,
                                 ssh::sftp::Message::TransferResult(
                                     host_id_for_task.clone(),
                                     transfer,
