@@ -1958,9 +1958,7 @@ pub(crate) fn ssh_tab_bar<'a>(
         Message::Ssh(ssh::Message::TabBar(event))
     })
     .drag_epoch(app.tab_drag_epoch);
-    // V 只数**真实** tab(终端 + SFTP),不算"空白"占位——下拉本就不列空白
-    // (点开也没什么可跳的,见 `ssh_tab_overflow_popup`),只剩空白页时 V
-    // 本身也不该显示(验收反馈)。
+    // 下拉按钮一直显示(todo #494);只有空白页时下拉里列"空白"一项。
     let ssh_tab_total = ws.ssh_tabs.len() + ws.sftp_tabs.len();
     let overflow_button = tab_widget::tab_overflow_button(
         ssh_tab_total,
@@ -2059,6 +2057,16 @@ pub(crate) fn ssh_tab_overflow_popup<'a>(
             active: ws.ssh_active.as_ref() == Some(&(host_id.clone(), ssh::SshTabKind::Sftp)),
             closable: true,
             hover_t: app.hover_progress(HoverId::TabOverflowRow(idx)),
+        });
+    }
+    if entries.is_empty() {
+        entries.push(tab_widget::TabOverflowEntry {
+            index: 0,
+            prefix: None,
+            title: crate::i18n::host_text("ssh.blank_tab", "Blank", app.locale.active_locale()),
+            active: true,
+            closable: false,
+            hover_t: app.hover_progress(HoverId::TabOverflowRow(0)),
         });
     }
     Some(tab_widget::tab_overflow_menu(

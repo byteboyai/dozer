@@ -4,21 +4,9 @@ use super::todo_links;
 use super::*;
 use crate::extensions::{git_log, toast, todo};
 
-/// 弹窗开着时多久重算一次关联区。要读仓库,所以比任务列表的轮询慢。
-const DETAIL_LINKS_REFRESH: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// `computing` 是还没算完的那条任务:同一条不叠着算(换了任务照常算)。
-fn detail_links_due(
-    open_id: Option<i64>,
-    computing: Option<i64>,
-    since_last: std::time::Duration,
-) -> bool {
-    open_id.is_some() && open_id != computing && since_last >= DETAIL_LINKS_REFRESH
-}
-
 impl App {
-    /// 由任务列表的轮询带着调用:到点就重算打开着的弹窗的关联区。
-    pub(crate) fn todo_detail_refresh_links_if_due(&mut self) {
+    /// 详情弹窗切页签时重算关联区;同一条任务上一次还没算完就不重复发。
+    pub(crate) fn todo_detail_refresh_links(&mut self) {
         let open_id = self
             .active_workspace()
             .and_then(|ws| ws.todo.detail_open_id());
@@ -27,7 +15,7 @@ impl App {
             .as_ref()
             .filter(|(_, task)| !task.is_finished())
             .map(|(id, _)| *id);
-        if detail_links_due(open_id, computing, self.last_detail_links_fetch.elapsed()) {
+        if open_id.is_some() && open_id != computing {
             self.todo_detail_fetch_links();
         }
     }
@@ -113,7 +101,6 @@ impl App {
             );
         let service = crate::host_adapters::services::services_for(&self.client).todo;
         let proxy = self.proxy.clone();
-        self.last_detail_links_fetch = std::time::Instant::now();
         let task = self.handle.spawn(async move {
             // 旧 dozerd 不认识这个请求:按没有时段处理,提交说明里的编号照样能认。
             let intervals = service
@@ -509,7 +496,6 @@ mod pending_open_tests {
 
     use dozer_services::TodoService;
 
-    use super::detail_links_due;
     use crate::extensions::todo;
     use crate::service_fakes::FakeTodo;
 
@@ -522,17 +508,6 @@ mod pending_open_tests {
 
     /// 走真实的刷新路径:结果包在 `AsyncResult` 信封里,被后一次请求顶掉的结果
     /// 会被丢弃——只有被接受的那次列表能决定任务在不在。
-    /// 弹窗开着时,别的 agent 交了复核、或正文改了,不用关掉重开。
-    #[test]
-    fn open_detail_links_are_refetched_after_the_interval() {
-        use std::time::Duration;
-        assert!(!detail_links_due(Some(1), None, Duration::from_secs(4)));
-        assert!(detail_links_due(Some(1), None, Duration::from_secs(5)));
-        assert!(!detail_links_due(None, None, Duration::from_secs(60)));
-        assert!(!detail_links_due(Some(1), Some(1), Duration::from_secs(60)));
-        assert!(detail_links_due(Some(2), Some(1), Duration::from_secs(60)));
-    }
-
     #[test]
     fn a_requested_task_resolves_on_the_accepted_list() {
         let rt = tokio::runtime::Runtime::new().unwrap();

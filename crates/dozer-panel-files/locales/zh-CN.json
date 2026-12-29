@@ -16,7 +16,7 @@
   "menu.search": "搜索",
   "menu.new_file": "新建文件",
   "menu.new_folder": "新建文件夹",
-  "menu.rollback": "回滚",
+  "menu.rollback": "恢复上一版本",
   "menu.history": "历史",
   "menu.copy": "复制",
   "menu.paste": "粘贴",

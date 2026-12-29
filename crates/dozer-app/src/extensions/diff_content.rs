@@ -123,6 +123,128 @@ pub fn workdir_diff(repo: &Repo, commit: CommitId, path: &Path) -> Result<Workdi
     Ok(WorkdirDiff { content, body })
 }
 
+/// 「未提交」记录:`base`(HEAD,新文件没有)里的内容 vs 磁盘。删除掉的文件新侧按空
+/// 文本;符号链接、非文本、超限一律不可渲染。
+pub fn uncommitted_diff(
+    repo: &Repo,
+    base: Option<CommitId>,
+    path: &Path,
+) -> Result<WorkdirDiff, String> {
+    let old = match base {
+        Some(base) => repo
+            .file_bytes_at(base, path)
+            .map_err(|e| e.message().to_string())?,
+        None => None,
+    };
+    let file = repo.root().join(path);
+    let new = match std::fs::symlink_metadata(&file) {
+        Ok(meta) if meta.is_file() && meta.len() <= MAX_DIFF_BLOB_BYTES as u64 => {
+            Some(std::fs::read(&file).map_err(|e| e.to_string())?)
+        }
+        Ok(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let text = |bytes: Vec<u8>| {
+        (bytes.len() <= MAX_DIFF_BLOB_BYTES && !bytes.contains(&0))
+            .then(|| String::from_utf8(bytes).ok())
+            .flatten()
+    };
+    let (Some(old_text), Some(new_text)) = (text(old.unwrap_or_default()), new.and_then(text))
+    else {
+        return Ok(WorkdirDiff {
+            content: not_renderable(REASON_WORKDIR_KEY),
+            body: DiffBody::TooLarge,
+        });
+    };
+    let body = match base {
+        Some(base) => workdir_diff_body(repo, base, path)?,
+        None => all_added(&new_text),
+    };
+    Ok(WorkdirDiff {
+        content: DiffBlobContent::Text { old_text, new_text },
+        body,
+    })
+}
+
+/// 新文件:git 不给未跟踪文件出 patch,整份按新增列出。
+fn all_added(new_text: &str) -> DiffBody {
+    let lines: Vec<DiffLine> = new_text
+        .lines()
+        .enumerate()
+        .map(|(i, line)| DiffLine {
+            kind: LineKind::Added,
+            old_no: None,
+            new_no: Some(i as u32 + 1),
+            text: line.to_string(),
+            truncated: false,
+        })
+        .collect();
+    let hunks = if lines.is_empty() {
+        Vec::new()
+    } else {
+        vec![Hunk {
+            header: format!("@@ -0,0 +1,{} @@", lines.len()),
+            lines,
+        }]
+    };
+    DiffBody::Hunks(hunks)
+}
+
+/// 把改动片段之间、之后没改的行用新版本全文补齐,得到整份文件的单个分段
+/// (分段头留空)。非 `Hunks` 原样返回。
+pub fn full_body(body: &DiffBody, new_text: &str) -> DiffBody {
+    let DiffBody::Hunks(hunks) = body else {
+        return body.clone();
+    };
+    let source: Vec<&str> = new_text.lines().collect();
+    let mut lines: Vec<DiffLine> = Vec::new();
+    let (mut old_no, mut new_no) = (1u32, 1u32);
+    let context = |old_no: u32, new_no: u32| {
+        source.get(new_no as usize - 1).map(|text| DiffLine {
+            kind: LineKind::Context,
+            old_no: Some(old_no),
+            new_no: Some(new_no),
+            text: (*text).to_string(),
+            truncated: false,
+        })
+    };
+    for hunk in hunks {
+        // 分段开头的上下文行两侧都有行号;文件开头就改动时间隔为 0。
+        let gap = hunk
+            .lines
+            .iter()
+            .find_map(|l| l.old_no)
+            .map_or(0, |first| first.saturating_sub(old_no));
+        for _ in 0..gap {
+            if let Some(line) = context(old_no, new_no) {
+                lines.push(line);
+            }
+            old_no += 1;
+            new_no += 1;
+        }
+        for line in &hunk.lines {
+            old_no = line.old_no.map_or(old_no, |n| n + 1);
+            new_no = line.new_no.map_or(new_no, |n| n + 1);
+            lines.push(line.clone());
+        }
+    }
+    while let Some(line) = context(old_no, new_no) {
+        lines.push(line);
+        old_no += 1;
+        new_no += 1;
+    }
+    let hunks = if lines.is_empty() {
+        Vec::new()
+    } else {
+        vec![Hunk {
+            header: String::new(),
+            lines,
+        }]
+    };
+    DiffBody::Hunks(hunks)
+}
+
 /// `workdir_patch_limited` 的 unified patch → 结构化 [`DiffBody`]。
 /// 输入受限时返回 `TooLarge`;截断的 patch 按已有完整行尽量给出 hunk。
 pub fn workdir_diff_body(repo: &Repo, commit: CommitId, path: &Path) -> Result<DiffBody, String> {

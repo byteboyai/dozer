@@ -27,9 +27,11 @@ export function Summary({ data }: { data: TraceData }) {
     <section class="summary">
       {data.summary_title && <h1 class="summary-title">{data.summary_title}</h1>}
       {text ? (
-        <div ref={body} class={expanded ? 'summary-body' : 'summary-body collapsed'}>
-          {renderMarkdown(text)}
-        </div>
+        <div
+          ref={body}
+          class={expanded ? 'summary-body md' : 'summary-body md collapsed'}
+          dangerouslySetInnerHTML={{ __html: renderMarkdown(text) }}
+        />
       ) : (
         data.summaries_enabled && (
           <p class="summary-empty">

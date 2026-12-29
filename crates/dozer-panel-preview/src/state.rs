@@ -101,6 +101,10 @@ pub struct PreviewTab {
     /// 读不了的文件会无限重读、导航永远发不出去);文件监听事件会清掉它,
     /// 算一次明确的重试机会。
     pub reload_failed: Option<SystemTime>,
+    /// 页面内容对应的磁盘时间,任何后端都有(`doc_mtime` 只有编辑器页签会记)。
+    pub seen_mtime: Option<SystemTime>,
+    /// 磁盘上有一版比页面新的内容,等用户决定要不要重新打开。
+    pub pending_update: Option<SystemTime>,
     /// Tabular webview host(ag-grid)是否已报过 `ready`。与"数据是否已加载
     /// 完成"(`runtime` 是否 `TabularState::Ready`)是两个独立的异步来源,
     /// 两者都为真时才推初始 `Init`+`SetSchema`+`SetWindow`(见
@@ -244,6 +248,27 @@ impl PreviewTab {
             }
         }
         SaveGate::Allow
+    }
+
+    /// 页面内容对应的磁盘时间。
+    pub fn content_mtime(&self) -> Option<SystemTime> {
+        self.doc_mtime.or(self.seen_mtime)
+    }
+
+    /// 页面里装上了磁盘当前内容:重新记基线,撤掉"待更新"。
+    pub fn rebase_seen(&mut self) {
+        self.pending_update = None;
+        self.seen_mtime = match &self.kind {
+            TabKind::File(path) => super::disk_mtime(path),
+            _ => None,
+        };
+    }
+
+    /// 等用户决定期间页签变脏了:不能再"重新打开"丢掉修改,改走冲突条。
+    pub fn escalate_pending_update(&mut self) {
+        if self.dirty && self.pending_update.take().is_some() {
+            let _ = self.mark_disk_conflict();
+        }
     }
 
     /// T10:把该 tab 标记为"脏 + 磁盘已变"的显式冲突态,记录当前磁盘 mtime 供

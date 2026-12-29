@@ -129,7 +129,7 @@ pub fn context_menu_items(
     } else if is_git_repo && caps.file_history {
         top.push(MenuItem::entry(
             Some(IconKind::Undo2),
-            t("menu.rollback", "Roll back", locale),
+            t("menu.rollback", "Restore previous version", locale),
             Message::FileHistoryRollbackPrevious(target.clone()),
         ));
         top.push(MenuItem::entry(
@@ -272,7 +272,7 @@ pub fn tab_context_menu_items(
     if is_git_repo && caps.file_history {
         top.push(MenuItem::entry(
             Some(IconKind::Undo2),
-            t("menu.rollback", "Roll back", locale),
+            t("menu.rollback", "Restore previous version", locale),
             Message::FileHistoryRollbackPrevious(target.clone()),
         ));
         top.push(MenuItem::entry(
@@ -383,7 +383,12 @@ mod tests {
     #[test]
     fn with_all_capabilities_off_no_gated_entry_appears() {
         let config = ExternalAppsConfig::default();
-        let gated_labels = ["Send to Agent", "Roll back", "History", "Search"];
+        let gated_labels = [
+            "Send to Agent",
+            "Restore previous version",
+            "History",
+            "Search",
+        ];
         for (is_dir, is_root, has_clipboard, is_git_repo) in all_combinations() {
             let target = Path::new("/proj/a.txt");
             let items = context_menu_items(
@@ -513,7 +518,7 @@ mod tests {
             (
                 (false, false, true, true),
                 vec![
-                    "Roll back",
+                    "Restore previous version",
                     "History",
                     "Copy",
                     "Delete",

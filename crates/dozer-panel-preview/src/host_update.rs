@@ -96,6 +96,7 @@ pub fn save_finished(
                 if let TabKind::File(path) = &tab.kind {
                     tab.doc_mtime = crate::disk_mtime(path);
                 }
+                tab.rebase_seen();
                 // 写盘期间若又有编辑(`revision` 已前进),这次旧写盘不能清脏,
                 // 也**不能**清恢复快照——那会让崩溃丢掉这段时间的编辑(N2)。
                 if revision >= tab.web_revision {
@@ -264,6 +265,7 @@ fn editor_event(
                 if tab.uses_editor_host() && !tab.uses_windowed_editor() {
                     tab.doc_mtime = crate::disk_mtime(&path);
                 }
+                tab.rebase_seen();
                 crate::reset_failure_to(&ctx.failures_path, &path);
                 // 窗口化页面起来时正文是空的:索引已经建好(降级 / 强制纯文本 /
                 // 页面重建)的话,之前推的 `SetWindow` 落在旧页面上,这里补推。
@@ -327,6 +329,7 @@ fn editor_event(
                     // 那份;失败保留旧基线(正文仍是旧的),只把原因写进 web_error。
                     if error.is_none() {
                         tab.doc_mtime = Some(disk);
+                        tab.seen_mtime = Some(disk);
                         tab.reload_failed = None;
                     } else {
                         // 记下失败的是哪一版,导航不再为同一版反复重读。
@@ -376,6 +379,7 @@ fn editor_event(
                         // recovery 恢复:回推正文并重新标脏。
                         if let Some(text) = tab.pending_restore.take() {
                             tab.dirty = true;
+                            tab.escalate_pending_update();
                             tab.recovery_written = true;
                             pending_restore_cmd = Some((tab.id, text, tab.web_revision));
                         }
@@ -403,6 +407,7 @@ fn editor_event(
                     tab.reload_pending = None;
                     tab.editor_doc_ready = true;
                     tab.dirty = true;
+                    tab.escalate_pending_update();
                     let _ = tab.mark_disk_conflict();
                     tab.web_error = Some(localized(
                         "view.disk_conflict_notice",
@@ -442,6 +447,7 @@ fn editor_event(
                 if doc_revision == revision && doc_revision >= tab.web_revision {
                     tab.web_revision = doc_revision;
                     tab.dirty = true;
+                    tab.escalate_pending_update();
                 }
             }
             EditorEvent::DocumentClean {

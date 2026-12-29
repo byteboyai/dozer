@@ -196,6 +196,14 @@ impl App {
                                         == Some(&(host_id.clone(), ssh::SshTabKind::Sftp)),
                                 ));
                             }
+                            let entries = tab_widget::or_blank_entry(
+                                entries,
+                                crate::i18n::host_text(
+                                    "ssh.blank_tab",
+                                    "Blank",
+                                    self.locale.active_locale(),
+                                ),
+                            );
                             tab_widget::tab_overflow_items(&entries, |idx| {
                                 ssh_tab_overflow_select_message(ws, idx)
                             })

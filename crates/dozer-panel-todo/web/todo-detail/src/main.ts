@@ -119,6 +119,7 @@ function tabBar(labels: DetailLabels): HTMLElement {
       app.replaceChildren();
       activeTab = tab;
       showView();
+      post({ kind: 'tab_activated' });
     });
     bar.append(button);
   }

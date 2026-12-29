@@ -36,6 +36,7 @@ use super::*;
 mod browser_events;
 mod codehealth_ui;
 mod database_ui;
+pub(crate) mod file_updated;
 mod files_ui;
 mod unsaved;
 pub use unsaved::UnsavedChoice;
@@ -516,6 +517,9 @@ impl App {
             | Message::PlainFsChanged(..)
             | Message::FilesTreeRefresh(..)) => self.update_project_tabs(m),
             Message::GitLog(msg) => self.update_git_log_ui(msg),
+            Message::FileHistory(file_history::Message::SendToAgent) => {
+                self.file_history_send_to_agent();
+            }
             Message::FileHistory(msg) => {
                 let handle = self.handle.clone();
                 let proxy = self.proxy.clone();
@@ -530,6 +534,7 @@ impl App {
                     emit,
                 );
             }
+            Message::DismissFileUpdated(tab) => self.file_updated_dismissed = Some(tab),
             Message::AgentContext(project_id, msg) => self.agent_context_message(project_id, msg),
             m @ (Message::ProjectCreateOpen | Message::ProjectCreate(..)) => {
                 self.update_project_lifecycle(m)
@@ -911,7 +916,11 @@ impl App {
                 if let Some(request) = ws.files.begin_tree_refresh(&paths, false) {
                     spawn_tree_refresh(project_id, request, io);
                 }
-                ws.preview.reload_webviews_for(&paths, &locale);
+                ws.preview.apply_external_changes(
+                    &paths,
+                    dozer_panel_preview::ExternalChange::Prompt,
+                    &locale,
+                );
                 ws.project_preview.reload_webviews_for(&paths, &locale);
                 ws.spawn_pending_plantuml_reloads(PanelKind::Files, io);
                 ws.spawn_pending_plantuml_reloads(PanelKind::Project, io);
@@ -978,7 +987,11 @@ impl App {
                 if let Some(request) = ws.files.begin_tree_refresh(&paths, full) {
                     spawn_tree_refresh(project_id, request, io);
                 }
-                ws.preview.reload_webviews_for(&paths, &locale);
+                ws.preview.apply_external_changes(
+                    &paths,
+                    dozer_panel_preview::ExternalChange::Prompt,
+                    &locale,
+                );
                 ws.project_preview.reload_webviews_for(&paths, &locale);
                 ws.spawn_pending_plantuml_reloads(PanelKind::Files, io);
                 ws.spawn_pending_plantuml_reloads(PanelKind::Project, io);
@@ -1544,6 +1557,32 @@ impl App {
         self.term_paste(terminal::TermTarget::Shared, text);
     }
 
+    /// 把文件历史里的文件(和选中的版本)引用粘进当前可见的 agent 终端。
+    pub(crate) fn file_history_send_to_agent(&mut self) {
+        let Some((path, commit)) = self.file_history.as_ref().and_then(|s| s.agent_reference())
+        else {
+            return;
+        };
+        let has_terminal = self.terminal_visible()
+            && self
+                .active_workspace()
+                .is_some_and(|ws| ws.tabs.get(ws.active).is_some());
+        if !has_terminal {
+            self.push_toast(
+                LOG,
+                crate::extensions::toast::Level::Warning,
+                git_log::no_terminal_notice(),
+            );
+            return;
+        }
+        let text = file_history::agent_reference_text(
+            &path,
+            commit.as_deref(),
+            self.locale.active_locale(),
+        );
+        self.term_paste(terminal::TermTarget::Shared, text);
+    }
+
     pub(crate) fn todo_message(&mut self, msg: todo::Message) {
         let Some(project_id) = msg.result_project().or(self.active_project_id) else {
             return;
@@ -1598,6 +1637,7 @@ impl App {
             Some(todo::Routed::CloseFile) => self.todo_message(todo::Message::DetailCloseFile),
             Some(todo::Routed::CheckPaths { paths }) => self.todo_detail_check_paths(paths),
             Some(todo::Routed::OpenInPreview) => self.todo_detail_open_in_preview(),
+            Some(todo::Routed::RefreshLinks) => self.todo_detail_refresh_links(),
             Some(todo::Routed::OpenCommit { sha }) => self.todo_detail_open_commit(&sha),
             Some(todo::Routed::OpenSession {
                 conversation_id,
@@ -2728,12 +2768,27 @@ impl App {
                         .collect(),
                     None => Vec::new(),
                 };
-            let items = tab_widget::tab_overflow_items(&entries, move |i| {
+            // 终端页签栏没有"空白"页:一个页签都没有时给一项灰掉的"空白"。
+            let mut items = tab_widget::tab_overflow_items(&entries, move |i| {
                 Message::Agent(
                     project_id,
                     dozer_panel_agent::update::Message::SelectTabNoDrag(i),
                 )
             });
+            if items.is_empty() {
+                items.push(crate::chrome::native_menu::Item::Entry {
+                    icon: None,
+                    icon_color: None,
+                    label: crate::i18n::host_text(
+                        "ssh.blank_tab",
+                        "Blank",
+                        self.locale.active_locale(),
+                    ),
+                    color: byteui::theme::color::current().dim,
+                    enabled: false,
+                    msg: Message::Noop,
+                });
+            }
             if let Some(msg) = self.menu_show(items, cursor) {
                 self.update(msg);
             }

@@ -183,6 +183,8 @@ pub enum CommitViewDto {
         path: String,
         short_id: String,
         body: DiffBodyDto,
+        /// 整份文件的分段,并排模式用。
+        full: DiffBodyDto,
     },
 }
 

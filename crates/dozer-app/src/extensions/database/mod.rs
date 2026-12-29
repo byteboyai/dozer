@@ -1535,9 +1535,9 @@ mod content_message_tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn tab_overflow_items_empty_when_no_tabs_open() {
+    fn tab_overflow_items_list_the_blank_page_when_no_tabs_open() {
         let ws_state = WorkspaceState::default();
-        assert!(tab_overflow_items(&ws_state, "en").is_empty());
+        assert_eq!(tab_overflow_items(&ws_state, "en").len(), 1);
     }
 }
 

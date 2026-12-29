@@ -56,14 +56,15 @@ export function Entry({
           <ToolResultRow result={(entry as { ToolResult: ToolResult }).ToolResult} />
         ) : null}
         {kind === 'Human' ? (
-          <div class="text">{renderMarkdown((entry as { Human: { text: string } }).Human.text)}</div>
+          <div class="text md" dangerouslySetInnerHTML={{ __html: renderMarkdown((entry as { Human: { text: string } }).Human.text) }} />
         ) : null}
         {kind === 'AiTurn' ? (
           <>
             {(entry as { AiTurn: { text?: string } }).AiTurn.text ? (
-              <div class="text">
-                {renderMarkdown((entry as { AiTurn: { text: string } }).AiTurn.text)}
-              </div>
+              <div
+                class="text md"
+                dangerouslySetInnerHTML={{ __html: renderMarkdown((entry as { AiTurn: { text: string } }).AiTurn.text) }}
+              />
             ) : null}
             <TraceToggle v={(entry as { AiTurn: AiTurnData }).AiTurn} />
           </>

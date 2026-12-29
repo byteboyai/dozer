@@ -1957,6 +1957,13 @@ impl Runner {
     /// 会变(如已经显示的删除确认不会因为用户操作别的东西而改文案),不需要
     /// 每帧重建 spec 做深比较。
     fn sync_confirm_overlay(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+        let current_trigger = match self {
+            Self::Ready {
+                confirm_overlay, ..
+            } => confirm_overlay.as_ref().map(|o| o.trigger()),
+            _ => return,
+        };
+        let other_open = self.other_overlay_open() || self.approval_open();
         let (desired, extra) = {
             let Self::Ready { app, .. } = self else {
                 return;
@@ -1970,16 +1977,20 @@ impl Runner {
                     confirm_overlay::desired_confirm(
                         app.active_workspace(),
                         app.locale.active_locale(),
-                    ),
+                    )
+                    // 用户自己没要求的框排在最后,且不顶掉任何已打开的浮层。
+                    .or_else(|| {
+                        let already_open = matches!(
+                            current_trigger,
+                            Some(confirm_overlay::ConfirmTrigger::FileUpdated(_))
+                        );
+                        app.file_updated_confirm().filter(|_| {
+                            crate::app::file_updated::may_open(other_open, already_open)
+                        })
+                    }),
                     None,
                 ),
             }
-        };
-        let current_trigger = match self {
-            Self::Ready {
-                confirm_overlay, ..
-            } => confirm_overlay.as_ref().map(|o| o.trigger()),
-            _ => return,
         };
         match (desired, current_trigger) {
             (Some((trigger, _)), Some(open)) if trigger == open => {

@@ -11,6 +11,15 @@ use super::*;
 pub const WINDOW_BEFORE: u32 = 1000;
 pub const WINDOW_AFTER: u32 = 2000;
 
+/// 打开中的文件在磁盘上变了怎么办。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalChange {
+    /// 直接重读。
+    Reload,
+    /// 只标记,等用户确认。
+    Prompt,
+}
+
 /// 读文件的 mtime(取不到则 `None`)。T10 冲突检测/保存前校验共用。
 pub fn disk_mtime(path: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
@@ -82,6 +91,8 @@ pub fn placeholder_tab(id: usize) -> PreviewTab {
         conflict_reload_armed: false,
         conflict_baseline: None,
         doc_mtime: None,
+        seen_mtime: None,
+        pending_update: None,
         reload_pending: None,
         reload_failed: None,
         tabular_host_ready: false,
@@ -798,7 +809,7 @@ impl PreviewPane {
             }
             _ => PreviewLoadState::default(),
         };
-        let tab = PreviewTab {
+        let mut tab = PreviewTab {
             id,
             kind,
             title,
@@ -826,6 +837,8 @@ impl PreviewPane {
             conflict_reload_armed: false,
             conflict_baseline: None,
             doc_mtime: None,
+            seen_mtime: None,
+            pending_update: None,
             reload_pending: None,
             reload_failed: None,
             tabular_host_ready: false,
@@ -836,6 +849,7 @@ impl PreviewPane {
             task_cancel: fresh_task_cancel(),
             image_annotations: Vec::new(),
         };
+        tab.rebase_seen();
         tab.debug_assert_backend_consistent();
         self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
@@ -895,7 +909,7 @@ impl PreviewPane {
         } else {
             PreviewRuntime::None
         };
-        let tab = PreviewTab {
+        let mut tab = PreviewTab {
             id,
             kind: TabKind::File(path),
             title,
@@ -923,6 +937,8 @@ impl PreviewPane {
             conflict_reload_armed: false,
             conflict_baseline: None,
             doc_mtime: None,
+            seen_mtime: None,
+            pending_update: None,
             reload_pending: None,
             reload_failed: None,
             tabular_host_ready: false,
@@ -933,6 +949,7 @@ impl PreviewPane {
             task_cancel: fresh_task_cancel(),
             image_annotations: Vec::new(),
         };
+        tab.rebase_seen();
         self.tabs.push(tab);
         id
     }
@@ -989,6 +1006,7 @@ impl PreviewPane {
         tab.plantuml_host_ready = false;
         tab.editor_doc_ready = false;
         tab.doc_mtime = None;
+        tab.pending_update = None;
         tab.reload_pending = None;
         tab.reload_failed = None;
         let _ = tab.backend_state.try_transition(BackendState::Suspended);
@@ -1055,6 +1073,7 @@ impl PreviewPane {
             return None;
         }
         tab.dirty = true;
+        tab.escalate_pending_update();
         tab.recovery_written = true;
         Some((tab.id, text, tab.web_revision))
     }
@@ -2800,7 +2819,48 @@ impl PreviewPane {
             tab.web_revision = 0;
             tab.editor_doc_ready = false;
             tab.reload_pending = None;
+            tab.rebase_seen();
             tab.reload_nonce = tab.reload_nonce.wrapping_add(1);
+        }
+    }
+
+    /// 激活页签有待确认的磁盘新版本时返回 `(tab_id, 文件名)`。
+    pub fn active_pending_update(&self) -> Option<(usize, String)> {
+        let tab = self.tabs.get(self.active)?;
+        if tab.dirty || tab.pending_update.is_none() {
+            return None;
+        }
+        Some((tab.id, tab.title.clone()))
+    }
+
+    /// 用户选了"重新打开"。返回是否需要重跑装载(整页重导航的页签)。
+    pub fn reload_updated(&mut self, tab_id: usize) -> bool {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else {
+            return false;
+        };
+        if tab.dirty {
+            tab.escalate_pending_update();
+            return false;
+        }
+        if tab.pending_update.take().is_none() {
+            return false;
+        }
+        if tab.uses_plantuml_host() {
+            if let TabKind::File(path) = &tab.kind {
+                let path = path.clone();
+                self.bump_reload(tab_id);
+                self.pending_plantuml_reloads.push((tab_id, path));
+            }
+            false
+        } else if tab.uses_codemirror() {
+            // 就地替换,不闪白。失败过的同一版也允许用户手动再试。
+            tab.reload_failed = None;
+            tab.doc_mtime = None;
+            self.request_reload_if_stale(tab_id);
+            false
+        } else {
+            self.bump_reload(tab_id);
+            true
         }
     }
 
@@ -2871,6 +2931,7 @@ impl PreviewPane {
         tab.web_viewport = None;
         tab.web_error = None;
         tab.reload_pending = Some(disk);
+        tab.pending_update = None;
         tab.editor_doc_ready = false;
         self.pending_editor_commands
             .push((tab_id, EditorCommand::ReloadDocument));
@@ -2966,6 +3027,7 @@ impl PreviewPane {
             }
             tab.editor_doc_ready = false;
             tab.doc_mtime = None;
+            tab.rebase_seen();
             tab.reload_pending = None;
             tab.reload_failed = None;
             if tab.uses_codemirror() {
@@ -3194,6 +3256,7 @@ impl PreviewPane {
         tab.reload_nonce += 1;
         tab.editor_doc_ready = false;
         tab.doc_mtime = None;
+        tab.rebase_seen();
         tab.reload_pending = None;
         tab.reload_failed = None;
         if tab.uses_codemirror() {
@@ -3323,9 +3386,21 @@ impl PreviewPane {
     /// 一次(`notify` 递的是规范实路径,而 tab 路径可能来自未规范化的点击)。
     /// 空变更集 / 无命中 tab 都是 no-op。
     pub fn reload_webviews_for(&mut self, changed: &[PathBuf], locale: &str) {
+        self.apply_external_changes(changed, ExternalChange::Reload, locale);
+    }
+
+    /// [`Self::reload_webviews_for`] 的完整形态:`Prompt` 模式下干净页签不重读,
+    /// 只记 `pending_update`。脏页签与窗口化大文件两种模式一样。
+    pub fn apply_external_changes(
+        &mut self,
+        changed: &[PathBuf],
+        mode: ExternalChange,
+        locale: &str,
+    ) {
         if changed.is_empty() {
             return;
         }
+        let prompt = mode == ExternalChange::Prompt;
         self.reroute_filled_files(changed);
         // CodeMirror tab:clean 自动重载;**脏** tab 不自动重载,否则会覆盖用户
         // 未保存的改动——改为置冲突状态,由用户决定刷新/另存。
@@ -3335,7 +3410,9 @@ impl PreviewPane {
         // 不闪空白。仍推进一个 generation 作废在途加载结果。
         let mut reload_ids: Vec<usize> = Vec::new();
         for tab in self.tabs.iter_mut() {
-            if !tab.uses_codemirror() {
+            // 脏页签不分后端都进冲突态;干净页签在 `Prompt` 模式下不分后端都记
+            // 标记,`Reload` 模式只管 CodeMirror(其余在后面整页重导航)。
+            if tab.uses_windowed_editor() || !(tab.dirty || prompt || tab.uses_codemirror()) {
                 continue;
             }
             let TabKind::File(path) = &tab.kind else {
@@ -3353,9 +3430,10 @@ impl PreviewPane {
                 // 自己保存触发的监听不算外部改动:磁盘时间仍等于页面里这份正文
                 // 的 `doc_mtime` 时直接忽略,否则每次保存都会误报冲突。
                 let disk = disk_mtime(path).unwrap_or(std::time::UNIX_EPOCH);
-                if tab.doc_mtime == Some(disk) {
+                if tab.content_mtime() == Some(disk) {
                     continue;
                 }
+                tab.pending_update = None;
                 let _ = tab.mark_disk_conflict();
                 tab.web_error = Some(dozer_preview_core::i18n::panel_text(
                     super::PREVIEW_OWNER,
@@ -3363,10 +3441,14 @@ impl PreviewPane {
                     "The file on disk changed externally; choose \"Keep my changes\" or \"Reload from disk\".",
                     locale,
                 ));
-            } else if disk_mtime(path).is_some() {
+            } else if let Some(disk) = disk_mtime(path) {
                 // 监听事件是一次明确的重试机会(例如权限刚恢复、mtime 没变)。
                 tab.reload_failed = None;
-                reload_ids.push(tab.id);
+                if !prompt {
+                    reload_ids.push(tab.id);
+                } else if tab.content_mtime() != Some(disk) {
+                    tab.pending_update = Some(disk);
+                }
             } else {
                 // 文件没了:没有内容可重读,旧正文留着,告诉用户。
                 self.notices.push_keyed_cooldown(
@@ -3454,6 +3536,13 @@ impl PreviewPane {
                 if !root_hit && !dep_hit.contains(&tab.id) {
                     continue;
                 }
+                if prompt {
+                    // include 变了时根文件时间没动,这里记"现在"即可。
+                    if !tab.dirty && dep_hit.contains(&tab.id) {
+                        tab.pending_update = Some(std::time::SystemTime::now());
+                    }
+                    continue;
+                }
                 // 保留旧依赖直到新结果原子替换；在途变更仍须作废当前世代。
                 tab.cancel_background();
                 tab.plantuml_host_ready = false;
@@ -3480,6 +3569,9 @@ impl PreviewPane {
             {
                 self.pending_plantuml_reloads.push(entry);
             }
+        }
+        if prompt {
+            return;
         }
         // 通用 webview 重导航:排除已由上面 PlantUML 分支处理的 tab(它们已推进
         // generation/reload_nonce,不能重复 `bump_reload`)。
@@ -6475,6 +6567,7 @@ mod tests {
             tab.dirty = true;
         }
 
+        rewrite_later(&dirty);
         pane.reload_webviews_for(&[clean.clone(), dirty.clone()], "en");
 
         let clean_tab = pane.tabs().iter().find(|t| t.id == clean_id).unwrap();
@@ -6497,6 +6590,102 @@ mod tests {
 
         std::fs::remove_file(&clean).ok();
         std::fs::remove_file(&dirty).ok();
+    }
+
+    fn rewrite_later(path: &Path) {
+        std::fs::write(path, "changed\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+    }
+
+    #[test]
+    fn prompt_mode_marks_clean_tabs_without_reloading() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pane = PreviewPane::default();
+        let paths: Vec<PathBuf> = ["a.rs", "b.png", "c.json"]
+            .iter()
+            .map(|n| dir.path().join(n))
+            .collect();
+        for path in &paths {
+            std::fs::write(path, "{}\n").unwrap();
+            pane.open_path(path.clone());
+        }
+        // 事件到了但内容时间没变(自己保存后的回报):不标记。
+        pane.apply_external_changes(&paths, ExternalChange::Prompt, "en");
+        assert!(pane.tabs().iter().all(|t| t.pending_update.is_none()));
+
+        paths.iter().for_each(|p| rewrite_later(p));
+        pane.apply_external_changes(&paths, ExternalChange::Prompt, "en");
+        let marked: Vec<_> = pane
+            .tabs()
+            .iter()
+            .filter(|t| matches!(t.kind, TabKind::File(_)))
+            .collect();
+        assert!(marked.iter().all(|t| t.pending_update.is_some()));
+        assert!(marked.iter().all(|t| t.reload_nonce == 0));
+        assert!(pane.take_pending_editor_commands().is_empty());
+    }
+
+    #[test]
+    fn dirty_tabs_go_to_conflict_instead_of_being_marked() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pane = PreviewPane::default();
+        for name in ["a.rs", "c.json"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, "{}\n").unwrap();
+            let id = pane.open_path(path.clone());
+            let tab = pane.tabs_mut().iter_mut().find(|t| t.id == id).unwrap();
+            tab.dirty = true;
+            rewrite_later(&path);
+            pane.apply_external_changes(&[path], ExternalChange::Prompt, "en");
+            let tab = pane.tabs().iter().find(|t| t.id == id).unwrap();
+            assert!(tab.conflict.is_some(), "{name}");
+            assert!(tab.pending_update.is_none(), "{name}");
+        }
+    }
+
+    #[test]
+    fn reload_updated_reloads_each_backend_and_refuses_dirty_tabs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pane = PreviewPane::default();
+        let code = dir.path().join("a.rs");
+        let image = dir.path().join("b.png");
+        std::fs::write(&code, "x").unwrap();
+        std::fs::write(&image, "x").unwrap();
+        let code_id = pane.open_path(code.clone());
+        let image_id = pane.open_path(image.clone());
+        rewrite_later(&code);
+        rewrite_later(&image);
+        let both = [code.clone(), image];
+        pane.apply_external_changes(&both, ExternalChange::Prompt, "en");
+        assert_eq!(pane.active_pending_update().map(|p| p.0), Some(image_id));
+
+        assert!(!pane.reload_updated(code_id));
+        assert!(
+            pane.take_pending_editor_commands()
+                .iter()
+                .any(|(id, c)| *id == code_id && matches!(c, EditorCommand::ReloadDocument))
+        );
+        assert!(pane.reload_updated(image_id));
+        let tab = pane.tabs().iter().find(|t| t.id == image_id).unwrap();
+        assert_eq!(tab.reload_nonce, 1);
+        assert!(tab.pending_update.is_none());
+
+        // 标记之后页签变脏:不能被"重新打开"丢掉修改。
+        let tab = pane
+            .tabs_mut()
+            .iter_mut()
+            .find(|t| t.id == code_id)
+            .unwrap();
+        tab.pending_update = Some(std::time::SystemTime::now());
+        tab.dirty = true;
+        tab.escalate_pending_update();
+        assert!(tab.conflict.is_some() && tab.pending_update.is_none());
+        assert!(!pane.reload_updated(code_id));
     }
 
     /// Phase C Task 5:Suspended 壳不进 WebView 池,物化后转 Loading→Ready。

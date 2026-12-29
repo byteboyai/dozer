@@ -159,6 +159,7 @@ export type OutEvent =
   | { kind: 'check_paths'; paths: string[] }
   | { kind: 'edit_dirty'; dirty: boolean }
   | { kind: 'close_file' }
+  | { kind: 'tab_activated' }
   | { kind: 'open_commit'; sha: string }
   | { kind: 'open_session'; conversation_id: string; agent: string };
 

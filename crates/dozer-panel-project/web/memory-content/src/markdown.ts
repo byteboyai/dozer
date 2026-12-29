@@ -1,9 +1,12 @@
-import { h, type VNode } from 'preact';
-import { renderBlocks } from '../../../../dozer-ui/web/markdown.ts';
+// agent 与用户的正文 -> 已消毒的 HTML,原始 HTML 按文字显示。规则见共享渲染器。
 
-// 渲染规则在 `dozer-ui/web/markdown.ts`,会话页与记忆页共用。
-export { escapeHtml, renderInlineMarkdown } from '../../../../dozer-ui/web/markdown.ts';
+import { Marked } from 'marked';
+import DOMPurify from 'dompurify';
+import { createMarkdownRenderer } from '../../../../dozer-ui/web/sanitized-markdown.ts';
 
-export function renderMarkdown(text: string): VNode[] {
-  return renderBlocks<VNode>(text, h as never);
-}
+export { escapeHtml } from '../../../../dozer-ui/web/sanitized-markdown.ts';
+
+export const renderMarkdown = createMarkdownRenderer(
+  { marked: new Marked(), purify: DOMPurify },
+  { breaks: true, plain: true },
+);

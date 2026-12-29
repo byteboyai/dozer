@@ -23,6 +23,7 @@ mod todo_detail_file;
 mod todo_execution;
 mod todo_links;
 mod update;
+pub(crate) use update::file_updated;
 mod view;
 
 pub(crate) use app::*;

@@ -56,6 +56,11 @@ pub fn update(state: &mut PreviewPanelState, msg: Message, ctx: &UpdateCtx<'_>) 
         Message::CloseSave(tab_id) => close_save(state, ctx, tab_id, &mut fx),
         Message::CloseDiscard(tab_id) => close_discard(state, ctx, tab_id, &mut fx),
         Message::CloseCancel => state.pane.close_confirm = None,
+        Message::ReloadUpdated(tab_id) => {
+            if state.pane.reload_updated(tab_id) {
+                load_preview_tab(&mut state.pane, ctx, tab_id, &mut fx);
+            }
+        }
         Message::TabBar(event) => tab_bar_event(state, ctx, event, &mut fx),
         Message::ToggleRenderMode(idx) => toggle_render_mode(state, ctx, idx, &mut fx),
         Message::TabOverflowToggle { cursor } => {

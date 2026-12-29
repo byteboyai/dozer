@@ -16,11 +16,14 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.43.13",
     "@lezer/highlight": "1.2.3",
+    "dompurify": "3.4.16",
+    "marked": "18.0.14",
     "preact": "10.29.8"
   },
   "devDependencies": {
     "@types/node": "^24",
     "esbuild": "0.28.2",
+    "jsdom": "29.1.1",
     "preact-render-to-string": "6.7.0",
     "typescript": "5.9.3"
   }

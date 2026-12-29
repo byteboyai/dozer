@@ -430,6 +430,8 @@ pub enum TodoWebviewEvent {
     CloseFile,
     /// 详情弹窗内"在预览面板打开"当前文件。
     OpenInPreview,
+    /// 详情弹窗切到了另一个页签:取一次最新的关联数据。
+    TabActivated,
     /// 点了关联区的一个提交。
     OpenCommit {
         sha: String,
@@ -475,6 +477,7 @@ pub enum Routed {
     },
     CloseFile,
     OpenInPreview,
+    RefreshLinks,
     OpenCommit {
         sha: String,
     },
@@ -569,6 +572,7 @@ pub fn route_event(items: &[TodoInfo], event: TodoWebviewEvent) -> Option<Routed
         Ev::EditDirty { dirty } => Some(Routed::Message(Message::DetailEditDirty(dirty))),
         Ev::CloseFile => Some(Routed::CloseFile),
         Ev::OpenInPreview => Some(Routed::OpenInPreview),
+        Ev::TabActivated => Some(Routed::RefreshLinks),
         Ev::OpenCommit { sha } => (sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
             .then_some(Routed::OpenCommit { sha }),
         Ev::OpenSession {
@@ -1384,6 +1388,15 @@ mod tests {
         let out = encode_todo_push(1, None, payload(1).payload);
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert!(v["ui_locale"].is_null(), "旧 Host 无语言上下文时不内联字段");
+    }
+
+    #[test]
+    fn switching_the_detail_tab_refreshes_the_links() {
+        let event = parse_todo_event(r#"{"kind":"tab_activated"}"#).unwrap();
+        assert!(matches!(
+            route_event(&[], event),
+            Some(Routed::RefreshLinks)
+        ));
     }
 
     #[test]

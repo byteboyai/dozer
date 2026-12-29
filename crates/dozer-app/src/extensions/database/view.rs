@@ -952,8 +952,7 @@ pub fn content_pane<'a>(
     }));
     let active = Some(key(content.active_tab().map(|tab| tab.id)));
     let clipped = TabBar::new(tabs, active, Message::TabBar).drag_epoch(drag_epoch);
-    // V 只数**真实** tab,不算"空白"占位——下拉本就不列空白(见
-    // `tab_overflow_popup`),只剩空白页时 V 本身也不该显示(验收反馈)。
+    // 下拉按钮一直显示(todo #494);只有空白页时下拉里列"空白"一项。
     let db_tab_total = content.tabs().len();
     let overflow_button = crate::chrome::tab_widget::tab_overflow_button(
         db_tab_total,
@@ -1066,6 +1065,8 @@ pub(crate) fn tab_overflow_items(
             Some(i) == content.active_idx(),
         ));
     }
+    let entries =
+        crate::chrome::tab_widget::or_blank_entry(entries, t("tab.blank_title", "Blank", locale));
     crate::chrome::tab_widget::tab_overflow_items(&entries, |idx| {
         if idx == 0 {
             Message::SelectBlankTab
@@ -1101,6 +1102,16 @@ pub fn tab_overflow_popup<'a>(
             active: Some(i) == content.active_idx(),
             closable: true,
             hover_t: app.hover_progress(crate::app::HoverId::TabOverflowRow(idx)),
+        });
+    }
+    if overflow_entries.is_empty() {
+        overflow_entries.push(crate::chrome::tab_widget::TabOverflowEntry {
+            index: 0,
+            prefix: None,
+            title: t("tab.blank_title", "Blank", locale),
+            active: true,
+            closable: false,
+            hover_t: app.hover_progress(crate::app::HoverId::TabOverflowRow(0)),
         });
     }
     Some(crate::chrome::tab_widget::tab_overflow_menu(
