@@ -185,7 +185,7 @@ pub fn tree_rows(state: &SchemaState, driver: DriverKind) -> Vec<SchemaRow<'_>> 
     out
 }
 
-fn push_table_rows<'a>(
+pub(crate) fn push_table_rows<'a>(
     out: &mut Vec<SchemaRow<'a>>,
     state: &'a SchemaState,
     tables: &[&'a TableRef],
@@ -371,6 +371,10 @@ pub struct WorkspaceState {
     pub(crate) draft_test_status: TestStatus,
     /// 新增/编辑弹窗右上角关闭按钮当前是否悬停。
     pub(crate) draft_close_hover: bool,
+    /// 已展开数据源的表名过滤词。
+    pub(crate) tree_filter: String,
+    /// 悬停中的卡片按钮:(数据源 id, 按钮位)。
+    pub(crate) hover_action: Option<(String, u8)>,
 }
 
 impl std::fmt::Debug for WorkspaceState {
@@ -418,6 +422,14 @@ impl WorkspaceState {
     /// 表单里"测试连接"按钮的测试状态,见 `draft_test_status` 字段文档。
     pub fn draft_test_status(&self) -> &TestStatus {
         &self.draft_test_status
+    }
+
+    pub fn tree_filter(&self) -> &str {
+        &self.tree_filter
+    }
+
+    pub fn any_expanded(&self) -> bool {
+        !self.expanded_sources.is_empty()
     }
 
     pub fn draft_close_hover(&self) -> bool {
@@ -508,6 +520,8 @@ pub enum Message {
     DraftCancel,
     /// 弹窗右上角关闭按钮悬停进入/离开。
     DraftCloseHover(bool),
+    TreeFilterChanged(String),
+    SourceHoverAction(Option<(String, u8)>),
     /// 表单里的"测试连接"按钮:直接拿当前草稿里的字段值去连,不要求先
     /// 保存——跟 `TestConnection` 的区别是后者只能测已保存的数据源(按
     /// id 查 `ws_state.sources`),新增数据源这时候还没有 id,编辑数据源

@@ -109,64 +109,127 @@ pub(crate) fn indented_line<'a>(
     .into()
 }
 
-/// 数据源树的一个根节点:header 行(chevron + 驱动图标 + 名字,左键展开/
-/// 收起、右键弹测试连接/编辑/删除/刷新菜单,见 `app.rs` 的
-/// `database_source_context_menu_popup`)+ 展开时的 schema/表子树。子树
-/// 结构复用阶段 2 现成的 `SchemaState`/`tree_rows`/`schema_tree_row`——此前
-/// 是切到独立整页 `schema_tree_view`,这次改成内联挂在同一个可滚动列表里。
-pub(crate) fn source_tree_node<'a>(
-    source: &'a DataSource,
-    status: &'a TestStatus,
-    expanded: bool,
-    st: Option<&'a SchemaState>,
-    locale: &'a str,
+/// `source_tree_node` 的输入。
+pub(crate) struct SourceNode<'a> {
+    pub source: &'a DataSource,
+    pub status: &'a TestStatus,
+    pub expanded: bool,
+    pub schema: Option<&'a SchemaState>,
+    pub hover_action: Option<&'a (String, u8)>,
+    pub hovered: bool,
+    pub filter: &'a str,
+}
+
+/// 数据源卡片:名称与驱动、连接地址、状态、操作按钮;点卡片空白处展开/收起,
+/// 右键弹菜单(见 `app.rs` 的 `database_source_context_menu`)。
+fn source_card<'a>(
+    node: &SourceNode<'a>,
+    locale: &str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let SourceNode {
+        source,
+        status,
+        expanded,
+        hover_action,
+        hovered,
+        ..
+    } = *node;
+    let colors = byteui::theme::color::current();
+    let icon_btn =
+        |kind: icons::IconKind, on_select: Message, tooltip: String, index: u8, enabled: bool| {
+            let id = source.id.clone();
+            let lit = hover_action.is_some_and(|(h, i)| h == &source.id && *i == index);
+            byteui::interaction::icons::icon_button_entry(
+                kind,
+                byteui::theme::icon_size::row(),
+                false,
+                !enabled,
+                if lit && enabled { 1.0 } else { 0.0 },
+                true,
+                byteui::theme::icon_size::row() + 10.0,
+                enabled,
+                on_select,
+                move |over| Message::SourceHoverAction(over.then(|| (id.clone(), index))),
+                tooltip,
+            )
+        };
+    let id = &source.id;
+    let mut actions = row![].spacing(6);
+    if source.driver != DriverKind::MongoDB {
+        actions = actions.push(icon_btn(
+            icons::IconKind::SquarePlus,
+            Message::OpenQueryTab(id.clone()),
+            t("card.new_query", "New Query", locale),
+            0,
+            true,
+        ));
+    }
+    actions = actions
+        .push(icon_btn(
+            icons::IconKind::RefreshCw,
+            Message::TestConnection(id.clone()),
+            t("card.test", "Test Connection", locale),
+            1,
+            true,
+        ))
+        .push(icon_btn(
+            icons::IconKind::RotateCw,
+            Message::SchemaRefresh(id.clone()),
+            t("card.refresh", "Refresh", locale),
+            2,
+            expanded,
+        ))
+        .push(icon_btn(
+            icons::IconKind::Settings,
+            Message::EditSourceStart(id.clone()),
+            t("card.edit", "Edit", locale),
+            3,
+            true,
+        ))
+        .push(icon_btn(
+            icons::IconKind::Trash,
+            Message::DeleteSourceRequest(id.clone()),
+            t("card.delete", "Delete", locale),
+            4,
+            true,
+        ));
+
     let chevron = if expanded {
         icons::IconKind::ChevronDown
     } else {
         icons::IconKind::ChevronRight
     };
-    let header = MouseArea::new(
-        button(
-            row![
-                icons::view(
-                    chevron,
-                    byteui::theme::icon_size::chevron(),
-                    byteui::theme::color::current().dim
-                ),
-                icons::view(
-                    driver_icon(source.driver),
-                    byteui::theme::icon_size::row(),
-                    byteui::theme::color::current().dim
-                ),
-                text(source.name.clone())
-                    .size(byteui::theme::font::body())
-                    .color(byteui::theme::color::current().cream),
-            ]
-            .spacing(byteui::theme::icon_size::tree_row_gap())
-            .align_y(iced_widget::core::Alignment::Center),
-        )
-        .on_press(Message::ToggleSourceExpanded(source.id.clone()))
-        .width(Length::Fill)
-        .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-            background: None,
-            ..iced_widget::button::Style::default()
-        }),
-    )
-    .on_right_press(Message::SourceContextMenu(source.id.clone()));
-
-    let mut col = column![header].spacing(2);
+    let name = row![
+        icons::view(chevron, byteui::theme::icon_size::chevron(), colors.dim),
+        icons::view(
+            driver_icon(source.driver),
+            byteui::theme::icon_size::row(),
+            colors.dim
+        ),
+        text(source.name.clone())
+            .size(byteui::theme::font::body())
+            .color(colors.cream)
+            .shaping(iced_widget::core::text::Shaping::Advanced),
+        iced_widget::space::Space::new().width(Length::Fill),
+        text(source.driver.label())
+            .size(byteui::theme::font::caption_sm())
+            .color(colors.dim),
+    ]
+    .spacing(byteui::theme::icon_size::tree_row_gap())
+    .align_y(iced_widget::core::Alignment::Center);
+    let mut body = column![
+        name,
+        text(source_address(source))
+            .size(byteui::theme::font::caption_sm())
+            .color(colors.dim)
+            .shaping(iced_widget::core::text::Shaping::Advanced),
+    ]
+    .spacing(6);
 
     let status_line = match status {
         TestStatus::Idle => None,
-        TestStatus::Testing => Some((
-            t("source.testing", "Testing…", locale),
-            byteui::theme::color::current().dim,
-        )),
-        TestStatus::Ok => Some((
-            t("source.test_ok", "✓ Connected", locale),
-            byteui::theme::color::current().green,
-        )),
+        TestStatus::Testing => Some((t("source.testing", "Testing…", locale), colors.dim)),
+        TestStatus::Ok => Some((t("source.test_ok", "✓ Connected", locale), colors.green)),
         TestStatus::Err(e) => Some((
             t_args(
                 "source.test_err",
@@ -174,31 +237,61 @@ pub(crate) fn source_tree_node<'a>(
                 locale,
                 &[("error", &crate::i18n::render_localized(e, locale))],
             ),
-            byteui::theme::color::current().red,
+            colors.red,
         )),
     };
     if let Some((line, color)) = status_line {
-        col = col.push(indented_line(line, color));
+        body = body.push(
+            text(line)
+                .size(byteui::theme::font::caption_sm())
+                .color(color)
+                .shaping(iced_widget::core::text::Shaping::Advanced),
+        );
     }
+    body = body.push(
+        container(actions)
+            .width(Length::Fill)
+            .align_x(iced_widget::core::alignment::Horizontal::Right),
+    );
+    let card =
+        container(body)
+            .padding(10)
+            .width(Length::Fill)
+            .style(move |_t: &iced_widget::Theme| {
+                byteui::interaction::cards::container_card(
+                    false,
+                    hovered,
+                    byteui::theme::color::current().card,
+                )
+            });
+    let hover_id = crate::app::HoverId::row(
+        crate::app::PanelKind::Database,
+        crate::app::ssh_tab_hover_key(&source.id),
+    );
+    MouseArea::new(card)
+        .on_press(Message::ToggleSourceExpanded(source.id.clone()))
+        .on_right_press(Message::SourceContextMenu(source.id.clone()))
+        .on_enter(Message::Hover(hover_id, true))
+        .on_exit(Message::Hover(hover_id, false))
+        .into()
+}
+
+/// 数据源卡片 + 展开时的 schema/表子树(复用 `SchemaState`/`schema_tree_row`)。
+pub(crate) fn source_tree_node<'a>(
+    node: SourceNode<'a>,
+    locale: &'a str,
+) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
+    let mut col = column![source_card(&node, locale)].spacing(2);
+    let SourceNode {
+        source,
+        expanded,
+        schema: st,
+        filter,
+        ..
+    } = node;
 
     if !expanded {
         return col.into();
-    }
-
-    if source.driver != DriverKind::MongoDB {
-        col = col.push(row![
-            iced_widget::space::Space::new().width(source_tree_indent()),
-            button(
-                text(t("source.new_query", "+ New Query", locale))
-                    .size(byteui::theme::font::caption_sm())
-                    .color(byteui::theme::color::current().dim)
-            )
-            .on_press(Message::OpenQueryTab(source.id.clone()))
-            .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                background: None,
-                ..iced_widget::button::Style::default()
-            }),
-        ]);
     }
 
     let dim = byteui::theme::color::current().dim;
@@ -256,7 +349,14 @@ pub(crate) fn source_tree_node<'a>(
             .into()
         }
     } else {
-        for r in tree_rows(st, source.driver) {
+        let rows = filtered_rows(st, source.driver, filter);
+        if rows.is_empty() && !filter.trim().is_empty() {
+            col = col.push(indented_line(
+                t("source.no_match", "No matching tables", locale),
+                dim,
+            ));
+        }
+        for r in rows {
             col = col.push(row![
                 iced_widget::space::Space::new().width(source_tree_indent()),
                 schema_tree_row(&source.id, source.driver, r, locale),
@@ -590,6 +690,7 @@ pub fn database_source_card<'a>(
 /// 已改为窗口级 overlay(见 `app.rs` 的 `popped` 分支),不再需要
 /// `AppState` 参数。
 pub fn view<'a>(
+    app: &'a crate::app::App,
     ws_state: &'a WorkspaceState,
     width: Length,
     outer: Border,
@@ -616,15 +717,43 @@ pub fn view<'a>(
     } else {
         for source in ws_state.sources() {
             let expanded = ws_state.is_expanded(&source.id);
+            let hovered = app.hover_progress(crate::app::HoverId::row(
+                crate::app::PanelKind::Database,
+                crate::app::ssh_tab_hover_key(&source.id),
+            )) > 0.0;
             list = list.push(source_tree_node(
-                source,
-                ws_state.test_status(&source.id),
-                expanded,
-                ws_state.schema_state(&source.id),
+                SourceNode {
+                    source,
+                    status: ws_state.test_status(&source.id),
+                    expanded,
+                    schema: ws_state.schema_state(&source.id),
+                    hover_action: ws_state.hover_action.as_ref(),
+                    hovered,
+                    filter: ws_state.tree_filter(),
+                },
                 locale,
             ));
         }
     }
+
+    let filter = ws_state.any_expanded().then(|| {
+        let id = iced_widget::core::widget::Id::new("db-tree-filter");
+        container(wrap_form_input(
+            byteui::form::input_text::view_on_bg(
+                &t("list.filter", "Filter tables", locale),
+                ws_state.tree_filter(),
+                false,
+                Some(id.clone()),
+                false,
+                None,
+                false,
+                Message::TreeFilterChanged,
+            ),
+            id,
+            false,
+        ))
+        .padding([0, 20])
+    });
 
     let scroll = Scrollable::new(list)
         .width(Length::Fill)
@@ -634,7 +763,11 @@ pub fn view<'a>(
         ))
         .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
 
-    let body = column![head, scroll, database_footer_bar(locale)].spacing(0);
+    let mut body = column![head].spacing(0);
+    if let Some(filter) = filter {
+        body = body.push(filter);
+    }
+    let body = body.push(scroll).push(database_footer_bar(locale));
 
     let base = container(body)
         .width(width)
@@ -1595,6 +1728,18 @@ pub(crate) fn query_view<'a>(
 
 /// 单行渲染。source_id 用于构造 `ToggleTable`/`OpenTableTab`/`OpenCollectionTab`,driver
 /// 决定 MongoDB 集合行(无 chevron、点文字开集合 tab)与关系型表/视图行的差异。
+/// 树行按钮:悬停时给底色。
+fn tree_row_style(
+    _theme: &iced_widget::Theme,
+    status: iced_widget::button::Status,
+) -> iced_widget::button::Style {
+    iced_widget::button::Style {
+        background: matches!(status, iced_widget::button::Status::Hovered)
+            .then(|| byteui::theme::color::current().card.into()),
+        ..iced_widget::button::Style::default()
+    }
+}
+
 pub(crate) fn schema_tree_row<'a>(
     source_id: &str,
     driver: DriverKind,
@@ -1639,10 +1784,7 @@ pub(crate) fn schema_tree_row<'a>(
                 name.to_string(),
             ))
             .width(Length::Fill)
-            .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                background: None,
-                ..iced_widget::button::Style::default()
-            })
+            .style(tree_row_style)
             .into()
         }
         SchemaRowKind::Table(t) => {
@@ -1678,10 +1820,7 @@ pub(crate) fn schema_tree_row<'a>(
             )
             .on_press(open_msg)
             .width(Length::Fill)
-            .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                background: None,
-                ..iced_widget::button::Style::default()
-            });
+            .style(tree_row_style);
 
             let mut row_el = row![indent].spacing(byteui::theme::icon_size::tree_row_gap());
             if driver == DriverKind::MongoDB {
@@ -1706,10 +1845,7 @@ pub(crate) fn schema_tree_row<'a>(
                     schema: t.schema.clone(),
                     table: t.name.clone(),
                 })
-                .style(|_t: &iced_widget::Theme, _s| iced_widget::button::Style {
-                    background: None,
-                    ..iced_widget::button::Style::default()
-                });
+                .style(tree_row_style);
                 row_el = row_el.push(chevron_btn);
             }
             row_el

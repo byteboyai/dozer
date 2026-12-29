@@ -91,6 +91,8 @@ pub fn update(
             ws_state.draft_close_hover = false;
         }
         Message::DraftCloseHover(v) => ws_state.draft_close_hover = v,
+        Message::TreeFilterChanged(filter) => ws_state.tree_filter = filter,
+        Message::SourceHoverAction(action) => ws_state.hover_action = action,
         Message::EditSourceStart(id) => {
             ws_state.draft_test_status = TestStatus::Idle;
             ws_state.draft_close_hover = false;
