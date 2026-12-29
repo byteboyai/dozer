@@ -34,6 +34,8 @@ pub enum Message {
     CloseSave(usize),
     CloseDiscard(usize),
     CloseCancel,
+    /// 重新打开磁盘上已更新的文件(按 tab id)。
+    ReloadUpdated(usize),
     /// 页签栏控件的事件(按 [`TabKey`] 认页签,过期的 key 直接忽略)。
     TabBar(TabBarEvent<TabKey>),
     ToggleRenderMode(usize),
