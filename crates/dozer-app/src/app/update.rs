@@ -188,7 +188,11 @@ impl App {
             let repo_path2 = repo_path.clone();
             let file_path2 = file_path.clone();
             let result = tokio::task::spawn_blocking(move || {
-                file_history::build(&repo_path2, &file_path2, file_history::DEFAULT_MAX_COUNT)
+                file_history::load_snapshot(
+                    &repo_path2,
+                    &file_path2,
+                    file_history::DEFAULT_MAX_COUNT,
+                )
             })
             .await
             .unwrap_or_else(|e| Err(e.to_string()));

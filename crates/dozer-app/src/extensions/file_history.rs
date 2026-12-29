@@ -468,7 +468,7 @@ fn load_diff<E>(
 /// 注意:文件历史稀疏时(仓库有很多提交、这个文件只被改过几次)需要遍历
 /// 大量提交才能凑够 `max_count` 条结果——这是 `git log -- <path>` 的固有
 /// 特性,不是 bug,不额外做"扫描上限"截断(YAGNI)。
-pub fn build(
+fn build(
     repo_path: &Path,
     file_path: &Path,
     max_count: usize,
@@ -499,7 +499,8 @@ pub fn build(
 
 /// 给弹窗用的列表:在 [`build`] 之上去掉内容与当前文件相同的版本——没有差异可看,也
 /// 没有东西可恢复。
-fn load_snapshot(
+/// 弹窗唯一的列表加载入口(打开与刷新都走它):内容与当前文件相同的版本不列。
+pub(crate) fn load_snapshot(
     repo_path: &Path,
     file_path: &Path,
     max_count: usize,
