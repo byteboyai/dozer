@@ -850,7 +850,7 @@ pub(crate) fn maximized_box_x_range(window_width: f32) -> (f32, f32) {
 /// **不**扣 `byteui::theme::geometry::status_bar_height()`——与 `content_pane_bounds` 放大分支同源。
 pub(crate) fn maximized_box_height(window_height: f32) -> f32 {
     (window_height
-        - byteui::theme::geometry::top_bar_height()
+        - crate::chrome::global_alert::chrome_top_height()
         - 2.0 * byteui::theme::geometry::maximize_overlay_padding())
     .max(0.0)
 }
@@ -984,7 +984,7 @@ pub fn terminal_pane_pixel_size(
     // 没有这一条减法，这条本该在状态栏移除时一起删掉。
     let m = theme::region::right_zone().margin;
     let pane_height = (window_height
-        - byteui::theme::geometry::top_bar_height()
+        - crate::chrome::global_alert::chrome_top_height()
         - byteui::theme::geometry::chrome_height_px()
         - crate::extensions::agent_context::strip_reserved_height()
         - m.top
@@ -1048,7 +1048,7 @@ pub fn ssh_terminal_pane_pixel_size(
     // 高度公式形状一致，不是"SSH 特例更简单"。
     let m = theme::region::left_zone().margin;
     let pane_height = (window_height
-        - byteui::theme::geometry::top_bar_height()
+        - crate::chrome::global_alert::chrome_top_height()
         - byteui::theme::geometry::chrome_height_px()
         - m.top
         - m.bottom)

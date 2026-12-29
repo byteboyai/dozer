@@ -53,7 +53,7 @@ pub fn content_pane_bounds_for(
     let mirrored = state.layout.rail_layout.side_of(kind) != kind.default_side();
     if let Some(maximized) = state.maximized {
         let (x0, avail_w) = maximized_box_x_range(window_width);
-        let y0 = byteui::theme::geometry::top_bar_height()
+        let y0 = crate::chrome::global_alert::chrome_top_height()
             + byteui::theme::geometry::maximize_overlay_padding();
         // 放大的是另一侧:这一侧内容被变暗遮罩整片盖住,原生 wry 子视图
         // 不听 iced 绘制顺序,必须用零尺寸矩形真正藏起来(同 `collapsed`
@@ -165,8 +165,9 @@ pub fn content_pane_bounds_for(
         Side::Left => theme::region::left_zone().margin,
         Side::Right => theme::region::right_zone().margin,
     };
-    let y_top =
-        |chrome_top: f32| -> f32 { byteui::theme::geometry::top_bar_height() + m.top + chrome_top };
+    let y_top = |chrome_top: f32| -> f32 {
+        crate::chrome::global_alert::chrome_top_height() + m.top + chrome_top
+    };
     // 底部扣 footbar(`extensions::footbar::view` 的固定高度
     // = `byteui::theme::geometry::footbar_height()`)——wry webview 不听 iced
     // 布局,若不扣会把 footbar 文字盖在底下。不留额外 8px 间隙,让
@@ -345,7 +346,7 @@ pub fn left_list_pane_bounds_for(
             return zero();
         }
         let (x0, avail_w) = maximized_box_x_range(window_width);
-        let y_top = byteui::theme::geometry::top_bar_height()
+        let y_top = crate::chrome::global_alert::chrome_top_height()
             + byteui::theme::geometry::maximize_overlay_padding();
         let avail_h = (maximized_box_height(window_height)
             - byteui::theme::geometry::status_bar_height())
@@ -380,7 +381,7 @@ pub fn left_list_pane_bounds_for(
         zone_x0 + cols.list_x + m.left + p.padding.left
     };
     let w = (cols.list_w - p.padding.left - p.padding.right).max(0.0);
-    let y_pane = byteui::theme::geometry::top_bar_height() + m.top;
+    let y_pane = crate::chrome::global_alert::chrome_top_height() + m.top;
     let y = y_pane + p.padding.top + theme::geometry::tree_chrome_top_px();
     let h = ((window_height - m.bottom - byteui::theme::geometry::footbar_height())
         - (y_pane + p.padding.top + theme::geometry::tree_chrome_top_px())
@@ -452,7 +453,7 @@ pub fn git_commit_content_pane_bounds_for(
             return zero();
         }
         let (x0, avail_w) = maximized_box_x_range(window_width);
-        let iny = byteui::theme::geometry::top_bar_height()
+        let iny = crate::chrome::global_alert::chrome_top_height()
             + byteui::theme::geometry::maximize_overlay_padding();
         let inh = maximized_box_height(window_height).max(0.0);
         return compute(x0, iny, avail_w.max(0.0), inh);
@@ -478,10 +479,10 @@ pub fn git_commit_content_pane_bounds_for(
         Side::Right => right_zone_width(window_width, state),
     };
     let inx = zone_x0 + m.left + zone_pad;
-    let iny = byteui::theme::geometry::top_bar_height() + m.top + zone_pad;
+    let iny = crate::chrome::global_alert::chrome_top_height() + m.top + zone_pad;
     let inw = (zone_raw_w - m.left - m.right - zone_pad * 2.0).max(0.0);
     let inh = (window_height
-        - byteui::theme::geometry::top_bar_height()
+        - crate::chrome::global_alert::chrome_top_height()
         - byteui::theme::geometry::footbar_height()
         - m.top
         - m.bottom
@@ -737,7 +738,7 @@ fn pair_content_pane_bounds_for(
         let (x0, avail_w) = maximized_box_x_range(window_width);
         let inx = x0 + CORNER_INSET;
         let inw = (avail_w - CORNER_INSET * 2.0).max(0.0);
-        let iny = byteui::theme::geometry::top_bar_height()
+        let iny = crate::chrome::global_alert::chrome_top_height()
             + byteui::theme::geometry::maximize_overlay_padding()
             + CORNER_INSET;
         let inh = (maximized_box_height(window_height)
@@ -770,7 +771,7 @@ fn pair_content_pane_bounds_for(
     // 「内边距 + 圆角半径」,让矩形停在圆弧起点之上;顶部的内缩由 `top_inset`
     // 在 `compute` 里统一处理(与底部对称)。`pad`/`corner_r` 已在上方定义。
     let inx = zone_x0 + m.left + pad;
-    let iny = byteui::theme::geometry::top_bar_height() + m.top;
+    let iny = crate::chrome::global_alert::chrome_top_height() + m.top;
     let inw = (zone_raw_w - m.left - m.right - pad * 2.0).max(0.0);
     let inh = (window_height
         - iny
@@ -933,9 +934,9 @@ pub(crate) fn home_browser_rect(
     let full = window_width - rail - sidebar - divider - rail - m.left - m.right - 16.0;
     let reserved = bookmarks.map_or(0.0, |width| width + divider);
     let w = (full - reserved).max(0.0);
-    let y = byteui::theme::geometry::top_bar_height() + m.top + chrome;
+    let y = crate::chrome::global_alert::chrome_top_height() + m.top + chrome;
     let h = (window_height
-        - byteui::theme::geometry::top_bar_height()
+        - crate::chrome::global_alert::chrome_top_height()
         - byteui::theme::geometry::footbar_height()
         - m.top
         - m.bottom

@@ -3,6 +3,7 @@
 //! `native_menu.rs`/`homespace.rs` 六个平铺文件聚合进本目录。
 
 pub mod app_badge;
+pub(crate) mod global_alert;
 pub mod homespace;
 pub mod menu;
 pub mod native_menu;

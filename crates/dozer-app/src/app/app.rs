@@ -291,9 +291,11 @@ pub struct App {
     /// **持久状态**:dozerd 当前不可用的原因(`None` = 可用)。只有三种写入:
     /// 启动时连不上(`with_daemon_error`)、设置里停止 dozerd、以及"打开项目成功
     /// 即清除"。整个程序共享一份:daemon 连不连得上不是某个项目自己的状态。
-    /// 由顶栏徽标(`topbar::daemon_badge`)展示。**一次性事件**(打开项目失败、
+    /// 由全局警示条(`chrome::global_alert`)展示。**一次性事件**(打开项目失败、
     /// 新建会话失败…)不要写这里,走 Toast。
     pub(crate) daemon_unavailable: Option<DaemonUnavailable>,
+    /// 当前显示中的全局警示条,只由 `refresh_global_alert` 写。
+    pub(crate) global_alert: Option<crate::chrome::global_alert::GlobalAlert>,
     /// 上次真正执行 Todo 面板磁盘轮询(`poll_todo_if_visible`)的时刻:
     /// 按 `TODO_POLL_INTERVAL` 自限速,未到点的调用直接 no-op。现在靠
     /// mtime 检查已经安全(没变化就早退,见该方法文档),这里补上限速是为了
@@ -978,6 +980,7 @@ impl App {
             ssh_measured: None,
             term_ime_preedit: None,
             daemon_unavailable,
+            global_alert: None,
             last_todo_poll_at: std::time::Instant::now(),
             last_selection: crate::last_selection::Store::load(),
             file_updated_dismissed: None,
@@ -1070,6 +1073,8 @@ impl App {
         };
         // 必须在第一次 `shell_io()` 之前就绪:new_shell 自己的 footbar/poller 会取它。
         shell.start_git_runtime();
+        // 启动就连不上 dozerd 时,首帧就要有警示条(不等第一条消息)。
+        shell.refresh_global_alert();
         // 启动 footbar 采样任务(fire-and-forget):runtime drop 时任务自然取消。
         let io = shell.shell_io();
         footbar::spawn_sampler(&io);
@@ -4226,7 +4231,7 @@ impl App {
             + 8.0
             + m.left;
         // 终端网格上方 chrome:顶栏 44 + 上 padding 8 + tab 栏 30 + spacing 4(header 已去,P1L #4)
-        let y0 = byteui::theme::geometry::top_bar_height() + 8.0 + 30.0 + 4.0;
+        let y0 = crate::chrome::global_alert::chrome_top_height() + 8.0 + 30.0 + 4.0;
         let (col, row) = self
             .active_workspace()
             .and_then(|ws| ws.tabs.get(ws.active))

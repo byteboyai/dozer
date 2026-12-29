@@ -185,7 +185,7 @@ pub(crate) fn release_skew(app: Option<&str>, daemon: Option<&str>) -> Option<Re
 }
 
 /// 本进程启动时所在 `.app` 的发布版本,只读一次(包会在进程运行中被替换,之后再读就读到新包了)。
-fn app_release() -> Option<&'static str> {
+pub(crate) fn app_release() -> Option<&'static str> {
     static RELEASE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     RELEASE
         .get_or_init(dozer_core::bundle::current_bundle_release)
@@ -212,7 +212,7 @@ pub(crate) fn daemon_skew(
     }
 }
 
-/// 顶栏 daemon 状态徽标的内容:`App.daemon_unavailable` 有值(dozerd 不可用这个**持久
+/// daemon 全局警示的内容(由 `chrome::global_alert` 展示):`App.daemon_unavailable` 有值(dozerd 不可用这个**持久
 /// 状态**)才显示,返回 `(标签, 悬停详情)`。另有一种"在跑但过旧"(`outdated`,来自
 /// `Client::daemon_is_outdated`):旧 dozerd 下 `dozer-hook` 放弃上报,agent 状态/模型
 /// 不再更新,只能重启它恢复;不可用优先于过旧(都显示时说"不可用")。详情为空白时给兜底文案——状态本身是真的,
@@ -270,73 +270,6 @@ pub(crate) fn daemon_badge(
     })
 }
 
-/// daemon 不可用徽标:红色小标签,点击打开设置("高级"区块里有"重新启动 dozerd"),
-/// 悬停显示详情。**不占布局**(顶栏右侧固定高度的行内一个小标签),且顶栏在首页/空态/
-/// 工作区三种页面里都存在,所以它是这个状态唯一的展示位。
-///
-/// 没有复用 `icons::icon_button_entry`:那是"图标 + 金色 hover"的形态,颜色固定为金
-/// (甲方动作专属色,不能拿来表示故障),也没有文字标签——形态明显不同,所以自绘。
-fn daemon_badge_view(
-    app: &App,
-) -> Option<Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer>> {
-    let skew = daemon_skew(
-        dozer_fingerprint::DOZERD,
-        app.client.daemon_fingerprint().as_deref(),
-        release_skew(app_release(), app.client.daemon_release().as_deref()),
-    );
-    let (label, detail) = daemon_badge(
-        app.daemon_unavailable.as_ref(),
-        app.client.daemon_is_outdated(),
-        skew.as_ref(),
-        app.locale.active_locale(),
-    )?;
-    let colors = byteui::theme::color::current();
-    let red = colors.red;
-    let chip = button(
-        text(format!("⚠ {label}"))
-            .size(byteui::theme::font::label())
-            .color(red)
-            .shaping(iced_widget::text::Shaping::Advanced),
-    )
-    .padding(Padding {
-        top: 2.0,
-        right: 8.0,
-        bottom: 2.0,
-        left: 8.0,
-    })
-    .on_press(Message::SettingsOpen)
-    .style(move |_t: &iced_widget::Theme, status: button::Status| {
-        let alpha = if matches!(status, button::Status::Hovered) {
-            0.24
-        } else {
-            0.12
-        };
-        button::Style {
-            background: Some(Color { a: alpha, ..red }.into()),
-            text_color: red,
-            border: Border {
-                color: red,
-                width: 1.0,
-                radius: 10.0.into(),
-            },
-            ..button::Style::default()
-        }
-    });
-    let bubble = container(
-        text(detail.to_string())
-            .size(12)
-            .color(colors.cream)
-            .shaping(iced_widget::text::Shaping::Advanced),
-    )
-    .padding([5, 9]);
-    Some(
-        iced_widget::Tooltip::new(chip, bubble, tooltip::Position::Bottom)
-            .gap(4)
-            .style(icons::tooltip_bubble_style())
-            .into(),
-    )
-}
-
 pub(crate) fn top_bar(
     app: &App,
 ) -> Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> {
@@ -362,9 +295,6 @@ pub(crate) fn top_bar(
     let mut right = row![]
         .spacing(10)
         .align_y(iced_widget::core::Alignment::Center);
-    if let Some(badge) = daemon_badge_view(app) {
-        right = right.push(badge);
-    }
     right = right.push(icons::icon_button_entry(
         icons::IconKind::Settings,
         byteui::theme::icon_size::rail(),

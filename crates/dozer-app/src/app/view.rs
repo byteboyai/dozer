@@ -53,16 +53,23 @@ impl App {
         // 顶栏先画:它是外壳的一部分(项目页签行 + "＋"就在上面),一个项目都
         // 没打开时更要画得出来——否则用户没有任何入口去打开第一个项目。
         let top = topbar::top_bar(self);
+        let alert = self
+            .global_alert
+            .as_ref()
+            .map(crate::chrome::global_alert::view);
         // 首页落地页:点顶栏 Dozer 进入,独立于工作区(即使没开任何项目也画得
         // 出来)。打开/切换项目会自动退回工作区(见各 `ProjectTab*` 处理器)。
         if self.current_page == AppPage::Home {
-            return column![top, homespace::home_page(self, &self.footbar)].into();
+            return column![top]
+                .extend(alert)
+                .push(homespace::home_page(self, &self.footbar))
+                .into();
         }
         // 一个项目页签都没有(或当前页签还停在 `Stub` 没促成)时的占位正文。
         let Some(ws) = self.active_workspace() else {
-            // daemon 不可用时不在这里画错误:那是持久状态,由顶栏的 daemon 徽标
-            // (`topbar::daemon_badge`)统一展示——顶栏在首页/空态/工作区三种页面
-            // 里都存在,所以状态只有这一个展示位。"打开项目失败"这类一次性事件
+            // daemon 不可用时不在这里画错误:那是持久状态,由全局警示条
+            // (`chrome::global_alert`)统一展示——首页/空态/工作区三种页面
+            // 里都有,所以状态只有这一个展示位。"打开项目失败"这类一次性事件
             // 走 Toast。
             let hint_col = column![
                 text(crate::i18n::host_text(
@@ -81,7 +88,7 @@ impl App {
                     background: Some(theme::region::background().into()),
                     ..container::Style::default()
                 });
-            return column![top, hint].into();
+            return column![top].extend(alert).push(hint).into();
         };
         // 用 `row!`(经 `Row::push`/`enclose`)构造:只要子元素里有一个声明了
         // `Length::Fill`/`FillPortion`(如某侧收起时的 `left_panel_area`),
@@ -91,21 +98,23 @@ impl App {
         // 执行,右图标栏就会缩到窗口中间——不要在不理解这个前提的情况下改写。
         let body = row![
             rail::icon_rail(self, Side::Left),
-            column![
-                row![
-                    left_panel_area(self, ws, false),
-                    divider_bar(
-                        Divider::LeftRight,
-                        byteui::theme::color::current().bg,
-                        byteui::theme::color::current().bg,
-                        Message::ColumnDragStart(Divider::LeftRight),
-                    ),
-                    right_panel_area(self, ws, false),
-                ]
-                .height(Length::Fill),
-                footbar::view(&self.footbar).map(Message::Footbar),
-            ]
-            .width(Length::Fill),
+            column![]
+                .extend(alert)
+                .push(
+                    row![
+                        left_panel_area(self, ws, false),
+                        divider_bar(
+                            Divider::LeftRight,
+                            byteui::theme::color::current().bg,
+                            byteui::theme::color::current().bg,
+                            Message::ColumnDragStart(Divider::LeftRight),
+                        ),
+                        right_panel_area(self, ws, false),
+                    ]
+                    .height(Length::Fill),
+                )
+                .push(footbar::view(&self.footbar).map(Message::Footbar))
+                .width(Length::Fill),
             rail::icon_rail(self, Side::Right),
         ];
         let base = column![top, body];
@@ -1764,8 +1773,9 @@ pub(crate) fn maximize_overlay<'a>(
     // (Important:此前没有这条 Space,遮罩会盖住整个窗口高度,连顶栏的
     // 项目 tab 等控件都会被染黑)。
     column![
-        iced_widget::space::Space::new()
-            .height(Length::Fixed(byteui::theme::geometry::top_bar_height())),
+        iced_widget::space::Space::new().height(Length::Fixed(
+            crate::chrome::global_alert::chrome_top_height()
+        )),
         row![
             iced_widget::space::Space::new()
                 .width(Length::Fixed(byteui::theme::geometry::icon_rail_width())),

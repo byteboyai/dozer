@@ -128,7 +128,7 @@ pub(crate) fn home_page<'a>(
     ]
     .height(Length::Fill);
 
-    // daemon 不可用是持久状态,由顶栏徽标统一展示(`topbar::daemon_badge`),不在
+    // daemon 不可用是持久状态,由全局警示条统一展示(`chrome::global_alert`),不在
     // 首页再画一份。
     let col = column![body].height(Length::Fill);
 
