@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { render } from 'preact-render-to-string';
 import { App } from './components/App.tsx';
 import { CommitDetailView } from './components/CommitDetailView.tsx';
-import { FileView } from './components/FileView.tsx';
 import { setLocale } from './i18n.ts';
 import type { CommitDetail, Payload } from './types.ts';
 
@@ -57,7 +56,6 @@ const payload = (over: Partial<Payload> = {}): Payload => ({
   mode: 'split',
   selected_file: null,
   view: { kind: 'ready', detail: detail() },
-  full_file: null,
   ...over,
 });
 
@@ -67,7 +65,7 @@ test('renders the GitLab-like commit detail layout', () => {
   const html = render(<App payload={payload()} />);
   assert.match(html, /Fix the login flow/);
   assert.match(html, /Details line one/);
-  assert.match(html, /查看文件 @0123456/);
+  assert.match(html, /文件历史/);
   assert.match(html, /并排/);
   assert.match(html, /内嵌/);
   assert.match(html, /正在显示/);
@@ -182,47 +180,6 @@ test('untracked malicious content is rendered as escaped text', () => {
   assert.ok(!html.includes('<img src=x'));
 });
 
-test('full file view renders numbered text and explains binary/oversized', () => {
-  const text = render(
-    <FileView
-      view={{
-        kind: 'text',
-        path: 'a.txt',
-        text: 'one\ntwo\nthree\n',
-        truncated: true,
-        shown_lines: 3,
-        total_lines: 9,
-      }}
-      path="a.txt"
-      shortId="0123456"
-      onBack={() => {}}
-    />,
-  );
-  assert.match(text, /返回提交/);
-  assert.match(text, /仅显示前 3 行，共 9 行/);
-  assert.match(text, /one/);
-  assert.match(text, /three/);
-
-  const binary = render(
-    <FileView
-      view={{ kind: 'binary', path: 'a.bin' }}
-      path="a.bin"
-      shortId="0123456"
-      onBack={() => {}}
-    />,
-  );
-  assert.match(binary, /二进制文件/);
-  const big = render(
-    <FileView
-      view={{ kind: 'too_large', path: 'a.bin', bytes: 12345 }}
-      path="a.bin"
-      shortId="0123456"
-      onBack={() => {}}
-    />,
-  );
-  assert.match(big, /12345/);
-});
-
 test('long lines wrap line text in scrollable inner spans with a per-file scrollbar', () => {
   const long = 'x'.repeat(400);
   const d = detail({
@@ -267,16 +224,6 @@ test('long lines wrap line text in scrollable inner spans with a per-file scroll
     assert.match(html, /class="hscroll-bar"/);
     assert.match(html, /class="hscroll-inner"/);
   }
-  const fileHtml = render(
-    <FileView
-      view={{ kind: 'text', path: 'a.txt', text: `${long}\n`, truncated: false, shown_lines: 1, total_lines: 1 }}
-      path="a.txt"
-      shortId="0123456"
-      onBack={() => {}}
-    />,
-  );
-  assert.match(fileHtml, /class="line-text-inner"/);
-  assert.match(fileHtml, /class="hscroll-bar"/);
 });
 
 test('file history view renders a single split diff with the shared diff styles', () => {
@@ -408,7 +355,8 @@ test('a task is plain text when the app cannot open it', () => {
   assert.doesNotMatch(html, /<button[^>]*task-row/);
 });
 
-test('no related tasks means no section', () => {
+test('the related tasks tab says so when there are none', () => {
   const html = render(<App payload={payload()} />);
-  assert.doesNotMatch(html, /关联任务/);
+  assert.match(html, /class="detail-tab active"[^>]*>提交详情/);
+  assert.match(html, /暂无关联任务/);
 });

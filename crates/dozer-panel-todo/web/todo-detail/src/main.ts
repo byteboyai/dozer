@@ -17,7 +17,10 @@ import {
   type DetailLabels,
   type DetailLinks,
   type RequirementBlock,
-  hasRelatedWork,
+  DETAIL_TABS,
+  TAB_LABELS,
+  type DetailTab,
+  hasCommitWork,
   verdictMark,
   type DetailPayload,
   type LinkedCommit,
@@ -37,8 +40,14 @@ const app = document.getElementById('app')!;
 let payload: DetailPayload | null = null;
 let mode: 'view' | 'edit' = 'view';
 let editor: EditorView | null = null;
-// 查看文件前任务正文的滚动位置,返回任务时恢复。
-let taskScrollTop = 0;
+// 当前页签,以及每个页签的滚动位置(整页每次重画,靠它恢复)。换任务时清掉。
+let activeTab: DetailTab = 'task';
+const scrollTops: Partial<Record<DetailTab, number>> = {};
+
+function resetTabs(): void {
+  activeTab = 'task';
+  for (const tab of DETAIL_TABS) delete scrollTops[tab];
+}
 
 function post(event: OutEvent): void {
   window.ipc?.postMessage(encodeEvent(event));
@@ -72,28 +81,69 @@ function showView(): void {
   mode = 'view';
   destroyEditor();
   setDirty(false);
-  // 先记下任务正文的滚动位置,再拆 DOM。
-  const current = app.querySelector<HTMLElement>('.task');
-  if (current) taskScrollTop = current.scrollTop;
+  rememberScroll();
   app.replaceChildren();
   if (payload.file) {
     showFileView(payload.file);
     return;
   }
+  const page = document.createElement('div');
+  page.className = 'page';
   const view = document.createElement('div');
-  view.className = 'md task';
-  view.innerHTML = renderMarkdown(payload.text);
-  if (payload.note) view.prepend(noteBlock(payload.note, payload.noteBlocked));
-  markPaths(view);
-  if (payload.links?.requirement_reviews?.length) {
-    view.append(requirementsBlock(payload.links.requirement_reviews, payload.labels));
+  view.className = `md tab-body${activeTab === 'task' ? ' task' : ''}`;
+  view.dataset.tab = activeTab;
+  fillTab(view, activeTab, payload);
+  page.append(tabBar(payload.labels), view);
+  app.appendChild(page);
+  view.scrollTop = scrollTops[activeTab] ?? 0;
+  if (activeTab === 'task') requestPathCheck(view);
+}
+
+function rememberScroll(): void {
+  const current = app.querySelector<HTMLElement>('.tab-body');
+  const tab = current?.dataset.tab as DetailTab | undefined;
+  if (current && tab) scrollTops[tab] = current.scrollTop;
+}
+
+function tabBar(labels: DetailLabels): HTMLElement {
+  const bar = document.createElement('nav');
+  bar.className = 'tabs';
+  for (const tab of DETAIL_TABS) {
+    const button = textEl('button', labels[TAB_LABELS[tab]]) as HTMLButtonElement;
+    button.type = 'button';
+    button.className = tab === activeTab ? 'tab active' : 'tab';
+    button.addEventListener('click', () => {
+      if (tab === activeTab) return;
+      rememberScroll();
+      // 已经记过了;拆掉旧内容,免得 `showView` 用重画前的位置再记一次。
+      app.replaceChildren();
+      activeTab = tab;
+      showView();
+    });
+    bar.append(button);
   }
-  if (payload.links && hasRelatedWork(payload.links)) view.append(linksBlock(payload.links, payload.labels));
-  view.addEventListener('dblclick', () => startEdit());
-  view.addEventListener('click', onPathClick);
-  app.appendChild(view);
-  view.scrollTop = taskScrollTop;
-  requestPathCheck(view);
+  return bar;
+}
+
+function fillTab(view: HTMLElement, tab: DetailTab, p: DetailPayload): void {
+  if (tab === 'task') {
+    view.innerHTML = renderMarkdown(p.text);
+    if (p.note) view.prepend(noteBlock(p.note, p.noteBlocked));
+    markPaths(view);
+    view.addEventListener('dblclick', () => startEdit());
+    view.addEventListener('click', onPathClick);
+    return;
+  }
+  const links = p.links;
+  let block: HTMLElement | null = null;
+  if (links && tab === 'requirements' && links.requirement_reviews?.length) {
+    block = requirementsBlock(links.requirement_reviews, p.labels);
+  } else if (links && tab === 'sessions' && links.sessions.length > 0) {
+    block = sessionsBlock(links, p.labels);
+  } else if (links && tab === 'commits' && hasCommitWork(links)) {
+    block = commitsBlock(links, p.labels);
+  }
+  view.append(block ?? textEl('div', p.labels.tabEmpty, 'tab-empty'));
 }
 
 /** 说明块:与正文同一套安全渲染;它不是正文,双击不进编辑。 */
@@ -133,8 +183,6 @@ function commitRows(commits: LinkedCommit[], links: DetailLinks, labels: DetailL
 function requirementsBlock(reviews: RequirementBlock[], labels: DetailLabels): HTMLElement {
   const block = document.createElement('section');
   block.className = 'links requirements';
-  block.addEventListener('dblclick', (e) => e.stopPropagation());
-  block.append(textEl('h3', labels.requirementsTitle));
   for (const review of reviews) {
     const head = document.createElement('h4');
     const who = review.self_review ? labels.linksSelfReview : labels.requirementsOther;
@@ -156,12 +204,10 @@ function requirementsBlock(reviews: RequirementBlock[], labels: DetailLabels): H
   return block;
 }
 
-/** 关联区:会话、提交、未提交改动。全部按文本节点写入(提交说明不可信)。 */
-function linksBlock(links: DetailLinks, labels: DetailLabels): HTMLElement {
+/** 关联会话页签。全部按文本节点写入。 */
+function sessionsBlock(links: DetailLinks, labels: DetailLabels): HTMLElement {
   const block = document.createElement('section');
   block.className = 'links';
-  block.addEventListener('dblclick', (e) => e.stopPropagation());
-  block.append(textEl('h3', labels.links));
 
   for (const session of links.sessions) {
     const row = document.createElement('div');
@@ -179,6 +225,13 @@ function linksBlock(links: DetailLinks, labels: DetailLabels): HTMLElement {
     block.append(row);
   }
 
+  return block;
+}
+
+/** 关联提交页签:提交和未提交改动。全部按文本节点写入(提交说明不可信)。 */
+function commitsBlock(links: DetailLinks, labels: DetailLabels): HTMLElement {
+  const block = document.createElement('section');
+  block.className = 'links';
   for (const group of linkGroups(links, labels)) {
     block.append(textEl('h4', group.title));
     block.append(...commitRows(group.commits, links, labels));
@@ -384,7 +437,7 @@ function setPayload(next: DetailPayload): void {
   }
   if (previous && previous.id !== next.id) {
     // 换了任务:滚动回顶部,旧正文不再参与记忆滚动位置。
-    taskScrollTop = 0;
+    resetTabs();
     checkedKey = '';
     app.replaceChildren();
   }

@@ -43,7 +43,13 @@ export function RelatedTasks({
   commit: string;
   tasks: CommitTask[];
 }) {
-  if (tasks.length === 0) return null;
+  if (tasks.length === 0) {
+    return (
+      <div class="placeholder">
+        {t('detail.tasks.empty', 'No related tasks')}
+      </div>
+    );
+  }
   // 与任务详情一致:复核认为属于的(原本只是可能、或复核补充的)单列一组。
   const reviewed = tasks.filter(
     (task) => task.by_review_only || (task.possible && task.verdict === true),
@@ -52,7 +58,6 @@ export function RelatedTasks({
   const possible = rest.filter((task) => task.possible);
   return (
     <section class="related-tasks">
-      <h2>{t('detail.tasks.title', 'Related tasks')}</h2>
       <Rows commit={commit} tasks={rest.filter((task) => !task.possible)} />
       {reviewed.length > 0 ? (
         <>

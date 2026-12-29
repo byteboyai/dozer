@@ -25,7 +25,6 @@ const payload = (title: string): Payload => ({
       tasks: [],
     },
   },
-  full_file: null,
 });
 
 const env = (revision: number, title: string) =>

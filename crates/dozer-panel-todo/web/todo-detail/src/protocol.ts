@@ -9,7 +9,11 @@ export interface DetailLabels {
   back: string;
   openInPreview: string;
   truncated: string;
-  links: string;
+  tabTask: string;
+  tabRequirements: string;
+  tabSessions: string;
+  tabCommits: string;
+  tabEmpty: string;
   linksConfirmed: string;
   linksPossible: string;
   linksReviewed: string;
@@ -20,7 +24,6 @@ export interface DetailLabels {
   linksFiles: string;
   linksRunning: string;
   linksOpen: string;
-  requirementsTitle: string;
   requirementsOther: string;
   requirementsNewChanges: string;
   requirementsTextChanged: string;
@@ -77,10 +80,19 @@ export interface DetailLinks {
   requirement_reviews?: RequirementBlock[];
 }
 
-/** 原"关联"区是否有内容;只有要求复核时不出这个区。 */
-export function hasRelatedWork(links: DetailLinks): boolean {
+export const DETAIL_TABS = ['task', 'requirements', 'sessions', 'commits'] as const;
+export type DetailTab = (typeof DETAIL_TABS)[number];
+export const TAB_LABELS = {
+  task: 'tabTask',
+  requirements: 'tabRequirements',
+  sessions: 'tabSessions',
+  commits: 'tabCommits',
+} as const satisfies Record<DetailTab, keyof DetailLabels>;
+
+/** "关联提交"页签是否有内容。 */
+export function hasCommitWork(links: DetailLinks): boolean {
   return (
-    links.sessions.length + links.confirmed.length + links.possible.length + links.reviewed.length + links.rejected.length > 0 ||
+    links.confirmed.length + links.possible.length + links.reviewed.length + links.rejected.length > 0 ||
     !!links.uncommitted ||
     !!links.error
   );

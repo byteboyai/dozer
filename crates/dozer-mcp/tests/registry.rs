@@ -1,4 +1,4 @@
-//! 注册表就是"现有 59 个工具 + 它们的层次/组/策略"的唯一声明处。
+//! 注册表就是"现有 61 个工具 + 它们的层次/组/策略"的唯一声明处。
 //! 名字必须与 `tests/fixtures/tools_list_golden.json` 逐字一致。
 
 use dozer_capability::{CapabilityDecl, ExecLocation, Layer};
@@ -20,7 +20,7 @@ fn golden_names() -> Vec<String> {
 #[test]
 fn registry_names_equal_the_golden_tools_list() {
     let mut names: Vec<&str> = dozer_mcp::registry::DECLS.iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 60, "注册表应恰好声明 60 条能力");
+    assert_eq!(names.len(), 61, "注册表应恰好声明 61 条能力");
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
@@ -99,6 +99,7 @@ fn registry_groups_match_the_feature_groups() {
                 "ssh_exec",
                 "ssh_terminal_wait",
                 "ssh_sftp_list",
+                "ssh_sftp_reveal",
                 "ssh_sftp_read",
                 "ssh_sftp_write",
                 "ssh_sftp_remove",
@@ -115,7 +116,7 @@ fn registry_groups_match_the_feature_groups() {
         );
     }
     let total: usize = expected.iter().map(|(_, names)| names.len()).sum();
-    assert_eq!(total, 60);
+    assert_eq!(total, 61);
 }
 
 #[test]
@@ -246,6 +247,7 @@ const DECLARATIONS: &[&str] = &[
     "ssh_exec ssh/ssh NeedsApproval Gui(Parallel,1020000ms,mutating,cancellable)",
     "ssh_terminal_wait ssh/ssh NeedsApproval Gui(Parallel,1020000ms,read,cancellable)",
     "ssh_sftp_list ssh/ssh NeedsApproval Gui(Parallel,1020000ms,read,cancellable)",
+    "ssh_sftp_reveal ssh/ssh NeedsApproval Gui(Parallel,1020000ms,read,cancellable)",
     "ssh_sftp_read ssh/ssh NeedsApproval Gui(Parallel,1020000ms,read,cancellable)",
     "ssh_sftp_write ssh/ssh NeedsApproval Gui(Parallel,1020000ms,mutating,cancellable)",
     "ssh_sftp_remove ssh/ssh NeedsApproval Gui(Parallel,1020000ms,mutating,cancellable)",

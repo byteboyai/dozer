@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { checkEdit, cursorName, encodeCursor, encodeEvent, fillCount, isDisputed, lineWindow, linkGroups, parseCodeRef, parseHref, parsePathRef, hasRelatedWork, verdictMark } from './protocol.ts';
+import { checkEdit, cursorName, encodeCursor, encodeEvent, fillCount, isDisputed, lineWindow, linkGroups, parseCodeRef, parseHref, parsePathRef, hasCommitWork, verdictMark } from './protocol.ts';
 
 const linkLabels = { linksConfirmed: 'Commits', linksReviewed: 'Reviewed', linksPossible: 'Maybe' };
 
@@ -123,9 +123,9 @@ test('verdictMark covers the three verdicts', () => {
 
 test('a requirement review alone does not open the related-work block', () => {
   const none = { sessions: [], confirmed: [], possible: [], reviewed: [], rejected: [], uncommitted: 0, error: null };
-  assert.equal(hasRelatedWork(none), false);
-  assert.equal(hasRelatedWork({ ...none, sessions: [{ agent: 'a', started_ms: 1, ended_ms: null, conversation_id: null }] }), true);
-  assert.equal(hasRelatedWork({ ...none, uncommitted: 2 }), true);
+  assert.equal(hasCommitWork(none), false);
+  assert.equal(hasCommitWork({ ...none, sessions: [{ agent: 'a', started_ms: 1, ended_ms: null, conversation_id: null }] }), false);
+  assert.equal(hasCommitWork({ ...none, uncommitted: 2 }), true);
 });
 
 test('requirement text is never set as HTML', () => {

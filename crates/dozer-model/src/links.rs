@@ -3,7 +3,9 @@
 
 use std::collections::HashMap;
 
-use crate::{CommitReview, WorkInterval};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::{CommitReview, TodoInfo, TodoWorkState, WorkInterval};
 
 /// 一次最多看多少条提交。
 pub const MAX_COMMITS: usize = 500;
@@ -19,6 +21,49 @@ pub struct CommitFacts {
     pub summary: String,
     pub message: String,
     pub time_ms: u64,
+}
+
+impl CommitFacts {
+    pub fn new(sha: String, summary: String, message: String, time: SystemTime) -> Self {
+        Self {
+            sha,
+            summary,
+            message,
+            time_ms: time
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64),
+        }
+    }
+}
+
+/// 任务在界面上显示的状态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskState {
+    Suggested,
+    Pending,
+    InProgress,
+    Review,
+    Blocked,
+    Done,
+}
+
+impl TaskState {
+    /// 完成优先,其次建议,最后看 agent 设的工作状态。
+    pub fn of(todo: &TodoInfo) -> Self {
+        if todo.done {
+            Self::Done
+        } else if todo.paused {
+            Self::Suggested
+        } else {
+            match todo.work_state {
+                Some(TodoWorkState::InProgress) => Self::InProgress,
+                Some(TodoWorkState::Review) => Self::Review,
+                Some(TodoWorkState::Blocked) => Self::Blocked,
+                None => Self::Pending,
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -54,7 +99,8 @@ pub fn todo_tags(message: &str) -> Vec<i64> {
 /// 时间落在任一时段内(含两端;未结束的时段到现在为止)。
 fn during(intervals: &[WorkInterval], time_ms: u64, now_ms: u64) -> bool {
     intervals.iter().any(|interval| {
-        (interval.started_ms..=interval.ended_ms.unwrap_or(now_ms)).contains(&time_ms)
+        (floor_to_second(interval.started_ms)..=interval.ended_ms.unwrap_or(now_ms))
+            .contains(&time_ms)
     })
 }
 
@@ -68,7 +114,7 @@ pub fn classify(
     let mut out = Classified::default();
     for commit in commits {
         let tags = todo_tags(&commit.message);
-        if tags.contains(&todo_id) && commit.time_ms >= created_ms {
+        if tags.contains(&todo_id) && commit.time_ms >= floor_to_second(created_ms) {
             out.confirmed.push(commit);
         } else if tags.is_empty() && during(intervals, commit.time_ms, now_ms) {
             out.possible.push(commit);
@@ -110,7 +156,9 @@ pub fn tasks_by_commit(
                     todo_id: task.todo_id,
                     possible,
                 };
-                if tags.contains(&task.todo_id) && commit.time_ms >= task.created_ms {
+                if tags.contains(&task.todo_id)
+                    && commit.time_ms >= floor_to_second(task.created_ms)
+                {
                     Some(hit(false))
                 } else if tags.is_empty() && during(&task.intervals, commit.time_ms, now_ms) {
                     Some(hit(true))
@@ -305,16 +353,33 @@ mod tests {
     #[test]
     fn untagged_commit_inside_an_interval_is_possible_including_the_ends() {
         let commits = vec![
-            commit("before", "x", 99),
-            commit("start", "x", 100),
-            commit("end", "x", 200),
-            commit("between", "x", 250),
-            commit("open", "x", 400),
+            commit("before", "x", 99_000),
+            commit("start", "x", 100_000),
+            commit("end", "x", 200_000),
+            commit("between", "x", 250_000),
+            commit("open", "x", 400_000),
         ];
-        let intervals = [interval(100, Some(200)), interval(300, None)];
-        let found = classify(1, 0, &intervals, 400, commits);
+        let intervals = [interval(100_000, Some(200_000)), interval(300_000, None)];
+        let found = classify(1, 0, &intervals, 400_000, commits);
         assert_eq!(shas(&found.possible), ["start", "end", "open"]);
         assert!(found.confirmed.is_empty());
+    }
+
+    /// 提交时间只有秒精度:同一秒里先开工后提交,不能因为毫秒被漏掉。
+    #[test]
+    fn a_commit_in_the_same_second_as_the_start_counts() {
+        let found = classify(
+            1,
+            5_400,
+            &[interval(5_600, None)],
+            9_000,
+            vec![
+                commit("window", "x", 5_000),
+                commit("tagged", "todo #1", 5_000),
+            ],
+        );
+        assert_eq!(shas(&found.possible), ["window"]);
+        assert_eq!(shas(&found.confirmed), ["tagged"]);
     }
 
     #[test]

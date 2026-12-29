@@ -1,39 +1,15 @@
 //! 这次对话做过哪些任务:任务工作时段记在本对话上的,加上对话总结指向的那条。
 //! 打开详情时现算,不落库。
 
-use dozer_model::{ProjectWorkInterval, TodoInfo, TodoWorkState, links::task_title};
+use dozer_model::{ProjectWorkInterval, TodoInfo, links::task_title};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LinkedTodoState {
-    Pending,
-    Suggested,
-    InProgress,
-    Blocked,
-    Review,
-    Done,
-}
+pub use dozer_model::links::TaskState as LinkedTodoState;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LinkedTodo {
     pub todo_id: i64,
     pub title: String,
     pub state: LinkedTodoState,
-}
-
-fn state_of(todo: &TodoInfo) -> LinkedTodoState {
-    if todo.done {
-        LinkedTodoState::Done
-    } else if todo.paused {
-        LinkedTodoState::Suggested
-    } else {
-        match todo.work_state {
-            Some(TodoWorkState::InProgress) => LinkedTodoState::InProgress,
-            Some(TodoWorkState::Review) => LinkedTodoState::Review,
-            Some(TodoWorkState::Blocked) => LinkedTodoState::Blocked,
-            None => LinkedTodoState::Pending,
-        }
-    }
 }
 
 /// 有工作时段的任务按本对话里最早一段排,只由总结指向的排在最后;
@@ -60,7 +36,7 @@ pub fn linked_todos(
         .map(|todo| LinkedTodo {
             todo_id: todo.id,
             title: task_title(&todo.text),
-            state: state_of(todo),
+            state: LinkedTodoState::of(todo),
         })
         .collect()
 }

@@ -936,6 +936,17 @@ pub enum Message {
     ContentRetry,
 }
 
+impl Message {
+    /// 这条消息带来了重新读到的任务列表:任务的状态可能变了。
+    pub fn reloads_tasks(&self) -> bool {
+        match self {
+            Message::AsyncResult(_, inner) => inner.reloads_tasks(),
+            Message::Loaded(_) => true,
+            _ => false,
+        }
+    }
+}
+
 pub fn category_rename_field_id() -> Id {
     Id::new("todo-category-rename-field")
 }

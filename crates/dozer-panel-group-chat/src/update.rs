@@ -20,6 +20,8 @@ pub struct WorkspaceState {
     pub(crate) requests: dozer_panel_host::RequestTrackers,
     groups: Vec<GroupInfo>,
     selected: Option<i64>,
+    /// 还没选中任何群时优先选的群(宿主记着的上次那个)。
+    preferred: Option<i64>,
     /// 当前选中群的消息,按 `seq` 升序。
     messages: Vec<GroupMessageInfo>,
     /// 只由 `Polled` 推进(见 `Message::Posted` 的说明)。
@@ -201,6 +203,11 @@ impl WorkspaceState {
     pub fn selected(&self) -> Option<i64> {
         self.selected
     }
+    /// 下次默认选群时优先选它;已经选中了就不受影响。
+    pub fn prefer(&mut self, group_id: i64) {
+        self.preferred = Some(group_id);
+    }
+
     pub fn messages(&self) -> &[GroupMessageInfo] {
         &self.messages
     }
@@ -328,7 +335,10 @@ impl WorkspaceState {
             return Vec::new();
         }
         self.reset_messages();
-        match self.groups.first().map(|g| g.id) {
+        let preferred = self
+            .preferred
+            .filter(|id| self.groups.iter().any(|g| g.id == *id));
+        match preferred.or_else(|| self.groups.first().map(|g| g.id)) {
             Some(id) => {
                 self.selected = Some(id);
                 vec![Effect::FetchMessages { group_id: id }]

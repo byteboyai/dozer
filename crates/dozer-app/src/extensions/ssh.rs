@@ -1663,7 +1663,7 @@ fn host_card<'a>(
     locale: &str,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     // 卡片上三个图标按钮的悬停高亮:只有"正在 hover 的那颗"是满 GOLD,
-    // 其余 DIM。按钮位约定:0=文件传输、1=终端、2=设置、3=删除。
+    // 其余 DIM。按钮位约定:0=文件传输、1=终端、2=设置。删除在编辑弹窗里。
     let is_hover = |idx: u8| {
         hover_action
             .as_ref()
@@ -1710,12 +1710,6 @@ fn host_card<'a>(
             Message::EditHostStart(host.id.clone()),
             t("card.settings", "Settings", locale),
             2,
-        ),
-        icon_btn(
-            byteui::interaction::icons::IconKind::Trash,
-            Message::DeleteHostRequest(host.id.clone()),
-            t("card.delete", "Delete", locale),
-            3,
         ),
     ]
     .spacing(6);
@@ -2214,9 +2208,9 @@ pub fn ssh_host_card<'a>(
             })
     };
 
-    // 按钮分两组:"测试连接"靠左;保存/取消(以及编辑态才有的删除)靠右,
+    // 按钮分两组:"测试连接"和编辑态才有的"删除"靠左;保存/取消靠右,
     // 中间用 `Fill` 空位把两组顶到卡片两端。
-    let left = row![dozer_ui::action_button::action_button(
+    let mut left = row![dozer_ui::action_button::action_button(
         dozer_ui::action_button::ActionButton {
             icon: include_bytes!("icons/plug.svg"),
             label: t("form.test", "Test connection", locale),
@@ -2226,14 +2220,18 @@ pub fn ssh_host_card<'a>(
     )]
     .spacing(6);
     // 新建主机没有可删的对象,不渲染"删除"按钮。
-    let mut right = row![].spacing(6);
     if let Some(id) = &draft.id {
-        right = right.push(text_btn(
-            t("form.delete", "Delete", locale),
+        left = left.push(dozer_ui::action_button::tinted_action_button(
+            dozer_ui::action_button::ActionButton {
+                icon: include_bytes!("icons/trash.svg"),
+                label: t("form.delete", "Delete", locale),
+                busy: false,
+                on_press: Some(Message::DeleteHostRequest(id.clone())),
+            },
             byteui::theme::color::current().red,
-            Message::DeleteHostRequest(id.clone()),
         ));
     }
+    let mut right = row![].spacing(6);
     right = right.push(text_btn(
         t("form.save", "Save", locale),
         byteui::theme::color::current().cream,
@@ -2304,7 +2302,13 @@ pub fn view<'a>(
     ))
     .padding(crate::theme::region::project_pane().padding);
 
-    let mut list = column![].spacing(12).padding([0, 20]);
+    // 卡片左右留白与会话列表卡片同一个取值。
+    let inset = crate::theme::region::conversation_list_pane().padding;
+    let mut list = column![].spacing(12).padding(iced_widget::core::Padding {
+        left: inset.left,
+        right: inset.right,
+        ..Default::default()
+    });
 
     if ws_state.hosts().is_empty() {
         list = list.push(

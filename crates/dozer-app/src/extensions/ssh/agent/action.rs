@@ -6,7 +6,8 @@ use std::path::Path;
 use dozer_model::CapabilityRequest;
 use dozer_panel_ssh::{
     ExecParams, SFTP_READ_DEFAULT_BYTES, SFTP_READ_MAX_BYTES, SFTP_WRITE_MAX_BYTES, SftpListParams,
-    SftpReadParams, SftpRemoveParams, SftpTransferParams, SftpWriteParams, TerminalWaitParams,
+    SftpReadParams, SftpRemoveParams, SftpRevealParams, SftpTransferParams, SftpWriteParams,
+    TerminalWaitParams,
 };
 use russh::client::{Handle, Handler};
 use serde::Serialize;
@@ -20,8 +21,8 @@ use super::terminal_guard::check_command;
 use crate::extensions::ssh::SshError;
 use crate::extensions::ssh::sftp::{open_raw_sftp_on, open_sftp_on};
 use crate::extensions::ssh::sftp_ops::{
-    TransferLimits, WriteLimits, download_file, list_dir, read_text, remove_path, upload_file,
-    write_text,
+    TransferLimits, WriteLimits, download_file, list_dir, read_text, remove_path, resolve_dir,
+    upload_file, write_text,
 };
 
 /// 参数已校验、数值已收进上下限的动作。含命令全文或文件内容,故不实现 `Debug`。
@@ -36,6 +37,10 @@ pub(crate) enum Action {
         timeout_secs: u32,
     },
     List {
+        path: String,
+    },
+    /// 读通这个目录后让用户的文件树显示它。
+    Reveal {
         path: String,
     },
     Read {
@@ -122,6 +127,14 @@ fn parse(request: &CapabilityRequest, scope: &LocalScope) -> Result<(String, Act
             )?;
             let path = remote_path(p.path)?;
             Ok((p.host, Action::List { path }))
+        }
+        "ssh_sftp_reveal" => {
+            let p: SftpRevealParams = params(
+                request,
+                "ssh_sftp_reveal 参数无法解析:需要字符串 host 与 path",
+            )?;
+            let path = remote_path(p.path)?;
+            Ok((p.host, Action::Reveal { path }))
         }
         "ssh_sftp_read" => {
             let p: SftpReadParams = params(
@@ -220,6 +233,10 @@ pub(crate) async fn run_action<H: Handler>(
         Action::List { path } => {
             let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
             sftp_result(list_dir(&sftp, &path).await)
+        }
+        Action::Reveal { path } => {
+            let (sftp, _) = open_within_limit(open_raw_sftp_on(handle)).await?;
+            sftp_result(resolve_dir(&sftp, &path).await)
         }
         Action::Read {
             path,

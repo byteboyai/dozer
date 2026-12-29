@@ -78,6 +78,19 @@ fn groups_loaded_keeps_selection_when_group_still_exists_and_does_not_refetch() 
 }
 
 #[test]
+fn the_remembered_group_is_selected_first_and_ignored_when_gone() {
+    for (remembered, expected) in [(6, 6), (9, 5)] {
+        let mut s = WorkspaceState::default();
+        s.prefer(remembered);
+        update(
+            &mut s,
+            Message::GroupsLoaded(1, Ok(vec![group(5, "A"), group(6, "B")])),
+        );
+        assert_eq!(s.selected(), Some(expected));
+    }
+}
+
+#[test]
 fn groups_loaded_falls_back_when_selected_group_vanished() {
     let mut s = loaded(vec![group(5, "A"), group(6, "B")]);
     s.select(6);

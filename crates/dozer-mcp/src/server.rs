@@ -2769,6 +2769,9 @@ impl ServerHandler for DozerMcpServer {
             // tools; the playbook is only shipped when the browser tools are.
             sections.push(crate::instructions::BROWSER_PLAYBOOK);
         }
+        if tool_names.iter().any(|name| name == "ssh_list_hosts") {
+            sections.push(crate::instructions::SSH_PLAYBOOK);
+        }
         if !sections.is_empty() {
             info.instructions = Some(sections.join("\n"));
         }

@@ -3,7 +3,7 @@
 use dozer_model::{CapabilityErrorClass, CapabilityRequest};
 
 use super::action::{self, Action};
-use super::dispatch::{NO_COMMAND, NOT_CONNECTED};
+use super::dispatch::{NO_COMMAND, NO_SFTP_TAB, NOT_CONNECTED};
 use super::local::LocalScope;
 use super::lookup::{
     bind_prompt, bind_terminal, host_key, join_bound, split_terminal, target_host,
@@ -52,6 +52,17 @@ pub(crate) fn decide(ctx: &GateContext<'_>) -> Decision {
         ctx.bound,
         &connected,
     );
+    // 定位文件树要有地方可定位:页签没开就直接回绝,不拿去问用户。
+    if ctx.request.capability == "ssh_sftp_reveal" && !matches!(decision, Decision::Fail(..)) {
+        let tab_open = ctx.workspace.is_some_and(|ws| {
+            host_key(ctx.request)
+                .and_then(|key| target_host(ws.ssh.hosts(), key, None).ok())
+                .is_some_and(|host| ws.sftp_tab_connected(&host.id))
+        });
+        if !tab_open {
+            return Decision::Fail(CapabilityErrorClass::InvalidParams, NO_SFTP_TAB.into());
+        }
+    }
     // 后台项目的请求也会弹框:说明是哪个项目发起的。
     if let (Decision::Ask(ask), Some(project)) = (
         &mut decision,
@@ -314,6 +325,15 @@ fn summarize(action: Action, host: &str, locale: &str) -> ActionSummary {
         Action::Wait { .. } => ActionSummary {
             title: String::new(),
             fields: Vec::new(),
+            detail: None,
+        },
+        Action::Reveal { path } => ActionSummary {
+            title: args(
+                "agent.reveal_title",
+                "Reveal on {host}: {path}",
+                &[("host", host), ("path", &title_path(&path))],
+            ),
+            fields: vec![path_field(&path)],
             detail: None,
         },
         Action::List { path } => ActionSummary {

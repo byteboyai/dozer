@@ -162,12 +162,23 @@ impl App {
         let Ok(file_path) = path.strip_prefix(&repo_path).map(|p| p.to_path_buf()) else {
             return;
         };
+        self.open_file_history(project_id, repo_path, file_path, None);
+    }
+
+    /// 弹出文件历史窗口。`file_path` 相对项目根;`commit` 是想默认选中的版本。
+    pub(crate) fn open_file_history(
+        &mut self,
+        project_id: i64,
+        repo_path: PathBuf,
+        file_path: PathBuf,
+        commit: Option<bytegit::CommitId>,
+    ) {
         let target = file_history::FileHistoryTarget {
             project_id,
             repo_path: repo_path.clone(),
             file_path: file_path.clone(),
         };
-        self.file_history = Some(file_history::State::new(target));
+        self.file_history = Some(file_history::State::new(target).selecting(commit));
         let handle = self.handle.clone();
         let proxy = self.proxy.clone();
         handle.spawn(async move {
@@ -341,7 +352,13 @@ impl App {
             Message::Todo(msg) => {
                 // 异步结果包在 `AsyncResult` 里,带着它所属的项目。
                 let result_project = msg.result_project();
+                // Git Log 的任务标记只在提交快照或任务数据变了时重算。列表是定时
+                // 轮询的,所以要比内容,读到一样的不算。
+                let tasks_before = msg.reloads_tasks().then(|| self.active_tasks());
                 self.update_todo_ui(msg);
+                if tasks_before.is_some_and(|before| before != self.active_tasks()) {
+                    self.refresh_task_badges();
+                }
                 if let Some(project_id) = result_project {
                     self.todo_detail_open_pending(project_id);
                 }
@@ -355,7 +372,12 @@ impl App {
             Message::AppStoreRemoval(id, outcome) => self.app_store_removal(&id, outcome),
             Message::GroupChat(msg) => {
                 let project_id = msg.project_id();
+                let remembered = self.last_selection.get(project_id).group_chat;
+                let mut selected = None;
                 self.with_project(project_id, |ws, io| {
+                    if let Some(group_id) = remembered {
+                        ws.group_chat.prefer(group_id);
+                    }
                     let pio = io.panel_io(Message::GroupChat);
                     for effect in crate::extensions::group_chat::update(&mut ws.group_chat, msg) {
                         crate::extensions::group_chat::run_effect(
@@ -365,7 +387,12 @@ impl App {
                             &pio,
                         );
                     }
+                    selected = ws.group_chat.selected();
                 });
+                if let Some(group_id) = selected {
+                    self.last_selection
+                        .update(project_id, |s| s.group_chat = Some(group_id));
+                }
             }
             m @ (Message::TodoDetailLoaded(..) | Message::TodoExecutionLoaded(..)) => {
                 self.update_todo_results(m)
@@ -1860,6 +1887,12 @@ impl App {
                 ws.resize_all(&io, cols, rows, ssh_cols, ssh_rows);
             }
         }
+    }
+
+    fn active_tasks(&self) -> Vec<dozer_model::TodoInfo> {
+        self.active_workspace()
+            .map(|ws| ws.todo.items().to_vec())
+            .unwrap_or_default()
     }
 
     /// 面板专属的"切入时动作"(刷新/重载/标记过期等)。图标栏点击(`panel_select`)

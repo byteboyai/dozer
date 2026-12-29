@@ -88,9 +88,18 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--body);
 .bar button.primary { border: 1px solid var(--border); }
 .bar button.primary:hover { border-color: var(--gold); }
 
-/* 关联区:在正文下方、随正文滚动。 */
-.links { margin-top: 20px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 13px; }
-.md > .links h3 { margin: 4px 0 8px; font-size: 13px; color: var(--cream); }
+/* 页签栏在上,当前页签的内容占满其余高度。 */
+.page { height: 100%; display: flex; flex-direction: column; }
+.tabs { flex: none; display: flex; gap: 8px; padding: 0 8px 10px; }
+.tabs .tab { appearance: none; background: transparent; border: 1px solid var(--border); border-radius: 6px;
+  font: inherit; font-size: 13px; color: var(--cream); padding: 2px 12px; cursor: pointer; }
+.tabs .tab:hover, .tabs .tab.active { color: var(--gold); }
+.tabs .tab.active { border-color: var(--gold); }
+.page > .md { flex: 1; min-height: 0; height: auto; }
+.tab-empty { color: var(--dim); font-size: 13px; }
+
+/* 关联内容。 */
+.links { font-size: 13px; }
 .md > .links h4 { margin: 10px 0 4px; font-size: 12px; font-weight: normal; color: var(--dim); }
 .link-row { display: flex; align-items: center; gap: 10px; width: 100%; padding: 4px 6px; border-radius: 6px; }
 button.link-row { appearance: none; background: transparent; border: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }

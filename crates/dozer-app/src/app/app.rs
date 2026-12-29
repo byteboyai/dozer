@@ -302,6 +302,9 @@ pub struct App {
     pub(crate) last_todo_poll_at: std::time::Instant,
     /// 上次重算任务详情关联区的时间。
     pub(crate) last_detail_links_fetch: std::time::Instant,
+    pub(crate) last_selection: crate::last_selection::Store,
+    /// 最近一次关联区计算:(任务编号, 任务)。定时刷新靠它避免叠着算。
+    pub(crate) detail_links_task: Option<(i64, tokio::task::JoinHandle<()>)>,
     /// 全局窗口尺寸;启动时 `layout::load()` 读盘作起始值,退出前写盘。
     /// 只存窗口尺寸——左右面板区的宽度/分割比例(**每个项目各自**的偏好)
     /// 已迁进每项目 `dims`(见 `panel_layouts`),不放在这里。
@@ -975,6 +978,8 @@ impl App {
             daemon_unavailable,
             last_todo_poll_at: std::time::Instant::now(),
             last_detail_links_fetch: std::time::Instant::now(),
+            last_selection: crate::last_selection::Store::load(),
+            detail_links_task: None,
             left_view: PanelLayout::default().left_view,
             right_view: PanelLayout::default().right_view,
             left_collapsed: PanelLayout::default().left_collapsed,
@@ -1838,13 +1843,21 @@ impl App {
         )
     }
 
-    /// `main.rs` 定时唤醒调用：只在 `todo_panel_visible()` 时真的拉取一次
+    /// `main.rs` 定时唤醒调用：只在 `todo_poll_wanted()` 时真的拉取一次
     /// `dozerd` 侧的任务列表(经 `request_todos_refresh` 异步 `Loaded` 落回
     /// `ws.todo.items`),兼顾响应与省电。按 `last_todo_poll_at` 自限速到
     /// `TODO_POLL_INTERVAL`——悬停动画等更快节奏把唤醒带密时不会跟着高频
     /// 重复发请求(2026-08-12 解耦重构)。
+    /// 任务详情弹窗可以从别的面板原地打开,开着时也要拉,内容才不过时。
+    pub fn todo_poll_wanted(&self) -> bool {
+        self.todo_panel_visible()
+            || self
+                .active_workspace()
+                .is_some_and(|ws| ws.todo.detail_popup_open())
+    }
+
     pub fn poll_todo_if_visible(&mut self) {
-        if !self.todo_panel_visible() {
+        if !self.todo_poll_wanted() {
             return;
         }
         let now = std::time::Instant::now();

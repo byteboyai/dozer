@@ -20,6 +20,8 @@ pub struct RemoteEntry {
 #[derive(Debug, Default)]
 pub struct RemoteTree {
     root: String,
+    /// 登录用户的主目录;根换到别处后靠它回来。
+    home: String,
     expanded: HashSet<String>,
     children: HashMap<String, Vec<RemoteEntry>>,
     /// 展开但读取失败的目录 → 错误文案,渲染层据此显示"⚠ 无法读取"而
@@ -29,8 +31,10 @@ pub struct RemoteTree {
 
 impl RemoteTree {
     pub fn new(root: impl Into<String>) -> Self {
+        let root = root.into();
         Self {
-            root: root.into(),
+            home: root.clone(),
+            root,
             ..Self::default()
         }
     }
@@ -49,7 +53,20 @@ impl RemoteTree {
         if self.expanded.remove(&self.root) {
             self.expanded.insert(root.clone());
         }
+        self.home = root.clone();
         self.root = root;
+    }
+
+    /// 换一个目录当根(可以在主目录之外),主目录不变。
+    pub fn reveal(&mut self, dir: String) {
+        self.expanded.insert(dir.clone());
+        self.errors.remove(&dir);
+        self.root = dir;
+    }
+
+    /// 根不是主目录时返回主目录。
+    pub fn away_from_home(&self) -> Option<&str> {
+        (self.root != self.home).then_some(self.home.as_str())
     }
 
     /// 展开/收起某个远程目录。已展开 → 收起(返回 `None`,不需要重新
@@ -243,6 +260,10 @@ impl SftpTabState {
 /// SFTP tab 之间"猜"消息属于哪一个。
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// 把远端树的根换到这个目录(agent 的 `ssh_sftp_reveal`)。
+    Reveal(String, String),
+    /// 远端树回到主目录。
+    RemoteHome(String),
     /// 异步连接结果。`Ok` 携带 `canonicalize(".")` 解析出的远程 home
     /// 绝对路径,用它替换构造时的占位 root 再触发一次根目录
     /// `readdir`;`Err` 落 `status` 错误文案(握手失败或 canonicalize
@@ -300,6 +321,17 @@ pub(crate) fn route(
     apply(sftp_tabs, msg)
 }
 
+fn show_remote_dir(sftp_tabs: &mut HashMap<String, SftpTabState>, host_id: &str, dir: String) {
+    let Some(state) = sftp_tabs.get_mut(host_id) else {
+        return;
+    };
+    state.selected_remote = None;
+    state.remote_tree.reveal(dir.clone());
+    if let Some(tx) = &state.cmd_tx {
+        let _ = tx.send(SftpCmd::ReadDir(dir));
+    }
+}
+
 pub(crate) fn apply(sftp_tabs: &mut HashMap<String, SftpTabState>, msg: Message) {
     match msg {
         Message::Connected(host_id, result) => {
@@ -345,6 +377,15 @@ pub(crate) fn apply(sftp_tabs: &mut HashMap<String, SftpTabState>, msg: Message)
         Message::RemoteDirLoaded(host_id, dir, result) => {
             if let Some(state) = sftp_tabs.get_mut(&host_id) {
                 state.remote_tree.set_children(&dir, result);
+            }
+        }
+        Message::Reveal(host_id, dir) => show_remote_dir(sftp_tabs, &host_id, dir),
+        Message::RemoteHome(host_id) => {
+            if let Some(home) = sftp_tabs
+                .get(&host_id)
+                .and_then(|s| s.remote_tree.away_from_home().map(str::to_owned))
+            {
+                show_remote_dir(sftp_tabs, &host_id, home);
             }
         }
         Message::RemoteSelect(host_id, path) => {
@@ -585,26 +626,59 @@ pub(crate) fn overwrite_confirm_spec(
     }
 }
 
+/// [`tree_column`] 的输入。
+struct TreeColumn<'s, E, T, S, C> {
+    title: String,
+    /// 标题右侧的“回到主目录”:文字与点击消息。
+    home: Option<(String, Message)>,
+    rows: Vec<crate::project::TreeRow>,
+    selected: Option<&'s std::path::Path>,
+    error_for: E,
+    on_toggle: T,
+    on_select: S,
+    on_context: C,
+}
+
 /// 精简版行渲染:展开箭头 + 文件夹/文件图标 + 名称。不带 git 状态染色/
 /// 重命名编辑态/右键菜单(那些是 Files 面板自己的功能),本地/远程两侧
 /// 共用同一份实现。`on_toggle`(仅目录行触发)/`on_select` 由调用方
 /// 传入,决定发的是 `Local*` 还是 `Remote*` 消息。
-fn tree_column<'a>(
-    title: String,
-    rows: Vec<crate::project::TreeRow>,
-    selected: Option<&std::path::Path>,
-    error_for: impl Fn(&str) -> Option<String> + 'a,
-    on_toggle: impl Fn(std::path::PathBuf) -> Message + 'a,
-    on_select: impl Fn(std::path::PathBuf) -> Message + 'a,
-    on_context: impl Fn(String) -> Message + 'a,
-) -> iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    use iced_widget::{MouseArea, column, container, row, text};
-    let mut col = column![
-        text(title)
-            .size(byteui::theme::font::subtitle())
-            .color(byteui::theme::color::current().cream)
-    ]
-    .spacing(4);
+fn tree_column<'a, E, T, S, C>(
+    column_spec: TreeColumn<'_, E, T, S, C>,
+) -> iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>
+where
+    E: Fn(&str) -> Option<String> + 'a,
+    T: Fn(std::path::PathBuf) -> Message + 'a,
+    S: Fn(std::path::PathBuf) -> Message + 'a,
+    C: Fn(String) -> Message + 'a,
+{
+    let TreeColumn {
+        title,
+        home,
+        rows,
+        selected,
+        error_for,
+        on_toggle,
+        on_select,
+        on_context,
+    } = column_spec;
+    use iced_widget::{MouseArea, Scrollable, column, container, row, scrollable, text};
+    // 标题固定在上,只有条目滚动;两棵树各有自己的滚动位置。
+    let title = text(title)
+        .size(byteui::theme::font::subtitle())
+        .color(byteui::theme::color::current().cream);
+    let mut head = row![container(title).width(iced_widget::core::Length::Fill)].spacing(6);
+    if let Some((label, message)) = home {
+        head = head.push(
+            MouseArea::new(
+                text(label)
+                    .size(byteui::theme::font::caption())
+                    .color(byteui::theme::color::current().cyan),
+            )
+            .on_press(message),
+        );
+    }
+    let mut col = column![].spacing(4).width(iced_widget::core::Length::Fill);
     for r in rows {
         let indent = "  ".repeat(r.depth);
         let icon = if r.is_dir {
@@ -668,9 +742,17 @@ fn tree_column<'a>(
             .into();
         col = col.push(row_el);
     }
-    container(col)
+    let scroll = Scrollable::new(col)
+        .width(iced_widget::core::Length::Fill)
+        .height(iced_widget::core::Length::Fill)
+        .direction(scrollable::Direction::Vertical(
+            byteui::interaction::scrollbar::scrollbar(),
+        ))
+        .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
+    container(column![head, scroll].spacing(4))
         .padding(8)
         .width(iced_widget::core::Length::FillPortion(1))
+        .height(iced_widget::core::Length::Fill)
         .into()
 }
 
@@ -684,57 +766,82 @@ pub fn sftp_pane_view<'a>(
     let remote_rows = state.remote_tree.visible_rows();
     let host_id = state.host_id.clone();
     let host_id2 = state.host_id.clone();
+    let remote_title = match state.remote_tree.away_from_home() {
+        Some(_) => crate::i18n::panel_text_args(
+            super::SSH_OWNER,
+            "sftp.remote_tree_at",
+            "Remote host files · {path}",
+            locale,
+            &[("path", state.remote_tree.root())],
+        ),
+        None => super::t("sftp.remote_tree", "Remote host files", locale),
+    };
+    let home_button = state.remote_tree.away_from_home().map(|_| {
+        (
+            super::t("sftp.go_home", "Back to home", locale),
+            Message::RemoteHome(state.host_id.clone()),
+        )
+    });
+    // 根目录换过之后,它自己读不出来也要看得见(行内错误只挂在子目录上)。
+    let root_error = state.remote_tree.error_for(state.remote_tree.root());
     let trees: iced_widget::core::Element<
         'a,
         Message,
         iced_widget::Theme,
         iced_renderer::Renderer,
     > = row![
-        tree_column(
-            super::t("sftp.local_tree", "Local project files", locale),
-            local_rows,
-            state.selected_local.as_deref(),
-            |_p| None,
-            move |p| Message::LocalToggle(host_id.clone(), p),
-            move |p| Message::LocalSelect(host_id2.clone(), p),
-            {
+        tree_column(TreeColumn {
+            title: super::t("sftp.local_tree", "Local project files", locale),
+            home: None,
+            rows: local_rows,
+            selected: state.selected_local.as_deref(),
+            error_for: |_p: &str| None,
+            on_toggle: move |p: std::path::PathBuf| Message::LocalToggle(host_id.clone(), p),
+            on_select: move |p: std::path::PathBuf| Message::LocalSelect(host_id2.clone(), p),
+            on_context: {
                 let h = state.host_id.clone();
-                move |path| Message::ContextMenuOpen {
+                move |path: String| Message::ContextMenuOpen {
                     host_id: h.clone(),
                     is_local: true,
                     path,
                 }
             },
-        ),
-        tree_column(
-            super::t("sftp.remote_tree", "Remote host files", locale),
-            remote_rows,
-            state.selected_remote.as_deref().map(std::path::Path::new),
-            |p| state.remote_tree.error_for(p).map(str::to_string),
-            {
+        }),
+        tree_column(TreeColumn {
+            title: remote_title,
+            home: home_button,
+            rows: remote_rows,
+            selected: state.selected_remote.as_deref().map(std::path::Path::new),
+            error_for: |p: &str| state.remote_tree.error_for(p).map(str::to_string),
+            on_toggle: {
                 let h = state.host_id.clone();
-                move |p| Message::RemoteToggle(h.clone(), p.to_string_lossy().into_owned())
+                move |p: std::path::PathBuf| {
+                    Message::RemoteToggle(h.clone(), p.to_string_lossy().into_owned())
+                }
             },
-            {
+            on_select: {
                 let h = state.host_id.clone();
-                move |p| Message::RemoteSelect(h.clone(), p.to_string_lossy().into_owned())
+                move |p: std::path::PathBuf| {
+                    Message::RemoteSelect(h.clone(), p.to_string_lossy().into_owned())
+                }
             },
-            {
+            on_context: {
                 let h = state.host_id.clone();
-                move |path| Message::ContextMenuOpen {
+                move |path: String| Message::ContextMenuOpen {
                     host_id: h.clone(),
                     is_local: false,
                     path,
                 }
             },
-        ),
+        }),
     ]
+    .height(iced_widget::core::Length::Fill)
     .into();
 
     // 连接失败 / 上传下载进度的文案(`state.status`)之前一直只写不读,
     // 用户建连出错时树是空的又没有任何提示,跟"读不出来但看着像没做"
     // 长得一模一样。补一条状态条:错误红字、进度态用普通文字。
-    let mut base_col = column![].spacing(6);
+    let mut base_col = column![].spacing(6).height(iced_widget::core::Length::Fill);
     if let Some((msg, is_err)) = &state.status {
         base_col = base_col.push(
             text(crate::i18n::render_localized(msg, locale))
@@ -744,6 +851,13 @@ pub fn sftp_pane_view<'a>(
                 } else {
                     byteui::theme::color::current().dim
                 }),
+        );
+    }
+    if let Some(err) = root_error {
+        base_col = base_col.push(
+            text(format!("⚠ {err}"))
+                .size(byteui::theme::font::caption())
+                .color(byteui::theme::color::current().red),
         );
     }
     let base: iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
@@ -904,6 +1018,28 @@ mod tests {
                 Ok(SftpCmd::Transfer { overwrite: true, transfer }) if transfer == upload(name)
             ));
         }
+    }
+
+    #[test]
+    fn reveal_moves_the_root_and_home_is_remembered() {
+        let mut tree = RemoteTree::new("~");
+        tree.toggle("~");
+        tree.set_root("/home/u".into());
+        assert_eq!(tree.away_from_home(), None);
+        tree.reveal("/etc/nginx".into());
+        assert_eq!(tree.root(), "/etc/nginx");
+        assert_eq!(tree.away_from_home(), Some("/home/u"));
+        tree.set_children(
+            "/etc/nginx",
+            Ok(vec![RemoteEntry {
+                path: "/etc/nginx/ssl".into(),
+                name: "ssl".into(),
+                is_dir: true,
+            }]),
+        );
+        assert_eq!(tree.visible_rows().len(), 1);
+        tree.reveal("/home/u".into());
+        assert_eq!(tree.away_from_home(), None);
     }
 
     #[test]

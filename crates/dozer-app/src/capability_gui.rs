@@ -41,6 +41,7 @@ pub const HANDLED: &[&str] = &[
     "ssh_exec",
     "ssh_terminal_wait",
     "ssh_sftp_list",
+    "ssh_sftp_reveal",
     "ssh_sftp_read",
     "ssh_sftp_write",
     "ssh_sftp_remove",
@@ -158,8 +159,9 @@ pub(crate) fn plan(request: &CapabilityRequest, project_loaded: bool) -> Plan {
                 }))
             }
         }
-        "ssh_list_hosts" | "ssh_exec" | "ssh_terminal_wait" | "ssh_sftp_list" | "ssh_sftp_read"
-        | "ssh_sftp_write" | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
+        "ssh_list_hosts" | "ssh_exec" | "ssh_terminal_wait" | "ssh_sftp_list"
+        | "ssh_sftp_reveal" | "ssh_sftp_read" | "ssh_sftp_write" | "ssh_sftp_remove"
+        | "ssh_sftp_upload" | "ssh_sftp_download" => {
             if project_loaded {
                 Plan::Ssh
             } else {
@@ -488,6 +490,7 @@ fn spawn_type_confirmation(io: &ShellIo, pending: PendingType) {
 /// or nothing when the caller stopped waiting before the work started.
 fn spawn_ssh_job(io: &ShellIo, project_id: i64, job: ssh::agent::Job) {
     let client = io.client.clone();
+    let proxy = io.proxy.clone();
     io.handle.spawn(async move {
         let request_id = job.request_id().to_string();
         let capability = job.capability().to_string();
@@ -500,7 +503,22 @@ fn spawn_ssh_job(io: &ShellIo, project_id: i64, job: ssh::agent::Job) {
         )
         .await;
         match result {
-            Some(result) => send_report(client, result).await,
+            Some(result) => {
+                // 目录在远端读通了,才让界面换过去。
+                if capability == "ssh_sftp_reveal"
+                    && let Some(path) = result
+                        .value
+                        .as_ref()
+                        .and_then(|v| v.get("path"))
+                        .and_then(|p| p.as_str())
+                {
+                    let _ = proxy.send_event(Message::Ssh(ssh::Message::SftpEvent(
+                        project_id,
+                        ssh::sftp::Message::Reveal(host_id.clone(), path.to_string()),
+                    )));
+                }
+                send_report(client, result).await
+            }
             None => dozer_core::log_info!(
                 APPROVAL_LOG,
                 capability,
@@ -733,8 +751,9 @@ impl App {
                 &request.request_id,
                 list_hosts_value(ws.ssh.hosts(), &ws.ssh_live),
             )),
-            "ssh_exec" | "ssh_terminal_wait" | "ssh_sftp_list" | "ssh_sftp_read"
-            | "ssh_sftp_write" | "ssh_sftp_remove" | "ssh_sftp_upload" | "ssh_sftp_download" => {
+            "ssh_exec" | "ssh_terminal_wait" | "ssh_sftp_list" | "ssh_sftp_reveal"
+            | "ssh_sftp_read" | "ssh_sftp_write" | "ssh_sftp_remove" | "ssh_sftp_upload"
+            | "ssh_sftp_download" => {
                 let (hosts, scope) = (ws.ssh.hosts(), ws.ssh.local_scope());
                 // 授权是对此刻的主机配置与信任给的:先记版本再取快照(同在 UI 线程),
                 // 之后任何等待里它们变了,job 都不会执行。
@@ -1222,6 +1241,7 @@ mod tests {
             "ssh_exec",
             "ssh_terminal_wait",
             "ssh_sftp_list",
+            "ssh_sftp_reveal",
             "ssh_sftp_read",
             "ssh_sftp_write",
             "ssh_sftp_remove",

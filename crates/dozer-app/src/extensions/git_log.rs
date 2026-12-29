@@ -293,13 +293,6 @@ pub enum Message {
         String,
         Result<ExpandedDiff, dozer_model::LocalizedText>,
     ),
-    /// 网页请求"查看文件 @短号"后,该提交时的文件内容异步加载完成。
-    FileLoaded(
-        PathBuf,
-        CommitId,
-        String,
-        Result<FileViewDto, dozer_model::LocalizedText>,
-    ),
     /// 展开左侧面板底部的分支切换下拉(首次展开时内核顺带异步查一次
     /// `bytegit::Repo::local_branches`)。
     BranchPickerOpen,
@@ -331,16 +324,8 @@ struct PendingSnapshot {
     generation: u64,
 }
 
-/// 提交所属任务的状态(面板自己的类型,不引用 Todo 面板库)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TaskState {
-    Suggested,
-    Pending,
-    InProgress,
-    Review,
-    Blocked,
-    Done,
-}
+/// 提交所属任务的状态(定义在 `dozer-model`,不引用 Todo 面板库)。
+pub use dozer_model::links::TaskState;
 
 /// 一个提交所属的一条任务;由宿主现算后交给面板。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,8 +387,6 @@ pub struct State {
     expanded_files: BTreeMap<String, ExpandedDiff>,
     /// 展开失败的文件路径 → 原因(下次重试清除)。
     expand_errors: BTreeMap<String, LocalizedText>,
-    /// 网页里"查看文件 @短号"的只读全文视图状态。
-    file_view: Option<FileViewSlot>,
     /// 最近一次派发的 `build` 请求——落地时核对 generation 还对不对得上
     /// "现在真正需要的",不对就丢弃。相同 path/max_count 的重复请求也各有
     /// 唯一 generation,旧结果不能清掉最新 pending。
@@ -457,6 +440,23 @@ impl State {
     }
 
     /// 要开始一次任务标记计算就返回它的代数;已经有一个在算则记下、返回 `None`。
+    pub fn selected(&self) -> Option<CommitId> {
+        self.selected
+    }
+
+    /// 快照到了而还没选中任何提交时该选哪条:上次那条,它不在列表里就第一条。
+    pub fn default_selection(&self, remembered: Option<&str>) -> Option<CommitId> {
+        if self.selected.is_some() {
+            return None;
+        }
+        let rows = &self.cache.as_ref()?.rows;
+        let remembered: Option<CommitId> = remembered.and_then(|sha| sha.parse().ok());
+        rows.iter()
+            .find(|row| Some(row.oid) == remembered)
+            .or_else(|| rows.first())
+            .map(|row| row.oid)
+    }
+
     pub fn begin_badge_request(&mut self) -> Option<u64> {
         if self.badge_running {
             self.badge_queued = true;
@@ -596,7 +596,6 @@ pub fn update(
             state.file_limit = INITIAL_FILE_CARDS;
             state.expanded_files.clear();
             state.expand_errors.clear();
-            state.file_view = None;
             let repo_path = state.cache.as_ref().map(|c| c.repo_path().to_path_buf())?;
             handle.spawn(async move {
                 let repo_path2 = repo_path.clone();
@@ -625,10 +624,6 @@ pub fn update(
         }
         Message::FileExpanded(repo_path, oid, path, result) => {
             update_expanded_file(state, repo_path, oid, path, result);
-            None
-        }
-        Message::FileLoaded(repo_path, oid, path, result) => {
-            update_loaded_file(state, repo_path, oid, path, result);
             None
         }
         Message::DetailLoaded(repo_path, oid, result) => {
@@ -735,9 +730,12 @@ pub fn update(
     }
 }
 
-/// 异步重建 Git Log 快照,`max_count` 由调用方决定(通常是
-/// `DEFAULT_MAX_COMMITS`)。现有 `App::spawn_git_log_refresh` 的搬家版本,
-/// 行为不变。
+/// 同一项目内重建 Git Log 快照。只换提交列表:选中的提交、打开着的详情、
+/// 展开的文件都保持原样(agent 在同一仓库里提交时详情不能被关掉)。换项目走
+/// [`request_project_refresh`]。
+///
+/// `max_count` 由调用方决定(通常是
+/// `DEFAULT_MAX_COMMITS`)。
 pub fn request_refresh(
     state: &mut State,
     repo_path: PathBuf,
@@ -745,13 +743,6 @@ pub fn request_refresh(
     handle: &tokio::runtime::Handle,
     emit: impl Fn(Message) + Send + 'static,
 ) {
-    state.selected = None;
-    state.detail = None;
-    state.selected_file = None;
-    state.file_limit = INITIAL_FILE_CARDS;
-    state.expanded_files.clear();
-    state.expand_errors.clear();
-    state.file_view = None;
     state.next_generation = state.next_generation.wrapping_add(1);
     let generation = state.next_generation;
     state.pending = Some(PendingSnapshot {
@@ -797,9 +788,14 @@ pub(crate) fn request_project_refresh(
     emit: impl Fn(Message) + Send + 'static,
 ) {
     // 旧项目的一切痕迹都不带走:快照(`cache`)清掉让面板进"加载中…",
-    // `request_refresh` 顺带清掉选中提交/详情/展开/全文视图等状态。
     state.cache = None;
     state.task_badges.clear();
+    state.selected = None;
+    state.detail = None;
+    state.selected_file = None;
+    state.file_limit = INITIAL_FILE_CARDS;
+    state.expanded_files.clear();
+    state.expand_errors.clear();
     request_refresh(state, repo_path, max_count, handle, emit);
 }
 
@@ -1546,10 +1542,6 @@ mod tests {
                     deletions: 0,
                 },
             )]),
-            file_view: Some(FileViewSlot {
-                path: "a.txt".into(),
-                result: None,
-            }),
             ..State::default()
         };
         let oid = test_oid(1);
@@ -1561,7 +1553,6 @@ mod tests {
         assert!(state.selected_file.is_none());
         assert_eq!(state.file_limit, INITIAL_FILE_CARDS);
         assert!(state.expanded_files.is_empty());
-        assert!(state.file_view.is_none());
     }
 
     #[tokio::test]
@@ -1615,7 +1606,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn request_refresh_clears_detail_and_pending() {
+    async fn request_refresh_keeps_the_open_detail() {
         let repo = PathBuf::from("/tmp/repo");
         let mut state = State {
             selected: Some(test_oid(8)),
@@ -1637,9 +1628,9 @@ mod tests {
         };
         let handle = tokio::runtime::Handle::current();
         request_refresh(&mut state, repo.clone(), 50, &handle, |_| {});
-        assert!(state.selected.is_none());
-        assert!(state.detail.is_none());
-        assert!(state.selected_file.is_none());
+        assert_eq!(state.selected, Some(test_oid(8)));
+        assert!(state.detail.is_some());
+        assert_eq!(state.selected_file.as_deref(), Some("a.txt"));
         assert!(
             state
                 .pending
@@ -2189,10 +2180,6 @@ mod tests {
                     deletions: 0,
                 },
             )]),
-            file_view: Some(FileViewSlot {
-                path: "a.rs".into(),
-                result: None,
-            }),
             ..State::default()
         };
         let handle = tokio::runtime::Handle::current();
@@ -2202,7 +2189,6 @@ mod tests {
         assert!(state.selected.is_none());
         assert!(state.detail.is_none());
         assert!(state.expanded_files.is_empty());
-        assert!(state.file_view.is_none());
         assert!(
             state
                 .pending

@@ -8,9 +8,7 @@
 //! 父提交跳转只允许跳到当前提交真实存在的父提交。校验不通过的一律丢弃。
 
 use crate::app::GitDiffMode;
-use bytegit::{
-    ChangeKind, CommitId, Content, ContentLimits, DiffBody, DiffLimits, DiffLine, Hunk, LineKind,
-};
+use bytegit::{ChangeKind, CommitId, DiffBody, DiffLimits, DiffLine, Hunk, LineKind};
 use dozer_model::LocalizedText;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -29,10 +27,6 @@ pub const MAX_REFS: usize = 200;
 pub const EXPANDED_FILE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 pub const EXPANDED_FILE_MAX_LINES: usize = 50_000;
 pub const EXPANDED_TOTAL_BYTES: usize = 8 * 1024 * 1024;
-
-/// "查看文件 @短号"全文只读视图的上限:8 MiB / 5 万行。
-pub const FILE_VIEW_MAX_BYTES: usize = 8 * 1024 * 1024;
-pub const FILE_VIEW_MAX_LINES: usize = 50_000;
 
 /// 一个改动文件的差异(初始 `DiffLimits::default()` 的结果,超限记 `Deferred`/`TooLarge`)。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,59 +133,6 @@ pub fn load_expanded_file(
         .ok_or_else(|| format!("file not part of this commit: {path}"))
 }
 
-/// "查看文件 @短号":读该提交时的文件内容,只读展示。
-pub fn load_full_file(repo_path: &Path, oid: CommitId, path: &str) -> Result<FileViewDto, String> {
-    let repo = crate::extensions::diff_content::open_repo(repo_path)?;
-    let content = repo
-        .file_at(
-            oid,
-            Path::new(path),
-            ContentLimits::new(FILE_VIEW_MAX_BYTES),
-        )
-        .map_err(|e| e.message().to_string())?;
-    Ok(match content {
-        None => FileViewDto::Missing {
-            path: path.to_string(),
-        },
-        Some(Content::Text(text)) => text_view(path.to_string(), text),
-        Some(Content::TooLarge { bytes }) => FileViewDto::TooLarge {
-            path: path.to_string(),
-            bytes,
-        },
-        Some(Content::Binary) => FileViewDto::Binary {
-            path: path.to_string(),
-        },
-        Some(Content::NotUtf8) => FileViewDto::NotUtf8 {
-            path: path.to_string(),
-        },
-        Some(Content::NotAFile) => FileViewDto::NotAFile {
-            path: path.to_string(),
-        },
-    })
-}
-
-fn text_view(path: String, text: String) -> FileViewDto {
-    let lines: Vec<&str> = text.lines().collect();
-    let total_lines = lines.len();
-    if total_lines > FILE_VIEW_MAX_LINES {
-        FileViewDto::Text {
-            path,
-            text: lines[..FILE_VIEW_MAX_LINES].join("\n"),
-            truncated: true,
-            shown_lines: FILE_VIEW_MAX_LINES,
-            total_lines,
-        }
-    } else {
-        FileViewDto::Text {
-            path,
-            text,
-            truncated: false,
-            shown_lines: total_lines,
-            total_lines,
-        }
-    }
-}
-
 fn split_message(summary: &str, message: &str) -> (String, String) {
     let title = if summary.trim().is_empty() {
         message.lines().next().unwrap_or("").trim_end().to_string()
@@ -221,7 +162,6 @@ pub struct GitCommitViewPayload {
     pub mode: GitDiffMode,
     pub selected_file: Option<String>,
     pub view: CommitViewDto,
-    pub full_file: Option<FileViewDto>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -405,50 +345,6 @@ impl From<DiffLine> for DiffLineDto {
     }
 }
 
-/// 全文只读视图状态。
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum FileViewDto {
-    Loading {
-        path: String,
-    },
-    Text {
-        path: String,
-        text: String,
-        truncated: bool,
-        shown_lines: usize,
-        total_lines: usize,
-    },
-    Binary {
-        path: String,
-    },
-    TooLarge {
-        path: String,
-        bytes: usize,
-    },
-    NotUtf8 {
-        path: String,
-    },
-    NotAFile {
-        path: String,
-    },
-    Missing {
-        path: String,
-    },
-    Error {
-        path: String,
-        message: String,
-    },
-}
-
-/// 面板里挂着的"查看文件"异步槽位。
-#[derive(Debug, Clone, PartialEq)]
-pub struct FileViewSlot {
-    pub path: String,
-    /// `None` = 加载中;`Some(Ok)` = 已读到;`Some(Err)` = 读取失败。
-    pub result: Option<Result<FileViewDto, LocalizedText>>,
-}
-
 /// 当前界面状态的完整推送载荷。
 pub fn view_payload(state: &super::State, mode: GitDiffMode, locale: &str) -> GitCommitViewPayload {
     let view = match state.selected {
@@ -466,16 +362,6 @@ pub fn view_payload(state: &super::State, mode: GitDiffMode, locale: &str) -> Gi
             },
         },
     };
-    let full_file = state.file_view.as_ref().map(|slot| match &slot.result {
-        None => FileViewDto::Loading {
-            path: slot.path.clone(),
-        },
-        Some(Ok(view)) => view.clone(),
-        Some(Err(err)) => FileViewDto::Error {
-            path: slot.path.clone(),
-            message: crate::i18n::render_localized(err, locale),
-        },
-    });
     let selected_file = state.selected_file.clone().filter(|path| {
         state
             .detail
@@ -487,7 +373,6 @@ pub fn view_payload(state: &super::State, mode: GitDiffMode, locale: &str) -> Gi
         mode,
         selected_file,
         view,
-        full_file,
     }
 }
 
@@ -614,11 +499,16 @@ pub fn parse_git_commit_event(body: &str) -> Result<GitCommitWebviewEvent, Strin
 
 /// 路由页面事件后需要宿主内核做的事(其余事件在 `route_content_event` 里
 /// 直接改状态或派发异步任务)。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ContentAction {
     OpenCommit(CommitId),
     OpenTask(i64),
     SetMode(GitDiffMode),
+    /// 弹出这个文件的历史窗口,默认选中 `commit`。`path` 相对仓库根。
+    OpenHistory {
+        commit: CommitId,
+        path: String,
+    },
 }
 
 /// 校验并处理一条页面事件。对不上的提交号/路径/父提交一律丢弃并记日志。
@@ -700,37 +590,7 @@ pub fn route_content_event(
                 log_reject(&commit, "open_file", &path);
                 return None;
             }
-            let cache = state.cache.as_ref()?;
-            let repo_path = cache.repo_path().to_path_buf();
-            let repo_for_emit = repo_path.clone();
-            let path_for_task = path.clone();
-            state.file_view = Some(FileViewSlot {
-                path: path.clone(),
-                result: None,
-            });
-            handle.spawn(async move {
-                let result = match tokio::task::spawn_blocking(move || {
-                    load_full_file(&repo_path, oid, &path_for_task)
-                })
-                .await
-                {
-                    Ok(Ok(view)) => Ok(view),
-                    Ok(Err(raw)) => Err(crate::i18n::panel_keyed_args(
-                        super::GIT_LOG_OWNER,
-                        "error.file_load_failed",
-                        "Failed to load file: {err}",
-                        &[("err", &raw)],
-                    )),
-                    Err(e) => Err(crate::i18n::panel_keyed_args(
-                        super::GIT_LOG_OWNER,
-                        "error.file_task_failed",
-                        "File load task failed: {e}",
-                        &[("e", &e.to_string())],
-                    )),
-                };
-                emit(super::Message::FileLoaded(repo_for_emit, oid, path, result));
-            });
-            None
+            Some(ContentAction::OpenHistory { commit: oid, path })
         }
         GitCommitWebviewEvent::OpenCommit { commit, target } => {
             let (_, detail) = targeted_detail(state, &commit)?;
@@ -789,27 +649,6 @@ pub fn update_expanded_file(
     }
 }
 
-pub fn update_loaded_file(
-    state: &mut super::State,
-    repo_path: PathBuf,
-    oid: CommitId,
-    path: String,
-    result: Result<FileViewDto, LocalizedText>,
-) {
-    let matches = state.cache.as_ref().map(|c| c.repo_path()) == Some(repo_path.as_path())
-        && state.selected == Some(oid)
-        && state
-            .file_view
-            .as_ref()
-            .is_some_and(|slot| slot.path == path);
-    if !matches {
-        return;
-    }
-    if let Some(slot) = state.file_view.as_mut() {
-        slot.result = Some(result);
-    }
-}
-
 fn log_reject(commit: &str, event: &str, detail: &str) {
     dozer_core::log_warn!(
         super::LOG,
@@ -825,7 +664,6 @@ mod tests {
     use super::*;
     use crate::extensions::git_log::State;
     use bytegit::testutil::TempRepo;
-    use dozer_model::LocalizedText;
 
     fn commit_id(n: u8) -> CommitId {
         format!("{n:02x}").repeat(20).parse().unwrap()
@@ -1012,37 +850,6 @@ mod tests {
         let big_oid = repo.commit_file("big.txt", &big, "big");
         let big_detail = commit_detail(repo.path(), big_oid).unwrap();
         assert_eq!(big_detail.files[0].body, DiffBody::TooLarge);
-    }
-
-    #[test]
-    fn full_file_view_reads_text_and_handles_limits_and_missing() {
-        let repo = TempRepo::new();
-        repo.commit_bytes("bin.dat", b"a\0b", "binary");
-        let oid = repo.commit_file("a.txt", "one\ntwo\n", "text");
-        match load_full_file(repo.path(), oid, "a.txt").unwrap() {
-            FileViewDto::Text {
-                path,
-                text,
-                truncated,
-                shown_lines,
-                total_lines,
-            } => {
-                assert_eq!(path, "a.txt");
-                assert_eq!(text, "one\ntwo\n");
-                assert!(!truncated);
-                assert_eq!(shown_lines, 2);
-                assert_eq!(total_lines, 2);
-            }
-            other => panic!("expected text, got {other:?}"),
-        }
-        assert!(matches!(
-            load_full_file(repo.path(), oid, "bin.dat").unwrap(),
-            FileViewDto::Binary { .. }
-        ));
-        assert!(matches!(
-            load_full_file(repo.path(), oid, "missing.txt").unwrap(),
-            FileViewDto::Missing { .. }
-        ));
     }
 
     #[tokio::test]
@@ -1246,52 +1053,6 @@ mod tests {
             Some(&DiffBody::Hunks(Vec::new())),
             "迟到的旧提交结果不能覆盖已落地的结果"
         );
-
-        // full_file 只有 path 匹配时才落地
-        state.selected = Some(oid);
-        state.file_view = Some(FileViewSlot {
-            path: "f0.txt".into(),
-            result: None,
-        });
-        update_loaded_file(
-            &mut state,
-            repo.path().to_path_buf(),
-            oid,
-            "other.txt".into(),
-            Ok(FileViewDto::Missing {
-                path: "other.txt".into(),
-            }),
-        );
-        assert!(state.file_view.as_ref().unwrap().result.is_none());
-        update_loaded_file(
-            &mut state,
-            repo.path().to_path_buf(),
-            oid,
-            "f0.txt".into(),
-            Ok(FileViewDto::Missing {
-                path: "f0.txt".into(),
-            }),
-        );
-        assert!(state.file_view.as_ref().unwrap().result.is_some());
-    }
-
-    #[test]
-    fn payload_carries_full_file_and_localized_error() {
-        let oid = commit_id(1);
-        let state = State {
-            selected: Some(oid),
-            detail: Some(Ok(dummy_detail(oid, 0))),
-            file_view: Some(FileViewSlot {
-                path: "a.txt".into(),
-                result: Some(Err(LocalizedText::literal(
-                    super::super::GIT_LOG_OWNER,
-                    "boom",
-                ))),
-            }),
-            ..State::default()
-        };
-        let payload = view_payload(&state, GitDiffMode::Split, "en");
-        assert!(matches!(payload.full_file, Some(FileViewDto::Error { .. })));
     }
 
     #[test]

@@ -265,6 +265,40 @@ impl App {
             self.with_focused_project(apply);
         }
         self.drain_conversations_requests();
+        if let Some(id) = target.or(self.active_project_id) {
+            self.restore_and_remember_conversation(id);
+        }
+    }
+
+    /// 列表到了而没打开任何会话时,打开上次那条(或第一条);并记下现在打开的。
+    fn restore_and_remember_conversation(&mut self, project_id: i64) {
+        let remembered = self.last_selection.get(project_id).conversation;
+        let mut open = None;
+        let mut current = None;
+        self.with_project(project_id, |ws, _io| {
+            current = ws
+                .conversations
+                .current_conversation_id()
+                .map(str::to_owned);
+            if current.is_some() {
+                return;
+            }
+            open = ws.conversations.sessions().and_then(|rows| {
+                rows.iter()
+                    .find(|row| Some(&row.conversation_id) == remembered.as_ref())
+                    .or_else(|| rows.first())
+                    .map(|row| (row.conversation_id.clone(), row.agent))
+            });
+        });
+        if let Some((conversation_id, agent)) = open {
+            self.conversations_message(
+                Some(project_id),
+                Message::SessionOpen(conversation_id, agent),
+            );
+        } else if let Some(id) = current {
+            self.last_selection
+                .update(project_id, |s| s.conversation = Some(id));
+        }
     }
     fn drain_conversations_requests(&mut self) {
         let Some(project_id) = self.active_project_id else {

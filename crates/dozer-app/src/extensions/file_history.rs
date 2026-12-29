@@ -103,6 +103,8 @@ pub struct State {
     /// 可能在回滚后发起的那条落地之后才回来,若只看 `oid` 匹配就会用回滚前
     /// (磁盘内容已变)的过期结果覆盖刚落地的新结果。
     diff_content_generation: u64,
+    /// 打开时想直接选中的提交(从提交详情打开);不在列表里就选第一条。
+    preferred: Option<CommitId>,
 }
 
 impl State {
@@ -111,6 +113,11 @@ impl State {
             target: Some(target),
             ..Self::default()
         }
+    }
+
+    pub fn selecting(mut self, commit: Option<CommitId>) -> Self {
+        self.preferred = commit;
+        self
     }
 
     /// 目标只读访问器:作为 `State` 的公开接口被 plan 定义,当前 view/update
@@ -217,8 +224,14 @@ pub fn update(
             if target.repo_path != repo_path || target.file_path != file_path {
                 return; // 已经不是当前目标(项目已切换/弹窗已重开),丢弃。
             }
+            let preferred = s.preferred.take();
             let first_oid = match &result {
-                Ok(snapshot) => snapshot.entries.first().map(|e| e.oid),
+                Ok(snapshot) => snapshot
+                    .entries
+                    .iter()
+                    .find(|e| Some(e.oid) == preferred)
+                    .or_else(|| snapshot.entries.first())
+                    .map(|e| e.oid),
                 Err(_) => None,
             };
             s.snapshot = Some(result);
@@ -1354,6 +1367,31 @@ mod tests {
         );
         assert!(patch.len() >= MAX_PATCH_CHARS);
         assert!(patch.len() < MAX_PATCH_CHARS + 500);
+    }
+
+    /// 从提交详情打开时默认选中那条提交;它不在列表里就退回第一条。
+    #[tokio::test]
+    async fn the_requested_commit_is_selected_when_listed() {
+        let handle = tokio::runtime::Handle::current();
+        for (wanted, expected) in [(2, 2), (9, 1)] {
+            let mut state = Some(State::new(target()).selecting(Some(fake_oid(wanted))));
+            let entries = vec![
+                fake_entry(fake_oid(1), "new"),
+                fake_entry(fake_oid(2), "old"),
+            ];
+            update(
+                &mut state,
+                Message::SnapshotLoaded(
+                    target().repo_path,
+                    target().file_path,
+                    Ok(snapshot_with(entries)),
+                ),
+                "zh-CN",
+                &handle,
+                |_| {},
+            );
+            assert_eq!(state.unwrap().selected(), Some(fake_oid(expected)));
+        }
     }
 
     #[tokio::test]
