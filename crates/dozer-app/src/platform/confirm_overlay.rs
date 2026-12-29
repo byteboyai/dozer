@@ -261,7 +261,9 @@ pub(crate) fn desired_confirm(
     if let Some((host_id, pending)) = ws
         .sftp_tabs
         .iter()
-        .find_map(|(host_id, tab)| Some((host_id, tab.overwrite.as_ref()?)))
+        .filter_map(|(host_id, tab)| Some((host_id, tab.overwrite.front()?)))
+        // 多个页签都在等时固定问最早撞名的那个,点击时确认框不会换掉。
+        .min_by_key(|(_, pending)| pending.seq)
     {
         let spec = crate::extensions::ssh::sftp::overwrite_confirm_spec(host_id, pending, locale);
         return Some((

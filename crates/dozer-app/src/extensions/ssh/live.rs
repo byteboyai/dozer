@@ -72,12 +72,18 @@ impl Closable for u8 {
 
 const CLOSED_POLL: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// 会话断开时丢掉登记,叫停正在借用它的操作。永不返回,和页签自己的循环一起 `select!`。
-pub(crate) async fn release_when_closed<H: Closable>(handle: &H, writer: LiveWriter<H>) {
+/// 会话断开时丢掉登记,叫停正在借用它的操作,再告诉页签。永不返回,和页签自己的
+/// 循环一起 `select!`。
+pub(crate) async fn release_when_closed<H: Closable>(
+    handle: &H,
+    writer: LiveWriter<H>,
+    on_closed: impl FnOnce(),
+) {
     while !handle.is_closed() {
         tokio::time::sleep(CLOSED_POLL).await;
     }
     drop(writer);
+    on_closed();
     std::future::pending::<()>().await;
 }
 
@@ -291,10 +297,17 @@ mod tests {
         writer.connected(&handle);
         let mut closed = live.connection("h", "fp").unwrap().closed;
         let session = handle.clone();
-        tokio::spawn(async move { release_when_closed(&*session, writer).await });
+        let (told, heard) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            release_when_closed(&*session, writer, || {
+                let _ = told.send(());
+            })
+            .await
+        });
         handle.0.store(true, std::sync::atomic::Ordering::Relaxed);
         let woke = tokio::time::timeout(std::time::Duration::from_secs(10), closed.changed());
         assert!(woke.await.expect("released").is_err());
+        heard.await.expect("the tab is told");
     }
 
     #[test]

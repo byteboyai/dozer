@@ -1462,6 +1462,8 @@ key: key_bytes,
         let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<ssh::sftp::SftpCmd>();
         let proxy = io.proxy.clone();
         let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(());
+        let link_down = StdArc::new(std::sync::atomic::AtomicBool::new(false));
+        let tab_link_down = link_down.clone();
 
         // 先在本地(同步)插入一个占位 tab 状态,连接结果异步回填——
         // 这样"点文件传输图标"能立刻看到一个 tab 出现(带 loading 态),
@@ -1602,7 +1604,9 @@ key: key_bytes,
             };
             tokio::select! {
                 _ = serve => {}
-                _ = ssh::live::release_when_closed(&*handle, live) => {}
+                _ = ssh::live::release_when_closed(&*handle, live, || {
+                    link_down.store(true, std::sync::atomic::Ordering::Relaxed)
+                }) => {}
             }
             // cmd_tx 全部 drop(tab 被关闭)→ 循环退出 → handle/sftp 析构 →
             // 连接关闭。
@@ -1611,6 +1615,7 @@ key: key_bytes,
         if let Some(state) = self.sftp_tabs.get_mut(&host_id) {
             state.cmd_tx = Some(cmd_tx);
             state.cancel = Some(cancel_tx);
+            state.link_down = tab_link_down;
         }
     }
 

@@ -2,7 +2,7 @@
 //! `extensions/ssh.rs` 继续膨胀(镜像 `extensions/project/links.rs`
 //! 的既有拆分先例)。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::sftp_ops::{Outcome, TransferError, download_path, upload_path};
 
@@ -195,8 +195,10 @@ pub struct SftpTabState {
     /// `SftpCmd`,真正的 IO 在 `Workspace::spawn_sftp_tab` 起的异步
     /// 任务里跑。
     pub(crate) cmd_tx: Option<tokio::sync::mpsc::UnboundedSender<SftpCmd>>,
-    /// 等用户确认覆盖的那次传输。
-    pub overwrite: Option<PendingOverwrite>,
+    /// 等用户确认覆盖的传输,先撞名的先问。
+    pub overwrite: VecDeque<PendingOverwrite>,
+    /// 后台任务发现连接断了就置位。不走消息:用户此时可能停在别的项目上。
+    pub(crate) link_down: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// 随页签一起丢弃,进行中的传输据此中止。
     pub(crate) cancel: Option<tokio::sync::watch::Sender<()>>,
 }
@@ -209,9 +211,10 @@ pub(crate) enum SftpCmd {
 }
 
 impl SftpTabState {
-    /// 后台任务还在(正在建连或已连上)。
+    /// 正在建连或连接还通着。
     pub(crate) fn connected(&self) -> bool {
-        self.cmd_tx.as_ref().is_some_and(|tx| !tx.is_closed())
+        !self.link_down.load(std::sync::atomic::Ordering::Relaxed)
+            && self.cmd_tx.as_ref().is_some_and(|tx| !tx.is_closed())
     }
 
     pub fn new(host_id: String, local_root: std::path::PathBuf, remote_root: String) -> Self {
@@ -226,8 +229,9 @@ impl SftpTabState {
             selected_remote: None,
             status: None,
             cmd_tx: None,
-            overwrite: None,
+            overwrite: VecDeque::new(),
             cancel: None,
+            link_down: Default::default(),
         }
     }
 }
@@ -374,13 +378,13 @@ fn apply(sftp_tabs: &mut HashMap<String, SftpTabState>, msg: Message) {
             let Some(state) = sftp_tabs.get_mut(&host_id) else {
                 return;
             };
-            if let Some(pending) = state.overwrite.take() {
+            if let Some(pending) = state.overwrite.pop_front() {
                 start_transfer(state, pending.transfer, true);
             }
         }
         Message::OverwriteCancel(host_id) => {
             if let Some(state) = sftp_tabs.get_mut(&host_id) {
-                state.overwrite = None;
+                state.overwrite.pop_front();
                 state.status = None;
             }
         }
@@ -392,7 +396,7 @@ fn apply(sftp_tabs: &mut HashMap<String, SftpTabState>, msg: Message) {
                 Ok(Outcome::Conflict { name }) => {
                     static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
                     state.status = None;
-                    state.overwrite = Some(PendingOverwrite {
+                    state.overwrite.push_back(PendingOverwrite {
                         seq: SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
                         name,
                         transfer,
@@ -856,13 +860,13 @@ mod tests {
             &mut tabs,
             Message::TransferResult("h".into(), transfer.clone(), conflict.clone()),
         );
-        assert_eq!(tabs["h"].overwrite.as_ref().unwrap().name, "f");
+        assert_eq!(tabs["h"].overwrite[0].name, "f");
         assert!(
             rx.try_recv().is_err(),
             "nothing is sent before the user answers"
         );
         apply(&mut tabs, Message::OverwriteCancel("h".into()));
-        assert!(tabs["h"].overwrite.is_none() && rx.try_recv().is_err());
+        assert!(tabs["h"].overwrite.is_empty() && rx.try_recv().is_err());
 
         apply(
             &mut tabs,
@@ -873,6 +877,47 @@ mod tests {
             rx.try_recv(),
             Ok(SftpCmd::Transfer { overwrite: true, transfer: sent }) if sent == transfer
         ));
+    }
+
+    #[tokio::test]
+    async fn a_second_conflict_does_not_drop_the_one_still_waiting() {
+        let mut state = SftpTabState::new("h".into(), "/tmp".into(), "/r".into());
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        state.cmd_tx = Some(tx);
+        let mut tabs = HashMap::from([("h".to_string(), state)]);
+        let upload = |name: &str| Transfer::Upload {
+            local: format!("/tmp/{name}").into(),
+            remote_dir: "/r".into(),
+        };
+        for name in ["a", "b"] {
+            let conflict = Ok(Outcome::Conflict { name: name.into() });
+            apply(
+                &mut tabs,
+                Message::TransferResult("h".into(), upload(name), conflict),
+            );
+        }
+        for name in ["a", "b"] {
+            apply(&mut tabs, Message::OverwriteConfirm("h".into()));
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(SftpCmd::Transfer { overwrite: true, transfer }) if transfer == upload(name)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_tab_whose_connection_dropped_is_not_reused() {
+        let mut state = SftpTabState::new("h".into(), "/tmp".into(), "/r".into());
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        state.cmd_tx = Some(tx);
+        assert!(state.connected());
+        state
+            .link_down
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(
+            !state.connected(),
+            "the task is still there but its link is gone"
+        );
     }
 
     fn entry(path: &str, name: &str, is_dir: bool) -> RemoteEntry {
