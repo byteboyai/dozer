@@ -82,7 +82,7 @@
   "file_history.agent_reference": "文件 {path}: ",
   "file_history.agent_reference_at": "文件 {path}(提交 {commit}): ",
   "file_history.content_same": "内容相同",
-  "file_history.current_vs": "当前 vs {sha}",
+  "file_history.current_vs": "当前({current}) vs {sha}",
   "file_history.diff_content_task_failed": "diff 内容加载任务失败: {error}",
   "file_history.diff_task_failed": "diff 加载任务失败: {error}",
   "file_history.load_failed": "加载失败: {error}",

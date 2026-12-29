@@ -12,6 +12,7 @@ use bytegit::{CommitId, LogOptions};
 use crate::extensions::diff_content::{
     DiffBlobContent, WorkdirDiff, full_body, open_project_repo, uncommitted_diff, workdir_diff,
 };
+use crate::extensions::files::git_status::{self, TreeState};
 use byteui::interaction::icons;
 use iced_widget::core::{Element, Length};
 use iced_widget::{button, column, container, row, scrollable, text};
@@ -38,6 +39,8 @@ pub struct FileHistorySnapshot {
     pub entries: Vec<FileHistoryEntry>,
     /// 有版本因为与当前内容相同而没列出(列表空时用来区分提示文案)。
     pub same_hidden: bool,
+    /// 最后一次改到这个文件的提交短号(它内容与当前相同时不在 `entries` 里)。
+    pub latest: Option<String>,
     /// 这个文件有未提交改动时为 `Some`。
     pub working: Option<Working>,
 }
@@ -47,6 +50,8 @@ pub struct FileHistorySnapshot {
 pub struct Working {
     /// HEAD 提交,仅当它里面有这个文件;从未提交过的新文件为 `None`。
     pub base: Option<CommitId>,
+    /// 文件树里这个文件的着色档位,弹窗标题用同一个颜色。
+    pub state: TreeState,
     /// 合并冲突中:不给丢弃(那等于替用户决定冲突怎么解)。
     pub conflicted: bool,
 }
@@ -205,7 +210,7 @@ impl State {
         if snapshot.working.is_some() {
             return Some(None);
         }
-        snapshot.entries.first().map(|e| Some(e.short_sha.as_str()))
+        snapshot.latest.as_deref().map(Some)
     }
 
     /// 「发送给 Agent」用:相对路径 + 选中历史版本时的短提交号。
@@ -480,9 +485,10 @@ pub fn build(
             author: c.author.name,
             time: unix_secs(c.time),
         })
-        .collect();
+        .collect::<Vec<FileHistoryEntry>>();
     let working = working_state(&project, file_path)?;
     Ok(FileHistorySnapshot {
+        latest: entries.first().map(|e| e.short_sha.clone()),
         entries,
         same_hidden: false,
         working,
@@ -555,7 +561,17 @@ fn working_state(
             .map(|_| head),
         None => None,
     };
+    let identity = project
+        .repo
+        .identity()
+        .map_err(|e| e.message().to_string())?;
+    let root = std::fs::canonicalize(project.repo.root()).map_err(|e| e.to_string())?;
+    let state = git_status::file_statuses_from_entries(&root, &identity, [entry.clone()])
+        .get(&root.join(&in_repo))
+        .copied()
+        .map_or(TreeState::Modified, TreeState::from);
     Ok(Some(Working {
+        state,
         base,
         conflicted: entry.state.conflicted,
     }))
@@ -704,7 +720,7 @@ pub fn file_history_card<'a>(
         .into()
 }
 
-/// 窗口顶部的文件信息:相对路径、当前版本、发送给 Agent。
+/// 窗口顶部的文件信息:相对路径(颜色随 git 状态)、发送给 Agent。
 fn file_info_row<'a>(
     state: &'a State,
     locale: &'a str,
@@ -713,23 +729,23 @@ fn file_info_row<'a>(
         .target()
         .map(|t| t.file_path.display().to_string())
         .unwrap_or_default();
-    let version = match state.current_version() {
-        Some(Some(sha)) => sha.to_string(),
-        Some(None) => crate::i18n::host_text("file_history.uncommitted", "Uncommitted", locale),
-        None => String::new(),
-    };
+    let tree_state = state
+        .ok_snapshot()
+        .and_then(|s| s.working)
+        .map_or(TreeState::Unchanged, |w| w.state);
     row![
         container(
             text(path)
-                .size(byteui::theme::font::body())
-                .color(byteui::theme::color::current().cream)
+                .size(byteui::theme::font::subtitle())
+                .font(iced_widget::core::Font {
+                    weight: iced_widget::core::font::Weight::Bold,
+                    ..iced_widget::core::Font::default()
+                })
+                .color(dozer_panel_files::tree::tree_state_color(tree_state))
                 .wrapping(iced_widget::core::text::Wrapping::None),
         )
         .width(Length::Shrink)
         .clip(true),
-        text(version)
-            .size(byteui::theme::font::label())
-            .color(byteui::theme::color::current().gold),
         iced_widget::space::horizontal(),
         action_button(
             crate::i18n::host_text("file_history.send_to_agent", "Send to Agent", locale),
@@ -918,12 +934,18 @@ fn diff_area_view<'a>(
     };
 
     let caption = match version {
-        Version::Commit(id) => crate::i18n::host_text_args(
-            "file_history.current_vs",
-            "Current vs {sha}",
-            locale,
-            &[("sha", &id.short(7))],
-        ),
+        Version::Commit(id) => {
+            let current = match state.current_version() {
+                Some(Some(sha)) => sha.to_string(),
+                _ => crate::i18n::host_text("file_history.uncommitted", "Uncommitted", locale),
+            };
+            crate::i18n::host_text_args(
+                "file_history.current_vs",
+                "Current ({current}) vs {sha}",
+                locale,
+                &[("current", &current), ("sha", &id.short(7))],
+            )
+        }
         Version::Uncommitted => crate::i18n::host_text(
             "file_history.uncommitted_vs",
             "Uncommitted changes vs last commit",
@@ -1201,6 +1223,36 @@ mod tests {
     }
 
     #[test]
+    fn current_version_is_the_latest_commit_even_though_it_is_not_listed() {
+        let (_dir, repo) = mkrepo();
+        let latest = build(&repo, Path::new("a.txt"), 10).unwrap().entries[0]
+            .short_sha
+            .clone();
+        let mut state = State::new(target());
+        state.snapshot = Some(load_snapshot(&repo, Path::new("a.txt"), 10));
+        assert_eq!(state.current_version(), Some(Some(latest.as_str())));
+    }
+
+    #[test]
+    fn working_state_carries_the_tree_colour_state() {
+        use crate::extensions::files::git_status::TreeState;
+        let (_dir, repo) = mkrepo();
+        let state = |file: &str| {
+            build(&repo, Path::new(file), 10)
+                .unwrap()
+                .working
+                .map(|w| w.state)
+        };
+        assert_eq!(state("a.txt"), None);
+        std::fs::write(repo.join("a.txt"), "three\n").unwrap();
+        assert_eq!(state("a.txt"), Some(TreeState::Modified));
+        std::fs::write(repo.join("new.txt"), "n\n").unwrap();
+        assert_eq!(state("new.txt"), Some(TreeState::Untracked));
+        git(&repo, &["add", "new.txt"]);
+        assert_eq!(state("new.txt"), Some(TreeState::StagedNew));
+    }
+
+    #[test]
     fn workdir_content_reads_historical_and_current() {
         let (_dir, repo) = mkrepo();
         let git_repo = Repo::discover(&repo).unwrap();
@@ -1264,6 +1316,7 @@ mod tests {
     fn snapshot_with(entries: Vec<FileHistoryEntry>) -> FileHistorySnapshot {
         FileHistorySnapshot {
             same_hidden: false,
+            latest: entries.first().map(|e| e.short_sha.clone()),
             entries,
             working: None,
         }
@@ -1630,6 +1683,7 @@ mod tests {
         let mut state = State::new(target());
         state.snapshot = Some(Ok(FileHistorySnapshot {
             same_hidden: false,
+            latest: None,
             entries: vec![fake_entry(fake_oid(1), "c1")],
             working,
         }));
@@ -1645,6 +1699,7 @@ mod tests {
     async fn uncommitted_is_selected_first_and_referenced_without_a_commit() {
         let working = Some(Working {
             base: Some(fake_oid(1)),
+            state: TreeState::Modified,
             conflicted: false,
         });
         let mut state = Some(State::new(target()));
@@ -1670,6 +1725,7 @@ mod tests {
     async fn discard_needs_a_confirmation_and_refuses_conflicted_files() {
         let clean_index = Working {
             base: Some(fake_oid(1)),
+            state: TreeState::Modified,
             conflicted: false,
         };
         let mut state = loaded_state(Some(clean_index));

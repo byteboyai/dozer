@@ -82,7 +82,7 @@
   "file_history.agent_reference": "File {path}: ",
   "file_history.agent_reference_at": "File {path} at commit {commit}: ",
   "file_history.content_same": "Identical content",
-  "file_history.current_vs": "Current vs {sha}",
+  "file_history.current_vs": "Current ({current}) vs {sha}",
   "file_history.diff_content_task_failed": "Diff content load task failed: {error}",
   "file_history.diff_task_failed": "Diff load task failed: {error}",
   "file_history.load_failed": "Failed to load: {error}",
