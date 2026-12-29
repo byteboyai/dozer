@@ -195,6 +195,7 @@ pub fn routes() -> Vec<ToolRoute<DozerMcpServer>> {
             false,
         ),
         route_with_args::<dozer_panel_ssh::SftpListParams>(&dozer_panel_ssh::SFTP_LIST, false),
+        route_with_args::<dozer_panel_ssh::SftpRevealParams>(&dozer_panel_ssh::SFTP_REVEAL, false),
         route_with_args::<dozer_panel_ssh::SftpReadParams>(&dozer_panel_ssh::SFTP_READ, false),
         route_with_args::<dozer_panel_ssh::SftpWriteParams>(&dozer_panel_ssh::SFTP_WRITE, true),
         route_with_args::<dozer_panel_ssh::SftpRemoveParams>(&dozer_panel_ssh::SFTP_REMOVE, true),

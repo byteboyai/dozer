@@ -70,6 +70,15 @@ pub struct SftpListParams {
     pub path: String,
 }
 
+/// `ssh_sftp_reveal` 的参数。
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SftpRevealParams {
+    /// 主机的 `id` 或精确 `name`。
+    pub host: String,
+    /// 要在文件树里显示的远端目录。
+    pub path: String,
+}
+
 /// `ssh_sftp_read` 的参数。
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SftpReadParams {
@@ -147,6 +156,9 @@ fn wait_schema() -> serde_json::Value {
 fn list_schema() -> serde_json::Value {
     dozer_capability::schema_of::<SftpListParams>()
 }
+fn reveal_schema() -> serde_json::Value {
+    dozer_capability::schema_of::<SftpRevealParams>()
+}
 fn read_schema() -> serde_json::Value {
     dozer_capability::schema_of::<SftpReadParams>()
 }
@@ -188,6 +200,13 @@ pub const SFTP_LIST: CapabilityToolSpec = CapabilityToolSpec {
     params_schema: list_schema,
 };
 
+/// `ssh_sftp_reveal`:在用户的文件树里显示远端目录。
+pub const SFTP_REVEAL: CapabilityToolSpec = CapabilityToolSpec {
+    decl: decl("ssh_sftp_reveal", CapabilityPolicy::NeedsApproval, false),
+    description: "把用户屏幕上这台主机的文件传输页签里的远端文件树定位到指定目录(可以在主目录之外),返回服务端解析后的 path。只改变界面显示,不改远端任何内容;之后用户点上传会传到这个目录。要求用户已经打开这台主机的文件传输页签,没有打开时直接报错。目录不存在、不是目录或无权限时报错。host 是主机的 id 或精确 name(见 ssh_list_hosts)。需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    params_schema: reveal_schema,
+};
+
 /// `ssh_sftp_read`:读远端文件。
 pub const SFTP_READ: CapabilityToolSpec = CapabilityToolSpec {
     decl: decl("ssh_sftp_read", CapabilityPolicy::NeedsApproval, false),
@@ -223,12 +242,13 @@ pub const SFTP_DOWNLOAD: CapabilityToolSpec = CapabilityToolSpec {
     params_schema: transfer_schema,
 };
 
-/// 全部九个工具,顺序即对外展示顺序。
+/// 全部十个工具,顺序即对外展示顺序。
 pub const SPECS: &[&CapabilityToolSpec] = &[
     &LIST_HOSTS,
     &EXEC,
     &TERMINAL_WAIT,
     &SFTP_LIST,
+    &SFTP_REVEAL,
     &SFTP_READ,
     &SFTP_WRITE,
     &SFTP_REMOVE,
@@ -251,6 +271,7 @@ mod tests {
                 "ssh_exec",
                 "ssh_terminal_wait",
                 "ssh_sftp_list",
+                "ssh_sftp_reveal",
                 "ssh_sftp_read",
                 "ssh_sftp_write",
                 "ssh_sftp_remove",

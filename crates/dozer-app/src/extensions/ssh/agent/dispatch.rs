@@ -96,6 +96,10 @@ pub(crate) fn host_limiter() -> &'static HostLimiter {
 pub(crate) const NOT_CONNECTED: &str =
     "[not_connected] 这台主机没有打开的连接:请让用户在 Dozer 的 SSH 面板里连接后再试";
 
+/// 要定位的文件树不在屏幕上。
+pub(crate) const NO_SFTP_TAB: &str =
+    "[no_file_tab] 这台主机没有打开文件传输页签:请让用户在 SSH 面板里打开后再试";
+
 pub(crate) const NO_COMMAND: &str = "[no_command] 这台主机上没有在进行的 agent 命令,先用 ssh_exec";
 
 pub(crate) const CONNECTION_CLOSED: &str = "[not_connected] 连接已关闭,操作中止";

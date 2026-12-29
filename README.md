@@ -29,7 +29,7 @@ Dozer 不是 IDE、不是编辑器、不是 AI 聊天应用、不是终端模拟
 
 ## MCP 工具
 
-`dozer-mcp serve` 向 agent 提供 60 个工具。工具归属哪个项目按进程的工作目录判定，落不进任何已登记项目时才看会话环境变量（`crates/dozer-mcp/src/scope.rs`）。工具清单的唯一来源是 `crates/dozer-mcp/src/registry.rs`，增删工具时同步更新本节。
+`dozer-mcp serve` 向 agent 提供 61 个工具。工具归属哪个项目按进程的工作目录判定，落不进任何已登记项目时才看会话环境变量（`crates/dozer-mcp/src/scope.rs`）。工具清单的唯一来源是 `crates/dozer-mcp/src/registry.rs`，增删工具时同步更新本节。
 
 ### Profile
 
@@ -37,10 +37,10 @@ Dozer 不是 IDE、不是编辑器、不是 AI 聊天应用、不是终端模拟
 
 | Profile | 提供的工具 |
 |---------|-----------|
-| `full` | 下面全部 60 个 |
+| `full` | 下面全部 61 个 |
 | `daemon` | 共享记忆、任务、`submit_session_summary`（需要会话）、`locate_in_file`、`apply_precise_edit`、`git_log_list`、`git_log_files`；不需要 GUI |
 | `helper` | `locate_in_file`、`apply_precise_edit`、`git_log_list`、`git_log_files`；不需要 dozerd 和 GUI |
-| `group-chat` | 群聊 agent 专用：`add_todo`、`list_todos`，以及只读当前群的 `read_group_messages`（不计入上面的 60 个） |
+| `group-chat` | 群聊 agent 专用：`add_todo`、`list_todos`，以及只读当前群的 `read_group_messages`（不计入上面的 61 个） |
 
 ### 共享记忆与会话（4）
 
@@ -96,7 +96,7 @@ Dozer 不是 IDE、不是编辑器、不是 AI 聊天应用、不是终端模拟
 | 对话框与文件 | `browser_dialogs`、`browser_dialog`、`browser_upload`、`browser_downloads`、`browser_cancel_download` |
 | 操作查询与取消 | `browser_operation`、`browser_cancel` |
 
-### SSH 主机（9）
+### SSH 主机（10）
 
 只使用用户在 SSH 面板里已经打开的连接，agent 不能自己连接。除 `ssh_list_hosts` 外都走审批；主机设为自动批准时不弹确认框。
 
@@ -106,6 +106,7 @@ Dozer 不是 IDE、不是编辑器、不是 AI 聊天应用、不是终端模拟
 | `ssh_exec` | 把一条单行命令敲进用户的终端并返回输出 |
 | `ssh_terminal_wait` | 继续等上一条命令的输出（沿用已批准的命令） |
 | `ssh_sftp_list` | 列远端目录 |
+| `ssh_sftp_reveal` | 把用户文件传输页签的远端文件树定位到指定目录 |
 | `ssh_sftp_read` | 读远端文本文件 |
 | `ssh_sftp_write` | 写远端文件 |
 | `ssh_sftp_remove` | 删远端文件或空目录 |

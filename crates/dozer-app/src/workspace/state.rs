@@ -772,6 +772,13 @@ impl Workspace {
     }
 
     /// 这台主机当前的终端页签实例号(主机配置须与建连时一致)。
+    /// 这台主机的文件传输页签开着且连接可用。
+    pub(crate) fn sftp_tab_connected(&self, host_id: &str) -> bool {
+        self.sftp_tabs
+            .get(host_id)
+            .is_some_and(|tab| tab.connected())
+    }
+
     pub(crate) fn ssh_terminal_instance(&self, host_id: &str) -> Option<u64> {
         let host = self.ssh.hosts().iter().find(|h| h.id == host_id)?;
         self.ssh_live

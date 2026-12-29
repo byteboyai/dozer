@@ -107,6 +107,31 @@ pub(super) struct WriteOutcome {
 }
 
 /// 列目录,不递归。条目边收边丢,只留名称最小的一批,所以没完没了的目录也不会占满内存。
+pub(super) async fn resolve_dir(
+    sftp: &RawSftpSession,
+    path: &str,
+) -> Result<serde_json::Value, String> {
+    let resolved = within(TRANSFER_TIMEOUT, async {
+        let reply = sftp.realpath(path).await.map_err(describe)?;
+        let resolved = reply
+            .files
+            .into_iter()
+            .next()
+            .ok_or_else(|| "服务端没有返回目录路径".to_string())?
+            .filename;
+        // 打得开目录才算数:不存在、不是目录、无权限都在这里失败。
+        let handle = sftp
+            .opendir(resolved.as_str())
+            .await
+            .map_err(describe)?
+            .handle;
+        let _ = sftp.close(handle).await;
+        Ok(resolved)
+    })
+    .await?;
+    Ok(serde_json::json!({ "path": resolved }))
+}
+
 pub(super) async fn list_dir(sftp: &RawSftpSession, path: &str) -> Result<ListOutcome, String> {
     within(TRANSFER_TIMEOUT, async {
         let directory = sftp.opendir(path).await.map_err(describe)?.handle;
@@ -604,6 +629,19 @@ mod tests {
             names.sort();
             names
         }
+    }
+
+    #[tokio::test]
+    async fn resolve_dir_accepts_only_readable_directories() {
+        let remote = Remote::new().await;
+        let file = remote.file("a.txt", "x");
+        let sftp = remote.raw().await;
+        let root = remote.root.to_str().unwrap();
+        let resolved = resolve_dir(sftp, root).await.unwrap();
+        assert!(resolved["path"].as_str().unwrap().starts_with('/'));
+        assert!(resolve_dir(sftp, file.to_str().unwrap()).await.is_err());
+        let missing = remote.root.join("missing");
+        assert!(resolve_dir(sftp, missing.to_str().unwrap()).await.is_err());
     }
 
     #[tokio::test]

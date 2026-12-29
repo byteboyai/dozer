@@ -152,10 +152,11 @@ impl Project {
 }
 
 /// 每个 SFTP 工具一条合法的请求;上传下载的本地路径相对 [`Project`]。
-pub(super) fn sftp_requests() -> [CapabilityRequest; 6] {
+pub(super) fn sftp_requests() -> [CapabilityRequest; 7] {
     let path = "/srv/app/config.toml";
     [
         sftp_request("ssh_sftp_list", serde_json::json!({ "path": path })),
+        sftp_request("ssh_sftp_reveal", serde_json::json!({ "path": path })),
         sftp_request("ssh_sftp_read", serde_json::json!({ "path": path })),
         sftp_request(
             "ssh_sftp_write",

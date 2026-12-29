@@ -2740,6 +2740,28 @@
     }
   },
   {
+    "name": "ssh_sftp_reveal",
+    "description": "把用户屏幕上这台主机的文件传输页签里的远端文件树定位到指定目录(可以在主目录之外),返回服务端解析后的 path。只改变界面显示,不改远端任何内容;之后用户点上传会传到这个目录。要求用户已经打开这台主机的文件传输页签,没有打开时直接报错。目录不存在、不是目录或无权限时报错。host 是主机的 id 或精确 name(见 ssh_list_hosts)。需用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "host": {
+          "description": "主机的 `id` 或精确 `name`。",
+          "type": "string"
+        },
+        "path": {
+          "description": "要在文件树里显示的远端目录。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "path"
+      ],
+      "type": "object"
+    }
+  },
+  {
     "name": "ssh_sftp_upload",
     "description": "通过 SFTP 把当前项目里的一个文件(不支持目录,最多 67108864 字节)上传到用户配置的 SSH 主机上,成为一个新文件;内容不经过对话。从不覆盖:远端目标已存在时报错,需要先用 ssh_sftp_remove 删除。不会创建上级目录,最长传输 300 秒。host 是主机的 id 或精确 name(见 ssh_list_hosts);local_path 是项目目录内的本机文件,remote_path 是远端目标的完整文件路径。返回 bytes(传输的字节数)。会写远端状态,必须经用户审批后才执行(该主机设为自动批准时除外),等待审批最长 300 秒。",
     "inputSchema": {
