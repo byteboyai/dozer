@@ -598,13 +598,12 @@ fn tree_column<'a>(
     on_select: impl Fn(std::path::PathBuf) -> Message + 'a,
     on_context: impl Fn(String) -> Message + 'a,
 ) -> iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    use iced_widget::{MouseArea, column, container, row, text};
-    let mut col = column![
-        text(title)
-            .size(byteui::theme::font::subtitle())
-            .color(byteui::theme::color::current().cream)
-    ]
-    .spacing(4);
+    use iced_widget::{MouseArea, Scrollable, column, container, row, scrollable, text};
+    // 标题固定在上,只有条目滚动;两棵树各有自己的滚动位置。
+    let head = text(title)
+        .size(byteui::theme::font::subtitle())
+        .color(byteui::theme::color::current().cream);
+    let mut col = column![].spacing(4).width(iced_widget::core::Length::Fill);
     for r in rows {
         let indent = "  ".repeat(r.depth);
         let icon = if r.is_dir {
@@ -668,9 +667,17 @@ fn tree_column<'a>(
             .into();
         col = col.push(row_el);
     }
-    container(col)
+    let scroll = Scrollable::new(col)
+        .width(iced_widget::core::Length::Fill)
+        .height(iced_widget::core::Length::Fill)
+        .direction(scrollable::Direction::Vertical(
+            byteui::interaction::scrollbar::scrollbar(),
+        ))
+        .style(|_t, _s| byteui::interaction::scrollbar::scrollbar_style());
+    container(column![head, scroll].spacing(4))
         .padding(8)
         .width(iced_widget::core::Length::FillPortion(1))
+        .height(iced_widget::core::Length::Fill)
         .into()
 }
 
@@ -729,12 +736,13 @@ pub fn sftp_pane_view<'a>(
             },
         ),
     ]
+    .height(iced_widget::core::Length::Fill)
     .into();
 
     // 连接失败 / 上传下载进度的文案(`state.status`)之前一直只写不读,
     // 用户建连出错时树是空的又没有任何提示,跟"读不出来但看着像没做"
     // 长得一模一样。补一条状态条:错误红字、进度态用普通文字。
-    let mut base_col = column![].spacing(6);
+    let mut base_col = column![].spacing(6).height(iced_widget::core::Length::Fill);
     if let Some((msg, is_err)) = &state.status {
         base_col = base_col.push(
             text(crate::i18n::render_localized(msg, locale))
