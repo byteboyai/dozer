@@ -49,14 +49,23 @@ pub struct ActionButton<M> {
 pub fn action_button<'a, M: Clone + 'a>(
     spec: ActionButton<M>,
 ) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
+    let dim = byteui::theme::color::current().dim;
+    tinted_action_button(spec, dim)
+}
+
+/// 同 [`action_button`],图标、文字和描边用指定颜色(如删除用红色)。
+pub fn tinted_action_button<'a, M: Clone + 'a>(
+    spec: ActionButton<M>,
+    tint: Color,
+) -> Element<'a, M, iced_widget::Theme, iced_renderer::Renderer> {
     let colors = byteui::theme::color::current();
     let on_press = spec.on_press.filter(|_| !spec.busy);
     let color = if spec.busy || on_press.is_some() {
-        colors.dim
+        tint
     } else {
         Color {
-            a: colors.dim.a * 0.5,
-            ..colors.dim
+            a: tint.a * 0.5,
+            ..tint
         }
     };
     if spec.busy {

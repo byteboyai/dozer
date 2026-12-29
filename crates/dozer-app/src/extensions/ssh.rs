@@ -2208,9 +2208,9 @@ pub fn ssh_host_card<'a>(
             })
     };
 
-    // 按钮分两组:"测试连接"靠左;保存/取消(以及编辑态才有的删除)靠右,
+    // 按钮分两组:"测试连接"和编辑态才有的"删除"靠左;保存/取消靠右,
     // 中间用 `Fill` 空位把两组顶到卡片两端。
-    let left = row![dozer_ui::action_button::action_button(
+    let mut left = row![dozer_ui::action_button::action_button(
         dozer_ui::action_button::ActionButton {
             icon: include_bytes!("icons/plug.svg"),
             label: t("form.test", "Test connection", locale),
@@ -2220,14 +2220,18 @@ pub fn ssh_host_card<'a>(
     )]
     .spacing(6);
     // 新建主机没有可删的对象,不渲染"删除"按钮。
-    let mut right = row![].spacing(6);
     if let Some(id) = &draft.id {
-        right = right.push(text_btn(
-            t("form.delete", "Delete", locale),
+        left = left.push(dozer_ui::action_button::tinted_action_button(
+            dozer_ui::action_button::ActionButton {
+                icon: include_bytes!("icons/trash.svg"),
+                label: t("form.delete", "Delete", locale),
+                busy: false,
+                on_press: Some(Message::DeleteHostRequest(id.clone())),
+            },
             byteui::theme::color::current().red,
-            Message::DeleteHostRequest(id.clone()),
         ));
     }
+    let mut right = row![].spacing(6);
     right = right.push(text_btn(
         t("form.save", "Save", locale),
         byteui::theme::color::current().cream,
