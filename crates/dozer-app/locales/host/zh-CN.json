@@ -97,7 +97,7 @@
   "file_history.discard": "丢弃改动",
   "file_history.discard_cancel": "取消",
   "file_history.discard_confirm": "丢弃后无法找回",
-  "file_history.discard_staged": "有已暂存的改动,暂不支持丢弃",
+  "file_history.discard_conflicted": "有合并冲突,解决后才能丢弃",
   "file_history.discard_yes": "确认丢弃",
   "file_history.send_to_agent": "发送给 Agent",
   "file_history.uncommitted": "未提交",

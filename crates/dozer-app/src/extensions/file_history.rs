@@ -44,8 +44,8 @@ pub struct FileHistorySnapshot {
 pub struct Working {
     /// HEAD 提交,仅当它里面有这个文件;从未提交过的新文件为 `None`。
     pub base: Option<CommitId>,
-    /// 有已暂存(或冲突中)的改动。只写工作区文件清不掉它们。
-    pub staged: bool,
+    /// 合并冲突中:不给丢弃(那等于替用户决定冲突怎么解)。
+    pub conflicted: bool,
 }
 
 /// 列表里能选中的一项。
@@ -319,19 +319,16 @@ pub fn update(
             }
         }
         Message::DiffWebviewReady => s.set_diff_webview_ready(true),
-        Message::RollbackRequest(oid) => restore(s, &target, oid, locale, handle, &emit),
+        Message::RollbackRequest(oid) => restore(s, &target, Some(oid), locale, handle, &emit),
         Message::DiscardRequest => s.confirm_discard = true,
         Message::DiscardCancel => s.confirm_discard = false,
         Message::DiscardConfirm => {
-            let base = s
+            let restorable = s
                 .ok_snapshot()
                 .and_then(|snapshot| snapshot.working)
-                .filter(|w| !w.staged)
-                .and_then(|w| w.base);
-            if std::mem::take(&mut s.confirm_discard)
-                && let Some(base) = base
-            {
-                restore(s, &target, base, locale, handle, &emit);
+                .is_some_and(|w| !w.conflicted && w.base.is_some());
+            if std::mem::take(&mut s.confirm_discard) && restorable {
+                restore(s, &target, None, locale, handle, &emit);
             }
         }
         Message::RollbackDone(result) => {
@@ -345,11 +342,12 @@ pub fn update(
     }
 }
 
-/// 把 `oid` 里的文件内容写回工作区(「恢复此版本」与「丢弃改动」共用)。
+/// 后台执行「恢复此版本」(`Some(提交)`:只改写工作区文件)或「丢弃改动」
+/// (`None`:暂存区与工作区一起还原到 HEAD)。
 fn restore<E>(
     s: &mut State,
     target: &FileHistoryTarget,
-    oid: CommitId,
+    oid: Option<CommitId>,
     locale: &str,
     handle: &tokio::runtime::Handle,
     emit: &std::sync::Arc<E>,
@@ -367,8 +365,9 @@ fn restore<E>(
     let emit = emit.clone();
     handle.spawn(async move {
         let locale_task = locale.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            rollback_to(&repo_path, &file_path, oid, &locale_task)
+        let result = tokio::task::spawn_blocking(move || match oid {
+            Some(oid) => rollback_to(&repo_path, &file_path, oid, &locale_task),
+            None => discard_changes(&repo_path, &file_path),
         })
         .await
         .unwrap_or_else(|e| {
@@ -509,7 +508,7 @@ fn working_state(
     };
     Ok(Some(Working {
         base,
-        staged: entry.state.index.is_some() || entry.state.conflicted,
+        conflicted: entry.state.conflicted,
     }))
 }
 
@@ -566,6 +565,15 @@ pub fn rollback_to(
     )
     .map_err(|e| write_failed(e.to_string()))?;
     Ok(())
+}
+
+/// 丢弃文件的全部未提交改动(含已暂存的):暂存区与工作区一起还原到 HEAD。
+pub fn discard_changes(repo_path: &Path, file_path: &Path) -> Result<(), String> {
+    let project = open_project_repo(repo_path)?;
+    project
+        .repo
+        .restore_to_head(&project.in_repo(file_path))
+        .map_err(|e| e.message().to_string())
 }
 
 /// 取文件「上一版本」对应的提交——供文件树右键菜单「回滚」一键还原用。定义:最近一次
@@ -986,12 +994,12 @@ fn header_actions<'a>(
                 return iced_widget::Space::new().into();
             }
             let discard = crate::i18n::host_text("file_history.discard", "Discard changes", locale);
-            if working.staged {
+            if working.conflicted {
                 return row![
                     hint(
                         crate::i18n::host_text(
-                            "file_history.discard_staged",
-                            "Has staged changes; discarding is not supported yet",
+                            "file_history.discard_conflicted",
+                            "Resolve the merge conflict before discarding",
                             locale,
                         ),
                         byteui::theme::color::current().dim,
@@ -1546,10 +1554,10 @@ mod tests {
 
         std::fs::write(repo.join("a.txt"), "three\n").unwrap();
         let dirty = working("a.txt").unwrap();
-        assert!(dirty.base.is_some() && !dirty.staged);
+        assert!(dirty.base.is_some() && !dirty.conflicted);
 
         git(&repo, &["add", "a.txt"]);
-        assert!(working("a.txt").unwrap().staged);
+        assert!(!working("a.txt").unwrap().conflicted);
 
         std::fs::write(repo.join("new.txt"), "n\n").unwrap();
         assert_eq!(
@@ -1606,7 +1614,7 @@ mod tests {
     async fn uncommitted_is_selected_first_and_referenced_without_a_commit() {
         let working = Some(Working {
             base: Some(fake_oid(1)),
-            staged: false,
+            conflicted: false,
         });
         let mut state = Some(State::new(target()));
         let snapshot = loaded_state(working).unwrap().snapshot.unwrap();
@@ -1628,10 +1636,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discard_needs_a_confirmation_and_refuses_staged_files() {
+    async fn discard_needs_a_confirmation_and_refuses_conflicted_files() {
         let clean_index = Working {
             base: Some(fake_oid(1)),
-            staged: false,
+            conflicted: false,
         };
         let mut state = loaded_state(Some(clean_index));
         send(&mut state, Message::DiscardConfirm);
@@ -1647,13 +1655,27 @@ mod tests {
         send(&mut state, Message::DiscardConfirm);
         assert!(state.as_ref().unwrap().rollback_pending());
 
-        let mut staged = loaded_state(Some(Working {
-            staged: true,
+        let mut conflicted = loaded_state(Some(Working {
+            conflicted: true,
             ..clean_index
         }));
-        send(&mut staged, Message::DiscardRequest);
-        send(&mut staged, Message::DiscardConfirm);
-        assert!(!staged.unwrap().rollback_pending());
+        send(&mut conflicted, Message::DiscardRequest);
+        send(&mut conflicted, Message::DiscardConfirm);
+        assert!(!conflicted.unwrap().rollback_pending());
+    }
+
+    #[test]
+    fn discarding_drops_staged_and_unstaged_changes() {
+        let (_dir, repo) = mkrepo();
+        let original = std::fs::read(repo.join("a.txt")).unwrap();
+        std::fs::write(repo.join("a.txt"), "staged\n").unwrap();
+        git(&repo, &["add", "a.txt"]);
+        std::fs::write(repo.join("a.txt"), "unstaged\n").unwrap();
+
+        discard_changes(&repo, Path::new("a.txt")).unwrap();
+
+        assert_eq!(std::fs::read(repo.join("a.txt")).unwrap(), original);
+        assert_eq!(build(&repo, Path::new("a.txt"), 10).unwrap().working, None);
     }
 
     #[tokio::test]

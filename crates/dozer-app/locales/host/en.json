@@ -97,7 +97,7 @@
   "file_history.discard": "Discard changes",
   "file_history.discard_cancel": "Cancel",
   "file_history.discard_confirm": "Discarded changes cannot be recovered",
-  "file_history.discard_staged": "Has staged changes; discarding is not supported yet",
+  "file_history.discard_conflicted": "Resolve the merge conflict before discarding",
   "file_history.discard_yes": "Discard",
   "file_history.send_to_agent": "Send to Agent",
   "file_history.uncommitted": "Uncommitted",
