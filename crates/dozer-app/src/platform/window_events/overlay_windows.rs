@@ -495,6 +495,48 @@ impl Runner {
         false
     }
 
+    /// `notification_overlay` 窗口自己那份 `WindowId` 的事件。
+    pub(super) fn try_notification_overlay(
+        &mut self,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+        window_id: winit::window::WindowId,
+        event: &WindowEvent,
+    ) -> bool {
+        if let Self::Ready {
+            app,
+            overlay_frames,
+            notification_overlay,
+            ..
+        } = self
+            && let Some(overlay) = notification_overlay
+            && window_id == overlay.window_id()
+        {
+            #[cfg(target_os = "macos")]
+            app.set_menu_window(overlay.window_arc());
+            if matches!(event, WindowEvent::RedrawRequested) {
+                let owner = overlay.window_arc();
+                byteui::feedback::math_curve::with_animation_paused(
+                    !owner.has_focus() || owner.is_minimized().unwrap_or(false),
+                    || {
+                        overlay_frames
+                            .track(&owner, std::time::Instant::now(), || overlay.redraw(app))
+                    },
+                );
+            } else if matches!(event, WindowEvent::CloseRequested) {
+                self.dispatch(Message::Notifications(
+                    extensions::notifications::Message::Close,
+                ));
+            } else {
+                for message in overlay.handle_input(app, event) {
+                    self.dispatch(message);
+                }
+            }
+            self.sync_notification_overlay(event_loop);
+            return true;
+        }
+        false
+    }
+
     /// `project_scaffold_overlay` 窗口自己那份 `WindowId` 的事件:命中原语在
     /// [`Runner::window_event`] 里提前返回,不干扰主窗口分支。
     pub(super) fn try_project_scaffold_overlay(

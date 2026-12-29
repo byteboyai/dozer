@@ -54,6 +54,7 @@ use crate::platform::edit_history_overlay;
 use crate::platform::file_history_overlay;
 use crate::platform::files_move_overlay;
 use crate::platform::group_create_overlay;
+use crate::platform::notification_overlay;
 use crate::platform::overlay_host::OverlayHost;
 use crate::platform::project_create_overlay;
 use crate::platform::project_delete_overlay;
@@ -343,6 +344,9 @@ pub(crate) enum Runner {
         /// `sync_files_move_overlay` 按当前工作区 `files.pending_move_is_some()`
         /// 单向驱动。不接失焦关闭(见模块文档)。
         files_move_overlay: Option<files_move_overlay::FilesMoveOverlay>,
+        /// 底栏通知列表的独立窗口宿主,由 `sync_notification_overlay` 按
+        /// `app.notifications.is_open()` 驱动。
+        notification_overlay: Option<notification_overlay::NotificationOverlay>,
         /// Project「修复项目」进度弹窗的独立窗口宿主,生命周期由
         /// `sync_project_scaffold_overlay` 按当前工作区
         /// `project_panel.scaffold_popup_open() && scaffold_run.is_some()` 单向驱动。
@@ -408,6 +412,7 @@ pub(crate) enum OverlayKind {
     DatabaseDrivers,
     DatabaseSource,
     FilesMove,
+    Notifications,
     ProjectScaffold,
     ProjectDelete,
     SshHost,
@@ -1141,6 +1146,7 @@ impl Runner {
             || app.ssh_form_open()
             || app.database_form_open()
             || app.files_move_confirm_open()
+            || app.notifications.is_open()
             || app.project_name_focused()
             || app.project_description_focused()
             // search overlay 打开时的防御性兜底:查询框已经不在主窗口的
@@ -1501,6 +1507,7 @@ impl Runner {
                 database_drivers_overlay,
                 database_source_overlay,
                 files_move_overlay,
+                notification_overlay,
                 project_scaffold_overlay,
                 project_delete_overlay,
                 ssh_host_overlay,
@@ -1549,6 +1556,11 @@ impl Runner {
             }
             if keep != OverlayKind::FilesMove
                 && let Some(overlay) = files_move_overlay.take()
+            {
+                cancels.push(overlay.cancel_message());
+            }
+            if keep != OverlayKind::Notifications
+                && let Some(overlay) = notification_overlay.take()
             {
                 cancels.push(overlay.cancel_message());
             }
@@ -2118,7 +2130,7 @@ impl Runner {
         )
     }
 
-    /// 除审批框与 Toast 外,是否有任何其它弹窗窗口开着(14 个槽位里的 13 个,
+    /// 除审批框与 Toast 外,是否有任何其它弹窗窗口开着(15 个槽位里的 14 个,
     /// 审批框自己除外;Toast 不是模态,不算)。
     fn other_overlay_open(&self) -> bool {
         let Self::Ready {
@@ -2131,6 +2143,7 @@ impl Runner {
             database_drivers_overlay,
             database_source_overlay,
             files_move_overlay,
+            notification_overlay,
             project_scaffold_overlay,
             project_delete_overlay,
             ssh_host_overlay,
@@ -2150,6 +2163,7 @@ impl Runner {
             || database_drivers_overlay.is_some()
             || database_source_overlay.is_some()
             || files_move_overlay.is_some()
+            || notification_overlay.is_some()
             || project_scaffold_overlay.is_some()
             || project_delete_overlay.is_some()
             || ssh_host_overlay.is_some()
@@ -2378,6 +2392,65 @@ impl Runner {
             return;
         };
         if let Some(overlay) = files_move_overlay {
+            overlay.request_redraw();
+        }
+    }
+
+    /// 底栏通知列表:按 `app.notifications.is_open()` 开/关。
+    fn sync_notification_overlay(&mut self, el: &winit::event_loop::ActiveEventLoop) {
+        let action = {
+            let Self::Ready {
+                app,
+                notification_overlay,
+                ..
+            } = self
+            else {
+                return;
+            };
+            notification_overlay::sync_action(
+                app.notifications.is_open(),
+                notification_overlay.is_some(),
+            )
+        };
+        match action {
+            notification_overlay::SyncAction::Open => {
+                self.close_other_overlays(OverlayKind::Notifications);
+                let Self::Ready {
+                    window,
+                    instance,
+                    adapter,
+                    device,
+                    queue,
+                    notification_overlay,
+                    ..
+                } = self
+                else {
+                    return;
+                };
+                *notification_overlay = Some(notification_overlay::NotificationOverlay::open(
+                    window, adapter, device, queue, instance, el,
+                ));
+            }
+            notification_overlay::SyncAction::Close => {
+                let Self::Ready {
+                    notification_overlay,
+                    ..
+                } = self
+                else {
+                    return;
+                };
+                *notification_overlay = None;
+            }
+            notification_overlay::SyncAction::Noop => {}
+        }
+        let Self::Ready {
+            notification_overlay,
+            ..
+        } = self
+        else {
+            return;
+        };
+        if let Some(overlay) = notification_overlay {
             overlay.request_redraw();
         }
     }
@@ -3970,6 +4043,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 database_drivers_overlay: None,
                 database_source_overlay: None,
                 files_move_overlay: None,
+                notification_overlay: None,
                 project_scaffold_overlay: None,
                 project_delete_overlay: None,
                 ssh_host_overlay: None,
@@ -4009,6 +4083,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         self.sync_database_drivers_overlay(event_loop);
         self.sync_database_source_overlay(event_loop);
         self.sync_files_move_overlay(event_loop);
+        self.sync_notification_overlay(event_loop);
         self.sync_project_scaffold_overlay(event_loop);
         self.sync_ssh_host_overlay(event_loop);
         self.sync_project_delete_overlay(event_loop);
@@ -4077,6 +4152,10 @@ impl winit::application::ApplicationHandler<Message> for Runner {
 
         // 文件树"拖拽移动"确认窗口自己那份 `WindowId` 的事件。
         if self.try_files_move_overlay(event_loop, window_id, &event) {
+            return;
+        }
+        // 通知列表窗口自己那份 `WindowId` 的事件。
+        if self.try_notification_overlay(event_loop, window_id, &event) {
             return;
         }
 
@@ -4153,6 +4232,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 database_drivers_overlay,
                 database_source_overlay,
                 files_move_overlay,
+                notification_overlay,
                 project_scaffold_overlay,
                 project_delete_overlay,
                 ssh_host_overlay,
@@ -4283,6 +4363,16 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                             window.scale_factor(),
                         );
                     }
+                    if let Some(overlay) = notification_overlay {
+                        overlay.reposition(
+                            device,
+                            window
+                                .outer_position()
+                                .unwrap_or(winit::dpi::PhysicalPosition::new(0, 0)),
+                            new_size,
+                            window.scale_factor(),
+                        );
+                    }
                     if let Some(overlay) = files_move_overlay {
                         overlay.reposition(
                             device,
@@ -4375,6 +4465,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     *database_drivers_overlay = None; // 图干净,Drop 本身就会释放。
                     *database_source_overlay = None; // 图干净,Drop 本身就会释放。
                     *files_move_overlay = None; // 图干净,Drop 本身就会释放。
+                    *notification_overlay = None; // 图干净,Drop 本身就会释放。
                     *project_scaffold_overlay = None; // 图干净,Drop 本身就会释放。
                     *project_delete_overlay = None; // 图干净,Drop 本身就会释放。
                     *ssh_host_overlay = None; // 图干净,Drop 本身就会释放。
@@ -4571,6 +4662,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         self.sync_database_drivers_overlay(event_loop);
         self.sync_database_source_overlay(event_loop);
         self.sync_files_move_overlay(event_loop);
+        self.sync_notification_overlay(event_loop);
         self.sync_project_scaffold_overlay(event_loop);
         self.sync_ssh_host_overlay(event_loop);
         self.sync_project_delete_overlay(event_loop);
