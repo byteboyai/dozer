@@ -1259,6 +1259,61 @@ mod content_message_tests {
         });
     }
 
+    fn with_source() -> (WorkspaceState, Message) {
+        let mut ws = WorkspaceState::default();
+        ws.sources.push(sqlite_source("s1"));
+        let open = Message::OpenTableTab {
+            source_id: "s1".into(),
+            schema: None,
+            table: "users".into(),
+        };
+        (ws, open)
+    }
+
+    fn browse(ws: &WorkspaceState, tab_id: usize) -> &BrowseState {
+        let Some(TabContent::Browse(b)) = ws.content().content(tab_id) else {
+            panic!("应为 Browse");
+        };
+        b
+    }
+
+    fn set_loading_done(ws: &mut WorkspaceState, tab_id: usize, page: u32) {
+        let Some(TabContent::Browse(b)) = ws.content.content_mut(tab_id) else {
+            panic!("应为 Browse");
+        };
+        b.loading = false;
+        b.page = page;
+    }
+
+    #[test]
+    fn opening_a_table_starts_loading() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        assert!(browse(&ws, tab_id).loading);
+    }
+
+    #[test]
+    fn refocusing_an_open_tab_does_not_requery() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open.clone());
+        let tab_id = ws.content().tabs()[0].id;
+        set_loading_done(&mut ws, tab_id, 0);
+        update_with(&mut ws, open);
+        assert!(!browse(&ws, tab_id).loading);
+    }
+
+    #[test]
+    fn changing_page_size_requeries_from_first_page() {
+        let (mut ws, open) = with_source();
+        update_with(&mut ws, open);
+        let tab_id = ws.content().tabs()[0].id;
+        set_loading_done(&mut ws, tab_id, 3);
+        update_with(&mut ws, Message::BrowsePageSizeChanged(tab_id, 100));
+        let b = browse(&ws, tab_id);
+        assert_eq!((b.page, b.page_size, b.loading), (0, 100, true));
+    }
+
     #[test]
     fn open_table_tab_message_creates_tab() {
         let mut ws = WorkspaceState::default();

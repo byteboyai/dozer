@@ -454,10 +454,23 @@ pub fn update(
             schema,
             table,
         } => {
-            ws_state.content.open_table(source_id, schema, table);
+            let before = ws_state.content.tabs().len();
+            let tab_id = ws_state.content.open_table(source_id, schema, table);
+            // 只有新开的页签才查:聚焦已开的那个不该丢掉用户看着的结果。
+            if ws_state.content.tabs().len() > before {
+                dispatch_browse_run(
+                    ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
+                );
+            }
         }
         Message::OpenCollectionTab { source_id, name } => {
-            ws_state.content.open_collection(source_id, name);
+            let before = ws_state.content.tabs().len();
+            let tab_id = ws_state.content.open_collection(source_id, name);
+            if ws_state.content.tabs().len() > before {
+                dispatch_browse_run(
+                    ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
+                );
+            }
         }
         Message::OpenQueryTab(source_id) => {
             ws_state.content.open_query(source_id);
@@ -484,6 +497,9 @@ pub fn update(
                 b.page_size = size;
                 b.page = 0; // 换页大小回第一页,避免 offset 算错位置
             }
+            dispatch_browse_run(
+                ws_state, app_state, tab_id, project_id, repo_path, handle, emit,
+            );
         }
         Message::BrowsePrev(tab_id) => {
             if let Some(TabContent::Browse(b)) = ws_state.content.content_mut(tab_id)
