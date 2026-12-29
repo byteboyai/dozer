@@ -12,6 +12,7 @@ use bytegit::{CommitId, LogOptions};
 use crate::extensions::diff_content::{
     DiffBlobContent, WorkdirDiff, full_body, open_project_repo, uncommitted_diff, workdir_diff,
 };
+use crate::extensions::files::git_status::{self, TreeState};
 use byteui::interaction::icons;
 use iced_widget::core::{Element, Length};
 use iced_widget::{button, column, container, row, scrollable, text};
@@ -34,7 +35,12 @@ pub struct FileHistoryEntry {
 
 #[derive(Debug, Clone)]
 pub struct FileHistorySnapshot {
+    /// 内容与当前文件不同的历史版本(相同的没有可看可恢复的,不列出)。
     pub entries: Vec<FileHistoryEntry>,
+    /// 有版本因为与当前内容相同而没列出(列表空时用来区分提示文案)。
+    pub same_hidden: bool,
+    /// 最后一次改到这个文件的提交短号(它内容与当前相同时不在 `entries` 里)。
+    pub latest: Option<String>,
     /// 这个文件有未提交改动时为 `Some`。
     pub working: Option<Working>,
 }
@@ -44,8 +50,10 @@ pub struct FileHistorySnapshot {
 pub struct Working {
     /// HEAD 提交,仅当它里面有这个文件;从未提交过的新文件为 `None`。
     pub base: Option<CommitId>,
-    /// 有已暂存(或冲突中)的改动。只写工作区文件清不掉它们。
-    pub staged: bool,
+    /// 文件树里这个文件的着色档位,弹窗标题用同一个颜色。
+    pub state: TreeState,
+    /// 合并冲突中:不给丢弃(那等于替用户决定冲突怎么解)。
+    pub conflicted: bool,
 }
 
 /// 列表里能选中的一项。
@@ -202,7 +210,7 @@ impl State {
         if snapshot.working.is_some() {
             return Some(None);
         }
-        snapshot.entries.first().map(|e| Some(e.short_sha.as_str()))
+        snapshot.latest.as_deref().map(Some)
     }
 
     /// 「发送给 Agent」用:相对路径 + 选中历史版本时的短提交号。
@@ -319,19 +327,16 @@ pub fn update(
             }
         }
         Message::DiffWebviewReady => s.set_diff_webview_ready(true),
-        Message::RollbackRequest(oid) => restore(s, &target, oid, locale, handle, &emit),
+        Message::RollbackRequest(oid) => restore(s, &target, Some(oid), locale, handle, &emit),
         Message::DiscardRequest => s.confirm_discard = true,
         Message::DiscardCancel => s.confirm_discard = false,
         Message::DiscardConfirm => {
-            let base = s
+            let restorable = s
                 .ok_snapshot()
                 .and_then(|snapshot| snapshot.working)
-                .filter(|w| !w.staged)
-                .and_then(|w| w.base);
-            if std::mem::take(&mut s.confirm_discard)
-                && let Some(base) = base
-            {
-                restore(s, &target, base, locale, handle, &emit);
+                .is_some_and(|w| !w.conflicted && w.base.is_some());
+            if std::mem::take(&mut s.confirm_discard) && restorable {
+                restore(s, &target, None, locale, handle, &emit);
             }
         }
         Message::RollbackDone(result) => {
@@ -345,11 +350,12 @@ pub fn update(
     }
 }
 
-/// 把 `oid` 里的文件内容写回工作区(「恢复此版本」与「丢弃改动」共用)。
+/// 后台执行「恢复此版本」(`Some(提交)`:只改写工作区文件)或「丢弃改动」
+/// (`None`:暂存区与工作区一起还原到 HEAD)。
 fn restore<E>(
     s: &mut State,
     target: &FileHistoryTarget,
-    oid: CommitId,
+    oid: Option<CommitId>,
     locale: &str,
     handle: &tokio::runtime::Handle,
     emit: &std::sync::Arc<E>,
@@ -367,8 +373,9 @@ fn restore<E>(
     let emit = emit.clone();
     handle.spawn(async move {
         let locale_task = locale.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            rollback_to(&repo_path, &file_path, oid, &locale_task)
+        let result = tokio::task::spawn_blocking(move || match oid {
+            Some(oid) => rollback_to(&repo_path, &file_path, oid, &locale_task),
+            None => discard_changes(&repo_path, &file_path),
         })
         .await
         .unwrap_or_else(|e| {
@@ -396,10 +403,11 @@ fn spawn_snapshot<E>(
     handle.spawn(async move {
         let repo_path2 = repo_path.clone();
         let file_path2 = file_path.clone();
-        let result =
-            tokio::task::spawn_blocking(move || build(&repo_path2, &file_path2, DEFAULT_MAX_COUNT))
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()));
+        let result = tokio::task::spawn_blocking(move || {
+            load_snapshot(&repo_path2, &file_path2, DEFAULT_MAX_COUNT)
+        })
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
         emit(Message::SnapshotLoaded(repo_path, file_path, result));
     });
 }
@@ -477,9 +485,55 @@ pub fn build(
             author: c.author.name,
             time: unix_secs(c.time),
         })
-        .collect();
+        .collect::<Vec<FileHistoryEntry>>();
     let working = working_state(&project, file_path)?;
-    Ok(FileHistorySnapshot { entries, working })
+    Ok(FileHistorySnapshot {
+        latest: entries.first().map(|e| e.short_sha.clone()),
+        entries,
+        same_hidden: false,
+        working,
+    })
+}
+
+/// 给弹窗用的列表:在 [`build`] 之上去掉内容与当前文件相同的版本——没有差异可看,也
+/// 没有东西可恢复。
+fn load_snapshot(
+    repo_path: &Path,
+    file_path: &Path,
+    max_count: usize,
+) -> Result<FileHistorySnapshot, String> {
+    let mut snapshot = build(repo_path, file_path, max_count)?;
+    let project = open_project_repo(repo_path)?;
+    let in_repo = project.in_repo(file_path);
+    let current = current_bytes(&project.repo.root().join(&in_repo))?;
+    let found = snapshot.entries.len();
+    // 读不出来(如那时是目录/子模块)的版本照常列出。
+    snapshot.entries.retain(|entry| {
+        project
+            .repo
+            .file_bytes_at(entry.oid, &in_repo)
+            .map_or(true, |then| then != current)
+    });
+    snapshot.same_hidden = snapshot.entries.len() < found;
+    Ok(snapshot)
+}
+
+/// 工作区里这个文件现在的字节,按 git 存 blob 的口径(符号链接存链接目标);不存在为 `None`。
+fn current_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    let read = || -> std::io::Result<Vec<u8>> {
+        if std::fs::symlink_metadata(path)?.is_symlink() {
+            Ok(std::fs::read_link(path)?
+                .into_os_string()
+                .into_encoded_bytes())
+        } else {
+            std::fs::read(path)
+        }
+    };
+    match read() {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn working_state(
@@ -507,9 +561,19 @@ fn working_state(
             .map(|_| head),
         None => None,
     };
+    let identity = project
+        .repo
+        .identity()
+        .map_err(|e| e.message().to_string())?;
+    let root = std::fs::canonicalize(project.repo.root()).map_err(|e| e.to_string())?;
+    let state = git_status::file_statuses_from_entries(&root, &identity, [entry.clone()])
+        .get(&root.join(&in_repo))
+        .copied()
+        .map_or(TreeState::Modified, TreeState::from);
     Ok(Some(Working {
+        state,
         base,
-        staged: entry.state.index.is_some() || entry.state.conflicted,
+        conflicted: entry.state.conflicted,
     }))
 }
 
@@ -568,15 +632,12 @@ pub fn rollback_to(
     Ok(())
 }
 
-/// 取文件「上一版本」对应的提交——供文件树右键菜单「回滚」一键还原用。定义:最近一次
-/// 修改该文件的提交(HEAD 版本)之前的那个版本;若该文件在整个仓库历史里只有一次提交
-/// (没有更早的版本),回落到那唯一一次提交(等价于把工作区还原到最近一次提交、丢弃
-/// 未提交改动);文件不在 git 跟踪内(历史为空)则返回 `None`。
-pub fn previous_commit(repo_path: &Path, file_path: &Path) -> Result<Option<CommitId>, String> {
+/// 丢弃文件的全部未提交改动(含已暂存的):暂存区与工作区一起还原到 HEAD。
+pub fn discard_changes(repo_path: &Path, file_path: &Path) -> Result<(), String> {
     let project = open_project_repo(repo_path)?;
     project
         .repo
-        .previous_version(&project.in_repo(file_path))
+        .restore_to_head(&project.in_repo(file_path))
         .map_err(|e| e.message().to_string())
 }
 
@@ -594,6 +655,10 @@ pub fn previous_commit(repo_path: &Path, file_path: &Path) -> Result<Option<Comm
 pub(crate) const CARD_PADDING: f32 = 16.0;
 pub(crate) const LIST_WIDTH: f32 = 240.0;
 pub(crate) const ROW_SPACING: f32 = 12.0;
+/// 提交列表与右侧详情之间的竖分割线宽度。
+pub(crate) const DIVIDER_WIDTH: f32 = 1.0;
+/// 详情区首行(对比说明 + 操作按钮)带圆角背景,上下各留的空。
+const DETAIL_HEADER_INSET: f32 = 4.0;
 pub(crate) const SECTION_SPACING: f32 = 8.0;
 
 /// 标题行固定高度(含关闭按钮的默认内边距)。
@@ -604,6 +669,11 @@ pub(crate) fn title_row_height() -> f32 {
 /// 文件信息行与「对比说明 + 操作按钮」行共用的固定高度(含按钮上下内边距)。
 pub(crate) fn header_row_height() -> f32 {
     byteui::theme::font::label() as f32 * 1.2 + 12.0
+}
+
+/// 详情区首行的高度(网页矩形的几何也用它)。
+pub(crate) fn detail_header_height() -> f32 {
+    header_row_height() + DETAIL_HEADER_INSET * 2.0
 }
 
 pub fn file_history_card<'a>(
@@ -646,6 +716,13 @@ pub fn file_history_card<'a>(
         container(commit_list_view(state, locale))
             .width(Length::Fixed(LIST_WIDTH))
             .height(Length::Fill),
+        container(iced_widget::Space::new())
+            .width(Length::Fixed(DIVIDER_WIDTH))
+            .height(Length::Fill)
+            .style(|_: &iced_widget::Theme| container::Style {
+                background: Some(byteui::theme::color::current().border.into()),
+                ..container::Style::default()
+            }),
         diff_area_view(state, locale),
     ]
     .spacing(ROW_SPACING)
@@ -659,7 +736,7 @@ pub fn file_history_card<'a>(
         .into()
 }
 
-/// 窗口顶部的文件信息:相对路径、当前版本、发送给 Agent。
+/// 窗口顶部的文件信息:相对路径(颜色随 git 状态)、发送给 Agent。
 fn file_info_row<'a>(
     state: &'a State,
     locale: &'a str,
@@ -668,23 +745,23 @@ fn file_info_row<'a>(
         .target()
         .map(|t| t.file_path.display().to_string())
         .unwrap_or_default();
-    let version = match state.current_version() {
-        Some(Some(sha)) => sha.to_string(),
-        Some(None) => crate::i18n::host_text("file_history.uncommitted", "Uncommitted", locale),
-        None => String::new(),
-    };
+    let tree_state = state
+        .ok_snapshot()
+        .and_then(|s| s.working)
+        .map_or(TreeState::Unchanged, |w| w.state);
     row![
         container(
             text(path)
-                .size(byteui::theme::font::body())
-                .color(byteui::theme::color::current().cream)
+                .size(byteui::theme::font::subtitle())
+                .font(iced_widget::core::Font {
+                    weight: iced_widget::core::font::Weight::Bold,
+                    ..iced_widget::core::Font::default()
+                })
+                .color(dozer_panel_files::tree::tree_state_color(tree_state))
                 .wrapping(iced_widget::core::text::Wrapping::None),
         )
         .width(Length::Shrink)
         .clip(true),
-        text(version)
-            .size(byteui::theme::font::label())
-            .color(byteui::theme::color::current().gold),
         iced_widget::space::horizontal(),
         action_button(
             crate::i18n::host_text("file_history.send_to_agent", "Send to Agent", locale),
@@ -758,14 +835,18 @@ fn commit_list_view<'a>(
     };
     let working = state.ok_snapshot().and_then(|s| s.working);
     if entries.is_empty() && working.is_none() {
+        let (key, fallback) = if state.ok_snapshot().is_some_and(|s| s.same_hidden) {
+            (
+                "file_history.no_different_version",
+                "No version differs from the current file",
+            )
+        } else {
+            ("file_history.no_commits", "No commits for this file")
+        };
         return container(
-            text(crate::i18n::host_text(
-                "file_history.no_commits",
-                "No commits for this file",
-                locale,
-            ))
-            .size(byteui::theme::font::caption())
-            .color(byteui::theme::color::current().dim),
+            text(crate::i18n::host_text(key, fallback, locale))
+                .size(byteui::theme::font::caption())
+                .color(byteui::theme::color::current().dim),
         )
         .padding(8)
         .into();
@@ -869,12 +950,18 @@ fn diff_area_view<'a>(
     };
 
     let caption = match version {
-        Version::Commit(id) => crate::i18n::host_text_args(
-            "file_history.current_vs",
-            "Current vs {sha}",
-            locale,
-            &[("sha", &id.short(7))],
-        ),
+        Version::Commit(id) => {
+            let current = match state.current_version() {
+                Some(Some(sha)) => sha.to_string(),
+                _ => crate::i18n::host_text("file_history.uncommitted", "Uncommitted", locale),
+            };
+            crate::i18n::host_text_args(
+                "file_history.current_vs",
+                "Current ({current}) vs {sha}",
+                locale,
+                &[("current", &current), ("sha", &id.short(7))],
+            )
+        }
         Version::Uncommitted => crate::i18n::host_text(
             "file_history.uncommitted_vs",
             "Uncommitted changes vs last commit",
@@ -891,6 +978,19 @@ fn diff_area_view<'a>(
     .spacing(8)
     .align_y(iced_widget::core::Alignment::Center)
     .height(Length::Fixed(header_row_height()));
+    let header = container(header)
+        .width(Length::Fill)
+        .height(Length::Fixed(detail_header_height()))
+        .padding([DETAIL_HEADER_INSET, 10.0])
+        .style(|_: &iced_widget::Theme| container::Style {
+            background: Some(byteui::theme::color::current().card.into()),
+            border: iced_widget::core::Border {
+                color: byteui::theme::color::current().border,
+                width: 1.0,
+                radius: 8.0.into(),
+            },
+            ..container::Style::default()
+        });
 
     let note = |message: String, color: iced_widget::core::Color| {
         container(
@@ -986,12 +1086,12 @@ fn header_actions<'a>(
                 return iced_widget::Space::new().into();
             }
             let discard = crate::i18n::host_text("file_history.discard", "Discard changes", locale);
-            if working.staged {
+            if working.conflicted {
                 return row![
                     hint(
                         crate::i18n::host_text(
-                            "file_history.discard_staged",
-                            "Has staged changes; discarding is not supported yet",
+                            "file_history.discard_conflicted",
+                            "Resolve the merge conflict before discarding",
                             locale,
                         ),
                         byteui::theme::color::current().dim,
@@ -1133,6 +1233,55 @@ mod tests {
     }
 
     #[test]
+    fn versions_identical_to_the_current_file_are_not_listed() {
+        let (_dir, repo) = mkrepo();
+        let summaries = || {
+            let snapshot = load_snapshot(&repo, Path::new("a.txt"), 10).unwrap();
+            let names: Vec<String> = snapshot.entries.into_iter().map(|e| e.summary).collect();
+            (names, snapshot.same_hidden)
+        };
+        // 干净工作区:最新提交与当前一致。
+        assert_eq!(summaries(), (vec!["c1: add a.txt".to_string()], true));
+        // 改过之后两个版本都有差异。
+        std::fs::write(repo.join("a.txt"), "three\n").unwrap();
+        assert_eq!(summaries().0.len(), 2);
+        assert!(!summaries().1);
+        // 改回最早的内容:反过来是最早那条被去掉。
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        assert_eq!(summaries().0, ["c3: change a.txt"]);
+    }
+
+    #[test]
+    fn current_version_is_the_latest_commit_even_though_it_is_not_listed() {
+        let (_dir, repo) = mkrepo();
+        let latest = build(&repo, Path::new("a.txt"), 10).unwrap().entries[0]
+            .short_sha
+            .clone();
+        let mut state = State::new(target());
+        state.snapshot = Some(load_snapshot(&repo, Path::new("a.txt"), 10));
+        assert_eq!(state.current_version(), Some(Some(latest.as_str())));
+    }
+
+    #[test]
+    fn working_state_carries_the_tree_colour_state() {
+        use crate::extensions::files::git_status::TreeState;
+        let (_dir, repo) = mkrepo();
+        let state = |file: &str| {
+            build(&repo, Path::new(file), 10)
+                .unwrap()
+                .working
+                .map(|w| w.state)
+        };
+        assert_eq!(state("a.txt"), None);
+        std::fs::write(repo.join("a.txt"), "three\n").unwrap();
+        assert_eq!(state("a.txt"), Some(TreeState::Modified));
+        std::fs::write(repo.join("new.txt"), "n\n").unwrap();
+        assert_eq!(state("new.txt"), Some(TreeState::Untracked));
+        git(&repo, &["add", "new.txt"]);
+        assert_eq!(state("new.txt"), Some(TreeState::StagedNew));
+    }
+
+    #[test]
     fn workdir_content_reads_historical_and_current() {
         let (_dir, repo) = mkrepo();
         let git_repo = Repo::discover(&repo).unwrap();
@@ -1195,6 +1344,8 @@ mod tests {
 
     fn snapshot_with(entries: Vec<FileHistoryEntry>) -> FileHistorySnapshot {
         FileHistorySnapshot {
+            same_hidden: false,
+            latest: entries.first().map(|e| e.short_sha.clone()),
             entries,
             working: None,
         }
@@ -1290,16 +1441,13 @@ mod tests {
     }
 
     #[test]
-    fn rollback_and_previous_commit_in_a_repo_subdirectory_use_project_relative_paths() {
+    fn rollback_in_a_repo_subdirectory_use_project_relative_paths() {
         let (_d, repo) = mkrepo();
         commit_bytes(&repo, "sub/s.txt", b"s1\n", "add s");
         commit_bytes(&repo, "sub/s.txt", b"s2\n", "change s");
         let project = repo.join("sub");
         let snapshot = build(&project, Path::new("s.txt"), 10).unwrap();
         let first = snapshot.entries[1].oid;
-
-        let prev = previous_commit(&project, Path::new("s.txt")).unwrap();
-        assert_eq!(prev, Some(first));
 
         rollback_to(&project, Path::new("s.txt"), first, "zh-CN").unwrap();
         assert_eq!(
@@ -1410,34 +1558,6 @@ mod tests {
         assert!(rollback_to(&repo, Path::new("sub"), c, "zh-CN").is_err());
     }
 
-    #[test]
-    fn previous_commit_is_the_version_before_the_latest_change() {
-        let (_d, repo) = mkrepo();
-        let snapshot = build(&repo, Path::new("a.txt"), 10).unwrap();
-        let c1 = snapshot.entries[1].oid;
-        assert_eq!(
-            previous_commit(&repo, Path::new("a.txt")).unwrap(),
-            Some(c1)
-        );
-    }
-
-    #[test]
-    fn previous_commit_falls_back_to_the_only_commit() {
-        let (_d, repo) = mkrepo();
-        let snapshot = build(&repo, Path::new("b.txt"), 10).unwrap();
-        let c2 = snapshot.entries[0].oid;
-        assert_eq!(
-            previous_commit(&repo, Path::new("b.txt")).unwrap(),
-            Some(c2)
-        );
-    }
-
-    #[test]
-    fn previous_commit_of_an_untracked_file_is_none() {
-        let (_d, repo) = mkrepo();
-        assert_eq!(previous_commit(&repo, Path::new("nope.txt")).unwrap(), None);
-    }
-
     #[tokio::test]
     async fn the_requested_commit_is_selected_when_listed() {
         let handle = tokio::runtime::Handle::current();
@@ -1546,10 +1666,10 @@ mod tests {
 
         std::fs::write(repo.join("a.txt"), "three\n").unwrap();
         let dirty = working("a.txt").unwrap();
-        assert!(dirty.base.is_some() && !dirty.staged);
+        assert!(dirty.base.is_some() && !dirty.conflicted);
 
         git(&repo, &["add", "a.txt"]);
-        assert!(working("a.txt").unwrap().staged);
+        assert!(!working("a.txt").unwrap().conflicted);
 
         std::fs::write(repo.join("new.txt"), "n\n").unwrap();
         assert_eq!(
@@ -1591,6 +1711,8 @@ mod tests {
     fn loaded_state(working: Option<Working>) -> Option<State> {
         let mut state = State::new(target());
         state.snapshot = Some(Ok(FileHistorySnapshot {
+            same_hidden: false,
+            latest: None,
             entries: vec![fake_entry(fake_oid(1), "c1")],
             working,
         }));
@@ -1606,7 +1728,8 @@ mod tests {
     async fn uncommitted_is_selected_first_and_referenced_without_a_commit() {
         let working = Some(Working {
             base: Some(fake_oid(1)),
-            staged: false,
+            state: TreeState::Modified,
+            conflicted: false,
         });
         let mut state = Some(State::new(target()));
         let snapshot = loaded_state(working).unwrap().snapshot.unwrap();
@@ -1628,10 +1751,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discard_needs_a_confirmation_and_refuses_staged_files() {
+    async fn discard_needs_a_confirmation_and_refuses_conflicted_files() {
         let clean_index = Working {
             base: Some(fake_oid(1)),
-            staged: false,
+            state: TreeState::Modified,
+            conflicted: false,
         };
         let mut state = loaded_state(Some(clean_index));
         send(&mut state, Message::DiscardConfirm);
@@ -1647,13 +1771,27 @@ mod tests {
         send(&mut state, Message::DiscardConfirm);
         assert!(state.as_ref().unwrap().rollback_pending());
 
-        let mut staged = loaded_state(Some(Working {
-            staged: true,
+        let mut conflicted = loaded_state(Some(Working {
+            conflicted: true,
             ..clean_index
         }));
-        send(&mut staged, Message::DiscardRequest);
-        send(&mut staged, Message::DiscardConfirm);
-        assert!(!staged.unwrap().rollback_pending());
+        send(&mut conflicted, Message::DiscardRequest);
+        send(&mut conflicted, Message::DiscardConfirm);
+        assert!(!conflicted.unwrap().rollback_pending());
+    }
+
+    #[test]
+    fn discarding_drops_staged_and_unstaged_changes() {
+        let (_dir, repo) = mkrepo();
+        let original = std::fs::read(repo.join("a.txt")).unwrap();
+        std::fs::write(repo.join("a.txt"), "staged\n").unwrap();
+        git(&repo, &["add", "a.txt"]);
+        std::fs::write(repo.join("a.txt"), "unstaged\n").unwrap();
+
+        discard_changes(&repo, Path::new("a.txt")).unwrap();
+
+        assert_eq!(std::fs::read(repo.join("a.txt")).unwrap(), original);
+        assert_eq!(build(&repo, Path::new("a.txt"), 10).unwrap().working, None);
     }
 
     #[tokio::test]

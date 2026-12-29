@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use iced_wgpu::wgpu;
 use iced_winit::core::mouse;
-use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
@@ -19,14 +18,14 @@ use crate::app::{App, Message};
 use crate::extensions::files;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_host::{OverlayHost, OverlayParts};
-use crate::platform::overlay_window::{backdrop_card, open_overlay, popup_card_size};
+use crate::platform::overlay_window::{
+    PopupWidth, backdrop_card_shrink, open_overlay, popup_width,
+};
 
 pub(crate) use crate::platform::overlay_host::{SyncAction, sync_action};
 
-fn card_logical_size(window: &Window) -> LogicalSize<f32> {
-    // 280:表单(标题行/两组 label+输入框)+ 底部「取消/确定」按钮行都要放得
-    // 下——此前 220 会把按钮行整个裁出卡片外(2026-09-27 用户实测)。
-    popup_card_size(window, 280.0)
+fn card_logical_width(window: &Window) -> f32 {
+    popup_width(window, PopupWidth::Small)
 }
 
 pub(crate) struct FilesMoveOverlay {
@@ -95,24 +94,24 @@ impl FilesMoveOverlay {
         self.gpu.redraw(
             &self.window,
             self.cursor,
-            backdrop_card(
+            backdrop_card_shrink(
                 files::files_move_card(&ws.files, app.locale.active_locale()).map(Message::Files),
-                card_logical_size(&self.window),
+                card_logical_width(&self.window),
             ),
         );
     }
 
     pub(crate) fn handle_input(&mut self, app: &mut App, event: &WindowEvent) -> Vec<Message> {
-        let card_size = card_logical_size(&self.window);
+        let card_width = card_logical_width(&self.window);
         self.overlay_input(
             event,
             Some(Message::Files(files::Message::MoveCancel)),
             || {
                 let ws = app.active_workspace()?;
-                Some(backdrop_card(
+                Some(backdrop_card_shrink(
                     files::files_move_card(&ws.files, app.locale.active_locale())
                         .map(Message::Files),
-                    card_size,
+                    card_width,
                 ))
             },
         )

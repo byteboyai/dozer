@@ -909,7 +909,7 @@ pub fn project_scaffold_card<'a>(
     // 这里漏了这一层,视觉上不像"普通弹窗"(2026-09-15 修复)。
     container(dialog)
         .width(Length::Fill)
-        .height(Length::Fill)
+        .height(Length::Shrink)
         .align_x(iced_widget::core::alignment::Horizontal::Center)
         .align_y(iced_widget::core::alignment::Vertical::Center)
         .into()
@@ -1063,7 +1063,7 @@ pub fn project_delete_card<'a>(
 
     container(dialog)
         .width(Length::Fill)
-        .height(Length::Fill)
+        .height(Length::Shrink)
         .align_x(iced_widget::core::alignment::Horizontal::Center)
         .align_y(iced_widget::core::alignment::Vertical::Center)
         .into()

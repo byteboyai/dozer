@@ -1978,6 +1978,10 @@ impl Runner {
                         app.active_workspace(),
                         app.locale.active_locale(),
                     )
+                    .or_else(|| {
+                        app.file_discard_confirm()
+                            .map(|spec| (confirm_overlay::ConfirmTrigger::FileDiscard, spec))
+                    })
                     // 用户自己没要求的框排在最后,且不顶掉任何已打开的浮层。
                     .or_else(|| {
                         let already_open = matches!(

@@ -19,7 +19,7 @@ use crate::app::{App, Message};
 use crate::extensions::todo;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_window::{
-    backdrop_card, open_overlay, popup_card_size, reposition_overlay,
+    PopupWidth, backdrop_card, open_overlay, reposition_overlay, tall_card_size,
 };
 use bytehost_desktop::centered_card_offset;
 
@@ -50,7 +50,8 @@ fn detail_state(ws: &crate::workspace::Workspace) -> todo::TodoState {
 }
 
 fn card_logical_size(window: &Window) -> LogicalSize<f32> {
-    popup_card_size(window, 480.0)
+    let size = bytehost_desktop::overlay::window_logical_size(window);
+    tall_card_size(size.width, size.height, PopupWidth::Medium)
 }
 
 /// 开关决策拆成纯函数,便于单测(同 `settings_overlay::sync_action`)。

@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use iced_wgpu::wgpu;
 use iced_winit::core::mouse;
-use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
@@ -17,12 +16,14 @@ use crate::app::{App, Message};
 use crate::extensions::project;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_host::{OverlayHost, OverlayParts};
-use crate::platform::overlay_window::{backdrop_card, open_overlay, popup_card_size};
+use crate::platform::overlay_window::{
+    PopupWidth, backdrop_card_shrink, open_overlay, popup_width,
+};
 
 pub(crate) use crate::platform::overlay_host::{SyncAction, sync_action};
 
-fn card_logical_size(window: &Window) -> LogicalSize<f32> {
-    popup_card_size(window, 260.0)
+fn card_logical_width(window: &Window) -> f32 {
+    popup_width(window, PopupWidth::Small)
 }
 
 pub(crate) struct ProjectDeleteOverlay {
@@ -90,33 +91,33 @@ impl ProjectDeleteOverlay {
         self.gpu.redraw(
             &self.window,
             self.cursor,
-            backdrop_card(
+            backdrop_card_shrink(
                 project::view::project_delete_card(
                     &ws.project_panel,
                     app.locale.active_locale(),
                     crate::host_adapters::project_panel::DOZER_CARD,
                 )
                 .map(Message::Project),
-                card_logical_size(&self.window),
+                card_logical_width(&self.window),
             ),
         );
     }
 
     pub(crate) fn handle_input(&mut self, app: &mut App, event: &WindowEvent) -> Vec<Message> {
-        let card_size = card_logical_size(&self.window);
+        let card_width = card_logical_width(&self.window);
         self.overlay_input(
             event,
             Some(Message::Project(project::Message::DeleteProjectCancel)),
             || {
                 let ws = app.active_workspace()?;
-                Some(backdrop_card(
+                Some(backdrop_card_shrink(
                     project::view::project_delete_card(
                         &ws.project_panel,
                         app.locale.active_locale(),
                         crate::host_adapters::project_panel::DOZER_CARD,
                     )
                     .map(Message::Project),
-                    card_size,
+                    card_width,
                 ))
             },
         )

@@ -36,7 +36,16 @@ pub struct FileContextMenuParams<'a> {
     pub is_root: bool,
     pub has_clipboard: bool,
     pub is_git_repo: bool,
+    /// 见 [`crate::git_status::can_discard`];为假时「丢弃改动」置灰。
+    pub can_discard: bool,
     pub external_apps: &'a ExternalAppsConfig,
+}
+
+/// 预览标签页菜单的 git 信息(两个相邻 `bool`,具名传参)。
+#[derive(Debug, Clone, Copy)]
+pub struct TabMenuGit {
+    pub is_git_repo: bool,
+    pub can_discard: bool,
 }
 
 impl MenuItem<Message> {
@@ -69,7 +78,7 @@ impl MenuItem<Message> {
 /// - 为空时返回空 `Vec`(调用方据此不弹菜单)。
 ///
 /// 结构:
-/// - 顶部:目录的搜索/新建文件/新建文件夹;git 仓库里的文件加回滚/历史。
+/// - 顶部:目录的搜索/新建文件/新建文件夹;git 仓库里的文件加丢弃改动/历史。
 /// - 中间:复制恒在;目录加粘贴;非根目标加删除/重命名。
 /// - 底部:发送给 Agent、复制名称/相对路径/绝对路径、用外部软件打开、从磁盘重新加载。
 pub fn context_menu_items(
@@ -83,6 +92,7 @@ pub fn context_menu_items(
         is_root,
         has_clipboard,
         is_git_repo,
+        can_discard,
         external_apps,
     } = params;
     let target = target.to_path_buf();
@@ -106,7 +116,7 @@ pub fn context_menu_items(
         None => t("menu.open_with_external", "Open with external app", locale),
     };
 
-    // 顶部操作组:文件夹=搜索/新建;文件=回滚/历史。
+    // 顶部操作组:文件夹=搜索/新建;文件=丢弃改动/历史。
     let mut top: Vec<MenuItem<Message>> = Vec::new();
     if is_dir {
         if caps.search {
@@ -127,10 +137,11 @@ pub fn context_menu_items(
             Message::NewFolder(target.clone()),
         ));
     } else if is_git_repo && caps.file_history {
-        top.push(MenuItem::entry(
+        top.push(MenuItem::gated(
             Some(IconKind::Undo2),
-            t("menu.rollback", "Restore previous version", locale),
-            Message::FileHistoryRollbackPrevious(target.clone()),
+            t("menu.discard", "Discard changes", locale),
+            can_discard,
+            Message::FileDiscardRequest(target.clone()),
         ));
         top.push(MenuItem::entry(
             Some(IconKind::FileClock),
@@ -244,12 +255,16 @@ fn normalize(items: Vec<MenuItem<Message>>) -> Vec<MenuItem<Message>> {
 pub fn tab_context_menu_items(
     kind: PreviewKind,
     path: &Path,
-    is_git_repo: bool,
+    git: TabMenuGit,
     external_apps: &ExternalAppsConfig,
     caps: &FilesCapabilities,
     locale: &str,
 ) -> Vec<MenuItem<Message>> {
     let target = path.to_path_buf();
+    let TabMenuGit {
+        is_git_repo,
+        can_discard,
+    } = git;
     let open_app_name = external_apps.lookup_for_path(&target).map(str::to_string);
     let open_label = match &open_app_name {
         Some(name) => t_args(
@@ -270,10 +285,11 @@ pub fn tab_context_menu_items(
 
     let mut top: Vec<MenuItem<Message>> = Vec::new();
     if is_git_repo && caps.file_history {
-        top.push(MenuItem::entry(
+        top.push(MenuItem::gated(
             Some(IconKind::Undo2),
-            t("menu.rollback", "Restore previous version", locale),
-            Message::FileHistoryRollbackPrevious(target.clone()),
+            t("menu.discard", "Discard changes", locale),
+            can_discard,
+            Message::FileDiscardRequest(target.clone()),
         ));
         top.push(MenuItem::entry(
             Some(IconKind::FileClock),
@@ -343,6 +359,7 @@ mod tests {
             is_root,
             has_clipboard,
             is_git_repo,
+            can_discard: false,
             external_apps: config,
         }
     }
@@ -383,12 +400,7 @@ mod tests {
     #[test]
     fn with_all_capabilities_off_no_gated_entry_appears() {
         let config = ExternalAppsConfig::default();
-        let gated_labels = [
-            "Send to Agent",
-            "Restore previous version",
-            "History",
-            "Search",
-        ];
+        let gated_labels = ["Send to Agent", "Discard changes", "History", "Search"];
         for (is_dir, is_root, has_clipboard, is_git_repo) in all_combinations() {
             let target = Path::new("/proj/a.txt");
             let items = context_menu_items(
@@ -518,7 +530,7 @@ mod tests {
             (
                 (false, false, true, true),
                 vec![
-                    "Restore previous version",
+                    "Discard changes",
                     "History",
                     "Copy",
                     "Delete",

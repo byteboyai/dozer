@@ -29,6 +29,12 @@ pub struct FileGitStatus {
     pub ignored: bool,
 }
 
+/// 这个状态能不能「丢弃改动」:要有未提交改动,且最后一次提交里有这个文件可还原
+/// (新文件没有)。合并冲突不进状态表,自然不可丢弃。
+pub fn can_discard(status: Option<&FileGitStatus>) -> bool {
+    status.is_some_and(|s| !s.ignored && s.kind != ChangeKind::New)
+}
+
 /// 项目目录相对仓库根的前缀(项目就是仓库根时为空)。`project` 不存在或不在仓库工作区内时 `None`。
 ///
 /// 仓库根是 libgit2 解析后的真实路径(macOS 上 `/var/...` 会变成 `/private/var/...`),

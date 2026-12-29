@@ -11,55 +11,11 @@ impl App {
             files::Message::CopyPath(path, kind) => {
                 let _ = (path, kind); // main.rs 拦截处理写剪贴板,这里维持现状空分支
             }
-            files::Message::FileHistoryRollbackPrevious(path) => {
-                // 右键"回滚到上一版本":先收起右键菜单,再解析出仓库相对路径,
-                // 算上一版本 Oid 并 `rollback_to` 还原(同 `FileHistoryOpen` 在
-                // app 层接线的写法,但这里是"一键还原"而非"打开历史浮层")。
+            files::Message::FileDiscardRequest(path) => {
+                // 先收起右键菜单,记下待确认的文件;确认框见 `file_discard.rs`。
                 self.files.close_context_menu();
-                let Some(project_id) = self.active_project_id else {
-                    return;
-                };
-                let Some(ws) = loaded_workspace_mut(&mut self.projects, project_id) else {
-                    return;
-                };
-                let Some(project) = ws.project.as_ref() else {
-                    return;
-                };
-                let repo_path = PathBuf::from(&project.path);
-                let Ok(file_path) = path.strip_prefix(&repo_path).map(|p| p.to_path_buf()) else {
-                    return;
-                };
-                let handle = self.handle.clone();
-                let proxy = self.proxy.clone();
-                let locale = self.locale.active_locale().to_owned();
-                handle.spawn(async move {
-                    let repo_path2 = repo_path.clone();
-                    let file_path2 = file_path.clone();
-                    let path2 = path.clone();
-                    let locale_task = locale.clone();
-                    let result = tokio::task::spawn_blocking(move || {
-                        file_history::previous_commit(&repo_path2, &file_path2).and_then(|opt| {
-                            match opt {
-                                Some(oid) => file_history::rollback_to(
-                                    &repo_path2,
-                                    &file_path2,
-                                    oid,
-                                    &locale_task,
-                                ),
-                                None => Err(crate::i18n::host_text(
-                                    "file_history.no_version_to_rollback",
-                                    "This file has no version to roll back to",
-                                    &locale_task,
-                                )),
-                            }
-                        })
-                    })
-                    .await
-                    .unwrap_or_else(|e| Err(e.to_string()));
-                    let _ = proxy.send_event(Message::Files(
-                        files::Message::FileHistoryRollbackDone(project_id, path2, result),
-                    ));
-                });
+                self.file_discard_pending =
+                    self.active_project_id.map(|project_id| (project_id, path));
             }
 
             msg @ (files::Message::StatusesRefreshed(project_id, ..)

@@ -27,13 +27,15 @@ use crate::approval::{
 };
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_host::{OverlayHost, OverlayParts};
-use crate::platform::overlay_window::{backdrop_card_shrink, open_overlay, popup_card_size};
+use crate::platform::overlay_window::{
+    PopupWidth, backdrop_card_shrink, open_overlay, popup_width,
+};
 use byteui::feedback::dialog;
 use std::time::{Duration, Instant};
 
 /// 按钮行之上的全部内容(可滚动区域)的高度上限,占窗口逻辑高度的比例;
 /// 剩下的空间留给按钮行与卡片边距,保证按钮永远看得见。
-const CONTENT_HEIGHT_FRACTION: f32 = 0.6;
+const CONTENT_HEIGHT_FRACTION: f32 = 0.5;
 
 /// 新请求首次显示后,这段时间内忽略"批准"类点击(拒绝/Esc 不受限),
 /// 防止对上一条的连击或"按下—松开跨越切换"批准一条没读过的请求。
@@ -176,7 +178,7 @@ pub(crate) fn window_close_decision(event: &WindowEvent, id: ApprovalId) -> Opti
 }
 
 fn card_logical_width(window: &Window) -> f32 {
-    popup_card_size(window, 0.0).width
+    popup_width(window, PopupWidth::Medium)
 }
 
 fn detail_max_height(window: &Window) -> f32 {

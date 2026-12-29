@@ -557,18 +557,17 @@ pub fn update(
 type Element<'a> =
     iced_widget::core::Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>;
 
-/// 卡片逻辑尺寸——比 file_history(75%/80%)略窄但更高,双栏表单不需要
-/// 那么宽,但字段多需要更高的纵向空间。
+/// 卡片逻辑尺寸(新建项目与设置共用):中档宽度,高度用上限。
 pub(crate) fn card_logical_size(
     window_width: f32,
     window_height: f32,
 ) -> iced_winit::core::Size<f32> {
-    // 唯一几何策略在 bytehost-settings:40% 宽 / 75% 高,正常空间最小 560×520,
-    // 父窗口过小时按可用区域钳制并保留至少 16 的留白。
-    let rect = bytehost_settings::dialog::DialogGeometry::default().card_rect(
-        bytehost_settings::dialog::LogicalSize::new(window_width, window_height),
+    let size = crate::platform::overlay_window::tall_card_size(
+        window_width,
+        window_height,
+        crate::platform::overlay_window::PopupWidth::Medium,
     );
-    iced_winit::core::Size::new(rect.width, rect.height)
+    iced_winit::core::Size::new(size.width, size.height)
 }
 
 fn tab_hover_t(hover: Option<Tab>, tab: Tab) -> f32 {

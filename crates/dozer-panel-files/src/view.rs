@@ -1005,7 +1005,7 @@ pub fn files_move_card<'a>(
 
     container(dialog)
         .width(Length::Fill)
-        .height(Length::Fill)
+        .height(Length::Shrink)
         .align_x(iced_widget::core::alignment::Horizontal::Center)
         .align_y(iced_widget::core::alignment::Vertical::Center)
         .into()

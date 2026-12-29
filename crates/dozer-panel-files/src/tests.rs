@@ -1682,7 +1682,7 @@ async fn rollback_done_err_pushes_toast() {
     update(
         &mut ws_state,
         &mut app_state,
-        Message::FileHistoryRollbackDone(
+        Message::FileDiscardDone(
             1,
             dir.path().join("a.txt"),
             Err("该文件没有可回滚的历史版本".to_string()),
@@ -1698,7 +1698,7 @@ async fn rollback_done_err_pushes_toast() {
     assert_eq!(toasts.len(), 1);
     assert_eq!(
         crate::i18n::t_from(&toasts[0].text, "en"),
-        "Restore file failed: 该文件没有可回滚的历史版本"
+        "Discard changes failed: 该文件没有可回滚的历史版本"
     );
 }
 
@@ -2281,6 +2281,7 @@ fn context_menu_items_hides_delete_rename_for_root() {
             is_root: true,
             has_clipboard: false,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2308,6 +2309,7 @@ fn context_menu_items_shows_delete_rename_for_non_root() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2335,6 +2337,7 @@ fn context_menu_items_paste_locked_when_clipboard_empty() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2361,6 +2364,7 @@ fn context_menu_items_paste_enabled_when_clipboard_has_content() {
             is_root: false,
             has_clipboard: true,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2387,6 +2391,7 @@ fn context_menu_items_file_target_has_no_new_file_or_paste() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2423,6 +2428,7 @@ fn context_menu_items_shows_file_history_for_git_repo_file() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2450,6 +2456,7 @@ fn context_menu_items_hides_file_history_for_non_git_repo() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: false,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2477,6 +2484,7 @@ fn context_menu_items_hides_file_history_for_directory() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2504,6 +2512,7 @@ fn context_menu_items_dir_first_item_is_search_not_separator() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2541,6 +2550,7 @@ fn context_menu_items_file_has_no_search_or_paste() {
             is_root: false,
             has_clipboard: true,
             is_git_repo: true,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2569,57 +2579,63 @@ fn context_menu_items_file_has_no_search_or_paste() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn context_menu_items_rollback_for_git_file_only() {
-    let git_file = context_menu_items(
-        FileContextMenuParams {
-            target: Path::new("/proj/src/main.rs"),
-            is_dir: false,
-            is_root: false,
-            has_clipboard: false,
-            is_git_repo: true,
-            external_apps: &crate::external_apps::ExternalAppsConfig::default(),
-        },
-        &FilesCapabilities::all(),
-        "en",
-    );
-    let non_git_file = context_menu_items(
-        FileContextMenuParams {
-            target: Path::new("/proj/src/main.rs"),
-            is_dir: false,
-            is_root: false,
-            has_clipboard: false,
-            is_git_repo: false,
-            external_apps: &crate::external_apps::ExternalAppsConfig::default(),
-        },
-        &FilesCapabilities::all(),
-        "en",
-    );
-    let dir = context_menu_items(
-        FileContextMenuParams {
-            target: Path::new("/proj/src"),
-            is_dir: true,
-            is_root: false,
-            has_clipboard: false,
-            is_git_repo: true,
-            external_apps: &crate::external_apps::ExternalAppsConfig::default(),
-        },
-        &FilesCapabilities::all(),
-        "en",
-    );
-    let rollback = |items: &[crate::menu::MenuItem<Message>]| {
-        items.iter().any(|i| {
-            matches!(
-                i,
-                crate::menu::MenuItem::Entry {
-                    msg: Message::FileHistoryRollbackPrevious(..),
-                    ..
-                }
-            )
+fn context_menu_items_discard_is_enabled_only_for_restorable_uncommitted_files() {
+    let discard = |is_dir: bool, is_git_repo: bool, can_discard: bool| {
+        context_menu_items(
+            FileContextMenuParams {
+                target: Path::new("/proj/src/main.rs"),
+                is_dir,
+                is_root: false,
+                has_clipboard: false,
+                is_git_repo,
+                can_discard,
+                external_apps: &crate::external_apps::ExternalAppsConfig::default(),
+            },
+            &FilesCapabilities::all(),
+            "en",
+        )
+        .into_iter()
+        .find_map(|i| match i {
+            crate::menu::MenuItem::Entry {
+                msg: Message::FileDiscardRequest(..),
+                enabled,
+                ..
+            } => Some(enabled),
+            _ => None,
         })
     };
-    assert!(rollback(&git_file), "git 文件该有「回滚」");
-    assert!(!rollback(&non_git_file), "非 git 文件不该有「回滚」");
-    assert!(!rollback(&dir), "目录不该有「回滚」");
+    assert_eq!(discard(false, true, true), Some(true));
+    assert_eq!(discard(false, true, false), Some(false), "已提交的文件置灰");
+    assert_eq!(discard(false, false, false), None, "非 git 不出现");
+    assert_eq!(discard(true, true, true), None, "目录不出现");
+}
+
+#[test]
+fn only_uncommitted_files_that_exist_in_head_can_be_discarded() {
+    use git_status::{ChangeKind, FileGitStatus};
+    let status = |kind, ignored| FileGitStatus {
+        kind,
+        staged: true,
+        unstaged: false,
+        ignored,
+    };
+    assert!(git_status::can_discard(Some(&status(
+        ChangeKind::Modified,
+        false
+    ))));
+    assert!(git_status::can_discard(Some(&status(
+        ChangeKind::Deleted,
+        false
+    ))));
+    assert!(!git_status::can_discard(Some(&status(
+        ChangeKind::New,
+        false
+    ))));
+    assert!(!git_status::can_discard(Some(&status(
+        ChangeKind::Modified,
+        true
+    ))));
+    assert!(!git_status::can_discard(None));
 }
 
 #[cfg(target_os = "macos")]
@@ -2633,6 +2649,7 @@ fn context_menu_items_file_starts_with_copy_not_separator() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: false,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),
@@ -2660,6 +2677,7 @@ fn context_menu_items_omits_send_to_context_without_capability() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: false,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities {
@@ -2689,6 +2707,7 @@ fn context_menu_items_enables_send_to_context_with_terminal() {
             is_root: false,
             has_clipboard: false,
             is_git_repo: false,
+            can_discard: false,
             external_apps: &crate::external_apps::ExternalAppsConfig::default(),
         },
         &FilesCapabilities::all(),

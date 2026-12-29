@@ -2276,7 +2276,7 @@ pub fn ssh_host_card<'a>(
 
     container(dialog)
         .width(iced_widget::core::Length::Fill)
-        .height(iced_widget::core::Length::Fill)
+        .height(iced_widget::core::Length::Shrink)
         .align_x(iced_widget::core::alignment::Horizontal::Center)
         .align_y(iced_widget::core::alignment::Vertical::Center)
         .into()

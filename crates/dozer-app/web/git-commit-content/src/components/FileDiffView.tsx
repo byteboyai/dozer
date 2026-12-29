@@ -4,10 +4,10 @@ import { t } from '../i18n.ts';
 import { countChanges } from '../diff.ts';
 import { DiffView } from './DiffView.tsx';
 
-/** 并排模式显示整份文件的行数上限,超过退回只显示改动片段。 */
+/** 内嵌模式显示整份文件的行数上限,超过退回只显示改动片段。 */
 export const MAX_FULL_LINES = 10000;
 
-/** 文件历史的单文件 diff:顶部摘要与内嵌/并排切换;并排显示完整文件。 */
+/** 文件历史的单文件 diff:顶部摘要与内嵌/并排切换;内嵌显示完整文件,并排只显示改动片段。 */
 export function FileDiffView({
   body,
   full,
@@ -22,7 +22,7 @@ export function FileDiffView({
   const fullLines =
     full.kind === 'hunks' ? full.hunks.reduce((n, h) => n + h.lines.length, 0) : 0;
   const tooLong = fullLines > MAX_FULL_LINES;
-  const shown = mode === 'split' && !tooLong && additions + deletions > 0 ? full : body;
+  const shown = mode === 'inline' && !tooLong && additions + deletions > 0 ? full : body;
 
   return (
     <section class="file-card file-diff-card">
@@ -31,7 +31,7 @@ export function FileDiffView({
           <span class="additions">+{additions}</span>
           <span class="deletions">-{deletions}</span>
         </span>
-        {mode === 'split' && tooLong ? (
+        {mode === 'inline' && tooLong ? (
           <span class="file-diff-note">
             {t('file.full_too_long', 'File too long, showing changed parts only')}
           </span>
