@@ -1,5 +1,5 @@
 //! 全局警示条:整个程序级、需要用户处理的**持久状态**(目前只有 dozerd
-//! 不可用 / 需重启),在顶栏下方、左右两栏上方占一整条,红色圆角矩形。
+//! 不可用 / 需重启),在顶栏下方、左右两栏上方占一整条,卡片底 + 红边的圆角矩形,与面板红条同一套样式。
 //! 瞬时消息仍走 Toast。
 //!
 //! 警示条占布局高度,顶栏以下的一切几何(原生 webview 矩形、终端行列、
@@ -8,12 +8,12 @@
 
 use std::cell::Cell;
 
-use iced_widget::core::{Border, Color, Element, Length, Padding};
+use iced_widget::core::{Border, Element, Length, Padding};
 use iced_widget::{button, container, text};
 
 use crate::app::{App, Message};
 
-/// 红色矩形本身的高度。
+/// 警示条矩形本身的高度。
 const BAR_HEIGHT: f32 = 28.0;
 
 thread_local! {
@@ -56,7 +56,7 @@ pub(crate) fn chrome_top_height() -> f32 {
 pub(crate) fn view(
     alert: &GlobalAlert,
 ) -> Element<'_, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let red = byteui::theme::color::current().red;
+    let colors = byteui::theme::color::current();
     // 圆角与左右留白取左右面板区的值,和它们对齐。
     let left = crate::theme::region::left_zone();
     let right = crate::theme::region::right_zone();
@@ -67,11 +67,14 @@ pub(crate) fn view(
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
-    let content = text(format!("⚠ {} — {detail}", alert.label))
+    let message = text(format!("{} — {detail}", alert.label))
         .size(byteui::theme::font::label())
-        .color(Color::WHITE)
+        .color(colors.cream)
         .wrapping(iced_widget::text::Wrapping::None)
         .shaping(iced_widget::text::Shaping::Advanced);
+    let content = iced_widget::row![byteui::feedback::status::dot(colors.red), message]
+        .spacing(8)
+        .align_y(iced_widget::core::alignment::Vertical::Center);
     let bar = button(
         container(content)
             .center_x(Length::Fill)
@@ -87,22 +90,25 @@ pub(crate) fn view(
         left: 12.0,
     })
     .on_press(Message::SettingsOpen)
-    .style(move |_t: &iced_widget::Theme, status: button::Status| {
-        let alpha = if matches!(status, button::Status::Hovered) {
-            0.85
-        } else {
-            1.0
-        };
-        button::Style {
-            background: Some(Color { a: alpha, ..red }.into()),
-            text_color: Color::WHITE,
+    .style(
+        move |_t: &iced_widget::Theme, status: button::Status| button::Style {
+            background: Some(
+                if matches!(status, button::Status::Hovered) {
+                    colors.tab_active_bg
+                } else {
+                    colors.card
+                }
+                .into(),
+            ),
+            text_color: colors.cream,
             border: Border {
+                color: colors.red,
+                width: 1.0,
                 radius,
-                ..Border::default()
             },
             ..button::Style::default()
-        }
-    });
+        },
+    );
     container(bar)
         .width(Length::Fill)
         .height(Length::Fixed(reserved_height()))

@@ -6,7 +6,8 @@ use crate::app::Message;
 use crate::approval::{ApprovalChoice, ApprovalId, ApprovalQueue, sanitize_detail, sanitize_line};
 use crate::i18n::host_text_args;
 use crate::ui_text::text;
-use iced_widget::core::{Border, Color, Element, Length};
+use byteui::form::button::{Kind, style_for};
+use iced_widget::core::{Border, Element, Length};
 use iced_widget::{button, column, container, opaque, row, scrollable};
 
 /// 这条警示是关于什么的:同一个值 = 同一件事(换了才重新计时、重置滚动)。
@@ -87,62 +88,45 @@ pub(crate) fn approval_alert(
 
 type El<'a> = Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer>;
 
-/// 红底上的按钮:深底 + 金/奶油字,跟条本身分得开。
+/// 甲方动作是金色主按钮,其余是描边次按钮(与弹窗里的按钮同一套样式)。
 fn alert_button<'a>(
     button_spec: &AlertButton,
 ) -> button::Button<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
-    let colors = byteui::theme::color::current();
-    let color = if button_spec.emphasis {
-        colors.gold
+    let kind = if button_spec.emphasis {
+        Kind::Primary
     } else {
-        colors.cream
+        Kind::Secondary
     };
-    button(
-        text(button_spec.label.clone())
-            .size(byteui::theme::font::label())
-            .color(color),
-    )
-    .on_press(button_spec.on_press.clone())
-    .padding([2, 10])
-    .style(
-        move |_t: &iced_widget::Theme, status: button::Status| button::Style {
-            background: Some(
-                if matches!(status, button::Status::Hovered) {
-                    colors.panel
-                } else {
-                    colors.bg
-                }
-                .into(),
-            ),
-            text_color: color,
-            border: Border {
-                radius: 4.0.into(),
-                width: 1.0,
-                color,
-            },
-            ..button::Style::default()
-        },
-    )
+    button(text(button_spec.label.clone()).size(byteui::theme::font::label()))
+        .on_press(button_spec.on_press.clone())
+        .padding([3, 12])
+        .style(move |_t: &iced_widget::Theme, status: button::Status| {
+            style_for(kind, status, &byteui::theme::color::current())
+        })
 }
 
+/// 卡片底 + 红边:用边框和红点提醒,不整块铺红。
 fn bar_style(_theme: &iced_widget::Theme) -> container::Style {
+    let colors = byteui::theme::color::current();
     let radius = crate::theme::region::right_zone()
         .border
         .unwrap_or_default()
         .radius;
     container::Style {
-        background: Some(byteui::theme::color::current().red.into()),
-        text_color: Some(Color::WHITE),
+        background: Some(colors.card.into()),
+        text_color: Some(colors.cream),
         border: Border {
+            color: colors.red,
+            width: 1.0,
             radius,
-            ..Border::default()
         },
         ..container::Style::default()
     }
 }
 
-fn heading(alert: &PanelAlert, locale: &str) -> String {
-    let mut parts = vec![format!("⚠ {}", alert.title)];
+/// 标题后面的次要信息:来自哪个 agent、还有几条在等。
+fn meta(alert: &PanelAlert, locale: &str) -> String {
+    let mut parts = Vec::new();
     if let Some(source) = &alert.source {
         parts.push(host_text_args(
             "approval.from_agent",
@@ -166,32 +150,40 @@ fn heading(alert: &PanelAlert, locale: &str) -> String {
 /// 内容完整显示、不截断。
 pub(crate) fn bar<'a>(alert: &PanelAlert, locale: &str, max_height: f32) -> El<'a> {
     let label = byteui::theme::font::label();
-    let mut content = column![text(heading(alert, locale)).size(label).color(Color::WHITE)]
-        .spacing(6)
-        .width(Length::Fill);
+    let colors = byteui::theme::color::current();
+    let heading = row![
+        byteui::feedback::status::dot(colors.red),
+        text(alert.title.clone()).size(label).color(colors.cream),
+        text(meta(alert, locale))
+            .size(label)
+            .color(colors.dim)
+            .width(Length::Fill),
+    ]
+    .spacing(8)
+    .align_y(iced_widget::core::alignment::Vertical::Center);
+    let mut content = column![heading].spacing(6).width(Length::Fill);
     for (name, value) in &alert.fields {
         content = content.push(
             row![
                 text(name.clone())
                     .size(label)
-                    .color(Color::WHITE)
+                    .color(colors.dim)
                     .width(Length::Fixed(96.0)),
                 text(value.clone())
                     .size(label)
-                    .color(Color::WHITE)
+                    .color(colors.cream)
                     .width(Length::Fill),
             ]
             .spacing(8),
         );
     }
     if let Some(detail) = &alert.detail {
-        let colors = byteui::theme::color::current();
         content = content.push(
             container(text(detail.clone()).size(label).color(colors.cream))
                 .padding(8)
                 .width(Length::Fill)
                 .style(move |_t: &iced_widget::Theme| container::Style {
-                    background: Some(colors.bg.into()),
+                    background: Some(colors.panel.into()),
                     border: Border {
                         radius: 4.0.into(),
                         ..Border::default()

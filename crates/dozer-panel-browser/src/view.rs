@@ -707,7 +707,10 @@ fn migration_notice_strip<'a>(locale: &str, lh_factor: f32) -> El<'a> {
     let ack = button(text(t("migration.dismiss", "Got it", locale)).size(12))
         .padding([2, 8])
         .on_press(Message::DismissMigrationNotice);
-    strip_row(row![container(message).width(Length::Fill).clip(true), ack])
+    strip_row(
+        row![container(message).width(Length::Fill).clip(true), ack],
+        false,
+    )
 }
 
 /// scope 菜单条:说明 + 「清除此范围的站点数据」;点了以后同一行换成二次确认。
@@ -726,18 +729,21 @@ fn scope_menu_strip<'a>(state: &State, scope_name: &str, locale: &str, lh_factor
         let cancel = button(text(t("scope.clear_cancel", "Cancel", locale)).size(12))
             .padding([2, 8])
             .on_press(Message::ClearScopeCancel);
-        return strip_row(row![
-            container(lh(
-                lh_factor,
-                text(question)
-                    .size(byteui::theme::font::body())
-                    .color(colors.red),
-            ))
-            .width(Length::Fill)
-            .clip(true),
-            confirm,
-            cancel,
-        ]);
+        return strip_row(
+            row![
+                container(lh(
+                    lh_factor,
+                    text(question)
+                        .size(byteui::theme::font::body())
+                        .color(colors.red),
+                ))
+                .width(Length::Fill)
+                .clip(true),
+                confirm,
+                cancel,
+            ],
+            false,
+        );
     }
     let note = t(
         "scope.share_note",
@@ -747,17 +753,20 @@ fn scope_menu_strip<'a>(state: &State, scope_name: &str, locale: &str, lh_factor
     let clear = button(text(t("scope.clear", "Clear site data for this scope", locale)).size(12))
         .padding([2, 8])
         .on_press(Message::ClearScopeAsk);
-    strip_row(row![
-        container(lh(
-            lh_factor,
-            text(note)
-                .size(byteui::theme::font::body())
-                .color(colors.dim),
-        ))
-        .width(Length::Fill)
-        .clip(true),
-        clear,
-    ])
+    strip_row(
+        row![
+            container(lh(
+                lh_factor,
+                text(note)
+                    .size(byteui::theme::font::body())
+                    .color(colors.dim),
+            ))
+            .width(Length::Fill)
+            .clip(true),
+            clear,
+        ],
+        false,
+    )
 }
 
 /// 提示条上的按钮:(文案键, 英文兜底, 消息)。
@@ -786,52 +795,66 @@ pub(crate) fn strip_spec(
 fn agent_status_strip<'a>(state: &'a State, locale: &str, locks_input: bool) -> Option<El<'a>> {
     let agent_state = state.active_agent_state();
     let (action, alarming) = strip_spec(agent_state, locks_input)?;
-    let mut label = t(agent_state.key(), "Agent", locale);
+    let label = t(agent_state.key(), "Agent", locale);
+    let colors = byteui::theme::color::current();
+    let mut items = row![];
     if alarming {
-        label = format!("⚠ {label}");
+        items = items.push(byteui::feedback::status::dot(colors.red));
     }
-    let mut items = row![text(label).size(12)];
+    items = items.push(text(label).size(12));
     if let Some((key, fallback, message)) = action {
-        items = items.push(
-            button(text(t(key, fallback, locale)).size(12))
-                .padding([2, 6])
-                .on_press(message),
-        );
+        let mut action = button(text(t(key, fallback, locale)).size(12))
+            .padding([2, 10])
+            .on_press(message);
+        if alarming {
+            action = action.style(|_theme: &iced_widget::Theme, status| {
+                byteui::form::button::style_for(
+                    byteui::form::button::Kind::Primary,
+                    status,
+                    &byteui::theme::color::current(),
+                )
+            });
+        }
+        items = items.push(action);
     }
-    let strip = strip_row(items);
-    if !alarming {
-        return Some(strip);
-    }
-    Some(
-        container(strip)
-            .width(Length::Fill)
-            .style(|_theme: &iced_widget::Theme| container::Style {
-                background: Some(byteui::theme::color::current().red.into()),
-                text_color: Some(iced_widget::core::Color::WHITE),
-                ..container::Style::default()
-            })
-            .into(),
-    )
+    Some(strip_row(items, alarming))
 }
 
 /// 条带容器:固定行高 + 下留白,与 `scope_strips_extra_px` 同一几何。
 fn strip_row<'a>(
     items: iced_widget::Row<'a, Message, iced_widget::Theme, iced_renderer::Renderer>,
+    alarming: bool,
 ) -> El<'a> {
-    container(
-        container(
-            items
-                .spacing(8)
-                .align_y(iced_widget::core::alignment::Vertical::Center),
-        )
-        .width(Length::Fill)
-        .height(Length::Fixed(crate::scope::strip_height_px()))
-        .align_y(iced_widget::core::alignment::Vertical::Center),
+    let mut line = container(
+        items
+            .spacing(8)
+            .align_y(iced_widget::core::alignment::Vertical::Center),
     )
-    .padding(iced_widget::core::padding::bottom(
-        crate::scope::strip_bottom_pad(),
-    ))
-    .into()
+    .width(Length::Fill)
+    .height(Length::Fixed(crate::scope::strip_height_px()))
+    .align_y(iced_widget::core::alignment::Vertical::Center);
+    if alarming {
+        line = line
+            .padding(iced_widget::core::padding::left(10).right(10))
+            .style(|_theme: &iced_widget::Theme| {
+                let colors = byteui::theme::color::current();
+                container::Style {
+                    background: Some(colors.card.into()),
+                    text_color: Some(colors.cream),
+                    border: iced_widget::core::Border {
+                        color: colors.red,
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    ..container::Style::default()
+                }
+            });
+    }
+    container(line)
+        .padding(iced_widget::core::padding::bottom(
+            crate::scope::strip_bottom_pad(),
+        ))
+        .into()
 }
 
 /// 「重试」按钮按下时发的消息:不可用且没有重试在途才有;已在重试中返回 `None`(按钮置灰),
