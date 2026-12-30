@@ -107,7 +107,7 @@ def enum_variant_count(text, name):
 #    host 只给 `PanelIo`)。
 HOST_PANEL_ARM_RE = re.compile(
     r"^ {12}Message::(?:Files|GitLog|Todo|Project|Database|Ssh|Browser|HomeBrowser|Conversations|Usage"
-    r"|CodeHealth|GroupChat|AgentContext|Search|Settings|ProjectCreate|FileHistory|EditHistory|Footbar)\(",
+    r"|CodeHealth|GroupChat|AgentContext|Search|Settings|ProjectCreate|FileHistory|Footbar)\(",
     re.M,
 )
 HOST_EXECUTOR_RE = re.compile(r"\bfn run_[a-z_]+_effects\b")

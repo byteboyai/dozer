@@ -418,14 +418,6 @@ pub enum Message {
     /// webview 池 key。副作用全在 `window_events::dispatch`,`App::update`
     /// 不处理(同 `WebViewFindFocus`)。
     WebViewPasteRequest(usize),
-    /// Agent 修改历史弹窗的全部消息,内核只转发不解读——见
-    /// `extensions::edit_history::Message`。
-    EditHistory(crate::extensions::edit_history::Message),
-    /// 修改历史弹窗 diff webview 发回的已校验协议事件。
-    EditHistoryDiffWebviewEvent(
-        crate::preview::HostBinding,
-        crate::preview::WebviewEnvelope<crate::preview::EditorEvent>,
-    ),
     /// 用量面板内容侧 Preact webview 发回的已解析事件(目前只有 `ready`)。
     /// 第二字段是 webview 创建时登记的 Surface 身份(instance/slot/generation),
     /// `App::update` 经共享宿主的路由层校验归属——旧代数/未知来源一律丢弃
@@ -468,7 +460,7 @@ pub enum Message {
     /// S5b-2 P3:预览 host 事件统一入口,由 `runtime` 的 IPC 闭包经
     /// `host_ipc::classify_ipc` 解析+校验后发出。P4 起 Editor / JSON / Tabular /
     /// Flyfish / ImageAnnotate / PlantUml 的处理体在 `dozer-panel-preview`,这里只
-    /// 转发;GitLogDiff / FileHistory / EditHistory / ReviewTrace 仍在本 crate。
+    /// 转发;GitLogDiff / FileHistory / ReviewTrace 仍在本 crate。
     Host(dozer_panel_preview::host_ipc::HostEvent),
     /// 预览面板的 UI 消息(Files / Project 两个面板共用,`PanelKind` 区分),作用于当前聚焦项目。
     /// 语义与全部处理器在 `dozer-panel-preview::update`。

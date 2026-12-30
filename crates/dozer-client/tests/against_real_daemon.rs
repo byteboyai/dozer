@@ -28,8 +28,7 @@ async fn start_daemon() -> (std::path::PathBuf, Arc<SessionRegistry>, CleanupGua
     let executions = Arc::new(dozerd::task_execution::TaskExecutionStore::open(&db).unwrap());
     let categories = Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap());
     let memories = Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap());
-    let file_edit_history =
-        Arc::new(dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap());
+    let agent_context = Arc::new(dozerd::agent_context::AgentContextStore::new(&db).unwrap());
     let groups = dozerd::group_service::GroupService::for_tests();
     let ide_lock_dir = tempfile::tempdir().expect("ide_lock_dir tempdir");
     tokio::spawn(async move {
@@ -49,7 +48,7 @@ async fn start_daemon() -> (std::path::PathBuf, Arc<SessionRegistry>, CleanupGua
                 executions,
                 categories,
                 memories,
-                file_edit_history,
+                agent_context,
                 groups,
                 apps: bytehost_apps::service::AppService::unavailable("test"),
                 locale: std::sync::Arc::new(

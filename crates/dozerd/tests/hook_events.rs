@@ -55,7 +55,7 @@ async fn hook_event_reaches_attached_client_and_list() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -243,9 +243,9 @@ fn test_memories() -> std::sync::Arc<dozerd::memory::MemoryStore> {
     std::sync::Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap())
 }
 
-fn test_file_edit_history() -> std::sync::Arc<dozerd::file_edit_history::FileEditHistoryStore> {
+fn test_agent_context() -> std::sync::Arc<dozerd::agent_context::AgentContextStore> {
     let db = std::env::temp_dir().join(format!("dozerd-feh-{}.db", uuid::Uuid::new_v4()));
-    std::sync::Arc::new(dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap())
+    std::sync::Arc::new(dozerd::agent_context::AgentContextStore::new(&db).unwrap())
 }
 
 fn test_group_service() -> std::sync::Arc<dozerd::group_service::GroupService> {
@@ -311,7 +311,7 @@ async fn project_open_and_list_roundtrip() {
                     executions,
                     categories,
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -387,7 +387,7 @@ async fn record_and_get_session_summary_roundtrip() {
                     executions,
                     categories,
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -502,7 +502,7 @@ async fn close_with_summary_kills_session_after_ai_summary_recorded() {
                     executions,
                     categories,
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -625,7 +625,7 @@ async fn list_conversations_with_summaries_joins_correctly() {
                     executions,
                     categories,
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -747,7 +747,7 @@ async fn aider_hook_sequence_drives_state_machine() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -861,7 +861,7 @@ async fn hook_post_tool_use_mirrors_a_claude_memory_file() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(

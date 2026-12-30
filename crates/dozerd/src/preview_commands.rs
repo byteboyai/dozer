@@ -5,7 +5,7 @@
 //! GUI 提供方(它的 `PreviewBridge` 轮询旧请求)。dozerd 内部不再维护第二套
 //! 队列/waiter/超时:预览命令只是 `CapabilityBus` 上 `capability =
 //! "preview_navigate"` 的一类请求,args 就是 `PreviewCommand` 的 JSON。
-use crate::capability_bus::{CapabilityBus, Enqueue, run_capability};
+use crate::capability_bus::{CapabilityBus, run_capability};
 use dozer_core::protocol::{
     CapabilityConcurrency, CapabilityErrorClass, CapabilityRequest, CapabilityResult,
     PREVIEW_COMMAND_TIMEOUT_MS, PreviewCommand, PreviewCommandAction, PreviewCommandOutcome,
@@ -73,24 +73,6 @@ pub fn report(bus: &CapabilityBus, outcome: PreviewCommandOutcome) -> bool {
     bus.report(CapabilityResult::ok(request_id, value), None)
 }
 
-/// 入队但不等待终态(best-effort 命令)。
-pub fn enqueue_without_waiting(bus: &CapabilityBus, command: PreviewCommand) {
-    match bus.enqueue(to_request(&command)) {
-        Ok(Enqueue::Wait(_)) => {}
-        Ok(Enqueue::Completed(_)) => {
-            dozer_core::log_debug!(LOG, request_id = %command.request_id, "重复的预览命令已完成,忽略");
-        }
-        Err(error) => {
-            dozer_core::log_warn!(
-                LOG,
-                request_id = %command.request_id,
-                %error,
-                "预览命令入队失败"
-            );
-        }
-    }
-}
-
 /// 能力结果 → 旧的 `PreviewCommandOutcome`。失败类别收敛成旧枚举的两种:
 /// 重复 id / 内部错误;其余(提供方不在线、项目没开、超时、下发后失联)一律
 /// `Timeout`——旧枚举的语义就是"app 不在线 / 处理超时"。
@@ -142,6 +124,7 @@ fn outcome_from_result(request_id: &str, result: CapabilityResult) -> PreviewCom
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capability_bus::Enqueue;
     use dozer_core::protocol::{PreviewCommand, PreviewCommandAction, PreviewCommandTarget};
 
     fn cmd(id: &str, project: i64) -> PreviewCommand {

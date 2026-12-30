@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::future::Future;
 use std::pin::Pin;
 
-/// 处理器函数的统一返回类型(与 `local_tools` 同形)。
+/// 处理器函数的统一返回类型。
 pub(crate) type ToolFuture<'a> =
     Pin<Box<dyn Future<Output = Result<rmcp::model::CallToolResult, rmcp::ErrorData>> + Send + 'a>>;
 

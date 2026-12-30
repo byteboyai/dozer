@@ -42,7 +42,6 @@ FILE_TASK = [
     ("crates/dozer-app/src/platform/", "06"),
     ("crates/dozer-app/src/extensions/footbar.rs", "06"),
     ("crates/dozer-app/src/extensions/file_history.rs", "06"),
-    ("crates/dozer-app/src/extensions/edit_history.rs", "06"),
     ("crates/dozer-app/src/extensions/search.rs", "06"),
     ("crates/dozer-app/src/extensions/project_create.rs", "06"),
     ("crates/dozer-app/src/extensions/settings_apps_view.rs", "06"),

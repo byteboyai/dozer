@@ -49,9 +49,7 @@ impl Fixture {
             backfill_registry: Arc::new(dozerd::session_summary_backfill::BackfillRegistry::new()),
             categories: Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap()),
             memories: Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap()),
-            file_edit_history: Arc::new(
-                dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap(),
-            ),
+            agent_context: Arc::new(dozerd::agent_context::AgentContextStore::new(&db).unwrap()),
             groups: dozerd::group_service::GroupService::for_tests(),
             apps: bytehost_apps::service::AppService::unavailable("runtime regression"),
             locale: Arc::new(

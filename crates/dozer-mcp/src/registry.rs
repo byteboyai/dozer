@@ -1,9 +1,9 @@
-//! 现有 61 个 MCP 工具(48 个面板工具 + 3 个 git_log + 10 个 ssh)的能力声明(spec `2026-12-11-panel-capability-mcp-design.md`
+//! 现有 59 个 MCP 工具(46 个面板工具 + 3 个 git_log + 10 个 ssh)的能力声明(spec `2026-12-11-panel-capability-mcp-design.md`
 //! §4、§7、§7.5)。注册表是**唯一**的工具清单:`McpFeatures` 的开关分组从这里
 //! 派生,helper profile 的层次判定也从这里读。
 //!
 //! 声明顺序就是 `McpFeatures::tool_names()` 的输出顺序(组按 memory、summary、
-//! todos、preview、file_edit、browser 排,组内顺序与此前手写的清单逐字一致),
+//! todos、preview、browser 排,组内顺序与此前手写的清单逐字一致),
 //! 现有测试与 `tests/fixtures/tools_list_golden.json` 兜住这一点。
 
 use dozer_capability::{CapabilityDecl, Layer};
@@ -29,12 +29,9 @@ pub const DECLS: &[CapabilityDecl] = &[
     dozer_panel_todo::capabilities::GET_TODO_COMMITS.decl,
     dozer_panel_todo::capabilities::SUBMIT_TODO_COMMIT_REVIEW.decl,
     dozer_panel_todo::capabilities::SUBMIT_TODO_REQUIREMENT_REVIEW.decl,
-    // preview:缓存读在 dozerd,GUI 动作转给界面;locate 已在 L1(声明在 dozer-panel-files)。
+    // preview:缓存读在 dozerd,GUI 动作转给界面(声明在 dozer-panel-files)。
     dozer_panel_files::capabilities::GET_PREVIEW_CONTEXT.decl,
     dozer_panel_files::capabilities::PREVIEW_NAVIGATE.decl,
-    dozer_panel_files::capabilities::LOCATE_IN_FILE.decl,
-    // file_edit:进程内精确编辑。helper 不记编辑历史(O8)。
-    dozer_panel_files::capabilities::APPLY_PRECISE_EDIT.decl,
     // browser:29 个工具,全部转 GUI 执行(读类只读,其余按写)。
     dozer_panel_browser::capabilities::BROWSER_TARGETS.decl,
     dozer_panel_browser::capabilities::BROWSER_TAB_NEW.decl,

@@ -1,5 +1,4 @@
-use dozer_client::{Client, PreciseEditRequest};
-use dozer_core::protocol::MutationOutcome;
+use dozer_client::Client;
 use std::sync::Arc;
 
 struct CleanupGuard(std::path::PathBuf);
@@ -32,9 +31,7 @@ async fn start_daemon() -> (
         executions: Arc::new(dozerd::task_execution::TaskExecutionStore::open(&db).unwrap()),
         categories: Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap()),
         memories: Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap()),
-        file_edit_history: Arc::new(
-            dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap(),
-        ),
+        agent_context: Arc::new(dozerd::agent_context::AgentContextStore::new(&db).unwrap()),
         groups: dozerd::group_service::GroupService::for_tests(),
         apps: bytehost_apps::service::AppService::unavailable("test"),
         locale: std::sync::Arc::new(
@@ -132,70 +129,4 @@ async fn add_rejects_out_of_bounds_and_unknown_project() {
             .unwrap()
             .is_empty()
     );
-}
-
-#[tokio::test]
-async fn history_lists_newest_first_filters_and_reports_new_end() {
-    let (sock, _guard, projects) = start_daemon().await;
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::create_dir(dir.path().join("sub")).unwrap();
-    std::fs::write(dir.path().join("a.txt"), "one\ntwo\n").unwrap();
-    std::fs::write(dir.path().join("sub/b.txt"), "alpha\n").unwrap();
-    let project = projects.open(dir.path().to_str().unwrap()).unwrap();
-    let client = Client::new(sock);
-
-    let o1 = client
-        .apply_precise_edit(&PreciseEditRequest {
-            project_id: project.id,
-            path: "a.txt",
-            start_line: 2,
-            start_col: 1,
-            end_line: 2,
-            end_col: 4,
-            expected_text: "two",
-            new_text: "2\n2b",
-            summary: "改 two",
-            actor: "claude",
-            session_id: "s1",
-        })
-        .await
-        .unwrap();
-    assert!(matches!(o1, MutationOutcome::Applied { .. }));
-    let o2 = client
-        .apply_precise_edit(&PreciseEditRequest {
-            project_id: project.id,
-            path: "sub/b.txt",
-            start_line: 1,
-            start_col: 1,
-            end_line: 1,
-            end_col: 6,
-            expected_text: "alpha",
-            new_text: "ALPHA",
-            summary: "大写",
-            actor: "codex",
-            session_id: "s2",
-        })
-        .await
-        .unwrap();
-    assert!(matches!(o2, MutationOutcome::Applied { .. }));
-
-    let all = client
-        .list_file_edit_history(project.id, None, 50)
-        .await
-        .unwrap();
-    assert_eq!(all.len(), 2);
-    assert_eq!(all[0].target_path, "sub/b.txt", "最新的在前");
-    assert_eq!(all[1].actor, "claude");
-    assert_eq!(
-        (all[1].new_end_line, all[1].new_end_col),
-        (3, 3),
-        "\"2\\n2b\" 结束于第 3 行第 3 列"
-    );
-
-    let only_sub = client
-        .list_file_edit_history(project.id, Some("sub"), 50)
-        .await
-        .unwrap();
-    assert_eq!(only_sub.len(), 1);
-    assert_eq!(only_sub[0].target_path, "sub/b.txt");
 }

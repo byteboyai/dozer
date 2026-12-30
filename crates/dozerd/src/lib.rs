@@ -10,8 +10,6 @@ mod codex_user_config;
 mod commit_reviews;
 pub mod daemon;
 pub mod default_agent_config;
-pub mod file_edit_history;
-pub mod file_mutation;
 pub mod group_adapter;
 pub mod group_mentions;
 pub mod group_prompt;

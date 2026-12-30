@@ -16,7 +16,6 @@ pub(crate) use dozer_preview_core::file_policy::*;
 #[allow(unused_imports)]
 pub(crate) use dozer_preview_core::large_text::*;
 pub(crate) use dozer_preview_core::loading::*;
-pub(crate) use dozer_preview_core::native_editor::*;
 #[allow(unused_imports)]
 pub(crate) use dozer_preview_core::recovery::*;
 #[allow(unused_imports)]

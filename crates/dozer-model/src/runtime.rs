@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 pub struct RuntimeCapabilities {
     pub terminal_stream_v2: bool,
     pub task_execution_state: bool,
-    pub locate_v2: bool,
     pub backfill_state: bool,
 }
 

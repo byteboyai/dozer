@@ -202,8 +202,8 @@ async fn start_daemon() -> (
         ),
         categories: std::sync::Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap()),
         memories: std::sync::Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap()),
-        file_edit_history: std::sync::Arc::new(
-            dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap(),
+        agent_context: std::sync::Arc::new(
+            dozerd::agent_context::AgentContextStore::new(&db).unwrap(),
         ),
         groups: dozerd::group_service::GroupService::for_tests(),
         apps: bytehost_apps::service::AppService::unavailable("test"),

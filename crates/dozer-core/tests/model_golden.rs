@@ -539,41 +539,6 @@ fn preview_group() {
         o,
         json!({"status":"stale_revision","request_id":"r","current_revision":4}),
     );
-    golden(
-        LocateMatch {
-            start_line: 1,
-            start_col: 2,
-            end_line: 3,
-            end_col: 4,
-            context: "c".into(),
-        },
-        json!({"start_line":1,"start_col":2,"end_line":3,"end_col":4,"context":"c"}),
-    );
-    golden(
-        MutationOutcome::Applied {
-            new_start_line: 1,
-            new_start_col: 2,
-            new_end_line: 3,
-            new_end_col: 4,
-            history_id: 9,
-        },
-        json!({"kind":"applied","new_start_line":1,"new_start_col":2,"new_end_line":3,"new_end_col":4,"history_id":9}),
-    );
-    golden(MutationOutcome::NotFound, json!({"kind":"not_found"}));
-    golden(
-        MutationOutcome::PathOutOfBounds,
-        json!({"kind":"path_out_of_bounds"}),
-    );
-    golden(
-        MutationOutcome::Conflict {
-            actual_text: "t".into(),
-        },
-        json!({"kind":"conflict","actual_text":"t"}),
-    );
-    golden(
-        MutationOutcome::Unwritable { reason: "r".into() },
-        json!({"kind":"unwritable","reason":"r"}),
-    );
 }
 
 #[test]
@@ -687,28 +652,6 @@ fn misc_group() {
             created_ms: 3,
         },
         json!({"id":1,"project_id":2,"entity_kind":"file","entity_ref":"/a","created_ms":3}),
-    );
-    golden(
-        FileEditHistoryInfo {
-            id: 1,
-            project_id: 2,
-            target_path: "/a".into(),
-            actor: "claude".into(),
-            session_id: "s".into(),
-            start_line: 1,
-            start_col: 2,
-            end_line: 3,
-            end_col: 4,
-            new_end_line: 5,
-            new_end_col: 6,
-            old_text: "o".into(),
-            new_text: "n".into(),
-            summary: "sum".into(),
-            created_ms: 7,
-        },
-        json!({"id":1,"project_id":2,"target_path":"/a","actor":"claude","session_id":"s","start_line":1,
-               "start_col":2,"end_line":3,"end_col":4,"new_end_line":5,"new_end_col":6,"old_text":"o",
-               "new_text":"n","summary":"sum","created_ms":7}),
     );
 }
 

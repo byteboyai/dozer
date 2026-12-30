@@ -14,29 +14,6 @@ pub struct ContextItemInfo {
     pub created_ms: u64,
 }
 
-/// `file_edit_history` 一行,给 GUI 的修改历史弹窗用。`start_*`/`end_*` 是
-/// **修改前**的坐标(1-based,结束坐标是最后一个字符之后的位置);
-/// `new_end_*` 是**修改后** `new_text` 的结束坐标(起点不变),由 dozerd
-/// 在查询时按 `new_text` 推算,Revert 反向调用 `apply_precise_edit` 需要它。
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FileEditHistoryInfo {
-    pub id: i64,
-    pub project_id: i64,
-    pub target_path: String,
-    pub actor: String,
-    pub session_id: String,
-    pub start_line: u32,
-    pub start_col: u32,
-    pub end_line: u32,
-    pub end_col: u32,
-    pub new_end_line: u32,
-    pub new_end_col: u32,
-    pub old_text: String,
-    pub new_text: String,
-    pub summary: String,
-    pub created_ms: u64,
-}
-
 /// 收藏夹范围:全局(跨项目共享)或挂靠某个项目(`project_id` 必填)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

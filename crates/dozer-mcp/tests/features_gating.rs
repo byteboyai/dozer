@@ -38,7 +38,7 @@ fn tool_names_cover_exactly_the_known_tools_once() {
 #[test]
 fn each_feature_group_removes_exactly_its_tools() {
     let all = golden_names();
-    let groups: [(&str, &[&str]); 8] = [
+    let groups: [(&str, &[&str]); 7] = [
         ("memory", &["write_memory", "list_memories", "get_memory"]),
         ("summary", &["submit_session_summary"]),
         (
@@ -57,11 +57,7 @@ fn each_feature_group_removes_exactly_its_tools() {
                 "submit_todo_requirement_review",
             ],
         ),
-        (
-            "preview",
-            &["get_preview_context", "preview_navigate", "locate_in_file"],
-        ),
-        ("file_edit", &["apply_precise_edit"]),
+        ("preview", &["get_preview_context", "preview_navigate"]),
         (
             "browser",
             &[
@@ -123,7 +119,6 @@ fn each_feature_group_removes_exactly_its_tools() {
             "summary" => f.summary = false,
             "todos" => f.todos = false,
             "preview" => f.preview = false,
-            "file_edit" => f.file_edit = false,
             "browser" => f.browser = false,
             "git_log" => f.git_log = false,
             "ssh" => f.ssh = false,

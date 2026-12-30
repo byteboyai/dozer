@@ -8,12 +8,9 @@ use dozer_capability::Layer;
 use dozer_client::{Client, NewSession};
 use dozer_core::protocol::AgentKind;
 use dozer_mcp::McpFeatures;
-use dozer_mcp::local_tools::{local_apply, local_locate};
 use dozer_mcp::profile::McpProfile;
 use dozer_mcp::registry;
-use dozer_mcp::server::{
-    AddTodoParams, ApplyPreciseEditParams, DozerMcpServer, LocateInFileParams, WriteMemoryParams,
-};
+use dozer_mcp::server::{AddTodoParams, DozerMcpServer, WriteMemoryParams};
 use dozer_panel_todo::capabilities::ListTodosParams;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::Tool;
@@ -79,7 +76,7 @@ fn daemon_without_a_session_lists_l1_and_l2_but_not_session_tools() {
     let dir = tempfile::tempdir().unwrap();
     let server = daemon_in(dir.path(), None, McpFeatures::all());
     let names = names(&server);
-    // 无会话时 11 个(L1 4:locate/apply + git_log_list/files;记忆 3;待办 4),仅供一眼核对。
+    // 无会话时 9 个(L1 2:git_log_list/files;记忆 3;待办 4),仅供一眼核对。
     assert_eq!(names, expected_names(false));
     assert!(
         !names.contains(&"submit_session_summary".to_string()),
@@ -136,7 +133,7 @@ fn daemon_respects_the_feature_switches() {
     // 其余 L2 组仍在。
     assert!(names.contains(&"write_memory".to_string()));
     assert!(names.contains(&"list_memories".to_string()));
-    assert!(names.contains(&"locate_in_file".to_string()));
+    assert!(names.contains(&"git_log_list".to_string()));
 }
 
 #[test]
@@ -157,55 +154,6 @@ fn daemon_tool_schemas_match_the_full_profile() {
         assert_eq!(d.description, f.description, "{name} 的描述应逐字相同");
         assert_eq!(schema(&d), schema(&f), "{name} 的参数 schema 应逐字相同");
     }
-}
-
-#[tokio::test]
-async fn daemon_file_tools_are_the_in_process_ones() {
-    let dir = tempfile::tempdir().unwrap();
-    // 进程内实现的项目根是最近的含 `.git` 的祖先。
-    std::fs::create_dir_all(dir.path().join(".git")).unwrap();
-    std::fs::write(dir.path().join("a.txt"), "hello\nworld\n").unwrap();
-    let server = daemon_in(dir.path(), None, McpFeatures::all());
-
-    let located = local_locate(
-        &server,
-        Parameters(LocateInFileParams {
-            path: "a.txt".into(),
-            query: "world".into(),
-        }),
-    )
-    .await
-    .expect("locate_in_file 应成功")
-    .structured_content
-    .expect("应有结构化内容");
-    assert_eq!(located["matches"].as_array().unwrap().len(), 1);
-
-    let edited = local_apply(
-        &server,
-        Parameters(ApplyPreciseEditParams {
-            path: "a.txt".into(),
-            start_line: 2,
-            start_col: 1,
-            end_line: 2,
-            end_col: 6,
-            expected_text: "world".into(),
-            new_text: "rust".into(),
-            summary: "daemon 测试".into(),
-        }),
-    )
-    .await
-    .expect("apply_precise_edit 应成功")
-    .structured_content
-    .expect("应有结构化内容");
-    assert_eq!(edited["kind"], "applied");
-    assert!(
-        edited["history_id"].is_null(),
-        "daemon 的文件工具与 helper 一样在进程内跑,不记编辑历史"
-    );
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("a.txt")).unwrap(),
-        "hello\nrust\n"
-    );
 }
 
 // ---------------------------------------------------------------------------
@@ -295,9 +243,7 @@ async fn start_daemon() -> (std::path::PathBuf, CleanupGuard) {
         executions: Arc::new(dozerd::task_execution::TaskExecutionStore::open(&db).unwrap()),
         categories: Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap()),
         memories: Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap()),
-        file_edit_history: Arc::new(
-            dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap(),
-        ),
+        agent_context: Arc::new(dozerd::agent_context::AgentContextStore::new(&db).unwrap()),
         groups: dozerd::group_service::GroupService::for_tests(),
         apps: bytehost_apps::service::AppService::unavailable("test"),
         locale: Arc::new(

@@ -87,8 +87,6 @@ pub enum Message {
     Removed(Result<(), String>),
     /// 点某一项:App 拦截(需要预览/文件树句柄),不进 `apply`。
     Open(i64),
-    /// 打开修改历史弹窗:`None` = 全部;`Some(item_id)` = 预过滤到该项。App 拦截。
-    OpenHistory(Option<i64>),
 }
 
 /// `apply` 之后调用方还要做的 IO。
@@ -163,7 +161,7 @@ pub fn apply(state: &mut State, msg: Message) -> Followup {
             }
             Followup::Refresh
         }
-        Message::Open(_) | Message::OpenHistory(_) => Followup::None,
+        Message::Open(_) => Followup::None,
     }
 }
 
@@ -266,8 +264,7 @@ fn flat_button(
     }
 }
 
-/// 终端下方恒定高度的一条:`Agent 上下文 · N 项`(点击展开/收起) + 提示 +
-/// `修改历史`。字体走系统默认(非代码/终端场景)。
+/// 终端下方恒定高度的一条:`Agent 上下文 · N 项`(点击展开/收起)。字体走系统默认(非代码/终端场景)。
 pub fn strip<'a>(
     state: &'a State,
     locale: &str,
@@ -298,17 +295,7 @@ pub fn strip<'a>(
     .on_press(Message::ToggleExpanded)
     .style(flat_button(colors.cream));
 
-    let bar = row![toggle].spacing(12).align_y(Alignment::Center);
-    let bar = bar.push(iced_widget::space::horizontal()).push(
-        button(
-            text(t("action.history", "Edit history", locale))
-                .size(byteui::theme::font::label())
-                .color(colors.gold),
-        )
-        .padding(0)
-        .on_press(Message::OpenHistory(None))
-        .style(flat_button(colors.gold)),
-    );
+    let bar = row![toggle].align_y(Alignment::Center);
     container(bar)
         .width(Length::Fill)
         .height(Length::Fixed(STRIP_HEIGHT))
@@ -359,14 +346,6 @@ pub fn expanded_panel<'a>(
             row![
                 icons::view(kind_icon, byteui::theme::icon_size::row(), label_color),
                 name,
-                button(
-                    text(t("action.history", "Edit history", locale))
-                        .size(byteui::theme::font::label())
-                        .color(colors.gold)
-                )
-                .padding(0)
-                .on_press(Message::OpenHistory(Some(e.info.id)))
-                .style(flat_button(colors.gold)),
                 button(
                     text(t("action.remove", "Remove", locale))
                         .size(byteui::theme::font::label())
@@ -489,7 +468,6 @@ mod tests {
     fn open_messages_are_not_handled_here_and_leave_outbox_untouched() {
         let mut s = State::default();
         assert_eq!(apply(&mut s, Message::Open(1)), Followup::None);
-        assert_eq!(apply(&mut s, Message::OpenHistory(None)), Followup::None);
         apply(&mut s, Message::Loaded(Err("e".into())));
         let got = s.take_outbox();
         assert!(got[0].text_stable().contains("e"));

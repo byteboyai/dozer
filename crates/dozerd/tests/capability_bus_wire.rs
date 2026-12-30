@@ -46,9 +46,7 @@ async fn start_daemon() -> (
         executions: Arc::new(dozerd::task_execution::TaskExecutionStore::open(&db).unwrap()),
         categories: Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap()),
         memories: Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap()),
-        file_edit_history: Arc::new(
-            dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap(),
-        ),
+        agent_context: Arc::new(dozerd::agent_context::AgentContextStore::new(&db).unwrap()),
         groups: dozerd::group_service::GroupService::for_tests(),
         apps: bytehost_apps::service::AppService::unavailable("test"),
         locale: std::sync::Arc::new(
@@ -427,112 +425,6 @@ async fn legacy_duplicate_request_id_is_an_internal_error() {
     }
     first.abort();
     let _ = first.await;
-}
-
-/// Review Focus 5: the best-effort select+highlight commands after a successful
-/// edit still reach a provider and do not leave an in-flight waiter behind.
-#[tokio::test]
-async fn post_edit_reveal_commands_reach_a_provider_and_leave_no_waiter() {
-    use dozer_client::PreciseEditRequest;
-
-    let (sock, _guard, projects) = start_daemon().await;
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("a.txt"), "line one\nline two\nline three\n").unwrap();
-    let project = projects.open(dir.path().to_str().unwrap()).unwrap();
-    let client = Client::new(sock.clone());
-    let provider = Client::new(sock.clone());
-
-    let matches = client
-        .locate_in_file(project.id, "a.txt", "line two")
-        .await
-        .unwrap();
-    let m = &matches[0];
-    let outcome = client
-        .apply_precise_edit(&PreciseEditRequest {
-            project_id: project.id,
-            path: "a.txt",
-            start_line: m.start_line,
-            start_col: m.start_col,
-            end_line: m.end_line,
-            end_col: m.end_col,
-            expected_text: "line two",
-            new_text: "replaced line",
-            summary: "把第二行替换掉",
-            actor: "claude",
-            session_id: "sess-1",
-        })
-        .await
-        .unwrap();
-    assert!(matches!(
-        outcome,
-        dozer_core::protocol::MutationOutcome::Applied { .. }
-    ));
-
-    let mut taken = Vec::new();
-    for _ in 0..400 {
-        let batch = provider
-            .take_pending_capabilities(project.id, None)
-            .await
-            .unwrap();
-        taken.extend(batch);
-        if taken.len() >= 2 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    assert_eq!(taken.len(), 2, "select + highlight reach the provider");
-    let commands: Vec<PreviewCommand> = taken
-        .iter()
-        .map(|request| serde_json::from_value(request.args.clone()).unwrap())
-        .collect();
-    // The edit takes a project-relative path, but preview tabs are keyed by the
-    // full path: a relative target would match no tab and reveal nothing.
-    let full = std::path::Path::new(&project.path).join("a.txt");
-    for command in &commands {
-        assert_eq!(
-            command.target,
-            PreviewCommandTarget::Path {
-                path: full.to_string_lossy().into_owned()
-            }
-        );
-    }
-    assert!(
-        commands
-            .iter()
-            .any(|c| matches!(c.action, PreviewCommandAction::Select { .. }))
-    );
-    assert!(
-        commands
-            .iter()
-            .any(|c| matches!(c.action, PreviewCommandAction::Highlight { .. }))
-    );
-
-    for request in &taken {
-        provider
-            .report_capability_result(
-                CapabilityResult::ok(
-                    &request.request_id,
-                    json!(PreviewCommandOutcome::Accepted {
-                        request_id: request.request_id.clone()
-                    }),
-                ),
-                None,
-            )
-            .await
-            .unwrap();
-    }
-
-    // Re-submitting an id is answered from the terminal cache, not as "still
-    // in flight" — i.e. no waiter was leaked by the fire-and-forget enqueue.
-    for request in &taken {
-        let result = client.run_capability(request.clone()).await.unwrap();
-        assert_eq!(
-            result.status,
-            CapabilityStatus::Ok,
-            "no in-flight waiter for {}",
-            request.request_id
-        );
-    }
 }
 
 #[tokio::test]

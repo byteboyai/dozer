@@ -20,7 +20,7 @@ fn golden_names() -> Vec<String> {
 #[test]
 fn registry_names_equal_the_golden_tools_list() {
     let mut names: Vec<&str> = dozer_mcp::registry::DECLS.iter().map(|d| d.name).collect();
-    assert_eq!(names.len(), 61, "注册表应恰好声明 61 条能力");
+    assert_eq!(names.len(), 59, "注册表应恰好声明 59 条能力");
     names.sort();
     let mut dedup = names.clone();
     dedup.dedup();
@@ -30,7 +30,7 @@ fn registry_names_equal_the_golden_tools_list() {
 
 #[test]
 fn registry_groups_match_the_feature_groups() {
-    let expected: [(&str, &[&str]); 8] = [
+    let expected: [(&str, &[&str]); 7] = [
         ("memory", &["write_memory", "list_memories", "get_memory"]),
         ("summary", &["submit_session_summary"]),
         (
@@ -49,11 +49,7 @@ fn registry_groups_match_the_feature_groups() {
                 "submit_todo_requirement_review",
             ],
         ),
-        (
-            "preview",
-            &["get_preview_context", "preview_navigate", "locate_in_file"],
-        ),
-        ("file_edit", &["apply_precise_edit"]),
+        ("preview", &["get_preview_context", "preview_navigate"]),
         (
             "browser",
             &[
@@ -116,26 +112,18 @@ fn registry_groups_match_the_feature_groups() {
         );
     }
     let total: usize = expected.iter().map(|(_, names)| names.len()).sum();
-    assert_eq!(total, 61);
+    assert_eq!(total, 59);
 }
 
 #[test]
-fn l1_is_the_two_file_tools_and_the_git_log_readers() {
+fn l1_is_the_git_log_readers() {
     let mut l1: Vec<&str> = dozer_mcp::registry::DECLS
         .iter()
         .filter(|d| dozer_mcp::registry::layer_of(d.name) == Some(Layer::L1))
         .map(|d| d.name)
         .collect();
     l1.sort();
-    assert_eq!(
-        l1,
-        [
-            "apply_precise_edit",
-            "git_log_files",
-            "git_log_list",
-            "locate_in_file"
-        ]
-    );
+    assert_eq!(l1, ["git_log_files", "git_log_list"]);
     assert_eq!(dozer_mcp::registry::layer_of("no_such_tool"), None);
 }
 
@@ -209,8 +197,6 @@ const DECLARATIONS: &[&str] = &[
     "submit_todo_requirement_review todo/todos Write Daemon",
     "get_preview_context files/preview ReadOnly Cached",
     "preview_navigate files/preview ReadOnly Gui(Parallel,2000ms,read,uncancellable)",
-    "locate_in_file files/preview ReadOnly Local",
-    "apply_precise_edit files/file_edit Write Local",
     "browser_targets browser/browser ReadOnly Gui(SerialPerProject,10000ms,read,cancellable)",
     "browser_tab_new browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",
     "browser_tab_activate browser/browser Write Gui(SerialPerProject,10000ms,mutating,cancellable)",

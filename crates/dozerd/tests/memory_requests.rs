@@ -38,9 +38,7 @@ impl Daemon {
             executions: Arc::new(dozerd::task_execution::TaskExecutionStore::open(&db).unwrap()),
             categories: Arc::new(dozerd::todo_category::CategoryStore::new(&db).unwrap()),
             memories: memories.clone(),
-            file_edit_history: Arc::new(
-                dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap(),
-            ),
+            agent_context: Arc::new(dozerd::agent_context::AgentContextStore::new(&db).unwrap()),
             groups: dozerd::group_service::GroupService::for_tests(),
             apps: bytehost_apps::service::AppService::unavailable("test"),
             locale: std::sync::Arc::new(

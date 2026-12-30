@@ -5,7 +5,7 @@
 //! 的矩形必须和 iced 里给它留的空位逐项对应:`view::todo_detail_card` 把顶部/底部
 //! 行钉成 [`chrome_row_h`] 高、有对话时再钉一块 [`conv_block_h`] 高,这里按同一组
 //! 常量反推正文矩形。精度承诺同其它弹窗里的内嵌 webview(见
-//! `edit_history_overlay::diff_area_bounds`)。
+//! `file_history_overlay`)。
 
 use byteui::theme::color::{ColorScheme, current, current_scheme};
 use iced_widget::core::Color;

@@ -9,14 +9,6 @@ use super::*;
 impl App {
     pub(super) fn update_preview_webview_events(&mut self, message: Message) {
         match message {
-            Message::EditHistory(msg) => self.edit_history_message(msg),
-            Message::EditHistoryDiffWebviewEvent(_binding, event) => {
-                if matches!(event.payload, crate::preview::EditorEvent::Ready { .. })
-                    && let Some(s) = self.edit_history.as_mut()
-                {
-                    s.set_diff_webview_ready(true);
-                }
-            }
             Message::UsageContentWebviewEvent(event, surface) => {
                 // 先经共享宿主路由层校验归属:旧代数/未知来源的事件一律丢弃
                 // (webview 已销毁重建后,旧实例的在途事件不能写进新实例)。

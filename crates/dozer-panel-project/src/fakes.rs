@@ -859,24 +859,6 @@ impl dozer_services::ContextService for NoopContext {
     }
 }
 
-struct NoopEditHistory;
-impl dozer_services::EditHistoryService for NoopEditHistory {
-    fn list_file_edit_history(
-        &self,
-        _project_id: i64,
-        _path_filter: Option<String>,
-        _limit: u32,
-    ) -> BoxFuture<'_, Result<Vec<dozer_model::FileEditHistoryInfo>, ServiceError>> {
-        never()
-    }
-    fn apply_precise_edit(
-        &self,
-        _edit: dozer_services::PreciseEdit,
-    ) -> BoxFuture<'_, Result<dozer_model::MutationOutcome, ServiceError>> {
-        never()
-    }
-}
-
 struct NoopBookmark;
 impl dozer_services::BookmarkService for NoopBookmark {
     fn list_browser_domains(
@@ -999,7 +981,6 @@ pub(crate) fn base_services() -> Services {
         summary: Arc::new(NoopSummary),
         codehealth: Arc::new(NoopCodeHealth),
         context: Arc::new(NoopContext),
-        edit_history: Arc::new(NoopEditHistory),
         bookmark: Arc::new(NoopBookmark),
         locale: Arc::new(NoopLocale),
         daemon: Arc::new(NoopDaemon),

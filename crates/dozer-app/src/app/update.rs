@@ -268,9 +268,7 @@ impl App {
 
     fn update_inner(&mut self, message: Message) {
         match message {
-            m @ (Message::EditHistory(..)
-            | Message::EditHistoryDiffWebviewEvent(..)
-            | Message::UsageContentWebviewEvent(..)
+            m @ (Message::UsageContentWebviewEvent(..)
             | Message::CodeHealthContentWebviewEvent(..)
             | Message::GitCommitContentWebviewEvent(..)
             | Message::TodoContentWebviewEvent(..)
@@ -2277,14 +2275,6 @@ impl App {
                     self.preview_open_path(path);
                 }
             }
-            ctx::Message::OpenHistory(item) => {
-                let filter = item.and_then(|id| {
-                    loaded_workspace_mut(&mut self.projects, project_id)
-                        .and_then(|ws| ws.agent_context.entry(id))
-                        .map(|e| e.info.entity_ref.clone())
-                });
-                self.open_edit_history(project_id, filter);
-            }
             other => {
                 let context = crate::host_adapters::services::services_for(&self.client).context;
                 let handle = self.handle.clone();
@@ -2331,97 +2321,6 @@ impl App {
                 let _ = proxy.send_event(Message::AgentContext(project_id, m));
             },
         );
-    }
-
-    /// 打开修改历史弹窗(独立原生窗口由 `window_events` 的 sync 按
-    /// `edit_history.is_some()` 开出)。`filter`:上下文项的 `entity_ref`,
-    /// `None` = 全部。
-    pub(crate) fn open_edit_history(&mut self, project_id: i64, filter: Option<String>) {
-        self.edit_history = Some(crate::extensions::edit_history::State::new(
-            project_id,
-            filter.clone(),
-            self.terminal_visible(),
-        ));
-        let edit_history = crate::host_adapters::services::services_for(&self.client).edit_history;
-        let handle = self.handle.clone();
-        let proxy = self.proxy.clone();
-        crate::extensions::edit_history::request_load(
-            project_id,
-            filter,
-            edit_history,
-            &handle,
-            move |m| {
-                let _ = proxy.send_event(Message::EditHistory(m));
-            },
-        );
-    }
-
-    pub(crate) fn edit_history_message(&mut self, msg: crate::extensions::edit_history::Message) {
-        use crate::extensions::edit_history as eh;
-        match msg {
-            eh::Message::Locate(id) => {
-                let Some((entry, project_id)) = self
-                    .edit_history
-                    .as_ref()
-                    .and_then(|s| s.entry(id).cloned().map(|e| (e, s.project_id())))
-                else {
-                    return;
-                };
-                let Some(root) = loaded_workspace_mut(&mut self.projects, project_id)
-                    .and_then(|ws| ws.project.as_ref().map(|p| PathBuf::from(&p.path)))
-                else {
-                    return;
-                };
-                let path = root.join(&entry.target_path);
-                self.edit_history = None; // 关弹窗
-                if path.is_file() {
-                    // 定位到修改起始行(不选中整段范围,见 plan「有意偏差 3」)。
-                    self.preview_open_path_at(path, Some(entry.start_line as usize));
-                } else {
-                    self.with_project(project_id, move |ws, _io| {
-                        ws.preview_error = Some(
-                            dozer_model::LocalizedText::keyed(
-                                crate::i18n::HOST_OWNER,
-                                "preview.file_missing_locate",
-                                "The file no longer exists; cannot locate: {path}",
-                            )
-                            .with_arg("path", path.display().to_string()),
-                        );
-                    });
-                }
-            }
-            eh::Message::AskAgent(id) => {
-                let Some(text) = self
-                    .edit_history
-                    .as_ref()
-                    .filter(|s| s.agent_terminal_visible())
-                    .and_then(|s| {
-                        s.entry(id)
-                            .map(|e| eh::ask_agent_text(e, self.locale.active_locale()))
-                    })
-                else {
-                    return;
-                };
-                self.edit_history = None; // 关弹窗
-                self.term_paste(terminal::TermTarget::Shared, text);
-            }
-            other => {
-                let edit_history =
-                    crate::host_adapters::services::services_for(&self.client).edit_history;
-                let handle = self.handle.clone();
-                let proxy = self.proxy.clone();
-                eh::update(
-                    &mut self.edit_history,
-                    other,
-                    self.locale.active_locale(),
-                    edit_history,
-                    &handle,
-                    move |m| {
-                        let _ = proxy.send_event(Message::EditHistory(m));
-                    },
-                );
-            }
-        }
     }
 
     /// 打开文件预览(Files 面板)。`target_line` 仅 CodeMirror 类页签生效。

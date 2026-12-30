@@ -150,9 +150,7 @@ pub(crate) fn agent_context_reference_text(
     }
 }
 
-/// 预览内选区"发送给 Agent"的引用文本——坐标沿用 Phase 1 `apply_precise_edit`
-/// 同一套 1-based line/col 格式,agent 若要直接照做修改可以跳过
-/// `locate_in_file` 直接调 `apply_precise_edit`。不用代码围栏包裹
+/// 预览内选区"发送给 Agent"的引用文本,坐标是 1-based 行列。不用代码围栏包裹
 /// `selected_text`,原样拼接,避免选中内容本身含反引号/围栏时破坏格式。
 pub(crate) fn selection_reference_text(
     relative_path: &str,

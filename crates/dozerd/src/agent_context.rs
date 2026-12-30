@@ -1,16 +1,16 @@
-//! Agent 上下文列表(v0.1 意向文档 §10 Context Scope)的持久化,以及 GUI 修改
-//! 历史弹窗的查询。表与 `file_edit_history` 同库同连接,方法挂在
-//! `FileEditHistoryStore` 的第二个 `impl` 块上——不另起一个 store,是为了不给
-//! `server::Stores` 加字段(那会连带改 14 处测试构造点)。
+//! Agent 上下文列表(v0.1 意向文档 §10 Context Scope)的持久化。
 //! 设计见 `docs/superpowers/specs/2026-09-30-agent-native-file-editor-phase3-context-history-design.md`。
 
-use anyhow::Result;
-use dozer_core::protocol::{ContextItemInfo, FileEditHistoryInfo};
+use anyhow::{Context, Result};
+use dozer_core::protocol::ContextItemInfo;
 use dozer_core::sync::LockRecover;
 use rusqlite::{Connection, params};
 use std::path::{Component, Path};
+use std::sync::Mutex;
 
-use crate::file_edit_history::FileEditHistoryStore;
+pub struct AgentContextStore {
+    conn: Mutex<Connection>,
+}
 
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -19,10 +19,12 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
+fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
+    // `file_edit_history`:已下线的"修改历史"功能留下的表,删掉不再保留。
     // `permission`:v0.1 §11 权限位的占位列,本期不读不写不进 UI。
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS agent_context_items (
+        "DROP TABLE IF EXISTS file_edit_history;
+         CREATE TABLE IF NOT EXISTS agent_context_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             project_id INTEGER NOT NULL,
             entity_kind TEXT NOT NULL,
@@ -61,22 +63,6 @@ pub fn validate_context_ref(root: &Path, rel: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 把 `text` 替换进 `(start_line, start_col)` 之后,`text` 的结束坐标(1-based,
-/// 与 `file_mutation::offset_to_line_col` 同口径:结束坐标是最后一个字符之后的
-/// 位置;列按字符计,不按字节)。起点在替换前后不变。
-pub fn end_position_after(start_line: u32, start_col: u32, text: &str) -> (u32, u32) {
-    match text.rfind('\n') {
-        None => (start_line, start_col + text.chars().count() as u32),
-        Some(idx) => {
-            let newlines = text.matches('\n').count() as u32;
-            (
-                start_line + newlines,
-                text[idx + 1..].chars().count() as u32 + 1,
-            )
-        }
-    }
-}
-
 fn row_to_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<ContextItemInfo> {
     Ok(ContextItemInfo {
         id: r.get(0)?,
@@ -87,20 +73,18 @@ fn row_to_item(r: &rusqlite::Row<'_>) -> rusqlite::Result<ContextItemInfo> {
     })
 }
 
-/// SQL `LIKE ... ESCAPE '\'` 里把字面的 `\`/`%`/`_` 转义,免得目录名里的
-/// 通配符字符被当成通配。
-fn escape_like(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if matches!(c, '\\' | '%' | '_') {
-            out.push('\\');
+impl AgentContextStore {
+    pub fn new(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).context("建库目录")?;
         }
-        out.push(c);
+        let conn = Connection::open(path).context("打开 SQLite")?;
+        init_schema(&conn).context("建上下文表")?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
     }
-    out
-}
 
-impl FileEditHistoryStore {
     /// 加入上下文列表。`(project_id, entity_kind, entity_ref)` 唯一,重复添加
     /// 返回既有行且不改 `created_ms`。`entity_ref` 尾部的 `/` 会被裁掉。
     pub fn add_context_item(
@@ -151,69 +135,11 @@ impl FileEditHistoryStore {
             |row: &ContextItemInfo| row.entity_kind.len() + row.entity_ref.len(),
         )?)
     }
-
-    /// 项目内 agent 修改历史,时间倒序。`path_filter` 命中 `target_path == 值`
-    /// 或位于该目录之下(`值/…`)。
-    pub fn list_history(
-        &self,
-        project_id: i64,
-        path_filter: Option<&str>,
-        limit: u32,
-    ) -> Result<Vec<FileEditHistoryInfo>> {
-        let filter = path_filter.map(|f| f.trim_end_matches('/'));
-        let like = filter.map(|f| format!("{}/%", escape_like(f)));
-        let conn = self.conn.lock_recover("agent_context.db");
-        let mut stmt = conn.prepare(
-            "SELECT id, project_id, target_path, actor, session_id,
-                    start_line, start_col, end_line, end_col,
-                    old_text, new_text, summary, created_ms
-             FROM file_edit_history
-             WHERE project_id = ?1
-               AND (?2 IS NULL OR target_path = ?2 OR target_path LIKE ?3 ESCAPE '\\')
-             ORDER BY created_ms DESC, id DESC
-             LIMIT ?4",
-        )?;
-        let rows = stmt.query_map(params![project_id, filter, like, limit as i64], |r| {
-            let start_line: u32 = r.get(5)?;
-            let start_col: u32 = r.get(6)?;
-            let new_text: String = r.get(10)?;
-            let (new_end_line, new_end_col) = end_position_after(start_line, start_col, &new_text);
-            Ok(FileEditHistoryInfo {
-                id: r.get(0)?,
-                project_id: r.get(1)?,
-                target_path: r.get(2)?,
-                actor: r.get(3)?,
-                session_id: r.get(4)?,
-                start_line,
-                start_col,
-                end_line: r.get(7)?,
-                end_col: r.get(8)?,
-                new_end_line,
-                new_end_col,
-                old_text: r.get(9)?,
-                new_text,
-                summary: r.get(11)?,
-                created_ms: r.get::<_, i64>(12)? as u64,
-            })
-        })?;
-        Ok(dozer_services::query_budget::collect(
-            rows,
-            |row: &FileEditHistoryInfo| {
-                row.target_path.len()
-                    + row.actor.len()
-                    + row.session_id.len()
-                    + row.old_text.len()
-                    + row.new_text.len()
-                    + row.summary.len()
-            },
-        )?)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::file_edit_history::NewFileEditHistoryEntry;
 
     fn temp_db() -> std::path::PathBuf {
         std::path::PathBuf::from(format!(
@@ -222,26 +148,10 @@ mod tests {
         ))
     }
 
-    fn edit(project_id: i64, path: &str, new_text: &str) -> NewFileEditHistoryEntry {
-        NewFileEditHistoryEntry {
-            project_id,
-            target_path: path.to_string(),
-            actor: "claude".into(),
-            session_id: "s1".into(),
-            start_line: 2,
-            start_col: 1,
-            end_line: 2,
-            end_col: 9,
-            old_text: "line two".into(),
-            new_text: new_text.into(),
-            summary: "改".into(),
-        }
-    }
-
     #[test]
     fn add_is_idempotent_and_trims_trailing_slash() {
         let db = temp_db();
-        let store = FileEditHistoryStore::new(&db).unwrap();
+        let store = AgentContextStore::new(&db).unwrap();
         let a = store.add_context_item(1, "dir", "research").unwrap();
         let b = store.add_context_item(1, "dir", "research/").unwrap();
         assert_eq!(a.id, b.id);
@@ -254,7 +164,7 @@ mod tests {
     #[test]
     fn list_is_ascending_and_scoped_by_project() {
         let db = temp_db();
-        let store = FileEditHistoryStore::new(&db).unwrap();
+        let store = AgentContextStore::new(&db).unwrap();
         let a = store.add_context_item(1, "file", "a.rs").unwrap();
         let b = store.add_context_item(1, "file", "b.rs").unwrap();
         store.add_context_item(2, "file", "a.rs").unwrap();
@@ -269,7 +179,7 @@ mod tests {
     #[test]
     fn remove_is_idempotent_and_project_scoped() {
         let db = temp_db();
-        let store = FileEditHistoryStore::new(&db).unwrap();
+        let store = AgentContextStore::new(&db).unwrap();
         let a = store.add_context_item(1, "file", "a.rs").unwrap();
         // 别的项目不能删掉这一项。
         store.remove_context_item(2, a.id).unwrap();
@@ -283,77 +193,30 @@ mod tests {
     #[test]
     fn unknown_entity_kind_round_trips_verbatim() {
         let db = temp_db();
-        let store = FileEditHistoryStore::new(&db).unwrap();
+        let store = AgentContextStore::new(&db).unwrap();
         store.add_context_item(1, "todo", "42").unwrap();
         assert_eq!(store.list_context_items(1).unwrap()[0].entity_kind, "todo");
         std::fs::remove_file(&db).ok();
     }
 
     #[test]
-    fn history_is_newest_first_with_limit() {
+    fn opening_drops_the_retired_edit_history_table() {
         let db = temp_db();
-        let store = FileEditHistoryStore::new(&db).unwrap();
-        let id1 = store.record(edit(1, "a.txt", "x")).unwrap();
-        let id2 = store.record(edit(1, "a.txt", "y")).unwrap();
-        let id3 = store.record(edit(1, "b.txt", "z")).unwrap();
-        let all = store.list_history(1, None, 100).unwrap();
-        assert_eq!(
-            all.iter().map(|e| e.id).collect::<Vec<_>>(),
-            vec![id3, id2, id1]
-        );
-        assert_eq!(store.list_history(1, None, 2).unwrap().len(), 2);
-        assert!(store.list_history(2, None, 100).unwrap().is_empty());
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE file_edit_history (id INTEGER PRIMARY KEY);")
+            .unwrap();
+        drop(conn);
+        drop(AgentContextStore::new(&db).unwrap());
+        let left: i64 = Connection::open(&db)
+            .unwrap()
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'file_edit_history'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0);
         std::fs::remove_file(&db).ok();
-    }
-
-    #[test]
-    fn history_filter_matches_file_or_directory_subtree_only() {
-        let db = temp_db();
-        let store = FileEditHistoryStore::new(&db).unwrap();
-        store.record(edit(1, "src/a/x.rs", "1")).unwrap();
-        store.record(edit(1, "src/ab/y.rs", "2")).unwrap();
-        store.record(edit(1, "src/a", "3")).unwrap(); // 恰好等于过滤值的文件
-        let hits = store.list_history(1, Some("src/a"), 100).unwrap();
-        let mut paths: Vec<_> = hits.iter().map(|e| e.target_path.as_str()).collect();
-        paths.sort();
-        assert_eq!(
-            paths,
-            vec!["src/a", "src/a/x.rs"],
-            "src/ab 不能被 src/a 误命中"
-        );
-        std::fs::remove_file(&db).ok();
-    }
-
-    #[test]
-    fn history_filter_treats_like_wildcards_literally() {
-        let db = temp_db();
-        let store = FileEditHistoryStore::new(&db).unwrap();
-        store.record(edit(1, "100%_done/a.txt", "1")).unwrap();
-        store.record(edit(1, "100xxdone/a.txt", "2")).unwrap();
-        let hits = store.list_history(1, Some("100%_done"), 100).unwrap();
-        assert_eq!(hits.len(), 1);
-        assert_eq!(hits[0].target_path, "100%_done/a.txt");
-        std::fs::remove_file(&db).ok();
-    }
-
-    #[test]
-    fn history_reports_post_edit_end_position() {
-        let db = temp_db();
-        let store = FileEditHistoryStore::new(&db).unwrap();
-        store.record(edit(1, "a.txt", "x\nabc")).unwrap();
-        let e = &store.list_history(1, None, 10).unwrap()[0];
-        assert_eq!((e.new_end_line, e.new_end_col), (3, 4));
-        assert_eq!((e.start_line, e.start_col), (2, 1));
-        std::fs::remove_file(&db).ok();
-    }
-
-    #[test]
-    fn end_position_after_single_line_multi_line_and_empty() {
-        assert_eq!(end_position_after(2, 1, "replaced"), (2, 9));
-        assert_eq!(end_position_after(2, 5, ""), (2, 5));
-        assert_eq!(end_position_after(2, 1, "a\nbc"), (3, 3));
-        assert_eq!(end_position_after(2, 1, "a\n"), (3, 1));
-        assert_eq!(end_position_after(1, 1, "你好\n世"), (2, 2));
     }
 
     #[test]

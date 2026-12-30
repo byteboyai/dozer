@@ -42,7 +42,7 @@ pub struct GuiExec {
 /// 能力在哪儿执行。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExecLocation {
-    /// 在调用方进程内执行,不连 dozerd、不连 GUI(helper profile 的两个文件工具)。
+    /// 在调用方进程内执行,不连 dozerd、不连 GUI(helper profile)。
     Local,
     /// 在 dozerd 里执行。
     Daemon,
@@ -81,7 +81,7 @@ pub struct CapabilityDecl {
     pub name: &'static str,
     /// 与 `PanelKind` 的面板名一致(`files`、`git_log`、`todo`…)。
     pub panel: &'static str,
-    /// `McpFeatures` 的开关组:`memory|summary|todos|preview|file_edit|browser|git_log`。
+    /// `McpFeatures` 的开关组:`memory|summary|todos|preview|browser|git_log`。
     pub group: &'static str,
     pub policy: CapabilityPolicy,
     pub exec: ExecLocation,

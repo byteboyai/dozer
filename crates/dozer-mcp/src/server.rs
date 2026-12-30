@@ -44,9 +44,7 @@ pub use dozer_panel_browser::capabilities::{
     BrowserV2TypeParams, BrowserV2UploadParams, BrowserV2WaitParams,
 };
 pub use dozer_panel_conversations::capabilities::SubmitSessionSummaryParams;
-pub use dozer_panel_files::capabilities::{
-    ApplyPreciseEditParams, LocateInFileParams, PreviewNavigateParams,
-};
+pub use dozer_panel_files::capabilities::PreviewNavigateParams;
 pub use dozer_panel_project::capabilities::{GetMemoryParams, WriteMemoryParams};
 pub use dozer_panel_todo::capabilities::{
     AddTodoCategoryParams, AddTodoParams, AgentTodoStatus, CommitReviewInput, EditTodoTextParams,
@@ -394,16 +392,6 @@ impl DozerMcpServer {
                 preview_navigate,
                 files::PreviewNavigateParams
             ));
-            router.add_route(route!(
-                files::LOCATE_IN_FILE,
-                locate_in_file,
-                files::LocateInFileParams
-            ));
-            router.add_route(route!(
-                files::APPLY_PRECISE_EDIT,
-                apply_precise_edit,
-                files::ApplyPreciseEditParams
-            ));
         }
         {
             use dozer_panel_browser::capabilities as browser;
@@ -571,8 +559,7 @@ impl DozerMcpServer {
 
     /// 按 profile 构造:工具集合 = `features` ∩ `profile.allows`。`daemon` 在
     /// 没有会话时再去掉 `requires_session` 的工具(现为
-    /// `submit_session_summary`)。非 `full` 的 profile 下 `locate_in_file` /
-    /// `apply_precise_edit` 换成进程内实现(见 [`crate::local_tools`])。
+    /// `submit_session_summary`)。
     pub fn with_profile(
         client: Client,
         session_id: Option<String>,
@@ -594,14 +581,6 @@ impl DozerMcpServer {
         for tool in Self::tool_router().list_all() {
             if !enabled.contains(tool.name.as_ref()) {
                 tool_router.remove_route(tool.name.as_ref());
-            }
-        }
-        if profile != crate::profile::McpProfile::Full {
-            // 同名 add_route 覆盖走 dozerd 的那条;开关关掉的组不补。
-            for route in crate::local_tools::local_routes() {
-                if enabled.contains(route.name()) {
-                    tool_router.add_route(route);
-                }
             }
         }
         Self {
@@ -2602,122 +2581,6 @@ impl DozerMcpServer {
                 "change_kind": h.change_kind,
             })).collect::<Vec<_>>(),
         })))
-    }
-
-    pub async fn locate_in_file(
-        &self,
-        Parameters(LocateInFileParams { path, query }): Parameters<LocateInFileParams>,
-    ) -> Result<CallToolResult, McpError> {
-        let (project_id, _agent) = self
-            .resolve_project_and_agent()
-            .await
-            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        let (matches, complete, limit_reason, revision) = match self
-            .client
-            .locate_in_file_v2(project_id, &path, &query)
-            .await
-        {
-            Ok(report) => (
-                report.matches,
-                report.complete,
-                report.limit_reason,
-                report.revision,
-            ),
-            Err(_) => {
-                // 旧 daemon 不认识 V2:退回旧接口,并明确按“完整列表”处理。
-                let matches = self
-                    .client
-                    .locate_in_file(project_id, &path, &query)
-                    .await
-                    .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-                (matches, true, None, None)
-            }
-        };
-        let value = json!(
-            matches
-                .into_iter()
-                .map(|m| json!({
-                    "start_line": m.start_line,
-                    "start_col": m.start_col,
-                    "end_line": m.end_line,
-                    "end_col": m.end_col,
-                    "context": m.context,
-                }))
-                .collect::<Vec<_>>()
-        );
-        Ok(CallToolResult::structured(json!({
-            "matches": value,
-            "complete": complete,
-            "limit_reason": limit_reason,
-            "revision": revision,
-        })))
-    }
-
-    pub async fn apply_precise_edit(
-        &self,
-        Parameters(ApplyPreciseEditParams {
-            path,
-            start_line,
-            start_col,
-            end_line,
-            end_col,
-            expected_text,
-            new_text,
-            summary,
-        }): Parameters<ApplyPreciseEditParams>,
-    ) -> Result<CallToolResult, McpError> {
-        self.session_id()?;
-        let scope = self
-            .resolve_scope()
-            .await
-            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        let (project_id, agent) = (scope.project_id, scope.agent);
-        let outcome = self
-            .client
-            .apply_precise_edit(&dozer_client::PreciseEditRequest {
-                project_id,
-                path: &path,
-                start_line,
-                start_col,
-                end_line,
-                end_col,
-                expected_text: &expected_text,
-                new_text: &new_text,
-                summary: &summary,
-                actor: agent.label(),
-                session_id: scope.session_id.as_deref().unwrap_or(""),
-            })
-            .await
-            .map_err(|e| McpError::internal_error(format!("{e}"), None))?;
-        let value = match outcome {
-            dozer_core::protocol::MutationOutcome::Applied {
-                new_start_line,
-                new_start_col,
-                new_end_line,
-                new_end_col,
-                history_id,
-            } => json!({
-                "kind": "applied",
-                "new_start_line": new_start_line,
-                "new_start_col": new_start_col,
-                "new_end_line": new_end_line,
-                "new_end_col": new_end_col,
-                "history_id": history_id,
-            }),
-            dozer_core::protocol::MutationOutcome::Conflict { actual_text } => json!({
-                "kind": "conflict",
-                "actual_text": actual_text,
-            }),
-            dozer_core::protocol::MutationOutcome::NotFound => json!({ "kind": "not_found" }),
-            dozer_core::protocol::MutationOutcome::PathOutOfBounds => {
-                json!({ "kind": "path_out_of_bounds" })
-            }
-            dozer_core::protocol::MutationOutcome::Unwritable { reason } => json!({
-                "kind": "unwritable",
-                "reason": reason,
-            }),
-        };
-        Ok(CallToolResult::structured(value))
     }
 }
 

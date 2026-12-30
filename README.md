@@ -29,7 +29,7 @@ Dozer 不是 IDE、不是编辑器、不是 AI 聊天应用、不是终端模拟
 
 ## MCP 工具
 
-`dozer-mcp serve` 向 agent 提供 61 个工具。工具归属哪个项目按进程的工作目录判定，落不进任何已登记项目时才看会话环境变量（`crates/dozer-mcp/src/scope.rs`）。工具清单的唯一来源是 `crates/dozer-mcp/src/registry.rs`，增删工具时同步更新本节。
+`dozer-mcp serve` 向 agent 提供 59 个工具。工具归属哪个项目按进程的工作目录判定，落不进任何已登记项目时才看会话环境变量（`crates/dozer-mcp/src/scope.rs`）。工具清单的唯一来源是 `crates/dozer-mcp/src/registry.rs`，增删工具时同步更新本节。
 
 ### Profile
 
@@ -37,10 +37,10 @@ Dozer 不是 IDE、不是编辑器、不是 AI 聊天应用、不是终端模拟
 
 | Profile | 提供的工具 |
 |---------|-----------|
-| `full` | 下面全部 61 个 |
-| `daemon` | 共享记忆、任务、`submit_session_summary`（需要会话）、`locate_in_file`、`apply_precise_edit`、`git_log_list`、`git_log_files`；不需要 GUI |
-| `helper` | `locate_in_file`、`apply_precise_edit`、`git_log_list`、`git_log_files`；不需要 dozerd 和 GUI |
-| `group-chat` | 群聊 agent 专用：`add_todo`、`list_todos`，以及只读当前群的 `read_group_messages`（不计入上面的 61 个） |
+| `full` | 下面全部 59 个 |
+| `daemon` | 共享记忆、任务、`submit_session_summary`（需要会话）、`git_log_list`、`git_log_files`；不需要 GUI |
+| `helper` | `git_log_list`、`git_log_files`；不需要 dozerd 和 GUI |
+| `group-chat` | 群聊 agent 专用：`add_todo`、`list_todos`，以及只读当前群的 `read_group_messages`（不计入上面的 59 个） |
 
 ### 共享记忆与会话（4）
 
@@ -67,14 +67,12 @@ Dozer 不是 IDE、不是编辑器、不是 AI 聊天应用、不是终端模拟
 | `submit_todo_commit_review` | 写回“提交是否属于这条任务”的判断 |
 | `submit_todo_requirement_review` | 写回“任务要求有没有做到”的判断 |
 
-### 预览与文件（4）
+### 预览与文件（2）
 
 | 工具 | 作用 |
 |------|------|
 | `get_preview_context` | 读用户正在预览的文件和光标、选区 |
 | `preview_navigate` | 让预览跳到指定文件的某段代码 |
-| `locate_in_file` | 在项目内文件里搜文字，返回精确行列 |
-| `apply_precise_edit` | 按行列区间精确替换文本，原文不符则拒绝 |
 
 ### Git Log（3）
 

@@ -75,7 +75,7 @@ async fn session_survives_client_disconnect() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -234,7 +234,7 @@ async fn unknown_session_returns_error_reply() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -297,7 +297,7 @@ async fn attach_delivers_marker_exactly_once() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -397,7 +397,7 @@ async fn attach_from_offset_resumes_within_window() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -526,7 +526,7 @@ async fn attach_stream_offset_invariant_under_load() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -642,7 +642,7 @@ async fn attach_from_offset_out_of_window_falls_back_to_full_snapshot() {
                     executions: test_executions(),
                     categories: test_categories(),
                     memories: test_memories(),
-                    file_edit_history: test_file_edit_history(),
+                    agent_context: test_agent_context(),
                     groups: test_group_service(),
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(
@@ -776,9 +776,9 @@ fn test_memories() -> std::sync::Arc<dozerd::memory::MemoryStore> {
     std::sync::Arc::new(dozerd::memory::MemoryStore::new(&db).unwrap())
 }
 
-fn test_file_edit_history() -> std::sync::Arc<dozerd::file_edit_history::FileEditHistoryStore> {
+fn test_agent_context() -> std::sync::Arc<dozerd::agent_context::AgentContextStore> {
     let db = std::env::temp_dir().join(format!("dozerd-feh-{}.db", uuid::Uuid::new_v4()));
-    std::sync::Arc::new(dozerd::file_edit_history::FileEditHistoryStore::new(&db).unwrap())
+    std::sync::Arc::new(dozerd::agent_context::AgentContextStore::new(&db).unwrap())
 }
 
 fn test_group_service() -> std::sync::Arc<dozerd::group_service::GroupService> {

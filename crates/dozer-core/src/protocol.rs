@@ -5,19 +5,18 @@ pub use dozer_model::{
     BookmarkInfo, BookmarkScope, CapabilityConcurrency, CapabilityError, CapabilityErrorClass,
     CapabilityRequest, CapabilityResult, CapabilityStatus, CategoryInfo, CategoryMoveDirection,
     CodeHealthReportInfo, CommitReview, CommitVerdict, ContextItemInfo, ConversationSummary,
-    ConversationSummaryResult, FileEditHistoryInfo, GroupAuthor, GroupCancelScope, GroupInfo,
-    GroupMemberInfo, GroupMessageInfo, GroupMessageStatus, GroupSummaryState, Locale,
-    LocalePreference, LocaleSnapshot, LocaleWriteOutcome, LocateMatch, LocateReport, MemoryDetail,
-    MemoryHistoryEntry, MemoryImportSummary, MemoryInfo, MemoryRevision, MemorySource, MemoryWrite,
-    MutationOutcome, PREVIEW_COMMAND_TIMEOUT_MS, PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand,
-    PreviewCommandAction, PreviewCommandOutcome, PreviewCommandTarget, PreviewContext,
-    PreviewTabularContext, ProjectInfo, ProjectRule, ProjectWorkInterval, RequirementItem,
-    RequirementReview, RequirementVerdict, ReviewAction, ReviewState, RuleDrift, RuleFileChange,
-    RuleResolution, RuntimeCapabilities, SessionInfo, SessionSummaryPayload, StreamMode,
-    SummaryBatchInfo, SummaryBatchPreview, SummaryErrorKind, SummaryJobInfo, SummaryJobStatus,
-    SummaryProviderInfo, SummaryStatus, SummaryTrigger, TaskExecutionInfo, TaskExecutionStatus,
-    TerminalEvent, TerminalState, TodoInfo, TodoStoredStatus, TodoWorkState, ToolCallInfo,
-    TurnRecord, UsagePayload, WorkInterval,
+    ConversationSummaryResult, GroupAuthor, GroupCancelScope, GroupInfo, GroupMemberInfo,
+    GroupMessageInfo, GroupMessageStatus, GroupSummaryState, Locale, LocalePreference,
+    LocaleSnapshot, LocaleWriteOutcome, MemoryDetail, MemoryHistoryEntry, MemoryImportSummary,
+    MemoryInfo, MemoryRevision, MemorySource, MemoryWrite, PREVIEW_COMMAND_TIMEOUT_MS,
+    PREVIEW_SELECTED_TEXT_MAX_CHARS, PreviewCommand, PreviewCommandAction, PreviewCommandOutcome,
+    PreviewCommandTarget, PreviewContext, PreviewTabularContext, ProjectInfo, ProjectRule,
+    ProjectWorkInterval, RequirementItem, RequirementReview, RequirementVerdict, ReviewAction,
+    ReviewState, RuleDrift, RuleFileChange, RuleResolution, RuntimeCapabilities, SessionInfo,
+    SessionSummaryPayload, StreamMode, SummaryBatchInfo, SummaryBatchPreview, SummaryErrorKind,
+    SummaryJobInfo, SummaryJobStatus, SummaryProviderInfo, SummaryStatus, SummaryTrigger,
+    TaskExecutionInfo, TaskExecutionStatus, TerminalEvent, TerminalState, TodoInfo,
+    TodoStoredStatus, TodoWorkState, ToolCallInfo, TurnRecord, UsagePayload, WorkInterval,
 };
 
 /// C/S 协议版本。客户端与守护进程用它握手:不一致时给出可读错误而不是
@@ -559,34 +558,6 @@ pub enum Request {
         seen_hash: Option<String>,
         choice: RuleResolution,
     },
-    /// 在项目内某文本文件里搜索 `query`,返回全部匹配的坐标。只读。
-    LocateInFile {
-        project_id: i64,
-        path: String,
-        query: String,
-    },
-    /// LocateV2:允许已知前缀 + `complete/limit_reason/revision`。
-    LocateInFileV2 {
-        project_id: i64,
-        path: String,
-        query: String,
-    },
-    /// 精确替换项目内某文本文件的 `[start_line,start_col]`~`[end_line,end_col]`
-    /// 区间(1-based,半开区间 `[start,end)`:end 是最后一个替换字符之后的位置)。`expected_text` 是调用方认为该区间当前的原样
-    /// 内容,用于 Conflict Detection。`actor`/`session_id` 供历史记录署名。
-    ApplyPreciseEdit {
-        project_id: i64,
-        path: String,
-        start_line: u32,
-        start_col: u32,
-        end_line: u32,
-        end_col: u32,
-        expected_text: String,
-        new_text: String,
-        summary: String,
-        actor: String,
-        session_id: String,
-    },
     /// 把一个实体加入项目的 Agent 上下文列表。重复添加幂等(返回既有项)。
     /// 路径越出项目根目录时应答 `Reply::Error`。
     AddContextItem {
@@ -602,13 +573,6 @@ pub enum Request {
     /// 按添加时间升序列出项目的上下文项。
     ListContextItems {
         project_id: i64,
-    },
-    /// 按时间倒序列出项目的 agent 修改历史。`path_filter` 命中规则:
-    /// `target_path` 等于该值,或位于该目录之下;`None` 不过滤。
-    ListFileEditHistory {
-        project_id: i64,
-        path_filter: Option<String>,
-        limit: u32,
     },
     /// 人工删除一条记忆(`dozer-mcp` 不暴露对应工具,只有 `dozer-app` UI
     /// 会发这个请求)。删除前的最后状态会被写进一条 `deleted` 历史。
@@ -1031,18 +995,6 @@ pub enum Reply {
     RulePreview {
         changes: Vec<RuleFileChange>,
     },
-    /// `LocateInFile` 应答。
-    LocateMatches {
-        matches: Vec<LocateMatch>,
-    },
-    /// `LocateInFileV2` 应答。
-    LocateReport {
-        report: LocateReport,
-    },
-    /// `ApplyPreciseEdit` 应答。
-    MutationResult {
-        outcome: MutationOutcome,
-    },
     /// `AddContextItem` 应答。
     ContextItem {
         item: ContextItemInfo,
@@ -1050,10 +1002,6 @@ pub enum Reply {
     /// `ListContextItems` 应答。
     ContextItems {
         items: Vec<ContextItemInfo>,
-    },
-    /// `ListFileEditHistory` 应答。
-    FileEditHistory {
-        entries: Vec<FileEditHistoryInfo>,
     },
     Categories {
         categories: Vec<CategoryInfo>,
@@ -2977,39 +2925,7 @@ mod tests {
     }
 
     #[test]
-    fn locate_in_file_request_round_trips() {
-        let req = Request::LocateInFile {
-            project_id: 1,
-            path: "src/lib.rs".into(),
-            query: "fn main".into(),
-        };
-        let json = serde_json::to_string(&req).unwrap();
-        let back: Request = serde_json::from_str(&json).unwrap();
-        assert_eq!(req, back);
-    }
-
-    #[test]
-    fn apply_precise_edit_request_round_trips() {
-        let req = Request::ApplyPreciseEdit {
-            project_id: 1,
-            path: "src/lib.rs".into(),
-            start_line: 3,
-            start_col: 1,
-            end_line: 3,
-            end_col: 10,
-            expected_text: "old".into(),
-            new_text: "new".into(),
-            summary: "修正拼写".into(),
-            actor: "claude".into(),
-            session_id: "sess-1".into(),
-        };
-        let json = serde_json::to_string(&req).unwrap();
-        let back: Request = serde_json::from_str(&json).unwrap();
-        assert_eq!(req, back);
-    }
-
-    #[test]
-    fn context_and_history_requests_round_trip() {
+    fn context_requests_round_trip() {
         let reqs = [
             Request::AddContextItem {
                 project_id: 1,
@@ -3021,16 +2937,6 @@ mod tests {
                 id: 7,
             },
             Request::ListContextItems { project_id: 1 },
-            Request::ListFileEditHistory {
-                project_id: 1,
-                path_filter: Some("src".into()),
-                limit: 200,
-            },
-            Request::ListFileEditHistory {
-                project_id: 1,
-                path_filter: None,
-                limit: 50,
-            },
         ];
         for req in reqs {
             let json = serde_json::to_string(&req).unwrap();
@@ -3040,7 +2946,7 @@ mod tests {
     }
 
     #[test]
-    fn context_and_history_replies_round_trip() {
+    fn context_replies_round_trip() {
         let item = ContextItemInfo {
             id: 3,
             project_id: 1,
@@ -3048,60 +2954,14 @@ mod tests {
             entity_ref: "research".into(),
             created_ms: 1_700_000_000_000,
         };
-        let entry = FileEditHistoryInfo {
-            id: 9,
-            project_id: 1,
-            target_path: "a.txt".into(),
-            actor: "claude".into(),
-            session_id: "s1".into(),
-            start_line: 2,
-            start_col: 1,
-            end_line: 2,
-            end_col: 9,
-            new_end_line: 3,
-            new_end_col: 4,
-            old_text: "line two".into(),
-            new_text: "x\nabc".into(),
-            summary: "改".into(),
-            created_ms: 1_700_000_000_001,
-        };
         let replies = [
             Reply::ContextItem { item: item.clone() },
             Reply::ContextItems { items: vec![item] },
-            Reply::FileEditHistory {
-                entries: vec![entry],
-            },
         ];
         for reply in replies {
             let json = serde_json::to_string(&reply).unwrap();
             let back: Reply = serde_json::from_str(&json).unwrap();
             assert_eq!(reply, back);
-        }
-    }
-
-    #[test]
-    fn mutation_outcome_variants_round_trip() {
-        let variants = [
-            MutationOutcome::Applied {
-                new_start_line: 3,
-                new_start_col: 1,
-                new_end_line: 3,
-                new_end_col: 12,
-                history_id: 42,
-            },
-            MutationOutcome::Conflict {
-                actual_text: "实际内容".into(),
-            },
-            MutationOutcome::NotFound,
-            MutationOutcome::PathOutOfBounds,
-            MutationOutcome::Unwritable {
-                reason: "非 UTF-8".into(),
-            },
-        ];
-        for v in variants {
-            let json = serde_json::to_string(&v).unwrap();
-            let back: MutationOutcome = serde_json::from_str(&json).unwrap();
-            assert_eq!(v, back);
         }
     }
 

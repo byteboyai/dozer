@@ -8,7 +8,6 @@ pub struct McpFeatures {
     pub summary: bool,
     pub todos: bool,
     pub preview: bool,
-    pub file_edit: bool,
     pub browser: bool,
     /// Git Log 面板能力(P5):`git_log_list` / `git_log_files` / `git_log_selection`。
     pub git_log: bool,
@@ -23,7 +22,6 @@ impl McpFeatures {
             summary: true,
             todos: true,
             preview: true,
-            file_edit: true,
             browser: true,
             git_log: true,
             ssh: true,
@@ -44,7 +42,6 @@ impl McpFeatures {
             (self.summary, "summary"),
             (self.todos, "todos"),
             (self.preview, "preview"),
-            (self.file_edit, "file_edit"),
             (self.browser, "browser"),
             (self.git_log, "git_log"),
             (self.ssh, "ssh"),

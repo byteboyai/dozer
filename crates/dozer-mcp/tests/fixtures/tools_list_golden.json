@@ -55,58 +55,6 @@
     }
   },
   {
-    "name": "apply_precise_edit",
-    "description": "精确替换项目内某文本文件 [start_line,start_col]~[end_line,end_col] 区间(1-based,半开区间 [start,end),end 是最后一个替换字符之后的位置)的内容。expected_text 必须是这段区间当前的原样内容(用 locate_in_file 拿到坐标后紧跟着读到的那段文字),不一致会返回 conflict 并附带磁盘上的真实内容,不会写入;整篇重写就把区间设成整个文件。summary 必填,一句话说明这次改了什么。",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "end_col": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "end_line": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "expected_text": {
-          "type": "string"
-        },
-        "new_text": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        },
-        "start_col": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "start_line": {
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
-        "summary": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "start_line",
-        "start_col",
-        "end_line",
-        "end_col",
-        "expected_text",
-        "new_text",
-        "summary"
-      ],
-      "type": "object"
-    }
-  },
-  {
     "name": "browser_back",
     "description": "原生 v2 后退：让指定标签在浏览历史里后退一步，返回 BrowserResultV2（target）。可传 browser_targets 的 target；省略时用当前激活页签。只表示引擎已接受，落地地址由页面自己决定，之后用 browser_wait / browser_observe 确认。",
     "inputSchema": {
@@ -2440,26 +2388,6 @@
           "description": "状态筛选,默认 `open`(所有未完成);给了 `ids` 时默认 `all`。"
         }
       },
-      "type": "object"
-    }
-  },
-  {
-    "name": "locate_in_file",
-    "description": "在项目内某个文本文件里搜索一段文字,返回精确坐标(1-based 行列)。唯一匹配才算定位成功;多处匹配会把候选全部列出,重新传更长/更具体的 query 缩小范围。调用 apply_precise_edit 前应该先用这个工具拿到准确坐标,不要自己数行号。",
-    "inputSchema": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "properties": {
-        "path": {
-          "type": "string"
-        },
-        "query": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "query"
-      ],
       "type": "object"
     }
   },

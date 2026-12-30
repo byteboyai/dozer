@@ -50,7 +50,6 @@ use crate::platform::approval_overlay;
 use crate::platform::confirm_overlay;
 use crate::platform::database_drivers_overlay;
 use crate::platform::database_source_overlay;
-use crate::platform::edit_history_overlay;
 use crate::platform::file_history_overlay;
 use crate::platform::files_move_overlay;
 use crate::platform::group_create_overlay;
@@ -309,11 +308,6 @@ pub(crate) enum Runner {
         /// is_some()` 单向驱动开/关,且与 `search_overlay` 互斥(见
         /// `OverlayKind`/`close_other_overlays`)。
         file_history_overlay: Option<file_history_overlay::FileHistoryOverlay>,
-        /// 同 `file_history_overlay`,`edit_history`(Agent 修改历史)弹窗的
-        /// 独立窗口宿主。生命周期由 `sync_edit_history_overlay` 按
-        /// `app.edit_history.is_some()` 驱动,且与其他 overlay 互斥(见
-        /// `OverlayKind`/`close_other_overlays`)。
-        edit_history_overlay: Option<edit_history_overlay::EditHistoryOverlay>,
         /// 同 `search_overlay`/`file_history_overlay`,"创建项目"弹窗的
         /// 独立窗口宿主。**不接入失焦关闭**(见 `ProjectCreateOverlay` 文档
         /// 注释),生命周期只由 `sync_project_create_overlay` 按
@@ -404,7 +398,6 @@ impl FocusIntent {
 pub(crate) enum OverlayKind {
     Search,
     FileHistory,
-    EditHistory,
     ProjectCreate,
     Settings,
     Confirm,
@@ -1499,7 +1492,6 @@ impl Runner {
             let Self::Ready {
                 search_overlay,
                 file_history_overlay,
-                edit_history_overlay,
                 project_create_overlay,
                 settings_overlay,
                 confirm_overlay,
@@ -1523,9 +1515,6 @@ impl Runner {
             }
             if keep != OverlayKind::FileHistory {
                 *file_history_overlay = None;
-            }
-            if keep != OverlayKind::EditHistory {
-                *edit_history_overlay = None;
             }
             if keep != OverlayKind::ProjectCreate {
                 *project_create_overlay = None;
@@ -1711,69 +1700,6 @@ impl Runner {
             return;
         };
         if let Some(overlay) = file_history_overlay {
-            overlay.sync_diff_webview(app, app.allowed_files(), proxy.clone());
-            overlay.request_redraw();
-        }
-    }
-
-    /// 同 `sync_file_history_overlay`,按 `app.edit_history.is_some()` 开/关
-    /// edit_history overlay 窗口。
-    fn sync_edit_history_overlay(&mut self, el: &winit::event_loop::ActiveEventLoop) {
-        let action = {
-            let Self::Ready {
-                app,
-                edit_history_overlay,
-                ..
-            } = self
-            else {
-                return;
-            };
-            edit_history_overlay::sync_action(
-                app.edit_history.is_some(),
-                edit_history_overlay.is_some(),
-            )
-        };
-        match action {
-            edit_history_overlay::SyncAction::Open => {
-                self.close_other_overlays(OverlayKind::EditHistory);
-                let Self::Ready {
-                    window,
-                    instance,
-                    adapter,
-                    device,
-                    queue,
-                    edit_history_overlay,
-                    ..
-                } = self
-                else {
-                    return;
-                };
-                *edit_history_overlay = Some(edit_history_overlay::EditHistoryOverlay::open(
-                    window, adapter, device, queue, instance, el,
-                ));
-            }
-            edit_history_overlay::SyncAction::Close => {
-                let Self::Ready {
-                    edit_history_overlay,
-                    ..
-                } = self
-                else {
-                    return;
-                };
-                *edit_history_overlay = None;
-            }
-            edit_history_overlay::SyncAction::Noop => {}
-        }
-        let Self::Ready {
-            app,
-            edit_history_overlay,
-            proxy,
-            ..
-        } = self
-        else {
-            return;
-        };
-        if let Some(overlay) = edit_history_overlay {
             overlay.sync_diff_webview(app, app.allowed_files(), proxy.clone());
             overlay.request_redraw();
         }
@@ -2130,13 +2056,12 @@ impl Runner {
         )
     }
 
-    /// 除审批框与 Toast 外,是否有任何其它弹窗窗口开着(15 个槽位里的 14 个,
+    /// 除审批框与 Toast 外,是否有任何其它弹窗窗口开着(14 个槽位里的 13 个,
     /// 审批框自己除外;Toast 不是模态,不算)。
     fn other_overlay_open(&self) -> bool {
         let Self::Ready {
             search_overlay,
             file_history_overlay,
-            edit_history_overlay,
             project_create_overlay,
             settings_overlay,
             confirm_overlay,
@@ -2156,7 +2081,6 @@ impl Runner {
         };
         search_overlay.is_some()
             || file_history_overlay.is_some()
-            || edit_history_overlay.is_some()
             || project_create_overlay.is_some()
             || settings_overlay.is_some()
             || confirm_overlay.is_some()
@@ -4038,7 +3962,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 proxy: proxy.clone(),
                 search_overlay: None,
                 file_history_overlay: None,
-                edit_history_overlay: None,
                 project_create_overlay: None,
                 settings_overlay: None,
                 confirm_overlay: None,
@@ -4078,7 +4001,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         self.apply_pending_blank_info();
         self.sync_search_overlay(event_loop);
         self.sync_file_history_overlay(event_loop);
-        self.sync_edit_history_overlay(event_loop);
         self.sync_project_create_overlay(event_loop);
         self.sync_settings_overlay(event_loop);
         self.sync_confirm_overlay(event_loop);
@@ -4115,12 +4037,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         // Toast 窗口自己那份 `WindowId` 的事件:整窗点击穿透、不聚焦,只需要
         // 响应重绘;其余事件(包括合成的 Focused)一律忽略。
         if self.try_toast_overlay(event_loop, window_id, &event) {
-            return;
-        }
-
-        // edit_history overlay 窗口自己那份 `WindowId` 的事件,同上,
-        // 互相独立。
-        if self.try_edit_history_overlay(event_loop, window_id, &event) {
             return;
         }
 
@@ -4227,7 +4143,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 resized,
                 search_overlay,
                 file_history_overlay,
-                edit_history_overlay,
                 project_create_overlay,
                 settings_overlay,
                 confirm_overlay,
@@ -4287,16 +4202,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                         );
                     }
                     if let Some(overlay) = file_history_overlay {
-                        overlay.reposition(
-                            device,
-                            window
-                                .outer_position()
-                                .unwrap_or(winit::dpi::PhysicalPosition::new(0, 0)),
-                            new_size,
-                            window.scale_factor(),
-                        );
-                    }
-                    if let Some(overlay) = edit_history_overlay {
                         overlay.reposition(
                             device,
                             window
@@ -4460,7 +4365,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     // 图干净,不是正确性要求——Drop 本身就会释放。
                     *search_overlay = None;
                     *file_history_overlay = None; // 同上,图干净。
-                    *edit_history_overlay = None; // 图干净,Drop 本身就会释放。
                     *project_create_overlay = None; // 图干净,Drop 本身就会释放。
                     *settings_overlay = None; // 图干净,Drop 本身就会释放。
                     *confirm_overlay = None; // 图干净,Drop 本身就会释放。
@@ -4657,7 +4561,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         self.apply_pending_blank_info();
         self.sync_search_overlay(event_loop);
         self.sync_file_history_overlay(event_loop);
-        self.sync_edit_history_overlay(event_loop);
         self.sync_project_create_overlay(event_loop);
         self.sync_settings_overlay(event_loop);
         self.sync_confirm_overlay(event_loop);

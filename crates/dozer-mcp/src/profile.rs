@@ -1,5 +1,5 @@
 //! MCP 的发行 profile(spec §7.5 的三层):
-//! - `helper`:L1,只有进程内的文件工具,不需要会话/dozerd/GUI。
+//! - `helper`:L1,只有进程内的工具(`git_log_*`),不需要会话/dozerd/GUI。
 //! - `daemon`:L1 + L2,给没有在 Dozer 里拉起的外部 agent 操作待办与记忆。
 //! - `full`:默认,现有全部工具(含 L3 的预览/GUI/浏览器)。
 //! - `group-chat`:群聊 agent 专用,只开放 `add_todo` / `list_todos`;按工作目录

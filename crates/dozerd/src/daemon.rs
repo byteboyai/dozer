@@ -134,7 +134,7 @@ pub async fn run(config: DaemonConfig) -> Result<()> {
     }
     let categories = Arc::new(crate::todo_category::CategoryStore::new(&db)?);
     let memories = Arc::new(crate::memory::MemoryStore::new(&db)?);
-    let file_edit_history = Arc::new(crate::file_edit_history::FileEditHistoryStore::new(&db)?);
+    let agent_context = Arc::new(crate::agent_context::AgentContextStore::new(&db)?);
     let locale = Arc::new(crate::locale_settings::LocaleSettingsStore::open(
         &crate::locale_settings::LocaleSettingsStore::default_path(),
     )?);
@@ -315,7 +315,7 @@ pub async fn run(config: DaemonConfig) -> Result<()> {
         executions,
         categories,
         memories,
-        file_edit_history,
+        agent_context,
         groups,
         apps: apps.clone(),
         locale,

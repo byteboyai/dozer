@@ -418,7 +418,7 @@ pub struct Stores {
     pub executions: std::sync::Arc<crate::task_execution::TaskExecutionStore>,
     pub categories: std::sync::Arc<crate::todo_category::CategoryStore>,
     pub memories: std::sync::Arc<crate::memory::MemoryStore>,
-    pub file_edit_history: std::sync::Arc<crate::file_edit_history::FileEditHistoryStore>,
+    pub agent_context: std::sync::Arc<crate::agent_context::AgentContextStore>,
     pub groups: std::sync::Arc<crate::group_service::GroupService>,
     pub apps: std::sync::Arc<bytehost_apps::service::AppService>,
     pub locale: std::sync::Arc<crate::locale_settings::LocaleSettingsStore>,
@@ -575,7 +575,7 @@ async fn serve_in_home(
         executions,
         categories,
         memories,
-        file_edit_history,
+        agent_context,
         groups,
         apps,
         locale,
@@ -648,7 +648,7 @@ async fn serve_in_home(
         executions,
         categories,
         memories,
-        file_edit_history,
+        agent_context,
         groups,
         apps,
         locale,
@@ -1006,7 +1006,7 @@ async fn handle_conn(
         executions,
         categories: _,
         memories: _,
-        file_edit_history: _,
+        agent_context: _,
         groups: _,
         apps,
         locale: _,
@@ -1544,79 +1544,10 @@ async fn handle_conn(
     Ok(())
 }
 
-/// `LocateInFile` 遇到路径/编码问题时的兜底:不把 daemon 内部错误细节透传成
-/// agent 能直接摸到的报错通道,统一表现成"空匹配列表"——调用方(`dozer-mcp`
-/// 的 `locate_in_file` 工具)据此提示"没搜到,检查路径和 query"就够了,不需要
-/// 额外区分"路径越界"和"文件不存在",这两者对 agent 来说都是同一句"重新确认
-/// 一下路径"。
-pub(crate) fn locate_error_to_empty_with_log(
-    err: crate::file_mutation::LocateError,
-    path: &str,
-) -> Vec<dozer_core::protocol::LocateMatch> {
-    dozer_core::log_debug!(LOG, ?err, path, "locate_in_file 失败");
-    Vec::new()
-}
-
-/// `ApplyPreciseEdit` 成功后,延迟一小段时间再把「定位到新范围 + 短暂高亮」
-/// 两条命令挂进 `CapabilityBus`(能力名 `preview_navigate`)——延迟是为了大概率排在
-/// `git_watch.rs`(通用文件监听)触发的 `ReloadDocument` 之后,避免定位先于
-/// 重载发生、又被重载盖掉视图状态(具体排序不做强保证,是啓发式,见 spec
-/// "Change Feedback"一节)。不等待这两条命令的应答——纯 best-effort,目标
-/// tab 未必存在(文件没被打开过),预览命令的处理器对找不到 tab 的情况本来
-/// 就有 `NotFound` 语义,这里不关心结果。
-pub(crate) fn schedule_post_edit_reveal(
-    bus: std::sync::Arc<crate::capability_bus::CapabilityBus>,
-    project_id: i64,
-    path: String,
-    start_line: u32,
-    start_col: u32,
-    end_line: u32,
-    end_col: u32,
-) {
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-        let target = dozer_core::protocol::PreviewCommandTarget::Path { path: path.clone() };
-        let select_id = format!("agent-edit-select-{}", uuid::Uuid::new_v4());
-        crate::preview_commands::enqueue_without_waiting(
-            &bus,
-            dozer_core::protocol::PreviewCommand {
-                request_id: select_id,
-                project_id,
-                target: target.clone(),
-                action: dozer_core::protocol::PreviewCommandAction::Select {
-                    start_line,
-                    start_column: start_col,
-                    end_line,
-                    end_column: end_col,
-                },
-                expected_revision: None,
-            },
-        );
-        let highlight_id = format!("agent-edit-highlight-{}", uuid::Uuid::new_v4());
-        crate::preview_commands::enqueue_without_waiting(
-            &bus,
-            dozer_core::protocol::PreviewCommand {
-                request_id: highlight_id,
-                project_id,
-                target,
-                action: dozer_core::protocol::PreviewCommandAction::Highlight {
-                    start_line,
-                    start_column: start_col,
-                    end_line,
-                    end_column: end_col,
-                    duration_ms: 2000,
-                },
-                expected_revision: None,
-            },
-        );
-    });
-}
-
 fn dozer_model_capabilities() -> dozer_core::protocol::RuntimeCapabilities {
     dozer_core::protocol::RuntimeCapabilities {
         terminal_stream_v2: true,
         task_execution_state: true,
-        locate_v2: true,
         backfill_state: true,
     }
 }
@@ -1892,7 +1823,7 @@ mod tests {
             todos: std::sync::Arc<crate::todo::TodoStore>,
             categories: std::sync::Arc<crate::todo_category::CategoryStore>,
             memories: std::sync::Arc<crate::memory::MemoryStore>,
-            file_edit_history: std::sync::Arc<crate::file_edit_history::FileEditHistoryStore>,
+            agent_context: std::sync::Arc<crate::agent_context::AgentContextStore>,
             groups: std::sync::Arc<crate::group_service::GroupService>,
         ) {
             let fut = crate::server::serve(
@@ -1923,7 +1854,7 @@ mod tests {
                     ),
                     categories,
                     memories,
-                    file_edit_history,
+                    agent_context,
                     groups,
                     apps: bytehost_apps::service::AppService::unavailable("test"),
                     locale: std::sync::Arc::new(

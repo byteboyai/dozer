@@ -9,16 +9,16 @@ use dozer_core::protocol::{
     AgentKind, BookmarkInfo, BookmarkScope, CapabilityRequest, CapabilityResult, CategoryInfo,
     CategoryMoveDirection, CodeHealthReportInfo, CommitReview, CommitVerdict, ConversationSummary,
     GroupCancelScope, GroupInfo, GroupMessageInfo, GroupSummaryState, LocalePreference,
-    LocaleSnapshot, LocaleWriteOutcome, LocateReport, PreviewCommand, PreviewContext, ProjectInfo,
+    LocaleSnapshot, LocaleWriteOutcome, PreviewCommand, PreviewContext, ProjectInfo,
     ProjectWorkInterval, Reply, Request, RequirementItem, RequirementReview, SessionInfo,
     SessionSummaryPayload, TaskExecutionInfo, TodoInfo, TurnRecord, UsagePayload, WorkInterval,
     decode_line,
 };
 use dozer_services::{
     BookmarkService, BoxFuture, CodeHealthService, ContextService, ConversationRows,
-    ConversationService, EditHistoryService, GroupChatService, LocaleService, MemoryService,
-    PreciseEdit, ProjectService, ServiceError, ServiceErrorKind, SessionService, SessionSpec,
-    SummaryService, TodoService, TranscriptService, UsageRows, UsageService,
+    ConversationService, GroupChatService, LocaleService, MemoryService, ProjectService,
+    ServiceError, ServiceErrorKind, SessionService, SessionSpec, SummaryService, TodoService,
+    TranscriptService, UsageRows, UsageService,
 };
 use std::path::PathBuf;
 use std::time::Duration;
@@ -189,26 +189,6 @@ pub struct NewSession<'a> {
     pub cols: u16,
     pub rows: u16,
     pub project_id: i64,
-}
-
-/// 一次精确编辑的入参。起/止行列是四个相邻 `u32`,具名后不再靠位置区分。
-#[derive(Debug, Clone, Copy)]
-pub struct PreciseEditRequest<'a> {
-    pub project_id: i64,
-    pub path: &'a str,
-    /// 1-based。
-    pub start_line: u32,
-    /// 1-based。
-    pub start_col: u32,
-    /// 1-based。
-    pub end_line: u32,
-    /// 1-based。
-    pub end_col: u32,
-    pub expected_text: &'a str,
-    pub new_text: &'a str,
-    pub summary: &'a str,
-    pub actor: &'a str,
-    pub session_id: &'a str,
 }
 
 impl Client {
@@ -1467,86 +1447,6 @@ impl Client {
         }
     }
 
-    pub async fn locate_in_file(
-        &self,
-        project_id: i64,
-        path: &str,
-        query: &str,
-    ) -> Result<Vec<dozer_core::protocol::LocateMatch>> {
-        match self
-            .roundtrip(&Request::LocateInFile {
-                project_id,
-                path: path.into(),
-                query: query.into(),
-            })
-            .await?
-        {
-            Reply::LocateMatches { matches } => Ok(matches),
-            Reply::Error { message } => Err(anyhow::anyhow!(message)),
-            other => bail!("意外应答: {other:?}"),
-        }
-    }
-
-    /// LocateV2:返回已知前缀 + complete/limit_reason/revision。
-    pub async fn locate_in_file_v2(
-        &self,
-        project_id: i64,
-        path: &str,
-        query: &str,
-    ) -> Result<LocateReport> {
-        match self
-            .roundtrip(&Request::LocateInFileV2 {
-                project_id,
-                path: path.into(),
-                query: query.into(),
-            })
-            .await?
-        {
-            Reply::LocateReport { report } => Ok(report),
-            Reply::Error { message } => Err(anyhow::anyhow!(message)),
-            other => bail!("意外应答: {other:?}"),
-        }
-    }
-
-    pub async fn apply_precise_edit(
-        &self,
-        edit: &PreciseEditRequest<'_>,
-    ) -> Result<dozer_core::protocol::MutationOutcome> {
-        let PreciseEditRequest {
-            project_id,
-            path,
-            start_line,
-            start_col,
-            end_line,
-            end_col,
-            expected_text,
-            new_text,
-            summary,
-            actor,
-            session_id,
-        } = *edit;
-        match self
-            .roundtrip(&Request::ApplyPreciseEdit {
-                project_id,
-                path: path.into(),
-                start_line,
-                start_col,
-                end_line,
-                end_col,
-                expected_text: expected_text.into(),
-                new_text: new_text.into(),
-                summary: summary.into(),
-                actor: actor.into(),
-                session_id: session_id.into(),
-            })
-            .await?
-        {
-            Reply::MutationResult { outcome } => Ok(outcome),
-            Reply::Error { message } => Err(anyhow::anyhow!(message)),
-            other => bail!("意外应答: {other:?}"),
-        }
-    }
-
     pub async fn add_context_item(
         &self,
         project_id: i64,
@@ -1587,26 +1487,6 @@ impl Client {
             .await?
         {
             Reply::ContextItems { items } => Ok(items),
-            Reply::Error { message } => Err(anyhow::anyhow!(message)),
-            other => bail!("意外应答: {other:?}"),
-        }
-    }
-
-    pub async fn list_file_edit_history(
-        &self,
-        project_id: i64,
-        path_filter: Option<&str>,
-        limit: u32,
-    ) -> Result<Vec<dozer_core::protocol::FileEditHistoryInfo>> {
-        match self
-            .roundtrip(&Request::ListFileEditHistory {
-                project_id,
-                path_filter: path_filter.map(String::from),
-                limit,
-            })
-            .await?
-        {
-            Reply::FileEditHistory { entries } => Ok(entries),
             Reply::Error { message } => Err(anyhow::anyhow!(message)),
             other => bail!("意外应答: {other:?}"),
         }

@@ -1,10 +1,7 @@
 //! 同步领域请求。只在共享有界 IO 池中运行，不占 Tokio executor。
 use crate::memory_rules::MemoryRules;
 use crate::preview_context::PreviewContextStore;
-use crate::server::{
-    Stores, conversation_id_for_session, enqueue_session_summary, locate_error_to_empty_with_log,
-    schedule_post_edit_reveal,
-};
+use crate::server::{Stores, conversation_id_for_session, enqueue_session_summary};
 use crate::todo::NewTodoOptions;
 use dozer_core::protocol::{CapabilityResult, MemoryDetail, MemoryWrite, Reply, Request};
 use std::collections::HashSet;
@@ -109,13 +106,9 @@ pub(crate) fn supports(request: &Request) -> bool {
             | Request::CancelSummaryBatch { .. }
             | Request::GetSummaryProvider { .. }
             | Request::GetSummaryResult { .. }
-            | Request::LocateInFile { .. }
-            | Request::LocateInFileV2 { .. }
-            | Request::ApplyPreciseEdit { .. }
             | Request::AddContextItem { .. }
             | Request::RemoveContextItem { .. }
             | Request::ListContextItems { .. }
-            | Request::ListFileEditHistory { .. }
     )
 }
 /// 复核会话对应的对话 id:派发执行用会话 id 本身,其余从 transcript 解析。
@@ -154,7 +147,7 @@ pub(crate) fn handle(
         executions,
         categories,
         memories,
-        file_edit_history,
+        agent_context,
         groups,
         apps: _,
         locale,
@@ -1245,162 +1238,6 @@ pub(crate) fn handle(
                 },
             }
         }
-        Request::LocateInFile {
-            project_id,
-            path,
-            query,
-        } => {
-            let root = projects
-                .list()
-                .ok()
-                .and_then(|ps| ps.into_iter().find(|p| p.id == project_id))
-                .map(|p| std::path::PathBuf::from(p.path));
-            match root {
-                None => Reply::Error {
-                    message: "项目不存在".into(),
-                },
-                Some(root) => match crate::file_mutation::locate_in_file(&root, &path, &query) {
-                    Ok(matches) => Reply::LocateMatches { matches },
-                    Err(crate::file_mutation::LocateError::Limit(reason)) => {
-                        Reply::Error { message: reason }
-                    }
-                    Err(e) => Reply::LocateMatches {
-                        matches: locate_error_to_empty_with_log(e, &path),
-                    },
-                },
-            }
-        }
-        Request::LocateInFileV2 {
-            project_id,
-            path,
-            query,
-        } => {
-            let root = projects
-                .list()
-                .ok()
-                .and_then(|ps| ps.into_iter().find(|p| p.id == project_id))
-                .map(|p| std::path::PathBuf::from(p.path));
-            match root {
-                None => Reply::Error {
-                    message: "项目不存在".into(),
-                },
-                Some(root) => {
-                    match crate::file_mutation::locate_in_file_report(&root, &path, &query) {
-                        Ok(report) => Reply::LocateReport { report },
-                        Err(crate::file_mutation::LocateError::Limit(reason)) => {
-                            Reply::Error { message: reason }
-                        }
-                        Err(e) => Reply::LocateMatches {
-                            matches: locate_error_to_empty_with_log(e, &path),
-                        },
-                    }
-                }
-            }
-        }
-        Request::ApplyPreciseEdit {
-            project_id,
-            path,
-            start_line,
-            start_col,
-            end_line,
-            end_col,
-            expected_text,
-            new_text,
-            summary,
-            actor,
-            session_id,
-        } => {
-            let root = projects
-                .list()
-                .ok()
-                .and_then(|ps| ps.into_iter().find(|p| p.id == project_id))
-                .map(|p| std::path::PathBuf::from(p.path));
-            match root {
-                None => Reply::Error {
-                    message: "项目不存在".into(),
-                },
-                Some(root) => {
-                    let input = crate::file_mutation::ApplyEditInput {
-                        start_line,
-                        start_col,
-                        end_line,
-                        end_col,
-                        expected_text,
-                        new_text: new_text.clone(),
-                    };
-                    let outcome =
-                        match crate::file_mutation::apply_precise_edit(&root, &path, input) {
-                            Ok(Ok(applied)) => {
-                                let history_id = file_edit_history
-                                    .record(crate::file_edit_history::NewFileEditHistoryEntry {
-                                        project_id,
-                                        target_path: path.clone(),
-                                        actor,
-                                        session_id,
-                                        start_line,
-                                        start_col,
-                                        end_line,
-                                        end_col,
-                                        old_text: applied.old_text,
-                                        new_text,
-                                        summary,
-                                    })
-                                    .unwrap_or_else(|e| {
-                                        dozer_core::log_warn!(LOG,
-                                            error = %e,
-                                            path = %path,
-                                            "file_edit_history 写入失败(文件已改盘,仅历史记录丢失)"
-                                        );
-                                        -1
-                                    });
-                                let outcome = dozer_core::protocol::MutationOutcome::Applied {
-                                    new_start_line: applied.new_start_line,
-                                    new_start_col: applied.new_start_col,
-                                    new_end_line: applied.new_end_line,
-                                    new_end_col: applied.new_end_col,
-                                    history_id,
-                                };
-                                // The tool takes a project-relative path; preview
-                                // tabs are matched by the full one.
-                                schedule_post_edit_reveal(
-                                    capability_bus.clone(),
-                                    project_id,
-                                    root.join(&path).to_string_lossy().into_owned(),
-                                    applied.new_start_line,
-                                    applied.new_start_col,
-                                    applied.new_end_line,
-                                    applied.new_end_col,
-                                );
-                                outcome
-                            }
-                            Ok(Err(actual_text)) => {
-                                dozer_core::protocol::MutationOutcome::Conflict { actual_text }
-                            }
-                            Err(crate::file_mutation::LocateError::OutOfBounds) => {
-                                dozer_core::protocol::MutationOutcome::PathOutOfBounds
-                            }
-                            Err(crate::file_mutation::LocateError::SymlinkRejected) => {
-                                dozer_core::protocol::MutationOutcome::PathOutOfBounds
-                            }
-                            Err(crate::file_mutation::LocateError::NotFound) => {
-                                dozer_core::protocol::MutationOutcome::NotFound
-                            }
-                            Err(crate::file_mutation::LocateError::UnsupportedFile(reason))
-                            | Err(crate::file_mutation::LocateError::Io(reason))
-                            | Err(crate::file_mutation::LocateError::Limit(reason)) => {
-                                dozer_core::protocol::MutationOutcome::Unwritable { reason }
-                            }
-                            Err(crate::file_mutation::LocateError::Unwritable(reason)) => {
-                                dozer_core::protocol::MutationOutcome::Unwritable { reason }
-                            }
-                            Err(crate::file_mutation::LocateError::EmptyQuery) => {
-                                unreachable!("apply_precise_edit 不会产生 EmptyQuery")
-                            }
-                        };
-                    Reply::MutationResult { outcome }
-                }
-            }
-        }
         Request::AddContextItem {
             project_id,
             entity_kind,
@@ -1418,7 +1255,7 @@ pub(crate) fn handle(
                 Some(root) => {
                     match crate::agent_context::validate_context_ref(&root, &entity_ref) {
                         Err(message) => Reply::Error { message },
-                        Ok(()) => match file_edit_history.add_context_item(
+                        Ok(()) => match agent_context.add_context_item(
                             project_id,
                             &entity_kind,
                             &entity_ref,
@@ -1433,7 +1270,7 @@ pub(crate) fn handle(
             }
         }
         Request::RemoveContextItem { project_id, id } => {
-            match file_edit_history.remove_context_item(project_id, id) {
+            match agent_context.remove_context_item(project_id, id) {
                 Ok(()) => Reply::Ok,
                 Err(e) => Reply::Error {
                     message: format!("移除上下文项失败: {e}"),
@@ -1441,23 +1278,13 @@ pub(crate) fn handle(
             }
         }
         Request::ListContextItems { project_id } => {
-            match file_edit_history.list_context_items(project_id) {
+            match agent_context.list_context_items(project_id) {
                 Ok(items) => Reply::ContextItems { items },
                 Err(e) => Reply::Error {
                     message: format!("列上下文项失败: {e}"),
                 },
             }
         }
-        Request::ListFileEditHistory {
-            project_id,
-            path_filter,
-            limit,
-        } => match file_edit_history.list_history(project_id, path_filter.as_deref(), limit) {
-            Ok(entries) => Reply::FileEditHistory { entries },
-            Err(e) => Reply::Error {
-                message: format!("查修改历史失败: {e}"),
-            },
-        },
         _ => Reply::Error {
             message: "unsupported synchronous request".into(),
         },
