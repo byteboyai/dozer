@@ -39,6 +39,7 @@ pub(super) fn exec_request(host: &str) -> CapabilityRequest {
         concurrency: CapabilityConcurrency::Parallel,
         mutating: true,
         actor: Some("Claude".into()),
+        session_id: None,
     }
 }
 

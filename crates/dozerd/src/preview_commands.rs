@@ -29,6 +29,7 @@ pub fn to_request(command: &PreviewCommand) -> CapabilityRequest {
         concurrency: CapabilityConcurrency::Parallel,
         mutating: matches!(command.action, PreviewCommandAction::Replace { .. }),
         actor: None,
+        session_id: None,
     }
 }
 

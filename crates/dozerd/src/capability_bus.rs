@@ -574,6 +574,7 @@ mod tests {
             concurrency: CapabilityConcurrency::SerialPerProject,
             mutating: false,
             actor: None,
+            session_id: None,
         }
     }
 

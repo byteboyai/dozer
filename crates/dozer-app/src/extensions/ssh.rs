@@ -2778,6 +2778,7 @@ mod tests {
             concurrency: dozer_model::CapabilityConcurrency::Parallel,
             mutating: true,
             actor: None,
+            session_id: None,
         }
     }
 

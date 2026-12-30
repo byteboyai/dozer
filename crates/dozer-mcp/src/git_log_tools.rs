@@ -92,6 +92,7 @@ pub fn git_log_selection<'a>(server: &'a DozerMcpServer) -> ToolFuture<'a> {
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
             actor: None,
+            session_id: server.asking_session(),
         };
         let result = server
             .client()

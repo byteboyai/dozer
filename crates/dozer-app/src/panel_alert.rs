@@ -245,6 +245,7 @@ mod tests {
             concurrency: CapabilityConcurrency::Parallel,
             mutating: true,
             actor: Some(actor.into()),
+            session_id: None,
         }
     }
 

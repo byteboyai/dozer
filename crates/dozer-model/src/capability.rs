@@ -42,6 +42,10 @@ pub struct CapabilityRequest {
     /// wire when `None`, so older peers keep parsing and emitting the old shape.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
+    /// The Dozer session that asked, when known. Used to mark its tab; never
+    /// part of any allow decision. Absent on the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// Failure categories a capability result can carry.
@@ -139,6 +143,7 @@ mod tests {
             concurrency: CapabilityConcurrency::SerialPerProject,
             mutating: false,
             actor: None,
+            session_id: None,
         };
         let value = serde_json::to_value(&request).unwrap();
         assert_eq!(value["concurrency"], "serial_per_project");
@@ -192,6 +197,22 @@ mod tests {
     }
 
     #[test]
+    fn session_id_is_optional_on_the_wire() {
+        let old = r#"{"request_id":"r","project_id":1,"capability":"c","args":{},
+            "deadline_ms":1,"concurrency":"parallel","mutating":false}"#;
+        let mut request: CapabilityRequest = serde_json::from_str(old).unwrap();
+        assert_eq!(request.session_id, None);
+        assert!(
+            serde_json::to_value(&request)
+                .unwrap()
+                .get("session_id")
+                .is_none()
+        );
+        request.session_id = Some("s1".into());
+        assert_eq!(serde_json::to_value(&request).unwrap()["session_id"], "s1");
+    }
+
+    #[test]
     fn request_without_actor_still_deserializes() {
         let old = json!({
             "request_id": "r1", "project_id": 7, "capability": "x",
@@ -212,6 +233,7 @@ mod tests {
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
             actor: None,
+            session_id: None,
         };
         assert!(
             serde_json::to_value(&request)

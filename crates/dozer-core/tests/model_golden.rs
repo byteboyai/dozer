@@ -717,6 +717,7 @@ fn capability_request() -> CapabilityRequest {
         concurrency: CapabilityConcurrency::Parallel,
         mutating: false,
         actor: None,
+        session_id: None,
     }
 }
 

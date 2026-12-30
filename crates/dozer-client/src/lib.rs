@@ -2367,6 +2367,7 @@ mod operation_timeout_tests {
             concurrency: dozer_core::protocol::CapabilityConcurrency::SerialPerProject,
             mutating: false,
             actor: None,
+            session_id: None,
         }
     }
 

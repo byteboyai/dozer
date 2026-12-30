@@ -3145,6 +3145,7 @@ impl App {
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
             actor,
+            session_id: None,
         };
         let nasty = "evil\u{1b}[31mred\nsecond line\u{202e}gnp.exe";
         let long_line = "x".repeat(600);

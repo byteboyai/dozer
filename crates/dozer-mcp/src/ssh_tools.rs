@@ -89,6 +89,7 @@ pub(crate) async fn run_ssh_capability(
         concurrency: CapabilityConcurrency::Parallel,
         mutating,
         actor: Some(actor),
+        session_id: server.asking_session(),
     };
     let client = server.client();
     let raced = race_cancel(client.run_capability(request), cancelled, || async {

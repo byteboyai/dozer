@@ -117,6 +117,7 @@ async fn preview_navigate_reaches_a_new_style_provider() {
     let (_dir, project_id, session_id) = project_with_session(&sock, &projects).await;
     let provider = Client::new(sock.clone());
 
+    let asking = session_id.clone();
     let served = tokio::spawn(async move {
         for _ in 0..600 {
             let taken = provider
@@ -124,6 +125,7 @@ async fn preview_navigate_reaches_a_new_style_provider() {
                 .await
                 .unwrap();
             if let Some(request) = taken.into_iter().next() {
+                assert_eq!(request.session_id.as_deref(), Some(asking.as_str()));
                 let command =
                     serde_json::from_value::<dozer_core::protocol::PreviewCommand>(request.args)
                         .unwrap();

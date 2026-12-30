@@ -944,6 +944,7 @@ mod tests {
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
             actor: None,
+            session_id: None,
         }
     }
 
@@ -1061,6 +1062,7 @@ mod tests {
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
             actor: None,
+            session_id: None,
         };
         assert_eq!(plan(&request, true), Plan::GitLogSelection);
         match plan(&request, false) {

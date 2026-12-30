@@ -2025,8 +2025,9 @@ impl DozerMcpServer {
                 ),
             ));
         };
-        let capability =
+        let mut capability =
             dozer_core::browser_capability::to_capability_request(&request, project_id);
+        capability.session_id = self.asking_session();
         let result = self.client.run_capability(capability).await?;
         Ok(dozer_core::browser_capability::browser_result(
             &result, &request,
@@ -2053,6 +2054,11 @@ impl DozerMcpServer {
             out.is_error = Some(true);
         }
         Ok(out)
+    }
+
+    /// 发起能力请求时带上的会话号;没有就不带。
+    pub(crate) fn asking_session(&self) -> Option<String> {
+        self.session_id.clone()
     }
 
     fn session_id(&self) -> Result<&str, McpError> {
@@ -2158,6 +2164,7 @@ impl DozerMcpServer {
             concurrency: CapabilityConcurrency::Parallel,
             mutating: false,
             actor: None,
+            session_id: self.asking_session(),
         };
         let result = self
             .client

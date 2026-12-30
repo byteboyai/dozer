@@ -135,6 +135,7 @@ pub fn to_capability_request(request: &BrowserRequestV2, project_id: i64) -> Cap
         concurrency: CapabilityConcurrency::SerialPerProject,
         mutating: !is_read_only(&request.action),
         actor: None,
+        session_id: None,
     }
 }
 
