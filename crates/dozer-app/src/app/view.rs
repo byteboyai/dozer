@@ -1945,6 +1945,25 @@ pub(crate) fn ssh_tab_bar<'a>(
         suffix: None,
         closable: true,
     }];
+    // 命令在等用户回答的主机页签:标题标红,红点闪烁。
+    let red = byteui::theme::color::current().red;
+    let now = std::time::Instant::now();
+    let waiting_alpha = |host_id: &str| {
+        (ws.ssh_control_at(host_id, now) == crate::workspace::SshControl::WaitingUser)
+            .then(blink_now)
+    };
+    let tints: Vec<_> = ws
+        .ssh_tabs
+        .iter()
+        .filter_map(|tab| tab.info.id.strip_prefix("ssh:"))
+        .filter(|host_id| waiting_alpha(host_id).is_some())
+        .map(|host_id| {
+            (
+                key(Some((host_id.to_string(), ssh::SshTabKind::Terminal))),
+                red,
+            )
+        })
+        .collect();
     let mut active = ws.ssh_active.is_none().then(|| key(None));
     for tab in &ws.ssh_tabs {
         let host_id = tab
@@ -1964,7 +1983,10 @@ pub(crate) fn ssh_tab_bar<'a>(
         tabs.push(Tab {
             id,
             title: tab_title(tab.agent, tab.cwd.as_deref(), &tab.info.name),
-            prefix: Some(icon(icons::IconKind::Terminal)),
+            prefix: Some(match waiting_alpha(&host_id) {
+                Some(a) => byteui::feedback::status::dot(iced_widget::core::Color { a, ..red }),
+                None => icon(icons::IconKind::Terminal),
+            }),
             suffix: None,
             closable: true,
         });
@@ -1994,7 +2016,8 @@ pub(crate) fn ssh_tab_bar<'a>(
     let clipped = TabBar::new(tabs, active, |event| {
         Message::Ssh(ssh::Message::TabBar(event))
     })
-    .drag_epoch(app.tab_drag_epoch);
+    .drag_epoch(app.tab_drag_epoch)
+    .title_tints(tints);
     // 下拉按钮一直显示(todo #494);只有空白页时下拉里列"空白"一项。
     let ssh_tab_total = ws.ssh_tabs.len() + ws.sftp_tabs.len();
     let overflow_button = tab_widget::tab_overflow_button(
@@ -2187,39 +2210,51 @@ pub(crate) fn ssh_terminal_pane<'a>(
     outer: Border,
 ) -> Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> {
     let region = theme::region::terminal_pane();
-    let body: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
-        match ws.ssh_active.as_ref() {
-            Some((host_id, ssh::SshTabKind::Terminal)) => {
-                let tab = ws
-                    .ssh_tabs
-                    .iter()
-                    .find(|t| t.info.id.strip_prefix("ssh:") == Some(host_id.as_str()));
-                match tab {
-                    Some(tab) => {
-                        let focused =
-                            terminal::keyboard_term_target(app.left_view, app.active_zone)
-                                == terminal::TermTarget::SshPanel;
-                        let term = term_view::view(
-                            &tab.model,
-                            focused,
-                            terminal::TermTarget::SshPanel,
-                            focused.then(|| app.term_ime_preedit()).flatten(),
-                        );
-                        // 行列数按实际画出来的大小定,见 `ssh_pane_px`。
+    let body: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> = match ws
+        .ssh_active
+        .as_ref()
+    {
+        Some((host_id, ssh::SshTabKind::Terminal)) => {
+            let tab = ws
+                .ssh_tabs
+                .iter()
+                .find(|t| t.info.id.strip_prefix("ssh:") == Some(host_id.as_str()));
+            match tab {
+                Some(tab) => {
+                    let focused = terminal::keyboard_term_target(app.left_view, app.active_zone)
+                        == terminal::TermTarget::SshPanel;
+                    let term = term_view::view(
+                        &tab.model,
+                        focused,
+                        terminal::TermTarget::SshPanel,
+                        focused.then(|| app.term_ime_preedit()).flatten(),
+                    );
+                    // 行列数按实际画出来的大小定,见 `ssh_pane_px`。
+                    let term: Element<'a, Message, iced_widget::Theme, iced_renderer::Renderer> =
                         iced_widget::sensor(term)
                             .on_resize(|size| Message::SshTerminalMeasured(size.width, size.height))
-                            .into()
+                            .into();
+                    // 红条浮在终端顶部,不改终端行列。
+                    let locale = app.locale.active_locale();
+                    match ws.ssh_alert(host_id, locale) {
+                        Some(alert) => iced_widget::stack![
+                            term,
+                            crate::panel_alert::bar(&alert, locale, app.alert_max_height()),
+                        ]
+                        .into(),
+                        None => term,
                     }
-                    None => ssh_empty_state(app.locale.active_locale()),
                 }
-            }
-            Some((host_id, ssh::SshTabKind::Sftp)) => match ws.sftp_tabs.get(host_id) {
-                Some(state) => ssh::sftp::sftp_pane_view(state, app.locale.active_locale())
-                    .map(|m| Message::Ssh(ssh::Message::Sftp(m))),
                 None => ssh_empty_state(app.locale.active_locale()),
-            },
+            }
+        }
+        Some((host_id, ssh::SshTabKind::Sftp)) => match ws.sftp_tabs.get(host_id) {
+            Some(state) => ssh::sftp::sftp_pane_view(state, app.locale.active_locale())
+                .map(|m| Message::Ssh(ssh::Message::Sftp(m))),
             None => ssh_empty_state(app.locale.active_locale()),
-        };
+        },
+        None => ssh_empty_state(app.locale.active_locale()),
+    };
     container(
         column![ssh_tab_bar(app, ws), tab_divider(), body]
             .spacing(region.gap)

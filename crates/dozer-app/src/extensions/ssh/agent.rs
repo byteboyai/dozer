@@ -29,6 +29,6 @@ pub(crate) use gate::{auto_run_notice, decide};
 pub(crate) use local::LocalScope;
 pub(super) use local::{Destination, PartialFile};
 pub(crate) use lookup::request_host_id;
-pub(crate) use terminal_guard::line_dirty_after;
+pub(crate) use terminal_guard::{is_shell_prompt, is_waiting_for_input, line_dirty_after};
 pub(crate) use terminal_run::{RunEvent, Screen, TerminalRun, run_channel};
 pub(crate) use typing::{ActiveRun, TypeCheck, may_type};

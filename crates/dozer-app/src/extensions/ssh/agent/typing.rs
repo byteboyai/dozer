@@ -14,6 +14,10 @@ pub(crate) struct ActiveRun {
     pub run: Arc<tokio::sync::Mutex<TerminalRun>>,
     /// 敲进的是哪一个终端页签实例。
     pub instance: u64,
+    /// 用户接管过(或命令结束后用户已经在用终端):不再为这条命令锁终端。
+    pub released: bool,
+    /// 终端最近一次输出,用来区分"回到提示符"和输出中途像提示符的一行。
+    pub last_output: std::time::Instant,
 }
 
 /// 敲命令那一刻的终端状态。

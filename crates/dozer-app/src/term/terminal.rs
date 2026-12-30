@@ -61,12 +61,14 @@ pub(crate) fn terminal_pane<'a>(
         crate::extensions::agent_context::strip(&ws.agent_context, locale)
             .map(move |m| Message::AgentContext(pid, m)),
     );
-    let alert = app.visible_approval().map(|alert| {
-        let crate::panel_alert::AlertKey::Approval(id) = alert.key;
-        (
+    let alert = app.visible_approval().and_then(|alert| {
+        let crate::panel_alert::AlertKey::Approval(id) = alert.key else {
+            return None;
+        };
+        Some((
             id,
             crate::panel_alert::bar(&alert, locale, app.alert_max_height()),
-        )
+        ))
     });
     dozer_panel_agent::view::terminal::terminal_pane(
         &ws.agent,

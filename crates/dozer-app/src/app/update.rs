@@ -326,6 +326,9 @@ impl App {
                     self.approval_resolved(resolved);
                 }
             }
+            Message::SshTakeControl(project_id, host_id) => {
+                self.with_project(project_id, |ws, _| ws.ssh_take_control(&host_id));
+            }
             Message::SshTypeConfirmed(pending) => self.ssh_type_confirmed(*pending),
             Message::UnsavedExit(choice) => self.unsaved_choice(choice),
             Message::Toast(toast::Message::Push {

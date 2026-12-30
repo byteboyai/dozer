@@ -13,6 +13,8 @@ use iced_widget::{button, column, container, opaque, row, scrollable};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AlertKey {
     Approval(ApprovalId),
+    /// 一台主机终端上的 agent 命令(各主机的条画在各自的终端上,不需要主机号)。
+    SshRun,
 }
 
 #[derive(Debug, Clone)]

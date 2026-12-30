@@ -3588,6 +3588,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             let next_drag_expand = app.next_drag_hover_expand_wake();
             let next_toast = app.next_toast_wake();
             let next_approval = app.next_approval_wake();
+            app.settle_ssh_runs();
             let next_blink = app.next_blink_wake();
             let store_wake = app.store_removal_wake();
             let next_locale = app.next_locale_wake();

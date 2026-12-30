@@ -3224,7 +3224,8 @@ impl App {
         };
         let page_waits = matches!(
             self.projects.get(&project_id),
-            Some(WorkspaceSlot::Loaded(ws)) if ws.browser.awaits_user()
+            Some(WorkspaceSlot::Loaded(ws))
+                if ws.browser.awaits_user() || ws.ssh_awaits_user()
         );
         let blocked = page_waits || self.approvals.waits_for_project(project_id);
         crate::app::needs_user(&states, blocked)
@@ -3253,6 +3254,16 @@ impl App {
         }
     }
 
+    /// 每轮事件循环记下已经结束的 SSH 命令。
+    pub(crate) fn settle_ssh_runs(&mut self) {
+        let now = std::time::Instant::now();
+        for slot in self.projects.values_mut() {
+            if let WorkspaceSlot::Loaded(ws) = slot {
+                ws.ssh_settle_runs(now);
+            }
+        }
+    }
+
     /// 有页签在闪时按半周期排唤醒;没有就不空转。
     pub(crate) fn next_blink_wake(&self) -> Option<std::time::Duration> {
         self.project_order
@@ -3260,6 +3271,13 @@ impl App {
             .any(|id| self.project_needs_user(*id))
             .then_some(())
             .or_else(|| self.home_browser.awaits_user().then_some(()))
+            // SSH 终端锁着时要定时重看屏幕,好在命令结束后撤掉红条。
+            .or_else(|| {
+                self.projects
+                    .values()
+                    .any(|slot| matches!(slot, WorkspaceSlot::Loaded(ws) if ws.ssh_any_locked()))
+                    .then_some(())
+            })
             .map(|()| std::time::Duration::from_millis(crate::app::BLINK_HALF_MS as u64))
     }
 
@@ -3287,10 +3305,13 @@ impl App {
 
     /// 每轮事件循环记下屏幕上的审批条;`covered` = 有别的弹窗窗口盖着。
     pub(crate) fn sync_alert_arming(&mut self, covered: bool) {
-        let visible = self.visible_approval().filter(|_| !covered).map(|alert| {
-            let crate::panel_alert::AlertKey::Approval(id) = alert.key;
-            id
-        });
+        let visible = self
+            .visible_approval()
+            .filter(|_| !covered)
+            .and_then(|alert| match alert.key {
+                crate::panel_alert::AlertKey::Approval(id) => Some(id),
+                crate::panel_alert::AlertKey::SshRun => None,
+            });
         crate::approval::Shown::track(&mut self.approval_shown, visible, std::time::Instant::now());
     }
 

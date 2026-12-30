@@ -91,6 +91,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
@@ -263,6 +264,19 @@ fn next_git_owner() -> u64 {
     NEXT_GIT_OWNER
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         .wrapping_add(1)
+}
+
+/// 提示符出现后安静这么久,才算没人收集的命令结束了。
+const PROMPT_SETTLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// agent 命令与用户对 SSH 终端的占用。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SshControl {
+    Free,
+    /// agent 的命令在跑,用户输入被挡住。
+    Locked,
+    /// 命令在问密码或 y/n,轮到用户。
+    WaitingUser,
 }
 
 pub struct Workspace {
@@ -740,7 +754,9 @@ impl Workspace {
         let Some((host_id, _kind)) = self.ssh_active.clone() else {
             return;
         };
-        self.ssh_user_typed(&host_id, &bytes);
+        if !self.ssh_accept_input(&host_id, &bytes, std::time::Instant::now()) {
+            return;
+        }
         let Some(tab) = self
             .ssh_tabs
             .iter()
@@ -750,6 +766,133 @@ impl Workspace {
         };
         let svc: StdArc<dyn SessionService> = StdArc::new(io.client.clone());
         dozer_panel_agent::tabs::send_to_tab(tab, &svc, &io.handle, bytes);
+    }
+
+    /// 用户的按键/粘贴能不能进这台主机的终端;能的话顺便记账。agent 的命令在跑时
+    /// 挡掉,免得误操作打断它(要中断先点"我来操作")。
+    pub(crate) fn ssh_accept_input(&mut self, host_id: &str, bytes: &[u8], now: Instant) -> bool {
+        match self.ssh_control_at(host_id, now) {
+            SshControl::Locked => return false,
+            // 命令已经结束、终端归用户了:这条命令以后不再锁。
+            SshControl::Free => {
+                if let Some(active) = self.ssh_runs.get_mut(host_id) {
+                    active.released = true;
+                }
+            }
+            SshControl::WaitingUser => {}
+        }
+        self.ssh_user_typed(host_id, bytes);
+        true
+    }
+
+    /// 已经结束的命令记下来:之后后台任务再打印东西,不能把终端重新锁上。
+    pub(crate) fn ssh_settle_runs(&mut self, now: Instant) {
+        let done: Vec<String> = self
+            .ssh_runs
+            .iter()
+            .filter(|(host, active)| {
+                !active.released && self.ssh_control_at(host, now) == SshControl::Free
+            })
+            .map(|(host, _)| host.clone())
+            .collect();
+        for host in done {
+            if let Some(active) = self.ssh_runs.get_mut(&host) {
+                active.released = true;
+            }
+        }
+    }
+
+    /// 此刻这台主机的终端归谁。
+    pub(crate) fn ssh_control_at(&self, host_id: &str, now: Instant) -> SshControl {
+        let Some(active) = self.ssh_runs.get(host_id).filter(|a| !a.released) else {
+            return SshControl::Free;
+        };
+        let Some(tab) = self
+            .ssh_terminal_tab(host_id)
+            .filter(|tab| tab.alive && tab.tab_id == active.tab_id)
+        else {
+            return SshControl::Free;
+        };
+        // 拿不到锁 = 有调用正在收集,命令还在进行。
+        if active.run.try_lock().is_ok_and(|run| run.finished()) {
+            return SshControl::Free;
+        }
+        let (before, after) = tab.model.cursor_line();
+        if ssh::agent::is_waiting_for_input(&before) {
+            return SshControl::WaitingUser;
+        }
+        // 没人在收集时靠屏幕判断命令结束:回到提示符,且安静了一会儿。
+        let back_at_prompt = !self.ssh_awaiting.contains(host_id)
+            && ssh::agent::is_shell_prompt(&before, &after)
+            && now.saturating_duration_since(active.last_output) >= PROMPT_SETTLE;
+        if back_at_prompt {
+            SshControl::Free
+        } else {
+            SshControl::Locked
+        }
+    }
+
+    /// 有没有哪台主机的命令在等用户回答。
+    pub(crate) fn ssh_awaits_user(&self) -> bool {
+        let now = Instant::now();
+        self.ssh_runs
+            .keys()
+            .any(|host| self.ssh_control_at(host, now) == SshControl::WaitingUser)
+    }
+
+    /// 有没有哪台主机的终端正锁着(要定时重看屏幕)。
+    pub(crate) fn ssh_any_locked(&self) -> bool {
+        let now = Instant::now();
+        self.ssh_runs
+            .keys()
+            .any(|host| self.ssh_control_at(host, now) == SshControl::Locked)
+    }
+
+    /// 红条"我来操作":解锁;agent 那边按用户接手处理,停止收集输出。
+    pub(crate) fn ssh_take_control(&mut self, host_id: &str) {
+        if let Some(active) = self.ssh_runs.get_mut(host_id) {
+            active.released = true;
+            active
+                .events
+                .send(ssh::agent::RunEvent::UserInput { submits: false });
+        }
+    }
+
+    /// 这台主机终端上方的红条。
+    pub(crate) fn ssh_alert(
+        &self,
+        host_id: &str,
+        locale: &str,
+    ) -> Option<crate::panel_alert::PanelAlert> {
+        let tr = |key: &str, fallback: &str| crate::i18n::host_text(key, fallback, locale);
+        let (title, buttons) = match self.ssh_control_at(host_id, Instant::now()) {
+            SshControl::Free => return None,
+            SshControl::Locked => (
+                tr("ssh.alert.locked", "An agent is using this terminal"),
+                self.project
+                    .as_ref()
+                    .map(|p| crate::panel_alert::AlertButton {
+                        label: tr("ssh.alert.take_control", "Let me operate"),
+                        emphasis: true,
+                        on_press: crate::app::Message::SshTakeControl(p.id, host_id.to_string()),
+                    })
+                    .into_iter()
+                    .collect(),
+            ),
+            SshControl::WaitingUser => (
+                tr("ssh.alert.waiting", "The command is waiting for your input"),
+                Vec::new(),
+            ),
+        };
+        Some(crate::panel_alert::PanelAlert {
+            key: crate::panel_alert::AlertKey::SshRun,
+            title,
+            source: None,
+            fields: Vec::new(),
+            detail: None,
+            waiting: 0,
+            buttons,
+        })
     }
 
     /// 用户往这台主机的终端里发了字节(按键或粘贴;终端自动应答不走这里)。
@@ -862,6 +1005,8 @@ impl Workspace {
                 tab_id,
                 run,
                 instance,
+                released: false,
+                last_output: std::time::Instant::now(),
             },
         );
         Ok(guard)
@@ -891,18 +1036,20 @@ impl Workspace {
         let Some(tab) = self.ssh_tabs.iter().find(|t| t.tab_id == tab_id) else {
             return;
         };
-        let Some(host_id) = tab.info.id.strip_prefix("ssh:") else {
+        let Some(host_id) = tab.info.id.strip_prefix("ssh:").map(str::to_string) else {
             return;
         };
+        let host_id = host_id.as_str();
         self.ssh_awaiting.remove(host_id);
+        let (before, after) = tab.model.cursor_line();
         let Some(active) = self
             .ssh_runs
-            .get(host_id)
+            .get_mut(host_id)
             .filter(|active| active.tab_id == tab_id)
         else {
             return;
         };
-        let (before, after) = tab.model.cursor_line();
+        active.last_output = Instant::now();
         active.events.send(ssh::agent::RunEvent::Output {
             bytes: bytes.to_vec(),
             screen: ssh::agent::Screen {

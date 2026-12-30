@@ -1,13 +1,13 @@
 //! agent 敲进用户终端这条路在 `Workspace` 上的行为。
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use dozer_model::{AgentKind, AgentState, SessionInfo};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::osc::OscScanner;
 use crate::term::term_model::TerminalModel;
-use crate::workspace::{SessionTab, SshOut, TabBackend, Workspace};
+use crate::workspace::{SessionTab, SshControl, SshOut, TabBackend, Workspace};
 
 /// 一个停在 `h$ ` 提示符的终端页签;返回值收到的就是发往远端的字节。
 fn terminal(rt: &tokio::runtime::Runtime) -> (Workspace, UnboundedReceiver<SshOut>) {
@@ -232,4 +232,79 @@ fn output_from_another_tab_is_not_collected() {
         .block_on(guard.collect(Duration::from_millis(10)))
         .unwrap();
     assert_eq!(report.output, "");
+}
+
+fn start(ws: &mut Workspace, command: &str) -> impl Sized + use<> {
+    ws.ssh_agent_type("a1", Some(1), None, command)
+        .expect("typed")
+}
+
+#[test]
+fn a_running_agent_command_locks_the_terminal_until_taken_over() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, _rx) = terminal(&rt);
+    let now = Instant::now();
+    assert_eq!(ws.ssh_control_at("a1", now), SshControl::Free);
+    let _guard = start(&mut ws, "tail -f log");
+    output(&mut ws, b"tail -f log\r\nline\r\n");
+    assert_eq!(ws.ssh_control_at("a1", now), SshControl::Locked);
+    assert!(!ws.ssh_accept_input("a1", b"x", now));
+    assert!(!ws.ssh_line_dirty.get("a1").copied().unwrap_or(false));
+    ws.ssh_take_control("a1");
+    assert_eq!(ws.ssh_control_at("a1", now), SshControl::Free);
+    assert!(ws.ssh_accept_input("a1", b"\x03", now));
+}
+
+#[test]
+fn a_prompt_for_input_unlocks_until_it_is_answered() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    for question in [
+        &b"sudo ls\r\n[sudo] password for me: "[..],
+        &b"apt install x\r\nContinue? [y/n]"[..],
+    ] {
+        let (mut ws, _rx) = terminal(&rt);
+        let _guard = start(&mut ws, "cmd");
+        output(&mut ws, question);
+        let now = Instant::now();
+        assert_eq!(ws.ssh_control_at("a1", now), SshControl::WaitingUser);
+        assert!(ws.ssh_awaits_user());
+        assert!(ws.ssh_accept_input("a1", b"y\r", now));
+        output(&mut ws, b"\r\nworking\r\n");
+        assert_eq!(ws.ssh_control_at("a1", Instant::now()), SshControl::Locked);
+        assert!(!ws.ssh_awaits_user());
+    }
+}
+
+#[test]
+fn the_lock_ends_once_the_shell_is_back_even_if_nobody_collects() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, _rx) = terminal(&rt);
+    drop(start(&mut ws, "ls"));
+    let before = Instant::now();
+    output(&mut ws, b"ls\r\na\r\nh$ ");
+    assert_eq!(
+        ws.ssh_control_at("a1", before),
+        SshControl::Locked,
+        "a prompt-like line mid-output must not unlock at once"
+    );
+    let later = Instant::now() + Duration::from_secs(2);
+    assert_eq!(ws.ssh_control_at("a1", later), SshControl::Free);
+    // The person types: the finished command must not lock the line again.
+    assert!(ws.ssh_accept_input("a1", b"l", later));
+    let _ = ws.ssh_tabs[0].model.feed(b"l");
+    assert_eq!(ws.ssh_control_at("a1", later), SshControl::Free);
+
+    // Once seen finished, later background output must not lock it again.
+    let (mut ws, _rx) = terminal(&rt);
+    drop(start(&mut ws, "make &"));
+    output(&mut ws, b"make &\r\nh$ ");
+    let later = Instant::now() + Duration::from_secs(2);
+    ws.ssh_settle_runs(later);
+    output(&mut ws, b"\r\nbuilding...\r\n");
+    assert_eq!(ws.ssh_control_at("a1", later), SshControl::Free);
+
+    let (mut ws, _rx) = terminal(&rt);
+    drop(start(&mut ws, "sleep 9"));
+    ws.ssh_tabs.clear();
+    assert_eq!(ws.ssh_control_at("a1", later), SshControl::Free);
 }
