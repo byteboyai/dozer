@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(found.keys().copied().collect::<Vec<_>>(), [tagged]);
     }
 
-    /// 任务详情能列出的提交(见 `todo_links`),Git Log 上也要能看到标记:
+    /// 任务详情能列出的提交(见 `dozer_panel_todo::detail_links`),Git Log 上也要能看到标记:
     /// 上限不能跟着列表的首屏条数走。
     #[test]
     fn commits_beyond_the_list_page_are_still_marked() {

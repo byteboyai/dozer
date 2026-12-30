@@ -19,6 +19,7 @@ ui = [
     "dep:byteui",
     "dep:bytehost-core",
     "dep:bytehost-desktop",
+    "dep:bytegit",
     "dep:tokio",
     "dep:iced_widget",
     "dep:iced_renderer",
@@ -34,6 +35,8 @@ dozer-capability = { path = "../dozer-capability", features = ["schema"], option
 byteui = { workspace = true, optional = true }
 bytehost-core = { workspace = true, optional = true }
 bytehost-desktop = { workspace = true, optional = true }
+# 关联提交认定(detail_links)要读仓库;tag 统一在 workspace 声明,图里只有一份 bytegit。
+bytegit = { workspace = true, optional = true }
 serde.workspace = true
 libc.workspace = true
 serde_json.workspace = true
@@ -44,3 +47,4 @@ iced_renderer = { version = "0.14", optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+bytegit = { workspace = true, features = ["testutil"] }

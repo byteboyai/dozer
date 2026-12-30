@@ -21,7 +21,6 @@ mod state;
 pub(crate) mod task_badges;
 mod todo_detail_file;
 mod todo_execution;
-mod todo_links;
 mod update;
 pub(crate) use update::file_updated;
 mod view;

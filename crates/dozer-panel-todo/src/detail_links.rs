@@ -10,10 +10,10 @@ use dozer_model::links::{
     CommitFacts, MAX_COMMITS, ReviewedCommit, apply_reviews, classify, floor_to_second,
     is_self_review,
 };
-use dozer_model::{CommitReview, RequirementReview, WorkInterval};
-use dozer_panel_todo::links::{
-    DetailLinks, LinkedCommit, LinkedSession, RequirementBlock, ReviewMark,
-};
+use dozer_model::{CommitReview, RequirementReview, TodoInfo, TodoWorkState, WorkInterval};
+use dozer_services::TodoService;
+
+use crate::links::{DetailLinks, LinkedCommit, LinkedSession, RequirementBlock, ReviewMark};
 
 /// 提交改了几个文件。提交号决定内容,算过就记着;读失败不记。
 fn file_count(repo: &Repo, id: CommitId, sha: &str) -> usize {
@@ -31,7 +31,7 @@ fn file_count(repo: &Repo, id: CommitId, sha: &str) -> usize {
     files.len()
 }
 
-pub(crate) struct LinkQuery {
+pub struct LinkQuery {
     pub todo_id: i64,
     pub created_ms: u64,
     pub intervals: Vec<WorkInterval>,
@@ -44,6 +44,42 @@ pub(crate) struct LinkQuery {
     pub text: String,
     /// 这条任务的要求复核。
     pub requirement_reviews: Vec<RequirementReview>,
+}
+
+/// 拉齐三个查询并组装 [`LinkQuery`]。任一查询失败按"没有记录"处理——弹窗照常
+/// 打开,只是少显示一块;`now_ms` 由宿主传入,口径与宿主其它计时一致。
+pub async fn fetch_query(
+    service: &dyn TodoService,
+    project_id: i64,
+    item: &TodoInfo,
+    now_ms: u64,
+) -> LinkQuery {
+    let intervals = service
+        .list_work_intervals(item.id)
+        .await
+        .unwrap_or_default();
+    let reviews = service
+        .list_commit_reviews(project_id, Some(item.id))
+        .await
+        .unwrap_or_default();
+    let requirement_reviews = service
+        .list_requirement_reviews(item.id)
+        .await
+        .unwrap_or_default();
+    LinkQuery {
+        todo_id: item.id,
+        created_ms: item.created_ms,
+        intervals,
+        now_ms,
+        want_uncommitted: !item.done
+            && matches!(
+                item.work_state,
+                Some(TodoWorkState::InProgress | TodoWorkState::Review)
+            ),
+        reviews,
+        text: item.text.clone(),
+        requirement_reviews,
+    }
 }
 
 fn requirement_blocks(reviews: &[RequirementReview], text: &str) -> Vec<RequirementBlock> {
@@ -78,7 +114,7 @@ fn mark_new_changes(links: &mut DetailLinks, reviews: &[RequirementReview]) {
     }
 }
 
-pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
+pub fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
     let mut links = DetailLinks {
         sessions: query
             .intervals
@@ -160,7 +196,11 @@ pub(crate) fn collect(dir: &Path, query: LinkQuery) -> DetailLinks {
 mod tests {
     use super::*;
     use bytegit::testutil::TempRepo;
-    use dozer_model::{CommitReview, RequirementItem, RequirementReview, RequirementVerdict};
+    use dozer_model::{
+        CategoryInfo, CategoryMoveDirection, CommitReview, RequirementItem, RequirementReview,
+        RequirementVerdict, TodoInfo, TodoStoredStatus, TodoWorkState,
+    };
+    use dozer_services::{BoxFuture, ServiceError, ServiceErrorKind, TodoService};
 
     fn query(intervals: Vec<WorkInterval>) -> LinkQuery {
         LinkQuery {
@@ -351,5 +391,195 @@ mod tests {
         t.commit_file_at("a.txt", "a", "todo #7", 99_000);
         amend_at(t.path(), 100_002);
         assert_eq!(collect(t.path(), query(Vec::new())).confirmed.len(), 1);
+    }
+
+    // ---- fetch_query ----
+
+    fn commit_review() -> CommitReview {
+        CommitReview {
+            todo_id: 7,
+            sha: "a".into(),
+            belongs: true,
+            reason: "because".into(),
+            agent: "codex".into(),
+            session_id: Some("s".into()),
+            conversation_id: None,
+            created_ms: 1,
+        }
+    }
+
+    fn item(done: bool, state: Option<TodoWorkState>) -> TodoInfo {
+        let mut item: TodoInfo = serde_json::from_value(serde_json::json!({
+            "id": 7, "project_id": 1, "text": "任务", "done": done, "rank": 0,
+            "created_ms": 100_000_500, "completed_at_ms": null, "plan_date": null,
+            "dispatch_session_id": null, "dispatch_at_ms": null,
+        }))
+        .unwrap();
+        item.work_state = state;
+        item
+    }
+
+    /// 三个查询要么各回一条记录,要么全部报错;其余方法用不到。
+    struct FetchFake {
+        fail: bool,
+    }
+
+    fn err() -> ServiceError {
+        ServiceError::new(ServiceErrorKind::Protocol, "down")
+    }
+
+    impl TodoService for FetchFake {
+        fn list_work_intervals(
+            &self,
+            _todo_id: i64,
+        ) -> BoxFuture<'_, Result<Vec<WorkInterval>, ServiceError>> {
+            let fail = self.fail;
+            Box::pin(async move {
+                if fail {
+                    Err(err())
+                } else {
+                    Ok(vec![interval()])
+                }
+            })
+        }
+        fn list_commit_reviews(
+            &self,
+            _project_id: i64,
+            _todo_id: Option<i64>,
+        ) -> BoxFuture<'_, Result<Vec<CommitReview>, ServiceError>> {
+            let fail = self.fail;
+            Box::pin(async move {
+                if fail {
+                    Err(err())
+                } else {
+                    Ok(vec![commit_review()])
+                }
+            })
+        }
+        fn list_requirement_reviews(
+            &self,
+            _todo_id: i64,
+        ) -> BoxFuture<'_, Result<Vec<RequirementReview>, ServiceError>> {
+            let fail = self.fail;
+            Box::pin(async move {
+                if fail {
+                    Err(err())
+                } else {
+                    Ok(vec![requirement_review(false, &[], "任务")])
+                }
+            })
+        }
+        fn list_todos(&self, _p: i64) -> BoxFuture<'_, Result<Vec<TodoInfo>, ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn list_categories(
+            &self,
+            _p: i64,
+        ) -> BoxFuture<'_, Result<Vec<CategoryInfo>, ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn add_todo(&self, _p: i64, _t: String) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn toggle_todo(&self, _i: i64, _d: bool) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn edit_todo_text(&self, _i: i64, _t: String) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn delete_todo(&self, _i: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn reorder_todo(
+            &self,
+            _i: i64,
+            _a: Option<i64>,
+        ) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn set_todo_plan_date(
+            &self,
+            _i: i64,
+            _d: Option<String>,
+        ) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn set_todo_status(
+            &self,
+            _i: i64,
+            _s: TodoStoredStatus,
+        ) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn set_todo_category(
+            &self,
+            _i: i64,
+            _c: Option<i64>,
+        ) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn add_category(
+            &self,
+            _p: i64,
+            _par: Option<i64>,
+            _n: String,
+        ) -> BoxFuture<'_, Result<CategoryInfo, ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn rename_category(&self, _i: i64, _n: String) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn delete_category(&self, _i: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn reparent_category(
+            &self,
+            _i: i64,
+            _p: Option<i64>,
+        ) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+        fn move_category_sibling(
+            &self,
+            _i: i64,
+            _d: CategoryMoveDirection,
+        ) -> BoxFuture<'_, Result<(), ServiceError>> {
+            Box::pin(async { unreachable!() })
+        }
+    }
+
+    #[test]
+    fn fetch_query_wants_uncommitted_only_while_in_progress_or_review() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let svc = FetchFake { fail: false };
+        let want = |done: bool, state: Option<TodoWorkState>| {
+            rt.block_on(fetch_query(&svc, 1, &item(done, state), 200_000_000))
+                .want_uncommitted
+        };
+        assert!(want(false, Some(TodoWorkState::InProgress)));
+        assert!(want(false, Some(TodoWorkState::Review)));
+        assert!(!want(true, Some(TodoWorkState::Review)), "做完的不再报");
+        assert!(!want(false, None));
+
+        let q = rt.block_on(fetch_query(&svc, 1, &item(false, None), 200_000_000));
+        assert_eq!((q.todo_id, q.created_ms, q.now_ms), (7, 100_000_500, 200_000_000));
+        assert_eq!(q.text, "任务");
+        assert_eq!(q.intervals.len(), 1);
+        assert_eq!(q.reviews.len(), 1);
+        assert_eq!(q.requirement_reviews.len(), 1);
+
+        // 三个查询都报错不是失败:得到空集合,弹窗照常打开。
+        let failing = FetchFake { fail: true };
+        let q = rt.block_on(fetch_query(
+            &failing,
+            1,
+            &item(false, Some(TodoWorkState::Review)),
+            1,
+        ));
+        assert!(q.intervals.is_empty());
+        assert!(q.reviews.is_empty());
+        assert!(q.requirement_reviews.is_empty());
     }
 }

@@ -2658,6 +2658,7 @@ dependencies = [
 name = "dozer-panel-todo"
 version = "0.1.0"
 dependencies = [
+ "bytegit",
  "bytehost-core",
  "bytehost-desktop",
  "byteui",

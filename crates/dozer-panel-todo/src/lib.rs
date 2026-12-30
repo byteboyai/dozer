@@ -14,6 +14,8 @@ pub mod adapter;
 #[cfg(feature = "ui")]
 mod category_drag;
 #[cfg(feature = "ui")]
+pub mod detail_links;
+#[cfg(feature = "ui")]
 pub mod detail_web;
 #[cfg(feature = "ui")]
 mod filter;

@@ -1,8 +1,8 @@
 //! Task execution requests, polling lifetime and project/task/revision routing.
 use super::todo_detail_file;
-use super::todo_links;
 use super::*;
 use crate::extensions::{git_log, toast, todo};
+use dozer_panel_todo::detail_links;
 
 impl App {
     /// 详情弹窗切页签时重算关联区;同一条任务上一次还没算完就不重复发。
@@ -92,45 +92,17 @@ impl App {
         else {
             return;
         };
-        let (todo_id, created_ms) = (item.id, item.created_ms);
-        let text = item.text.clone();
-        let want_uncommitted = !item.done
-            && matches!(
-                item.work_state,
-                Some(dozer_model::TodoWorkState::InProgress | dozer_model::TodoWorkState::Review)
-            );
+        let todo_id = item.id;
+        let item = item.clone();
         let service = crate::host_adapters::services::services_for(&self.client).todo;
         let proxy = self.proxy.clone();
         let task = self.handle.spawn(async move {
-            // 旧 dozerd 不认识这个请求:按没有时段处理,提交说明里的编号照样能认。
-            let intervals = service
-                .list_work_intervals(todo_id)
-                .await
-                .unwrap_or_default();
             let now_ms = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as u64);
-            // 读不到(旧 dozerd)按没有复核处理。
-            let reviews = service
-                .list_commit_reviews(project_id, Some(todo_id))
-                .await
-                .unwrap_or_default();
-            let requirement_reviews = service
-                .list_requirement_reviews(todo_id)
-                .await
-                .unwrap_or_default();
-            let query = todo_links::LinkQuery {
-                todo_id,
-                created_ms,
-                intervals,
-                now_ms,
-                want_uncommitted,
-                reviews,
-                text,
-                requirement_reviews,
-            };
+            let query = detail_links::fetch_query(&*service, project_id, &item, now_ms).await;
             let Ok(links) =
-                tokio::task::spawn_blocking(move || todo_links::collect(&repo, query)).await
+                tokio::task::spawn_blocking(move || detail_links::collect(&repo, query)).await
             else {
                 return;
             };
