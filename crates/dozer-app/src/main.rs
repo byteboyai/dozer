@@ -20,6 +20,7 @@ mod locale_cache;
 mod menu_spec;
 mod open_projects;
 mod osc;
+mod panel_alert;
 mod panel_host;
 mod panel_layouts;
 mod panel_registry;
