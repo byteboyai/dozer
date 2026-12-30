@@ -123,16 +123,24 @@ fn tab_bar<'a, M: Clone + 'static>(
 ) -> El<'a, M> {
     let scope = host.tab_scope();
     let key = |tab_id: usize| TabKey { scope, tab_id };
+    let red = byteui::theme::color::current().red;
+    let mut tints = Vec::new();
+    for tab in &state.tabs {
+        if host.attention(tab.tab_id).is_some() {
+            tints.push((key(tab.tab_id), red));
+        }
+    }
     let tabs: Vec<Tab<'a, TabKey, M>> = state
         .tabs
         .iter()
         .map(|tab| Tab {
             id: key(tab.tab_id),
             title: tab_title(tab.agent, tab.cwd.as_deref(), &tab.info.name),
-            prefix: Some(byteui::feedback::status::dot(dot_color(
-                tab.agent_state,
-                tab.alive,
-            ))),
+            prefix: Some(byteui::feedback::status::dot(
+                host.attention(tab.tab_id)
+                    .map(|a| iced_widget::core::Color { a, ..red })
+                    .unwrap_or_else(|| dot_color(tab.agent_state, tab.alive)),
+            )),
             suffix: None,
             closable: true,
         })
@@ -140,7 +148,8 @@ fn tab_bar<'a, M: Clone + 'static>(
     let active = state.tabs.get(state.active).map(|tab| key(tab.tab_id));
     let wrap = host.wrap_fn();
     let clipped = TabBar::new(tabs, active, move |event| wrap(Message::TabBar(event)))
-        .drag_epoch(host.tab_drag_epoch());
+        .drag_epoch(host.tab_drag_epoch())
+        .title_tints(tints);
     let overflow = host.overflow_button(
         state.tabs.len(),
         host.wrap(Message::OverflowToggle { at: None }),

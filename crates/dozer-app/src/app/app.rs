@@ -3204,6 +3204,35 @@ impl App {
         }
     }
 
+    /// 这个项目里有没有事卡着等用户。没加载工作区的项目只知道启动时的状态点。
+    pub(crate) fn project_needs_user(&self, project_id: i64) -> bool {
+        let states: Vec<_> = match self.projects.get(&project_id) {
+            Some(WorkspaceSlot::Loaded(ws)) => ws
+                .tabs
+                .iter()
+                .filter(|t| t.alive && t.agent != dozer_core::protocol::AgentKind::Unknown)
+                .map(|t| t.agent_state)
+                .collect(),
+            Some(WorkspaceSlot::Stub { activity, .. }) => {
+                let waiting = dozer_core::protocol::AgentState::AwaitingInput;
+                (*activity == Some(crate::app::agent_state_dot(waiting)))
+                    .then_some(waiting)
+                    .into_iter()
+                    .collect()
+            }
+            None => Vec::new(),
+        };
+        crate::app::needs_user(&states, self.approvals.waits_for_project(project_id))
+    }
+
+    /// 有页签在闪时按半周期排唤醒;没有就不空转。
+    pub(crate) fn next_blink_wake(&self) -> Option<std::time::Duration> {
+        self.project_order
+            .iter()
+            .any(|id| self.project_needs_user(*id))
+            .then(|| std::time::Duration::from_millis(crate::app::BLINK_HALF_MS as u64))
+    }
+
     /// 此刻 agent 面板上该显示的审批:工作区页、终端区看得见、当前项目有待审批。
     pub(crate) fn visible_approval(&self) -> Option<crate::panel_alert::PanelAlert> {
         if self.current_page == AppPage::Home || !self.terminal_visible() {
@@ -5601,6 +5630,20 @@ mod tests {
     ///
     /// 用 `AgentKind::Claude` 代表真实 agent,与下面
     /// `project_dot_unknown_agent_*` 系列(Unknown agent 的死会话灰点)分开测。
+    #[test]
+    fn only_waiting_for_the_user_flags_a_tab() {
+        use crate::app::{blink_alpha, needs_user};
+        use dozer_core::protocol::AgentState::*;
+        assert!(!needs_user(&[Running, TurnEnded, Idle], false));
+        assert!(needs_user(&[Running, AwaitingInput], false));
+        assert!(needs_user(&[Idle], true));
+        assert!(needs_user(&[], true));
+        assert_eq!(blink_alpha(0), 1.0);
+        assert_eq!(blink_alpha(499), 1.0);
+        assert_eq!(blink_alpha(500), 0.25);
+        assert_eq!(blink_alpha(1000), 1.0);
+    }
+
     #[test]
     fn project_dot_color_priority() {
         use dozer_core::protocol::AgentKind::Claude;

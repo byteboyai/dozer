@@ -75,6 +75,11 @@ pub trait PanelDisplay<'a, M: Clone + 'a> {
     /// 页签栏里页签身份的范围(项目 id):各项目的 `tab_id` 都从 0 起,不带范围
     /// 切项目时控件里的悬停/滚动状态会串。
     fn tab_scope(&self) -> u64;
+    /// 这个页签有事卡着等用户时返回红点此刻的不透明度(标题标红、红点闪烁);
+    /// 默认从不。
+    fn attention(&self, _tab_id: usize) -> Option<f32> {
+        None
+    }
     /// 宿主在别处(如原生视图上)收到松手时递增,页签栏据此结束拖拽。
     fn tab_drag_epoch(&self) -> u64;
     /// 把面板消息包成产品消息的 `'static` 函数(页签栏回调要脱离 `&self`)。

@@ -3582,12 +3582,13 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             let next_drag_expand = app.next_drag_hover_expand_wake();
             let next_toast = app.next_toast_wake();
             let next_approval = app.next_approval_wake();
+            let next_blink = app.next_blink_wake();
             let store_wake = app.store_removal_wake();
             let next_locale = app.next_locale_wake();
             // Browser Use 的条件等待/拖拽：事件环只在输入和 CEF 自己的调度时醒，
             // 这类定时操作要自己排下一拍。
             let next_browser_timed = browser_native.cef_timed_poll_interval();
-            let wakes: [(bool, Duration); 15] = [
+            let wakes: [(bool, Duration); 16] = [
                 (
                     app.any_hover_anim_active(),
                     crate::event::HOVER_ANIM_INTERVAL,
@@ -3617,6 +3618,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     next_approval.is_some(),
                     next_approval.unwrap_or(Duration::ZERO),
                 ),
+                (next_blink.is_some(), next_blink.unwrap_or(Duration::ZERO)),
                 // An in-flight fetch wakes us through its completion event;
                 // only schedule the next poll when no request is pending.
                 (next_locale.is_some(), next_locale.unwrap_or(Duration::ZERO)),

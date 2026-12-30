@@ -488,6 +488,30 @@ pub(crate) fn winning_agent_state(alive_states: &[AgentState]) -> Option<AgentSt
     .find(|candidate| alive_states.contains(candidate))
 }
 
+/// 页签要不要闪红:有事卡着等用户——某个会话在等输入,或 `blocked`(有审批在等等)。
+pub(crate) fn needs_user(alive_states: &[AgentState], blocked: bool) -> bool {
+    blocked || alive_states.contains(&AgentState::AwaitingInput)
+}
+
+/// 闪烁半周期。
+pub(crate) const BLINK_HALF_MS: u128 = 500;
+
+/// 闪烁红点此刻的不透明度。
+pub(crate) fn blink_alpha(since_start_ms: u128) -> f32 {
+    if (since_start_ms / BLINK_HALF_MS).is_multiple_of(2) {
+        1.0
+    } else {
+        0.25
+    }
+}
+
+/// 所有页签共用一个相位,一起明暗。
+pub(crate) fn blink_now() -> f32 {
+    static START: std::sync::LazyLock<std::time::Instant> =
+        std::sync::LazyLock::new(std::time::Instant::now);
+    blink_alpha(START.elapsed().as_millis())
+}
+
 /// 胜出状态 → 颜色。不另造一套表,直接问既有 `dot_color`——页签点与 tab
 /// 点讲的是同一种语言,两份颜色表迟早会漂。
 pub(crate) fn agent_state_dot(state: AgentState) -> Color {

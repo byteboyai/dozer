@@ -177,6 +177,18 @@ impl<'a> PanelDisplay<'a, Message> for DozerDisplay<'a> {
     fn term_event_fn(&self) -> fn(TermEvent) -> Message {
         |event| crate::term::term_view::map_event(crate::term::terminal::TermTarget::Shared, event)
     }
+    fn attention(&self, tab_id: usize) -> Option<f32> {
+        let ws = self.app.active_workspace()?;
+        let tab = ws.tabs.iter().find(|t| t.tab_id == tab_id && t.alive)?;
+        let states: &[_] = if tab.agent == dozer_core::protocol::AgentKind::Unknown {
+            &[]
+        } else {
+            std::slice::from_ref(&tab.agent_state)
+        };
+        crate::app::needs_user(states, self.app.approvals.waits_for_session(&tab.info.id))
+            .then(crate::app::blink_now)
+    }
+
     fn tab_scope(&self) -> u64 {
         self.project_id as u64
     }

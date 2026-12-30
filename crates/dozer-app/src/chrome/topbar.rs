@@ -356,6 +356,7 @@ fn project_tab_entries(app: &App) -> Vec<ProjectTabEntry> {
                 id,
                 name: info.name.clone(),
                 dot: *activity,
+                attention: None,
             },
             WorkspaceSlot::Loaded(ws) => ProjectTabEntry {
                 id,
@@ -371,7 +372,12 @@ fn project_tab_entries(app: &App) -> Vec<ProjectTabEntry> {
                         )
                     }),
                 dot: project_tab_dot(ws),
+                attention: None,
             },
+        })
+        .map(|mut entry| {
+            entry.attention = app.project_needs_user(entry.id).then(crate::app::blink_now);
+            entry
         })
         .collect()
 }
@@ -382,6 +388,8 @@ struct ProjectTabEntry {
     name: String,
     /// 状态点颜色;`None` = 不画状态点。
     dot: Option<Color>,
+    /// 有事卡着等用户:标题变红,红点按这个不透明度闪。
+    attention: Option<f32>,
 }
 
 /// 顶栏项目页签行:固定默认宽 + 拥挤时均分收窄的页签 + 紧跟最后一片页签之后的"＋"。
@@ -447,6 +455,7 @@ fn project_tabs_row(
                 id: entry.id,
                 name: entry.name.clone(),
                 dot: entry.dot,
+                attention: entry.attention,
                 active,
                 close_hover_t,
                 title_hover_t,
@@ -677,6 +686,8 @@ pub(crate) struct ProjectTabItem {
     pub id: i64,
     pub name: String,
     pub dot: Option<Color>,
+    /// 有事卡着等用户时为红点此刻的不透明度。
+    pub attention: Option<f32>,
     pub active: bool,
     /// 关闭按钮的悬停进度(0..=1)。
     pub close_hover_t: f32,
@@ -694,6 +705,7 @@ fn project_tab_item<'a>(
         id,
         name,
         dot,
+        attention,
         active,
         close_hover_t,
         title_hover_t,
@@ -718,6 +730,8 @@ fn project_tab_item<'a>(
     let mut label = row![]
         .spacing(4)
         .align_y(iced_widget::core::Alignment::Center);
+    let red = byteui::theme::color::current().red;
+    let dot = attention.map(|alpha| Color { a: alpha, ..red }).or(dot);
     if let Some(color) = dot {
         label = label.push(byteui::feedback::status::dot(color));
     }
@@ -730,7 +744,9 @@ fn project_tab_item<'a>(
             // 不是靠下面 `label` 的 `.clip(true)` 单行截断——这正是"tab 标题
             // 处理较长内容时不应换行"这条验收反馈的根因。
             .wrapping(iced_widget::core::text::Wrapping::None)
-            .color(if active {
+            .color(if attention.is_some() {
+                red
+            } else if active {
                 // 选中态标题恒为金 `#F2D94E`(甲方动作专属色)。
                 byteui::theme::color::current().gold
             } else {

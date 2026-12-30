@@ -217,6 +217,18 @@ impl ApprovalQueue {
         self.items.front()
     }
 
+    /// 这个项目有没有在等用户批准的请求。
+    pub(crate) fn waits_for_project(&self, project_id: i64) -> bool {
+        self.items.iter().any(|p| p.project_id == project_id)
+    }
+
+    /// 这个会话发起的请求有没有在等用户批准。
+    pub(crate) fn waits_for_session(&self, session_id: &str) -> bool {
+        self.items
+            .iter()
+            .any(|p| p.request.session_id.as_deref() == Some(session_id))
+    }
+
     /// Waiting entries, oldest first.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &PendingApproval> {
         self.items.iter()
@@ -395,6 +407,19 @@ pub(crate) fn sanitize_detail(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_waiting_request_is_found_by_session_and_by_project() {
+        let now = Instant::now();
+        let (mut q, _) = queue_with(now, &["a"]);
+        let project = q.front().unwrap().project_id;
+        assert!(q.waits_for_project(project));
+        assert!(!q.waits_for_project(project + 1));
+        assert!(!q.waits_for_session("s1"), "no session on the request");
+        q.items[0].request.session_id = Some("s1".into());
+        assert!(q.waits_for_session("s1"));
+        assert!(!q.waits_for_session("s2"));
+    }
+
     #[test]
     fn approve_waits_500ms_and_deny_does_not() {
         let t0 = Instant::now();
