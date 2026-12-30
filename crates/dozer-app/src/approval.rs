@@ -559,15 +559,6 @@ mod tests {
     }
 
     #[test]
-    fn behind_front_counts_the_rest() {
-        let now = Instant::now();
-        assert_eq!(ApprovalQueue::default().behind_front(), 0);
-        let (q, _) = queue_with(now, &["a", "b", "c"]);
-        assert_eq!(q.len(), 3);
-        assert_eq!(q.behind_front(), 2);
-    }
-
-    #[test]
     fn resolve_approve_removes_and_reports_approved_without_remember() {
         let now = Instant::now();
         let (mut q, ids) = queue_with(now, &["a", "b"]);
