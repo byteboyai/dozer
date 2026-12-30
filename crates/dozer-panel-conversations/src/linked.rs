@@ -41,6 +41,36 @@ pub fn linked_todos(
         .collect()
 }
 
+/// 用 `TodoService` 供数的关联任务源:任务列表加项目的全部工作时段。
+pub struct ServiceTodoSource(pub std::sync::Arc<dyn dozer_services::TodoService>);
+
+impl crate::adapter::ConversationTodoSource for ServiceTodoSource {
+    fn todos_and_intervals(
+        &self,
+        project_id: i64,
+    ) -> dozer_services::BoxFuture<
+        '_,
+        Result<crate::adapter::ProjectTaskData, dozer_services::ServiceError>,
+    > {
+        Box::pin(async move {
+            let todos = self.0.list_todos(project_id).await?;
+            // 旧 dozerd 不认识时段请求:按没有时段处理,总结指向的任务照样能列。
+            let intervals = self
+                .0
+                .list_project_work_intervals(project_id)
+                .await
+                .unwrap_or_else(|error| {
+                    crate::log::warn(
+                        "读取任务工作时段失败",
+                        &format!("project {project_id}: {error}"),
+                    );
+                    Vec::new()
+                });
+            Ok((todos, intervals))
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -106,6 +136,160 @@ mod tests {
         let gone = [interval(8, Some("c1"), 1)];
         assert!(linked_todos("c1", Some(9), &todos, &gone).is_empty());
         assert!(linked_todos("c1", None, &todos, &[]).is_empty());
+    }
+
+    #[test]
+    fn source_returns_tasks_even_when_intervals_fail() {
+        use crate::adapter::ConversationTodoSource;
+        use dozer_model::{CategoryInfo, CategoryMoveDirection, TodoStoredStatus};
+        use dozer_services::{BoxFuture, ServiceError, ServiceErrorKind, TodoService};
+
+        fn err() -> ServiceError {
+            ServiceError::new(ServiceErrorKind::Protocol, "down")
+        }
+
+        struct SourceFake {
+            fail_todos: bool,
+            fail_intervals: bool,
+        }
+        impl TodoService for SourceFake {
+            fn list_todos(
+                &self,
+                _project_id: i64,
+            ) -> BoxFuture<'_, Result<Vec<TodoInfo>, ServiceError>> {
+                let fail = self.fail_todos;
+                Box::pin(async move {
+                    if fail {
+                        Err(err())
+                    } else {
+                        Ok(vec![todo(1, json!({}))])
+                    }
+                })
+            }
+            fn list_project_work_intervals(
+                &self,
+                _project_id: i64,
+            ) -> BoxFuture<'_, Result<Vec<ProjectWorkInterval>, ServiceError>> {
+                let fail = self.fail_intervals;
+                Box::pin(async move {
+                    if fail {
+                        Err(err())
+                    } else {
+                        Ok(vec![interval(1, Some("c1"), 100)])
+                    }
+                })
+            }
+            fn list_categories(
+                &self,
+                _p: i64,
+            ) -> BoxFuture<'_, Result<Vec<CategoryInfo>, ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn add_todo(&self, _p: i64, _t: String) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn toggle_todo(&self, _i: i64, _d: bool) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn edit_todo_text(
+                &self,
+                _i: i64,
+                _t: String,
+            ) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn delete_todo(&self, _i: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn reorder_todo(
+                &self,
+                _i: i64,
+                _a: Option<i64>,
+            ) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn set_todo_plan_date(
+                &self,
+                _i: i64,
+                _d: Option<String>,
+            ) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn set_todo_status(
+                &self,
+                _i: i64,
+                _s: TodoStoredStatus,
+            ) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn set_todo_category(
+                &self,
+                _i: i64,
+                _c: Option<i64>,
+            ) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn add_category(
+                &self,
+                _p: i64,
+                _par: Option<i64>,
+                _n: String,
+            ) -> BoxFuture<'_, Result<CategoryInfo, ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn rename_category(
+                &self,
+                _i: i64,
+                _n: String,
+            ) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn delete_category(&self, _i: i64) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn reparent_category(
+                &self,
+                _i: i64,
+                _p: Option<i64>,
+            ) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+            fn move_category_sibling(
+                &self,
+                _i: i64,
+                _d: CategoryMoveDirection,
+            ) -> BoxFuture<'_, Result<(), ServiceError>> {
+                Box::pin(async { unreachable!() })
+            }
+        }
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let source = |fail_todos, fail_intervals| {
+            ServiceTodoSource(std::sync::Arc::new(SourceFake {
+                fail_todos,
+                fail_intervals,
+            }))
+        };
+
+        // 时段查询报错:任务照常返回,时段按没有处理。
+        let (todos, intervals) = rt
+            .block_on(source(false, true).todos_and_intervals(1))
+            .unwrap();
+        assert_eq!(todos.len(), 1);
+        assert!(intervals.is_empty());
+        // 两段都健康:原样带出。
+        let (todos, intervals) = rt
+            .block_on(source(false, false).todos_and_intervals(1))
+            .unwrap();
+        assert_eq!(todos.len(), 1);
+        assert_eq!(intervals.len(), 1);
+        // 任务查询报错才是失败。
+        assert!(
+            rt.block_on(source(true, false).todos_and_intervals(1))
+                .is_err()
+        );
     }
 
     #[test]

@@ -3,7 +3,9 @@ use crate::app::{App, HoverId, Message as AppMessage, PanelKind, Side};
 use crate::workspace::{PickerLaunch, agent_dot_color, agent_icon, relative_time_text};
 use byteui::interaction::icons::{self, IconKind};
 use dozer_model::AgentKind;
-use dozer_panel_conversations::{Message, adapter::*, update::UpdateCtx};
+use dozer_panel_conversations::{
+    Message, adapter::*, linked::ServiceTodoSource, update::UpdateCtx,
+};
 use iced_widget::core::{Color, Element, Length};
 use std::path::Path;
 impl PanelDisplay<AppMessage> for App {
@@ -154,40 +156,6 @@ fn agent_color_hex(agent: AgentKind) -> String {
     let c = crate::workspace::agent_dot_color(agent);
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     format!("#{:02X}{:02X}{:02X}", byte(c.r), byte(c.g), byte(c.b))
-}
-
-dozer_core::scope!(LOG, panel, "conversations");
-
-/// 对话详情的"关联任务"数据:任务列表加项目的全部工作时段。
-struct ServiceTodoSource(std::sync::Arc<dyn dozer_services::TodoService>);
-impl dozer_panel_conversations::adapter::ConversationTodoSource for ServiceTodoSource {
-    fn todos_and_intervals(
-        &self,
-        project_id: i64,
-    ) -> dozer_services::BoxFuture<
-        '_,
-        Result<
-            (
-                Vec<dozer_model::TodoInfo>,
-                Vec<dozer_model::ProjectWorkInterval>,
-            ),
-            dozer_services::ServiceError,
-        >,
-    > {
-        Box::pin(async move {
-            let todos = self.0.list_todos(project_id).await?;
-            // 旧 dozerd 不认识时段请求:按没有时段处理,总结指向的任务照样能列。
-            let intervals = self
-                .0
-                .list_project_work_intervals(project_id)
-                .await
-                .unwrap_or_else(|error| {
-                    dozer_core::log_warn!(LOG, %error, project_id, "读取任务工作时段失败");
-                    Vec::new()
-                });
-            Ok((todos, intervals))
-        })
-    }
 }
 
 pub(crate) fn update_ctx<'a>(
