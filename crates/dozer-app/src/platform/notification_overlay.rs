@@ -19,25 +19,19 @@ use crate::app::{App, Message};
 use crate::extensions::notifications;
 use crate::platform::overlay_gpu::OverlayGpu;
 use crate::platform::overlay_host::{OverlayElement, OverlayHost, OverlayParts};
-use crate::platform::overlay_window::{PopupWidth, open_overlay, popup_width};
+use crate::platform::overlay_window::{bounded_list, open_overlay, popup_list_width};
 
 pub(crate) use crate::platform::overlay_host::{SyncAction, sync_action};
 
-/// 卡片贴右下角:让开右侧图标栏与底栏,最高不超过窗口的 75%。
+/// 卡片贴右下角:让开右侧图标栏与底栏;尺寸按 `popup_size` 的统一规则。
 fn anchored<'a>(app: &'a App, window: &Window) -> OverlayElement<'a> {
-    let window_height = window
-        .inner_size()
-        .to_logical::<f32>(window.scale_factor())
-        .height;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let card = notifications::popover_card(&app.notifications, app.locale.active_locale(), now)
         .map(Message::Notifications);
-    let boxed = container(card)
-        .width(Length::Fixed(popup_width(window, PopupWidth::Small)))
-        .max_height(window_height * 0.75);
+    let boxed = container(bounded_list(card)).width(Length::Fixed(popup_list_width(window)));
     mouse_area(
         container(opaque(boxed))
             .width(Length::Fill)
@@ -129,6 +123,15 @@ impl NotificationOverlay {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn card_size_comes_from_the_shared_popup_rules() {
+        let src = include_str!("notification_overlay.rs");
+        let production = src.split("#[cfg(test)]").next().unwrap();
+        assert!(production.contains("popup_list_width(window)"));
+        assert!(production.contains("bounded_list(card)"));
+        assert!(!production.contains("0.75"));
+    }
+
     #[test]
     fn notification_overlay_is_wired_like_every_other_popup() {
         let src = include_str!("window_events.rs");

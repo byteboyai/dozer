@@ -26,7 +26,9 @@ pub(crate) use bytehost_desktop::overlay::{
 pub(crate) use bytehost_desktop::overlay_gpu::OverlayGpu;
 
 mod popup_size;
-pub(crate) use popup_size::{PopupWidth, popup_width, tall_card_size};
+pub(crate) use popup_size::{
+    PopupWidth, bounded_list, popup_list_width, popup_width, tall_card_size,
+};
 
 /// winit 给无边框窗口默认带上"可改大小",用户拖边缘就能把遮罩和主窗口拖散。
 /// 大小只跟主窗口走(见 [`reposition_overlay`],程序改大小不受影响)。

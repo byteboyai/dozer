@@ -11,6 +11,8 @@ use winit::window::Window;
 
 pub(crate) const MAX_HEIGHT_FRACTION: f32 = 0.75;
 pub(crate) const MIN_HEIGHT: f32 = 280.0;
+/// 列表型锚定弹窗(底栏通知列表)能读得下去的最小宽度;25% 档窄于它就用 50% 档。
+const MIN_LIST_WIDTH: f32 = 320.0;
 
 /// 弹窗宽度占主窗口的比例。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +38,19 @@ impl PopupWidth {
 
 pub(crate) fn popup_width(window: &Window, width: PopupWidth) -> f32 {
     width.of(bytehost_desktop::overlay::window_logical_size(window).width)
+}
+
+fn list_width(window_width: f32) -> f32 {
+    let small = PopupWidth::Small.of(window_width);
+    if small >= MIN_LIST_WIDTH {
+        small
+    } else {
+        PopupWidth::Medium.of(window_width)
+    }
+}
+
+pub(crate) fn popup_list_width(window: &Window) -> f32 {
+    list_width(bytehost_desktop::overlay::window_logical_size(window).width)
 }
 
 /// 窗口高 `window_height` 时卡片高度的 (下限, 上限)。窗口太矮时下限优先,但不超过窗口。
@@ -66,6 +81,19 @@ pub(super) fn bounded_height<'a, Message: 'a>(card: Card<'a, Message>) -> Card<'
             .width(Length::Fill)
             .height(Length::Shrink)
             .into(),
+        bound: Bound::AtMost,
+    })
+}
+
+/// 同 [`bounded_height`] 的上下限,但不套外层滚动区:给自带滚动列表的卡片用,
+/// 这样表头留在原地,超高时只滚列表。
+pub(crate) fn bounded_list<'a, Message: 'a>(card: Card<'a, Message>) -> Card<'a, Message> {
+    let at_least: Card<'a, Message> = Element::new(HeightBound {
+        content: card,
+        bound: Bound::AtLeast,
+    });
+    Element::new(HeightBound {
+        content: at_least,
         bound: Bound::AtMost,
     })
 }
@@ -199,6 +227,15 @@ mod tests {
         assert_eq!(PopupWidth::Small.of(1600.0), 400.0);
         assert_eq!(PopupWidth::Medium.of(1600.0), 800.0);
         assert_eq!(PopupWidth::Large.of(1600.0), 1200.0);
+    }
+
+    #[test]
+    fn list_popup_takes_the_next_tier_when_a_quarter_is_too_narrow() {
+        // 最小窗口宽 736:25% 只有 184,改用 50%。
+        assert_eq!(list_width(736.0), 368.0);
+        assert_eq!(list_width(1279.0), 639.5);
+        assert_eq!(list_width(1280.0), 320.0);
+        assert_eq!(list_width(1600.0), 400.0);
     }
 
     #[test]
