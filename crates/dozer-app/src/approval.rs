@@ -16,6 +16,43 @@ pub(crate) const MAX_PENDING_PER_PROJECT: usize = 8;
 
 pub(crate) const RECONCILE_EVERY: Duration = Duration::from_secs(2);
 
+/// 警示条首次显示后,这段时间内忽略"批准"类点击(拒绝不受限),
+/// 防止对上一条的连击批准一条没读过的请求。
+pub(crate) const APPROVAL_ARM_DELAY: Duration = Duration::from_millis(500);
+
+/// 屏幕上的警示条正显示哪条请求、从何时起。
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Shown {
+    id: ApprovalId,
+    since: Instant,
+}
+
+impl Shown {
+    /// 记下此刻屏幕上的条目:换了条目或刚重新可见就重新计时;看不见
+    /// (没有条目,或被别的弹窗盖住)就清掉。
+    pub(crate) fn track(shown: &mut Option<Shown>, visible: Option<ApprovalId>, now: Instant) {
+        match visible {
+            None => *shown = None,
+            Some(id) if shown.is_some_and(|s| s.id == id) => {}
+            Some(id) => *shown = Some(Shown { id, since: now }),
+        }
+    }
+
+    /// 这次点击算不算数:拒绝永远算;批准只认屏幕上那一条、且已显示满
+    /// `APPROVAL_ARM_DELAY`。
+    pub(crate) fn accepts(
+        shown: Option<Shown>,
+        id: ApprovalId,
+        choice: ApprovalChoice,
+        now: Instant,
+    ) -> bool {
+        choice == ApprovalChoice::Deny
+            || shown.is_some_and(|s| {
+                s.id == id && now.saturating_duration_since(s.since) >= APPROVAL_ARM_DELAY
+            })
+    }
+}
+
 /// What the approval card shows.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ApprovalSummary {
@@ -175,6 +212,7 @@ impl ApprovalQueue {
         Enqueued::Queued(id)
     }
 
+    #[cfg(test)]
     pub(crate) fn front(&self) -> Option<&PendingApproval> {
         self.items.front()
     }
@@ -188,10 +226,6 @@ impl ApprovalQueue {
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.items.len()
-    }
-
-    pub(crate) fn behind_front(&self) -> usize {
-        self.items.len().saturating_sub(1)
     }
 
     fn take(&mut self, id: ApprovalId) -> Option<PendingApproval> {
@@ -361,6 +395,46 @@ pub(crate) fn sanitize_detail(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn approve_waits_500ms_and_deny_does_not() {
+        let t0 = Instant::now();
+        let mut shown = None;
+        Shown::track(&mut shown, Some(1), t0);
+        let at = |ms| t0 + Duration::from_millis(ms);
+        use ApprovalChoice::*;
+        for choice in [Approve, ApproveAndRemember] {
+            assert!(!Shown::accepts(shown, 1, choice, at(499)));
+            assert!(Shown::accepts(shown, 1, choice, at(500)));
+        }
+        assert!(Shown::accepts(shown, 1, Deny, at(0)));
+        assert!(Shown::accepts(None, 1, Deny, at(0)));
+    }
+
+    #[test]
+    fn arming_restarts_for_a_new_entry_and_after_being_hidden() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let approve = ApprovalChoice::Approve;
+        let mut shown = None;
+        Shown::track(&mut shown, Some(1), t0);
+        Shown::track(&mut shown, Some(1), at(400));
+        assert!(
+            Shown::accepts(shown, 1, approve, at(500)),
+            "same entry keeps its clock"
+        );
+        assert!(
+            !Shown::accepts(shown, 2, approve, at(900)),
+            "not the entry on screen"
+        );
+        Shown::track(&mut shown, Some(2), at(1000));
+        assert!(!Shown::accepts(shown, 2, approve, at(1400)));
+        Shown::track(&mut shown, None, at(2000));
+        assert!(!Shown::accepts(shown, 2, approve, at(3000)), "hidden");
+        Shown::track(&mut shown, Some(2), at(3000));
+        assert!(!Shown::accepts(shown, 2, approve, at(3400)));
+        assert!(Shown::accepts(shown, 2, approve, at(3500)));
+    }
+
     use super::*;
     use dozer_core::protocol::CapabilityConcurrency;
 

@@ -196,6 +196,7 @@ async fn tab_bar_hides_the_overflow_button_for_zero_tabs_and_shows_it_for_one() 
         &state,
         &host,
         TerminalSlots {
+            alert: None,
             floating: None,
             footer: None,
         },
@@ -208,6 +209,7 @@ async fn tab_bar_hides_the_overflow_button_for_zero_tabs_and_shows_it_for_one() 
         &state2,
         &host,
         TerminalSlots {
+            alert: None,
             floating: None,
             footer: None,
         },
@@ -232,6 +234,7 @@ async fn degenerate_states_build_without_panicking() {
         &state,
         &host,
         TerminalSlots {
+            alert: None,
             floating: None,
             footer: None,
         },
@@ -248,6 +251,7 @@ async fn degenerate_states_build_without_panicking() {
         &state,
         &host,
         TerminalSlots {
+            alert: None,
             floating: None,
             footer: None,
         },
@@ -262,6 +266,7 @@ async fn degenerate_states_build_without_panicking() {
         &state,
         &host,
         TerminalSlots {
+            alert: None,
             floating: None,
             footer: None,
         },
@@ -291,6 +296,7 @@ async fn terminal_pane_without_tabs_shows_the_no_sessions_text() {
         &state,
         &host,
         TerminalSlots {
+            alert: None,
             floating: None,
             footer: None,
         },
@@ -311,6 +317,7 @@ async fn slots_are_placed_floating_over_the_grid_and_footer_below_it() {
         &state,
         &host,
         TerminalSlots {
+            alert: None,
             floating: Some(floating),
             footer: Some(footer),
         },

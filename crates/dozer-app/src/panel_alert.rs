@@ -20,8 +20,6 @@ pub(crate) struct AlertButton {
     pub label: String,
     /// 甲方动作(金色);否则是次要动作。
     pub emphasis: bool,
-    /// 条刚显示出来时忽略它的点击(见 `approval::Shown`)。
-    pub needs_arming: bool,
     pub on_press: Message,
 }
 
@@ -56,7 +54,6 @@ pub(crate) fn approval_alert(
     let button = |label: String, choice: ApprovalChoice| AlertButton {
         label,
         emphasis: choice != ApprovalChoice::Deny,
-        needs_arming: choice != ApprovalChoice::Deny,
         on_press: Message::ApprovalDecide(pending.id, choice),
     };
     let tr = |key: &str, fallback: &str| host_text_args(key, fallback, locale, &[]);
@@ -290,24 +287,24 @@ mod tests {
     }
 
     #[test]
-    fn approving_buttons_need_arming_and_deny_does_not() {
+    fn remember_is_offered_only_when_the_ask_has_it() {
         let mut q = ApprovalQueue::default();
         push(&mut q, "a", 1, "claude", ask(Some("Approve and remember")));
         let alert = approval_alert(&q, 1, "en").unwrap();
-        let shape: Vec<(bool, ApprovalChoice)> = alert
+        let shape: Vec<ApprovalChoice> = alert
             .buttons
             .iter()
             .map(|b| match b.on_press {
-                Message::ApprovalDecide(_, choice) => (b.needs_arming, choice),
+                Message::ApprovalDecide(_, choice) => choice,
                 ref other => panic!("{other:?}"),
             })
             .collect();
         assert_eq!(
             shape,
             vec![
-                (false, ApprovalChoice::Deny),
-                (true, ApprovalChoice::Approve),
-                (true, ApprovalChoice::ApproveAndRemember),
+                ApprovalChoice::Deny,
+                ApprovalChoice::Approve,
+                ApprovalChoice::ApproveAndRemember,
             ]
         );
         let mut q = ApprovalQueue::default();

@@ -300,6 +300,14 @@ impl App {
             m @ Message::ProjectDeleteDone { .. } => self.update_project_lifecycle(m),
             Message::Usage(msg) => self.update_usage_ui(msg),
             Message::ApprovalDecide(id, choice) => {
+                if !crate::approval::Shown::accepts(
+                    self.approval_shown,
+                    id,
+                    choice,
+                    std::time::Instant::now(),
+                ) {
+                    return;
+                }
                 // A click on a lapsed entry resolves to TimedOut/Cancelled
                 // inside `resolve`, never to Approved.
                 if let Some(resolved) = self.approvals.resolve(

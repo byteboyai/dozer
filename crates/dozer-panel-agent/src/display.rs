@@ -84,5 +84,8 @@ pub trait PanelDisplay<'a, M: Clone + 'a> {
 /// 终端条里由产品塞入的两块(「发送到 Agent」上下文条与展开面板)。
 pub struct TerminalSlots<'a, M> {
     pub floating: Option<Element<'a, M, Theme, iced_renderer::Renderer>>,
+    /// 浮在终端顶部的横条(不占布局高度,终端行列不变)。`u64` 是条目身份:
+    /// 换了条目,控件状态(按下态、滚动位置)跟着重置。
+    pub alert: Option<(u64, Element<'a, M, Theme, iced_renderer::Renderer>)>,
     pub footer: Option<Element<'a, M, Theme, iced_renderer::Renderer>>,
 }

@@ -46,7 +46,6 @@ use winit::{
 use crate::app::{App, Message, PanelKind};
 use crate::extensions;
 use crate::extensions::files;
-use crate::platform::approval_overlay;
 use crate::platform::confirm_overlay;
 use crate::platform::database_drivers_overlay;
 use crate::platform::database_source_overlay;
@@ -322,10 +321,6 @@ pub(crate) enum Runner {
         /// 生命周期由 `sync_confirm_overlay` 按
         /// `confirm_overlay::desired_confirm` 单向驱动开/关,与其余四类互斥。
         confirm_overlay: Option<confirm_overlay::ConfirmOverlay>,
-        /// Agent 审批确认框。生命周期由 `sync_approval_overlay` 按
-        /// `approval_overlay::desired_approval`(队首)单向驱动开/关;失焦不关,
-        /// Esc/原生关闭 = 拒绝。
-        approval_overlay: Option<approval_overlay::ApprovalOverlay>,
         /// 数据库「管理驱动」弹窗的独立窗口宿主,生命周期由
         /// `sync_database_drivers_overlay` 按 `app.database.drivers_popup_open()`
         /// 单向驱动。
@@ -401,7 +396,6 @@ pub(crate) enum OverlayKind {
     ProjectCreate,
     Settings,
     Confirm,
-    Approval,
     DatabaseDrivers,
     DatabaseSource,
     FilesMove,
@@ -1495,7 +1489,6 @@ impl Runner {
                 project_create_overlay,
                 settings_overlay,
                 confirm_overlay,
-                approval_overlay,
                 database_drivers_overlay,
                 database_source_overlay,
                 files_move_overlay,
@@ -1526,12 +1519,6 @@ impl Runner {
                 && let Some(overlay) = confirm_overlay.take()
             {
                 cancels.push(overlay.cancel_message());
-            }
-            // 审批框从不抢占别的弹窗:用户打开别的弹窗时,审批框只被摘掉窗口、
-            // 不发任何消息,请求仍留在队列里(计时照走)。别的弹窗全部关掉后,
-            // `sync_approval_overlay` 会把它重新开出来。
-            if keep != OverlayKind::Approval {
-                *approval_overlay = None;
             }
             if keep != OverlayKind::DatabaseDrivers
                 && let Some(overlay) = database_drivers_overlay.take()
@@ -1901,7 +1888,7 @@ impl Runner {
             } => confirm_overlay.as_ref().map(|o| o.trigger()),
             _ => return,
         };
-        let other_open = self.other_overlay_open() || self.approval_open();
+        let other_open = self.other_overlay_open();
         let (desired, extra) = {
             let Self::Ready { app, .. } = self else {
                 return;
@@ -1979,85 +1966,15 @@ impl Runner {
         }
     }
 
-    /// 按 `approval_overlay::desired_approval`(审批队首)驱动确认框开/关。
-    /// 队首换人或排队数变了就原地换 spec(窗口不重建)。
-    fn sync_approval_overlay(&mut self, el: &winit::event_loop::ActiveEventLoop) {
-        let (desired, other_open, is_open) = {
-            let Self::Ready { app, .. } = self else {
-                return;
-            };
-            (
-                approval_overlay::desired_approval(app),
-                self.other_overlay_open(),
-                self.approval_open(),
-            )
-        };
-        match approval_overlay::approval_window_action(desired.is_some(), other_open, is_open) {
-            approval_overlay::ApprovalWindowAction::Open => {
-                let Some(spec) = desired else { return };
-                let Self::Ready {
-                    window,
-                    instance,
-                    adapter,
-                    device,
-                    queue,
-                    approval_overlay: slot,
-                    ..
-                } = self
-                else {
-                    return;
-                };
-                *slot = Some(approval_overlay::ApprovalOverlay::open(
-                    window, adapter, device, queue, instance, spec, el,
-                ));
-            }
-            approval_overlay::ApprovalWindowAction::Close => {
-                let Self::Ready {
-                    approval_overlay, ..
-                } = self
-                else {
-                    return;
-                };
-                *approval_overlay = None;
-            }
-            approval_overlay::ApprovalWindowAction::Keep => {
-                // 已开且内容变了(队首换人/排队数变化)就原地换 spec。
-                if let (
-                    Some(spec),
-                    Self::Ready {
-                        approval_overlay, ..
-                    },
-                ) = (desired, &mut *self)
-                    && let Some(overlay) = approval_overlay
-                    && overlay.spec() != &spec
-                {
-                    overlay.set_spec(spec);
-                }
-            }
-        }
-        let Self::Ready {
-            approval_overlay, ..
-        } = self
-        else {
-            return;
-        };
-        if let Some(overlay) = approval_overlay {
-            overlay.request_redraw();
+    /// 记下屏幕上的审批条,批准类点击从它显示满 500ms 起才算数。
+    fn sync_approval_arming(&mut self) {
+        let covered = self.other_overlay_open();
+        if let Self::Ready { app, .. } = self {
+            app.sync_alert_arming(covered);
         }
     }
 
-    fn approval_open(&self) -> bool {
-        matches!(
-            self,
-            Self::Ready {
-                approval_overlay: Some(_),
-                ..
-            }
-        )
-    }
-
-    /// 除审批框与 Toast 外,是否有任何其它弹窗窗口开着(14 个槽位里的 13 个,
-    /// 审批框自己除外;Toast 不是模态,不算)。
+    /// 除 Toast 外(它不是模态),是否有任何弹窗窗口开着。
     fn other_overlay_open(&self) -> bool {
         let Self::Ready {
             search_overlay,
@@ -3965,7 +3882,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 project_create_overlay: None,
                 settings_overlay: None,
                 confirm_overlay: None,
-                approval_overlay: None,
                 database_drivers_overlay: None,
                 database_source_overlay: None,
                 files_move_overlay: None,
@@ -4004,7 +3920,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         self.sync_project_create_overlay(event_loop);
         self.sync_settings_overlay(event_loop);
         self.sync_confirm_overlay(event_loop);
-        self.sync_approval_overlay(event_loop);
+        self.sync_approval_arming();
         self.sync_database_drivers_overlay(event_loop);
         self.sync_database_source_overlay(event_loop);
         self.sync_files_move_overlay(event_loop);
@@ -4051,11 +3967,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         // confirm overlay 窗口自己那份 `WindowId` 的事件,同 search/
         // settings overlay 早退分支的手法。
         if self.try_confirm_overlay(event_loop, window_id, &event) {
-            return;
-        }
-
-        // 审批确认框窗口自己那份 `WindowId` 的事件。
-        if self.try_approval_overlay(event_loop, window_id, &event) {
             return;
         }
 
@@ -4146,7 +4057,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                 project_create_overlay,
                 settings_overlay,
                 confirm_overlay,
-                approval_overlay,
                 database_drivers_overlay,
                 database_source_overlay,
                 files_move_overlay,
@@ -4232,16 +4142,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                         );
                     }
                     if let Some(overlay) = confirm_overlay {
-                        overlay.reposition(
-                            device,
-                            window
-                                .outer_position()
-                                .unwrap_or(winit::dpi::PhysicalPosition::new(0, 0)),
-                            new_size,
-                            window.scale_factor(),
-                        );
-                    }
-                    if let Some(overlay) = approval_overlay {
                         overlay.reposition(
                             device,
                             window
@@ -4368,7 +4268,6 @@ impl winit::application::ApplicationHandler<Message> for Runner {
                     *project_create_overlay = None; // 图干净,Drop 本身就会释放。
                     *settings_overlay = None; // 图干净,Drop 本身就会释放。
                     *confirm_overlay = None; // 图干净,Drop 本身就会释放。
-                    *approval_overlay = None; // 图干净,Drop 本身就会释放。
                     *database_drivers_overlay = None; // 图干净,Drop 本身就会释放。
                     *database_source_overlay = None; // 图干净,Drop 本身就会释放。
                     *files_move_overlay = None; // 图干净,Drop 本身就会释放。
@@ -4564,7 +4463,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
         self.sync_project_create_overlay(event_loop);
         self.sync_settings_overlay(event_loop);
         self.sync_confirm_overlay(event_loop);
-        self.sync_approval_overlay(event_loop);
+        self.sync_approval_arming();
         self.sync_database_drivers_overlay(event_loop);
         self.sync_database_source_overlay(event_loop);
         self.sync_files_move_overlay(event_loop);

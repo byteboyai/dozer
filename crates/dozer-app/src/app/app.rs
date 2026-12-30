@@ -543,6 +543,8 @@ pub struct App {
     pub(crate) notifications: crate::extensions::notifications::History,
     /// 等待用户批准的 agent 操作队列(App 级;确认框只显示队首)。
     pub(crate) approvals: crate::approval::ApprovalQueue,
+    /// 屏幕上的审批条正显示哪条、从何时起(批准类点击据此生效)。
+    pub(crate) approval_shown: Option<crate::approval::Shown>,
     /// "扩展名 -> 外部 App"配置表(预览窗口工具栏"外部打开"按钮用),启动时
     /// `external_apps::load()` 读一次,本期没有运行时改写(见
     /// `external_apps` 模块文档)。
@@ -1068,6 +1070,7 @@ impl App {
             toast: toast::ToastCenter::default(),
             notifications: Default::default(),
             approvals: Default::default(),
+            approval_shown: None,
             external_apps: external_apps::load(),
         };
         // 必须在第一次 `shell_io()` 之前就绪:new_shell 自己的 footbar/poller 会取它。
@@ -3198,6 +3201,37 @@ impl App {
                 "入队演示审批"
             );
         }
+    }
+
+    /// 此刻 agent 面板上该显示的审批:工作区页、终端区看得见、当前项目有待审批。
+    pub(crate) fn visible_approval(&self) -> Option<crate::panel_alert::PanelAlert> {
+        if self.current_page == AppPage::Home || !self.terminal_visible() {
+            return None;
+        }
+        crate::panel_alert::approval_alert(
+            &self.approvals,
+            self.active_project_id?,
+            self.locale.active_locale(),
+        )
+    }
+
+    /// 审批条的高度上限:终端区的一半。
+    pub(crate) fn alert_max_height(&self) -> f32 {
+        let (_width, height) = crate::app::layout::terminal_pane_pixel_size(
+            self.window_size.0,
+            self.window_size.1,
+            &self.shell_state(),
+        );
+        height * 0.5
+    }
+
+    /// 每轮事件循环记下屏幕上的审批条;`covered` = 有别的弹窗窗口盖着。
+    pub(crate) fn sync_alert_arming(&mut self, covered: bool) {
+        let visible = self.visible_approval().filter(|_| !covered).map(|alert| {
+            let crate::panel_alert::AlertKey::Approval(id) = alert.key;
+            id
+        });
+        crate::approval::Shown::track(&mut self.approval_shown, visible, std::time::Instant::now());
     }
 
     /// 处理审批队列的时间:到期项按超时/取消处理;到了对账时间的项向 daemon

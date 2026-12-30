@@ -94,6 +94,13 @@ pub fn terminal_pane<'a, M: Clone + 'static>(
         .into(),
         None => term,
     };
+    let term = match slots.alert {
+        Some(alert) => {
+            iced_widget::stack![term, iced_widget::keyed_column([alert]).width(Length::Fill),]
+                .into()
+        }
+        None => term,
+    };
     content = content.push(term);
     if let Some(footer) = slots.footer {
         content = content.push(footer);
