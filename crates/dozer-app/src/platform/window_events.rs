@@ -2636,7 +2636,7 @@ impl Runner {
         }
         if let Message::BrowserV2RequestsFetched(project_id, requests) = &message {
             let io = app.shell_io();
-            for request in requests {
+            for (request, session) in requests {
                 // The v2 tab actions change the panel tab list, so the request's
                 // scope picks the state they apply to; background projects are
                 // fine (the engine target appears when that project is shown).
@@ -2649,6 +2649,7 @@ impl Runner {
                     dozer_core::browser_use::v2::Scope::Global => None,
                 };
                 let state = app.browser_state_mut_for(scope_project);
+                browser_native.set_writer_session(session.clone());
                 let result = browser_native.run_v2(request, state);
                 if let Some(result) = result {
                     // A v2 navigation moved a page the panel still lists under its
@@ -2957,6 +2958,11 @@ impl Runner {
             Message::Browser(crate::extensions::browser::Message::ResumeAgent) => {
                 if let Some(id) = app.active_browser_webview_id() {
                     browser_native.resume_agent(id);
+                }
+            }
+            Message::Browser(crate::extensions::browser::Message::TakeControl) => {
+                if let Some(id) = app.active_browser_webview_id() {
+                    browser_native.take_control(id);
                 }
             }
             // scope 菜单里二次确认过的「清除此范围的站点数据」:先让面板消费确认(没先询问过就不会产生请求),
@@ -3587,6 +3593,7 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             let next_locale = app.next_locale_wake();
             // Browser Use 的条件等待/拖拽：事件环只在输入和 CEF 自己的调度时醒，
             // 这类定时操作要自己排下一拍。
+            browser_native.release_expired_locks(|session| app.session_turn(session));
             let next_browser_timed = browser_native.cef_timed_poll_interval();
             let wakes: [(bool, Duration); 16] = [
                 (

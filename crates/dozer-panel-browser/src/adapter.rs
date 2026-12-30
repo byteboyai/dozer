@@ -60,6 +60,15 @@ pub trait BrowserDisplay {
     fn tab_drag_epoch(&self) -> u64 {
         0
     }
+    /// agent 操作页面时宿主会不会挡住用户输入。会的话提示条变红、给"我来操作";
+    /// 默认不挡(如 Digger)。
+    fn locks_input(&self) -> bool {
+        false
+    }
+    /// 有页签在等用户(登录/验证)时红点此刻的不透明度;默认不闪。
+    fn blink_alpha(&self) -> Option<f32> {
+        None
+    }
     /// 浏览器引擎当前是否可用。默认 `Ready`:不接 CEF 的宿主(如 Digger)无需实现。
     fn availability(&self) -> BrowserAvailability {
         BrowserAvailability::Ready

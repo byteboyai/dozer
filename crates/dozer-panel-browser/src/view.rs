@@ -370,6 +370,19 @@ pub fn view<'a>(
         tab_id,
     };
 
+    // 等用户登录/验证的页签:标题标红,红点闪烁。
+    let red = byteui::theme::color::current().red;
+    let blink = display.blink_alpha();
+    let waiting = |tab_id: usize| {
+        blink.filter(|_| state.agent_state(tab_id) == crate::AgentState::AwaitingUser)
+    };
+    let tints: Vec<(TabKey, iced_widget::core::Color)> = state
+        .tabs
+        .tabs()
+        .iter()
+        .filter(|tab| waiting(tab.id).is_some())
+        .map(|tab| (key(tab.id), red))
+        .collect();
     let tabs: Vec<Tab<'a, TabKey, Message>> = state
         .tabs
         .tabs()
@@ -377,7 +390,8 @@ pub fn view<'a>(
         .map(|tab| Tab {
             id: key(tab.id),
             title: tab.title.clone(),
-            prefix: None,
+            prefix: waiting(tab.id)
+                .map(|a| byteui::feedback::status::dot(iced_widget::core::Color { a, ..red })),
             suffix: None,
             closable: true,
         })
@@ -391,6 +405,7 @@ pub fn view<'a>(
     let new_tab_reserve = byteui::theme::geometry::tab_button_size() + 4.0;
     let tab_strip = TabBar::new(tabs, active, Message::TabBar)
         .drag_epoch(display.tab_drag_epoch())
+        .title_tints(tints)
         .fit_content(new_tab_reserve);
     // "新标签页"(+)按钮紧跟最后一个页签,一起放进同一行、按内容宽度排布:
     // 它也位于页签最右端紧挨着,而不是被 `Length::Fill` 顶到 tab 栏最右缘。
@@ -522,7 +537,7 @@ pub fn view<'a>(
 
     // 常驻的 Agent 占用状态提示:地址栏下方、网页内容顶部(一次性提示仍走
     // Toast,这里只承载"常驻"状态,高度由 `State::agent_status_extra_px` 让出)。
-    if let Some(strip) = agent_status_strip(state, locale) {
+    if let Some(strip) = agent_status_strip(state, locale, display.locks_input()) {
         content = content.push(strip);
     }
 
@@ -745,29 +760,58 @@ fn scope_menu_strip<'a>(state: &State, scope_name: &str, locale: &str, lh_factor
     ])
 }
 
+/// 提示条上的按钮:(文案键, 英文兜底, 消息)。
+type StripAction = (&'static str, &'static str, Message);
+
+/// 常驻提示条该写什么、带什么按钮、要不要标红。宿主挡输入时(`locks_input`)三种
+/// 占用状态都是红条;不挡的宿主维持原样(操作中只是一个标签)。
+pub(crate) fn strip_spec(
+    state: crate::AgentState,
+    locks_input: bool,
+) -> Option<(Option<StripAction>, bool)> {
+    use crate::AgentState;
+    let resume = ("agent.resume", "Hand back to Agent", Message::ResumeAgent);
+    let take = ("agent.take_control", "Let me operate", Message::TakeControl);
+    match state {
+        AgentState::Idle => None,
+        AgentState::Operating => Some((locks_input.then_some(take), locks_input)),
+        AgentState::AwaitingUser | AgentState::UserTakingOver => Some((Some(resume), locks_input)),
+    }
+}
+
 /// 常驻的 Agent 占用状态提示条(地址栏下方、网页内容顶部):当前激活页签
 /// 有 Agent 占用时显示,`None` = 无占用(不占高度,网页几何不额外让位)。
 /// 一次性提示仍走 Toast,这里只承载"常驻"状态,与 `State::agent_status_extra_px`
 /// 同一几何。
-fn agent_status_strip<'a>(state: &'a State, locale: &str) -> Option<El<'a>> {
+fn agent_status_strip<'a>(state: &'a State, locale: &str, locks_input: bool) -> Option<El<'a>> {
     let agent_state = state.active_agent_state();
-    if !agent_state.is_active() {
-        return None;
+    let (action, alarming) = strip_spec(agent_state, locks_input)?;
+    let mut label = t(agent_state.key(), "Agent", locale);
+    if alarming {
+        label = format!("⚠ {label}");
     }
-    let label = t(agent_state.key(), "Agent", locale);
-    let chip: El<'a> = if agent_state == crate::AgentState::Operating {
-        container(text(label).size(12)).padding([2, 6]).into()
-    } else {
-        let label = format!(
-            "{label} · {}",
-            t("agent.resume", "Hand back to Agent", locale)
+    let mut items = row![text(label).size(12)];
+    if let Some((key, fallback, message)) = action {
+        items = items.push(
+            button(text(t(key, fallback, locale)).size(12))
+                .padding([2, 6])
+                .on_press(message),
         );
-        button(text(label).size(12))
-            .padding([2, 6])
-            .on_press(Message::ResumeAgent)
-            .into()
-    };
-    Some(strip_row(row![chip]))
+    }
+    let strip = strip_row(items);
+    if !alarming {
+        return Some(strip);
+    }
+    Some(
+        container(strip)
+            .width(Length::Fill)
+            .style(|_theme: &iced_widget::Theme| container::Style {
+                background: Some(byteui::theme::color::current().red.into()),
+                text_color: Some(iced_widget::core::Color::WHITE),
+                ..container::Style::default()
+            })
+            .into(),
+    )
 }
 
 /// 条带容器:固定行高 + 下留白,与 `scope_strips_extra_px` 同一几何。

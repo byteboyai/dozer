@@ -18,6 +18,7 @@ use winit::event_loop::EventLoopProxy;
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
+use super::control_lock::{ControlLock, Turn};
 use super::{ClearReceipt, Context, pending_wipe};
 use crate::app::Message;
 use crate::extensions::browser;
@@ -979,6 +980,8 @@ struct UserInputSignal {
     /// Pages the person cannot see; a key must never reach one.
     unseen: Vec<usize>,
     seq: HashMap<TargetKey, u64>,
+    /// agent 正在操作的页面:对它们的输入直接丢掉。
+    locked: Vec<TargetKey>,
 }
 
 #[cfg(target_os = "macos")]
@@ -1048,6 +1051,10 @@ pub struct CefBackend {
     /// can never match a restarted one.
     instance: String,
     user_input: Arc<Mutex<UserInputSignal>>,
+    /// agent 正在操作、用户输入被挡住的页面。
+    locks: HashMap<TargetKey, ControlLock>,
+    /// 当前这条浏览器请求来自哪个会话。
+    writer_session: Option<String>,
     user_input_seen: HashMap<TargetKey, u64>,
     monitor: Option<EventMonitor>,
     documents: HashMap<TargetKey, String>,
@@ -1091,6 +1098,7 @@ impl CefBackend {
             self.closing.insert(key);
             self.cancel_pending(key);
             self.takeover.remove(&key);
+            self.locks.remove(&key);
             self.auth_challenges.remove(&key);
             self.cert_holds.remove(&key);
             self.background.forget(&key);
@@ -1467,6 +1475,8 @@ impl CefBackend {
             instance: uuid::Uuid::new_v4().simple().to_string(),
             user_input: Arc::new(Mutex::new(UserInputSignal::default())),
             user_input_seen: HashMap::new(),
+            locks: HashMap::new(),
+            writer_session: None,
             monitor: None,
             documents: HashMap::new(),
             last_snapshot: HashMap::new(),
@@ -2519,9 +2529,13 @@ impl CefBackend {
             self.cert_holds.insert(key, url.to_string());
             self.auth_challenges
                 .insert(key, "certificate_error".to_owned());
-            apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                tracker.awaiting_user()
-            });
+            apply_takeover(
+                &mut self.takeover,
+                &mut self.locks,
+                &self.proxy,
+                key,
+                |tracker| tracker.awaiting_user(),
+            );
         }
         match event.event {
             // 页面请求新页签/新窗口(`target="_blank"` / 用户手势 `window.open`)。
@@ -2869,15 +2883,23 @@ impl CefBackend {
                     key.tab
                 );
                 self.auth_challenges.insert(key, reason);
-                apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                    tracker.awaiting_user()
-                });
+                apply_takeover(
+                    &mut self.takeover,
+                    &mut self.locks,
+                    &self.proxy,
+                    key,
+                    |tracker| tracker.awaiting_user(),
+                );
             }
             (None, TakeoverState::AwaitingUser) => {
                 self.auth_challenges.remove(&key);
-                apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                    tracker.observed()
-                });
+                apply_takeover(
+                    &mut self.takeover,
+                    &mut self.locks,
+                    &self.proxy,
+                    key,
+                    |tracker| tracker.observed(),
+                );
             }
             (None, _) => {}
         }
@@ -2892,9 +2914,63 @@ impl CefBackend {
         let key = TargetKey { context, tab };
         self.auth_challenges.remove(&key);
         self.cert_holds.remove(&key);
-        apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.resume_by_user()
-        });
+        apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| tracker.resume_by_user(),
+        );
+    }
+
+    pub fn set_writer_session(&mut self, session: Option<String>) {
+        self.writer_session = session;
+    }
+
+    fn publish_locks(&self) {
+        publish_locks(&self.locks, &self.user_input);
+    }
+
+    /// 该解锁的解锁。`turn` 说发起方会话此刻在做什么。
+    pub fn release_expired_locks(&mut self, turn: impl Fn(&str) -> Turn) {
+        if self.locks.is_empty() {
+            self.publish_locks();
+            return;
+        }
+        let now = Instant::now();
+        let released: Vec<TargetKey> = self
+            .locks
+            .iter()
+            .filter(|(_, lock)| !lock.locked(now, lock.session().map_or(Turn::Unknown, &turn)))
+            .map(|(key, _)| *key)
+            .collect();
+        for key in released {
+            self.locks.remove(&key);
+            let idle = self.takeover.get(&key).is_none_or(|tracker| {
+                tracker.state() == browser_use::takeover::TakeoverState::Idle
+            });
+            if idle {
+                let _ = self
+                    .proxy
+                    .send_event(Message::BrowserTakeover(CefTakeoverEvent {
+                        context: key.context,
+                        tab: key.tab,
+                        state: browser_use::takeover::TakeoverState::Idle,
+                    }));
+            }
+        }
+        self.publish_locks();
+    }
+
+    /// 面板"我来操作":解锁,并按用户接管处理(在飞的写操作作废)。
+    pub fn take_control(&mut self, tab: usize) {
+        let Some(context) = self.current else {
+            return;
+        };
+        let key = TargetKey { context, tab };
+        self.locks.remove(&key);
+        self.publish_locks();
+        self.note_user_input(key);
     }
 
     fn ensure_user_input_monitor(&mut self, parent: usize) {
@@ -2956,9 +3032,15 @@ impl CefBackend {
         let interrupted = self.takeover.get(&key).is_some_and(|tracker| {
             tracker.state() == browser_use::takeover::TakeoverState::AgentOperating
         });
-        apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.user_input();
-        });
+        apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| {
+                tracker.user_input();
+            },
+        );
         dozer_core::log_info!(
             super::LOG,
             "CEF user takeover: tab={} ctx={:?} interrupted={interrupted} state={:?}",
@@ -4131,9 +4213,13 @@ impl CefBackend {
             // A person-visible page needs the element list, not a second tree;
             // skipping the AX round trip is most of the saved output.
             if !self.auth_challenges.contains_key(&pending.key) {
-                apply_takeover(&mut self.takeover, &self.proxy, pending.key, |tracker| {
-                    tracker.observed()
-                });
+                apply_takeover(
+                    &mut self.takeover,
+                    &mut self.locks,
+                    &self.proxy,
+                    pending.key,
+                    |tracker| tracker.observed(),
+                );
             }
             let result = complete_native_observation(
                 &mut self.last_snapshot,
@@ -4201,9 +4287,13 @@ impl CefBackend {
         let mut observation = pending.observation;
         // A login/CAPTCHA page must not be unlocked merely by observing it.
         if !self.auth_challenges.contains_key(&pending.key) {
-            apply_takeover(&mut self.takeover, &self.proxy, pending.key, |tracker| {
-                tracker.observed()
-            });
+            apply_takeover(
+                &mut self.takeover,
+                &mut self.locks,
+                &self.proxy,
+                pending.key,
+                |tracker| tracker.observed(),
+            );
         }
         if Instant::now() < pending.deadline {
             match browser_use::ax::decode_ax_tree(body, browser_use::ax::MAX_AX_NODES) {
@@ -4856,14 +4946,24 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
-        if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.agent_started()
-        }) {
+        if !apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| tracker.agent_started(),
+        ) {
             return fail(
                 ErrorClassV2::UserInterrupted,
                 "The person is using this page; observe again before writing",
             );
         }
+        hold_lock(
+            &mut self.locks,
+            &self.user_input,
+            self.writer_session.as_deref(),
+            key,
+        );
         let selector = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_owned());
         let expression = format!(
             "(() => {{ const el = document.querySelector({selector}); \
@@ -4898,9 +4998,13 @@ impl CefBackend {
             }
             Err(error) => {
                 dozer_core::log_error!(super::LOG, "CEF v2 upload dispatch failed: {error}");
-                apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                    tracker.agent_finished()
-                });
+                apply_takeover(
+                    &mut self.takeover,
+                    &mut self.locks,
+                    &self.proxy,
+                    key,
+                    |tracker| tracker.agent_finished(),
+                );
                 fail(
                     ErrorClassV2::ProviderUnavailable,
                     "Could not dispatch the upload",
@@ -5014,9 +5118,13 @@ impl CefBackend {
         pending: &PendingNativeUpload,
         result: browser_use::v2::BrowserResultV2,
     ) -> Option<browser_use::v2::BrowserResultV2> {
-        apply_takeover(&mut self.takeover, &self.proxy, pending.key, |tracker| {
-            tracker.agent_finished()
-        });
+        apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            pending.key,
+            |tracker| tracker.agent_finished(),
+        );
         Some(result)
     }
 
@@ -5130,14 +5238,24 @@ impl CefBackend {
                 Ok(frame) => frame,
                 Err((class, message)) => return fail(class, &message),
             };
-        if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.agent_started()
-        }) {
+        if !apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| tracker.agent_started(),
+        ) {
             return fail(
                 ErrorClassV2::UserInterrupted,
                 "The person is using this page; observe again before writing",
             );
         }
+        hold_lock(
+            &mut self.locks,
+            &self.user_input,
+            self.writer_session.as_deref(),
+            key,
+        );
         let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
         let intent = match &input {
             NativeInputAction::Fill(_) => Some("fill"),
@@ -5185,9 +5303,13 @@ impl CefBackend {
             }
             Err(error) => {
                 dozer_core::log_error!(super::LOG, "CEF v2 input dispatch failed: {error}");
-                apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                    tracker.agent_finished()
-                });
+                apply_takeover(
+                    &mut self.takeover,
+                    &mut self.locks,
+                    &self.proxy,
+                    key,
+                    |tracker| tracker.agent_finished(),
+                );
                 fail(
                     ErrorClassV2::ProviderUnavailable,
                     "Could not dispatch the input",
@@ -5226,27 +5348,45 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         };
-        if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.agent_started()
-        }) {
+        if !apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| tracker.agent_started(),
+        ) {
             return fail(
                 ErrorClassV2::UserInterrupted,
                 "The person is using this page; observe again before writing",
             );
         }
+        hold_lock(
+            &mut self.locks,
+            &self.user_input,
+            self.writer_session.as_deref(),
+            key,
+        );
         if let Err(error) = dispatch(runtime, &identity) {
             dozer_core::log_error!(super::LOG, "CEF v2 input dispatch failed: {error}");
-            apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                tracker.agent_finished()
-            });
+            apply_takeover(
+                &mut self.takeover,
+                &mut self.locks,
+                &self.proxy,
+                key,
+                |tracker| tracker.agent_finished(),
+            );
             return fail(
                 ErrorClassV2::ProviderUnavailable,
                 "Could not dispatch the input",
             );
         }
-        apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.agent_finished()
-        });
+        apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| tracker.agent_finished(),
+        );
         let operation_id: String = request.request_id.clone().into();
         Some(BrowserResultV2 {
             schema_version: browser_use::v2::SCHEMA_VERSION,
@@ -5307,9 +5447,13 @@ impl CefBackend {
         let result = self.finish_native_input_inner(&pending, body);
         // A takeover that happened while the write was in flight must not be
         // cleared by the agent finishing.
-        apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.agent_finished()
-        });
+        apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| tracker.agent_finished(),
+        );
         result
     }
 
@@ -6793,6 +6937,7 @@ impl ClearHost for CefBackend {
                 true,
             );
             self.takeover.remove(key);
+            self.locks.remove(key);
             self.auth_challenges.remove(key);
         }
     }
@@ -7549,8 +7694,24 @@ fn evaluate_payload(body: &str) -> Result<String, EvaluateError> {
 }
 
 /// Apply a takeover transition and forward the new state to the panel UI.
+/// 一次写操作被接受:锁住这个页面。按字段传参,调用处常借着 `runtime`。
+fn hold_lock(
+    locks: &mut HashMap<TargetKey, ControlLock>,
+    signal: &Mutex<UserInputSignal>,
+    session: Option<&str>,
+    key: TargetKey,
+) {
+    locks.insert(key, ControlLock::new(session, Instant::now()));
+    publish_locks(locks, signal);
+}
+
+fn publish_locks(locks: &HashMap<TargetKey, ControlLock>, signal: &Mutex<UserInputSignal>) {
+    signal.lock().unwrap().locked = locks.keys().copied().collect();
+}
+
 fn apply_takeover<R>(
     takeover: &mut HashMap<TargetKey, browser_use::takeover::TakeoverTracker>,
+    locks: &mut HashMap<TargetKey, ControlLock>,
     proxy: &EventLoopProxy<Message>,
     key: TargetKey,
     f: impl FnOnce(&mut browser_use::takeover::TakeoverTracker) -> R,
@@ -7564,7 +7725,16 @@ fn apply_takeover<R>(
         .get(&key)
         .map(|tracker| tracker.state())
         .unwrap_or_default();
-    if before != after {
+    use browser_use::takeover::TakeoverState;
+    // 轮到用户了(接管或要登录)就解锁。
+    if matches!(
+        after,
+        TakeoverState::UserTakingOver | TakeoverState::AwaitingUser
+    ) {
+        locks.remove(&key);
+    }
+    // 锁还在时,两次写操作之间的 Idle 不报给界面,提示条不闪。
+    if before != after && !(after == TakeoverState::Idle && locks.contains_key(&key)) {
         let _ = proxy.send_event(Message::BrowserTakeover(CefTakeoverEvent {
             context: key.context,
             tab: key.tab,
@@ -7676,7 +7846,10 @@ fn install_event_monitor(
                         .then_some(key)
                 })
             };
-            if let Some(key) = key {
+            let locked = key.is_some_and(|key| signal.lock().unwrap().locked.contains(&key));
+            if let Some(key) = key
+                && !locked
+            {
                 *signal.lock().unwrap().seq.entry(key).or_insert(0) += 1;
             }
             // Only key-down events carry characters; asking a flags event raises.
@@ -7706,6 +7879,24 @@ fn install_event_monitor(
                     let view = &*(handle as *const NSView);
                     window.makeFirstResponder(view.superview().as_deref().map(|v| &**v));
                     on_find();
+                    return std::ptr::null_mut();
+                }
+            }
+            // Modifier changes pass through: swallowing them would leave a key stuck down.
+            if locked && kind != NSEventType::FlagsChanged {
+                let key_down = kind == NSEventType::KeyDown;
+                let chars = if key_down {
+                    event
+                        .charactersIgnoringModifiers()
+                        .map(|chars| chars.to_string())
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                let command = event
+                    .modifierFlags()
+                    .contains(NSEventModifierFlags::Command);
+                if super::control_lock::swallow(key_down, &chars, command) {
                     return std::ptr::null_mut();
                 }
             }

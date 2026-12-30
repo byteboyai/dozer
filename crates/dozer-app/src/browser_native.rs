@@ -24,6 +24,7 @@ pub enum ClearReceipt {
 mod automation;
 #[cfg(feature = "cef-browser")]
 mod cef;
+pub(crate) mod control_lock;
 #[cfg(feature = "cef-browser")]
 pub(crate) mod migration;
 #[cfg(feature = "cef-browser")]
@@ -423,6 +424,30 @@ impl BrowserNative {
     pub fn resume_agent(&mut self, tab: usize) {
         #[cfg(feature = "cef-browser")]
         self.cef.resume_agent(tab);
+        #[cfg(not(feature = "cef-browser"))]
+        let _ = tab;
+    }
+
+    /// 下一条浏览器请求来自哪个会话(锁页面时记下)。
+    pub fn set_writer_session(&mut self, session: Option<String>) {
+        #[cfg(feature = "cef-browser")]
+        self.cef.set_writer_session(session);
+        #[cfg(not(feature = "cef-browser"))]
+        let _ = session;
+    }
+
+    /// 解开发起方这一轮已结束(或长时间没动作)的页面锁。
+    pub fn release_expired_locks(&mut self, turn: impl Fn(&str) -> control_lock::Turn) {
+        #[cfg(feature = "cef-browser")]
+        self.cef.release_expired_locks(turn);
+        #[cfg(not(feature = "cef-browser"))]
+        let _ = turn;
+    }
+
+    /// 面板"我来操作"。
+    pub fn take_control(&mut self, tab: usize) {
+        #[cfg(feature = "cef-browser")]
+        self.cef.take_control(tab);
         #[cfg(not(feature = "cef-browser"))]
         let _ = tab;
     }

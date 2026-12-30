@@ -284,6 +284,13 @@ impl State {
     }
 
     /// 宿主收到控制权变化时调用;`Idle` 从表中移除。
+    /// 有没有页签在等用户登录/验证。
+    pub fn awaits_user(&self) -> bool {
+        self.agent_states
+            .values()
+            .any(|state| *state == AgentState::AwaitingUser)
+    }
+
     pub fn set_agent_state(&mut self, tab_id: usize, state: AgentState) {
         if state.is_active() {
             self.agent_states.insert(tab_id, state);

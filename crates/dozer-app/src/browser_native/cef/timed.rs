@@ -424,14 +424,24 @@ impl CefBackend {
                 "CEF runtime is not initialized",
             );
         }
-        if !apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.agent_started()
-        }) {
+        if !apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| tracker.agent_started(),
+        ) {
             return fail(
                 ErrorClassV2::UserInterrupted,
                 "The person is using this page; observe again before writing",
             );
         }
+        super::hold_lock(
+            &mut self.locks,
+            &self.user_input,
+            self.writer_session.as_deref(),
+            key,
+        );
         let snapshot = self.last_snapshot.get(&key).cloned().unwrap_or_default();
         let target = target_ref_for(&self.instance, &identity);
         let budget = request.deadline_ms.saturating_sub(browser_use::now_ms());
@@ -458,9 +468,13 @@ impl CefBackend {
         // scrolling afterwards so the source point cannot move.
         let result = self.send_drag_locate(pending, from, None);
         if result.is_some() {
-            apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                tracker.agent_finished()
-            });
+            apply_takeover(
+                &mut self.takeover,
+                &mut self.locks,
+                &self.proxy,
+                key,
+                |tracker| tracker.agent_finished(),
+            );
         }
         result
     }
@@ -502,9 +516,13 @@ impl CefBackend {
     }
 
     fn finish_drag(&mut self, key: TargetKey, result: BrowserResultV2) {
-        apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-            tracker.agent_finished()
-        });
+        apply_takeover(
+            &mut self.takeover,
+            &mut self.locks,
+            &self.proxy,
+            key,
+            |tracker| tracker.agent_finished(),
+        );
         self.emit(result);
     }
 
@@ -793,6 +811,12 @@ impl CefBackend {
     /// `None` when nothing is pending. The event loop only wakes on input and on
     /// CEF's own scheduling, so a wait or a paced drag asks for its own ticks.
     pub fn timed_poll_interval(&self) -> Option<Duration> {
+        // 锁着的页面要定时看发起方的这一轮结束了没有。
+        let lock_check = (!self.locks.is_empty()).then(|| Duration::from_millis(500));
+        lock_check.into_iter().chain(self.next_timed_poll()).min()
+    }
+
+    fn next_timed_poll(&self) -> Option<Duration> {
         if !self.moving_native_drags.is_empty() {
             Some(DRAG_EVENT_INTERVAL)
         } else if !self.idle_native_waits.is_empty()
@@ -854,9 +878,13 @@ impl CefBackend {
                     runtime.cancel_devtools(id);
                 }
                 if finish_takeover {
-                    apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                        tracker.agent_finished()
-                    });
+                    apply_takeover(
+                        &mut self.takeover,
+                        &mut self.locks,
+                        &self.proxy,
+                        key,
+                        |tracker| tracker.agent_finished(),
+                    );
                 }
                 self.emit(failed(
                     &pending.request,
@@ -870,9 +898,13 @@ impl CefBackend {
             // The button may be down: always put it back up before reporting.
             self.release_drag(&mut pending);
             if finish_takeover {
-                apply_takeover(&mut self.takeover, &self.proxy, key, |tracker| {
-                    tracker.agent_finished()
-                });
+                apply_takeover(
+                    &mut self.takeover,
+                    &mut self.locks,
+                    &self.proxy,
+                    key,
+                    |tracker| tracker.agent_finished(),
+                );
             }
             self.emit(failed(
                 &pending.request,

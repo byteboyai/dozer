@@ -8,6 +8,12 @@ use iced_widget::core::Element;
 type Renderer = iced_renderer::Renderer;
 
 impl BrowserDisplay for crate::app::App {
+    fn locks_input(&self) -> bool {
+        cfg!(feature = "cef-browser")
+    }
+    fn blink_alpha(&self) -> Option<f32> {
+        Some(crate::app::blink_now())
+    }
     fn region(&self) -> BrowserRegion {
         browser_region()
     }

@@ -353,3 +353,30 @@ fn view_builds_with_scope_menu_confirm_and_notice_open() {
         );
     }
 }
+
+#[test]
+fn a_host_that_locks_input_offers_to_take_over_while_the_agent_drives() {
+    use crate::AgentState::*;
+    use crate::view::strip_spec;
+    let button = |state, locks| {
+        strip_spec(state, locks).map(|(action, red)| (action.map(|(key, ..)| key), red))
+    };
+    assert_eq!(button(Idle, true), None);
+    assert_eq!(
+        button(Operating, true),
+        Some((Some("agent.take_control"), true))
+    );
+    assert_eq!(
+        button(AwaitingUser, true),
+        Some((Some("agent.resume"), true))
+    );
+    assert_eq!(
+        button(UserTakingOver, true),
+        Some((Some("agent.resume"), true))
+    );
+    assert_eq!(button(Operating, false), Some((None, false)));
+    assert_eq!(
+        button(UserTakingOver, false),
+        Some((Some("agent.resume"), false))
+    );
+}

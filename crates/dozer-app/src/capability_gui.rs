@@ -649,12 +649,13 @@ impl App {
         project_id: i64,
         request: CapabilityRequest,
         bound: Option<&str>,
-        browser: &mut Vec<BrowserRequestV2>,
+        browser: &mut Vec<(BrowserRequestV2, Option<String>)>,
     ) -> Option<CapabilityResult> {
         let loaded = matches!(
             self.projects.get(&project_id),
             Some(WorkspaceSlot::Loaded(_))
         );
+        let asking = request.session_id.clone();
         let result = match plan(&request, loaded) {
             Plan::Preview(command) => {
                 let outcome = loaded_workspace_mut(&mut self.projects, project_id)
@@ -686,7 +687,7 @@ impl App {
             }
             Plan::Ssh => return self.run_ssh_capability(io, project_id, &request, bound, None),
             Plan::Browser(request) => {
-                browser.push(*request);
+                browser.push((*request, asking));
                 return None;
             }
             Plan::ReportOk(value) => CapabilityResult::ok(&request.request_id, value),
@@ -916,7 +917,11 @@ impl App {
 /// Hand browser requests to the native layer, which lives on `Runner`: go
 /// through the existing message so `browser_native.run_v2` and the navigation
 /// mirroring stay in one place.
-fn send_browser_requests(io: &ShellIo, project_id: i64, requests: Vec<BrowserRequestV2>) {
+fn send_browser_requests(
+    io: &ShellIo,
+    project_id: i64,
+    requests: Vec<(BrowserRequestV2, Option<String>)>,
+) {
     if !requests.is_empty() {
         let _ = io
             .proxy

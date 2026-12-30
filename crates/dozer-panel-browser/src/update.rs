@@ -99,6 +99,8 @@ pub enum Message {
     /// 用户点"交还 Agent":面板本身不改状态,宿主负责清掉接管并回送
     /// 新的 Agent 状态(见 `App::browser_message`)。
     ResumeAgent,
+    /// 用户点"我来操作":agent 正在操作、页面锁着时出现;宿主负责解锁。
+    TakeControl,
     /// 引擎不可用页上的「重试」:面板不改状态,宿主至多一次地重建引擎并回送可用性
     /// (见 `window_events` 里对 `Message::Browser(RetryEngine)` 的拦截)。
     RetryEngine,
@@ -180,6 +182,7 @@ pub fn update(
         Message::FindPrev => state.find_step(true),
         Message::FindResult(query, matched) => state.find_apply_result(&query, matched),
         Message::ResumeAgent => {} // 宿主拦截;面板状态由宿主回送
+        Message::TakeControl => {} // 同上
         Message::ScopeMenuToggle => state.toggle_scope_menu(),
         Message::ClearScopeAsk => state.ask_clear_scope(),
         Message::ClearScopeCancel => state.cancel_clear_scope(),

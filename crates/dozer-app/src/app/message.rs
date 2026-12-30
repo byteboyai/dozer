@@ -476,7 +476,13 @@ pub enum Message {
     /// 通用能力总线:后台轮询取回的待处理能力请求(project_id, 请求列表)。
     /// 逐条执行并把终态回报给 dozerd。
     CapabilityRequestsFetched(i64, Vec<dozer_core::protocol::CapabilityRequest>),
-    BrowserV2RequestsFetched(i64, Vec<dozer_core::browser_use::v2::BrowserRequestV2>),
+    BrowserV2RequestsFetched(
+        i64,
+        Vec<(
+            dozer_core::browser_use::v2::BrowserRequestV2,
+            Option<String>,
+        )>,
+    ),
     #[cfg(feature = "cef-browser")]
     BrowserV2ResultReady(Box<dozer_core::browser_use::v2::BrowserResultV2>),
     /// 顶栏设置齿轮:打开设置弹窗(独立原生窗口,主题 + Git 账户)。

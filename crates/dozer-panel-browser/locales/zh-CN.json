@@ -21,6 +21,7 @@
   "find.close": "关闭查找条",
   "agent.operating": "Agent 操作中",
   "agent.awaiting_user": "等待你登录/验证",
+  "agent.take_control": "我来操作",
   "agent.user_taking_over": "你正在操作",
   "agent.resume": "交还 Agent",
   "engine.unavailable_title": "浏览器引擎不可用",

@@ -38,8 +38,6 @@ pub(crate) struct PanelAlert {
 
 /// 多行版超出这个高度时内容在条内滚动;按钮行的高度另留。
 const BUTTON_ROW_RESERVE: f32 = 48.0;
-/// 单行版的固定高度。webview 面板的几何用同一个值。
-pub(crate) const LINE_BAR_HEIGHT: f32 = 28.0;
 
 /// 该项目最早一条待审批请求的警示。
 pub(crate) fn approval_alert(

@@ -3222,7 +3222,35 @@ impl App {
             }
             None => Vec::new(),
         };
-        crate::app::needs_user(&states, self.approvals.waits_for_project(project_id))
+        let page_waits = matches!(
+            self.projects.get(&project_id),
+            Some(WorkspaceSlot::Loaded(ws)) if ws.browser.awaits_user()
+        );
+        let blocked = page_waits || self.approvals.waits_for_project(project_id);
+        crate::app::needs_user(&states, blocked)
+    }
+
+    /// 发起浏览器写操作的会话此刻在做什么(决定页面锁能不能解)。
+    pub(crate) fn session_turn(
+        &self,
+        session_id: &str,
+    ) -> crate::browser_native::control_lock::Turn {
+        use crate::browser_native::control_lock::Turn;
+        use dozer_core::protocol::AgentState;
+        let tab = self.projects.values().find_map(|slot| match slot {
+            WorkspaceSlot::Loaded(ws) => ws.tabs.iter().find(|t| t.info.id == session_id),
+            WorkspaceSlot::Stub { .. } => None,
+        });
+        match tab {
+            // 页签没加载(或已关):不知道,按空闲时长解锁。
+            None => Turn::Unknown,
+            Some(tab) if !tab.alive => Turn::Over,
+            Some(tab) => match tab.agent_state {
+                AgentState::Running => Turn::Running,
+                AgentState::TurnEnded | AgentState::AwaitingInput => Turn::Over,
+                AgentState::Idle => Turn::Unknown,
+            },
+        }
     }
 
     /// 有页签在闪时按半周期排唤醒;没有就不空转。
@@ -3230,7 +3258,9 @@ impl App {
         self.project_order
             .iter()
             .any(|id| self.project_needs_user(*id))
-            .then(|| std::time::Duration::from_millis(crate::app::BLINK_HALF_MS as u64))
+            .then_some(())
+            .or_else(|| self.home_browser.awaits_user().then_some(()))
+            .map(|()| std::time::Duration::from_millis(crate::app::BLINK_HALF_MS as u64))
     }
 
     /// 此刻 agent 面板上该显示的审批:工作区页、终端区看得见、当前项目有待审批。
