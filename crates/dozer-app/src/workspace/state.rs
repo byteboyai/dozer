@@ -779,7 +779,11 @@ impl Workspace {
                     active.released = true;
                 }
             }
-            SshControl::WaitingUser => {}
+            SshControl::WaitingUser => {
+                if let Some(active) = self.ssh_runs.get_mut(host_id) {
+                    active.answering = !bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0x03));
+                }
+            }
         }
         self.ssh_user_typed(host_id, bytes);
         true
@@ -818,7 +822,7 @@ impl Workspace {
             return SshControl::Free;
         }
         let (before, after) = tab.model.cursor_line();
-        if ssh::agent::is_waiting_for_input(&before) {
+        if active.answering || ssh::agent::is_waiting_for_input(&before) {
             return SshControl::WaitingUser;
         }
         // 没人在收集时靠屏幕判断命令结束:回到提示符,且安静了一会儿。
@@ -1006,6 +1010,7 @@ impl Workspace {
                 run,
                 instance,
                 released: false,
+                answering: false,
                 last_output: std::time::Instant::now(),
             },
         );

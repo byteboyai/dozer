@@ -914,6 +914,19 @@ fn kill_remaining_live_sessions(registry: &SessionRegistry) {
     }
 }
 
+/// 收到事件后会话该变成什么状态。回合结束后的 `Notification` 是 Claude Code 约一分钟后的
+/// 空闲提醒,不是在等用户:授权请求只会在运行中到来。
+fn next_agent_state(
+    current: dozer_core::protocol::AgentState,
+    event: &str,
+) -> Option<dozer_core::protocol::AgentState> {
+    use dozer_core::protocol::AgentState::TurnEnded;
+    if event == "Notification" && current == TurnEnded {
+        return None;
+    }
+    agent_state_for(event)
+}
+
 /// spec P1e D6：hook 事件名 → 四态映射；未知事件不改状态。
 pub fn agent_state_for(event: &str) -> Option<dozer_core::protocol::AgentState> {
     use dozer_core::protocol::AgentState::*;
@@ -1249,7 +1262,7 @@ async fn handle_conn(
                                         dozer_core::log_warn!(LOG, %error, "补记任务时段的对话失败");
                                     }
                                 }
-                                if let Some(state)=agent_state_for(&event){s.set_agent_state(state,&event,ts_ms);}
+                                if let Some(state)=next_agent_state(s.info().agent_state,&event){s.set_agent_state(state,&event,ts_ms);}
                                 if let Some(path)=HookWrite::path_in(&event,&data){
                                     let info=s.info();
                                     if let Some(project_id)=info.project_id{
@@ -1759,6 +1772,22 @@ mod tests {
         let listener = UnixListener::bind(&socket).unwrap();
         assert!(socket_has_live_listener(&socket).await);
         drop(listener);
+    }
+
+    #[test]
+    fn a_reminder_after_the_turn_ended_does_not_become_waiting_for_input() {
+        use dozer_core::protocol::AgentState::*;
+        // Claude Code sends Notification as an idle reminder about a minute
+        // after Stop; a permission request arrives while still running.
+        assert_eq!(next_agent_state(TurnEnded, "Notification"), None);
+        assert_eq!(
+            next_agent_state(Running, "Notification"),
+            Some(AwaitingInput)
+        );
+        assert_eq!(
+            next_agent_state(TurnEnded, "UserPromptSubmit"),
+            Some(Running)
+        );
     }
 
     #[test]

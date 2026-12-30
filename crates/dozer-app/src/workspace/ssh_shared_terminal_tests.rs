@@ -308,3 +308,22 @@ fn the_lock_ends_once_the_shell_is_back_even_if_nobody_collects() {
     ws.ssh_tabs.clear();
     assert_eq!(ws.ssh_control_at("a1", later), SshControl::Free);
 }
+
+/// The remote echoes the answer onto the question line; that must not re-lock
+/// the terminal before the answer is submitted.
+#[test]
+fn typing_an_answer_key_by_key_stays_unlocked_until_enter() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let (mut ws, _rx) = terminal(&rt);
+    let _guard = start(&mut ws, "apt install x");
+    output(&mut ws, b"apt install x\r\nContinue? (yes/no)? ");
+    let now = Instant::now();
+    for key in [&b"y"[..], b"e", b"\x7f", b"e", b"s"] {
+        assert!(ws.ssh_accept_input("a1", key, now), "{key:?}");
+        output(&mut ws, if key == b"\x7f" { b"\x08 \x08" } else { key });
+        assert_eq!(ws.ssh_control_at("a1", now), SshControl::WaitingUser);
+    }
+    assert!(ws.ssh_accept_input("a1", b"\r", now));
+    output(&mut ws, b"\r\nworking\r\n");
+    assert_eq!(ws.ssh_control_at("a1", Instant::now()), SshControl::Locked);
+}

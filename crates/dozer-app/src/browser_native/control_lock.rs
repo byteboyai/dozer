@@ -6,6 +6,9 @@
 
 use std::time::{Duration, Instant};
 
+/// 会话一直显示"运行中"时,距上次写操作最多锁这么久。
+const RUNNING_LIMIT: Duration = Duration::from_secs(120);
+
 /// 不知道 agent 这一轮有没有结束时,这么久没有新的写操作就解锁。
 pub(crate) const LOCK_IDLE: Duration = Duration::from_secs(30);
 
@@ -41,7 +44,8 @@ impl ControlLock {
 
     pub(crate) fn locked(&self, now: Instant, turn: Turn) -> bool {
         match turn {
-            Turn::Running => true,
+            // 被打断的 agent 发不出结束信号,所以也有上限;下一次写操作会重新锁上。
+            Turn::Running => now.saturating_duration_since(self.last_write) < RUNNING_LIMIT,
             Turn::Over => false,
             Turn::Unknown => now.saturating_duration_since(self.last_write) < LOCK_IDLE,
         }
@@ -63,12 +67,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_running_turn_holds_the_lock_however_long_it_is_quiet() {
+    fn a_running_turn_holds_the_lock_but_not_forever() {
+        // An interrupted agent sends no end-of-turn event.
         let t0 = Instant::now();
         let lock = ControlLock::new(Some("s"), t0);
         assert_eq!(lock.session(), Some("s"));
         assert!(lock.locked(t0, Turn::Running));
-        assert!(lock.locked(t0 + LOCK_IDLE * 4, Turn::Running));
+        assert!(lock.locked(t0 + Duration::from_secs(119), Turn::Running));
+        assert!(!lock.locked(t0 + Duration::from_secs(120), Turn::Running));
         assert!(!lock.locked(t0, Turn::Over));
     }
 

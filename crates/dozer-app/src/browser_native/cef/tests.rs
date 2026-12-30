@@ -1802,3 +1802,25 @@ fn a_tab_list_without_an_engine_says_why() {
     gate.close();
     assert!(gate.unavailable_reason().contains("shutting down"));
 }
+
+#[test]
+fn a_page_taken_with_the_button_stays_taken_across_observes() {
+    use dozer_core::browser_use::takeover::{TakeoverState, TakeoverTracker};
+    let key = TargetKey {
+        context: Context {
+            project_id: Some(1),
+            home: false,
+        },
+        tab: 1,
+    };
+    let mut held = HashSet::new();
+    let mut tracker = TakeoverTracker::default();
+    tracker.user_input();
+    held.insert(key);
+    observed_unless_held(&held, key, &mut tracker);
+    assert_eq!(tracker.state(), TakeoverState::UserTakingOver);
+    assert!(!tracker.agent_started());
+    held.clear();
+    observed_unless_held(&held, key, &mut tracker);
+    assert!(tracker.agent_started());
+}

@@ -1053,6 +1053,8 @@ pub struct CefBackend {
     user_input: Arc<Mutex<UserInputSignal>>,
     /// agent 正在操作、用户输入被挡住的页面。
     locks: HashMap<TargetKey, ControlLock>,
+    /// 用户用"我来操作"拿走的页面:agent 再看一眼也不还给它,只认"交还 Agent"。
+    held_by_user: HashSet<TargetKey>,
     /// 当前这条浏览器请求来自哪个会话。
     writer_session: Option<String>,
     user_input_seen: HashMap<TargetKey, u64>,
@@ -1099,6 +1101,7 @@ impl CefBackend {
             self.cancel_pending(key);
             self.takeover.remove(&key);
             self.locks.remove(&key);
+            self.held_by_user.remove(&key);
             self.auth_challenges.remove(&key);
             self.cert_holds.remove(&key);
             self.background.forget(&key);
@@ -1476,6 +1479,7 @@ impl CefBackend {
             user_input: Arc::new(Mutex::new(UserInputSignal::default())),
             user_input_seen: HashMap::new(),
             locks: HashMap::new(),
+            held_by_user: HashSet::new(),
             writer_session: None,
             monitor: None,
             documents: HashMap::new(),
@@ -2898,7 +2902,7 @@ impl CefBackend {
                     &mut self.locks,
                     &self.proxy,
                     key,
-                    |tracker| tracker.observed(),
+                    |tracker| observed_unless_held(&self.held_by_user, key, tracker),
                 );
             }
             (None, _) => {}
@@ -2912,6 +2916,7 @@ impl CefBackend {
             return;
         };
         let key = TargetKey { context, tab };
+        self.held_by_user.remove(&key);
         self.auth_challenges.remove(&key);
         self.cert_holds.remove(&key);
         apply_takeover(
@@ -2936,6 +2941,17 @@ impl CefBackend {
         if self.locks.is_empty() {
             self.publish_locks();
             return;
+        }
+        // 菜单里的"粘贴"发给第一响应者,绕过按键监视器:锁着的页面不能握着焦点。
+        #[cfg(target_os = "macos")]
+        if let Some(runtime) = self.runtime.as_ref() {
+            for key in self.locks.keys() {
+                if let Some(identity) = self.targets.get(key)
+                    && let Ok(handle) = runtime.view_handle(&identity.target)
+                {
+                    surrender_focus(handle);
+                }
+            }
         }
         let now = Instant::now();
         let released: Vec<TargetKey> = self
@@ -2969,6 +2985,7 @@ impl CefBackend {
         };
         let key = TargetKey { context, tab };
         self.locks.remove(&key);
+        self.held_by_user.insert(key);
         self.publish_locks();
         self.note_user_input(key);
     }
@@ -4218,7 +4235,7 @@ impl CefBackend {
                     &mut self.locks,
                     &self.proxy,
                     pending.key,
-                    |tracker| tracker.observed(),
+                    |tracker| observed_unless_held(&self.held_by_user, pending.key, tracker),
                 );
             }
             let result = complete_native_observation(
@@ -4292,7 +4309,7 @@ impl CefBackend {
                 &mut self.locks,
                 &self.proxy,
                 pending.key,
-                |tracker| tracker.observed(),
+                |tracker| observed_unless_held(&self.held_by_user, pending.key, tracker),
             );
         }
         if Instant::now() < pending.deadline {
@@ -6938,6 +6955,7 @@ impl ClearHost for CefBackend {
             );
             self.takeover.remove(key);
             self.locks.remove(key);
+            self.held_by_user.remove(key);
             self.auth_challenges.remove(key);
         }
     }
@@ -7709,6 +7727,18 @@ fn publish_locks(locks: &HashMap<TargetKey, ControlLock>, signal: &Mutex<UserInp
     signal.lock().unwrap().locked = locks.keys().copied().collect();
 }
 
+/// The agent looked at the page again. That gives it the page back, unless the
+/// person took it with the button: then only "hand back" does.
+fn observed_unless_held(
+    held: &HashSet<TargetKey>,
+    key: TargetKey,
+    tracker: &mut browser_use::takeover::TakeoverTracker,
+) {
+    if !held.contains(&key) {
+        tracker.observed();
+    }
+}
+
 fn apply_takeover<R>(
     takeover: &mut HashMap<TargetKey, browser_use::takeover::TakeoverTracker>,
     locks: &mut HashMap<TargetKey, ControlLock>,
@@ -7912,10 +7942,9 @@ fn install_event_monitor(
     unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) }
 }
 
-/// Render a page without showing it: the view stays un-hidden but sits outside the window.
-/// Keys must never reach a page the person cannot see, so focus is handed back first.
+/// Hand keyboard focus back to the window if this page (or a child of it) holds it.
 #[cfg(target_os = "macos")]
-fn set_view_offscreen(handle: usize, rect: (f32, f32, f32, f32), window_height: f32) {
+fn surrender_focus(handle: usize) {
     use objc2_app_kit::NSView;
     if handle == 0 {
         return;
@@ -7932,6 +7961,16 @@ fn set_view_offscreen(handle: usize, rect: (f32, f32, f32, f32), window_height: 
             }
         }
     }
+}
+
+/// Render a page without showing it: the view stays un-hidden but sits outside the window.
+/// Keys must never reach a page the person cannot see, so focus is handed back first.
+#[cfg(target_os = "macos")]
+fn set_view_offscreen(handle: usize, rect: (f32, f32, f32, f32), window_height: f32) {
+    if handle == 0 {
+        return;
+    }
+    surrender_focus(handle);
     let (width, height) = if rect.2 > 0.0 && rect.3 > 0.0 {
         (rect.2, rect.3)
     } else {
