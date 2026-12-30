@@ -129,6 +129,12 @@ pub(crate) fn view<'a>(
     col.into()
 }
 
+/// 要不要有 Toast 窗口。通知列表开着时不要:这些消息列表里已经有了,Toast 只会
+/// 盖住卡片。计时照走,列表关掉时还没到期的照常显示。
+pub(crate) fn window_wanted(has_toasts: bool, notification_list_open: bool) -> bool {
+    has_toasts && !notification_list_open
+}
+
 pub(crate) struct ToastOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
@@ -220,6 +226,19 @@ impl ToastOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toast_window_is_hidden_while_the_notification_list_is_open() {
+        assert!(window_wanted(true, false));
+        // 列表里已经有这条消息,Toast 再弹出来只会盖住卡片。
+        assert!(!window_wanted(true, true));
+        assert!(!window_wanted(false, false));
+        let src = include_str!("window_events.rs");
+        let packed: String = src.split_whitespace().collect();
+        assert!(packed.contains(
+            "toast_overlay::window_wanted(!stamps.is_empty(),app.notifications.is_open()"
+        ));
+    }
 
     #[test]
     fn one_toast_anchors_bottom_right_of_main_window() {

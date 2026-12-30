@@ -2190,7 +2190,7 @@ impl Runner {
             return;
         };
         let stamps = toast_overlay::stamps_of(app.toast.items());
-        if stamps.is_empty() {
+        if !toast_overlay::window_wanted(!stamps.is_empty(), app.notifications.is_open()) {
             *toast_overlay = None;
             return;
         }
