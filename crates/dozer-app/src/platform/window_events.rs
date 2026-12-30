@@ -2444,6 +2444,7 @@ impl Runner {
             notification_overlay::SyncAction::Noop => {}
         }
         let Self::Ready {
+            app,
             notification_overlay,
             ..
         } = self
@@ -2451,7 +2452,7 @@ impl Runner {
             return;
         };
         if let Some(overlay) = notification_overlay {
-            overlay.request_redraw();
+            overlay.redraw_if_changed(app);
         }
     }
 
@@ -3710,6 +3711,8 @@ impl winit::application::ApplicationHandler<Message> for Runner {
             return;
         }
         self.sync_toast_overlay(event_loop);
+        // 定时器里发出的通知不经 `user_event`,开着的列表在这里补上重绘。
+        self.sync_notification_overlay(event_loop);
         if let Self::Ready {
             app,
             browser_native,

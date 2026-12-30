@@ -34,6 +34,8 @@ pub struct History {
     open: bool,
     /// 本次打开列表那一刻原为未读的条目。
     fresh: HashSet<u64>,
+    /// 列表显示的内容每变一次加一,弹窗据此决定要不要重画。
+    revision: u64,
 }
 
 impl History {
@@ -51,6 +53,7 @@ impl History {
             return;
         }
         let unread = !self.open;
+        self.revision += 1;
         if let Some(last) = self.entries.back_mut() {
             let same = match (key, last.key.as_deref()) {
                 (Some(k), Some(lk)) => k == lk,
@@ -85,6 +88,10 @@ impl History {
         }
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     pub fn newest_first(&self) -> impl Iterator<Item = &Entry> {
         self.entries.iter().rev()
     }
@@ -98,6 +105,7 @@ impl History {
     }
 
     pub fn open(&mut self) {
+        self.revision += 1;
         self.open = true;
         self.fresh.clear();
         for e in &mut self.entries {
@@ -108,11 +116,13 @@ impl History {
     }
 
     pub fn close(&mut self) {
+        self.revision += 1;
         self.open = false;
         self.fresh.clear();
     }
 
     pub fn clear(&mut self) {
+        self.revision += 1;
         self.entries.clear();
         self.fresh.clear();
     }
@@ -289,6 +299,27 @@ mod tests {
     }
 
     dozer_core::scope!(SHELL, module, "shell");
+
+    #[test]
+    fn revision_moves_only_when_the_shown_list_changes() {
+        let mut h = History::default();
+        let mut last = h.revision();
+        let mut moved = |h: &History| std::mem::replace(&mut last, h.revision()) != h.revision();
+        rec(&mut h, A, "x", None, 1);
+        assert!(moved(&h), "new entry");
+        rec(&mut h, A, "x", None, 2);
+        assert!(moved(&h), "merged entry gets a new time");
+        rec(&mut h, A, "  ", None, 3);
+        assert!(!moved(&h), "blank text is not recorded");
+        h.open();
+        assert!(moved(&h));
+        let _ = h.newest_first().count();
+        assert!(!moved(&h), "reading changes nothing");
+        h.close();
+        assert!(moved(&h));
+        h.clear();
+        assert!(moved(&h));
+    }
 
     #[test]
     fn badge_shows_count_and_caps_at_99() {

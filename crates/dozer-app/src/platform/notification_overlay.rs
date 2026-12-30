@@ -10,6 +10,7 @@ use std::sync::Arc;
 use iced_wgpu::wgpu;
 use iced_widget::{container, mouse_area, opaque};
 use iced_winit::core::{Length, Padding, mouse};
+use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::keyboard::ModifiersState;
@@ -23,12 +24,16 @@ use crate::platform::overlay_window::{bounded_list, open_overlay, popup_list_wid
 
 pub(crate) use crate::platform::overlay_host::{SyncAction, sync_action};
 
-/// 卡片贴右下角:让开右侧图标栏与底栏;尺寸按 `popup_size` 的统一规则。
-fn anchored<'a>(app: &'a App, window: &Window) -> OverlayElement<'a> {
-    let now = std::time::SystemTime::now()
+fn unix_now() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
+        .unwrap_or(0)
+}
+
+/// 卡片贴右下角:让开右侧图标栏与底栏;尺寸按 `popup_size` 的统一规则。
+fn anchored<'a>(app: &'a App, window: &Window) -> OverlayElement<'a> {
+    let now = unix_now();
     let card = notifications::popover_card(&app.notifications, app.locale.active_locale(), now)
         .map(Message::Notifications);
     let boxed = container(bounded_list(card)).width(Length::Fixed(popup_list_width(window)));
@@ -49,11 +54,23 @@ fn anchored<'a>(app: &'a App, window: &Window) -> OverlayElement<'a> {
     .into()
 }
 
+/// 决定要不要重画的输入。鼠标、滚动、按键不在此列:它们经 `overlay_input`
+/// 派发时自己请求重绘。
+#[derive(PartialEq)]
+struct PaintStamp {
+    revision: u64,
+    locale: String,
+    /// 本地日期:跨天后时间戳要补上月日。
+    local_day: i64,
+    size: PhysicalSize<u32>,
+}
+
 pub(crate) struct NotificationOverlay {
     window: Arc<Window>,
     gpu: OverlayGpu,
     cursor: mouse::Cursor,
     modifiers: ModifiersState,
+    drawn: Option<PaintStamp>,
 }
 
 impl OverlayHost for NotificationOverlay {
@@ -103,6 +120,21 @@ impl NotificationOverlay {
             gpu,
             cursor: mouse::Cursor::Unavailable,
             modifiers: ModifiersState::default(),
+            drawn: None,
+        }
+    }
+
+    /// 只在画面内容变了时请求重绘(含刚打开的第一帧)。
+    pub(crate) fn redraw_if_changed(&mut self, app: &App) {
+        let stamp = PaintStamp {
+            revision: app.notifications.revision(),
+            locale: app.locale.active_locale().to_string(),
+            local_day: dozer_panel_host::local_time::to_local_secs(unix_now()).div_euclid(86_400),
+            size: self.window.inner_size(),
+        };
+        if self.drawn.as_ref() != Some(&stamp) {
+            self.drawn = Some(stamp);
+            self.window.request_redraw();
         }
     }
 
@@ -123,6 +155,17 @@ impl NotificationOverlay {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_open_list_is_repainted_only_when_it_changes() {
+        let src = include_str!("window_events.rs");
+        let start = src.find("fn sync_notification_overlay").unwrap();
+        let body = &src[start..];
+        let body = &body[..body.find("fn sync_project_scaffold_overlay").unwrap()];
+        assert!(body.contains("redraw_if_changed("));
+        // 重绘事件处理完会再同步一次,这里无条件请求重绘就成了按刷新率空转。
+        assert!(!body.contains("request_redraw"));
+    }
+
     #[test]
     fn card_size_comes_from_the_shared_popup_rules() {
         let src = include_str!("notification_overlay.rs");
@@ -147,7 +190,7 @@ mod tests {
         assert_eq!(
             src.matches("self.sync_notification_overlay(event_loop);")
                 .count(),
-            2
+            3
         );
     }
 }
