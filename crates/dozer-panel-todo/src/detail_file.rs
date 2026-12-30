@@ -4,17 +4,19 @@
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use dozer_panel_todo::DetailFileView;
+use dozer_preview_core::capabilities::ClientCapabilities;
 use dozer_preview_core::file_profile::{self, ContentKind, TextEncoding};
 use dozer_preview_core::router::{PreviewKind, classify_preview};
 
+use crate::DetailFileView;
+
 /// 弹窗内联显示的上限;更大的文件去预览面板看。
-pub(crate) const INLINE_MAX_BYTES: u64 = 1024 * 1024;
+pub const INLINE_MAX_BYTES: u64 = 1024 * 1024;
 /// 一次最多核对多少个引用。
-pub(crate) const MAX_CHECKED_PATHS: usize = 200;
+pub const MAX_CHECKED_PATHS: usize = 200;
 
 /// 弹窗要显示的降级提示(已按语言解析)。
-pub(crate) struct Notices {
+pub struct Notices {
     pub not_found: String,
     pub too_large: String,
     pub binary: String,
@@ -23,7 +25,7 @@ pub(crate) struct Notices {
 }
 
 /// 把正文里的相对路径解析成项目内的真实文件;越界、不存在、不是文件 → `None`。
-pub(crate) fn resolve_in_project(repo: &Path, raw: &str) -> Option<(PathBuf, String)> {
+pub fn resolve_in_project(repo: &Path, raw: &str) -> Option<(PathBuf, String)> {
     let trimmed = raw.trim().trim_start_matches("./");
     let relative = Path::new(trimmed);
     if trimmed.is_empty()
@@ -41,7 +43,7 @@ pub(crate) fn resolve_in_project(repo: &Path, raw: &str) -> Option<(PathBuf, Str
 }
 
 /// `paths` 里确实指向项目内文件的那些(原样返回,网页按原文匹配)。
-pub(crate) fn existing_paths(repo: &Path, paths: Vec<String>) -> Vec<String> {
+pub fn existing_paths(repo: &Path, paths: Vec<String>) -> Vec<String> {
     paths
         .into_iter()
         .take(MAX_CHECKED_PATHS)
@@ -49,12 +51,14 @@ pub(crate) fn existing_paths(repo: &Path, paths: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-/// 读出弹窗要显示的内容。任何失败都给出提示,不静默。
-pub(crate) fn load(
+/// 读出弹窗要显示的内容。任何失败都给出提示,不静默。类型判定用的能力值由
+/// 宿主注入(本库不依赖 `dozer-panel-preview`)。
+pub fn load(
     repo: &Path,
     raw: &str,
     line: Option<usize>,
     notices: Notices,
+    capabilities: &ClientCapabilities,
 ) -> DetailFileView {
     let notice = |abs: &Path, rel: String, text: String| DetailFileView {
         abs_path: abs.to_string_lossy().to_string(),
@@ -86,14 +90,7 @@ pub(crate) fn load(
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let kind = match classify_preview(
-        &path,
-        &profile,
-        &dozer_panel_preview::default_client_capabilities(),
-        None,
-    )
-    .kind
-    {
+    let kind = match classify_preview(&path, &profile, capabilities, None).kind {
         PreviewKind::Code | PreviewKind::Json | PreviewKind::Streamed => "code",
         PreviewKind::Rendered if matches!(ext.as_str(), "md" | "markdown") => "markdown",
         _ => return notice(&path, rel, notices.unsupported_type),
@@ -132,6 +129,17 @@ mod tests {
         }
     }
 
+    fn caps() -> ClientCapabilities {
+        use dozer_preview_core::capabilities::{HardwareCapabilities, estimate_capabilities};
+        const GIB: u64 = 1024 * 1024 * 1024;
+        estimate_capabilities(HardwareCapabilities {
+            total_memory_bytes: 16 * GIB,
+            available_memory_at_start_bytes: 8 * GIB,
+            physical_cpu_count: 8,
+            logical_cpu_count: 8,
+        })
+    }
+
     #[test]
     fn resolves_only_files_inside_the_project() {
         let dir = tempfile::tempdir().unwrap();
@@ -166,14 +174,21 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(load(repo, "Makefile", None, notices()).kind, "code");
-        assert_eq!(load(repo, "a.md", None, notices()).kind, "markdown");
+        let caps = caps();
+        assert_eq!(
+            load(repo, "Makefile", None, notices(), &caps).kind,
+            "code"
+        );
+        assert_eq!(
+            load(repo, "a.md", None, notices(), &caps).kind,
+            "markdown"
+        );
         for (path, want) in [
             ("a.bin", "binary"),
             ("big.log", "too_large"),
             ("missing", "not_found"),
         ] {
-            let view = load(repo, path, None, notices());
+            let view = load(repo, path, None, notices(), &caps);
             assert_eq!(view.notice.as_deref(), Some(want), "{path}");
             assert!(view.text.is_none());
         }

@@ -1,8 +1,7 @@
 //! Task execution requests, polling lifetime and project/task/revision routing.
-use super::todo_detail_file;
 use super::*;
 use crate::extensions::{git_log, toast, todo};
-use dozer_panel_todo::detail_links;
+use dozer_panel_todo::{detail_file, detail_links};
 
 impl App {
     /// 详情弹窗切页签时重算关联区;同一条任务上一次还没算完就不重复发。
@@ -300,7 +299,7 @@ impl App {
         let text = |key: &str, fallback: &str| {
             crate::i18n::panel_text("dozer.todo", key, fallback, locale)
         };
-        let notices = todo_detail_file::Notices {
+        let notices = detail_file::Notices {
             not_found: text("detail.file.not_found", "File not found in this project"),
             too_large: text(
                 "detail.file.too_large",
@@ -322,8 +321,9 @@ impl App {
             return;
         };
         let proxy = self.proxy.clone();
+        let capabilities = dozer_panel_preview::default_client_capabilities();
         self.handle.spawn_blocking(move || {
-            let view = todo_detail_file::load(&repo, &raw, line, notices);
+            let view = detail_file::load(&repo, &raw, line, notices, &capabilities);
             let _ = proxy.send_event(Message::Todo(todo::Message::DetailFileLoaded(
                 project_id, seq, view,
             )));
@@ -343,7 +343,7 @@ impl App {
         };
         let proxy = self.proxy.clone();
         self.handle.spawn_blocking(move || {
-            let found = todo_detail_file::existing_paths(&repo, paths);
+            let found = detail_file::existing_paths(&repo, paths);
             let _ = proxy.send_event(Message::Todo(todo::Message::DetailPathsChecked(
                 project_id, todo_id, found,
             )));

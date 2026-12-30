@@ -16,6 +16,7 @@ ui = [
     "dep:dozer-services",
     "dep:dozer-i18n",
     "dep:dozer-panel-host",
+    "dep:dozer-preview-core",
     "dep:byteui",
     "dep:bytehost-core",
     "dep:bytehost-desktop",
@@ -31,6 +32,9 @@ dozer-model = { path = "../dozer-model" }
 dozer-services = { path = "../dozer-services", optional = true }
 dozer-i18n = { path = "../dozer-i18n", optional = true }
 dozer-panel-host = { path = "../dozer-panel-host", optional = true }
+# 弹窗内文件查看(detail_file)要类型判定;只依赖纯逻辑库,不依赖 dozer-panel-preview,
+# ClientCapabilities 由宿主注入。
+dozer-preview-core = { path = "../dozer-preview-core", optional = true }
 dozer-capability = { path = "../dozer-capability", features = ["schema"], optional = true }
 byteui = { workspace = true, optional = true }
 bytehost-core = { workspace = true, optional = true }

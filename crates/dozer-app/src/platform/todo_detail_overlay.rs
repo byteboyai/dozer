@@ -26,10 +26,7 @@ use bytehost_desktop::centered_card_offset;
 dozer_core::scope!(LOG, module, "platform");
 
 /// 详情正文页(渲染后的 Markdown + CodeMirror 编辑器),`build.mjs` 打成的单文件 HTML。
-const DETAIL_HTML: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../dozer-panel-todo/assets/todo-detail/index.html"
-));
+use dozer_panel_todo::detail_web::DETAIL_HTML;
 
 /// 弹窗里要显示的任务状态:和卡片同一套派生(进行中取决于派发的会话是否还活着)。
 fn detail_state(ws: &crate::workspace::Workspace) -> todo::TodoState {

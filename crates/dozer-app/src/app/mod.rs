@@ -19,7 +19,6 @@ mod memory_web;
 mod message;
 mod state;
 pub(crate) mod task_badges;
-mod todo_detail_file;
 mod todo_execution;
 mod update;
 pub(crate) use update::file_updated;
