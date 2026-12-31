@@ -175,14 +175,8 @@ mod tests {
         .unwrap();
 
         let caps = caps();
-        assert_eq!(
-            load(repo, "Makefile", None, notices(), &caps).kind,
-            "code"
-        );
-        assert_eq!(
-            load(repo, "a.md", None, notices(), &caps).kind,
-            "markdown"
-        );
+        assert_eq!(load(repo, "Makefile", None, notices(), &caps).kind, "code");
+        assert_eq!(load(repo, "a.md", None, notices(), &caps).kind, "markdown");
         for (path, want) in [
             ("a.bin", "binary"),
             ("big.log", "too_large"),

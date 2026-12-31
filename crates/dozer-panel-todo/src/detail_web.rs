@@ -14,8 +14,10 @@ use crate::{MAX_TEXT_CHARS, WorkspaceState};
 
 /// 弹窗正文网页(随库构建产物)。宿主挂 webview 时用它,不各自 `include_str!`
 /// 相对路径——Digger 拿不到本仓库的目录结构。
-pub const DETAIL_HTML: &str =
-    include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/todo-detail/index.html"));
+pub const DETAIL_HTML: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/assets/todo-detail/index.html"
+));
 
 /// 卡片内边距。
 pub const CARD_PAD: f32 = 16.0;

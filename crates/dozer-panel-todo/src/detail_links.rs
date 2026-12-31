@@ -564,7 +564,10 @@ mod tests {
         assert!(!want(false, None));
 
         let q = rt.block_on(fetch_query(&svc, 1, &item(false, None), 200_000_000));
-        assert_eq!((q.todo_id, q.created_ms, q.now_ms), (7, 100_000_500, 200_000_000));
+        assert_eq!(
+            (q.todo_id, q.created_ms, q.now_ms),
+            (7, 100_000_500, 200_000_000)
+        );
         assert_eq!(q.text, "任务");
         assert_eq!(q.intervals.len(), 1);
         assert_eq!(q.reviews.len(), 1);
